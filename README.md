@@ -5,6 +5,9 @@ https://servinexa.honestytech.cd. The current installation remains access-restri
 and uses Google SSO. Scoped production supports only explicitly approved,
 capability-free Web Chat; external providers remain disabled.
 
+Source: https://github.com/honestytech/servinexa. The canonical local checkout
+directory is `servinexa`.
+
 The local [product normalization and rollout guide](docs/readiness/product-identity-normalization.md)
 documents the neutral `apps/api/src/bootstrap/`, `config/` and explicit `simulation/`
 boundaries, configuration aliases, retained deployment identities and deployment
@@ -42,12 +45,20 @@ remains unavailable. Google policy, HTTP Basic perimeter, existing keys,
 database and shared services are unchanged. See the
 [scope, prerequisites and rollout gate](docs/readiness/production-activation.md).
 
-**Studio production guidance (deployed):** current release
+**Studio production guidance (deployed):** release
 `20261109T212500Z-production-guidance` distinguishes configured production from
 tenant approval. Catalogue, app creation and workspace guidance describe Web Chat
 verification and separate Admin approval instead of local test-code instructions.
 Local USSD controls are hidden in production; sandbox guidance remains unchanged.
 This correction grants no production access and required no database migration.
+
+**Modern Studio (deployed):** current release
+`20261110T071700Z-modern-studio` adds direct canvas editing, compact icon controls,
+global-only Flow settings, a separate phone simulator and a taller canvas without
+library attribution. The release preserves the existing production composition,
+Google authentication, HTTP Basic perimeter and customer data. No database
+migration, customer-flow publication, tenant activation or provider activation
+was performed. Private documents and anonymous website chat remain disabled.
 
 **Private verification onboarding (implemented, not deployed):** the canonical
 Studio now supports business profiles, private document uploads and submission
@@ -55,8 +66,8 @@ for review. Admin can download authenticated attachments. Document bytes use
 tenant-bound authenticated encryption, bounded storage and retention cleanup.
 The responsive English/French verification journey shows profile, document and
 operator-review readiness. The qualified AMD64 candidate is
-`20261109T222500Z-private-onboarding`; live deployment is blocked by expired SSH
-authorization and requires its additive document migration and bounded upload
+`20261109T222500Z-private-onboarding`; enabling this feature in production still
+requires its additive document migration and bounded upload
 proxy route. No business has been approved or activated automatically.
 Production carrier USSD and unrestricted WhatsApp remain separate, unfinished
 work; the existing Meta adapter is a restricted pilot.
@@ -69,7 +80,7 @@ Sign-out stays signed out until a refresh. For manual role testing, open
 Restart an existing local runner to enable this change; stopping it removes its
 disposable database and uploaded documents.
 
-**Shared menu variables (source/local only):** schema 1.2 adds generic, typed
+**Shared menu variables (deployed; demo templates remain local):** schema 1.2 adds generic, typed
 choice assignments, typed `assign_from` copies from other session variables,
 and public `{variable}` text substitution. Built-in `0` Return / `00` Main menu
 controls are available on every interactive screen, including entry. Configure
@@ -84,13 +95,13 @@ selection in CDF and USD. Original known prices are retained. The unspecified US
 daily price is explicitly marked **Tarif à configurer**, not invented. These are
 subscription previews, not live subscriptions or payments. Unsubscribe remains
 unavailable. The Goodbye terminal is configured navigation, not a forward branch.
-Shared variables and navigation switches are in the inspector's **Settings**
-tab. An unchanged older JobAlert draft can be converted there with
-**Use shared-variable menus**, then saved as a new draft in the same app.
-Customized drafts are not automatically replaced. The **Simulator** button
+Shared variables are in **Flow settings > Variables**, and shared navigation
+switches are in **General**. Individual steps are edited directly on the canvas.
+Existing drafts are not automatically converted or replaced. The **Simulator** button
 opens a phone-only dialog rather than stretching the canvas page.
 Existing local runners must not be stopped merely to refresh this feature:
-their disposable data and document files would be lost. Production is unchanged.
+their disposable data and document files would be lost. Deployment does not
+publish or activate these demo flows.
 
 **Deterministic API-directed processes (source/local only):** the same engine
 handles menu choices, typed collection, decisions, API actions and terminal
@@ -101,7 +112,7 @@ matching the configured routes. Only declared graph targets are permitted.
 Validated, signed results select the next step atomically; failures follow the
 failure path, while uncertain outcomes remain pending without automatic
 redispatch. Receipt replay preserves the recorded decision.
-The node inspector edits API routing and the canvas shows each response branch.
+The canvas step editor edits API routing and the canvas shows each response branch.
 The **API-directed process (mock)** template demonstrates a non-currency flow.
 Studio previews remain mock-only. Real HTTP execution still requires the
 existing explicit nonproduction opt-in, approved pinned egress and scoped
@@ -116,22 +127,22 @@ key and database are removed when the runner stops; use synthetic documents.
 This filesystem adapter is forbidden in production. Production continues to
 require the explicit private PostgreSQL document adapter.
 
-**Phone preview repair (implemented, not deployed):** draft previews no longer
+**Phone preview repair:** draft previews no longer
 require production activation. A separate authenticated author-preview adapter
 uses only explicitly configured mock outputs, with an independent result key
 and conversation namespace; it never sends provider requests or grants
 production access. Canvas-only changes no longer reset an active phone session.
-The installed release and qualified website candidate below do not yet include
-this repair. Restart an already-running localhost fixture to load backend changes.
+Production availability depends on the approved runtime configuration.
+Restart an already-running localhost fixture to load backend changes.
 
-**Local Studio interface (implemented, not deployed):** phone previews use
+**Studio interface (deployed):** phone previews use
 iPhone-like chrome, a live computer-local clock, an interactive dial pad and
 call/reply/cancel controls. Menus expand without an inner scrollbar, and the
 reply label is visually hidden. Canvas connectors curve, colliding loaded cards
 are separated using their measured sizes, and dragging retains dropped
 positions when saving. Generated node names such as
 `node_usd_welcome_<32-hex-ID>` display as `usd_welcome`; technical IDs remain
-unchanged. These changes are not in the live or previously qualified images.
+unchanged. These changes are included in the modern Studio release.
 
 **Anonymous website chat (qualified locally, not deployed):** a separate opt-in adapter
 now supports the same capability-free published flows for website visitors,
