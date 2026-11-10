@@ -15,6 +15,12 @@ behavior; dated proposals are not evidence of deployment or provider approval.
 | [Google SSO](readiness/google-sso.md)                       | Identity model and acceptance limits                              |
 | [Production activation](readiness/production-activation.md) | Separate publication, evidence and production authorization gates |
 
+## Enterprise direction
+
+[Enterprise ecosystem roadmap](enterprise-roadmap.md): required platform,
+operational and partner layers, delivery order and acceptance gates.
+This is proposed work, not a statement of deployed enterprise readiness.
+
 ## Contracts and implementation evidence
 
 - [Experience definition](architecture/experience-definition.md),
