@@ -240,6 +240,12 @@ export class CanonicalUssd {
         session.application_id !== appId
       )
         throw new ControlRejected(404, "NOT_FOUND");
+      await this.options.control.lifecycle.assertServing(
+        tenant,
+        appId,
+        session.version_id,
+        true,
+      );
       return {
         version_id: session.version_id,
         last_sequence: session.last_sequence,
@@ -282,6 +288,26 @@ export class CanonicalUssd {
     const digest = this.options.identify("request", canonicalJson(fields)),
       sequence = Number(fields.SEQUENCE);
     return this.options.store.session(id, async (existing, save) => {
+      try {
+        await this.options.control.lifecycle.assertServing(
+          tenant,
+          publication.application_id,
+          existing?.version_id ?? publication.version.id,
+          !!existing,
+        );
+      } catch (error) {
+        if (
+          error instanceof ControlRejected &&
+          ["APP_PAUSED", "APP_UNPUBLISHED"].includes(error.code)
+        )
+          throw new UssdFault(
+            409,
+            error.code === "APP_PAUSED"
+              ? "This app or version is paused; new sessions are unavailable"
+              : "This app or version is unpublished; sessions are unavailable",
+          );
+        throw error;
+      }
       let session = existing;
       const mobile = this.options.identify("mobile", fields.MOBILE_NUMBER);
       if (!session) {

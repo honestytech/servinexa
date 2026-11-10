@@ -154,6 +154,13 @@ export class MetaWorker {
       external,
     );
     const previous = await this.store.receipt(config.id, message, client);
+    const session = await this.store.session(sessionId, client);
+    await this.channels.options.control.lifecycle.assertServing(
+      config.tenant_id,
+      config.application_id,
+      session?.version.id ?? config.version_id,
+      !!session,
+    );
     let view: ChannelConversation;
     if (previous) view = previous;
     else {
@@ -320,6 +327,12 @@ export class MetaWorker {
     )
       return;
     await this.store.publication(config, client);
+    await this.channels.options.control.lifecycle.assertServing(
+      config.tenant_id,
+      config.application_id,
+      config.version_id,
+      true,
+    );
     const payload = this.store.protection.open<Record<string, unknown>>(
       "outbox:" + config.id + ":" + id,
       row.payload,

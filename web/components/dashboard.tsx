@@ -29,6 +29,7 @@ import {
   History,
   LayoutDashboard,
   LoaderCircle,
+  Pause,
   LogOut,
   Menu as MenuIcon,
   Network,
@@ -98,6 +99,10 @@ import IntegrationsEditor from "./integrations-editor";
 import TrustedPreview from "./trusted-preview";
 import AppCatalogue from "./app-catalogue";
 import AppSettings from "./app-settings";
+import ScopedAvailability, {
+  AvailabilityAuditAction,
+  AvailabilityAuditDetails,
+} from "./scoped-availability";
 import CustomerOnboarding from "./customer-onboarding";
 import AiAssistant from "./ai-assistant";
 import HistoryTable, { type RecordPage } from "./history-table";
@@ -509,6 +514,11 @@ export default function Dashboard({
   const setGeneric = (generic: boolean) =>
     editHistory.reset((current) => ({ ...current, generic }));
   const [controlVersions, setControlVersions] = useState<StudioVersion[]>([]);
+  const [availabilityVersion, setAvailabilityVersion] = useState<{
+    id: string;
+    version?: number;
+    applicationId: string;
+  } | null>(null);
   const [baseVersion, setBaseVersion] = useState(0);
   const [liveVersion, setLiveVersion] = useState<number | null>(null);
   const [page, setPage] = useState<Page>("overview");
@@ -715,6 +725,7 @@ export default function Dashboard({
     setExperience(null);
     setGeneric(false);
     setControlVersions([]);
+    setAvailabilityVersion(null);
     setOverview(null);
     setDrafts(null);
     setVersions(null);
@@ -919,6 +930,7 @@ export default function Dashboard({
     setExperience(null);
     setGeneric(false);
     setControlVersions([]);
+    setAvailabilityVersion(null);
     setToken("");
     setError("");
     setNotice("");
@@ -1692,6 +1704,20 @@ export default function Dashboard({
         </header>
         {(canonical || application.status !== "active") && (
           <div className="app-availability-notice" role="status">
+            {canonical && application.status === "paused" && (
+              <>
+                {ui(
+                  "New channel sessions are blocked. Already admitted conversations may continue.",
+                )}{" "}
+              </>
+            )}
+            {canonical && application.status === "unpublished" && (
+              <>
+                {ui(
+                  "New and existing channel requests are blocked. Already admitted in-flight operations cannot be cancelled.",
+                )}{" "}
+              </>
+            )}
             {!canonical &&
               (application.status === "draft"
                 ? ui("Draft app")
@@ -2628,6 +2654,9 @@ export default function Dashboard({
           {page === "settings" && (
             <AppSettings
               canonical={canonical}
+              availabilityClient={
+                api instanceof ControlWorkspace ? api.control : undefined
+              }
               key={application.id}
               api={api}
               app={application}
@@ -2777,7 +2806,7 @@ export default function Dashboard({
                               status="published"
                               className="live-pill"
                             >
-                              {ui("Live")}
+                              {ui(canonical ? "Latest publication" : "Live")}
                             </StatusBadge>
                           )}
                         </HistoryCell>
@@ -2788,23 +2817,72 @@ export default function Dashboard({
                           {version.actor}
                         </HistoryCell>
                         <HistoryCell label={ui("Action")}>
-                          <Button
-                            iconOnly
-                            className="small-button"
-                            aria-label={ui("Restore into draft: version {0}", {
-                              0: version.version,
-                            })}
-                            disabled={!editable || !!busy}
-                            onClick={() => restore(version.version)}
-                          >
-                            <History size={14} /> {ui(" Restore into draft")}
-                          </Button>
+                          <div className="draft-record-actions">
+                            <Button
+                              iconOnly
+                              className="small-button"
+                              aria-label={ui(
+                                "Restore into draft: version {0}",
+                                {
+                                  0: version.version,
+                                },
+                              )}
+                              disabled={!editable || !!busy}
+                              onClick={() => restore(version.version)}
+                            >
+                              <History size={14} /> {ui(" Restore into draft")}
+                            </Button>
+                            {api instanceof ControlWorkspace && version.id && (
+                              <Button
+                                className="small-button"
+                                disabled={!!busy}
+                                aria-label={ui(
+                                  "Manage availability: version {0}",
+                                  { 0: uiNumber(version.version) },
+                                )}
+                                onClick={() =>
+                                  setAvailabilityVersion({
+                                    id: version.id!,
+                                    version: version.version,
+                                    applicationId: application.id,
+                                  })
+                                }
+                              >
+                                <Pause size={14} /> {ui("Manage availability")}
+                              </Button>
+                            )}
+                          </div>
                         </HistoryCell>
                       </TableRow>
                     )}
                   />
                 )}
               </Card>
+              {availabilityVersion?.id &&
+                availabilityVersion.applicationId === application.id &&
+                api instanceof ControlWorkspace && (
+                  <ScopedAvailability
+                    key={`${application.id}:${availabilityVersion.id}`}
+                    client={api.control}
+                    app={application}
+                    admin={identity.role === "admin"}
+                    version={{
+                      id: availabilityVersion.id,
+                      number: availabilityVersion.version,
+                    }}
+                    onClose={() => setAvailabilityVersion(null)}
+                    onBusy={(value) => setBusy(value ? "availability" : null)}
+                    onUpdated={(result) =>
+                      appUpdated({
+                        ...application,
+                        status: application.published_version
+                          ? result.application_availability.state
+                          : "draft",
+                        availability: result.application_availability,
+                      })
+                    }
+                  />
+                )}
               <Card
                 as="section"
                 className="card"
@@ -2846,7 +2924,40 @@ export default function Dashboard({
                           <code>#{item.id}</code>
                         </HistoryCell>
                         <HistoryCell label={ui("Action")}>
-                          <strong>{item.action}</strong>
+                          <strong>
+                            <AvailabilityAuditAction
+                              action={item.action}
+                              details={item.details}
+                            />
+                          </strong>
+                          {item.details && (
+                            <>
+                              <AvailabilityAuditDetails
+                                details={item.details}
+                              />
+                              {item.details.scope === "version" &&
+                                item.details.version_id &&
+                                api instanceof ControlWorkspace && (
+                                  <Button
+                                    className="small-button"
+                                    disabled={!!busy}
+                                    aria-label={ui(
+                                      "Manage availability: version changed {0}",
+                                      { 0: uiDate(item.created_at) },
+                                    )}
+                                    onClick={() =>
+                                      setAvailabilityVersion({
+                                        id: item.details!.version_id!,
+                                        applicationId: application.id,
+                                      })
+                                    }
+                                  >
+                                    <Pause size={14} />{" "}
+                                    {ui("Manage availability")}
+                                  </Button>
+                                )}
+                            </>
+                          )}
                         </HistoryCell>
                         <HistoryCell label={ui("Actor")}>
                           {item.actor}

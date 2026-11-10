@@ -109,7 +109,7 @@ try {
           "tests/postgres/platform.test.ts",
         ]
       : process.argv.includes("--control")
-        ? ["tests/postgres/control.test.ts"]
+        ? ["tests/postgres/control.test.ts", "tests/postgres/lifecycle.test.ts"]
         : [];
     const tests = spawnSync(
       "pnpm",

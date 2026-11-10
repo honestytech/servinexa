@@ -1,4 +1,8 @@
-import type { ExperienceDocument } from "@servinexa/contracts";
+import type {
+  AvailabilityRecord,
+  ExperienceDocument,
+  StudioAudit,
+} from "@servinexa/contracts";
 
 export type Role = "admin" | "editor" | "viewer";
 export interface Identity {
@@ -19,7 +23,8 @@ export interface Application {
   name: string;
   short_code: string;
   description: string;
-  status: "draft" | "active" | "paused";
+  status: "draft" | "active" | "paused" | "unpublished";
+  availability?: AvailabilityRecord;
   created_at: number;
   updated_at: number;
   published_version: number;
@@ -110,16 +115,18 @@ export interface Draft {
   revision?: number;
 }
 export interface Version {
+  id?: string;
   version: number;
   published_at: number;
   actor: string;
 }
 export interface Audit {
-  id: number;
+  id: number | string;
   action: string;
   actor: string;
   version: number | null;
   created_at: number;
+  details?: StudioAudit["details"];
 }
 export interface Overview {
   requests_total?: number;

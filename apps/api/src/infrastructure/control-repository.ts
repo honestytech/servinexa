@@ -28,6 +28,18 @@ export class PostgresControlRepository implements ControlRepository {
   constructor(pool: Pool) {
     this.#db = drizzle(pool, { schema, logger: false });
   }
+  async application(tenant: string, id: string) {
+    const rows = await this.#db
+      .select({ document: schema.studioApplications.document })
+      .from(schema.studioApplications)
+      .where(
+        and(
+          eq(schema.studioApplications.tenant_id, tenant),
+          eq(schema.studioApplications.id, id),
+        ),
+      );
+    return rows[0] ? decode<StudioApplication>(rows[0].document) : undefined;
+  }
   async tenants() {
     const result = await this.#db.execute<{ id: string; name: string }>(
       sql`SELECT id, name FROM customers ORDER BY name, id`,

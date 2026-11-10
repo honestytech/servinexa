@@ -282,63 +282,72 @@ export class WebsiteChat {
           .identify("session", [binding, origin, nonce])
           .slice(0, 32),
         fingerprint = digest(publication);
-      return this.store.session(id, this.clock(), (current, save) =>
-        this.production.executeApprovedPublication(publication, async () => {
-          if (current) {
-            if (current.expires_at <= this.clock())
-              return fail(410, "CONVERSATION_EXPIRED");
-            if (
-              current.fingerprint !== fingerprint ||
-              current.locale !== locale
-            )
-              return fail(409, "WEBSITE_SETTINGS_CONFLICT");
+      return this.store.session(id, this.clock(), async (current, save) => {
+        await this.control.lifecycle.assertServing(
+          publication.tenant_id,
+          publication.application_id,
+          publication.version.id,
+          !!current,
+        );
+        return this.production.executeApprovedPublication(
+          publication,
+          async () => {
+            if (current) {
+              if (current.expires_at <= this.clock())
+                return fail(410, "CONVERSATION_EXPIRED");
+              if (
+                current.fingerprint !== fingerprint ||
+                current.locale !== locale
+              )
+                return fail(409, "WEBSITE_SETTINGS_CONFLICT");
+              return {
+                token: this.store.token(current),
+                view: this.store.decrypt<Payload>(current).view,
+                title: publication.binding.website_chat!.title,
+                privacy_url: publication.binding.website_chat!.privacy_url,
+              };
+            }
+            const engine = new TransitionEngine(
+              parseExperience(parseJson(publication.version.definition)),
+            );
+            const outcome = engine.initialize({ execution_id: id });
+            if (outcome.status === "error" || outcome.status === "pending")
+              return fail(409, "PRODUCTION_EXECUTION_DENIED");
+            const now = this.clock();
+            const row = {
+              id,
+              binding_id: binding,
+              origin,
+              fingerprint,
+              locale,
+              created_at: now,
+              expires_at: now + 1800,
+            };
+            const view = this.project(
+              outcome,
+              publication,
+              id,
+              0,
+              locale,
+              row.expires_at,
+            );
+            await save({
+              ...row,
+              payload: this.store.encrypt(row, {
+                state: canonicalJson(outcome.state),
+                view,
+                receipts: {},
+              }),
+            });
             return {
-              token: this.store.token(current),
-              view: this.store.decrypt<Payload>(current).view,
+              token: this.store.token(row),
+              view,
               title: publication.binding.website_chat!.title,
               privacy_url: publication.binding.website_chat!.privacy_url,
             };
-          }
-          const engine = new TransitionEngine(
-            parseExperience(parseJson(publication.version.definition)),
-          );
-          const outcome = engine.initialize({ execution_id: id });
-          if (outcome.status === "error" || outcome.status === "pending")
-            return fail(409, "PRODUCTION_EXECUTION_DENIED");
-          const now = this.clock();
-          const row = {
-            id,
-            binding_id: binding,
-            origin,
-            fingerprint,
-            locale,
-            created_at: now,
-            expires_at: now + 1800,
-          };
-          const view = this.project(
-            outcome,
-            publication,
-            id,
-            0,
-            locale,
-            row.expires_at,
-          );
-          await save({
-            ...row,
-            payload: this.store.encrypt(row, {
-              state: canonicalJson(outcome.state),
-              view,
-              receipts: {},
-            }),
-          });
-          return {
-            token: this.store.token(row),
-            view,
-            title: publication.binding.website_chat!.title,
-            privacy_url: publication.binding.website_chat!.privacy_url,
-          };
-        }),
-      );
+          },
+        );
+      });
     });
   }
   private event(input: ChannelInput, interaction: Interaction) {
@@ -388,6 +397,12 @@ export class WebsiteChat {
           return fail(410, "CONVERSATION_EXPIRED");
         if (row.fingerprint !== digest(publication))
           return fail(409, "WEBSITE_SETTINGS_CONFLICT");
+        await this.control.lifecycle.assertServing(
+          publication.tenant_id,
+          publication.application_id,
+          publication.version.id,
+          true,
+        );
         return this.production.executeApprovedPublication(
           publication,
           async () => {

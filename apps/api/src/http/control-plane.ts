@@ -16,6 +16,7 @@ import type { LocalPlatformOptions } from "../app.js";
 import { registerPlatform } from "./platform.js";
 import { registerChannels } from "./channels.js";
 import { registerWebsiteSettings } from "./website-chat.js";
+import type { AvailabilityChange } from "../application/application-lifecycle.js";
 
 const root = "/control/api";
 const text = (maxLength: number, minLength = 1) => ({
@@ -326,6 +327,44 @@ export async function registerControlPlane(
           },
           false,
           true,
+        ),
+    );
+    scoped.get(
+      root + "/studio/apps/:appId/availability",
+      {
+        schema: {
+          params: params(),
+          querystring: body({ version_id: identifier }, []),
+        },
+      },
+      (request) =>
+        control.lifecycle.get(
+          actor(request),
+          ids(request).appId,
+          (request.query as { version_id?: string }).version_id,
+        ),
+    );
+    scoped.put(
+      root + "/studio/apps/:appId/availability",
+      {
+        schema: {
+          params: params(),
+          body: body(
+            {
+              state: { enum: ["active", "paused", "unpublished"] },
+              revision: integer,
+              reason: text(2000),
+              version_id: identifier,
+            },
+            ["state", "revision", "reason"],
+          ),
+        },
+      },
+      (request) =>
+        control.lifecycle.change(
+          actor(request),
+          ids(request).appId,
+          read<AvailabilityChange>(request),
         ),
     );
     for (const kind of [

@@ -400,6 +400,175 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
     await fixture?.app.close();
     await fixture?.pool.end();
   });
+  it("isolates app availability from other production grants and cannot resume suspended production", async () => {
+    const actor = await system.control.options.identity.verify(tokens.admin);
+    const document = await fixture.control.workspace(
+      actor,
+      appId,
+      (workspace) =>
+        workspace.versions.find((version) => version.id === versionId)!,
+    );
+    const other = await fixture.control.createApplication(
+      actor,
+      "Independent production app",
+      "",
+    );
+    const draft = await fixture.control.saveDraft(actor, other.id, {
+      definition: document.definition,
+      capabilities: document.capabilities,
+      canvas: document.canvas,
+      title: "Independent version",
+      base_version: 0,
+    });
+    const version = await fixture.control.publish(
+      actor,
+      other.id,
+      draft.id,
+      draft.revision,
+    );
+    const otherBinding = (
+      await request(`/connect/apps/${other.id}/channel-bindings`, "admin", {
+        channel: "web_chat",
+        version_id: version.id,
+        name: "Independent production binding",
+      })
+    ).json<ChannelBinding>();
+    const approved = await activate({
+      grants: [
+        { binding_id: binding.id, version_id: versionId },
+        { binding_id: otherBinding.id, version_id: version.id },
+      ],
+    });
+    expect(approved.statusCode).toBe(200);
+    const before = approved.json<ProductionStatus>();
+    const existing = (
+      await start("availability-existing")
+    ).json<ChannelConversation>();
+    const change = (state: string, revision: number, version_id?: string) =>
+      system.app.inject({
+        method: "PUT",
+        url: `/control/api/studio/apps/${appId}/availability`,
+        headers: { authorization: "Bearer " + tokens.admin },
+        payload: {
+          state,
+          revision,
+          reason: "Synthetic availability review",
+          ...(version_id ? { version_id } : {}),
+        },
+      });
+    const otherStart = () =>
+      request("/channels/web-chat/conversations", "admin", {
+        binding_id: otherBinding.id,
+        client_id: "unaffected-production",
+        locale: "en",
+      });
+    try {
+      expect((await change("paused", 0)).statusCode).toBe(200);
+      expect((await start("availability-new")).json()).toEqual({
+        error: "APP_PAUSED",
+      });
+      expect(
+        (await request(`/channels/web-chat/conversations/${existing.id}`))
+          .statusCode,
+      ).toBe(200);
+      expect((await otherStart()).statusCode).toBe(200);
+      const paused = (
+        await request("/platform/production")
+      ).json<ProductionStatus>();
+      expect(paused.production_allowed).toBe(true);
+      expect(paused.grants).toEqual(before.grants);
+      expect(paused.revision).toBe(before.revision);
+      expect((await change("active", 1)).statusCode).toBe(200);
+      expect((await change("unpublished", 0, versionId)).statusCode).toBe(200);
+      expect((await start("availability-existing")).json()).toEqual({
+        error: "APP_UNPUBLISHED",
+      });
+      expect(
+        (
+          await request(`/channels/web-chat/conversations/${existing.id}`)
+        ).json(),
+      ).toEqual({ error: "APP_UNPUBLISHED" });
+      expect((await otherStart()).statusCode).toBe(200);
+      expect(
+        (
+          await request("/platform/tenants/default/production", "operator", {
+            state: "suspended",
+            revision: before.revision,
+            reason: "Synthetic suspension",
+          })
+        ).statusCode,
+      ).toBe(200);
+      expect((await change("active", 1, versionId)).statusCode).toBe(200);
+      expect((await start("availability-restored")).json()).toEqual({
+        error: "PRODUCTION_NOT_ALLOWED",
+      });
+    } finally {
+      const app = await fixture.control.lifecycle.get(actor, appId);
+      if (app.availability.state !== "active")
+        await fixture.control.lifecycle.change(actor, appId, {
+          state: "active",
+          revision: app.availability.revision,
+          reason: "Restore fixture availability",
+        });
+      const scoped = await fixture.control.lifecycle.get(
+        actor,
+        appId,
+        versionId,
+      );
+      if (scoped.availability.state !== "active")
+        await fixture.control.lifecycle.change(actor, appId, {
+          state: "active",
+          revision: scoped.availability.revision,
+          version_id: versionId,
+          reason: "Restore fixture availability",
+        });
+    }
+  });
+  it("pauses anonymous admission without invalidating existing tokens and blocks withdrawn retries", async () => {
+    const { enhanced, approve, call } = await websiteSystem();
+    const actor = await system.control.options.identity.verify(tokens.admin);
+    const change = async (state: "active" | "paused" | "unpublished") => {
+      const current = await fixture.control.lifecycle.get(actor, appId);
+      return fixture.control.lifecycle.change(actor, appId, {
+        state,
+        revision: current.availability.revision,
+        reason: "Synthetic website availability review",
+      });
+    };
+    try {
+      expect((await approve()).statusCode).toBe(200);
+      const payload = { client_nonce: "e".repeat(64), locale: "en" };
+      const opened = await call("", payload);
+      expect(opened.statusCode).toBe(200);
+      const { token, view } = opened.json<{
+        token: string;
+        view: ChannelConversation;
+      }>();
+      const message = {
+        message_id: "a".repeat(32),
+        sequence: 1,
+        input: { type: "selection", choice_id: "1" },
+      };
+      await change("paused");
+      expect(
+        (await call("", { ...payload, client_nonce: "f".repeat(64) })).json(),
+      ).toEqual({ error: "APP_PAUSED" });
+      const continued = await call(`/${view.id}/messages`, message, token);
+      expect(continued.statusCode).toBe(200);
+      await change("unpublished");
+      expect(
+        (await call(`/${view.id}/messages`, message, token)).json(),
+      ).toEqual({ error: "APP_UNPUBLISHED" });
+      await change("active");
+      expect(
+        (await call(`/${view.id}/messages`, message, token)).json(),
+      ).toEqual(continued.json());
+    } finally {
+      const current = await fixture.control.lifecycle.get(actor, appId);
+      if (current.availability.state !== "active") await change("active");
+      await enhanced.app.close();
+    }
+  });
   it("allows an authenticated author's mock phone preview before verification without granting production execution", async () => {
     await fixture.pool.query(
       "UPDATE customer_onboarding SET status='draft',review_due_at=NULL WHERE customer_id='default'",

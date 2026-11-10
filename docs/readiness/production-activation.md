@@ -1,5 +1,40 @@
 # Scoped production activation
 
+## App and version availability
+
+Implemented in source; deployment is separate. See [OS deployment](../deployment.md)
+for the accepted live release. A tenant administrator manages the entire app in
+**App settings → Availability**, or one immutable publication in
+**Versions / Audit → Manage availability**. Every change requires a reason.
+
+| Action                        | New channel sessions                   | Existing channel sessions                      |
+| ----------------------------- | -------------------------------------- | ---------------------------------------------- |
+| Pause                         | Blocked                                | May continue                                   |
+| Unpublish                     | Blocked                                | Subsequent requests and cached retries blocked |
+| Resume / Restore availability | Allowed only when all other gates pass | Same                                           |
+
+App-wide restrictions override version availability. Version restrictions follow
+the session's pinned version, not the latest publication. Publishing another
+version does not clear either restriction. Authoring and draft simulation remain
+available. Immutable versions, bindings and audit records are retained; this is
+not deletion. Already-admitted work can finish; unpublishing is not cancellation.
+
+Availability never grants production approval, renews expired evidence, resumes
+tenant-wide suspension or enables a provider. Other apps' production grants are
+unchanged. There is no separate “deactivate” action: use Pause for new-session
+maintenance or Unpublish to withdraw channel access.
+
+The authenticated `GET` / `PUT /control/api/studio/apps/:appId/availability`
+accepts an optional `version_id`. PUT requires `state` (`active`, `paused` or
+`unpublished`), the current scope's `revision`, and a reason of 1–2,000 characters
+without credentials. Conflicting revisions return HTTP 409. Metadata is persisted
+transactionally with a scoped audit entry; no database migration is required.
+
+## Production authorization and historical qualification
+
+The dated records below describe earlier rollout states, not the current live
+inventory. The OS deployment guide is authoritative for the accepted installation.
+
 Release `20261109T212500Z-production-guidance` is deployed at
 https://servinexa.honestytech.cd with the additive activation schema and scoped
 production composition. No tenant was activated. Google SSO, HTTP Basic, signing
@@ -243,11 +278,11 @@ implicit union. Suspended or blocked records retain their history.
 
 All routes retain existing Google authorization and `Cache-Control: no-store`.
 
-| Route | Authorization |
-|---|---|
-| `GET /control/api/platform/production` | Current tenant member |
-| `GET /control/api/platform/tenants/:tenantId/production` | Operator or that tenant's member |
-| `POST /control/api/platform/tenants/:tenantId/production` | Approved operator only |
+| Route                                                     | Authorization                    |
+| --------------------------------------------------------- | -------------------------------- |
+| `GET /control/api/platform/production`                    | Current tenant member            |
+| `GET /control/api/platform/tenants/:tenantId/production`  | Operator or that tenant's member |
+| `POST /control/api/platform/tenants/:tenantId/production` | Approved operator only           |
 
 Activation request:
 

@@ -257,6 +257,45 @@ describe("restricted native Meta pilot on owned PostgreSQL", () => {
     expect(calls).toHaveLength(1);
     return (await outbox())[0]!;
   }
+  it("blocks paused new conversations and withdrawn queued sends before contacting Meta", async () => {
+    const actor = await system.identity.verify(CONTROL_TOKENS.admin);
+    const change = async (state: "active" | "paused" | "unpublished") => {
+      const current = await system.control.lifecycle.get(
+        actor,
+        config.application_id,
+      );
+      await system.control.lifecycle.change(actor, config.application_id, {
+        state,
+        revision: current.availability.revision,
+        reason: "Synthetic Meta availability review",
+      });
+    };
+    await change("paused");
+    await post(envelope([message("wamid.paused=")]));
+    await worker.runOnce();
+    expect(calls).toHaveLength(0);
+    expect(await outbox()).toHaveLength(0);
+    expect((await inbox())[0]!.code).toBe("APP_PAUSED");
+    await change("active");
+    replyStatus = 429;
+    replyBody = { error: { code: 130429 } };
+    await start();
+    expect((await outbox())[0]!.status).toBe("queued");
+    await change("unpublished");
+    now += 2;
+    await worker.runOnce();
+    expect(calls).toHaveLength(1);
+    expect((await outbox())[0]!.status).toBe("queued");
+    await change("active");
+    replyStatus = 200;
+    replyBody = {
+      messaging_product: "whatsapp",
+      messages: [{ id: "wamid.resumed=" }],
+    };
+    await worker.runOnce();
+    expect(calls).toHaveLength(2);
+    expect((await outbox())[0]!.status).toBe("accepted");
+  });
   it("verifies GET challenge and raw-body POST independently of demo bearer authentication", async () => {
     const query =
       "?hub.mode=subscribe&hub.verify_token=" +

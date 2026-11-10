@@ -21,11 +21,22 @@ import {
   type ChannelTranslations,
   type ConversationChannel,
   type WhatsAppOutbound,
+  type ApplicationAvailability,
+  type AvailabilityState,
 } from "@servinexa/contracts";
 import { ApiError } from "./api.js";
 
 export function controlMessage(code: string): string {
   const messages: Record<string, string> = {
+    APP_PAUSED:
+      "This app or version is paused. New sessions are temporarily unavailable.",
+    APP_UNPUBLISHED:
+      "This app or version is unpublished. Channel access is unavailable.",
+    AVAILABILITY_CONFLICT: "Availability changed. Reload before continuing.",
+    AVAILABILITY_UNCHANGED: "Availability is already in the selected state.",
+    NO_PUBLISHED_VERSION: "Publish a version before managing availability.",
+    INVALID_AVAILABILITY:
+      "Choose an availability action and enter a reason of at most 2,000 characters without credentials.",
     INVALID_WEBSITE_ORIGIN: "Enter an exact public HTTPS website origin without paths or wildcards.",
     INVALID_WEBSITE_SETTINGS: "Check the chat title, allowed websites and company privacy notice URL.",
     WEBSITE_SETTINGS_CONFLICT: "The website connection changed. Reload before continuing.",
@@ -265,6 +276,26 @@ export class ControlClient {
   versions(app: string, offset = 0) {
     return this.request<Page<StudioVersion>>(
       `/studio/apps/${app}/versions?offset=${offset}`,
+    );
+  }
+  availability(app: string, version_id?: string) {
+    return this.request<ApplicationAvailability>(
+      `/studio/apps/${app}/availability${version_id ? "?version_id=" + encodeURIComponent(version_id) : ""}`,
+    );
+  }
+  changeAvailability(
+    app: string,
+    source: {
+      state: AvailabilityState;
+      revision: number;
+      reason: string;
+      version_id?: string;
+    },
+  ) {
+    return this.request<ApplicationAvailability>(
+      `/studio/apps/${app}/availability`,
+      source,
+      "PUT",
     );
   }
   audit(app: string) {

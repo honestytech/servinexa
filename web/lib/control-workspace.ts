@@ -119,7 +119,12 @@ export class ControlWorkspace extends Api {
         bindings.items.find((binding) => binding.channel === "ussd")
           ?.service_key ?? "",
       status:
-        app.status === "archived" ? "paused" : app.version ? "active" : "draft",
+        app.status === "archived"
+          ? "paused"
+          : app.version
+            ? (app.availability?.state ?? "active")
+            : "draft",
+      availability: app.availability,
       created_at: app.created_at,
       updated_at: app.created_at,
       published_version: app.version,
@@ -440,11 +445,12 @@ export class ControlWorkspace extends Api {
     if (route === "/versions" && method === "GET") {
       return this.tablePage<
         StudioVersion,
-        { version: number; actor: string; published_at: number }
+        { id: string; version: number; actor: string; published_at: number }
       >(
         appPath + "/versions",
         url,
         (item) => ({
+          id: item.id,
           version: item.version,
           actor: item.published_by,
           published_at: item.published_at,
@@ -474,6 +480,7 @@ export class ControlWorkspace extends Api {
           actor: string;
           version: null;
           created_at: number;
+          details?: StudioAudit["details"];
         }
       >(
         appPath + "/audit",
@@ -484,6 +491,7 @@ export class ControlWorkspace extends Api {
           actor: item.actor_id,
           version: null,
           created_at: item.created_at,
+          details: item.details,
         }),
         ["created_at", "action", "actor", "version", "id"],
       );

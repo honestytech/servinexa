@@ -43,6 +43,25 @@ export interface StudioApplication {
   status: "active" | "archived";
   version: number;
   created_at: number;
+  availability?: AvailabilityRecord;
+  version_availability?: Record<string, AvailabilityRecord>;
+}
+export type AvailabilityState = "active" | "paused" | "unpublished";
+export interface AvailabilityRecord {
+  state: AvailabilityState;
+  revision: number;
+  changed_at: number | null;
+  changed_by: string | null;
+  reason: string;
+}
+export interface ApplicationAvailability {
+  application_id: string;
+  scope: "app" | "version";
+  version_id: string | null;
+  version: number;
+  availability: AvailabilityRecord;
+  application_availability: AvailabilityRecord;
+  binding_count: number;
 }
 export interface StudioDraft extends ExperienceDocument {
   id: string;
@@ -103,6 +122,13 @@ export interface StudioAudit {
   actor_id: string;
   resource_id: string;
   created_at: number;
+  details?: {
+    scope: "app" | "version";
+    version_id?: string;
+    previous_state: AvailabilityState;
+    state: AvailabilityState;
+    reason: string;
+  };
 }
 export interface Page<T> {
   items: T[];

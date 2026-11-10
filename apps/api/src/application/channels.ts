@@ -313,11 +313,18 @@ export class CanonicalChannels {
       this.options.production?.runtime ?? this.options.control.options.runtime
     );
   }
-  #guard<T>(
+  async #guard<T>(
     publication: ChannelPublication,
     actor: ControlIdentity | undefined,
+    session: ChannelSession | undefined,
     work: () => Promise<T>,
   ) {
+    await this.options.control.lifecycle.assertServing(
+      publication.tenant_id,
+      publication.application_id,
+      session?.version.id ?? publication.version.id,
+      !!session,
+    );
     if (!this.options.production) return work();
     if (!actor) reject(401, "AUTH_REQUIRED");
     return this.options.production.service.execute(publication, actor!, work);
@@ -543,6 +550,7 @@ export class CanonicalChannels {
               version: session.version,
             },
             actor,
+            session,
             async () => {
               const view = await openChannelView(
                 this.#runtime(),
@@ -636,7 +644,7 @@ export class CanonicalChannels {
       ),
     };
     return this.options.store.session(id, (current, save, reserve) =>
-      this.#guard(publication, principal, async () => {
+      this.#guard(publication, principal, current, async () => {
         if (
           current &&
           (current.owner !== owner ||
@@ -930,6 +938,12 @@ export class CanonicalChannels {
     this.#local();
     await this.#authorized(actor, appId, sessionId);
     return this.options.store.session(sessionId, async (session, save) => {
+      await this.options.control.lifecycle.assertServing(
+        session!.tenant_id,
+        session!.application_id,
+        session!.version.id,
+        true,
+      );
       const outbound = session!.outbound[outboundId];
       if (!outbound) return reject(404, "NOT_FOUND");
       if (outbound.status !== "queued") return outbound;

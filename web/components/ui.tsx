@@ -234,6 +234,7 @@ export function StatusBadge({
     "rejected",
     "suspended",
     "blocked",
+    "unpublished",
   ].includes(status);
   const waiting = ["pending", "submitted", "under_review"].includes(status);
   const warning =
@@ -583,13 +584,18 @@ export function Textarea({
 export function MessageBar({
   className,
   children,
+  intent: requestedIntent,
   ...props
-}: ComponentPropsWithoutRef<"div">) {
-  const intent = className?.includes("error")
-    ? "error"
-    : className?.includes("warning")
-      ? "warning"
-      : "success";
+}: ComponentPropsWithoutRef<"div"> & {
+  intent?: "info" | "success" | "warning" | "error";
+}) {
+  const intent =
+    requestedIntent ??
+    (className?.includes("error")
+      ? "error"
+      : className?.includes("warning")
+        ? "warning"
+        : "success");
   return (
     <FluentMessageBar
       {...props}

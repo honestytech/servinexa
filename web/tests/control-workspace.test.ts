@@ -221,4 +221,121 @@ describe("legacy customer UI canonical transport", () => {
     expect(result.items.map((item) => item.title)).toEqual(["Zulu"]);
     expect(result.total).toBe(2);
   });
+
+  it("retains canonical version IDs through numeric sorting and pagination for availability controls", async () => {
+    backend({
+      [`GET /studio/apps/${appId}/versions?limit=100&offset=0`]: page([
+        {
+          id: "version-three",
+          version: 3,
+          published_by: "Synthetic admin",
+          published_at: 30,
+        },
+        {
+          id: "version-one",
+          version: 1,
+          published_by: "Synthetic admin",
+          published_at: 10,
+        },
+        {
+          id: "version-two",
+          version: 2,
+          published_by: "Synthetic admin",
+          published_at: 20,
+        },
+      ]),
+    });
+    const result = await new ControlWorkspace(
+      "fixture-ui-token",
+      appId,
+    ).request<{
+      items: { id: string; version: number }[];
+      total: number;
+    }>("/versions?sort=version&order=asc&limit=1&offset=1");
+    expect(result.items).toMatchObject([{ id: "version-two", version: 2 }]);
+    expect(result.total).toBe(3);
+  });
+
+  it.each(["active", "paused", "unpublished"] as const)(
+    "projects app-level %s availability without equating publication with serving state",
+    async (state) => {
+      backend({
+        "GET /studio/apps?limit=100&offset=0": page([
+          {
+            ...app,
+            version: 3,
+            availability: {
+              state,
+              revision: 2,
+              changed_at: 1700000000,
+              changed_by: "Synthetic admin",
+              reason: "Synthetic reason",
+            },
+          },
+        ]),
+        [`GET /connect/apps/${appId}/bindings`]: page([]),
+      });
+      const result = await new ControlWorkspace("fixture-ui-token").request<{
+        items: { status: string; published_version: number }[];
+      }>("/apps");
+      expect(result.items).toMatchObject([
+        { status: state, published_version: 3 },
+      ]);
+    },
+  );
+
+  it("keeps an archived app paused even when its availability record is active", async () => {
+    backend({
+      "GET /studio/apps?limit=100&offset=0": page([
+        {
+          ...app,
+          status: "archived",
+          version: 3,
+          availability: {
+            state: "active",
+            revision: 2,
+            changed_at: 1700000000,
+            changed_by: "Synthetic admin",
+            reason: "Synthetic reason",
+          },
+        },
+      ]),
+      [`GET /connect/apps/${appId}/bindings`]: page([]),
+    });
+    const response = await new ControlWorkspace("fixture-ui-token").request<{
+      items: { status: string; published_version: number }[];
+    }>("/apps");
+    expect(response.items).toMatchObject([
+      { status: "paused", published_version: 3 },
+    ]);
+  });
+
+  it("preserves scoped availability audit reasons and canonical version references", async () => {
+    const details = {
+      scope: "version",
+      version_id: "immutable-version-two",
+      previous_state: "active",
+      state: "paused",
+      reason: "Exact audit reason\nSecond line",
+    };
+    backend({
+      [`GET /studio/apps/${appId}/audit`]: page([
+        {
+          id: "audit-entry",
+          action: "version.availability.paused",
+          actor_id: "Synthetic admin",
+          resource_id: "immutable-version-two",
+          created_at: 1700000000,
+          details,
+        },
+      ]),
+    });
+    const response = await new ControlWorkspace(
+      "fixture-ui-token",
+      appId,
+    ).request<{
+      items: { details: typeof details }[];
+    }>("/audit");
+    expect(response.items[0].details).toEqual(details);
+  });
 });

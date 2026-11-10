@@ -21,6 +21,7 @@ import {
   type StudioVersion,
 } from "@servinexa/contracts";
 import { TransitionEngine } from "@servinexa/runtime";
+import { ApplicationLifecycle } from "./application-lifecycle.js";
 
 export class ControlRejected extends Error {
   constructor(
@@ -56,6 +57,10 @@ export interface Workspace {
   audit: StudioAudit[];
 }
 export interface ControlRepository {
+  application(
+    tenant: string,
+    id: string,
+  ): Promise<StudioApplication | undefined>;
   applications(tenant: string): Promise<StudioApplication[]>;
   createApplication(app: StudioApplication, audit: StudioAudit): Promise<void>;
   workspace<T>(
@@ -117,10 +122,12 @@ export function page<T>(items: T[], offset: number, limit: number): Page<T> {
 }
 export class ControlPlane {
   readonly #validationKey: Uint8Array;
+  readonly lifecycle: ApplicationLifecycle;
   constructor(readonly options: ControlOptions) {
     if (options.validationKey.length < 32)
       throw new Error("Explicit sandbox validation key required");
     this.#validationKey = options.validationKey.slice();
+    this.lifecycle = new ApplicationLifecycle(options);
   }
   #public(value: unknown, configuration = false): void {
     if (

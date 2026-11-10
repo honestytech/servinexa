@@ -1,4 +1,91 @@
 export const frenchMessages: Record<string, string> = {
+  "App availability": "Disponibilité de l’application",
+  "App availability restored": "Disponibilité de l’application rétablie",
+  "App availability paused": "Disponibilité de l’application suspendue",
+  "App unpublished": "Application dépubliée",
+  "Version availability restored": "Disponibilité de la version rétablie",
+  "Version availability paused": "Disponibilité de la version suspendue",
+  "Version unpublished": "Version dépubliée",
+  "Version ID": "Identifiant de version",
+  "Availability controls are unavailable. Reload the workspace to try again.":
+    "Les contrôles de disponibilité sont indisponibles. Rechargez l’espace de travail pour réessayer.",
+  "App availability updated": "Disponibilité de l’application modifiée",
+  "Version availability updated": "Disponibilité de la version modifiée",
+  "Published version availability": "Disponibilité de la version publiée",
+  "Availability scope": "Portée de la disponibilité",
+  "Availability change": "Changement de disponibilité",
+  "{0} → {1}": "{0} → {1}",
+  "Manage availability: version changed {0}":
+    "Gérer la disponibilité : version modifiée le {0}",
+  "Version {0} availability": "Disponibilité de la version {0}",
+  Available: "Disponible",
+  Unpublished: "Dépublié",
+  unpublished: "dépublié",
+  "Pause availability": "Suspendre la disponibilité",
+  "Resume availability": "Reprendre la disponibilité",
+  "Restore availability": "Rétablir la disponibilité",
+  Unpublish: "Dépublier",
+  "Manage availability": "Gérer la disponibilité",
+  "Manage availability: version {0}": "Gérer la disponibilité : version {0}",
+  "Reload availability": "Recharger la disponibilité",
+  "Loading availability…": "Chargement de la disponibilité…",
+  "Updating availability…": "Mise à jour de la disponibilité…",
+  "Confirm: {0}": "Confirmer : {0}",
+  "{0} — {1}": "{0} — {1}",
+  "Channel bindings: {0}": "Liaisons de canaux : {0}",
+  "Latest publication": "Dernière publication",
+  "Latest publication: v{0}": "Dernière publication : v{0}",
+  "Last availability change": "Dernier changement de disponibilité",
+  "Last reason": "Dernier motif",
+  "No reason recorded": "Aucun motif enregistré",
+  "Reason for availability change": "Motif du changement de disponibilité",
+  "Required, up to 2,000 characters. Recorded in audit history.":
+    "Obligatoire, 2 000 caractères maximum. Enregistré dans le journal d’audit.",
+  "{0} / {1} characters": "{0} / {1} caractères",
+  "Only admins can change app metadata.":
+    "Seuls les administrateurs peuvent modifier les métadonnées de l’application.",
+  "Only tenant admins can change availability. You can inspect the status and history.":
+    "Seuls les administrateurs du compte peuvent modifier la disponibilité. Vous pouvez consulter l’état et l’historique.",
+  "Publish a version before managing availability. Saving a draft does not publish it.":
+    "Publiez une version avant de gérer la disponibilité. Enregistrer un brouillon ne le publie pas.",
+  "Publication stores an immutable version. Serving availability is a separate control, not production activation.":
+    "La publication conserve une version immuable. La disponibilité du service est un contrôle distinct, pas une activation en production.",
+  "Requests may proceed only when binding, authentication and still-valid production approval requirements also pass. Available does not mean production is activated.":
+    "Les requêtes ne sont autorisées que si les exigences de liaison, d’authentification et d’approbation de production toujours valide sont aussi satisfaites. Disponible ne signifie pas que la production est activée.",
+  "New channel sessions are blocked. Already admitted conversations may continue.":
+    "Les nouvelles sessions de canal sont bloquées. Les conversations déjà admises peuvent continuer.",
+  "New and existing channel requests are blocked. Already admitted in-flight operations cannot be cancelled.":
+    "Les requêtes de canal nouvelles et existantes sont bloquées. Les opérations en cours déjà admises ne peuvent pas être annulées.",
+  "Parent app availability: {0}":
+    "Disponibilité de l’application parente : {0}",
+  "App-level restrictions override this version’s availability. Changing this version never changes the app or other versions.":
+    "Les restrictions de l’application priment sur la disponibilité de cette version. Modifier cette version ne modifie jamais l’application ni les autres versions.",
+  "This applies to every published version of this app. A version’s own restrictions still apply.":
+    "Cela s’applique à toutes les versions publiées de cette application. Les restrictions propres à chaque version restent applicables.",
+  "Existing bindings are retained. Only still-valid approvals remain applicable; restoring availability does not publish a version or grant production permission.":
+    "Les liaisons existantes sont conservées. Seules les approbations toujours valides restent applicables ; rétablir la disponibilité ne publie pas de version et n’accorde aucune autorisation de production.",
+  "Unpublishing retains published version data, channel bindings and audit history. It is not deletion.":
+    "La dépublication conserve les données des versions publiées, les liaisons de canaux et le journal d’audit. Ce n’est pas une suppression.",
+  "Studio editing and draft simulations are unaffected. No publication or production permission is created by this action.":
+    "L’édition dans Studio et les simulations de brouillons restent inchangées. Cette action ne crée aucune publication ni autorisation de production.",
+  "Availability updated. Publications, bindings and production permissions were not changed.":
+    "Disponibilité mise à jour. Les publications, les liaisons et les autorisations de production n’ont pas été modifiées.",
+  "Availability refreshed. Review the current status before choosing an action.":
+    "Disponibilité rechargée. Vérifiez l’état actuel avant de choisir une action.",
+  "Availability changed or this action is no longer valid. Reload availability and review the current status. Your working edits are preserved.":
+    "La disponibilité a changé ou cette action n’est plus valide. Rechargez la disponibilité et vérifiez l’état actuel. Vos modifications de travail sont conservées.",
+  "This app or version is paused. New sessions are temporarily unavailable.":
+    "Cette application ou version est suspendue. Les nouvelles sessions sont temporairement indisponibles.",
+  "This app or version is unpublished. Channel access is unavailable.":
+    "Cette application ou version est dépubliée. L’accès aux canaux est indisponible.",
+  "Availability changed. Reload before continuing.":
+    "La disponibilité a changé. Rechargez avant de continuer.",
+  "Availability is already in the selected state.":
+    "La disponibilité est déjà dans l’état sélectionné.",
+  "Publish a version before managing availability.":
+    "Publiez une version avant de gérer la disponibilité.",
+  "Choose an availability action and enter a reason of at most 2,000 characters without credentials.":
+    "Choisissez une action de disponibilité et saisissez un motif de 2 000 caractères maximum, sans identifiants secrets.",
   General: "Général",
   Variables: "Variables",
   Integrations: "Intégrations",

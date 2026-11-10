@@ -1,6 +1,13 @@
 import { test, expect, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import type { StudioApplication, StudioTemplate } from "@servinexa/contracts";
+import type {
+  ApplicationAvailability,
+  ChannelBinding,
+  ChannelConversation,
+  StudioDraft,
+  StudioVersion,
+} from "@servinexa/contracts";
 import { fixtureMenu } from "../tests/fixtures";
 const adminToken = process.env.SERVINEXA_STUDIO_ADMIN_TOKEN;
 if (!adminToken?.startsWith("fixture-studio-admin-"))
@@ -137,6 +144,188 @@ async function publish(page: Page) {
     page.getByRole("button", { name: "Refresh data", exact: true }),
   ).toBeEnabled();
 }
+
+test("app and version availability has accessible confirmations and scoped channel enforcement", async ({
+  page,
+}, info) => {
+  const headers = { Authorization: `Bearer ${adminToken}` };
+  const api = "/servinexa-api/control/api";
+  const name = `Availability ${info.project.name}`;
+  const created = await page.request.post(`${api}/studio/apps`, {
+    headers,
+    data: { name, description: "Owned availability browser fixture" },
+  });
+  expect(created.status()).toBe(201);
+  const app = (await created.json()) as StudioApplication;
+  const appPath = `${api}/studio/apps/${app.id}`;
+  const saved = await page.request.post(`${appPath}/drafts`, {
+    headers,
+    data: {
+      title: "Availability publication",
+      base_version: 0,
+      definition: JSON.stringify({
+        schema_version: "1.1",
+        id: "availability.browser",
+        name,
+        entry: "start",
+        default_locale: "en",
+        variables: {},
+        capability_refs: {},
+        messages: { start: "Choose an option.", end: "Complete." },
+        nodes: {
+          start: {
+            type: "menu",
+            message: "start",
+            choices: [{ id: "1", label: "Finish", target: "end" }],
+          },
+          end: { type: "end", message: "end" },
+        },
+      }),
+      capabilities: "[]",
+      canvas: { positions: {}, names: {} },
+    },
+  });
+  expect(saved.status()).toBe(201);
+  const draft = (await saved.json()) as StudioDraft;
+  const published = await page.request.post(
+    `${appPath}/drafts/${draft.id}/publish`,
+    {
+      headers,
+      data: { revision: draft.revision },
+    },
+  );
+  expect(published.status()).toBe(200);
+  const version = (await published.json()) as StudioVersion;
+  const bound = await page.request.post(
+    `${api}/connect/apps/${app.id}/channel-bindings`,
+    {
+      headers,
+      data: {
+        channel: "web_chat",
+        version_id: version.id,
+        name: "Availability browser channel",
+      },
+    },
+  );
+  expect(bound.status()).toBe(200);
+  const binding = (await bound.json()) as ChannelBinding;
+  const start = (client_id: string) =>
+    page.request.post(`${api}/channels/web-chat/conversations`, {
+      headers,
+      data: { binding_id: binding.id, client_id, locale: "en" },
+    });
+  const opened = await start("existing");
+  expect(opened.status()).toBe(200);
+  const existing = (await opened.json()) as ChannelConversation;
+  await page.goto("/studio");
+  await connect(page);
+  await page
+    .getByRole("button", { name: `Open workspace for ${name}`, exact: true })
+    .click();
+  await navigate(page, "App settings");
+  await expect(
+    page.getByRole("heading", { name: "App availability", exact: true }),
+  ).toBeVisible();
+  const transition = async (label: string, reason: string) => {
+    await page.getByRole("button", { name: label, exact: true }).click();
+    const dialog = page.getByRole("dialog");
+    const confirm = dialog.getByRole("button", {
+      name: `Confirm: ${label}`,
+      exact: true,
+    });
+    await expect(confirm).toBeDisabled();
+    await page.keyboard.press("Tab");
+    expect(
+      await dialog.evaluate((element) =>
+        element.contains(document.activeElement),
+      ),
+    ).toBe(true);
+    const reasonField = dialog.getByRole("textbox", {
+      name: "Reason for availability change",
+      exact: true,
+    });
+    await expect(reasonField).toBeVisible();
+    await reasonField.fill(reason);
+    await expect(confirm).toBeEnabled();
+    await confirm.click();
+  };
+  await transition("Pause availability", "Browser maintenance review");
+  await expect(
+    page.getByRole("button", { name: "Resume availability", exact: true }),
+  ).toBeVisible();
+  expect(
+    (
+      (await (
+        await page.request.get(`${appPath}/availability`, { headers })
+      ).json()) as ApplicationAvailability
+    ).availability.state,
+  ).toBe("paused");
+  expect(await (await start("paused-new")).json()).toEqual({
+    error: "APP_PAUSED",
+  });
+  expect(
+    (
+      await page.request.get(
+        `${api}/channels/web-chat/conversations/${existing.id}`,
+        { headers },
+      )
+    ).status(),
+  ).toBe(200);
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  await page.screenshot({
+    path: info.outputPath("app-availability.png"),
+    fullPage: true,
+  });
+  await transition("Resume availability", "Browser availability restored");
+  await expect(
+    page.getByRole("button", { name: "Pause availability", exact: true }),
+  ).toBeVisible();
+  await navigate(page, "Versions / Audit");
+  await page
+    .getByRole("button", {
+      name: "Manage availability: version 1",
+      exact: true,
+    })
+    .click();
+  await expect(
+    page.getByRole("heading", { name: "Version 1 availability", exact: true }),
+  ).toBeVisible();
+  await transition("Unpublish", "Browser version withdrawal");
+  await expect(
+    page.getByRole("button", { name: "Restore availability", exact: true }),
+  ).toBeVisible();
+  expect(await (await start("withdrawn-new")).json()).toEqual({
+    error: "APP_UNPUBLISHED",
+  });
+  const scoped = (await (
+    await page.request.get(`${appPath}/availability?version_id=${version.id}`, {
+      headers,
+    })
+  ).json()) as ApplicationAvailability;
+  expect(scoped.application_availability.state).toBe("active");
+  expect(scoped.availability.state).toBe("unpublished");
+  await transition("Restore availability", "Browser version restored");
+  await expect(
+    page.getByRole("button", { name: "Unpublish", exact: true }),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  expect((await start("restored-new")).status()).toBe(200);
+  await page.reload();
+  await connect(page);
+  await page
+    .getByRole("button", { name: `Open workspace for ${name}`, exact: true })
+    .click();
+  await navigate(page, "App settings");
+  await expect(
+    page.getByText("Browser availability restored", { exact: true }),
+  ).toBeVisible();
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth,
+    ),
+  ).toBe(true);
+});
 
 test("Studio actions keep contextual icons, readable names and comfortable touch targets", async ({
   page,
