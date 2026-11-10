@@ -51,7 +51,6 @@ import {
   LogIn,
   Undo2,
   Redo2,
-  Pencil,
   FolderOpen,
 } from "lucide-react";
 import { useEditHistory } from "../lib/use-edit-history";
@@ -72,7 +71,6 @@ import {
   type StudioVersion,
 } from "@servinexa/contracts";
 import FlowSettings from "./flow-settings";
-import SharedVariables from "./shared-variables";
 import ExperienceCanvas from "./experience-canvas";
 import RuntimePhone from "./runtime-phone";
 import CanonicalUssdPanel from "./canonical-ussd";
@@ -490,12 +488,10 @@ export default function Dashboard({
   const [simulatorOpen, setSimulatorOpen] = useState(false);
   const [inspectorVisible, setInspectorVisible] = useState(true);
   const [flowSettingsOpen, setFlowSettingsOpen] = useState(false);
-  const [designerMode, setDesignerMode] = useState(false);
   const [canvasEditing, setCanvasEditing] = useState(false);
   const [apps, setApps] = useState<Application[] | null>(null);
   const [application, setApplication] = useState<Application | null>(null);
   useEffect(() => {
-    setDesignerMode(false);
     setFlowSettingsOpen(false);
   }, [application?.id]);
   const [settingsDirty, setSettingsDirty] = useState(false);
@@ -505,7 +501,7 @@ export default function Dashboard({
     generic: boolean;
   }>({ menu: null, experience: null, generic: false });
   const { menu, experience, generic } = editHistory.value;
-  const modernStudio = !!experience && (generic || designerMode);
+  const modernStudio = !!experience;
   const setMenu = (menu: MenuConfig | null) =>
     editHistory.reset((current) => ({ ...current, menu }));
   const setExperience = (experience: ExperienceDocument | null) =>
@@ -2186,18 +2182,14 @@ export default function Dashboard({
               )}
               <div
                 ref={studio}
-                className={`studio-grid${(generic || designerMode) && experience ? " modern-studio inspector-hidden" : inspectorVisible ? "" : " inspector-hidden"}`}
+                className={`studio-grid${modernStudio ? " modern-studio inspector-hidden" : inspectorVisible ? "" : " inspector-hidden"}`}
               >
                 <StudioInspector
-                  modern={!!experience && (generic || designerMode)}
-                  open={
-                    (generic || designerMode) && experience
-                      ? flowSettingsOpen
-                      : inspectorVisible
-                  }
+                  modern={modernStudio}
+                  open={modernStudio ? flowSettingsOpen : inspectorVisible}
                   onClose={() => setFlowSettingsOpen(false)}
                 >
-                  {(generic || designerMode) && experience ? (
+                  {experience ? (
                     <FlowSettings
                       document={experience}
                       editable={editable && !busy}
@@ -2219,21 +2211,6 @@ export default function Dashboard({
                       canonical={canonical}
                       selectedTab={inspectorTab}
                       onTab={setInspectorTab}
-                      settings={
-                        canonical && experience ? (
-                          <SharedVariables
-                            document={experience}
-                            client={
-                              api instanceof ControlWorkspace
-                                ? api.control
-                                : undefined
-                            }
-                            appId={application.id}
-                            editable={editable && !busy}
-                            onChange={updateExperience}
-                          />
-                        ) : undefined
-                      }
                       onChange={updateMenu}
                       onSelect={setSelected}
                       onJsonValidity={jsonValidity}
@@ -2340,21 +2317,7 @@ export default function Dashboard({
                         >
                           {ui("Redo canvas change")}
                         </Button>
-                        {!generic &&
-                          !designerMode &&
-                          canonical &&
-                          experience && (
-                            <Button
-                              type="button"
-                              iconOnly
-                              icon={<Pencil />}
-                              disabled={!editable || !!busy}
-                              onClick={() => setDesignerMode(true)}
-                            >
-                              {ui("Design on canvas")}
-                            </Button>
-                          )}
-                        {(generic || designerMode) && experience ? (
+                        {modernStudio ? (
                           <Button
                             type="button"
                             iconOnly
@@ -2394,7 +2357,7 @@ export default function Dashboard({
                         )}
                         <DialogButton
                           lang={language}
-                          iconOnly={!!experience && (generic || designerMode)}
+                          iconOnly={modernStudio}
                           className="primary simulator-launch"
                           disabled={
                             hasJsonErrors || (generic && issues.length > 0)
@@ -2405,11 +2368,10 @@ export default function Dashboard({
                         </DialogButton>
                       </div>
                     </div>
-                    {(generic || designerMode) && experience ? (
+                    {experience ? (
                       <ExperienceCanvas
                         key={application.id}
                         document={experience}
-                        startEditing={!generic ? selected : undefined}
                         selected={selected}
                         editable={editable && !busy}
                         onSelect={setSelected}
@@ -2438,26 +2400,6 @@ export default function Dashboard({
                         selected={selected}
                         onSelect={setSelected}
                         editable={canonical ? editable && !busy : true}
-                        {...(canonical && experience
-                          ? {
-                              positions: experience.canvas.positions,
-                              onPositions: (
-                                positions: Record<
-                                  string,
-                                  { x: number; y: number }
-                                >,
-                              ) => {
-                                editHistory.commit({
-                                  ...editHistory.value,
-                                  experience: {
-                                    ...experience,
-                                    canvas: { ...experience.canvas, positions },
-                                  },
-                                });
-                                setDirty(true);
-                              },
-                            }
-                          : {})}
                       />
                     )}
                   </section>

@@ -679,11 +679,23 @@ for (const kind of ["legacy", "canonical"] as const) {
       .click();
     await navigate(page, "Menu Studio");
     const canvas = page.getByRole("region", {
-      name: kind === "legacy" ? "Live menu graph" : "Experience canvas",
+      name: "Experience canvas",
       exact: true,
     });
     const nodes = canvas.locator(".react-flow__node");
     await expect(nodes).toHaveCount(ids.length);
+    await expect(
+      page.getByRole("button", { name: "Design on canvas", exact: true }),
+    ).toHaveCount(0);
+    await expect(
+      page.getByRole("button", { name: "Flow settings", exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("dialog", { name: "Edit step", exact: true }),
+    ).toHaveCount(0);
+    await expect(
+      page.getByRole("button", { name: "Save draft", exact: true }),
+    ).toBeDisabled();
     await expect
       .poll(() =>
         nodes.evaluateAll((items) => {
@@ -706,8 +718,8 @@ for (const kind of ["legacy", "canonical"] as const) {
       .toBe(false);
     if (kind === "legacy")
       await expect(
-        page.getByRole("textbox", { name: "Friendly name", exact: true }),
-      ).toHaveValue("usd_welcome");
+        canvas.getByText("usd_welcome", { exact: true }),
+      ).toBeVisible();
     const node = nodes.first();
     const position = () =>
       node.evaluate((item) => (item as HTMLElement).style.transform);

@@ -6,7 +6,8 @@ and uses Google SSO. Scoped production supports only explicitly approved,
 capability-free Web Chat; external providers remain disabled.
 
 Source: https://github.com/honestytech/servinexa. The canonical local checkout
-directory is `servinexa`.
+directory is `servinexa`. See the [OS deployment guide and diagram](docs/deployment.md)
+for the actual Linux services, containers, ports, storage and release procedure.
 
 The local [product normalization and rollout guide](docs/readiness/product-identity-normalization.md)
 documents the neutral `apps/api/src/bootstrap/`, `config/` and explicit `simulation/`
@@ -53,12 +54,14 @@ Local USSD controls are hidden in production; sandbox guidance remains unchanged
 This correction grants no production access and required no database migration.
 
 **Modern Studio (deployed):** current release
-`20261110T071700Z-modern-studio` adds direct canvas editing, compact icon controls,
+`20261110T074500Z-modern-studio` adds direct canvas editing, compact icon controls,
 global-only Flow settings, a separate phone simulator and a taller canvas without
 library attribution. The release preserves the existing production composition,
 Google authentication, HTTP Basic perimeter and customer data. No database
 migration, customer-flow publication, tenant activation or provider activation
-was performed. Private documents and anonymous website chat remain disabled.
+was performed. Existing legacy-compatible menus also open directly in the modern
+canvas, without an opt-in button, content conversion or automatic step-editor
+popup. Private documents and anonymous website chat remain disabled.
 
 **Private verification onboarding (implemented, not deployed):** the canonical
 Studio now supports business profiles, private document uploads and submission

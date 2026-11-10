@@ -48,6 +48,7 @@ Read them before making changes. Preserve them when adding features or refactori
 
 ## UI and accessibility
 
+- Canonical Studio is canvas-first for both new and existing menus, including legacy-compatible definitions. Never require a "Design on canvas" opt-in, menu conversion or publication just to show the modern canvas. Edit steps on the canvas, keep global Flow settings in the right drawer, and open the phone simulator separately. The older left-inspector layout rules below apply only to the frozen noncanonical reference UI.
 - Use Microsoft Fluent UI v2 React components, not a custom imitation or merely styled native dropdowns.
 - Do not author inline styles or JSX `style` props. Use reusable components, CSS classes, theme tokens, and class-based styling.
 - Preserve keyboard navigation, visible focus, meaningful accessible names, dialogs' focus management, screen-reader behavior, forced-colors support, enlarged text, and responsive reflow.

@@ -1,8 +1,10 @@
 # Servinexa documentation
 
 **Current product:** Servinexa is deployed at https://servinexa.honestytech.cd with
-restricted development authentication and simulated execution. See
-[product normalization and the gated rollout/rollback procedure](readiness/product-identity-normalization.md).
+Google authentication and restricted, capability-free production Web Chat.
+See the [OS deployment guide and diagram](deployment.md) for the actual Linux
+services, containers, ports, storage and release/rollback procedure. Historical
+[product normalization](readiness/product-identity-normalization.md) remains available.
 The following dated architecture/approval package remains historical context,
 not the current deployment status or authorization for additional live changes.
 
