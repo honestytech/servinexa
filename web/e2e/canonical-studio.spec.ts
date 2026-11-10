@@ -471,10 +471,11 @@ test("canvas-first editing opens settings on demand, edits steps, supports histo
     exact: true,
   });
   const bounds = (await drawer.boundingBox())!;
-  expect(bounds.x + bounds.width).toBeCloseTo(
-    (await page.evaluate(() => document.documentElement.clientWidth)) - 16,
-    0,
+  // Fluent's stable gutter changes the root layout box, not root clientWidth.
+  const layoutRight = await page.evaluate(
+    () => document.documentElement.getBoundingClientRect().right,
   );
+  expect(bounds.x + bounds.width).toBeCloseTo(layoutRight - 16, 0);
   await expect(
     page.getByRole("tab", { name: "Variables", exact: true }),
   ).toBeVisible();
