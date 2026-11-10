@@ -472,7 +472,7 @@ test("canvas-first editing opens settings on demand, edits steps, supports histo
   });
   const bounds = (await drawer.boundingBox())!;
   expect(bounds.x + bounds.width).toBeCloseTo(
-    page.viewportSize()!.width - 16,
+    (await page.evaluate(() => document.documentElement.clientWidth)) - 16,
     0,
   );
   await expect(
@@ -962,7 +962,7 @@ test("operator production controls record attested scope and suspend without cha
   ).toBeVisible();
 });
 
-test("imported 4308 restores in the legacy inspector, graph and server-mediated phone", async ({
+test("imported 4308 opens on the modern canvas and keeps server-mediated phone behavior", async ({
   page,
 }, testInfo) => {
   await page.goto("/studio");
@@ -972,9 +972,12 @@ test("imported 4308 restores in the legacy inspector, graph and server-mediated 
   });
   await expect(
     page.getByRole("heading", { name: "Menu inspector", exact: true }),
-  ).toBeAttached();
+  ).toHaveCount(0);
   await expect(
-    page.getByRole("region", { name: "Live menu graph", exact: true }),
+    page.getByRole("region", { name: "Experience canvas", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Flow settings", exact: true }),
   ).toBeVisible();
   await expect(page.locator(".app-shell .sidebar .brand")).toBeAttached();
   await save(page);
