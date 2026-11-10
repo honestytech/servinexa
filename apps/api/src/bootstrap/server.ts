@@ -8,6 +8,8 @@ import { createProductionPlatform } from "./production.js";
 import { verifyProductionSchema } from "./production-schema.js";
 import { verifyDocumentSchema } from "./document-schema.js";
 import { verifyWebsiteSchema } from "./website-schema.js";
+import { verifyBillingSchema } from "./billing-schema.js";
+import { verifySandboxSchema } from "./sandbox-schema.js";
 
 async function main() {
   const selected =
@@ -31,11 +33,16 @@ async function main() {
   try {
     await verifyDeploymentSchema(pool, config.deployment, keyDigest);
     if (config.google) await verifyGoogleSchema(pool);
-    if (selected.mode === "production") await verifyProductionSchema(pool);
+    if (selected.mode === "production") {
+      await verifyProductionSchema(pool);
+      await verifySandboxSchema(pool);
+    }
     if (selected.mode === "production" && selected.config.documents)
       await verifyDocumentSchema(pool);
     if (selected.mode === "production" && selected.config.websiteChat)
       await verifyWebsiteSchema(pool);
+    if (selected.mode === "production" && selected.config.billing)
+      await verifyBillingSchema(pool);
     app =
       selected.mode === "production"
         ? createProductionPlatform(pool, selected.config).app
@@ -58,11 +65,16 @@ async function main() {
       try {
         await verifyDeploymentSchema(pool, config.deployment, keyDigest);
         if (config.google) await verifyGoogleSchema(pool);
-        if (selected.mode === "production") await verifyProductionSchema(pool);
+        if (selected.mode === "production") {
+          await verifyProductionSchema(pool);
+          await verifySandboxSchema(pool);
+        }
         if (selected.mode === "production" && selected.config.documents)
           await verifyDocumentSchema(pool);
         if (selected.mode === "production" && selected.config.websiteChat)
           await verifyWebsiteSchema(pool);
+        if (selected.mode === "production" && selected.config.billing)
+          await verifyBillingSchema(pool);
         return {
           status: "ok",
           mode: selected.mode,

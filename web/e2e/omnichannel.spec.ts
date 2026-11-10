@@ -44,6 +44,7 @@ test("one publication through USSD, desktop/mobile Web Chat and signed WhatsApp;
   const app = await api<StudioApplication>("/studio/apps", {
     name: "Omnichannel browser " + info.project.name,
     description: "",
+    environment: "production",
   });
   const template = (await api<{ items: StudioTemplate[] }>("/studio/templates"))
     .items[1]!;

@@ -2,6 +2,13 @@
 
 **Status: proposal; no providers or deployment configuration changed.**
 
+This is the historical channel rollout proposal, not a live-channel inventory.
+The [accepted release](../deployment.md) remains capability-free Web Chat only;
+other channels require separate qualification. The current source's
+[Sandbox/Production and placement model](../environments-and-runtime-placement.md)
+supersedes the original development-environment terminology below. Local fixtures
+and provider test accounts are not live channel approval.
+
 ## Shared contract, independent workstreams
 
 Retain the canonical `InteractionEvent`/`InteractionResponse`, pinned release,
@@ -40,8 +47,12 @@ wrong-shortcode scope. Rollout gate: approved test gateway and measured profile.
 
 ## WhatsApp hybrid ownership
 
-**Recommended interpretation of PO-08:** support customer-owned assets with
-delegated platform access and platform-assisted onboarding/operation. Assistance
+**Current responsibility boundary:** the customer completes channel-provider
+registration, contracts, KYC and access approval directly with that provider.
+Servinexa verifies technical ingress, trusted routing and release authorization;
+it does not repeat provider KYC or open a workspace-verification case per channel.
+Support customer-owned assets with delegated platform access and technical
+connection assistance. Assistance
 does not establish platform ownership or a right to transfer every provider asset.
 Default each business to its own verified identity and scoped assets; avoid
 unapproved cross-business sharing/branding.
@@ -128,10 +139,13 @@ binding flag; no production-public embed until approved.
 
 ## Development, previews and protected production
 
-Development and production are named operating environments. Preview instances
-are isolated disposable namespaces with dummy data, no copied production
-credentials/SQLite/customer documents, allowlisted test egress, TTL and cleanup.
-Provider writes use dedicated test resources/accounts and explicit authorization.
+The product environments are **Sandbox** and **Production**, immutable per app;
+they are independent of Runtime placement. Authenticated Studio preview is
+document-free and mock-only, including when previewing a Production draft.
+It cannot use real provider credentials, external APIs or customer documents.
+Disposable development fixtures and any separately approved provider test
+resources are engineering infrastructure, not a third product environment or
+permission for real writes from Studio preview.
 
 Required production controls: retained source/release history, AI-assisted
 inspection, security/test checks, immutable
@@ -142,17 +156,22 @@ current solo workflow. Nothing in this plan configures production controls.
 
 ### When preview is enough versus staging exception
 
-| Test | Preview suitability | Dedicated stable staging needed when |
-|---|---|---|
-| Canonical/identity/tenant/UI/runtime concurrency | Isolated preview plus PostgreSQL fixtures sufficient. | Production-like recovery/performance must be exercised beyond disposable lifetime. |
-| External business capability | Mock plus authorized provider sandbox resources often sufficient. | Callback URL/IP/certificate allowlists are fixed; eventual consistency/reconciliation spans days; provider certification requires stable resources. |
-| WhatsApp | Fixtures/test account for contract behavior; temporary callback may be permissible. | Shared account callback would redirect production; review/templates/offboarding/invoice tests require stable account/URL and identities. |
-| Carrier USSD | Protocol fixtures sufficient for internal parity only. | Carrier certification needs assigned test code/network route and actual timing/encoding. |
+| Test                                             | Preview suitability                                                                 | Dedicated stable staging needed when                                                                                                                |
+| ------------------------------------------------ | ----------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Canonical/identity/tenant/UI/runtime concurrency | Isolated preview plus PostgreSQL fixtures sufficient.                               | Production-like recovery/performance must be exercised beyond disposable lifetime.                                                                  |
+| External business capability                     | Mock plus authorized provider sandbox resources often sufficient.                   | Callback URL/IP/certificate allowlists are fixed; eventual consistency/reconciliation spans days; provider certification requires stable resources. |
+| WhatsApp                                         | Fixtures/test account for contract behavior; temporary callback may be permissible. | Shared account callback would redirect production; review/templates/offboarding/invoice tests require stable account/URL and identities.            |
+| Carrier USSD                                     | Protocol fixtures sufficient for internal parity only.                              | Carrier certification needs assigned test code/network route and actual timing/encoding.                                                            |
 
 A staging exception is an explicit PO-06/PO-15 infrastructure/provider approval,
 not an automatic third environment or permission to use production credentials.
 
 ## Promotion, canary and rollback
+
+Sandbox-version promotion creates a separate Production draft with provenance,
+not an active release. Integrations, secrets, bindings, sessions and approvals
+are not copied. The following rollout controls apply only after separate
+Production review, publication, connection configuration and authorization.
 
 Promote the same reviewed artifact; bind production credentials separately.
 Pin schema/interpreter/subflow/locale/provider feature versions. Verify channel

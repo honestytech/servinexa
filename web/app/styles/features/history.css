@@ -1,0 +1,203 @@
+.history-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 23px;
+  min-width: 0;
+  container: history-records / inline-size;
+}
+.delivery-records {
+  min-width: 0;
+  container: history-records / inline-size;
+}
+.onboarding-grid,
+.onboarding-history,
+.document-row {
+  overflow-wrap: anywhere;
+}
+table.history-table {
+  table-layout: auto;
+  white-space: normal;
+}
+.history-table :is(th, td) {
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+.history-table th {
+  padding: 0;
+  color: var(--colorNeutralForeground1);
+  background: var(--colorNeutralBackground1);
+  text-transform: none;
+  letter-spacing: normal;
+}
+.history-table .fui-TableHeaderCell__button {
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 2.75rem;
+  padding: var(--space-2);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.history-mobile-column-label {
+  display: none;
+}
+.history-cell-label {
+  display: none;
+}
+.history-cell-content {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.history-table-controls,
+.history-pagination,
+.history-page-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.history-table-controls {
+  align-items: flex-end;
+  margin-bottom: var(--space-3);
+}
+.history-table-controls > label,
+.history-pagination > label {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+  max-width: 100%;
+}
+.history-table-controls select {
+  min-width: 0;
+  max-width: 100%;
+}
+.history-pagination {
+  justify-content: space-between;
+  margin-top: var(--space-3);
+}
+.history-pagination p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.history-mobile-sort {
+  display: none;
+}
+.draft-record-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.history-table button {
+  min-width: 0;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.history-table .pill {
+  max-width: 100%;
+  height: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.history-stack .history-table-scroll,
+.delivery-records .history-table-scroll {
+  margin: 0;
+  padding: 0;
+}
+@container history-records (max-width: 44rem) {
+  .history-mobile-sort {
+    display: flex;
+  }
+  .history-mobile-column-label {
+    display: inline;
+  }
+  .history-table thead [role="button"] {
+    display: none;
+  }
+  .history-table {
+    display: block;
+  }
+  .history-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .history-table tbody {
+    display: grid;
+    gap: var(--space-3);
+  }
+  .history-table tbody tr {
+    display: block;
+    border: 1px solid #e4e3ee;
+    border-radius: 0.5rem;
+    padding: var(--space-2);
+  }
+  .history-table tbody td {
+    display: grid;
+    grid-template-columns: minmax(0, 0.35fr) minmax(0, 0.65fr);
+    gap: var(--space-2);
+    height: auto;
+    padding: var(--space-2);
+    border: 0;
+  }
+  .history-cell-label {
+    display: block;
+    font-weight: 600;
+  }
+}
+@container history-records (max-width: 24rem) {
+  .history-table tbody td {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-1);
+  }
+}
+.table-scroll {
+  overflow-x: auto;
+  margin: 0 -23px -5px;
+  padding: 0 23px 5px;
+}
+table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+  font-size: var(--text-sm);
+  white-space: nowrap;
+}
+th {
+  font-weight: 500;
+  color: #98a0b1;
+  font-size: var(--text-sm);
+  text-transform: uppercase;
+  letter-spacing: 0.7px;
+  background: #fafbfe;
+  padding: 12px;
+  border-bottom: 1px solid #eceef5;
+}
+td {
+  padding: 16px 12px;
+  color: #7b859b;
+  border-bottom: 1px solid #f0f1f7;
+}
+td strong {
+  color: #646f88;
+  font-weight: 500;
+}
+tbody tr:last-child td {
+  border-bottom: 0;
+}
+.version-mark {
+  vertical-align: middle;
+}
+.live-pill {
+  margin-left: var(--space-2);
+}
+.delivery-error {
+  white-space: pre-wrap;
+  min-width: 170px;
+  max-width: 360px;
+  overflow-wrap: anywhere;
+}

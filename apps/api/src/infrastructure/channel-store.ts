@@ -9,7 +9,10 @@ import { ControlRejected } from "../application/control-plane.js";
 import { advisoryLockId } from "./postgres-journal.js";
 
 export class PostgresChannelStore implements ChannelStore {
-  constructor(private readonly pool: Pool, private readonly mode: "mock" | "production" = "mock") {}
+  constructor(
+    private readonly pool: Pool,
+    private readonly mode: "mock" | "production" = "mock",
+  ) {}
   async #publication(
     predicate: string,
     value: string,
@@ -19,7 +22,8 @@ export class PostgresChannelStore implements ChannelStore {
         `SELECT b.document binding,v.document version,a.id application_id,a.tenant_id
        FROM connect_bindings b JOIN studio_applications a ON a.id=b.application_id
        JOIN studio_versions v ON v.application_id=a.id AND v.id=b.version_id
-       WHERE ${predicate} AND a.document::jsonb->>'status'='active'`,
+       WHERE ${predicate} AND a.document::jsonb->>'status'='active'
+       ${this.mode === "production" ? "AND coalesce(a.document::jsonb->>'environment','production')='production'" : ""}`,
         [value],
       )
     ).rows[0] as
@@ -32,9 +36,15 @@ export class PostgresChannelStore implements ChannelStore {
       | undefined;
     if (!row) return undefined;
     const binding = JSON.parse(row.binding) as ChannelPublication["binding"];
-    if (this.mode === "production"
-      ? binding.execution_mode !== "production" || !binding.enabled || !!binding.local_active
-      : !binding.local_active || binding.enabled !== false || binding.execution_mode === "production")
+    if (
+      this.mode === "production"
+        ? binding.execution_mode !== "production" ||
+          !binding.enabled ||
+          !!binding.local_active
+        : !binding.local_active ||
+          binding.enabled !== false ||
+          binding.execution_mode === "production"
+    )
       return undefined;
     return {
       tenant_id: row.tenant_id,

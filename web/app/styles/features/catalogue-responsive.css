@@ -1,0 +1,66 @@
+@media (max-width: 1050px) {
+  .app-card-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .catalogue-hero {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 25px;
+  }
+  .app-settings-grid {
+    grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 760px) {
+  .catalogue-topbar {
+    padding: 20px;
+  }
+  .catalogue-topbar .brand {
+    font-size: var(--text-lg);
+  }
+  .catalogue-topbar .brand small {
+    font-size: var(--text-sm);
+  }
+  .catalogue-topbar .topbar-right {
+    gap: 8px;
+  }
+  .catalogue-content {
+    padding: 30px 20px;
+  }
+  .catalogue-hero h1 {
+    font-size: 2.25rem;
+  }
+  .catalogue-hero p {
+    font-size: var(--text-sm);
+  }
+  .catalogue-actions {
+    width: 100%;
+  }
+  .catalogue-actions button {
+    flex: 1;
+    font-size: var(--text-sm);
+  }
+  .app-card-grid {
+    grid-template-columns: 1fr;
+    gap: 18px;
+  }
+  .selected-app-bar {
+    padding: 13px 17px;
+    flex-wrap: wrap;
+    gap: 14px;
+  }
+  .selected-app-identity {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  .selected-app-bar label {
+    max-width: none;
+    width: 100%;
+  }
+  .app-availability-notice {
+    padding: 10px 17px;
+  }
+  .create-app-dialog {
+    padding: 23px;
+  }
+}

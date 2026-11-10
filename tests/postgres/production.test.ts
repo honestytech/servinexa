@@ -11,9 +11,15 @@ import {
 } from "vitest";
 import {
   canonicalJson,
+  DEFAULT_SANDBOX_LIMITS,
   type ChannelBinding,
   type ChannelConversation,
   type ProductionStatus,
+  type ControlIdentity,
+  type StudioApplication,
+  type StudioDraft,
+  type StudioVersion,
+  type ApplicationPromotion,
 } from "@servinexa/contracts";
 import { controlSystem } from "../control/support.js";
 import { CONTROL_TOKENS } from "../control/fixture-data.js";
@@ -30,6 +36,7 @@ import { PostgresPrivateDocuments } from "../../apps/api/src/infrastructure/priv
 describe("scoped production Web Chat on owned PostgreSQL", () => {
   let fixture: Awaited<ReturnType<typeof controlSystem>>,
     system: ReturnType<typeof createProductionPlatform>;
+  let seedActor: ControlIdentity;
   let binding: ChannelBinding,
     mockBinding: ChannelBinding,
     appId: string,
@@ -47,6 +54,12 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
     service_description: "Synthetic request intake",
   };
   const config = {
+    sandboxLimits: {
+      ...DEFAULT_SANDBOX_LIMITS,
+      applications: 1000,
+      preview_starts_per_day: 10000,
+      preview_requests_per_minute: 10000,
+    },
     google: {
       clientId: "production-fixture.apps.googleusercontent.com",
       clientSecret: "synthetic-secret-not-a-google-credential",
@@ -250,8 +263,14 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
       ),
     );
     const actor = await fixture.identity.verify(CONTROL_TOKENS.admin);
+    seedActor = actor;
     appId = (
-      await fixture.control.createApplication(actor, "Production fixture", "")
+      await fixture.control.createApplication(
+        actor,
+        "Production fixture",
+        "",
+        "production",
+      )
     ).id;
     const definition = {
       schema_version: "1.1",
@@ -400,6 +419,230 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
     await fixture?.app.close();
     await fixture?.pool.end();
   });
+  it("allows document-free sandbox testing but requires original approved KYC and separate production publication approval", async () => {
+    const { enhanced, approve } = await websiteSystem();
+    const call = (path: string, payload?: object) =>
+      enhanced.app.inject({
+        method: payload ? "POST" : "GET",
+        url: "/control/api" + path,
+        headers: { authorization: "Bearer " + tokens.admin },
+        ...(payload ? { payload } : {}),
+      });
+    try {
+      expect((await approve()).statusCode).toBe(200);
+      await fixture.pool.query(
+        "UPDATE customer_onboarding SET status='draft' WHERE customer_id='default'",
+      );
+      const created = await call("/studio/apps", {
+        name: "Unverified sandbox customer",
+        description: "",
+      });
+      expect(created.statusCode).toBe(201);
+      const sandbox = created.json<StudioApplication>();
+      expect(sandbox.environment).toBe("sandbox");
+      const actor = await enhanced.control.options.identity.verify(
+        tokens.admin,
+      );
+      const source = await enhanced.control.workspace(
+        actor,
+        appId,
+        (workspace) =>
+          workspace.versions.find((item) => item.id === versionId)!,
+      );
+      const document = {
+        definition: source.definition,
+        capabilities: source.capabilities,
+        canvas: source.canvas,
+      };
+      const saved = await call(`/studio/apps/${sandbox.id}/drafts`, {
+        ...document,
+        title: "No-document test",
+        base_version: 0,
+      });
+      expect(saved.statusCode).toBe(201);
+      const draft = saved.json<StudioDraft>();
+      const publication = await call(
+        `/studio/apps/${sandbox.id}/drafts/${draft.id}/publish`,
+        { revision: draft.revision },
+      );
+      expect(publication.statusCode).toBe(200);
+      const version = publication.json<StudioVersion>();
+      const preview = await call(
+        `/studio/apps/${sandbox.id}/simulations`,
+        document,
+      );
+      expect(preview.statusCode).toBe(201);
+      expect(preview.json().mode).toBe("mock");
+      expect(
+        (
+          await call(`/connect/apps/${sandbox.id}/channel-bindings`, {
+            channel: "web_chat",
+            version_id: version.id,
+            name: "Forbidden production binding",
+          })
+        ).json(),
+      ).toEqual({ error: "ENVIRONMENT_MISMATCH" });
+      const promotion = {
+        version_id: version.id,
+        reason: "Synthetic approved launch review",
+      };
+      expect(
+        (await call(`/studio/apps/${sandbox.id}/promotions`, promotion)).json(),
+      ).toEqual({ error: "PRODUCTION_VERIFICATION_REQUIRED" });
+      expect(
+        (
+          await call("/studio/apps", {
+            name: "Forbidden direct production",
+            description: "",
+            environment: "production",
+          })
+        ).json(),
+      ).toEqual({ error: "PRODUCTION_VERIFICATION_REQUIRED" });
+      await fixture.pool.query(
+        "UPDATE customer_onboarding SET status='approved' WHERE customer_id='default'",
+      );
+      const verification = (
+        await fixture.pool.query(
+          "SELECT revision,status,review_due_at FROM customer_onboarding WHERE customer_id='default'",
+        )
+      ).rows[0];
+      const promoted = await call(
+        `/studio/apps/${sandbox.id}/promotions`,
+        promotion,
+      );
+      expect(promoted.statusCode).toBe(200);
+      const target = promoted.json<ApplicationPromotion>();
+      expect(target.application).toMatchObject({
+        environment: "production",
+        version: 0,
+        source_application_id: sandbox.id,
+      });
+      expect(target.draft).toMatchObject({
+        status: "draft",
+        promoted_from: { version_id: version.id },
+      });
+      expect(
+        (
+          await call("/studio/apps", {
+            name: "Another app under the same verified workspace",
+            description: "",
+            environment: "production",
+          })
+        ).statusCode,
+      ).toBe(201);
+      expect(
+        (
+          await fixture.pool.query(
+            "SELECT revision,status,review_due_at FROM customer_onboarding WHERE customer_id='default'",
+          )
+        ).rows[0],
+      ).toEqual(verification);
+      const productionPublished = await call(
+        `/studio/apps/${target.application.id}/drafts/${target.draft.id}/publish`,
+        { revision: target.draft.revision },
+      );
+      expect(productionPublished.statusCode).toBe(200);
+      const bound = await call(
+        `/connect/apps/${target.application.id}/channel-bindings`,
+        {
+          channel: "web_chat",
+          version_id: productionPublished.json<StudioVersion>().id,
+          name: "Separately approved production",
+        },
+      );
+      expect(bound.statusCode).toBe(200);
+      expect(
+        (
+          await call("/channels/web-chat/conversations", {
+            binding_id: bound.json<ChannelBinding>().id,
+            client_id: "not-approved",
+            locale: "en",
+          })
+        ).json(),
+      ).toEqual({ error: "PRODUCTION_NOT_ALLOWED" });
+      expect(
+        (await call("/platform/production")).json<ProductionStatus>()
+          .production_allowed,
+      ).toBe(true);
+      await fixture.pool.query(
+        "UPDATE customer_documents SET expires_at=$1 WHERE customer_id='default'",
+        [now - 1],
+      );
+      expect(
+        (await call(`/studio/apps/${sandbox.id}/promotions`, promotion)).json(),
+      ).toEqual({ error: "PRODUCTION_VERIFICATION_REQUIRED" });
+      expect(
+        (await call(`/studio/apps/${sandbox.id}/simulations`, document)).json()
+          .mode,
+      ).toBe("mock");
+    } finally {
+      await enhanced.app.close();
+    }
+  });
+  it("does not accept metadata-only verification when private production documents are unavailable", async () => {
+    const outsider = await system.control.options.identity.verify(
+      tokens.outsider,
+    );
+    expect(
+      (
+        await fixture.pool.query(
+          "SELECT count(*)::int count FROM customer_documents WHERE customer_id='other'",
+        )
+      ).rows[0].count,
+    ).toBe(0);
+    const noDocuments = await system.control.createApplication(
+      outsider,
+      "First no-document sandbox",
+      "",
+    );
+    const source = await fixture.control.workspace(
+      seedActor,
+      appId,
+      (workspace) => workspace.versions.find((item) => item.id === versionId)!,
+    );
+    const document = {
+      definition: source.definition,
+      capabilities: source.capabilities,
+      canvas: source.canvas,
+    };
+    const firstDraft = await system.control.saveDraft(
+      outsider,
+      noDocuments.id,
+      { ...document, title: "First test", base_version: 0 },
+    );
+    expect(
+      (
+        await system.control.publish(
+          outsider,
+          noDocuments.id,
+          firstDraft.id,
+          firstDraft.revision,
+        )
+      ).version,
+    ).toBe(1);
+    expect(
+      (await system.control.simulate(outsider, noDocuments.id, document)).mode,
+    ).toBe("mock");
+    const actor = await system.control.options.identity.verify(tokens.admin);
+    const sandbox = await system.control.createApplication(
+      actor,
+      "Metadata-only production denial",
+      "",
+    );
+    const result = await system.app.inject({
+      method: "POST",
+      url: `/control/api/studio/apps/${sandbox.id}/promotions`,
+      headers: { authorization: "Bearer " + tokens.admin },
+      payload: {
+        version_id: versionId,
+        reason: "Metadata cannot authorize production",
+      },
+    });
+    expect(result.statusCode).toBe(503);
+    expect(result.json()).toEqual({
+      error: "PRODUCTION_DOCUMENTS_UNAVAILABLE",
+    });
+  });
   it("isolates app availability from other production grants and cannot resume suspended production", async () => {
     const actor = await system.control.options.identity.verify(tokens.admin);
     const document = await fixture.control.workspace(
@@ -409,9 +652,10 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
         workspace.versions.find((version) => version.id === versionId)!,
     );
     const other = await fixture.control.createApplication(
-      actor,
+      seedActor,
       "Independent production app",
       "",
+      "production",
     );
     const draft = await fixture.control.saveDraft(actor, other.id, {
       definition: document.definition,

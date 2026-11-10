@@ -5,7 +5,10 @@ import path from "node:path";
 import net from "node:net";
 import { Pool } from "pg";
 
-if (process.env.SERVINEXA_TEST_DATABASE_URL || process.env.SERVINEXA_DEMO_TEST_DATABASE_URL)
+if (
+  process.env.SERVINEXA_TEST_DATABASE_URL ||
+  process.env.SERVINEXA_DEMO_TEST_DATABASE_URL
+)
   throw new Error(
     "This runner always provisions its own disposable cluster; external URLs are refused",
   );
@@ -65,7 +68,9 @@ try {
   try {
     await administration.query("CREATE DATABASE servinexa_phase2");
     await administration.query("CREATE ROLE servinexa_demo LOGIN");
-    await administration.query("CREATE DATABASE servinexa_demo OWNER servinexa_demo");
+    await administration.query(
+      "CREATE DATABASE servinexa_demo OWNER servinexa_demo",
+    );
   } finally {
     await administration.end();
   }
@@ -79,13 +84,19 @@ try {
   console.log(
     `Owned disposable PostgreSQL cluster on loopback port ${port}; no external database URL used.`,
   );
-  if (process.argv.includes("--studio") || process.argv.includes("--browser") || process.argv.includes("--omnichannel-demo")) {
+  if (
+    process.argv.includes("--studio") ||
+    process.argv.includes("--browser") ||
+    process.argv.includes("--omnichannel-demo")
+  ) {
     const local = spawnSync(
       process.execPath,
       [
         "tests/control/local.ts",
         ...(process.argv.includes("--browser") ? ["--browser"] : []),
-        ...(process.argv.includes("--omnichannel-demo") ? ["--omnichannel-demo"] : []),
+        ...(process.argv.includes("--omnichannel-demo")
+          ? ["--omnichannel-demo"]
+          : []),
       ],
       {
         env: { ...env, NODE_ENV: "development" },
@@ -94,23 +105,45 @@ try {
     );
     if (local.status !== 0) throw new Error("Owned Studio fixture failed");
   } else {
-    const selected = process.argv.includes("--production")
-      ? ["tests/postgres/production.test.ts", "tests/postgres/platform.test.ts", "tests/postgres/google-auth.test.ts", "tests/postgres/channels.test.ts", "tests/postgres/private-demo.test.ts"]
-      : process.argv.includes("--google")
-      ? ["tests/postgres/google-auth.test.ts", "tests/postgres/private-demo.test.ts"]
-      : process.argv.includes("--private-demo")
-      ? ["tests/postgres/private-demo.test.ts"]
-      : process.argv.includes("--channels")
-      ? ["tests/postgres/channels.test.ts", "tests/postgres/ussd.test.ts", "tests/postgres/meta-whatsapp.test.ts"]
-      : process.argv.includes("--platform")
-      ? [
-          "tests/postgres/control.test.ts",
-          "tests/postgres/ussd.test.ts",
-          "tests/postgres/platform.test.ts",
-        ]
-      : process.argv.includes("--control")
-        ? ["tests/postgres/control.test.ts", "tests/postgres/lifecycle.test.ts"]
-        : [];
+    const selected = process.argv.includes("--sandbox")
+      ? ["tests/postgres/sandbox-limits.test.ts"]
+      : process.argv.includes("--billing")
+        ? ["tests/postgres/billing.test.ts"]
+        : process.argv.includes("--production")
+          ? [
+              "tests/postgres/production.test.ts",
+              "tests/postgres/platform.test.ts",
+              "tests/postgres/google-auth.test.ts",
+              "tests/postgres/channels.test.ts",
+              "tests/postgres/private-demo.test.ts",
+            ]
+          : process.argv.includes("--google")
+            ? [
+                "tests/postgres/google-auth.test.ts",
+                "tests/postgres/private-demo.test.ts",
+              ]
+            : process.argv.includes("--private-demo")
+              ? ["tests/postgres/private-demo.test.ts"]
+              : process.argv.includes("--channels")
+                ? [
+                    "tests/postgres/channels.test.ts",
+                    "tests/postgres/ussd.test.ts",
+                    "tests/postgres/meta-whatsapp.test.ts",
+                  ]
+                : process.argv.includes("--platform")
+                  ? [
+                      "tests/postgres/control.test.ts",
+                      "tests/postgres/ussd.test.ts",
+                      "tests/postgres/platform.test.ts",
+                    ]
+                  : process.argv.includes("--control")
+                    ? [
+                        "tests/postgres/control.test.ts",
+                        "tests/postgres/lifecycle.test.ts",
+                        "tests/postgres/environments.test.ts",
+                        "tests/postgres/sandbox-limits.test.ts",
+                      ]
+                    : [];
     const tests = spawnSync(
       "pnpm",
       [
@@ -126,28 +159,28 @@ try {
     if (tests.status !== 0)
       throw new Error("TypeScript PostgreSQL tests failed");
     if (!process.argv.includes("--private-demo")) {
-    const reference = spawnSync(
-      ".venv/bin/python",
-      [
-        "-m",
-        "pytest",
-        "-q",
-        ...(selected.length
-          ? ["tests/test_api.py", "tests/test_apps.py"]
-          : [
-              "tests/test_durable_execution.py",
-              "tests/test_invocation_migration.py",
-              "tests/test_http_capabilities.py",
-              "tests/test_actions.py",
-            ]),
-        ...(!selected.length || process.argv.includes("--platform")
-          ? ["tests/test_sessions.py", "tests/test_onboarding.py"]
-          : []),
-      ],
-      { env, stdio: "inherit" },
-    );
-    if (reference.status !== 0)
-      throw new Error("Frozen Python PostgreSQL reference tests failed");
+      const reference = spawnSync(
+        ".venv/bin/python",
+        [
+          "-m",
+          "pytest",
+          "-q",
+          ...(selected.length
+            ? ["tests/test_api.py", "tests/test_apps.py"]
+            : [
+                "tests/test_durable_execution.py",
+                "tests/test_invocation_migration.py",
+                "tests/test_http_capabilities.py",
+                "tests/test_actions.py",
+              ]),
+          ...(!selected.length || process.argv.includes("--platform")
+            ? ["tests/test_sessions.py", "tests/test_onboarding.py"]
+            : []),
+        ],
+        { env, stdio: "inherit" },
+      );
+      if (reference.status !== 0)
+        throw new Error("Frozen Python PostgreSQL reference tests failed");
     }
   }
 } finally {

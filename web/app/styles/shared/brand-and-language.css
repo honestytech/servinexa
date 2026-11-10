@@ -1,0 +1,93 @@
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 1.3125rem;
+  font-weight: 750;
+  letter-spacing: -0.9px;
+  text-decoration: none;
+  line-height: 1.2;
+}
+.brand-icon {
+  width: 37px;
+  height: 37px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--primary);
+  color: #fff;
+  border-radius: 11px;
+  box-shadow: 0 4px 12px #6455d728;
+}
+.brand-light {
+  font-weight: 400;
+}
+.brand small {
+  display: block;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  letter-spacing: 1.4px;
+  color: #8c93a4;
+  margin-top: 7px;
+}
+.language-control {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  box-sizing: border-box;
+  min-width: 0;
+  padding: 0.25rem;
+  border: 1px solid var(--colorNeutralStroke2);
+  border-radius: 0.75rem;
+  background: var(--colorNeutralBackground3);
+  gap: 0.25rem;
+  max-width: 100%;
+}
+.language-switcher .action-tooltip-target {
+  min-width: 0;
+  max-width: 100%;
+  flex: 1 1 auto;
+}
+.language-switcher .language-option {
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
+  min-height: 2.75rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid transparent;
+  border-radius: 0.5rem;
+  background: transparent;
+  color: var(--colorNeutralForeground2);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+.language-switcher .language-option:hover {
+  background: var(--colorNeutralBackground1Hover);
+  color: var(--colorNeutralForeground1);
+}
+.language-switcher .language-option[aria-pressed="true"] {
+  background: var(--colorBrandBackground2);
+  color: var(--colorBrandForeground1);
+  border-color: var(--colorBrandStroke1);
+  box-shadow: var(--shadow2);
+}
+.language-switcher .language-flag {
+  width: 1.75rem;
+  height: 1.1667rem;
+  border-radius: 0.125rem;
+  box-shadow: 0 0 0 1px var(--colorNeutralStroke1);
+  forced-color-adjust: none;
+}
+.onboarding-language {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: var(--space-3);
+}
+.onboarding-login > .language-switcher {
+  margin-bottom: var(--space-4);
+}
+@media (forced-colors: active) {
+  .language-switcher .language-option[aria-pressed="true"] {
+    outline: 2px solid Highlight;
+  }
+}

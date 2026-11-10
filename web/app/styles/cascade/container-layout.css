@@ -1,0 +1,136 @@
+/* Final cross-feature layout overrides, before system-preference rules. */
+@media (max-height: 900px) {
+  .sidebar-tip {
+    display: none;
+  }
+}
+@media (max-width: 760px) {
+  .main-area {
+    margin-left: 0;
+  }
+  .fui-FluentProvider .sidebar-toggle {
+    display: none;
+  }
+  .catalogue-topbar .brand small,
+  .login-story .brand small {
+    display: none;
+  }
+  .selected-app-bar label {
+    max-width: none;
+    width: 100%;
+  }
+  .page-heading {
+    flex-wrap: wrap;
+  }
+  .workflow-card button {
+    margin-left: 0;
+  }
+  .login-story {
+    padding: var(--space-5) var(--page-gutter);
+  }
+  .login-story > .eyebrow {
+    margin-top: var(--space-6);
+  }
+  .login-language {
+    position: static;
+    padding: var(--space-3) var(--page-gutter);
+    justify-self: end;
+  }
+  .login-form-area {
+    padding-top: var(--space-6);
+  }
+}
+@container workspace-header (max-width: 56rem) {
+  .workspace-header-content {
+    gap: var(--space-3);
+  }
+}
+@container workspace-header (max-width: 36rem) {
+  .workspace-header-content {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .workspace-header .topbar-right {
+    grid-column: 1 / -1;
+    justify-self: start;
+    flex-wrap: wrap;
+  }
+}
+@container workspace-header (max-width: 26rem) {
+  .workspace-header .topbar-right {
+    gap: var(--space-2);
+  }
+}
+@media (max-width: 760px) {
+  .workspace-header-content {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .workspace-header .mobile-menu {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .workspace-header .selected-app-bar {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .workspace-header .topbar-right {
+    grid-column: 1 / -1;
+  }
+}
+@container workspace (max-width: 42rem) {
+  .studio-grid.modern-studio {
+    --studio-panel-height: clamp(36rem, 82dvh, 64rem);
+  }
+  .integration-stack > fieldset {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .studio-grid,
+  .studio-previews {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .studio-grid > .graph-panel {
+    height: auto;
+  }
+  .studio-grid > .editor-panel {
+    height: var(--studio-panel-height);
+  }
+  .editor-panel [role="tabpanel"]:not([hidden]) {
+    max-height: none;
+  }
+  .graph-canvas {
+    flex: auto;
+    height: clamp(20rem, 56dvh, 32rem);
+    min-height: 20rem;
+  }
+  .simulator-panel {
+    display: block;
+  }
+  .overview-grid,
+  .ai-grid,
+  .app-settings-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ai-guide {
+    display: block;
+  }
+  .page-heading,
+  .workflow-card,
+  .compose-footer {
+    flex-wrap: wrap;
+  }
+}
+@container workspace (max-width: 24rem) {
+  .toolbar-actions,
+  .catalogue-actions {
+    flex-wrap: wrap;
+  }
+  .toolbar-actions > .action-tooltip-target,
+  .draft-bar > .action-tooltip-target,
+  .toolbar-actions > .action-tooltip-target > button {
+    width: 100%;
+  }
+}
+@container workspace (max-width: 20rem) {
+  .metric-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

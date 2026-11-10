@@ -1,22 +1,27 @@
 # Phase 4: local canonical control plane
 
+> Historical Phase 4 scope and validation. Later phases and the
+> [accepted deployment](../deployment.md) supersede the Python-backed services
+> and local-only rollout status below. Python is now a frozen reference, not a
+> deployed page/API backend. See the [current architecture](../../ARCHITECTURE.md).
+
 ## Inventory and migration decisions
 
-Python remains a frozen reference and continues serving the existing legacy pages.
+During Phase 4, Python remained the reference and served the existing legacy pages.
 The new canonical control plane uses `/control/api`, never a USSD compatibility facade.
 
-| Python routes | Existing consumers | Phase 4 treatment |
-| --- | --- | --- |
-| `/admin/api/me`, `/apps` GET/POST/PATCH | dashboard, app-catalogue, app-settings | Refactor into tenant identity and phone-free business applications. |
-| `/menu` GET/PUT, `/drafts` GET/POST/DELETE, `/drafts/{id}/publish`, `/versions` | dashboard, menu-editor, menu-graph, history-table | Replace legacy menu documents with validated canonical experiences, independently stored canvas metadata and immutable publications. |
-| `/preview` | trusted-preview, phone-simulator | Replace single-node rendering with authorized, durable canonical mock simulation. No channel transport. |
-| `/integrations/test` | integrations-editor, integration-test, request-fields | Reuse Phase 3 configuration validation; configuration does not approve egress or dispatch. Local mock testing uses the existing trusted journal. Real HTTP activation stays disabled. |
-| `/auth/config`, `/auth/exchange` | shared SSO client, both portal login screens | Preserve existing Python OIDC code/PKCE/state/nonce flow. New identity port is independently verified; local development credentials are explicitly non-production. Production OIDC adapter/cutover is deferred. |
-| `/operator/me`, `/customers` | operator page, customer-review | Add separate canonical operator identity and tenant directory. Do not equate operator grants with tenant editor/publisher grants. |
-| `/onboarding` GET/PUT/submit, documents upload/download/delete; `/customers/{id}`/review/documents/members | customer-onboarding, customer-review | Keep Python-backed: jurisdiction checklists, revision checks, private object storage, retention/expiry, invitation/verified-email binding and approval audits must migrate together, not through placeholder approvals. |
-| `/ai/propose`, `/ai/explain`, `/ai/credits`; customer credits/reconcile | ai-assistant, dashboard, credit-management | Keep Python-backed: provider calls, prepaid reservation, immutable rate snapshots, usage-unknown recovery and ledger reconciliation require a separate accounting milestone. No dummy balances or payment activation. |
-| `/overview`, `/audit`, `/outbox` GET/retry | dashboard, history-table | Canonical application audit is new; worker-global USSD counters and legacy completion outbox stay Python-backed. Do not relabel them canonical usage. |
-| `/api/v1/ussd/endpoint` | carrier XML-RPC | Deferred transport/cutover. No WhatsApp/Web Chat adapters or Network. |
+| Python routes                                                                                              | Existing consumers                                    | Phase 4 treatment                                                                                                                                                                                                       |
+| ---------------------------------------------------------------------------------------------------------- | ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/admin/api/me`, `/apps` GET/POST/PATCH                                                                    | dashboard, app-catalogue, app-settings                | Refactor into tenant identity and phone-free business applications.                                                                                                                                                     |
+| `/menu` GET/PUT, `/drafts` GET/POST/DELETE, `/drafts/{id}/publish`, `/versions`                            | dashboard, menu-editor, menu-graph, history-table     | Replace legacy menu documents with validated canonical experiences, independently stored canvas metadata and immutable publications.                                                                                    |
+| `/preview`                                                                                                 | trusted-preview, phone-simulator                      | Replace single-node rendering with authorized, durable canonical mock simulation. No channel transport.                                                                                                                 |
+| `/integrations/test`                                                                                       | integrations-editor, integration-test, request-fields | Reuse Phase 3 configuration validation; configuration does not approve egress or dispatch. Local mock testing uses the existing trusted journal. Real HTTP activation stays disabled.                                   |
+| `/auth/config`, `/auth/exchange`                                                                           | shared SSO client, both portal login screens          | Preserve existing Python OIDC code/PKCE/state/nonce flow. New identity port is independently verified; local development credentials are explicitly non-production. Production OIDC adapter/cutover is deferred.        |
+| `/operator/me`, `/customers`                                                                               | operator page, customer-review                        | Add separate canonical operator identity and tenant directory. Do not equate operator grants with tenant editor/publisher grants.                                                                                       |
+| `/onboarding` GET/PUT/submit, documents upload/download/delete; `/customers/{id}`/review/documents/members | customer-onboarding, customer-review                  | Keep Python-backed: jurisdiction checklists, revision checks, private object storage, retention/expiry, invitation/verified-email binding and approval audits must migrate together, not through placeholder approvals. |
+| `/ai/propose`, `/ai/explain`, `/ai/credits`; customer credits/reconcile                                    | ai-assistant, dashboard, credit-management            | Keep Python-backed: provider calls, prepaid reservation, immutable rate snapshots, usage-unknown recovery and ledger reconciliation require a separate accounting milestone. No dummy balances or payment activation.   |
+| `/overview`, `/audit`, `/outbox` GET/retry                                                                 | dashboard, history-table                              | Canonical application audit is new; worker-global USSD counters and legacy completion outbox stay Python-backed. Do not relabel them canonical usage.                                                                   |
+| `/api/v1/ussd/endpoint`                                                                                    | carrier XML-RPC                                       | Deferred transport/cutover. No WhatsApp/Web Chat adapters or Network.                                                                                                                                                   |
 
 The reference files inspected are `ussd_app/api/{admin,identity,onboarding}.py`,
 `infrastructure/{store,onboarding,credits,identity}.py`, the Phase 3 connector
@@ -61,21 +66,21 @@ tenant-filtered; simulations are additionally bound to their creating actor.
 `admin` is the local tenant publisher/application-administrator role, not a
 platform operator.
 
-| Module | Method and path | Behavior and authority |
-| --- | --- | --- |
-| Platform | `GET /auth/config`, `GET /platform/me` | Explicit development/non-production status; authenticated identity. |
-| Platform | `GET`, `POST /platform/tenants` | Operator-only paginated directory and local registration. Registration creates a draft onboarding gate, not approval. |
-| Studio | `GET /studio/templates`, `GET /studio/apps` | Tenant-reader templates and paginated applications. |
-| Studio | `POST /studio/apps`, `GET`, `PATCH /studio/apps/:appId` | Admin creation/update/archive; tenant-reader retrieval. No shortcode required. |
-| Studio | `POST /studio/apps/:appId/validate` | Strict canonical and semantic validation, including references, policies and canvas ownership. Available to tenant readers. |
-| Studio | `GET`, `POST /studio/apps/:appId/drafts`, `PUT`, `DELETE /studio/apps/:appId/drafts/:id` | Reader listing; editor/admin saves with base-version/revision checks and audited unpublished deletion. |
-| Studio | `POST /studio/apps/:appId/drafts/:id/publish` | Admin-only validated, idempotent immutable local publication. |
-| Studio | `GET /studio/apps/:appId/versions`, `GET /studio/apps/:appId/versions/:id`, `GET /studio/apps/:appId/audit` | Tenant-reader version/history/audit retrieval. |
-| Studio/Runtime | `POST /studio/apps/:appId/simulations`, `GET /studio/apps/:appId/simulations/:id` | Editor/admin durable mock preparation and actor-owned restoration. |
-| Studio/Runtime | `POST /studio/apps/:appId/simulations/:id/input`, `/confirm`, `/execute` | Revision/turn receipts, actor/input-bound evidence and trusted one-attempt mock claims/results. |
-| Connect | `GET`, `POST /connect/apps/:appId/integrations` | Reader listing; editor/admin typed mock or disabled HTTP configuration. Server owns tenant/capability association and activation flags. |
-| Connect | `POST /connect/apps/:appId/integrations/:id/test` | Authorized mock simulation; HTTP returns `503 HTTP_ACTIVATION_DISABLED`. |
-| Connect | `GET`, `POST /connect/apps/:appId/bindings` | Reader listing; admin configuration of inert metadata only. No channel allocation or transport. |
+| Module         | Method and path                                                                                             | Behavior and authority                                                                                                                  |
+| -------------- | ----------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| Platform       | `GET /auth/config`, `GET /platform/me`                                                                      | Explicit development/non-production status; authenticated identity.                                                                     |
+| Platform       | `GET`, `POST /platform/tenants`                                                                             | Operator-only paginated directory and local registration. Registration creates a draft onboarding gate, not approval.                   |
+| Studio         | `GET /studio/templates`, `GET /studio/apps`                                                                 | Tenant-reader templates and paginated applications.                                                                                     |
+| Studio         | `POST /studio/apps`, `GET`, `PATCH /studio/apps/:appId`                                                     | Admin creation/update/archive; tenant-reader retrieval. No shortcode required.                                                          |
+| Studio         | `POST /studio/apps/:appId/validate`                                                                         | Strict canonical and semantic validation, including references, policies and canvas ownership. Available to tenant readers.             |
+| Studio         | `GET`, `POST /studio/apps/:appId/drafts`, `PUT`, `DELETE /studio/apps/:appId/drafts/:id`                    | Reader listing; editor/admin saves with base-version/revision checks and audited unpublished deletion.                                  |
+| Studio         | `POST /studio/apps/:appId/drafts/:id/publish`                                                               | Admin-only validated, idempotent immutable local publication.                                                                           |
+| Studio         | `GET /studio/apps/:appId/versions`, `GET /studio/apps/:appId/versions/:id`, `GET /studio/apps/:appId/audit` | Tenant-reader version/history/audit retrieval.                                                                                          |
+| Studio/Runtime | `POST /studio/apps/:appId/simulations`, `GET /studio/apps/:appId/simulations/:id`                           | Editor/admin durable mock preparation and actor-owned restoration.                                                                      |
+| Studio/Runtime | `POST /studio/apps/:appId/simulations/:id/input`, `/confirm`, `/execute`                                    | Revision/turn receipts, actor/input-bound evidence and trusted one-attempt mock claims/results.                                         |
+| Connect        | `GET`, `POST /connect/apps/:appId/integrations`                                                             | Reader listing; editor/admin typed mock or disabled HTTP configuration. Server owns tenant/capability association and activation flags. |
+| Connect        | `POST /connect/apps/:appId/integrations/:id/test`                                                           | Authorized mock simulation; HTTP returns `503 HTTP_ACTIVATION_DISABLED`.                                                                |
+| Connect        | `GET`, `POST /connect/apps/:appId/bindings`                                                                 | Reader listing; admin configuration of inert metadata only. No channel allocation or transport.                                         |
 
 The implementation is a modular monolith, not separate services or workspace
 packages for each API module. `apps/api/src/application/control-plane.ts` holds
@@ -169,27 +174,27 @@ unique Next build directories and actual API/PostgreSQL, not route mocks.
 
 Created:
 
-| Area | Files |
-| --- | --- |
-| Contracts | `packages/contracts/src/control-plane.ts` |
-| Application/HTTP | `apps/api/src/application/control-plane.ts`, `apps/api/src/http/control-plane.ts` |
-| Infrastructure | `apps/api/src/infrastructure/control-schema.ts`, `control-repository.ts`, `control-identity.ts`, `control-integrations.ts`, `studio-runtime.ts` |
-| Explicit local migration | `apps/api/migrations/0001_control_plane.sql` |
-| Shared client | `packages/api-client/package.json`, `tsconfig.json`, `tsconfig.build.json`, `src/index.ts`, `src/control.ts`, `src/api.ts`, `src/sso.ts` (the last two reuse the existing implementation) |
-| Customer UI | `web/app/studio/page.tsx`, `web/app/studio/studio.css`, `web/components/canonical-studio.tsx`, `web/components/experience-canvas.tsx` |
-| Operator UI | `admin-web/app/platform/page.tsx` |
-| Tests/demo | `apps/api/src/control-identity.test.ts`, `tests/control/fixture-data.ts`, `support.ts`, `local.ts`, `reference.py`, `tests/postgres/control.test.ts`, `web/playwright.studio.config.ts`, `web/e2e/canonical-studio.spec.ts` |
-| Report | `docs/architecture/typescript-phase-4.md` |
+| Area                     | Files                                                                                                                                                                                                                       |
+| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Contracts                | `packages/contracts/src/control-plane.ts`                                                                                                                                                                                   |
+| Application/HTTP         | `apps/api/src/application/control-plane.ts`, `apps/api/src/http/control-plane.ts`                                                                                                                                           |
+| Infrastructure           | `apps/api/src/infrastructure/control-schema.ts`, `control-repository.ts`, `control-identity.ts`, `control-integrations.ts`, `studio-runtime.ts`                                                                             |
+| Explicit local migration | `apps/api/migrations/0001_control_plane.sql`                                                                                                                                                                                |
+| Shared client            | `packages/api-client/package.json`, `tsconfig.json`, `tsconfig.build.json`, `src/index.ts`, `src/control.ts`, `src/api.ts`, `src/sso.ts` (the last two reuse the existing implementation)                                   |
+| Customer UI              | `web/app/studio/page.tsx`, `web/app/studio/studio.css`, `web/components/canonical-studio.tsx`, `web/components/experience-canvas.tsx`                                                                                       |
+| Operator UI              | `admin-web/app/platform/page.tsx`                                                                                                                                                                                           |
+| Tests/demo               | `apps/api/src/control-identity.test.ts`, `tests/control/fixture-data.ts`, `support.ts`, `local.ts`, `reference.py`, `tests/postgres/control.test.ts`, `web/playwright.studio.config.ts`, `web/e2e/canonical-studio.spec.ts` |
+| Report                   | `docs/architecture/typescript-phase-4.md`                                                                                                                                                                                   |
 
 Modified:
 
-| Area | Files |
-| --- | --- |
-| Workspace/tooling | `package.json`, `pnpm-lock.yaml`, `tsconfig.json`, `tsconfig.base.json`, `vitest.config.ts`, `vitest.postgres.config.ts` |
-| Public source resolution | `packages/contracts/package.json`, `packages/runtime/package.json` |
-| Existing entry points | `packages/contracts/src/index.ts`, `apps/api/src/app.ts` |
-| Frontend integration | `web/package.json`, `admin-web/package.json`, `web/next.config.ts`, `admin-web/next.config.ts`, `web/lib/api.ts`, `web/lib/sso.ts`, `web/lib/messages-fr.ts`, `web/components/dashboard.tsx`, `admin-web/app/page.tsx`, `web/tests/operator.test.tsx` |
-| Owned test runner | `tests/postgres/run.ts` |
+| Area                     | Files                                                                                                                                                                                                                                                 |
+| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Workspace/tooling        | `package.json`, `pnpm-lock.yaml`, `tsconfig.json`, `tsconfig.base.json`, `vitest.config.ts`, `vitest.postgres.config.ts`                                                                                                                              |
+| Public source resolution | `packages/contracts/package.json`, `packages/runtime/package.json`                                                                                                                                                                                    |
+| Existing entry points    | `packages/contracts/src/index.ts`, `apps/api/src/app.ts`                                                                                                                                                                                              |
+| Frontend integration     | `web/package.json`, `admin-web/package.json`, `web/next.config.ts`, `admin-web/next.config.ts`, `web/lib/api.ts`, `web/lib/sso.ts`, `web/lib/messages-fr.ts`, `web/components/dashboard.tsx`, `admin-web/app/page.tsx`, `web/tests/operator.test.tsx` |
+| Owned test runner        | `tests/postgres/run.ts`                                                                                                                                                                                                                               |
 
 No Python implementation, existing operational schema/migration, cloud resource
 or deployment script was changed for this milestone. Browser diagnostics stay
@@ -197,16 +202,16 @@ in the session artifact directory, not application source.
 
 ### Measured verification and equivalence
 
-| Command/coverage | Result |
-| --- | --- |
-| Frozen workspace install | Passed for all seven projects; final reproducibility check also passed with lifecycle scripts disabled. |
-| `pnpm verify` | Strict package/API/root checks, ESLint with zero warnings, and **224** unit/contract/Runtime/REST equivalence tests passed. |
-| Both frontend `typecheck` scripts | Passed. |
-| `pnpm build:frontends` | Both Next.js production builds passed, including `/studio` and `/platform`. |
-| Existing customer frontend suite | **106 passed**, including legacy API, SSO-dependent operator, authoring, permissions, onboarding, credits and dirty-edit safeguards. The relocated operator SSO mock was updated to the shared package. |
-| `pnpm test:postgres` | **110 passed**: 37 durable, 56 HTTP and 17 new control-plane tests, on an owned actual PostgreSQL cluster. **163** frozen Python durable/migration/HTTP/action tests passed. |
-| Final `pnpm test:control` | All **17** control-plane tests passed after adding credential-in-static-header and credential-reference cases; **33** frozen Python API/application tests passed. These 17 overlap the full PostgreSQL run. |
-| Final `pnpm test:studio` | **4 passed**: actual desktop/mobile read/publication and write-confirmation/French/operator-denial workflows. Draft restoration, result display, dialog keyboard focus containment and no horizontal overflow passed. |
+| Command/coverage                  | Result                                                                                                                                                                                                                |
+| --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Frozen workspace install          | Passed for all seven projects; final reproducibility check also passed with lifecycle scripts disabled.                                                                                                               |
+| `pnpm verify`                     | Strict package/API/root checks, ESLint with zero warnings, and **224** unit/contract/Runtime/REST equivalence tests passed.                                                                                           |
+| Both frontend `typecheck` scripts | Passed.                                                                                                                                                                                                               |
+| `pnpm build:frontends`            | Both Next.js production builds passed, including `/studio` and `/platform`.                                                                                                                                           |
+| Existing customer frontend suite  | **106 passed**, including legacy API, SSO-dependent operator, authoring, permissions, onboarding, credits and dirty-edit safeguards. The relocated operator SSO mock was updated to the shared package.               |
+| `pnpm test:postgres`              | **110 passed**: 37 durable, 56 HTTP and 17 new control-plane tests, on an owned actual PostgreSQL cluster. **163** frozen Python durable/migration/HTTP/action tests passed.                                          |
+| Final `pnpm test:control`         | All **17** control-plane tests passed after adding credential-in-static-header and credential-reference cases; **33** frozen Python API/application tests passed. These 17 overlap the full PostgreSQL run.           |
+| Final `pnpm test:studio`          | **4 passed**: actual desktop/mobile read/publication and write-confirmation/French/operator-denial workflows. Draft restoration, result display, dialog keyboard focus containment and no horizontal overflow passed. |
 
 Existing Python deprecation warnings (Starlette TestClient and Alembic
 configuration) remain; they were not converted into unrelated source changes.
@@ -217,15 +222,15 @@ as `aria-hidden-focus`; no application control or accessibility rule is excluded
 Dialog keyboard focus containment is checked separately. Automated scans are not
 a claim of complete manual accessibility certification.
 
-| Reference behavior | TypeScript evidence |
-| --- | --- |
-| Python API role/status and published-draft conflicts | `tests/control/reference.py` directly compares six HTTP lifecycle/status outcomes with `tests/postgres/control.test.ts`; unchanged API/application suites remain runnable. |
-| Tenant ownership and operator/editor/publisher separation | Actual Fastify/PostgreSQL denial tests; new-tenant draft onboarding gate; hard production exclusion unit tests. |
-| Draft CAS, atomic changes, publication uniqueness and history | Revision/base-version conflicts, immutable DB triggers, audited deletion, rollback and independent publication connections. |
-| Strict canonical references, bounds, numeric categories and fingerprints | Existing 194 contract/Runtime equivalence cases plus control-plane lossless integer, unsafe metadata, extra-field/coercion and canvas fingerprint tests. |
-| Durable restoration, result duplicates and confirmation | Actual journal restart/restoration, single-attempt mock results, actor ownership, incorrect digest/boolean denial and distinct one-use evidence renewal; unchanged 37-test durable suite covers fencing/concurrency/recovery. |
-| HTTP encoding, authentication, egress, outcomes and secrets | Unchanged 26 REST helper and 56 PostgreSQL HTTP cases; control-plane validator reuse, unsafe configuration/activation denial and static credential rejection/reference acceptance. |
-| Legacy frontend compatibility and canonical vertical slice | Existing 106 frontend tests plus four browser cases using real API/PostgreSQL. |
+| Reference behavior                                                       | TypeScript evidence                                                                                                                                                                                                           |
+| ------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Python API role/status and published-draft conflicts                     | `tests/control/reference.py` directly compares six HTTP lifecycle/status outcomes with `tests/postgres/control.test.ts`; unchanged API/application suites remain runnable.                                                    |
+| Tenant ownership and operator/editor/publisher separation                | Actual Fastify/PostgreSQL denial tests; new-tenant draft onboarding gate; hard production exclusion unit tests.                                                                                                               |
+| Draft CAS, atomic changes, publication uniqueness and history            | Revision/base-version conflicts, immutable DB triggers, audited deletion, rollback and independent publication connections.                                                                                                   |
+| Strict canonical references, bounds, numeric categories and fingerprints | Existing 194 contract/Runtime equivalence cases plus control-plane lossless integer, unsafe metadata, extra-field/coercion and canvas fingerprint tests.                                                                      |
+| Durable restoration, result duplicates and confirmation                  | Actual journal restart/restoration, single-attempt mock results, actor ownership, incorrect digest/boolean denial and distinct one-use evidence renewal; unchanged 37-test durable suite covers fencing/concurrency/recovery. |
+| HTTP encoding, authentication, egress, outcomes and secrets              | Unchanged 26 REST helper and 56 PostgreSQL HTTP cases; control-plane validator reuse, unsafe configuration/activation denial and static credential rejection/reference acceptance.                                            |
+| Legacy frontend compatibility and canonical vertical slice               | Existing 106 frontend tests plus four browser cases using real API/PostgreSQL.                                                                                                                                                |
 
 Equivalence is behavioral, not identical test counts or copied USSD response
 documents. Deferred onboarding/accounting/provider features are not represented

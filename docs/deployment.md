@@ -136,6 +136,23 @@ and `--backup-confirmed`; the latter is an attestation, not a backup operation.
 Use approved Docker privileges on the VM. The deployer does not migrate,
 provision storage, build images, change Nginx or automatically roll back.
 
+New source releases enforce persistent Sandbox quotas and therefore require the
+additive Sandbox extension before application rollout. Qualify it against the
+isolated restored database first. After separate migration approval, run the
+qualified API image's `dist/bootstrap/provision-sandbox.js` with
+`SERVINEXA_SANDBOX_SCHEMA_APPROVED` equal to the existing deployment ID.
+The provisioner verifies database/deployment/key identity and existing schema;
+startup and the deployer only verify, never migrate. This extension has not been
+applied to the accepted live release.
+
+Invoice-first billing is disabled by default. Enabling
+`SERVINEXA_BILLING=invoice_first` additionally requires separately approved
+`dist/bootstrap/provision-billing.js` provisioning with
+`SERVINEXA_BILLING_SCHEMA_APPROVED` equal to the same deployment ID.
+`SERVINEXA_BILLING_ADMISSION=enforced` is a distinct commercial gate, not payment
+collection or automatic metering. Retained older images without these configured
+extensions keep their original preflight checks for application rollback.
+
 For application rollback, use the same production composition/deployer with
 `rollback --version <qualified-neutral-tag>`. Neutral rollback aliases for
 `20261110T074500Z-modern-studio` were verified against the original image IDs.

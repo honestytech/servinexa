@@ -1,5 +1,12 @@
 # Proposed canonical experience definition
 
+> Historical schema proposal, not the current TypeScript payload specification.
+> Current contracts live in `packages/contracts/`; the
+> [TypeScript phase records](../README.md#contracts-and-implementation-evidence)
+> describe implemented scope. Preserve authored IDs and existing import/round-trip
+> behavior under the [current architecture](../../ARCHITECTURE.md); the original
+> pre-production reset assumptions below do not authorize a live-data reset.
+
 **Status: schema design proposal; examples are not accepted by the current API.**
 
 ## Decision
@@ -18,16 +25,16 @@ only under the approved development-data import/reset policy.
 
 ## Canonical contract
 
-| Section | Proposed purpose |
-|---|---|
-| `schema_version` | Explicit parser/validator/interpreter compatibility. |
-| `id`, `name`, `entry` | Stable experience metadata and entry node. |
-| `default_locale`, `messages` | Authored message references; future locale variants do not mutate stored protocol/content values. |
-| `variables` | Typed bounded values, defaults, sensitivity and persistence class. |
-| `capability_refs` | Alias -> exact approved capability version; integration details owned by registry/release manifest. |
-| `nodes` | Typed deterministic interactions/transitions. |
-| `navigation` | Explicit history-return/reset/exit policy; reusable behavior, not an old wire contract. |
-| `presentation` | Non-business per-channel choice/projection hints, versioned and validated. |
+| Section                      | Proposed purpose                                                                                    |
+| ---------------------------- | --------------------------------------------------------------------------------------------------- |
+| `schema_version`             | Explicit parser/validator/interpreter compatibility.                                                |
+| `id`, `name`, `entry`        | Stable experience metadata and entry node.                                                          |
+| `default_locale`, `messages` | Authored message references; future locale variants do not mutate stored protocol/content values.   |
+| `variables`                  | Typed bounded values, defaults, sensitivity and persistence class.                                  |
+| `capability_refs`            | Alias -> exact approved capability version; integration details owned by registry/release manifest. |
+| `nodes`                      | Typed deterministic interactions/transitions.                                                       |
+| `navigation`                 | Explicit history-return/reset/exit policy; reusable behavior, not an old wire contract.             |
+| `presentation`               | Non-business per-channel choice/projection hints, versioned and validated.                          |
 
 Revised MVP node kinds: `menu`, `collect`, `transform`, `decision`, `confirm`,
 `action`, `subflow`, `wait`, `end`.
@@ -45,17 +52,17 @@ business assurance is unavailable.
 
 Node-specific semantics must be fixed before implementing this proposal:
 
-| Node | Contract and deterministic behavior |
-|---|---|
-| `menu` | Message reference and stable choice IDs/targets; enabled/disabled state is explicit. Invalid selection preserves state and does not execute effects. |
-| `collect` | Message, target variable, bounded typed validation and next node; invalid input re-prompts without overwriting the last accepted value. |
-| `transform` | Explicit typed mapping and bounded allowlisted operations; deterministic, no external I/O, secrets or arbitrary evaluation. |
-| `decision` | Ordered bounded predicates plus explicit default; evaluate against validated state without external I/O. |
-| `confirm` | Message, exact capability/argument snapshot, confirm/cancel targets and expiry; server binds proof to principal/conversation/revision. Direct invocation must still enforce the capability's confirmation policy. |
-| `action` | Exact capability alias, input bindings, typed output assignments and explicit success/error paths. Pending/unknown execution is persisted, never interpreted as success. |
-| `subflow` | Exact version, typed inputs/outputs, bounded acyclic references and durable return stack; no implicit shared-variable leakage. |
-| `wait` | Persisted deadline/correlation, authorized result event and explicit timeout path; no hidden wall-clock transition. |
-| `end` | Completion message and optional approved completion capability references; ending the conversation is distinct from successful completion delivery. |
+| Node        | Contract and deterministic behavior                                                                                                                                                                               |
+| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `menu`      | Message reference and stable choice IDs/targets; enabled/disabled state is explicit. Invalid selection preserves state and does not execute effects.                                                              |
+| `collect`   | Message, target variable, bounded typed validation and next node; invalid input re-prompts without overwriting the last accepted value.                                                                           |
+| `transform` | Explicit typed mapping and bounded allowlisted operations; deterministic, no external I/O, secrets or arbitrary evaluation.                                                                                       |
+| `decision`  | Ordered bounded predicates plus explicit default; evaluate against validated state without external I/O.                                                                                                          |
+| `confirm`   | Message, exact capability/argument snapshot, confirm/cancel targets and expiry; server binds proof to principal/conversation/revision. Direct invocation must still enforce the capability's confirmation policy. |
+| `action`    | Exact capability alias, input bindings, typed output assignments and explicit success/error paths. Pending/unknown execution is persisted, never interpreted as success.                                          |
+| `subflow`   | Exact version, typed inputs/outputs, bounded acyclic references and durable return stack; no implicit shared-variable leakage.                                                                                    |
+| `wait`      | Persisted deadline/correlation, authorized result event and explicit timeout path; no hidden wall-clock transition.                                                                                               |
+| `end`       | Completion message and optional approved completion capability references; ending the conversation is distinct from successful completion delivery.                                                               |
 
 ## Illustrative canonical JSON
 
@@ -99,7 +106,11 @@ once; channel bindings and environment credentials are not in its JSON.
       "type": "menu",
       "message": "welcome",
       "choices": [
-        { "id": "check_service", "label": "Check availability", "target": "code" },
+        {
+          "id": "check_service",
+          "label": "Check availability",
+          "target": "code"
+        },
         { "id": "leave", "label": "Exit", "target": "done" }
       ]
     },
@@ -107,7 +118,11 @@ once; channel bindings and environment credentials are not in its JSON.
       "type": "collect",
       "message": "code",
       "variable": "service_code",
-      "validation": { "min_length": 1, "max_length": 16, "pattern": "^[A-Za-z0-9_-]+$" },
+      "validation": {
+        "min_length": 1,
+        "max_length": 16,
+        "pattern": "^[A-Za-z0-9_-]+$"
+      },
       "next": "lookup"
     },
     "lookup": {
@@ -121,7 +136,12 @@ once; channel bindings and environment credentials are not in its JSON.
     "result": {
       "type": "decision",
       "cases": [
-        { "variable": "availability", "operator": "equals", "value": "available", "target": "available" }
+        {
+          "variable": "availability",
+          "operator": "equals",
+          "value": "available",
+          "target": "available"
+        }
       ],
       "default": "degraded"
     },

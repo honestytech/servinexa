@@ -1,5 +1,12 @@
 # Direct pre-production transition strategy
 
+> Historical pre-TypeScript, predeployment migration proposal. The initial
+> contracts and subsequent Runtime/control-plane work have implementation records
+> in the [documentation index](../README.md); the [accepted installation](../deployment.md)
+> now has persistent data and immutable identities. The reset/no-compatibility
+> assumptions and Alembic recommendations below are not current operational
+> instructions or permission to replace stored definitions.
+
 **Status: proposal; implementation and production rollout await approval.**
 
 Revised acceptance is domain-agnostic: after generic contracts/runtime exist,
@@ -20,14 +27,14 @@ when bounded-context ownership materially benefits, not to match brand names.
 
 ## Incremental stages and exit gates
 
-| Stage | Work proposed after approval | Exit gate | Rollback |
-|---|---|---|---|
-| M0: approval | Approve domain/contracts, trust and development-data policy. | Recorded architecture and exact PR scope; no implicit implementation permission. | Revise planning only. |
-| M1: functional baseline | Select reusable safety tests and a development harness; retire exact legacy wire/ID parity. | Idempotency, tenant isolation, bounded effects, return behavior and reviewed publication requirements captured. | Reviewed code/test revert after approval. |
-| M2: canonical foundation | One experience schema, capability contracts, tenant/application/bindings, environments and single release lineage. | Schema/type/scope and draft/release tests; selected import/reset approved separately. | Development restore/reseed or reviewed code rollback under approved data policy. |
-| M3: generic runtime | Replace phone/sequence state; scoped inbox, invocation journal, typed results/timers/subflows and delivery intents. | Two configured workflows, crash/replay/unknown/auth tests; no legacy executor dependency. | Stop test execution; inspect/reconcile actual authorized external effects, never infer reversal. |
-| M4: parallel channels | USSD, WhatsApp and Web Chat use one runtime with provider-specific profiles. | Three independent contracts plus authorized live provider qualification; no byte-for-byte legacy parity gate. | Disable affected binding; production rollback only once first deployment is separately approved. |
-| M5: Studio and readiness | Visual/structured authoring, synthetic simulation, security/tenancy/usage/retention/recovery evidence. | Separate pilot and enterprise gates; baseline security/CI begins earlier, not at the end. | Reviewed release/policy rollback; preserve future pinned work and actual effect evidence. |
+| Stage                    | Work proposed after approval                                                                                        | Exit gate                                                                                                       | Rollback                                                                                         |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| M0: approval             | Approve domain/contracts, trust and development-data policy.                                                        | Recorded architecture and exact PR scope; no implicit implementation permission.                                | Revise planning only.                                                                            |
+| M1: functional baseline  | Select reusable safety tests and a development harness; retire exact legacy wire/ID parity.                         | Idempotency, tenant isolation, bounded effects, return behavior and reviewed publication requirements captured. | Reviewed code/test revert after approval.                                                        |
+| M2: canonical foundation | One experience schema, capability contracts, tenant/application/bindings, environments and single release lineage.  | Schema/type/scope and draft/release tests; selected import/reset approved separately.                           | Development restore/reseed or reviewed code rollback under approved data policy.                 |
+| M3: generic runtime      | Replace phone/sequence state; scoped inbox, invocation journal, typed results/timers/subflows and delivery intents. | Two configured workflows, crash/replay/unknown/auth tests; no legacy executor dependency.                       | Stop test execution; inspect/reconcile actual authorized external effects, never infer reversal. |
+| M4: parallel channels    | USSD, WhatsApp and Web Chat use one runtime with provider-specific profiles.                                        | Three independent contracts plus authorized live provider qualification; no byte-for-byte legacy parity gate.   | Disable affected binding; production rollback only once first deployment is separately approved. |
+| M5: Studio and readiness | Visual/structured authoring, synthetic simulation, security/tenancy/usage/retention/recovery evidence.              | Separate pilot and enterprise gates; baseline security/CI begins earlier, not at the end.                       | Reviewed release/policy rollback; preserve future pinned work and actual effect evidence.        |
 
 Work can overlap for schema/UI prototypes and provider account preparation,
 but live channel execution waits for tenancy, policy, runtime and release gates.

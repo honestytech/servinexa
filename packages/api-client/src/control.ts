@@ -23,11 +23,32 @@ import {
   type WhatsAppOutbound,
   type ApplicationAvailability,
   type AvailabilityState,
+  type ApplicationEnvironment,
+  type ApplicationPromotion,
+  type SandboxUsage,
 } from "@servinexa/contracts";
 import { ApiError } from "./api.js";
 
 export function controlMessage(code: string): string {
   const messages: Record<string, string> = {
+    SANDBOX_APPLICATION_LIMIT:
+      "The workspace Sandbox app limit is reached, including archived apps. Reuse an existing app or request a reviewed increase.",
+    SANDBOX_PREVIEW_LIMIT:
+      "The daily workspace Sandbox preview allowance is exhausted. Check the reset time or request a reviewed increase.",
+    SANDBOX_RATE_LIMIT:
+      "Too many Sandbox preview requests. Wait for the next minute before trying again.",
+    SANDBOX_DRAFT_LIMIT:
+      "This Sandbox app has reached its saved draft limit. Reuse or remove an unpublished draft.",
+    SANDBOX_STORAGE_LIMIT:
+      "The workspace Sandbox authoring storage limit is reached. Remove unused drafts or request a reviewed increase.",
+    PRODUCTION_VERIFICATION_REQUIRED:
+      "Complete business verification and obtain approval before creating a production release. Sandbox testing needs no business documents.",
+    PRODUCTION_DOCUMENTS_UNAVAILABLE:
+      "Production verification documents are not enabled by the platform operator. Sandbox testing remains available.",
+    ENVIRONMENT_MISMATCH:
+      "This operation is not allowed in this app's environment.",
+    INVALID_PROMOTION:
+      "Select a published sandbox version and enter a reason of at most 2,000 characters without credentials.",
     APP_PAUSED:
       "This app or version is paused. New sessions are temporarily unavailable.",
     APP_UNPUBLISHED:
@@ -37,10 +58,14 @@ export function controlMessage(code: string): string {
     NO_PUBLISHED_VERSION: "Publish a version before managing availability.",
     INVALID_AVAILABILITY:
       "Choose an availability action and enter a reason of at most 2,000 characters without credentials.",
-    INVALID_WEBSITE_ORIGIN: "Enter an exact public HTTPS website origin without paths or wildcards.",
-    INVALID_WEBSITE_SETTINGS: "Check the chat title, allowed websites and company privacy notice URL.",
-    WEBSITE_SETTINGS_CONFLICT: "The website connection changed. Reload before continuing.",
-    WEBSITE_CHAT_UNAVAILABLE: "Anonymous website chat is not configured by the platform operator.",
+    INVALID_WEBSITE_ORIGIN:
+      "Enter an exact public HTTPS website origin without paths or wildcards.",
+    INVALID_WEBSITE_SETTINGS:
+      "Check the chat title, allowed websites and company privacy notice URL.",
+    WEBSITE_SETTINGS_CONFLICT:
+      "The website connection changed. Reload before continuing.",
+    WEBSITE_CHAT_UNAVAILABLE:
+      "Anonymous website chat is not configured by the platform operator.",
     WEBSITE_ORIGIN_DENIED: "This website is not allowed to use the chat.",
     WEBSITE_CHAT_PAUSED: "This website connection is paused.",
     WEBSITE_CHAT_QUOTA: "The website chat is busy. Please try again shortly.",
@@ -152,6 +177,9 @@ export class ControlClient {
   identity() {
     return this.request<ControlIdentity>("/platform/me");
   }
+  sandboxUsage() {
+    return this.request<SandboxUsage | null>("/studio/sandbox-usage");
+  }
   async upload<T>(path: string, file: File): Promise<T> {
     const response = await fetch(this.base + "/control/api" + path, {
       method: "POST",
@@ -254,16 +282,30 @@ export class ControlClient {
       name,
     });
   }
-  applications(offset = 0) {
+  applications(offset = 0, environment?: ApplicationEnvironment) {
     return this.request<Page<StudioApplication>>(
-      `/studio/apps?offset=${offset}`,
+      `/studio/apps?offset=${offset}${environment ? "&environment=" + environment : ""}`,
     );
   }
-  createApplication(name: string, description = "") {
+  createApplication(
+    name: string,
+    description = "",
+    environment: ApplicationEnvironment = "sandbox",
+  ) {
     return this.request<StudioApplication>("/studio/apps", {
       name,
       description,
+      environment,
     });
+  }
+  promote(
+    app: string,
+    source: { version_id: string; reason: string; name?: string },
+  ) {
+    return this.request<ApplicationPromotion>(
+      `/studio/apps/${app}/promotions`,
+      source,
+    );
   }
   templates() {
     return this.request<{ items: StudioTemplate[] }>("/studio/templates");

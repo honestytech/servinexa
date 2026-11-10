@@ -1,12 +1,20 @@
 # Configurable domain-agnostic capability contracts
 
+> Historical Python milestone evidence and broader contract proposal.
+> The production backend is TypeScript, not the `ussd_app/` implementation below.
+> Current executable contracts are in `packages/contracts/`; see the
+> [TypeScript implementation records](../README.md#contracts-and-implementation-evidence).
+> The [accepted deployment](../deployment.md) enables no external capabilities.
+> Earlier approval limits below describe their milestone, not current global
+> deployment status.
+
 **Status: bounded contracts and local mock invocation foundation implemented in
 Milestones 1/3; Milestone 4 adds durable invocation/confirmation/turn storage and
 trusted local execution/recovery; Milestone 5 adds secure non-production HTTP
 connectors with owned loopback fixtures. Public APIs, durable registry publication,
 production integrations and production database changes remain unauthorized.**
 
-## Implemented internal subset
+## Frozen Python internal subset
 
 `ussd_app/domain/capabilities.py` implements exact version references, flat object
 payloads with at most 32 bounded scalar fields, HTTP/generic binding metadata and
@@ -72,7 +80,13 @@ This is a proposed configuration shape, not a current API payload:
   },
   "outputs": {
     "type": "object",
-    "properties": { "state": { "type": "string", "maxLength": 32, "enum": ["available", "degraded"] } },
+    "properties": {
+      "state": {
+        "type": "string",
+        "maxLength": 32,
+        "enum": ["available", "degraded"]
+      }
+    },
     "required": ["state"],
     "additionalProperties": false
   },

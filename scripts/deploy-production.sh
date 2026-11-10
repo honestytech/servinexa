@@ -127,7 +127,7 @@ fi
 run docker volume inspect "$POSTGRES_VOLUME"
 for service in api studio operator; do run docker image inspect "servinexa-$service:$version"; done
 run "${compose[@]}" run --rm -T --no-deps --pull never api node --input-type=module -e \
-  "import{Pool}from'pg';import{productionConfig,productionKeyDigest}from'./dist/config/production.js';import{verifyDeploymentSchema}from'./dist/bootstrap/schema.js';import{verifyGoogleSchema}from'./dist/bootstrap/google-schema.js';import{verifyProductionSchema}from'./dist/bootstrap/production-schema.js';const c=productionConfig(process.env),p=new Pool(c.database);try{await verifyDeploymentSchema(p,c.deployment,productionKeyDigest(c));await verifyGoogleSchema(p);await verifyProductionSchema(p)}finally{await p.end()}"
+  "import{Pool}from'pg';import{productionConfig,productionKeyDigest}from'./dist/config/production.js';import{verifyDeploymentSchema}from'./dist/bootstrap/schema.js';import{verifyGoogleSchema}from'./dist/bootstrap/google-schema.js';import{verifyProductionSchema}from'./dist/bootstrap/production-schema.js';const c=productionConfig(process.env),p=new Pool(c.database);try{await verifyDeploymentSchema(p,c.deployment,productionKeyDigest(c));await verifyGoogleSchema(p);await verifyProductionSchema(p);if(c.sandboxLimits)await(await import('./dist/bootstrap/sandbox-schema.js')).verifySandboxSchema(p);if(c.billing)await(await import('./dist/bootstrap/billing-schema.js')).verifyBillingSchema(p)}finally{await p.end()}"
 run "${compose[@]}" up -d --no-deps --no-build --pull never api studio operator
 if [[ "$dry_run" == false ]]; then
   for service in api studio operator; do

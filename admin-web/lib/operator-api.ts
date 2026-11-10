@@ -134,6 +134,21 @@ export class OperatorApi implements DocumentApi {
     }
     if (!this.verified)
       throw new ApiError(403, controlMessage("OPERATOR_REQUIRED"));
+    if (
+      method === "GET" &&
+      body === undefined &&
+      (path === "/billing/config" ||
+        /^\/billing\/tenants\/[^/?]+(?:\/records\/(?:plan|usage|invoice|adjustment)(?:\/[^/?]+|\?offset=\d+&limit=10))?$/.test(
+          path,
+        ))
+    ) {
+      if (!this.active) throw new ApiError(401, "AUTH_REQUIRED");
+      const result = await new ControlClient(this.token, this.base).request<T>(
+        path,
+      );
+      if (!this.active) throw new ApiError(401, "AUTH_REQUIRED");
+      return result;
+    }
     if (/^\/customers\?limit=50&offset=\d+$/.test(path) && method === "GET") {
       const query = path.slice(path.indexOf("?"));
       const page = await this.canonical<{

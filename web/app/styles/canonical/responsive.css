@@ -1,0 +1,43 @@
+@media (max-width: 850px) {
+  .canonical-shell {
+    display: block;
+  }
+  @media (max-width: 375px) {
+    .modern-studio
+      .canvas-header-actions
+      > .action-tooltip-target:has(.canvas-history-control) {
+      display: none;
+    }
+    .modern-studio .canvas-command-bar {
+      padding-inline-end: 86px;
+    }
+    .canvas-command-bar .canvas-mobile-history {
+      display: flex;
+    }
+  }
+  .canonical-shell .sidebar {
+    position: static;
+    width: auto;
+    height: auto;
+    min-height: 0;
+    padding: 12px;
+  }
+  .canonical-shell .sidebar > summary {
+    display: list-item;
+    cursor: pointer;
+    min-height: 44px;
+  }
+  .canonical-workspace {
+    padding: 12px;
+  }
+  .canonical-grid,
+  .canonical-preview-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .canonical-inspector {
+    max-height: 600px;
+  }
+  .canonical-canvas {
+    height: 380px;
+  }
+}

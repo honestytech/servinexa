@@ -18,6 +18,23 @@ The orchestrator owns effects and persistence around the pure Runtime.
 Invocations have durable lifecycle/recovery semantics; integrations remain
 outside the deterministic transition function.
 
+## Source ownership
+
+`control-plane.ts` coordinates authoring; `experience-document.ts` owns canonical
+normalization, `public-content.ts` owns public-content/credential policy and
+`control-policy.ts` owns shared role checks and rejection types. Existing public
+exports stay compatible. ESLint prevents extracted policies and lifecycle/
+environment services from importing runtime values from the composition root;
+type-only contracts remain allowed.
+
+The React dashboard coordinates the session and guarded editing actions. Focused
+components own lifecycle dialogs, navigation, inspector/draft shells, saved-draft
+history and outbox presentation. `use-workspace-navigation.ts` owns responsive
+navigation and keyboard/focus effects. This separation preserves asynchronous
+session guards, unsaved edits and explicit publication rather than moving them
+into unrelated presentation components. See [style ownership](DESIGN.md) for the
+ordered foundation/shared/feature stylesheet boundaries.
+
 ## Editing is not publication
 
 Opening, moving or editing a menu changes local working state. Saving persists
@@ -27,6 +44,15 @@ authorization are separate gates; a publication is not provider activation.
 
 Published versions and audit history are retained. The current UI deletes
 saved drafts, not published flows; deleting a draft does not unpublish a flow.
+
+Current source separates immutable Sandbox/Production apps; new apps default to
+Sandbox and legacy apps without environment metadata remain Production.
+Promotion creates a separate Production draft from an immutable Sandbox version,
+not a deployment, integration copy or activation. One customer/workspace
+verification is reused across apps and channels; customers complete provider
+onboarding directly, while Servinexa verifies technical routing and release
+authorization. See [environment and placement boundaries](docs/environments-and-runtime-placement.md).
+These source changes are separate from the accepted live release.
 
 Existing legacy-compatible menu definitions still open directly on the modern
 canonical canvas. Loading them does not perform an automatic conversion,
@@ -43,6 +69,10 @@ anonymous website chat, external providers and tenant production activation
 require separate authorization/readiness work. Database/deployment identity and
 signing-key digests are immutable; cosmetic infrastructure renaming must retain
 their exact existing values.
+
+Studio remains hosted on GCP. Only Runtime may eventually run on customer
+premises; the on-premises delivery/package is not implemented. Managed placement
+and environment selection do not bypass production authorization.
 
 ## Detailed references
 

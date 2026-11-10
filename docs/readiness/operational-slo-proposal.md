@@ -1,5 +1,10 @@
 # Enterprise SLO and operational readiness proposal
 
+> Historical SLO proposal and pre-TypeScript evidence. The
+> [accepted VM deployment](../deployment.md) now exists; Cloud Run/SQL remains a
+> proposal, not a selected live topology or an achieved SLO. Python observability
+> references below are frozen-reference evidence, not the production backend.
+
 **Status: proposed targets, NOT signed guarantees or measured current performance.**
 
 PO-10 requires contractual launch terms. The repository supplies metrics,
@@ -27,16 +32,16 @@ Use UTC calendar months, access-controlled tenant reports and agreed endpoint
 classes. Define offered load/concurrency/request-size envelope from pilot
 measurements before signing; no unlimited traffic commitment.
 
-| Indicator | Proposed launch objective | Measurement / separation |
-|---|---|---|
-| Platform availability | >= 99.9% monthly eligible requests, plus one-minute synthetic probes. | Eligible authenticated/valid operations served without platform-caused errors. DB/internal worker failure counts; expected validation/auth/business decline does not. Report tenant/channel and aggregate, including low-volume synthetic uptime. |
-| Non-provider API processing | p95 <= 250 ms; p99 <= 1 s under agreed load. | Request ingress to response for declared metadata/control classes, excluding authorized external I/O; slow classes separately specified. |
-| Message ingress persistence/ACK | p95 <= 500 ms; p99 <= 2 s. | Valid message arrival to durable inbox/ACK. Invalid signatures excluded, platform storage failure counted. |
-| Deterministic turn execution | >= 99.9% accepted ready turns reach a committed valid state/output within 2 s. | Excludes declared external waits; includes queue/lease failures/retries. Unknown outcomes remain unknown, not business success. |
-| Ready message processing | p95 <= 2 s to dispatch-ready state. | Durable ready input/output to platform worker dispatch; explicit provider wait/window/template block reported separately, not hidden. |
-| Workflow safety | Zero known false-success, cross-tenant exposure or unintended duplicate-effect defects at launch. | Safety gate, not a mathematical/contractual 100% guarantee; external deduplication remains provider-dependent. |
-| Incident response | P1 acknowledge <= 15 min, mitigation target <= 60 min, staffed 24/7 if sold. | Clock from monitoring detection or customer report, whichever earlier; require rota/escalation evidence. P2 acknowledgement <= 1 business hour proposed. |
-| Recovery | Ordinary platform recovery target <= 60 min; disaster recovery target <= 4 h; backup RPO target <= 15 min. | Restore exercise and backup/WAL design evidence required; unknown external effects reconciled before resuming writes. Not current capabilities. |
+| Indicator                       | Proposed launch objective                                                                                  | Measurement / separation                                                                                                                                                                                                                          |
+| ------------------------------- | ---------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Platform availability           | >= 99.9% monthly eligible requests, plus one-minute synthetic probes.                                      | Eligible authenticated/valid operations served without platform-caused errors. DB/internal worker failure counts; expected validation/auth/business decline does not. Report tenant/channel and aggregate, including low-volume synthetic uptime. |
+| Non-provider API processing     | p95 <= 250 ms; p99 <= 1 s under agreed load.                                                               | Request ingress to response for declared metadata/control classes, excluding authorized external I/O; slow classes separately specified.                                                                                                          |
+| Message ingress persistence/ACK | p95 <= 500 ms; p99 <= 2 s.                                                                                 | Valid message arrival to durable inbox/ACK. Invalid signatures excluded, platform storage failure counted.                                                                                                                                        |
+| Deterministic turn execution    | >= 99.9% accepted ready turns reach a committed valid state/output within 2 s.                             | Excludes declared external waits; includes queue/lease failures/retries. Unknown outcomes remain unknown, not business success.                                                                                                                   |
+| Ready message processing        | p95 <= 2 s to dispatch-ready state.                                                                        | Durable ready input/output to platform worker dispatch; explicit provider wait/window/template block reported separately, not hidden.                                                                                                             |
+| Workflow safety                 | Zero known false-success, cross-tenant exposure or unintended duplicate-effect defects at launch.          | Safety gate, not a mathematical/contractual 100% guarantee; external deduplication remains provider-dependent.                                                                                                                                    |
+| Incident response               | P1 acknowledge <= 15 min, mitigation target <= 60 min, staffed 24/7 if sold.                               | Clock from monitoring detection or customer report, whichever earlier; require rota/escalation evidence. P2 acknowledgement <= 1 business hour proposed.                                                                                          |
+| Recovery                        | Ordinary platform recovery target <= 60 min; disaster recovery target <= 4 h; backup RPO target <= 15 min. | Restore exercise and backup/WAL design evidence required; unknown external effects reconciled before resuming writes. Not current capabilities.                                                                                                   |
 
 At 99.9%, a 30-day uptime budget is approximately 43.2 minutes; a four-hour
 disaster can breach it. Disaster recovery is **not automatically excluded** from

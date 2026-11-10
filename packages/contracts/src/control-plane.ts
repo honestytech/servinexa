@@ -45,6 +45,24 @@ export interface StudioApplication {
   created_at: number;
   availability?: AvailabilityRecord;
   version_availability?: Record<string, AvailabilityRecord>;
+  environment?: ApplicationEnvironment;
+  source_application_id?: string;
+}
+export type ApplicationEnvironment = "sandbox" | "production";
+export function applicationEnvironment(
+  application: Pick<StudioApplication, "environment">,
+): ApplicationEnvironment {
+  return application.environment ?? "production";
+}
+export interface PublicationSource {
+  application_id: string;
+  version_id: string;
+  fingerprint: string;
+}
+export interface ApplicationPromotion {
+  application: StudioApplication;
+  draft: StudioDraft;
+  created: boolean;
 }
 export type AvailabilityState = "active" | "paused" | "unpublished";
 export interface AvailabilityRecord {
@@ -70,6 +88,7 @@ export interface StudioDraft extends ExperienceDocument {
   revision: number;
   status: "draft" | "published";
   created_at: number;
+  promoted_from?: PublicationSource;
 }
 export interface StudioVersion extends ExperienceDocument {
   id: string;
@@ -78,6 +97,7 @@ export interface StudioVersion extends ExperienceDocument {
   fingerprint: string;
   published_by: string;
   published_at: number;
+  promoted_from?: PublicationSource;
 }
 export interface ConnectIntegration {
   id: string;
@@ -122,6 +142,7 @@ export interface StudioAudit {
   actor_id: string;
   resource_id: string;
   created_at: number;
+  promotion?: PublicationSource & { reason: string; draft_id: string };
   details?: {
     scope: "app" | "version";
     version_id?: string;

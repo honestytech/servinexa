@@ -1,0 +1,41 @@
+.studio-previews {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: var(--space-4);
+}
+.simulator-launch {
+  justify-self: start;
+}
+.fui-DialogSurface.simulator-dialog {
+  box-sizing: border-box;
+  width: min(100% - 1.5rem, 22rem);
+  max-width: 22rem;
+  max-height: calc(100dvh - 1.5rem);
+  overflow-y: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.simulator-dialog .simulator-panel {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.simulator-dialog .phone {
+  min-height: 0;
+}
+.simulator-dialog .phone-screen {
+  padding: 12px;
+}
+.simulator-dialog .phone-choices {
+  gap: 4px;
+  margin-top: 8px;
+}
+.simulator-dialog .phone-dial-key {
+  width: clamp(3rem, 8dvh, 4rem);
+  height: clamp(3rem, 8dvh, 4rem);
+  min-height: 3rem;
+}

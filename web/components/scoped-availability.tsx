@@ -110,6 +110,7 @@ const impact: Record<AvailabilityState, string> = {
 };
 
 const auditActionLabels: Record<string, string> = {
+  "application.promoted": "Application promoted to production draft",
   "app.availability.active": "App availability restored",
   "app.availability.paused": "App availability paused",
   "app.availability.unpublished": "App unpublished",

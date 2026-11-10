@@ -3,12 +3,14 @@ import AxeBuilder from "@axe-core/playwright";
 import type { StudioApplication, StudioTemplate } from "@servinexa/contracts";
 import type {
   ApplicationAvailability,
+  ApplicationPromotion,
   ChannelBinding,
   ChannelConversation,
   StudioDraft,
   StudioVersion,
 } from "@servinexa/contracts";
 import { fixtureMenu } from "../tests/fixtures";
+import { commercialCases } from "./commercial-cases";
 const adminToken = process.env.SERVINEXA_STUDIO_ADMIN_TOKEN;
 if (!adminToken?.startsWith("fixture-studio-admin-"))
   throw new Error("Owned development browser fixture required");
@@ -33,6 +35,18 @@ async function connect(page: Page) {
     .click();
   await expect(page.getByRole("heading", { name: /^My apps/ })).toBeVisible();
 }
+commercialCases(connect);
+async function selectEnvironment(
+  page: Page,
+  environment: "sandbox" | "production",
+) {
+  const selector = page.getByRole("combobox", {
+    name: "Environment",
+    exact: true,
+  });
+  await selector.selectOption(environment);
+  await expect(selector).toHaveValue(environment);
+}
 async function navigate(page: Page, name: string) {
   await expect(page.getByLabel("Switch app", { exact: true })).toBeVisible();
   if (
@@ -53,6 +67,7 @@ async function create(
   name: string,
   template: string | { label: string } = "0",
 ) {
+  await selectEnvironment(page, "sandbox");
   await page.getByRole("button", { name: "Create app", exact: true }).click();
   await page.getByLabel("App name", { exact: true }).fill(name);
   await page
@@ -64,6 +79,54 @@ async function create(
   await page
     .getByRole("button", { name: "Create draft app", exact: true })
     .click();
+  await page
+    .getByRole("button", { name: `Open workspace for ${name}`, exact: true })
+    .click();
+  await navigate(page, "Menu Studio");
+}
+async function createLocalProductionFixture(
+  page: Page,
+  name: string,
+  template: string | { label: string } = "0",
+) {
+  const headers = { Authorization: `Bearer ${adminToken}` };
+  const api = "/servinexa-api/control/api";
+  const templatesResponse = await page.request.get(`${api}/studio/templates`, {
+    headers,
+  });
+  expect(templatesResponse.ok()).toBe(true);
+  const templates = (await templatesResponse.json()) as {
+    items: StudioTemplate[];
+  };
+  const source =
+    typeof template === "string"
+      ? templates.items[Number(template)]
+      : templates.items.find((item) => item.name === template.label);
+  expect(source).toBeDefined();
+  // Only owned development actors bypass KYC for local channel regression fixtures.
+  const creation = await page.request.post(`${api}/studio/apps`, {
+    headers,
+    data: {
+      name,
+      description: "Owned local channel fixture",
+      environment: "production",
+    },
+  });
+  expect(creation.status()).toBe(201);
+  const app = (await creation.json()) as StudioApplication;
+  expect(app.environment).toBe("production");
+  const draft = await page.request.post(`${api}/studio/apps/${app.id}/drafts`, {
+    headers,
+    data: {
+      definition: source!.definition,
+      capabilities: source!.capabilities,
+      canvas: source!.canvas,
+      title: name,
+      base_version: 0,
+    },
+  });
+  expect(draft.status()).toBe(201);
+  await selectEnvironment(page, "production");
   await page
     .getByRole("button", { name: `Open workspace for ${name}`, exact: true })
     .click();
@@ -145,6 +208,274 @@ async function publish(page: Page) {
   ).toBeEnabled();
 }
 
+test("document-free Sandbox authoring promotes an immutable version to a separate Production draft without losing canvas edits", async ({
+  page,
+}, info) => {
+  const headers = { Authorization: `Bearer ${adminToken}` };
+  const api = "/servinexa-api/control/api";
+  const name = `Environment journey ${info.project.name} ${crypto.randomUUID()}`;
+  const savedMessage = "Authored sandbox welcome, saved and published.";
+  const dirtyMessage = "Unsaved sandbox welcome must stay on this canvas.";
+  await page.route(
+    "**/servinexa-api/control/api/studio/templates",
+    async (route) => {
+      expect(route.request().method()).toBe("GET");
+      await route.fulfill({ json: { items: [] } });
+    },
+  );
+  await page.goto("/studio");
+  await connect(page);
+  const environment = page.getByRole("combobox", {
+    name: "Environment",
+    exact: true,
+  });
+  await expect(environment).toHaveValue("sandbox");
+  await expect(
+    page.getByText("No business documents required for sandbox testing", {
+      exact: true,
+    }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Business verification", exact: true }),
+  ).toHaveCount(0);
+  await page.getByRole("button", { name: "Create app", exact: true }).click();
+  const creation = page.getByRole("dialog", {
+    name: "Create a customer-owned app",
+    exact: true,
+  });
+  await expect(
+    creation.getByRole("heading", {
+      name: "Your exact starter content",
+      exact: true,
+    }),
+  ).toBeVisible();
+  await creation.getByLabel("App name", { exact: true }).fill(name);
+  await creation
+    .getByLabel("Welcome menu text", { exact: true })
+    .fill("Original authored sandbox welcome.");
+  await creation.getByLabel("Exit option input", { exact: true }).fill("0");
+  await creation
+    .getByLabel("Exit option label", { exact: true })
+    .fill("Finish");
+  await creation
+    .getByLabel("Goodbye menu text", { exact: true })
+    .fill("Authored sandbox goodbye.");
+  await creation
+    .getByRole("checkbox", {
+      name: "I approve this exact starter menu for my new app.",
+      exact: true,
+    })
+    .check();
+  const createdResponse = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === `${api}/studio/apps` &&
+      response.request().method() === "POST",
+  );
+  await creation
+    .getByRole("button", { name: "Create draft app", exact: true })
+    .click();
+  const created = await createdResponse;
+  expect(created.status()).toBe(201);
+  const sandbox = (await created.json()) as StudioApplication;
+  expect(sandbox).toMatchObject({ environment: "sandbox", version: 0 });
+  expect(sandbox.source_application_id).toBeUndefined();
+  const appPath = `${api}/studio/apps/${sandbox.id}`;
+  await page
+    .getByRole("button", { name: `Open workspace for ${name}`, exact: true })
+    .click();
+  await navigate(page, "Menu Studio");
+  const starterResponse = await page.request.get(`${appPath}/drafts?offset=0`, {
+    headers,
+  });
+  expect(starterResponse.ok()).toBe(true);
+  const starter = ((await starterResponse.json()) as { items: StudioDraft[] })
+    .items[0]!;
+  const entry = String(JSON.parse(starter.definition).entry);
+  await editStep(page, entry);
+  await page
+    .getByRole("textbox", { name: "Step message", exact: true })
+    .fill(savedMessage);
+  await page.getByRole("button", { name: "Apply step", exact: true }).click();
+  await save(page);
+  await publish(page);
+  const versionsResponse = await page.request.get(
+    `${appPath}/versions?offset=0`,
+    { headers },
+  );
+  expect(versionsResponse.ok()).toBe(true);
+  const versions = (await versionsResponse.json()) as {
+    items: StudioVersion[];
+  };
+  expect(versions.items).toHaveLength(1);
+  const immutable = versions.items[0]!;
+  expect(immutable.definition).toContain(savedMessage);
+  await page.getByRole("button", { name: "Simulator", exact: true }).click();
+  const preview = page.getByRole("dialog", { name: "Simulator", exact: true });
+  await preview
+    .getByRole("button", { name: "Start preview", exact: true })
+    .click();
+  await expect(
+    preview.getByRole("region", {
+      name: "Simulated USSD response",
+      exact: true,
+    }),
+  ).toContainText(savedMessage);
+  await page.keyboard.press("Escape");
+  await expect(preview).toHaveCount(0);
+  await editStep(page, entry);
+  await page
+    .getByRole("textbox", { name: "Step message", exact: true })
+    .fill(dirtyMessage);
+  await page.getByRole("button", { name: "Apply step", exact: true }).click();
+  const decline = page.waitForEvent("dialog");
+  const declinedSwitch = environment.selectOption("production");
+  const declined = await decline;
+  expect(declined.type()).toBe("confirm");
+  expect(declined.message()).toContain("Discard unsaved changes");
+  await declined.dismiss();
+  await declinedSwitch;
+  await expect(environment).toHaveValue("sandbox");
+  await navigate(page, "Versions / Audit");
+  const mutations: string[] = [];
+  page.on("request", (request) => {
+    if (["POST", "PUT", "PATCH", "DELETE"].includes(request.method()))
+      mutations.push(new URL(request.url()).pathname);
+  });
+  await page
+    .getByRole("button", {
+      name: "Promote to production: version 1",
+      exact: true,
+    })
+    .click();
+  const promotion = page.getByRole("dialog", {
+    name: "Promote to production",
+    exact: true,
+  });
+  const confirmPromotion = promotion.getByRole("button", {
+    name: "Create production draft",
+    exact: true,
+  });
+  await expect(confirmPromotion).toBeDisabled();
+  await expect(promotion).toContainText(
+    "Workspace verification is reused, not repeated for each promotion.",
+  );
+  await promotion
+    .getByRole("textbox", { name: "Promotion reason", exact: true })
+    .fill("Reviewed authored sandbox publication.");
+  const promotedResponse = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === `${appPath}/promotions` &&
+      response.request().method() === "POST",
+  );
+  await confirmPromotion.click();
+  const promoted = await promotedResponse;
+  expect(promoted.ok(), await promoted.text()).toBe(true);
+  const result = (await promoted.json()) as ApplicationPromotion;
+  expect(result.created).toBe(true);
+  expect(result.application.id).not.toBe(sandbox.id);
+  expect(result.application).toMatchObject({
+    environment: "production",
+    source_application_id: sandbox.id,
+    version: 0,
+  });
+  expect(result.draft).toMatchObject({
+    status: "draft",
+    definition: immutable.definition,
+    capabilities: immutable.capabilities,
+    canvas: immutable.canvas,
+    promoted_from: {
+      application_id: sandbox.id,
+      version_id: immutable.id,
+      fingerprint: immutable.fingerprint,
+    },
+  });
+  await expect(promotion).toHaveCount(0);
+  await expect(page.getByLabel("Switch app", { exact: true })).toHaveValue(
+    sandbox.id,
+  );
+  await expect(environment).toHaveValue("sandbox");
+  await expect(
+    page.getByRole("listitem", {
+      name: "Production draft ready. Nothing was published or activated; your current canvas is unchanged.",
+      exact: true,
+    }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Application promoted to production draft", { exact: true }),
+  ).toHaveCount(0);
+  await navigate(page, "Menu Studio");
+  await editStep(page, entry);
+  await expect(
+    page.getByRole("textbox", { name: "Step message", exact: true }),
+  ).toHaveValue(dirtyMessage);
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  expect(mutations).toEqual([`${appPath}/promotions`]);
+  const productionPath = `${api}/studio/apps/${result.application.id}`;
+  const productionVersions = await page.request.get(
+    `${productionPath}/versions?offset=0`,
+    { headers },
+  );
+  expect(productionVersions.ok()).toBe(true);
+  expect((await productionVersions.json()).items).toEqual([]);
+  const productionDrafts = await page.request.get(
+    `${productionPath}/drafts?offset=0`,
+    { headers },
+  );
+  expect(productionDrafts.ok()).toBe(true);
+  expect((await productionDrafts.json()).items).toEqual([result.draft]);
+  const unchangedVersions = await page.request.get(
+    `${appPath}/versions?offset=0`,
+    { headers },
+  );
+  expect(unchangedVersions.ok()).toBe(true);
+  expect((await unchangedVersions.json()).items).toEqual(versions.items);
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth,
+    ),
+  ).toBe(true);
+  const leave = page.waitForEvent("dialog");
+  const acceptedSwitch = environment.selectOption("production");
+  const confirmation = await leave;
+  expect(confirmation.type()).toBe("confirm");
+  expect(confirmation.message()).toContain("Discard unsaved changes");
+  await confirmation.accept();
+  await acceptedSwitch;
+  await expect(page.getByRole("heading", { name: /^My apps/ })).toBeVisible();
+  await expect(environment).toHaveValue("production");
+  await expect(
+    page.getByRole("button", {
+      name: `Open workspace for ${result.application.name}`,
+      exact: true,
+    }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", {
+      name: `Open workspace for ${name}`,
+      exact: true,
+    }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByText(
+      "Complete provider onboarding and contracts directly with your channel provider. Servinexa validates technical connections and production authorization.",
+      { exact: true },
+    ),
+  ).toBeVisible();
+  await page
+    .getByRole("button", {
+      name: `Open workspace for ${result.application.name}`,
+      exact: true,
+    })
+    .click();
+  await navigate(page, "Versions / Audit");
+  await expect(page.getByLabel("Switch app", { exact: true })).toHaveValue(
+    result.application.id,
+  );
+  await expect(
+    page.getByText("Application promoted to production draft", { exact: true }),
+  ).toBeVisible();
+});
+
 test("app and version availability has accessible confirmations and scoped channel enforcement", async ({
   page,
 }, info) => {
@@ -153,7 +484,11 @@ test("app and version availability has accessible confirmations and scoped chann
   const name = `Availability ${info.project.name}`;
   const created = await page.request.post(`${api}/studio/apps`, {
     headers,
-    data: { name, description: "Owned availability browser fixture" },
+    data: {
+      name,
+      description: "Owned availability browser fixture",
+      environment: "production",
+    },
   });
   expect(created.status()).toBe(201);
   const app = (await created.json()) as StudioApplication;
@@ -219,6 +554,7 @@ test("app and version availability has accessible confirmations and scoped chann
   const existing = (await opened.json()) as ChannelConversation;
   await page.goto("/studio");
   await connect(page);
+  await selectEnvironment(page, "production");
   await page
     .getByRole("button", { name: `Open workspace for ${name}`, exact: true })
     .click();
@@ -313,6 +649,7 @@ test("app and version availability has accessible confirmations and scoped chann
   expect((await start("restored-new")).status()).toBe(200);
   await page.reload();
   await connect(page);
+  await selectEnvironment(page, "production");
   await page
     .getByRole("button", { name: `Open workspace for ${name}`, exact: true })
     .click();
@@ -332,6 +669,13 @@ test("Studio actions keep contextual icons, readable names and comfortable touch
 }) => {
   await page.goto("/studio");
   await connect(page);
+  await selectEnvironment(page, "sandbox");
+  await expect(
+    page.getByRole("button", {
+      name: "Open workspace for JobAlert (4308)",
+      exact: true,
+    }),
+  ).toBeVisible();
   await page
     .getByRole("button", {
       name: "Open workspace for JobAlert (4308)",
@@ -1157,9 +1501,13 @@ test("imported 4308 opens on the modern canvas and keeps server-mediated phone b
 }, testInfo) => {
   await page.goto("/studio");
   await connect(page);
-  await create(page, "JobAlert browser " + testInfo.project.name, {
-    label: "JobAlert (4308)",
-  });
+  await createLocalProductionFixture(
+    page,
+    "JobAlert browser " + testInfo.project.name,
+    {
+      label: "JobAlert (4308)",
+    },
+  );
   await expect(
     page.getByRole("heading", { name: "Menu inspector", exact: true }),
   ).toHaveCount(0);
@@ -1291,6 +1639,7 @@ test("localhost verification uploads and authenticated downloads use the private
 }, testInfo) => {
   await page.goto("/studio");
   await connect(page);
+  await selectEnvironment(page, "production");
   await page
     .getByRole("button", { name: "Business verification", exact: true })
     .click();
@@ -1415,7 +1764,10 @@ test("visual experience, validation, draft, mock result, publication and canonic
 }, testInfo) => {
   await page.goto("/studio");
   await connect(page);
-  await create(page, "Synthetic browser application " + testInfo.project.name);
+  await createLocalProductionFixture(
+    page,
+    "Synthetic browser application " + testInfo.project.name,
+  );
   await expect(
     page.getByRole("region", { name: "Experience canvas" }),
   ).toBeVisible();
@@ -1680,6 +2032,7 @@ test("single-origin portal, Studio and base-path administration survive navigati
   ).toBeVisible();
   await page.goto("/portal");
   await connect(page);
+  await selectEnvironment(page, "sandbox");
   await expect(
     page.getByRole("heading", { name: "JobAlert (4308)", exact: true }),
   ).toBeVisible();

@@ -1,0 +1,91 @@
+.fui-DialogSurface.flow-settings-drawer {
+  position: fixed;
+  inset: 1rem 1rem 1rem auto;
+  margin: 0;
+  width: min(30rem, calc(100vw - 2rem));
+  max-width: none;
+  height: calc(100dvh - 2rem);
+  max-height: none;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.flow-settings-heading {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--border);
+}
+.flow-settings-heading h2 {
+  margin: 0;
+  font-size: var(--text-lg);
+}
+.flow-settings-drawer > .editor-panel {
+  flex: 1;
+  min-height: 0;
+  height: auto;
+  max-height: none;
+  border: 0;
+  border-radius: 0;
+}
+.flow-settings-drawer .experience-inspector-header h2,
+.flow-settings-drawer .editor-heading {
+  display: none;
+}
+.flow-settings-content {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+.flow-settings-tabs {
+  display: flex;
+  flex-shrink: 0;
+  gap: var(--space-1);
+  padding: var(--space-2);
+  border-bottom: 1px solid var(--border);
+}
+.flow-settings-tabs .action-button {
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+  padding: var(--space-2) var(--space-1);
+  font-size: var(--text-sm);
+}
+.flow-settings-tabs [aria-selected="true"] {
+  background: #ece8f9;
+  border-color: var(--primary-dark);
+  color: var(--primary-dark);
+}
+.flow-settings-section {
+  overflow: auto;
+  padding: var(--space-4);
+  overscroll-behavior: contain;
+}
+.flow-settings-section[hidden] {
+  display: none;
+}
+.flow-settings-section > fieldset,
+.flow-settings-section .shared-variables {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.flow-settings-section .shared-variables {
+  margin-top: var(--space-4);
+}
+.flow-settings-section h3 {
+  margin: 0 0 var(--space-2);
+}
+.flow-settings-section .shared-variable-create {
+  margin-top: var(--space-3);
+}
+.canvas-choice-bindings {
+  grid-column: 1 / -1;
+}

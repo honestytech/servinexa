@@ -43,6 +43,7 @@ const { ControlPlane } =
   await import("../../apps/api/dist/application/control-plane.js");
 const { PostgresControlRepository } =
   await import("../../apps/api/dist/infrastructure/control-repository.js");
+const { DEFAULT_SANDBOX_LIMITS } = await import("@servinexa/contracts");
 const { DevelopmentControlIdentity } =
   await import("../../apps/api/dist/infrastructure/control-identity.js");
 const { DisabledHttpConfiguration } =
@@ -75,7 +76,17 @@ class LocalFixtureIdentity extends DevelopmentControlIdentity {
 const identity = new LocalFixtureIdentity(controlCredentials(), "development"),
   key = randomBytes(32);
 const control = new ControlPlane({
-  repository: new PostgresControlRepository(pool),
+  repository: new PostgresControlRepository(pool, {
+    limits: {
+      ...DEFAULT_SANDBOX_LIMITS,
+      applications: 1000,
+      preview_starts_per_day: 10000,
+      preview_requests_per_minute: 10000,
+      drafts_per_application: 1000,
+      storage_bytes: 512 * 1024 * 1024,
+    },
+    clock: epochClock,
+  }),
   identity,
   templates: studioTemplates(),
   clock: epochClock,
@@ -212,6 +223,9 @@ try {
   );
   await pool.query(
     readFileSync("apps/api/migrations/0003_omnichannel.sql", "utf8"),
+  );
+  await pool.query(
+    readFileSync("apps/api/migrations/sandbox/0001_usage.sql", "utf8"),
   );
   await pool.query("COMMIT");
   const { seedLegacy4308 } =

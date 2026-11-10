@@ -1,5 +1,12 @@
 # Proposed channel adapter contracts
 
+> Historical pre-TypeScript adapter proposal. Python seams and Cloud Run role
+> recommendations below are not current production topology. See
+> [TypeScript channel simulation](typescript-phase-6.md),
+> [native Meta qualification](../readiness/jobalert-whatsapp-pilot.md) and
+> [accepted deployment](../deployment.md). The live Runtime remains restricted to
+> capability-free Web Chat; fixture support does not qualify a live channel.
+
 **Status: design proposal; existing XML-RPC API is not changed.**
 
 ## Responsibilities and separation
@@ -32,15 +39,15 @@ exact historical fault/ID parity is required in this pre-production product.
 
 ## Proposed ports
 
-| Port | Input -> output | Required behavior |
-|---|---|---|
-| `verify_ingress` | Raw provider request -> authenticated provenance | Verify signature/token/session proof and bounded payload; fail closed before enqueue. |
-| `resolve_binding` | Provenance + trusted address/account -> binding context | Resolve tenant/application/environment on server; ambiguous/inactive bindings reject. |
-| `normalize` | Raw payload + binding -> `InteractionEvent` | Pure mapping; distinguish user input, close, start, delivery receipt and internal result. |
-| `describe_capabilities` | Binding/provider configuration -> channel profile | Versioned limits, supported controls, timing/encoding and delivery mode. |
-| `render` | Committed `InteractionResponse` + profile -> message parts | Stable choices, safe text fallback, explicit oversize/unsupported failure; no action execution. |
-| `deliver` | Persisted message intent -> submission result | Bounded I/O with stable local identity/provider deduplication if available. |
-| `accept_receipt` | Verified receipt -> delivery update | Out-of-order/duplicate receipt handling; never repeat business execution. |
+| Port                    | Input -> output                                            | Required behavior                                                                               |
+| ----------------------- | ---------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `verify_ingress`        | Raw provider request -> authenticated provenance           | Verify signature/token/session proof and bounded payload; fail closed before enqueue.           |
+| `resolve_binding`       | Provenance + trusted address/account -> binding context    | Resolve tenant/application/environment on server; ambiguous/inactive bindings reject.           |
+| `normalize`             | Raw payload + binding -> `InteractionEvent`                | Pure mapping; distinguish user input, close, start, delivery receipt and internal result.       |
+| `describe_capabilities` | Binding/provider configuration -> channel profile          | Versioned limits, supported controls, timing/encoding and delivery mode.                        |
+| `render`                | Committed `InteractionResponse` + profile -> message parts | Stable choices, safe text fallback, explicit oversize/unsupported failure; no action execution. |
+| `deliver`               | Persisted message intent -> submission result              | Bounded I/O with stable local identity/provider deduplication if available.                     |
+| `accept_receipt`        | Verified receipt -> delivery update                        | Out-of-order/duplicate receipt handling; never repeat business execution.                       |
 
 These are application contracts, not new public endpoint signatures.
 Transport acknowledgement is separate from runtime processing success.
@@ -103,16 +110,16 @@ backward compatibility.
 
 ## Initial channel profiles
 
-| Concern | USSD | WhatsApp | Web Chat |
-|---|---|---|---|
-| Transport | Existing XML-RPC request/response. | Verified webhook ingress, provider outbound API, asynchronous receipts. | Same-origin or explicitly allowed embed origin; authenticated/anonymous scoped HTTP commands and bounded polling. |
-| Routing | Trusted gateway context + approved shortcode binding. | Approved provider account/business address binding. | Server-issued widget binding/session proof; never an unrestricted tenant selector. |
-| Input | Numbered selections and bounded text when experience/carrier supports it. | Stable interactive IDs or numbered text fallback; text collection. | Accessible buttons/forms plus text fallback. |
-| Response | Short text; selected carrier's synchronous budget/encoding/fault contract, not historical fault parity. | Provider-supported controls/text; policy-governed sends. | Accessible message history with controls and explicit pending/retry states. |
-| Ordering | Carrier-specific session/turn identity and digest. | Durable deduplication, serialized processing, stale-prompt/causal checks. | Expected revision and idempotency key; stale-tab protection. |
-| Continuity | Short session; history and carrier-close semantics. | Longer asynchronous conversation, configured inactivity/continuation rules. | Refresh/reconnect through scoped conversation proof and cursored output retrieval. |
-| Identity | Mobile number is provenance/binding only. | Channel address is provenance only. | Browser session is not a business account unless separately verified. |
-| Failure | Selected carrier's XML-RPC fault or authored bounded fallback. | Durable acknowledgement, delivery retry/dead-letter and support diagnostics. | Explicit pending/error/retry without duplicate transitions. |
+| Concern    | USSD                                                                                                    | WhatsApp                                                                     | Web Chat                                                                                                          |
+| ---------- | ------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| Transport  | Existing XML-RPC request/response.                                                                      | Verified webhook ingress, provider outbound API, asynchronous receipts.      | Same-origin or explicitly allowed embed origin; authenticated/anonymous scoped HTTP commands and bounded polling. |
+| Routing    | Trusted gateway context + approved shortcode binding.                                                   | Approved provider account/business address binding.                          | Server-issued widget binding/session proof; never an unrestricted tenant selector.                                |
+| Input      | Numbered selections and bounded text when experience/carrier supports it.                               | Stable interactive IDs or numbered text fallback; text collection.           | Accessible buttons/forms plus text fallback.                                                                      |
+| Response   | Short text; selected carrier's synchronous budget/encoding/fault contract, not historical fault parity. | Provider-supported controls/text; policy-governed sends.                     | Accessible message history with controls and explicit pending/retry states.                                       |
+| Ordering   | Carrier-specific session/turn identity and digest.                                                      | Durable deduplication, serialized processing, stale-prompt/causal checks.    | Expected revision and idempotency key; stale-tab protection.                                                      |
+| Continuity | Short session; history and carrier-close semantics.                                                     | Longer asynchronous conversation, configured inactivity/continuation rules.  | Refresh/reconnect through scoped conversation proof and cursored output retrieval.                                |
+| Identity   | Mobile number is provenance/binding only.                                                               | Channel address is provenance only.                                          | Browser session is not a business account unless separately verified.                                             |
+| Failure    | Selected carrier's XML-RPC fault or authored bounded fallback.                                          | Durable acknowledgement, delivery retry/dead-letter and support diagnostics. | Explicit pending/error/retry without duplicate transitions.                                                       |
 
 No third-party account, provider contract, business-number ownership, messaging
 window, template approval, pricing or production permission was verified during

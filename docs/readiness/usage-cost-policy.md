@@ -1,10 +1,167 @@
-# Bundled usage allowance and cost policy
+# Production billing and usage policy
 
-**Status: proposed commercial/engineering policy; no tariff or price invented.**
+**Status: source foundation implemented; commercial activation and remaining delivery gates open.**
+
+DR Congo is the initial market; the product must expand across Africa and
+internationally. The launch offer below is not a worldwide tariff or tax rule.
 
 Existing per-user AI credit accounting remains separate. Tenant conversation/
 channel allowances and provider invoice reconciliation are new work, not current
 `ai_credit_wallets` behavior.
+
+## Production commercial account
+
+Billing belongs to the customer/workspace, not an author's AI wallet or a
+separate KYC case per app/channel. The local source foundation has versioned
+plans/periods, append-only entitlement and manually ingested usage records,
+draft invoice calculations/adjustments and an opt-in local entitlement gate.
+Included allowances, explicit capped opt-in overage and source claims are enforced
+within that ledger. EN/FR customer usage/invoice inspection and read-only operator
+inspection use the typed APIs; operator commercial writes remain API-only.
+These are not deployed or a complete subscription/payment system. Trusted Runtime
+allowance reservation/automatic metering, payment settlement, statutory invoicing
+and provider reconciliation remain gates. Operator ingestion is not proof of
+automatic Runtime metering; operational counters alone are not invoice evidence.
+
+Money and quantities remain exact strings/BigInt. New plans use the pinned
+`ISO4217-SIX-2026-09-17` currency/minor-unit policy, not mutable ICU display defaults;
+accepted snapshots remain authoritative during replay, invoicing and adjustment.
+`unit_divisor` represents
+aggregate rates such as a price per 1,000 conversations; `period_half_up` rounding
+uses cumulative period deltas so split invoices do not multiply rounding charges.
+No plan, currency, rate, tax or collection is enabled implicitly. Draft invoices
+are explicitly not legal tax invoices or payment receipts. Commercial expiry or
+suspension denies new admissions without stranding previously admitted work;
+independent security, verification and release revocations remain enforced.
+Read-only status/admission does not take the finance write lock; publication
+admission reuses the guarded database client. Period/invoice accounting uses
+scoped queries and additive indexes rather than scanning all-time tenant history.
+
+## Onboarding-to-renewal model
+
+Recommended commercial structure: one workspace subscription with included
+usage and explicitly approved, capped overage. Keep AI credits and provider
+charges separate. These are product rules being implemented, not approved prices.
+
+| Stage                  | Required behavior                                                                                                                                                              |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Sandbox signup         | No business documents, payment method or production invoice; enforce shared free-resource limits                                                                               |
+| Production preparation | Reuse the workspace KYC case; record billing entity/contact, plan version, currency, tax treatment, payment terms and Runtime placement                                        |
+| Commercial activation  | Authorized agreement/entitlement plus independent technical/release approval; a card is not required for an agreed invoice-first contract                                      |
+| Runtime admission      | Check locally available entitlement and reserve allowance before admitting new billable conversations; no synchronous payment-provider calls                                   |
+| Runtime accounting     | Record one durable event per unique admitted production conversation; retries, internal steps, Sandbox and author previews do not create new platform charges                  |
+| Period close           | Show subscription, included/extra usage, hosting/licence and agreed provider pass-through separately; review provisional amounts, taxes and adjustments before final invoicing |
+| Renewal or overdue     | Apply agreed renewal, warning, grace and new-admission restrictions; preserve already admitted work, recovery and agreed export/read access                                    |
+
+Use an explicit plan metric such as `production.conversation.started`, pinned to
+the agreed channel/binding and billing period. A conversation is admitted only
+when its initial durable state is accepted; a rejected request is not a billable
+conversation. Provider sessions/messages may use different contractual units.
+Keep operational turn/step/latency metrics, but do not silently turn them into
+extra invoice lines. A new cross-channel conversation is a separate unit only
+under disclosed plan semantics; a replay is never a new unit.
+
+Managed GCP pricing may include an agreed hosting component. On-premises pricing
+uses the Studio/workspace subscription plus explicitly agreed Runtime licensing,
+installation and support; do not charge managed-GCP execution hosting for work
+that runs on customer hardware. Keep bounded work/session/concurrency limits
+even where the commercial unit is a conversation.
+
+Offline customer Runtimes need enrolled identities and signed, sequence-checked
+aggregate usage with deduplication and acknowledged delivery. Never treat missing
+telemetry as zero usage, transfer raw conversations for billing, or invent an
+on-premises usage total. A fixed licence/support arrangement is an option until
+usage evidence and offline terms are qualified.
+
+## Draft launch offer
+
+These are recommended starting hypotheses, **not approved or activated tariffs**.
+Validate hosting, support, workload limits and pilot demand before selling them.
+
+| Offer                    | Proposed subscription                | Included production conversations                  |
+| ------------------------ | ------------------------------------ | -------------------------------------------------- |
+| Sandbox                  | Free within enforced resource limits | None; mock preview only                            |
+| Starter, managed GCP     | USD 99/month                         | 10,000/month                                       |
+| Growth, managed GCP      | USD 299/month                        | 50,000/month                                       |
+| Enterprise / on-premises | Customer-specific quote              | Agreed capacity, licence/support and rollout scope |
+
+Proposed optional overage: USD 10/1,000 additional Starter conversations or
+USD 5/1,000 Growth conversations, only with explicit acceptance and a spending
+ceiling. Define inactivity/session duration and workload/fair-use bounds before
+offering a conversation allowance. Provider charges, AI credits, custom
+integrations and professional services are excluded unless the order says otherwise.
+
+Use a USD commercial pricebook; support compliant CDF invoicing/settlement where
+appropriate. Record invoice currency, agreed FX source/rate/effective time and
+rounding; never invent a conversion or silently change an issued invoice.
+Finance must approve invoice-currency and foreign-exchange treatment.
+
+Recommended terms: monthly subscription in advance; approved usage overage in
+arrears; bank transfer first. Verified enterprise accounts may receive Net 15
+terms, with a proposed seven-day grace period before restricting new admissions.
+First-period payment or an explicitly approved credit arrangement precedes
+commercial activation. Mobile-money/card collection requires a separately approved
+payment integration. Annual discounts, refunds and early termination need agreed
+terms; no automatic debit is authorized.
+
+DRC's standard TVA rate is 16% according to
+[PwC's DRC tax summary](https://taxsummaries.pwc.com/democratic-republic-of-the-congo/corporate/other-taxes).
+That does not establish applicability to Servinexa or every customer: confirm
+supplier registration/location, customer jurisdiction, exemptions, reverse charge
+and invoicing obligations with qualified tax advice. Show applicable tax separately;
+do not hardcode a universal 16% charge or assume zero tax across borders.
+
+## Multi-market expansion
+
+Version pricebooks by selling entity, market and ISO currency; preserve the
+accepted plan/rate snapshot for an existing billing period. Use exact decimal
+arithmetic, currency-specific minor units and explicit rounding/FX rules.
+Regional offers must not silently reprice an existing customer.
+
+Separate billing/legal country, preferred language, display/settlement currency,
+Runtime location and tax residence. A `.cd` domain, USD invoice or GCP region
+does not determine the customer's tax treatment or processing obligations.
+Configure jurisdictional KYC/evidence and qualified tax decisions independently.
+
+Payment methods are scoped provider adapters, not country-specific branches in
+the Runtime. New regions require supported settlement/refund capabilities,
+provider terms, tax/invoice review, residency/subprocessor assessment and
+localization/support evidence. English/French are the initial UI languages,
+not a claim that all African or worldwide languages/providers are supported.
+Keep the same generic engine and tenant boundaries across regional rollouts.
+
+Before commercial launch, approve:
+
+- A versioned order/plan: currency, billing period, platform fee, included usage,
+  seats/apps/Runtime limits, support tier, effective dates and signed terms.
+- Managed-GCP hosting versus on-premises licensing, installation, upgrades and
+  support responsibilities. Customer-owned hardware does not imply free software.
+- Who pays each channel provider. Customer-paid provider charges stay outside
+  the Servinexa invoice; bundled/pass-through charges require explicit agreement,
+  actual tariffs and reconciliation. Do not silently assume either model.
+- Payment terms/methods, invoice numbering, applicable tax treatment, refunds,
+  credits, disputes, renewal, cancellation and finance approval. Obtain qualified
+  accounting/legal review; no tax rate or payment provider is selected here.
+- Spending caps, warning/grace policy and the exact effect of overdue accounts.
+  Never silently enable paid overage, automatic collection or a new tariff.
+
+An invoice-first pilot can use agreed commercial terms and reviewed invoices
+before automated payment collection. Do not collect card credentials in Studio;
+any future online collection should use an approved hosted payment provider.
+
+The proposed admission rule is workspace verification **and** active commercial
+entitlement **and** valid technical/release authorization. The current source
+gate is explicitly opt-in; enabling it is not deployment authorization.
+Payment-provider calls must not sit in
+the synchronous USSD/Runtime path; an on-premises Runtime needs scoped, bounded
+entitlement freshness/offline policy. Billing failure must not discard admitted
+work, unresolved effects or recovery evidence.
+
+Lifecycle acceptance must cover plan changes/proration, expired trials,
+duplicate/out-of-order payment callbacks, overdue/grace recovery, cancellation,
+export and read-only access under agreed retention terms. Keep financial
+adjustments append-only, scoped and auditable; finance permissions are separate
+from ordinary authoring and document review.
 
 **GCP supplement (2026-11-08):** [official pricing/scenario model](gcp-monthly-cost-model.md)
 and [cost governance](gcp-governance-and-delivery.md) itemize infrastructure,
@@ -15,17 +172,18 @@ per-tenant GCP invoices, and require monthly actual-provider reconciliation.
 
 ## Tenant allowance model
 
-Each approved plan records period/timezone (UTC monthly recommended), effective
-version, separate channel allowance vector, warning thresholds, grace/overage
-choice, authorized budgets and provider billing owner. Symbolic allowances
-`A_USSD`, `A_WHATSAPP`, `A_WEB_CHAT` require tariff/load data and commercial
-approval; no numerical allowance or equal-cost conversion is assumed.
+Each approved plan records its period (UTC monthly recommended), version,
+workspace-wide included production conversations, explicit overage/cap and billing
+owner. Warning/grace and per-channel operational budgets require their own
+implementation/approval. They do not silently become extra platform billing
+units. Provider contracts may define different units; never assume equal-cost
+conversion between USSD sessions, WhatsApp messages and Web Chat turns.
 
-| Channel | Platform meter | External cost evidence |
-|---|---|---|
-| USSD | New/closed sessions and accepted turns, transport failures tracked separately. | Carrier's actual contract billing unit (session/attempt/time or other agreed basis), network/code references and invoice records. |
+| Channel  | Operational/provider attribution, not extra platform charges                                                              | External cost evidence                                                                                                                           |
+| -------- | ------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| USSD     | New/closed sessions and accepted turns, transport failures tracked separately.                                            | Carrier's actual contract billing unit (session/attempt/time or other agreed basis), network/code references and invoice records.                |
 | WhatsApp | Input/output identities, send attempts/submissions/receipts, template/category/locale/account references where available. | Selected provider's current invoiced units/categories/country and any approved partner fees; do not assume every platform message is chargeable. |
-| Web Chat | Accepted unique customer turns and active sessions; system paging/replays distinguished. | Infrastructure/support allocation by approved accounting method, not a fabricated carrier tariff. |
+| Web Chat | Accepted unique customer turns and active sessions; system paging/replays distinguished.                                  | Infrastructure/support allocation by approved accounting method, not a fabricated carrier tariff.                                                |
 
 One completed workflow may involve multiple chargeable channel events. Report
 business completion separately from channel cost. Do not use a business reference
@@ -80,4 +238,7 @@ charges, bundle remaining and platform-paid versus customer-paid amounts.
 
 Launch blockers: actual carrier/provider tariffs/invoice access, tenant allowance
 plans, overage/grace terms, billing ownership, test-account cost treatment,
-metering/replay tests and reconciliation/support evidence.
+metering/replay tests and reconciliation/support evidence. Customer-paid provider
+invoices are not a prerequisite to price the platform alone; they are required
+where provider costs are included or reconciled by Servinexa. No paid launch
+should rely on provisional operational counters as final invoice evidence.

@@ -1,11 +1,15 @@
 import { and, eq, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
 import type { Pool } from "pg";
-import type {
-  StudioApplication,
-  StudioAudit,
-  StudioVersion,
-  ChannelBinding,
+import {
+  applicationEnvironment,
+  type StudioApplication,
+  type StudioAudit,
+  type StudioVersion,
+  type ChannelBinding,
+  type StudioDraft,
+  type SandboxLimits,
+  type SandboxUsage,
 } from "@servinexa/contracts";
 import {
   ControlRejected,
@@ -13,6 +17,12 @@ import {
   type Workspace,
 } from "../application/control-plane.js";
 import * as schema from "./control-schema.js";
+import {
+  assertSandboxUsage,
+  validateSandboxLimits,
+  workspaceBytes,
+} from "../application/sandbox-limits.js";
+import { lockSandboxCounter, saveSandboxCounter } from "./sandbox-usage.js";
 
 const tables = {
   drafts: schema.studioDrafts,
@@ -25,8 +35,31 @@ const tables = {
 const decode = <T>(document: string): T => JSON.parse(document) as T;
 export class PostgresControlRepository implements ControlRepository {
   readonly #db;
-  constructor(pool: Pool) {
+  readonly #sandbox;
+  constructor(
+    pool: Pool,
+    sandbox?: { limits: SandboxLimits; clock: () => number },
+  ) {
     this.#db = drizzle(pool, { schema, logger: false });
+    this.#sandbox = sandbox
+      ? { ...sandbox, limits: validateSandboxLimits(sandbox.limits) }
+      : undefined;
+  }
+  async sandboxUsage(tenant: string): Promise<SandboxUsage | null> {
+    const policy = this.#sandbox;
+    if (!policy) return null;
+    return this.#db.transaction(async (tx) => {
+      const counter = await lockSandboxCounter(tx, tenant, policy.clock);
+      return {
+        limits: { ...policy.limits },
+        applications: counter.applications,
+        preview_starts: counter.preview_starts,
+        preview_requests: counter.preview_requests,
+        storage_bytes: counter.storage_bytes,
+        day_resets_at: counter.day_started_at + 86400,
+        minute_resets_at: counter.minute_started_at + 60,
+      };
+    });
   }
   async application(tenant: string, id: string) {
     const rows = await this.#db
@@ -65,8 +98,27 @@ export class PostgresControlRepository implements ControlRepository {
       .map((row) => decode<StudioApplication>(row.document))
       .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
   }
-  async createApplication(app: StudioApplication, audit: StudioAudit) {
+  async createApplication(
+    app: StudioApplication,
+    audit: StudioAudit,
+    draft?: StudioDraft,
+  ) {
     await this.#db.transaction(async (tx) => {
+      const policy =
+        applicationEnvironment(app) === "sandbox" ? this.#sandbox : undefined;
+      const counter = policy
+        ? await lockSandboxCounter(tx, app.tenant_id, policy.clock)
+        : undefined;
+      const bytes = [app, audit, ...(draft ? [draft] : [])].reduce(
+        (total, record) => total + Buffer.byteLength(JSON.stringify(record)),
+        0,
+      );
+      if (counter && policy) {
+        if (counter.applications >= policy.limits.applications)
+          throw new ControlRejected(429, "SANDBOX_APPLICATION_LIMIT");
+        if (counter.storage_bytes + bytes > policy.limits.storage_bytes)
+          throw new ControlRejected(429, "SANDBOX_STORAGE_LIMIT");
+      }
       await tx.insert(schema.studioApplications).values({
         id: app.id,
         tenant_id: app.tenant_id,
@@ -77,6 +129,17 @@ export class PostgresControlRepository implements ControlRepository {
         application_id: app.id,
         document: JSON.stringify(audit),
       });
+      if (draft)
+        await tx.insert(schema.studioDrafts).values({
+          id: draft.id,
+          application_id: app.id,
+          document: JSON.stringify(draft),
+        });
+      if (counter) {
+        counter.applications++;
+        counter.storage_bytes += bytes;
+        await saveSandboxCounter(tx, app.tenant_id, counter);
+      }
     });
   }
   async workspace<T>(
@@ -87,6 +150,27 @@ export class PostgresControlRepository implements ControlRepository {
     return this.#db
       .transaction(
         async (tx) => {
+          const policy = this.#sandbox;
+          const candidate = policy
+            ? (
+                await tx
+                  .select({ document: schema.studioApplications.document })
+                  .from(schema.studioApplications)
+                  .where(
+                    and(
+                      eq(schema.studioApplications.id, id),
+                      eq(schema.studioApplications.tenant_id, tenant),
+                    ),
+                  )
+              )[0]
+            : undefined;
+          const counter =
+            candidate &&
+            applicationEnvironment(
+              decode<StudioApplication>(candidate.document),
+            ) === "sandbox"
+              ? await lockSandboxCounter(tx, tenant, policy!.clock)
+              : undefined;
           const row = (
             await tx
               .select()
@@ -129,7 +213,31 @@ export class PostgresControlRepository implements ControlRepository {
             (a, b) => b.created_at - a.created_at || b.id.localeCompare(a.id),
           );
           workspace.integrations.sort((a, b) => b.revision - a.revision);
+          const usageBefore = {
+            bytes: counter ? workspaceBytes(workspace) : 0,
+            drafts: workspace.drafts.filter((draft) => draft.status === "draft")
+              .length,
+            simulations: workspace.simulations.length,
+            audit: workspace.audit.length,
+          };
           const result = await work(workspace);
+          if (counter && policy) {
+            if (applicationEnvironment(workspace.app) !== "sandbox")
+              throw new ControlRejected(409, "ENVIRONMENT_MISMATCH");
+            const change = assertSandboxUsage(
+              policy.limits,
+              workspace,
+              usageBefore,
+              {
+                ...counter,
+                storage_bytes: counter.storage_bytes - usageBefore.bytes,
+              },
+            );
+            counter.storage_bytes += change.bytes - usageBefore.bytes;
+            counter.preview_starts += change.starts;
+            counter.preview_requests += change.requests;
+            await saveSandboxCounter(tx, tenant, counter);
+          }
           if (JSON.stringify(workspace.app) !== row.document)
             await tx
               .update(schema.studioApplications)
@@ -215,7 +323,10 @@ export class PostgresControlRepository implements ControlRepository {
           failure.constraint === "connect_binding_code"
         )
           throw new ControlRejected(409, "USSD_CODE_IN_USE");
-        if (failure.code === "23505" && failure.constraint === "connect_binding_account")
+        if (
+          failure.code === "23505" &&
+          failure.constraint === "connect_binding_account"
+        )
           throw new ControlRejected(409, "ACCOUNT_ALREADY_BOUND");
         throw error;
       });

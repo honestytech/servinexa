@@ -1,4 +1,5 @@
 import { createHmac } from "node:crypto";
+import { DEFAULT_SANDBOX_LIMITS } from "@servinexa/contracts";
 import type { Pool } from "pg";
 import { createApp } from "../app.js";
 import { ControlPlane, ControlRejected } from "../application/control-plane.js";
@@ -29,25 +30,45 @@ import { PostgresGoogleAuthStore } from "../infrastructure/google-auth-store.js"
 import { PostgresPrivateDocuments } from "../infrastructure/private-documents.js";
 import { WebsiteChat } from "../application/website-chat.js";
 import { PostgresWebsiteChatStore } from "../infrastructure/website-chat-store.js";
+import { BillingService } from "../application/billing.js";
+import { PostgresBillingRepository } from "../infrastructure/billing-repository.js";
+import { verifyBillingSchema } from "./billing-schema.js";
 
 export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
   const clock = epochClock,
     newId = randomIdentifier;
+  const authStore = new PostgresGoogleAuthStore(pool);
   const identity = new GoogleControlIdentity(
     config.google,
-    new PostgresGoogleAuthStore(pool),
+    authStore,
     new GoogleOidcProvider(config.google),
     clock,
     config.customerSignup ?? false,
   );
+  const billing = config.billing
+    ? new BillingService(
+        new PostgresBillingRepository(pool),
+        clock,
+        (actor) => identity.revalidate(actor),
+        (value) => identity.isCredential(value),
+      )
+    : undefined;
   const control = new ControlPlane({
-    repository: new PostgresControlRepository(pool),
+    repository: new PostgresControlRepository(pool, {
+      limits: config.sandboxLimits ?? DEFAULT_SANDBOX_LIMITS,
+      clock,
+    }),
     identity,
     templates: [],
     clock,
     newId,
     validationKey: config.executionKey,
     publicationValidator: validateChannelPresentation,
+    productionEligibility: async (actor) => {
+      if (!config.documents)
+        throw new ControlRejected(503, "PRODUCTION_DOCUMENTS_UNAVAILABLE");
+      await production.assertVerified(actor);
+    },
     integrations: new DisabledHttpConfiguration(config.executionKey),
     runtime: new AuthorPreviewRuntime(
       new PostgresInvocationJournal(pool),
@@ -60,10 +81,25 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
     default: ["business_registration", "representative_authorization"],
   };
   const production = new ProductionService(
-    new PostgresProductionRepository(pool, clock, newId, !!config.documents),
+    new PostgresProductionRepository(
+      pool,
+      clock,
+      newId,
+      !!config.documents,
+      (actor, client) =>
+        identity.revalidate(actor, {
+          session: (hash, now) => authStore.session(hash, now, client),
+        }),
+    ),
     clock,
     requirements,
-    (actor) => identity.revalidate(actor),
+    (actor, record) =>
+      record?.revalidateActor
+        ? record.revalidateActor(actor)
+        : identity.revalidate(actor),
+    config.billing?.enforceProductionAdmission
+      ? (tenant, scoped) => billing!.assertEntitled(tenant, scoped)
+      : undefined,
   );
   const documents = config.documents
     ? new PostgresPrivateDocuments(
@@ -129,7 +165,9 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
     channels,
     chatIdentity: identity,
     ...(websiteChat ? { websiteChat } : {}),
+    ...(billing ? { billing } : {}),
   });
+  if (billing) app.addHook("onReady", () => verifyBillingSchema(pool));
   {
     let timer: ReturnType<typeof setInterval> | undefined;
     app.addHook("onReady", async () => {
@@ -166,5 +204,6 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
     channels,
     production,
     websiteChat,
+    billing,
   };
 }

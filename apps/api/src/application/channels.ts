@@ -1,5 +1,6 @@
 import {
   canonicalJson,
+  applicationEnvironment,
   isNavigationChoice,
   codePointLength,
   parseExperience,
@@ -324,10 +325,16 @@ export class CanonicalChannels {
       publication.application_id,
       session?.version.id ?? publication.version.id,
       !!session,
+      this.options.production ? "production" : undefined,
     );
     if (!this.options.production) return work();
     if (!actor) reject(401, "AUTH_REQUIRED");
-    return this.options.production.service.execute(publication, actor!, work);
+    return this.options.production.service.execute(
+      publication,
+      actor!,
+      work,
+      session ? "admitted_conversation" : "new_conversation",
+    );
   }
   #clean(value: string) {
     if (
@@ -379,6 +386,11 @@ export class CanonicalChannels {
       actor,
       appId,
       (workspace) => {
+        if (
+          this.options.production &&
+          applicationEnvironment(workspace.app) !== "production"
+        )
+          reject(409, "ENVIRONMENT_MISMATCH");
         const version = workspace.versions.find(
           (item) => item.id === source.version_id,
         );

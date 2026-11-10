@@ -1,5 +1,12 @@
 # Servinexa: open-source-first, cost-optimized GCP architecture
 
+> Historical pre-TypeScript Cloud Run proposal and cost rationale. Its
+> FastAPI/SQLAlchemy recommendations and pre-production baseline are superseded
+> for current implementation by the [TypeScript architecture](../../ARCHITECTURE.md).
+> The [accepted deployment](../deployment.md) is a Debian VM/Compose installation,
+> not Cloud Run/Cloud SQL/Tasks. Preserve the alternatives below as planning
+> evidence, not current deployment instructions or implementation status.
+
 **Status: Proposed; analysis and planning only. Research snapshot: 2026-11-08.**
 
 No application, dependency, schema, infrastructure, deployment or repository
@@ -11,31 +18,31 @@ model; no appointment module or channel-specific executor is introduced.
 
 ## Review package
 
-| Requested deliverable | Location |
-|---|---|
-| Recommended stack and minimum deployment | This document, sections below. |
-| OSS alternatives, licenses, maturity and duplication | [Open-source evaluation](open-source-evaluation.md). |
-| Minimum-cost and enterprise diagrams | This document, two Mermaid diagrams. |
-| A/B/C itemized costs and low/high configurations | [Monthly cost model](../readiness/gcp-monthly-cost-model.md), [planning workbook](../readiness/gcp-cost-workbook.json). |
-| Official prices, free tiers and evidence limits | [Pricing register](../readiness/gcp-pricing-register.md). |
-| Security/reliability tradeoffs and deferred technologies | This document and the OSS evaluation. |
-| Cost governance, evolution and incremental effort | [Governance and delivery plan](../readiness/gcp-governance-and-delivery.md). |
-| Updated ADR/technology proposals | Existing ADRs 0001-0009 retain identifiers/statuses; technology decisions below. |
+| Requested deliverable                                    | Location                                                                                                                |
+| -------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| Recommended stack and minimum deployment                 | This document, sections below.                                                                                          |
+| OSS alternatives, licenses, maturity and duplication     | [Open-source evaluation](open-source-evaluation.md).                                                                    |
+| Minimum-cost and enterprise diagrams                     | This document, two Mermaid diagrams.                                                                                    |
+| A/B/C itemized costs and low/high configurations         | [Monthly cost model](../readiness/gcp-monthly-cost-model.md), [planning workbook](../readiness/gcp-cost-workbook.json). |
+| Official prices, free tiers and evidence limits          | [Pricing register](../readiness/gcp-pricing-register.md).                                                               |
+| Security/reliability tradeoffs and deferred technologies | This document and the OSS evaluation.                                                                                   |
+| Cost governance, evolution and incremental effort        | [Governance and delivery plan](../readiness/gcp-governance-and-delivery.md).                                            |
+| Updated ADR/technology proposals                         | Existing ADRs 0001-0009 retain identifiers/statuses; technology decisions below.                                        |
 
 ## 1. Final recommended stack
 
-| Area | Recommendation | Existing evidence / necessary change |
-|---|---|---|
-| Studio and operator UI | Retain Next.js, React, TypeScript, Fluent UI v2; retain React Flow for graph authoring. | `web/package.json`, `admin-web/package.json`; `web` authoring components `MenuEditor`/`MenuGraph`. A graph editor is not a workflow runtime. |
-| Backend | Retain FastAPI/Pydantic, SQLAlchemy Core, HTTPX and Alembic. One generic deterministic interpreter with JSON-Schema-compatible versioned definitions. | `ussd_app/main.py:create_app`, `domain/menu.py:MenuConfig`, `infrastructure/store.py:RelationalStore`, `application/connectors.py:ConnectorClient`; canonical contracts/runtime are proposed, not implemented. |
-| Durable data | PostgreSQL, explicit tenant/environment keys, inbox, fenced conversation state, invocation journal and transactional outbox. SQLite only for local tests/development. | Reuse relational persistence and terminal outbox mechanisms, not phone/sequence or menu-only schema assumptions. No Redis as state authority. |
-| Compute | Request-billed Cloud Run: one core API with co-located adapters, two existing frontends, private task-handler deployment from the same backend image/codebase. | Containers and separate portals already exist; actual Cloud Run/IAM/role wiring is future work. The private handler is a deployment role, not a fourth backend product or separate database. |
-| Async delivery | Cloud Tasks authenticated HTTP push, plus a small Cloud Scheduler reconciler/sweeper. SQL remains authoritative. | Existing `DeliveryWorker.once` is reusable effect/delivery logic; lifespan polling must not be relied on under request billing. |
-| Database hosting | Local PostgreSQL first; shared Cloud SQL only for disposable/noncritical testing; dedicated Cloud SQL for a real pilot; dedicated HA when commercial SLO/recovery requires it. | Retain SQLAlchemy/Alembic rather than changing databases to seek a misleading free tier. |
-| Files/secrets | Private regional Cloud Storage; Secret Manager; runtime service accounts/ADC, no long-lived service-account keys. | Existing GCS document transport and approved connector-secret boundaries can be reused. |
-| Observability | Existing OpenTelemetry; Cloud Logging/Monitoring, built-in metrics and bounded trace sampling. | No self-hosted monitoring cluster. Tenant cost detail belongs in a scoped usage ledger, not unbounded metric labels. |
-| Engineering | Retain Docker, GitHub Actions, Ruff, pytest, Vitest and Playwright; add OpenTofu only to an explicitly approved infrastructure PR. | `Dockerfile`, requirements files, frontend manifests, `.github/workflows/ci.yml`. CI exists; automated cloud CD/IaC does not. |
-| Optional components | No Redis/Valkey, Pub/Sub, Temporal, Kafka, Kubernetes, dedicated analytics database or Network deployment by default. | Add only against a measured problem, with an owner and a separately approved cost/reliability case. |
+| Area                   | Recommendation                                                                                                                                                                 | Existing evidence / necessary change                                                                                                                                                                           |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Studio and operator UI | Retain Next.js, React, TypeScript, Fluent UI v2; retain React Flow for graph authoring.                                                                                        | `web/package.json`, `admin-web/package.json`; `web` authoring components `MenuEditor`/`MenuGraph`. A graph editor is not a workflow runtime.                                                                   |
+| Backend                | Retain FastAPI/Pydantic, SQLAlchemy Core, HTTPX and Alembic. One generic deterministic interpreter with JSON-Schema-compatible versioned definitions.                          | `ussd_app/main.py:create_app`, `domain/menu.py:MenuConfig`, `infrastructure/store.py:RelationalStore`, `application/connectors.py:ConnectorClient`; canonical contracts/runtime are proposed, not implemented. |
+| Durable data           | PostgreSQL, explicit tenant/environment keys, inbox, fenced conversation state, invocation journal and transactional outbox. SQLite only for local tests/development.          | Reuse relational persistence and terminal outbox mechanisms, not phone/sequence or menu-only schema assumptions. No Redis as state authority.                                                                  |
+| Compute                | Request-billed Cloud Run: one core API with co-located adapters, two existing frontends, private task-handler deployment from the same backend image/codebase.                 | Containers and separate portals already exist; actual Cloud Run/IAM/role wiring is future work. The private handler is a deployment role, not a fourth backend product or separate database.                   |
+| Async delivery         | Cloud Tasks authenticated HTTP push, plus a small Cloud Scheduler reconciler/sweeper. SQL remains authoritative.                                                               | Existing `DeliveryWorker.once` is reusable effect/delivery logic; lifespan polling must not be relied on under request billing.                                                                                |
+| Database hosting       | Local PostgreSQL first; shared Cloud SQL only for disposable/noncritical testing; dedicated Cloud SQL for a real pilot; dedicated HA when commercial SLO/recovery requires it. | Retain SQLAlchemy/Alembic rather than changing databases to seek a misleading free tier.                                                                                                                       |
+| Files/secrets          | Private regional Cloud Storage; Secret Manager; runtime service accounts/ADC, no long-lived service-account keys.                                                              | Existing GCS document transport and approved connector-secret boundaries can be reused.                                                                                                                        |
+| Observability          | Existing OpenTelemetry; Cloud Logging/Monitoring, built-in metrics and bounded trace sampling.                                                                                 | No self-hosted monitoring cluster. Tenant cost detail belongs in a scoped usage ledger, not unbounded metric labels.                                                                                           |
+| Engineering            | Retain Docker, GitHub Actions, Ruff, pytest, Vitest and Playwright; add OpenTofu only to an explicitly approved infrastructure PR.                                             | `Dockerfile`, requirements files, frontend manifests, `.github/workflows/ci.yml`. CI exists; automated cloud CD/IaC does not.                                                                                  |
+| Optional components    | No Redis/Valkey, Pub/Sub, Temporal, Kafka, Kubernetes, dedicated analytics database or Network deployment by default.                                                          | Add only against a measured problem, with an owner and a separately approved cost/reliability case.                                                                                                            |
 
 ## 2. Repository-grounded suitability and gaps
 
@@ -44,16 +51,16 @@ and [current-to-target mapping](current-to-target.md) remain authoritative for
 implemented behavior. The current container/VM configuration is evidence of
 deployment capability, not proof of production customers or an achieved SLO.
 
-| Current implementation | GCP implication | Proposed action after approval |
-|---|---|---|
-| `ussd_app/main.py:create_app`, lifespan's nested `deliveries()` calling `DeliveryWorker.once` | Request-billed containers need not receive CPU between requests; scale-to-zero stops a polling loop. A warm instance does not fix CPU suspension. | Disable lifespan delivery polling in the serverless deployment role; private HTTP handlers perform bounded, durably journaled work during requests. Scheduler closes undispatched/timer gaps. |
-| `store.py:RelationalStore.__init__` uses `pool_size=20,max_overflow=20` for PostgreSQL | Up to 40 connections per ASGI process; horizontal scaling/revisions can exhaust a small database. | Explicit small pools, zero overflow, bounded service/process/revision counts and acquisition timeouts; do not treat the Cloud SQL Auth Proxy/connector as a pooler. |
-| Store initialization uses `metadata.create_all` | Cold-start DDL conflicts with least-privilege database identities and controlled migrations. | A separately authorized Alembic migration job and migration role; application startup validates compatibility without DDL authority. |
-| `web/next.config.ts`, `admin-web/next.config.ts`: standalone output and `/backend` server rewrites | Existing frontends are not static-export drop-ins. Firebase Hosting cannot supply Next.js server rewrites. | Start with existing standalone frontends on Cloud Run. Evaluate static conversion separately; no automatic file/config changes. |
-| `operator_main.py` selects an operator-only surface and disables its worker | Operator/customer authorization is valuable, not legacy debt. | Preserve distinct router/grant tests even if core API deployments are consolidated. An operator-only private deployment is justified if policy requires stronger network isolation. |
-| `ConnectorClient` bounds HTTPX calls, approved hosts/secrets and sanitized output | Good reusable Connect transport; not a durable orchestration/journal system. | Retain transport protections; journal outcomes, cumulative time budgets, provider idempotency and live authorization in Runtime. |
-| Existing AI proposals, validation, reservations and human-reviewed drafts | No inference cost is needed for navigation. | Preserve optional authoring only; tenant limits and canonical-schema review, not a new mandatory AI service. |
-| Existing CI covers backend/PostgreSQL and customer UI | Cloud deployment, operator build/onboarding gates, IAM, rollback and cost smoke tests are not established. | Extend reviewed CI after approval; do not confuse an existing passing build with production qualification. |
+| Current implementation                                                                             | GCP implication                                                                                                                                   | Proposed action after approval                                                                                                                                                                |
+| -------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ussd_app/main.py:create_app`, lifespan's nested `deliveries()` calling `DeliveryWorker.once`      | Request-billed containers need not receive CPU between requests; scale-to-zero stops a polling loop. A warm instance does not fix CPU suspension. | Disable lifespan delivery polling in the serverless deployment role; private HTTP handlers perform bounded, durably journaled work during requests. Scheduler closes undispatched/timer gaps. |
+| `store.py:RelationalStore.__init__` uses `pool_size=20,max_overflow=20` for PostgreSQL             | Up to 40 connections per ASGI process; horizontal scaling/revisions can exhaust a small database.                                                 | Explicit small pools, zero overflow, bounded service/process/revision counts and acquisition timeouts; do not treat the Cloud SQL Auth Proxy/connector as a pooler.                           |
+| Store initialization uses `metadata.create_all`                                                    | Cold-start DDL conflicts with least-privilege database identities and controlled migrations.                                                      | A separately authorized Alembic migration job and migration role; application startup validates compatibility without DDL authority.                                                          |
+| `web/next.config.ts`, `admin-web/next.config.ts`: standalone output and `/backend` server rewrites | Existing frontends are not static-export drop-ins. Firebase Hosting cannot supply Next.js server rewrites.                                        | Start with existing standalone frontends on Cloud Run. Evaluate static conversion separately; no automatic file/config changes.                                                               |
+| `operator_main.py` selects an operator-only surface and disables its worker                        | Operator/customer authorization is valuable, not legacy debt.                                                                                     | Preserve distinct router/grant tests even if core API deployments are consolidated. An operator-only private deployment is justified if policy requires stronger network isolation.           |
+| `ConnectorClient` bounds HTTPX calls, approved hosts/secrets and sanitized output                  | Good reusable Connect transport; not a durable orchestration/journal system.                                                                      | Retain transport protections; journal outcomes, cumulative time budgets, provider idempotency and live authorization in Runtime.                                                              |
+| Existing AI proposals, validation, reservations and human-reviewed drafts                          | No inference cost is needed for navigation.                                                                                                       | Preserve optional authoring only; tenant limits and canonical-schema review, not a new mandatory AI service.                                                                                  |
+| Existing CI covers backend/PostgreSQL and customer UI                                              | Cloud deployment, operator build/onboarding gates, IAM, rollback and cost smoke tests are not established.                                        | Extend reviewed CI after approval; do not confuse an existing passing build with production qualification.                                                                                    |
 
 ## 3. Minimum viable deployment
 
@@ -182,12 +189,12 @@ are still proposed; no dual engine, facade or mandatory old-menu reader returns.
 
 ## 6. Sizing, cold starts, connections and network
 
-| Role | Initial sizing hypothesis | Scaling hypothesis | Qualification |
-|---|---|---|---|
-| Core API | 1 vCPU / 1 GiB, one ASGI process, concurrency 16 | Development min 0/max 1; pilot min 1/max 3; commercial min 3/max 10 | Measure RSS, event-loop blocking, cold/warm p95/p99, DB contention and selected carrier end-to-end deadline. A 512 MiB core is a later measured optimization. |
-| Private handler | 1 vCPU / 512 MiB, concurrency 8 | min 0; max 1/2/4 for dev/pilot/commercial | Bound payloads and HTTP timeouts; increase memory if retained libraries require it. Queue rate/concurrency must fit database and vendor limits. |
-| Each frontend | 1 vCPU / 512 MiB, concurrency 40 | min 0; maximum 1/2/3 per frontend | Measure build/runtime RSS; set actual container port/health probes after approval. Long-lived WebSockets are not in the baseline cost model. |
-| PostgreSQL | Local/test shared; pilot dedicated 2 vCPU/8 GiB; commercial same dedicated capacity with HA | Storage growth and connection limits monitored, not assumed infinite | Inspect actual supported configuration/max connections/IOPS and verify restore/failover under load. |
+| Role            | Initial sizing hypothesis                                                                   | Scaling hypothesis                                                   | Qualification                                                                                                                                                 |
+| --------------- | ------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Core API        | 1 vCPU / 1 GiB, one ASGI process, concurrency 16                                            | Development min 0/max 1; pilot min 1/max 3; commercial min 3/max 10  | Measure RSS, event-loop blocking, cold/warm p95/p99, DB contention and selected carrier end-to-end deadline. A 512 MiB core is a later measured optimization. |
+| Private handler | 1 vCPU / 512 MiB, concurrency 8                                                             | min 0; max 1/2/4 for dev/pilot/commercial                            | Bound payloads and HTTP timeouts; increase memory if retained libraries require it. Queue rate/concurrency must fit database and vendor limits.               |
+| Each frontend   | 1 vCPU / 512 MiB, concurrency 40                                                            | min 0; maximum 1/2/3 per frontend                                    | Measure build/runtime RSS; set actual container port/health probes after approval. Long-lived WebSockets are not in the baseline cost model.                  |
+| PostgreSQL      | Local/test shared; pilot dedicated 2 vCPU/8 GiB; commercial same dedicated capacity with HA | Storage growth and connection limits monitored, not assumed infinite | Inspect actual supported configuration/max connections/IOPS and verify restore/failover under load.                                                           |
 
 These are proposed starting points, not applied configuration or proven capacity.
 Cloud Run minimum instances reduce cold starts but can restart; even three warm
@@ -239,16 +246,16 @@ conversion saves more than its one-time engineering cost.
 
 These are review labels, **not additional ADR numbers or accepted decisions**.
 
-| Label | Recommendation / approval question | Existing ADRs |
-|---|---|---|
-| GCP-T01 | Retain installed OSS stack; own small typed deterministic interpreter, not another workflow platform. | 0001, 0002, 0004, 0005 |
-| GCP-T02 | Request-billed Cloud Run with co-located channel adapters and a private same-image task-handler role. | 0001, 0003, 0004, 0007 |
-| GCP-T03 | Cloud Tasks + SQL outbox/journal + Scheduler; no background lifespan polling dependency. | 0004, 0006 |
-| GCP-T04 | Managed dedicated SQL for real pilot; HA/retention/recovery topology gated by commercial targets. | 0006, 0007 |
-| GCP-T05 | Cloud Run frontends initially; Firebase static conversion only by separate feasibility/security approval. | 0001, 0003, 0007 |
-| GCP-T06 | OpenTofu + protected CI/workload identities; controlled Alembic migration role, no startup DDL. | 0001, 0006, 0008 |
-| GCP-T07 | Thin OTel/GCP monitoring and first-party tenant usage ledger; no separate analytics/flags cluster. | 0006, 0007 |
-| GCP-T08 | Optional reviewed AI authoring with tenant reservations and real token metering; no GPU/runtime inference. | 0009 |
+| Label   | Recommendation / approval question                                                                         | Existing ADRs          |
+| ------- | ---------------------------------------------------------------------------------------------------------- | ---------------------- |
+| GCP-T01 | Retain installed OSS stack; own small typed deterministic interpreter, not another workflow platform.      | 0001, 0002, 0004, 0005 |
+| GCP-T02 | Request-billed Cloud Run with co-located channel adapters and a private same-image task-handler role.      | 0001, 0003, 0004, 0007 |
+| GCP-T03 | Cloud Tasks + SQL outbox/journal + Scheduler; no background lifespan polling dependency.                   | 0004, 0006             |
+| GCP-T04 | Managed dedicated SQL for real pilot; HA/retention/recovery topology gated by commercial targets.          | 0006, 0007             |
+| GCP-T05 | Cloud Run frontends initially; Firebase static conversion only by separate feasibility/security approval.  | 0001, 0003, 0007       |
+| GCP-T06 | OpenTofu + protected CI/workload identities; controlled Alembic migration role, no startup DDL.            | 0001, 0006, 0008       |
+| GCP-T07 | Thin OTel/GCP monitoring and first-party tenant usage ledger; no separate analytics/flags cluster.         | 0006, 0007             |
+| GCP-T08 | Optional reviewed AI authoring with tenant reservations and real token metering; no GPU/runtime inference. | 0009                   |
 
 Recheck the [pricing register](../readiness/gcp-pricing-register.md), license
 inventory, provider permissions and staffing before accepting any implementation

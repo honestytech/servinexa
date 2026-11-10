@@ -10,6 +10,7 @@ import {
 import { ControlRejected, requireRole } from "./control-plane.js";
 import type { ChannelPublication } from "./channels.js";
 import { businessProfile, type OnboardingCase } from "./platform.js";
+import type { BillingEntitlementReader } from "./billing.js";
 
 export interface ProductionActivation {
   revision: number;
@@ -25,6 +26,8 @@ export interface ProductionRecord {
   bound_admin: boolean;
   publications: ChannelPublication[];
   activation?: ProductionActivation;
+  billing?: BillingEntitlementReader;
+  revalidateActor?: (actor: ControlIdentity) => Promise<void>;
 }
 export interface ProductionRepository {
   transaction<T>(
@@ -39,6 +42,7 @@ export interface ProductionRepository {
     ) => Promise<T>,
   ): Promise<T>;
 }
+export type ProductionAdmission = "new_conversation" | "admitted_conversation";
 export function productionPublication(publication: ChannelPublication) {
   const { binding, version } = publication;
   const definition = parseExperience(parseJson(version.definition));
@@ -75,7 +79,14 @@ export class ProductionService {
     readonly repository: ProductionRepository,
     readonly clock: () => number,
     readonly requirements: Readonly<Record<string, readonly string[]>>,
-    readonly validateActor: (actor: ControlIdentity) => Promise<void>,
+    readonly validateActor: (
+      actor: ControlIdentity,
+      record?: ProductionRecord,
+    ) => Promise<void>,
+    readonly billingAdmission?: (
+      tenant: string,
+      scoped?: BillingEntitlementReader,
+    ) => Promise<void>,
   ) {
     if (!requirements.default?.length)
       throw new Error("Production evidence requirements required");
@@ -197,9 +208,32 @@ export class ProductionService {
   }
   async status(actor: ControlIdentity, tenant: string) {
     this.#authorize(actor, tenant, false);
-    return this.repository.transaction(tenant, async (record) =>
-      this.#status(record),
-    );
+    return this.repository.transaction(tenant, async (record) => {
+      await this.validateActor(actor, record);
+      return this.#admissionStatus(record, tenant);
+    });
+  }
+  async #admissionStatus(record: ProductionRecord, tenant: string) {
+    const status = this.#status(record);
+    try {
+      await this.billingAdmission?.(tenant, record.billing);
+    } catch (error) {
+      if (!(error instanceof ControlRejected) || error.status !== 403)
+        throw error;
+      status.production_allowed = false;
+      if (status.state === "active") status.state = "blocked";
+      status.blockers.push(error.code);
+    }
+    return status;
+  }
+  async assertVerified(actor: ControlIdentity) {
+    const tenant = requireRole(actor, false, true);
+    this.#authorize(actor, tenant, false);
+    return this.repository.transaction(tenant, async (record) => {
+      await this.validateActor(actor, record);
+      if (this.#blockers(record).length)
+        throw new ControlRejected(403, "PRODUCTION_VERIFICATION_REQUIRED");
+    });
   }
   async change(
     actor: ControlIdentity,
@@ -224,7 +258,7 @@ export class ProductionService {
     )
       throw new ControlRejected(422, "INVALID_ACTIVATION");
     return this.repository.transaction(tenant, async (record, save) => {
-      await this.validateActor(actor);
+      await this.validateActor(actor, record);
       if ((record.activation?.revision ?? 0) !== source.revision)
         throw new ControlRejected(409, "ACTIVATION_CONFLICT");
       let activation: ProductionActivation;
@@ -289,30 +323,35 @@ export class ProductionService {
       }
       await save(activation, actor.actor_id, source.reason.trim());
       record.activation = activation;
-      return this.#status(record);
+      return this.#admissionStatus(record, tenant);
     });
   }
   async execute<T>(
     publication: ChannelPublication,
     actor: ControlIdentity,
     work: () => Promise<T>,
+    admission: ProductionAdmission = "new_conversation",
   ): Promise<T> {
     this.#authorize(actor, publication.tenant_id, false);
     if (actor.role === "operator") throw new ControlRejected(403, "FORBIDDEN");
-    return this.executeApprovedPublication(publication, work, () =>
-      this.validateActor(actor),
+    return this.executeApprovedPublication(
+      publication,
+      work,
+      (record) => this.validateActor(actor, record),
+      admission,
     );
   }
   // Anonymous adapters must authenticate their own scoped session before entering here.
   async executeApprovedPublication<T>(
     publication: ChannelPublication,
     work: () => Promise<T>,
-    validate?: () => Promise<void>,
+    validate?: (record: ProductionRecord) => Promise<void>,
+    admission: ProductionAdmission = "new_conversation",
   ): Promise<T> {
     return this.repository.transaction(
       publication.tenant_id,
       async (record) => {
-        await validate?.();
+        await validate?.(record);
         const status = this.#status(record);
         if (
           !status.production_allowed ||
@@ -323,6 +362,8 @@ export class ProductionService {
         )
           throw new ControlRejected(403, "PRODUCTION_NOT_ALLOWED");
         productionPublication(publication);
+        if (admission === "new_conversation")
+          await this.billingAdmission?.(publication.tenant_id, record.billing);
         return work();
       },
     );

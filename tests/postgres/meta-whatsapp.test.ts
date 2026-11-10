@@ -76,6 +76,7 @@ describe("restricted native Meta pilot on owned PostgreSQL", () => {
       actor,
       "JobAlert fixture",
       "",
+      "production",
     );
     const draft = await system.control.saveDraft(actor, app.id, {
       ...legacy4308Template(),

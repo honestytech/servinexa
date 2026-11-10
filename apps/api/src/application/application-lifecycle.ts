@@ -4,13 +4,11 @@ import type {
   AvailabilityState,
   ControlIdentity,
   StudioApplication,
+  ApplicationEnvironment,
 } from "@servinexa/contracts";
-import {
-  ControlRejected,
-  requireRole,
-  type ControlOptions,
-  type Workspace,
-} from "./control-plane.js";
+import { applicationEnvironment } from "@servinexa/contracts";
+import type { ControlOptions, Workspace } from "./control-plane.js";
+import { ControlRejected, requireRole } from "./control-policy.js";
 
 export interface AvailabilityChange {
   state: AvailabilityState;
@@ -135,9 +133,12 @@ export class ApplicationLifecycle {
     app: string,
     version: string,
     existing: boolean,
+    environment?: ApplicationEnvironment,
   ) {
     const application = await this.options.repository.application(tenant, app);
     if (!application) throw new ControlRejected(404, "NOT_FOUND");
+    if (environment && applicationEnvironment(application) !== environment)
+      throw new ControlRejected(409, "ENVIRONMENT_MISMATCH");
     for (const record of [
       availabilityOf(application),
       availabilityOf(application, version),

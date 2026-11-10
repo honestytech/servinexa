@@ -20,6 +20,7 @@ import {
 } from "../../web/lib/onboarding";
 import type { OperatorCase } from "../lib/operator-api";
 import ProductionActivation from "./production-activation";
+import BillingUsageView from "../../web/components/billing-usage";
 
 export default function CustomerReview({
   api,
@@ -80,6 +81,13 @@ export default function CustomerReview({
     : selected.production_allowed;
   return (
     <div className="onboarding-grid">
+      {canonical && (
+        <BillingUsageView
+          key={selected.customer_id}
+          api={api}
+          tenant={selected.customer_id}
+        />
+      )}
       {canonical && (
         <ProductionActivation
           key={selected.customer_id}

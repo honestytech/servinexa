@@ -19,6 +19,7 @@ import {
 } from "@servinexa/contracts";
 import { visualMenu } from "./canonical-menu";
 import { canvasDefinition } from "./canvas-editing";
+import { WorkspaceControlClient } from "./sandbox-usage-events";
 import type { Application, Draft, MenuConfig, Publication } from "./menu";
 import {
   canonicalOnboarding,
@@ -99,7 +100,7 @@ export class ControlWorkspace extends Api {
     readonly application: string | null = null,
   ) {
     super(credential);
-    this.control = new ControlClient(credential, canonicalBase);
+    this.control = new WorkspaceControlClient(credential, canonicalBase);
   }
   override forApplication(id: string | null) {
     return new ControlWorkspace(this.credential, id);
@@ -109,7 +110,10 @@ export class ControlWorkspace extends Api {
     return this.application;
   }
   private async applicationView(app: StudioApplication): Promise<Application> {
-    const bindings = await this.control.bindings(app.id);
+    const bindings =
+      app.environment === "sandbox"
+        ? { items: [] }
+        : await this.control.bindings(app.id);
     return {
       id: app.id,
       customer_id: app.tenant_id,
@@ -128,6 +132,10 @@ export class ControlWorkspace extends Api {
       created_at: app.created_at,
       updated_at: app.created_at,
       published_version: app.version,
+      environment: app.environment ?? "production",
+      ...(app.source_application_id
+        ? { source_application_id: app.source_application_id }
+        : {}),
     };
   }
   private async latest(id: string) {
@@ -319,13 +327,17 @@ export class ControlWorkspace extends Api {
     if (route === "/templates" && method === "GET")
       return this.control.templates();
     if (route === "/apps" && method === "GET") {
+      const params = new URLSearchParams(url.searchParams);
+      if (!params.has("limit")) params.set("limit", "100");
+      if (!params.has("offset")) params.set("offset", "0");
       const result = await this.control.request<Page<StudioApplication>>(
-        "/studio/apps" + (query || "?limit=100&offset=0"),
+        "/studio/apps?" + params,
       );
-      if (!query) {
+      if (!url.searchParams.has("limit") && !url.searchParams.has("offset")) {
         while (result.items.length < result.total) {
+          params.set("offset", String(result.items.length));
           const next = await this.control.request<Page<StudioApplication>>(
-            `/studio/apps?limit=100&offset=${result.items.length}`,
+            "/studio/apps?" + params,
           );
           if (!next.items.length) break;
           result.items.push(...next.items);
@@ -340,9 +352,12 @@ export class ControlWorkspace extends Api {
     }
     if (route === "/apps" && method === "POST") {
       let document: ExperienceDocument;
-      if (body?.template_application_id)
-        document = (await this.latest(body.template_application_id)).document;
-      else if (body?.template !== undefined) {
+      if (body?.template_application_id) {
+        const source = await this.latest(body.template_application_id);
+        if (source.app.environment !== "sandbox")
+          throw new ApiError(409, "ENVIRONMENT_MISMATCH");
+        document = source.document;
+      } else if (body?.template !== undefined) {
         const selected = (await this.control.templates()).items[body.template];
         if (!selected)
           throw new ApiError(422, "Choose an experience template.");
@@ -356,15 +371,20 @@ export class ControlWorkspace extends Api {
       const app = await this.control.createApplication(
         body?.name ?? "",
         body?.description ?? "",
+        "sandbox",
       );
       await this.control.saveDraft(app.id, document, app.name, 0);
       return this.applicationView(app);
     }
-    if (/^\/apps\/[a-f0-9]{32}$/.test(route) && method === "PATCH") {
+    if (
+      /^\/apps\/[a-f0-9]{32}$/.test(route) &&
+      ["GET", "PATCH"].includes(method)
+    ) {
       const id = route.slice(6);
       const current = await this.control.request<StudioApplication>(
         "/studio/apps/" + id,
       );
+      if (method === "GET") return this.applicationView(current);
       if (body?.status)
         throw new ApiError(
           501,
@@ -481,6 +501,7 @@ export class ControlWorkspace extends Api {
           version: null;
           created_at: number;
           details?: StudioAudit["details"];
+          promotion?: StudioAudit["promotion"];
         }
       >(
         appPath + "/audit",
@@ -492,6 +513,7 @@ export class ControlWorkspace extends Api {
           version: null,
           created_at: item.created_at,
           details: item.details,
+          promotion: item.promotion,
         }),
         ["created_at", "action", "actor", "version", "id"],
       );

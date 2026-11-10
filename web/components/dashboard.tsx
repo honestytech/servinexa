@@ -12,13 +12,12 @@ import {
   Modal,
   Select,
   StatusBadge,
-  TableCell,
   TableRow,
   Textarea,
   useNotification,
 } from "./ui";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Activity,
   ArrowDownToLine,
@@ -27,10 +26,8 @@ import {
   CircleHelp,
   GitBranch,
   History,
-  LayoutDashboard,
   LoaderCircle,
   Pause,
-  LogOut,
   Menu as MenuIcon,
   Network,
   RefreshCw,
@@ -40,10 +37,7 @@ import {
   Sparkles,
   X,
   Zap,
-  Cable,
-  PackageCheck,
   Settings,
-  Layers,
   Smartphone,
   Trash2,
   PanelLeftClose,
@@ -52,7 +46,6 @@ import {
   LogIn,
   Undo2,
   Redo2,
-  FolderOpen,
 } from "lucide-react";
 import { useEditHistory } from "../lib/use-edit-history";
 import { canvasDefinition } from "../lib/canvas-editing";
@@ -63,19 +56,28 @@ import {
   canonicalBase,
   displayMenu,
   menuDocument,
-  unavailable,
 } from "../lib/control-workspace";
 import {
   parseExperience,
   parseJson,
   type ExperienceDocument,
   type StudioVersion,
+  type ApplicationEnvironment,
 } from "@servinexa/contracts";
 import FlowSettings from "./flow-settings";
 import ExperienceCanvas from "./experience-canvas";
 import RuntimePhone from "./runtime-phone";
 import CanonicalUssdPanel from "./canonical-ussd";
 import CanonicalChannelsPanel from "./canonical-channels";
+import PromoteVersion, { PromotionAuditDetails } from "./promote-version";
+import {
+  appEnvironment,
+  EnvironmentBadge,
+  EnvironmentSelect,
+  sandboxGuidance,
+  sandboxScope,
+  productionGuidance,
+} from "./application-environment";
 import {
   canEdit,
   canPublish,
@@ -109,27 +111,25 @@ import HistoryTable, { type RecordPage } from "./history-table";
 import { beginSso, completeSso, ssoConfiguration } from "../lib/sso";
 import { useLocale } from "../lib/i18n";
 import LanguageSwitcher from "./language-switcher";
+import WorkspaceCommercial from "./workspace-commercial";
+import {
+  DeleteDraftDialog,
+  PublishDialog,
+  SaveDraftDialog,
+} from "./draft-lifecycle-dialogs";
+import { StudioDrafts, StudioInspector } from "./studio-panels";
+import WorkspaceSidebar, {
+  workspacePageLabels,
+  type WorkspacePage,
+} from "./workspace-sidebar";
+import { useWorkspaceNavigation } from "../lib/use-workspace-navigation";
+import DeliveryOutbox from "./delivery-outbox";
+import HistoryCell from "./history-cell";
+import SavedDraftHistory from "./saved-draft-history";
 
-type Page =
-  | "overview"
-  | "studio"
-  | "ai"
-  | "history"
-  | "integrations"
-  | "delivery"
-  | "settings";
 const copy = {
   en: {
-    overview: "Overview",
-    studio: "Menu Studio",
-    ai: "AI Assistant",
-    history: "Versions / Audit",
-    integrations: "Applications & Actions",
-    delivery: "Delivery / Outbox",
-    settings: "App settings",
-    expandNavigation: "Expand navigation",
-    collapseNavigation: "Collapse navigation",
-    workspace: "WORKSPACE",
+    ...workspacePageLabels,
     title: "Your menu. A better signal.",
     subtitle:
       "Design, test and improve every conversation — with you in control.",
@@ -140,7 +140,6 @@ const copy = {
     save: "Save draft",
     saveChanges: "Save changes",
     deleteDraft: "Delete draft",
-    signOut: "Sign out",
     reload: "Reload live menu",
     local: "Local changes",
     synced: "Working copy",
@@ -157,321 +156,8 @@ const copy = {
       "Manage app identity and availability, independently of menu publication.",
   },
 };
-const nav = [
-  { id: "overview" as const, icon: LayoutDashboard },
-  { id: "studio" as const, icon: Network },
-  { id: "ai" as const, icon: Sparkles },
-  { id: "integrations" as const, icon: Cable },
-  { id: "delivery" as const, icon: PackageCheck },
-  { id: "history" as const, icon: History },
-  { id: "settings" as const, icon: Settings },
-];
 const printable = (value: unknown) =>
   value === undefined ? "(not present)" : JSON.stringify(value, null, 2);
-
-function PublishDialog({
-  canonical = false,
-  version,
-  draft,
-  busy,
-  error,
-  onClose,
-  onConfirm,
-}: {
-  canonical?: boolean;
-  version: number;
-  draft: Draft | null;
-  busy: boolean;
-  onClose: () => void;
-  onConfirm: () => void;
-  error: string;
-}) {
-  const { t: ui } = useLocale();
-  return (
-    <Modal
-      busy={busy}
-      onClose={onClose}
-      className="publish-dialog"
-      aria-labelledby="publish-title"
-      aria-describedby="publish-description"
-    >
-      <div className="dialog-icon">
-        <Rocket size={24} />
-      </div>
-      <h2 id="publish-title">{ui("Publish this configuration?")}</h2>
-      <p id="publish-description">
-        {ui(
-          canonical
-            ? "Creates an immutable publication. Channel bindings and production remain unchanged. Requires base version "
-            : "This will replace the live menu. Publication is explicit and requires base version ",
-        )}
-        <strong>{version}</strong> {ui(" to still be current.")}
-      </p>
-      {draft && (
-        <p>
-          {ui("Saved draft: ")}
-          <strong>{draft.title}</strong>
-        </p>
-      )}
-      <p className="muted small">
-        {ui(
-          "Saving, restoring a version and applying AI proposals never publish automatically.",
-        )}
-      </p>
-      {error && (
-        <div className="inline-error" role="alert">
-          {ui("Publication did not complete. ")}
-          {ui(error)}
-        </div>
-      )}
-      <div className="dialog-actions">
-        <Button
-          icon={<X />}
-          className="secondary"
-          disabled={busy}
-          onClick={onClose}
-        >
-          {ui("Cancel")}
-        </Button>
-        <Button className="primary" disabled={busy} onClick={onConfirm}>
-          {busy ? (
-            <LoaderCircle className="spin" size={16} />
-          ) : (
-            <Rocket size={16} />
-          )}{" "}
-          {ui(" Confirm publication")}
-        </Button>
-      </div>
-    </Modal>
-  );
-}
-
-function SaveDraftDialog({
-  title,
-  onTitleChange,
-  busy,
-  error,
-  onClose,
-  onConfirm,
-}: {
-  title: string;
-  onTitleChange: (title: string) => void;
-  busy: boolean;
-  error: string;
-  onClose: () => void;
-  onConfirm: () => void;
-}) {
-  const { t: ui } = useLocale();
-  return (
-    <Modal
-      busy={busy}
-      onClose={onClose}
-      className="publish-dialog"
-      aria-labelledby="save-draft-title"
-      aria-describedby="save-draft-description"
-    >
-      <div className="dialog-icon">
-        <Save size={24} />
-      </div>
-      <h2 id="save-draft-title">{ui("Save menu draft")}</h2>
-      <p id="save-draft-description">
-        {ui(
-          "Save all working menu changes, including this node. The published USSD menu will not change.",
-        )}
-      </p>
-      <Label>
-        {ui("Draft name")}
-        <Input
-          value={title}
-          maxLength={120}
-          onChange={(event) => onTitleChange(event.target.value)}
-        />
-      </Label>
-      {error && (
-        <div className="inline-error" role="alert">
-          {ui("Draft was not saved. ")}
-          {ui(error)}
-        </div>
-      )}
-      <div className="dialog-actions">
-        <Button
-          icon={<X />}
-          className="secondary"
-          disabled={busy}
-          onClick={onClose}
-        >
-          {ui("Cancel")}
-        </Button>
-        <Button
-          className="primary"
-          disabled={busy || !title.trim()}
-          onClick={onConfirm}
-        >
-          {busy ? (
-            <LoaderCircle className="spin" size={16} />
-          ) : (
-            <Save size={16} />
-          )}{" "}
-          {ui(" Save draft")}
-        </Button>
-      </div>
-    </Modal>
-  );
-}
-
-function DeleteDraftDialog({
-  draft,
-  busy,
-  error,
-  onClose,
-  onConfirm,
-}: {
-  draft: Draft;
-  busy: boolean;
-  error: string;
-  onClose: () => void;
-  onConfirm: () => void;
-}) {
-  const { t: ui } = useLocale();
-  return (
-    <Modal
-      busy={busy}
-      onClose={onClose}
-      className="publish-dialog"
-      aria-labelledby="delete-draft-title"
-      aria-describedby="delete-draft-description"
-    >
-      <div className="dialog-icon">
-        <Trash2 size={24} />
-      </div>
-      <h2 id="delete-draft-title">{ui("Delete saved draft?")}</h2>
-      <p id="delete-draft-description">
-        {ui("Permanently delete ")}
-        <strong>{draft.title}</strong>
-        {ui("? Your working configuration and published menu will not change.")}
-      </p>
-      {error && (
-        <div className="inline-error" role="alert">
-          {ui(error)}
-        </div>
-      )}
-      <div className="dialog-actions">
-        <Button
-          icon={<X />}
-          className="secondary"
-          disabled={busy}
-          onClick={onClose}
-        >
-          {ui("Cancel")}
-        </Button>
-        <Button
-          className="secondary danger"
-          disabled={busy}
-          onClick={onConfirm}
-        >
-          {busy ? (
-            <LoaderCircle className="spin" size={16} />
-          ) : (
-            <Trash2 size={16} />
-          )}{" "}
-          {ui(" Delete draft")}
-        </Button>
-      </div>
-    </Modal>
-  );
-}
-
-function HistoryCell({
-  label,
-  children,
-}: {
-  label: string;
-  children: ReactNode;
-}) {
-  return (
-    <TableCell role="cell">
-      <span className="history-cell-label" aria-hidden="true">
-        {label}
-      </span>
-      <div className="history-cell-content">{children}</div>
-    </TableCell>
-  );
-}
-
-function StudioInspector({
-  modern,
-  open,
-  onClose,
-  children,
-}: {
-  modern: boolean;
-  open: boolean;
-  onClose: () => void;
-  children: ReactNode;
-}) {
-  const { t } = useLocale();
-  if (!modern)
-    return (
-      <div
-        id="studio-inspector"
-        className="studio-inspector-slot"
-        hidden={!open}
-      >
-        {children}
-      </div>
-    );
-  if (!open) return null;
-  return (
-    <Modal
-      busy={false}
-      dismissOnOutside
-      className="flow-settings-drawer"
-      aria-label={t("Flow settings")}
-      onClose={onClose}
-    >
-      <div className="flow-settings-heading">
-        <h2>{t("Flow settings")}</h2>
-        <Button type="button" iconOnly icon={<X />} onClick={onClose}>
-          {t("Close flow settings")}
-        </Button>
-      </div>
-      {children}
-    </Modal>
-  );
-}
-
-function StudioDrafts({
-  compact,
-  children,
-}: {
-  compact: boolean;
-  children: ReactNode;
-}) {
-  const { t } = useLocale();
-  const controls = (
-    <section className="draft-bar" aria-label={t("Draft management")}>
-      {children}
-    </section>
-  );
-  if (!compact) return controls;
-  return (
-    <details
-      className="studio-draft-menu"
-      onKeyDown={(event) => {
-        if (event.key === "Escape") {
-          event.preventDefault();
-          event.currentTarget.open = false;
-          event.currentTarget.querySelector("summary")?.focus();
-        }
-      }}
-    >
-      <summary aria-label={t("Saved drafts")} title={t("Saved drafts")}>
-        <FolderOpen size={20} aria-hidden="true" />
-      </summary>
-      {controls}
-    </details>
-  );
-}
 
 export default function Dashboard({
   canonical = canonicalWorkspace,
@@ -484,7 +170,12 @@ export default function Dashboard({
   const [token, setToken] = useState("");
   const [api, setApi] = useState<Api | null>(null);
   const [identity, setIdentity] = useState<Identity | null>(null);
-  const production = canonical && identity?.production_configured === true;
+  const [environment, setEnvironment] =
+    useState<ApplicationEnvironment>("sandbox");
+  const production =
+    canonical &&
+    environment === "production" &&
+    identity?.production_configured === true;
   const [onboardingOpen, setOnboardingOpen] = useState(false);
   const [ssoEnabled, setSsoEnabled] = useState(false);
   const [ssoProvider, setSsoProvider] = useState("");
@@ -521,16 +212,14 @@ export default function Dashboard({
   } | null>(null);
   const [baseVersion, setBaseVersion] = useState(0);
   const [liveVersion, setLiveVersion] = useState<number | null>(null);
-  const [page, setPage] = useState<Page>("overview");
+  const [page, setPage] = useState<WorkspacePage>("overview");
   const [selected, setSelected] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState("");
   const setNotice = useNotification();
   const [dirty, setDirty] = useState(false);
-  const [mobileOpen, setMobileOpen] = useState(false);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const [isMobile, setIsMobile] = useState(false);
-  const sidebar = useRef<HTMLDivElement>(null);
+  const navigation = useWorkspaceNavigation();
+  const { mobileOpen, setMobileOpen, sidebarCollapsed, isMobile } = navigation;
   const studio = useRef<HTMLDivElement>(null);
   const [overview, setOverview] = useState<Overview | null>(null);
   const [drafts, setDrafts] = useState<Draft[] | null>(null);
@@ -560,14 +249,30 @@ export default function Dashboard({
   const session = useRef(0);
   const requestedApplication = useRef("");
   useEffect(() => {
-    if (!canonical || !identity || !apps || application) return;
+    if (!canonical || !api || !identity || !apps || application) return;
     const id = new URLSearchParams(window.location.search).get("application");
     if (!id || requestedApplication.current === id) return;
     requestedApplication.current = id;
     const app = apps.find((item) => item.id === id);
     if (app) void selectApplication(app);
-    else setError("The selected application is unavailable in this tenant.");
-  }, [canonical, identity, apps, application]);
+    else if (/^[a-f0-9]{32}$/.test(id)) {
+      const generation = session.current;
+      void api
+        .request<Application>(`/apps/${id}`)
+        .then((target) => {
+          if (generation !== session.current) return;
+          if (target.customer_id !== identity.customer.id)
+            throw new Error(
+              "The selected application is unavailable in this tenant.",
+            );
+          void selectApplication(target);
+        })
+        .catch(() => {
+          if (generation === session.current)
+            setError("The selected application is unavailable in this tenant.");
+        });
+    } else setError("The selected application is unavailable in this tenant.");
+  }, [canonical, api, identity, apps, application]);
   const editable = identity ? canEdit(identity) : false;
   const publishable = identity ? canPublish(identity) : false;
   const issues = menu && !generic ? validateMenu(menu) : [];
@@ -647,55 +352,8 @@ export default function Dashboard({
     return () => clearTimeout(timer);
   }, [identity?.session_expires_at]);
   useEffect(() => {
-    const media = window.matchMedia("(max-width: 760px)");
-    const update = () => {
-      setIsMobile(media.matches);
-      if (!media.matches) setMobileOpen(false);
-    };
-    update();
-    media.addEventListener("change", update);
-    return () => media.removeEventListener("change", update);
-  }, []);
-  useEffect(() => {
     document.getElementById("page-title")?.focus();
   }, [page, application?.id, identity?.customer.id]);
-
-  useEffect(() => {
-    if (!isMobile || !mobileOpen) return;
-    const opener = document.activeElement;
-    const alreadyLocked = document.body.classList.contains("navigation-open");
-    document.body.classList.add("navigation-open");
-    const controls = () =>
-      Array.from(
-        sidebar.current?.querySelectorAll<HTMLElement>(
-          'button:not(:disabled), a[href], select:not(:disabled), [tabindex="0"]',
-        ) || [],
-      ).filter((element) => element.getClientRects().length);
-    controls()[0]?.focus();
-    const handleKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        setMobileOpen(false);
-      }
-      if (event.key !== "Tab") return;
-      const items = controls();
-      const first = items[0],
-        last = items[items.length - 1];
-      if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault();
-        last?.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault();
-        first?.focus();
-      }
-    };
-    document.addEventListener("keydown", handleKey);
-    return () => {
-      document.removeEventListener("keydown", handleKey);
-      if (!alreadyLocked) document.body.classList.remove("navigation-open");
-      if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
-    };
-  }, [isMobile, mobileOpen]);
   useEffect(() => {
     if (!unsavedWorkspace) return;
     const warn = (event: BeforeUnloadEvent) => {
@@ -705,7 +363,7 @@ export default function Dashboard({
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
   }, [unsavedWorkspace]);
-  function goPage(next: Page) {
+  function goPage(next: WorkspacePage) {
     if (
       (hasJsonErrors || settingsDirty) &&
       !window.confirm(
@@ -772,6 +430,16 @@ export default function Dashboard({
     setApi((client) => client?.forApplication(null) || null);
     setError("");
   }
+  function switchEnvironment(next: ApplicationEnvironment) {
+    if (busy || next === environment || !confirmWorkspaceExit()) return;
+    session.current++;
+    resetWorkspace();
+    setApplication(null);
+    setApps(null);
+    setApi((client) => client?.forApplication(null) || null);
+    setEnvironment(next);
+    setError("");
+  }
   async function selectApplication(next: Application) {
     if (
       !api ||
@@ -792,6 +460,12 @@ export default function Dashboard({
       resetWorkspace();
       setApi(client);
       setApplication(next);
+      setApps((current) =>
+        current?.some((item) => item.id === next.id)
+          ? current
+          : [next, ...(current ?? [])],
+      );
+      if (canonical) setEnvironment(appEnvironment(next));
       setMenu(publication.menu);
       setExperience(publication.experience ?? null);
       setGeneric(publication.generic ?? false);
@@ -936,6 +610,7 @@ export default function Dashboard({
     setNotice("");
     setApps(null);
     setApplication(null);
+    setEnvironment("sandbox");
     setSettingsDirty(false);
     setOnboardingOpen(false);
     setOverview(null);
@@ -1442,6 +1117,7 @@ export default function Dashboard({
     return (
       <CustomerOnboarding
         api={api}
+        canonical={canonical}
         identity={identity}
         onBack={() => {
           setOnboardingOpen(false);
@@ -1465,7 +1141,18 @@ export default function Dashboard({
         error={ui(error)}
         languageControl={languageControl}
         canonical={canonical}
+        environment={environment}
+        onEnvironment={switchEnvironment}
         onOnboarding={() => setOnboardingOpen(true)}
+        commercial={
+          api instanceof ControlWorkspace ? (
+            <WorkspaceCommercial
+              client={api.control}
+              tenant={identity.customer.id}
+              disclosure
+            />
+          ) : undefined
+        }
       />
     ) : null;
 
@@ -1491,155 +1178,19 @@ export default function Dashboard({
     <div
       className={`app-shell ${sidebarCollapsed && !isMobile ? "sidebar-collapsed" : ""}`}
     >
-      {isMobile && mobileOpen && (
-        <div
-          className="sidebar-backdrop"
-          aria-hidden="true"
-          onClick={() => setMobileOpen(false)}
-        />
-      )}
-      <div
-        ref={sidebar}
-        id="workspace-navigation"
-        inert={isMobile && !mobileOpen}
-        aria-hidden={isMobile && !mobileOpen ? true : undefined}
-        role={isMobile && mobileOpen ? "dialog" : "complementary"}
-        aria-modal={isMobile && mobileOpen ? true : undefined}
-        aria-label={ui("Workspace navigation")}
-        className={`sidebar ${mobileOpen ? "mobile-open" : ""}`}
-      >
-        <Button
-          className="icon-button mobile-close"
-          aria-label={ui("Close navigation")}
-          onClick={() => setMobileOpen(false)}
-        >
-          <X size={20} />
-        </Button>
-        <Button
-          lang={language}
-          className="icon-button sidebar-toggle"
-          aria-label={
-            sidebarCollapsed ? t.expandNavigation : t.collapseNavigation
-          }
-          title={sidebarCollapsed ? t.expandNavigation : t.collapseNavigation}
-          aria-expanded={!sidebarCollapsed}
-          aria-controls="workspace-navigation-links"
-          onClick={() => setSidebarCollapsed((value) => !value)}
-        >
-          {sidebarCollapsed ? (
-            <PanelLeftOpen size={20} />
-          ) : (
-            <PanelLeftClose size={20} />
-          )}
-        </Button>
-        <div className="brand">
-          <span className="brand-icon">
-            <Activity size={23} />
-          </span>
-          <span>
-            servinexa
-            <small>{ui("USSD EXPERIENCE PLATFORM")}</small>
-          </span>
-        </div>
-        <Button
-          iconOnly={sidebarCollapsed && !isMobile}
-          className="back-to-apps"
-          aria-label={ui("Back to My apps")}
-          title={ui("Back to My apps")}
-          disabled={!!busy}
-          onClick={backToApps}
-        >
-          <Layers size={15} />
-          <span>{ui("Back to My apps")}</span>
-        </Button>
-        <div
-          className="workspace-switch"
-          title={`${application.name} · ${application.short_code}`}
-        >
-          <span className="workspace-avatar" aria-hidden="true">
-            {application.name.slice(0, 1).toUpperCase() || "•"}
-          </span>
-          <div>
-            <strong>
-              <span>{application.name}</span>
-              <code
-                title={
-                  production
-                    ? ui("Supported production channel")
-                    : canonical
-                      ? ui("Local USSD code")
-                      : ui("Assigned shortcode {0}", {
-                          0: application.short_code,
-                        })
-                }
-              >
-                {production
-                  ? ui("Web Chat only")
-                  : application.short_code ||
-                    (canonical ? ui("Not bound") : "")}
-              </code>
-            </strong>
-          </div>
-        </div>
-        <p className="nav-label" lang={language}>
-          {t.workspace}
-        </p>
-        <nav id="workspace-navigation-links" aria-label={ui("Main navigation")}>
-          {nav.map((item) => (
-            <Button
-              iconOnly={sidebarCollapsed && !isMobile}
-              lang={language}
-              key={item.id}
-              aria-label={
-                sidebarCollapsed && !isMobile ? t[item.id] : undefined
-              }
-              title={t[item.id]}
-              className={`nav-item ${page === item.id ? "active" : ""}`}
-              aria-current={page === item.id ? "page" : undefined}
-              onClick={() => goPage(item.id)}
-            >
-              <item.icon size={19} />
-              <span>{t[item.id]}</span>
-              {item.id === "ai" && (
-                <span className="nav-new" aria-hidden="true">
-                  {ui("AI")}
-                </span>
-              )}
-            </Button>
-          ))}
-        </nav>
-        <div className="sidebar-tip">
-          <Sparkles size={21} />
-          <strong>{ui("Human intent. AI precision.")}</strong>
-          <p>
-            {ui("Propose with AI. Review the diff. You decide what ships.")}
-          </p>
-          <Button onClick={() => goPage("ai")}>
-            {ui("Open assistant ")}
-            <ArrowRight size={14} />
-          </Button>
-        </div>
-        <div className="sidebar-bottom">
-          <div className="role-avatar" aria-hidden="true">
-            {identity.role.slice(0, 1).toUpperCase()}
-          </div>
-          <div>
-            <strong title={identity.customer.name}>
-              {identity.customer.name}
-            </strong>
-          </div>
-          <Button
-            lang={language}
-            className="icon-button"
-            aria-label={t.signOut}
-            title={t.signOut}
-            disabled={!!busy}
-            onClick={logout}
-          >
-            <LogOut size={17} />
-          </Button>
-        </div>
-      </div>
+      <WorkspaceSidebar
+        navigation={navigation}
+        application={application}
+        identity={identity}
+        canonical={canonical}
+        production={production}
+        environment={environment}
+        page={page}
+        busy={!!busy}
+        onNavigate={goPage}
+        onBackToApps={backToApps}
+        onSignOut={logout}
+      />
       <div
         className="main-area"
         inert={isMobile && mobileOpen}
@@ -1662,6 +1213,18 @@ export default function Dashboard({
             >
               <Label htmlFor="workspace-app-switcher">{ui("App")}</Label>
               <div className="header-app-title">
+                {canonical && (
+                  <div className="workspace-environment">
+                    <EnvironmentSelect
+                      value={environment}
+                      disabled={!!busy}
+                      onChange={switchEnvironment}
+                    />
+                    <EnvironmentBadge
+                      environment={appEnvironment(application)}
+                    />
+                  </div>
+                )}
                 <Select
                   id="workspace-app-switcher"
                   aria-label={ui("Switch app")}
@@ -1675,11 +1238,17 @@ export default function Dashboard({
                     if (next) void selectApplication(next);
                   }}
                 >
-                  {apps?.map((item) => (
-                    <option key={item.id} value={item.id}>
-                      {item.name} · {item.short_code}
-                    </option>
-                  ))}
+                  {apps
+                    ?.filter(
+                      (item) =>
+                        item.customer_id === identity.customer.id &&
+                        (!canonical || appEnvironment(item) === environment),
+                    )
+                    .map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {item.name} · {item.short_code}
+                      </option>
+                    ))}
                 </Select>
                 <StatusBadge
                   className="app-status"
@@ -1724,10 +1293,24 @@ export default function Dashboard({
                 : ui("Paused app"))}{" "}
             {ui(
               production
-                ? "Production Web Chat requires business verification and separate Admin approval. USSD is not enabled."
+                ? productionGuidance
                 : canonical
-                  ? "Production remains disabled. Bind a local test code after publication."
+                  ? environment === "sandbox"
+                    ? sandboxGuidance
+                    : productionGuidance
                   : " · New real sessions are disabled. Existing sessions continue. Menu publication does not activate the app.",
+            )}
+            {canonical && environment === "sandbox" && (
+              <>. {ui(sandboxScope)}</>
+            )}
+            {canonical && environment === "production" && (
+              <Button
+                icon={<ShieldCheck />}
+                disabled={!!busy}
+                onClick={() => setOnboardingOpen(true)}
+              >
+                {ui("Business verification")}
+              </Button>
             )}
           </div>
         )}
@@ -1766,7 +1349,9 @@ export default function Dashboard({
                       production
                         ? "Only explicitly approved Web Chat publications can run in production."
                         : canonical
-                          ? "Local USSD usage and publication belong to this app. Production remains disabled."
+                          ? environment === "sandbox"
+                            ? sandboxScope
+                            : productionGuidance
                           : "Sessions and publication belong to this app. Request and error counters cover all apps in the current worker.",
                     )
                   : page === "studio"
@@ -1777,9 +1362,13 @@ export default function Dashboard({
                         ? t.integrationsSub
                         : page === "delivery"
                           ? t.deliverySub
-                          : page === "settings"
-                            ? t.settingsSub
-                            : t.historySub}
+                          : page === "billing"
+                            ? ui(
+                                "Workspace subscription, Runtime records and Sandbox quotas. AI credits remain separate.",
+                              )
+                            : page === "settings"
+                              ? t.settingsSub
+                              : t.historySub}
               </p>
             </div>
             <Button
@@ -2077,7 +1666,6 @@ export default function Dashboard({
                   </Button>
                   {api instanceof ControlWorkspace && experience && (
                     <Button
-                      icon={<ShieldCheck />}
                       iconOnly={modernStudio}
                       className="secondary"
                       disabled={!!busy || hasJsonErrors}
@@ -2091,6 +1679,7 @@ export default function Dashboard({
                         })
                       }
                     >
+                      <ShieldCheck size={15} />
                       {ui("Validate experience")}
                     </Button>
                   )}
@@ -2531,7 +2120,22 @@ export default function Dashboard({
                   </ul>
                 </details>
               )}
-              {api instanceof ControlWorkspace ? (
+              {api instanceof ControlWorkspace && environment === "sandbox" ? (
+                <Card as="section" className="card">
+                  <h2>{ui("Mock Studio preview only")}</h2>
+                  <p>{ui(sandboxScope)}</p>
+                  <Button
+                    icon={<Smartphone />}
+                    disabled={!!busy}
+                    onClick={() => {
+                      setPage("studio");
+                      setSimulatorOpen(true);
+                    }}
+                  >
+                    {ui("Open mock Studio preview")}
+                  </Button>
+                </Card>
+              ) : api instanceof ControlWorkspace ? (
                 <>
                   {!production && (
                     <CanonicalUssdPanel
@@ -2568,88 +2172,23 @@ export default function Dashboard({
             </>
           )}
           {page === "delivery" && (
-            <Card as="section" className="card delivery-records">
-              {canonical && (
-                <MessageBar className="alert warning">
-                  {ui(unavailable)}
-                </MessageBar>
-              )}
-              <div className="card-heading">
-                <h2>
-                  <PackageCheck size={20} /> {ui(" Completion delivery outbox")}
-                </h2>
-                <Badge className="pill">
-                  {recordTotals.outbox ?? outbox?.length ?? "—"}{" "}
-                  {ui(" records")}
-                </Badge>
-              </div>
-              <p className="muted">
-                {ui(
-                  "Configured actions queued after a USSD session ends, not SMS messages or menu history. Refresh to retrieve their current status.",
-                )}
-              </p>
-              <p className="muted small">
-                {ui(
-                  "Failed deliveries retry automatically. After five failed attempts, they are marked dead. Only admins can explicitly request a retry.",
-                )}
-              </p>
-              {dataState("outbox", !outbox?.length)}
-              {!!outbox?.length && (
-                <HistoryTable
-                  api={api}
-                  endpoint="outbox"
-                  label={ui("Completion delivery records")}
-                  caption={ui("Completion deliveries")}
-                  initialItems={outbox}
-                  initialTotal={recordTotals.outbox}
-                  defaultSort="next_attempt_at"
-                  blocked={!!busy || dataLoading}
-                  columns={[
-                    { label: "Delivery", key: "id" },
-                    { label: "Status", key: "status" },
-                    { label: "Attempts", key: "attempts" },
-                    { label: "Next attempt", key: "next_attempt_at" },
-                    { label: "Last error", key: "last_error" },
-                    { label: "Action" },
-                  ]}
-                  renderRow={(item) => (
-                    <TableRow key={item.id} role="row">
-                      <HistoryCell label={ui("Delivery")}>
-                        <code>{item.id}</code>
-                      </HistoryCell>
-                      <HistoryCell label={ui("Status")}>
-                        <StatusBadge status={item.status} />
-                      </HistoryCell>
-                      <HistoryCell label={ui("Attempts")}>
-                        {uiNumber(item.attempts)}
-                      </HistoryCell>
-                      <HistoryCell label={ui("Next attempt")}>
-                        {item.status !== "pending" ||
-                        item.next_attempt_at === null
-                          ? "—"
-                          : uiDate(item.next_attempt_at)}
-                      </HistoryCell>
-                      <HistoryCell label={ui("Last error")}>
-                        {item.last_error ?? "—"}
-                      </HistoryCell>
-                      <HistoryCell label={ui("Action")}>
-                        <Button
-                          iconOnly
-                          className="small-button"
-                          aria-label={ui("Request retry: delivery {0}", {
-                            0: item.id,
-                          })}
-                          disabled={identity.role !== "admin" || !!busy}
-                          onClick={() => retryDelivery(item.id)}
-                        >
-                          <RefreshCw size={14} /> {ui(" Request retry")}
-                        </Button>
-                      </HistoryCell>
-                    </TableRow>
-                  )}
-                />
-              )}
-            </Card>
+            <DeliveryOutbox
+              canonical={canonical}
+              api={api}
+              outbox={outbox}
+              total={recordTotals.outbox}
+              busy={!!busy}
+              loading={dataLoading}
+              admin={identity.role === "admin"}
+              dataState={dataState("outbox", !outbox?.length)}
+              onRetry={retryDelivery}
+            />
+          )}
+          {page === "billing" && api instanceof ControlWorkspace && (
+            <WorkspaceCommercial
+              client={api.control}
+              tenant={identity.customer.id}
+            />
           )}
           {page === "settings" && (
             <AppSettings
@@ -2668,97 +2207,19 @@ export default function Dashboard({
           )}
           {page === "history" && (
             <div className="history-stack">
-              <Card
-                as="section"
-                className="card"
-                aria-labelledby="history-drafts-title"
-              >
-                <div className="card-heading">
-                  <h2 id="history-drafts-title">
-                    <Save size={18} /> {ui(" Saved drafts")}
-                  </h2>
-                  <Badge className="pill">
-                    {recordTotals.drafts ?? drafts?.length ?? "—"}{" "}
-                    {ui(" records")}
-                  </Badge>
-                </div>
-                <p className="muted small">
-                  {ui(
-                    "Load a saved configuration locally to inspect or edit it. Published menus remain unchanged.",
-                  )}
-                </p>
-                {dataState("drafts", !drafts?.length)}
-                {!!drafts?.length && (
-                  <HistoryTable
-                    api={api}
-                    endpoint="drafts"
-                    label={ui("Saved draft records")}
-                    caption={ui("Saved drafts")}
-                    initialItems={drafts}
-                    initialTotal={recordTotals.drafts}
-                    defaultSort="created_at"
-                    blocked={!!busy || dataLoading}
-                    columns={[
-                      { label: "Title", key: "title" },
-                      { label: "Base version", key: "base_version" },
-                      { label: "Created by", key: "created_by" },
-                      { label: "Created", key: "created_at" },
-                      { label: "Status", key: "status" },
-                      { label: "Action" },
-                    ]}
-                    renderRow={(draft) => (
-                      <TableRow key={draft.id} role="row">
-                        <HistoryCell label={ui("Title")}>
-                          <strong>{draft.title}</strong>
-                        </HistoryCell>
-                        <HistoryCell label={ui("Base version")}>
-                          v{draft.base_version}
-                        </HistoryCell>
-                        <HistoryCell label={ui("Created by")}>
-                          {draft.created_by}
-                        </HistoryCell>
-                        <HistoryCell label={ui("Created")}>
-                          {uiDate(draft.created_at)}
-                        </HistoryCell>
-                        <HistoryCell label={ui("Status")}>
-                          <StatusBadge status={draft.status} />
-                        </HistoryCell>
-                        <HistoryCell label={ui("Action")}>
-                          <div className="draft-record-actions">
-                            <Button
-                              iconOnly
-                              className="small-button"
-                              aria-label={ui("Load locally: {0}", {
-                                0: draft.title,
-                              })}
-                              disabled={!!busy}
-                              onClick={() => {
-                                if (loadDraft(draft)) setPage("studio");
-                              }}
-                            >
-                              <ArrowDownToLine size={14} />{" "}
-                              {ui(" Load locally")}
-                            </Button>
-                            {draft.status === "draft" && (
-                              <DialogButton
-                                iconOnly
-                                lang={language}
-                                className="small-button danger"
-                                aria-label={`${t.deleteDraft}: ${draft.title}`}
-                                disabled={!editable || !!busy}
-                                onClick={() => requestDraftDeletion(draft)}
-                              >
-                                <Trash2 size={14} />
-                                {t.deleteDraft}
-                              </DialogButton>
-                            )}
-                          </div>
-                        </HistoryCell>
-                      </TableRow>
-                    )}
-                  />
-                )}
-              </Card>
+              <SavedDraftHistory
+                api={api}
+                drafts={drafts}
+                total={recordTotals.drafts}
+                busy={!!busy}
+                loading={dataLoading}
+                editable={editable}
+                dataState={dataState("drafts", !drafts?.length)}
+                onLoad={(draft) => {
+                  if (loadDraft(draft)) setPage("studio");
+                }}
+                onDelete={requestDraftDeletion}
+              />
               <Card
                 as="section"
                 className="card"
@@ -2778,6 +2239,15 @@ export default function Dashboard({
                     "Restore loads a working copy. Save it as a draft; publishing is always separate.",
                   )}
                 </p>
+                {canonical &&
+                  environment === "sandbox" &&
+                  identity.role !== "admin" && (
+                    <p className="muted small">
+                      {ui(
+                        "Only tenant admins can promote versions to production.",
+                      )}
+                    </p>
+                  )}
                 {dataState("versions", !versions?.length)}
                 {!!versions?.length && (
                   <HistoryTable
@@ -2851,6 +2321,64 @@ export default function Dashboard({
                                 <Pause size={14} /> {ui("Manage availability")}
                               </Button>
                             )}
+                            {canonical &&
+                              environment === "sandbox" &&
+                              api instanceof ControlWorkspace &&
+                              version.id && (
+                                <PromoteVersion
+                                  key={`${application.id}:${version.id}`}
+                                  client={api.control}
+                                  applicationId={application.id}
+                                  version={{
+                                    id: version.id,
+                                    version: version.version,
+                                  }}
+                                  admin={identity.role === "admin"}
+                                  disabled={!!busy}
+                                  onBusy={(value) =>
+                                    setBusy(value ? "promotion" : null)
+                                  }
+                                  onVerification={() => setOnboardingOpen(true)}
+                                  onPromoted={() => {
+                                    const generation = session.current;
+                                    setNotice(
+                                      "Production draft ready. Nothing was published or activated; your current canvas is unchanged.",
+                                    );
+                                    void Promise.all([
+                                      api
+                                        .request<RecordPage<Application>>(
+                                          `/apps?environment=${environment}`,
+                                        )
+                                        .then((result) => {
+                                          if (generation === session.current)
+                                            setApps(
+                                              result.items.filter(
+                                                (item) =>
+                                                  item.customer_id ===
+                                                    identity.customer.id &&
+                                                  appEnvironment(item) ===
+                                                    environment,
+                                              ),
+                                            );
+                                        }),
+                                      api
+                                        .request<RecordPage<Audit>>("/audit")
+                                        .then((result) => {
+                                          if (generation === session.current) {
+                                            setAudit(result.items);
+                                            setRecordTotals((current) => ({
+                                              ...current,
+                                              audit: result.total,
+                                            }));
+                                          }
+                                        }),
+                                    ]).catch((failure) => {
+                                      if (generation === session.current)
+                                        setError(errorMessage(failure));
+                                    });
+                                  }}
+                                />
+                              )}
                           </div>
                         </HistoryCell>
                       </TableRow>
@@ -2930,6 +2458,9 @@ export default function Dashboard({
                               details={item.details}
                             />
                           </strong>
+                          {item.promotion && (
+                            <PromotionAuditDetails promotion={item.promotion} />
+                          )}
                           {item.details && (
                             <>
                               <AvailabilityAuditDetails

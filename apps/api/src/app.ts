@@ -1,17 +1,26 @@
 import Fastify from "fastify";
 import { ContractError } from "@servinexa/contracts";
-import { ControlPlane, ControlRejected, type ControlVerifier } from "./application/control-plane.js";
+import {
+  ControlPlane,
+  ControlRejected,
+  type ControlVerifier,
+} from "./application/control-plane.js";
 import { ExecutionRejected } from "./application/authorization.js";
 import { registerControlPlane } from "./http/control-plane.js";
 import { registerUssd, type DevelopmentCarrierIdentity } from "./http/ussd.js";
 import { UssdFault, type CanonicalUssd } from "./application/ussd.js";
 import type { PlatformService } from "./application/platform.js";
 import type { CanonicalChannels } from "./application/channels.js";
-import { registerWhatsAppWebhook, type WhatsAppWebhookVerifier } from "./http/channels.js";
+import {
+  registerWhatsAppWebhook,
+  type WhatsAppWebhookVerifier,
+} from "./http/channels.js";
 import { registerPublicWebsiteChat } from "./http/website-chat.js";
 import type { WebsiteChat } from "./application/website-chat.js";
+import type { BillingService } from "./application/billing.js";
 
 export interface LocalPlatformOptions {
+  billing?: BillingService;
   websiteChat?: WebsiteChat;
   ussd?: CanonicalUssd;
   carrier?: DevelopmentCarrierIdentity;
@@ -40,8 +49,22 @@ export function createApp(
       return reply
         .code(error.status === 200 ? error.code : error.status)
         .send({ error: "USSD_PROTOCOL_ERROR" });
-    if (error instanceof ControlRejected)
+    if (error instanceof ControlRejected) {
+      const interval =
+        error.code === "SANDBOX_PREVIEW_LIMIT"
+          ? 86400
+          : error.code === "SANDBOX_RATE_LIMIT"
+            ? 60
+            : 0;
+      if (interval && control) {
+        const now = control.options.clock();
+        reply.header(
+          "Retry-After",
+          String(Math.max(1, Math.ceil(interval - (now % interval)))),
+        );
+      }
       return reply.code(error.status).send({ error: error.code });
+    }
     if (error instanceof ExecutionRejected)
       return reply
         .code(

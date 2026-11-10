@@ -1,0 +1,117 @@
+/* Ordered compact spacing overrides; feature defaults remain in features/. */
+.ai-grid {
+  gap: var(--space-4);
+}
+.ai-intro,
+.ai-guide {
+  padding: var(--space-4);
+}
+.integration-stack > fieldset {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: var(--space-4);
+}
+.session-completion {
+  grid-column: 1 / -1;
+}
+.integration-cards {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 18rem), 1fr));
+  gap: var(--space-4);
+}
+.action-cards {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 22rem), 1fr));
+  gap: var(--space-4);
+}
+.add-integration {
+  max-width: none;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.add-integration label {
+  min-width: min(100%, 16rem);
+}
+.connectors-panel .integration-cards,
+.connectors-panel .add-integration {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.connectors-panel label,
+.connectors-panel .add-integration > button {
+  width: 100%;
+  min-width: 0;
+}
+.form-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: var(--space-3);
+}
+.table-scroll {
+  margin: 0 -1.25rem -0.25rem;
+  padding: 0 1.25rem 0.25rem;
+}
+th,
+td {
+  padding: var(--space-3);
+}
+.app-footer {
+  padding: var(--space-3) var(--page-gutter);
+  flex-wrap: wrap;
+}
+.catalogue-topbar {
+  padding: var(--space-3) var(--page-gutter);
+}
+.catalogue-actions {
+  flex-wrap: wrap;
+}
+.catalogue-actions > button {
+  min-width: 0;
+}
+.catalogue-content {
+  padding: var(--space-6) var(--page-gutter);
+}
+.catalogue-hero {
+  margin-bottom: var(--space-5);
+  gap: var(--space-4);
+}
+.catalogue-hero h1 {
+  margin-block: var(--space-2);
+  letter-spacing: -0.025em;
+}
+.catalogue-note {
+  padding: var(--space-3) var(--space-4);
+  margin-bottom: var(--space-5);
+}
+.app-card-grid {
+  gap: var(--space-4);
+}
+.app-card {
+  padding: var(--space-5);
+}
+.app-card-top {
+  margin-bottom: var(--space-3);
+}
+.app-description {
+  margin-bottom: var(--space-4);
+}
+.app-code {
+  padding-block: var(--space-3);
+}
+.publish-dialog {
+  padding: var(--space-5);
+  max-height: calc(100dvh - 2rem);
+  overflow-y: auto;
+}
+.dialog-actions {
+  flex-wrap: wrap;
+  margin-top: var(--space-4);
+}
+.login-form-area {
+  padding: 4.5rem var(--page-gutter) var(--space-6);
+}
+.login-form > p.muted {
+  margin-bottom: var(--space-5);
+}
+.login-api {
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}

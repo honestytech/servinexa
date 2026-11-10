@@ -1,0 +1,226 @@
+.canvas-header-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-inline-start: auto;
+}
+.modern-studio .graph-header h2 {
+  font-size: var(--text-base);
+  margin: 0;
+}
+.modern-studio .graph-panel {
+  position: relative;
+}
+.modern-studio .graph-header {
+  height: 0;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+}
+.modern-studio .canvas-header-actions {
+  position: absolute;
+  top: 6px;
+  right: 4px;
+  z-index: 21;
+  flex-wrap: nowrap;
+  gap: 2px;
+}
+.graph-header > .canvas-step-count {
+  display: none;
+}
+.studio-visuals {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: var(--space-4);
+}
+.graph-header {
+  padding: var(--space-3) var(--space-4);
+  flex-wrap: wrap;
+}
+.graph-header,
+.editor-tabs {
+  flex-shrink: 0;
+}
+.graph-canvas {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.graph-viewport {
+  flex: 1;
+  min-height: 0;
+}
+.graph-tools {
+  flex-shrink: 0;
+  padding: var(--space-3);
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+.graph-tools [role="group"],
+.graph-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.graph-tools button {
+  min-width: 0;
+  white-space: normal;
+}
+.graph-tools button[aria-pressed="true"] {
+  border-color: var(--primary-dark);
+  background: #ece8f9;
+}
+.graph-legend {
+  margin-top: var(--space-2);
+  font-size: var(--text-sm);
+}
+.graph-legend span::before {
+  content: "";
+  display: inline-block;
+  width: 1.25rem;
+  margin-right: 0.375rem;
+  border-top: 2px solid currentColor;
+  vertical-align: middle;
+}
+.legend-forward {
+  color: #5142b9;
+}
+.legend-return {
+  color: #536174;
+}
+.legend-conditional {
+  color: #23735c;
+}
+.legend-error {
+  color: #945000;
+}
+.graph-legend .legend-conditional::before {
+  border-top-style: dashed;
+}
+.graph-legend .legend-error::before {
+  border-top-style: dotted;
+}
+.flow-card {
+  width: 16rem;
+  height: auto;
+  display: grid;
+  grid-template-rows: none;
+  gap: var(--space-2);
+  padding: var(--space-3);
+}
+.flow-card.selected {
+  padding: calc(var(--space-3) - 1px);
+}
+.flow-meta {
+  margin-bottom: 0;
+  flex-wrap: nowrap;
+}
+.flow-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-base);
+  letter-spacing: 0;
+  color: var(--ink);
+}
+.flow-kind {
+  flex: 0 0 auto;
+  letter-spacing: 0;
+}
+.flow-title {
+  min-height: 0;
+  max-height: none;
+  overflow: visible;
+  overflow-wrap: anywhere;
+}
+.flow-routes {
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow: visible;
+  font-size: var(--text-sm);
+}
+.flow-expand {
+  width: 100%;
+  min-width: 0;
+  white-space: normal;
+}
+.flow-routes li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.25rem 0.5rem;
+  margin-bottom: 0.5rem;
+}
+.flow-routes li > span {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.flow-routes small {
+  grid-column: 2;
+  color: var(--muted);
+}
+.flow-foot {
+  margin-top: 0;
+  padding-top: var(--space-2);
+}
+.menu-route .react-flow__edge-path {
+  stroke: #5142b9;
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+.route-return .react-flow__edge-path {
+  stroke: #536174;
+}
+.route-conditional .react-flow__edge-path {
+  stroke: #23735c;
+  stroke-dasharray: 6 4;
+}
+.route-error .react-flow__edge-path {
+  stroke: #945000;
+  stroke-dasharray: 2 4;
+}
+.route-active .react-flow__edge-path {
+  stroke-width: 3.5;
+}
+.menu-route .react-flow__edge-text {
+  fill: #28335a;
+  font-weight: 700;
+}
+.menu-route .react-flow__edge-textbg {
+  fill: #fff;
+  fill-opacity: 0.95;
+}
+@media (forced-colors: active) {
+  .menu-route .react-flow__edge-path {
+    stroke: CanvasText;
+  }
+  .route-active .react-flow__edge-path {
+    stroke: Highlight;
+  }
+  .menu-route .react-flow__edge-text {
+    fill: CanvasText;
+  }
+  .menu-route .react-flow__edge-textbg {
+    fill: Canvas;
+  }
+  .graph-viewport marker * {
+    fill: CanvasText;
+    stroke: CanvasText;
+  }
+  .graph-tools button[aria-pressed="true"] {
+    outline: 2px solid Highlight;
+  }
+}
+.graph-caption {
+  max-width: calc(100% - 2rem);
+  align-items: baseline;
+}
+.react-flow__edge-text,
+.react-flow__attribution {
+  font-size: var(--text-sm);
+}

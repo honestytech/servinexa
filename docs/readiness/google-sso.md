@@ -1,16 +1,20 @@
 # Google SSO for the canonical Servinexa backend
 
-**Google SSO foundation deployed in `20261109T183623Z-google-sso`, following explicit application and
+**Google SSO foundation first deployed in `20261109T183623Z-google-sso`, following explicit application and
 additive-authentication-schema approval. Real Google operator sign-in is
 confirmed; customer and live logout/expiry acceptance remain pending.**
-Both legacy portals select Google; live desktop/mobile checks reached
+Both portals select Google; live desktop/mobile checks reached
 the native server-transaction/PKCE handoff without authenticating a user.
 Only the three application containers were replaced. A new protected Google
 configuration and three additive authentication tables were installed; existing
 database records, signing keys, credential files, Nginx, DNS and providers were
 not changed.
 
-Current release `20261109T212500Z-production-guidance` retains this foundation,
+The [accepted release and deployment procedure](../deployment.md) supersede the
+original rollout procedure. This guide retains identity contracts and dated
+acceptance evidence; it does not establish fresh real-account acceptance.
+
+Earlier release `20261109T212500Z-production-guidance` retained this foundation,
 the scoped production composition and isolated first Studio registration.
 Studio guidance distinguishes production availability from tenant approval and
 hides unsupported local USSD controls in production. The signup and guidance
@@ -40,7 +44,7 @@ replacements required no database migration or Google credential change.
 - Customer membership, role, bound subject and operator allowlists are checked on
   every request. Member removal, identity changes, expiry and logout reject reuse.
   Logout revokes the Servinexa session, **not the user's global Google session**.
-  Both legacy interfaces clear expired sessions, including unsaved work; failed
+  Both interfaces clear expired sessions, including unsaved work; failed
   server logout remains visible instead of falsely claiming successful revocation.
   Upstream Google account revocations are not continuously polled. Use bounded
   sessions and membership removal or reviewed operator-allowlist changes;
@@ -75,7 +79,7 @@ The invite-only policy creates an onboarding dependency: a new customer cannot
 sign in to complete a profile, while invitations require verification approval.
 The source now supports explicit `SERVINEXA_STUDIO_SIGNUP=isolated` with Google
 authentication. It defaults to disabled and rejects unknown modes. The candidate
-production overlay enables it in the installed
+production overlay first enabled it in the
 `20261109T205100Z-studio-signup` release.
 
 After a fully validated Google customer exchange, an unregistered identity gets
@@ -91,8 +95,9 @@ separate from customer identities, and Admin domain/subject checks are unchanged
 
 Registration creates no documents, verification approval, production grant or
 provider capability. Customers can sign in and complete their own onboarding
-profile before verification. Document-byte onboarding is still unavailable and
-must not be represented as complete by this change. Deployment used qualified application replacements with retained configuration
+profile before verification. Private document onboarding remains disabled in the
+accepted production configuration; registration does not make it available.
+Deployment used qualified application replacements with retained configuration
 and keys, not a database migration or direct insertion of a real customer's
 membership. Live Google handoff and configuration acceptance passed; a fresh
 real customer sign-in remains a user action.
@@ -106,8 +111,9 @@ Admin restrictions.
 ## Google console and protected configuration
 
 Create a **Web application** OAuth client for the Servinexa consent screen. Use
-Testing with specifically approved test users, or the appropriate restricted
-Workspace audience. Request only `openid email profile`. Register these exact
+the **External** audience, with specifically approved test users while in
+Testing. Do not select Internal for the shared Studio/Admin client.
+Request only `openid email profile`. Register these exact
 authorized redirect URIs, without trailing slashes:
 
 ```text
@@ -143,7 +149,7 @@ business-verification gates are not bypassed.
 The file must be regular, not a symlink, at most 32 KiB and owner-only
 (`0400` or `0600`). For the existing Node container, set its host owner to UID
 1000, matching `USER node`. Do not modify or rename existing secret files.
-The optional `compose.gcp.google-auth.yml` mounts only this file, read-only,
+The original simulation overlay `compose.gcp.google-auth.yml` mounts only this file, read-only,
 at `/run/servinexa/google-auth.json` and selects:
 
 ```text
@@ -154,56 +160,37 @@ SERVINEXA_GOOGLE_AUTH_CONFIG=/run/servinexa/google-auth.json
 Without explicit Google selection the local development fixture is unchanged.
 Supplying Google configuration in another authentication mode is rejected.
 Invalid Google configuration or missing Google schema fails closed.
-Do not set the sandbox API to `NODE_ENV=production`; that remains intentionally
-unsupported by its simulation-provider composition.
+Do not set the simulation-provider API fixture to `NODE_ENV=production`; that
+composition intentionally rejects it. This fixture restriction is not a ban on
+Sandbox apps in the production-hosted Studio.
 
-## Rollout procedure
+## Rollout and original migration evidence
+
+Use the [production deployment and rollback guide](../deployment.md) for the
+accepted installation. The former development-mode `deploy-gcp.sh` migration,
+deployment and rollback commands are superseded and retained in Git history,
+not an alternative runbook for today's production stack.
 
 First qualify and retain three uniquely tagged application images, including a
-Google-capable rollback set. The previous normalization image set does **not**
-contain this implementation and is not an authenticated Google rollback.
+Google-capable rollback set. The original pre-SSO normalization image set did
+**not** contain this implementation and is not an authenticated Google rollback.
 Verify backups/restoration, host ownership/capacity, current immutable metadata,
 operator/customer assignments and callback routing. Keep the existing Basic-auth
 perimeter, TLS, Nginx access-log suppression and API rate limits. Check that no
 proxy, frontend or monitoring service records callback queries or credentials.
 
-Run on the intended existing VM from the reviewed release directory, using the
-existing guarded wrapper. Set `NEW` to the qualified image tag and provision the
-protected JSON only after approval. This procedure was executed for
-`20261109T183623Z-google-sso`; future changes require their own approval:
-
-```bash
-ENV_FILE=/opt/servinexa/shared/.env.servinexa-demo
-SSO_FILE=/opt/servinexa/shared/google-auth.json
-: "${NEW:?Select the qualified, unique Google-capable release tag}"
-
-bash scripts/deploy-gcp.sh migrate --environment development \
-  --env-file "$ENV_FILE" --version "$NEW" --services api \
-  --google-config "$SSO_FILE" --dry-run
-
-# Separate, explicit additive database approval and verified backup required:
-bash scripts/deploy-gcp.sh migrate --environment development \
-  --env-file "$ENV_FILE" --version "$NEW" --services api \
-  --google-config "$SSO_FILE" --confirm-demo servinexa-demo-honestytech \
-  --confirm-migration servinexa-demo-honestytech --backup-confirmed
-
-# Separate application deployment approval required:
-bash scripts/deploy-gcp.sh deploy --environment development \
-  --env-file "$ENV_FILE" --version "$NEW" --services all --no-build \
-  --google-config "$SSO_FILE" --confirm-demo servinexa-demo-honestytech
-```
-
-Google migration selection runs only `dist/bootstrap/google-provision.js`.
-It verifies existing deployment ownership/signing-key metadata, adds authentication
-transactions/sessions plus separate immutable auth metadata, and does not run
-baseline migrations, restart PostgreSQL or alter legacy SQL digests.
+The original approved Google migration ran only `dist/bootstrap/google-provision.js`.
+It verified existing deployment ownership/signing-key metadata, adding authentication
+transactions/sessions plus separate immutable auth metadata, without running
+baseline migrations, restarting PostgreSQL or altering legacy SQL digests.
 Startup and readiness verify the separately provisioned auth digest.
 
-Preserve `servinexa-demo-honestytech`, existing containers/volumes/database/roles,
-`servinexa_demo_metadata`, signing keys, credential paths, shared PostgreSQL,
-JobAlert/Messaging, `signalstudio-app`, DNS and certificate renewal. No Meta
-activation is included. Do not mix this work into the old application-only,
-no-migration normalization authorization.
+The original migration preserved the then-active Compose namespace and existing
+database/roles, `servinexa_demo_metadata`, signing keys, credential paths,
+shared PostgreSQL, JobAlert/Messaging, `signalstudio-app`, DNS and certificate
+renewal. The [OS guide](../deployment.md) records the later namespace cleanup and
+the storage/metadata identities that still must not change. No Meta activation
+was included.
 
 Acceptance must use explicitly approved Google test identities: customer and
 operator sign-in, forbidden roles/tenants, Web Chat, session expiry, logout/reuse,
@@ -213,27 +200,18 @@ restart, EN/FR legacy screens and unchanged simulated workflows.
 
 Keep the additive tables; never downgrade/drop authentication or business data.
 Use only a retained **Google-capable, qualified** tag and the same protected
-configuration:
+configuration, using the current production procedure in the [OS guide](../deployment.md).
 
-```bash
-: "${SSO_ROLLBACK:?Select a retained, qualified Google-capable image tag}"
-bash scripts/deploy-gcp.sh rollback --environment development \
-  --env-file "$ENV_FILE" --version "$SSO_ROLLBACK" --services all --no-build \
-  --google-config "$SSO_FILE" --confirm-demo servinexa-demo-honestytech
-```
-
-The wrapper rejects an API replacement that omits Google configuration while an
-existing Google container remains, and checks for Google support in selected images.
-Do not use an older wrapper to bypass these checks. If no suitable rollback image
+Do not bypass Google configuration or image-qualification checks. If no suitable rollback image
 exists, keep access closed and obtain an explicit maintenance/recovery decision;
 never restore demo-token access as an automatic fallback.
 
-This is the first deployed Google-capable release. Previous pre-SSO images and
+The original SSO release was the first deployed Google-capable release. Previous pre-SSO images and
 the pre-release backup were retained, but those images are not an authenticated
 rollback target. Recovery must use the qualified Google-capable release and
 protected configuration, or remain access-closed pending review.
 
-## Reproducible local verification
+## Original local verification record
 
 Use the project's Node 26/pnpm toolchain. All Google tokens, keys and credentials
 in these checks are synthetic; the PostgreSQL runner provisions its own disposable
@@ -256,18 +234,18 @@ and the shared OAuth client's External audience remain **NOT TESTED**.
 
 Recorded local results:
 
-| Check | Result |
-|---|---|
-| Strict backend/workspace and both frontend TypeScript checks; ESLint | PASS |
-| Backend, contract, equivalence and deployment-wrapper unit tests | PASS: 251 |
-| Legacy frontend unit tests, including Google proof/expiry/logout cases | PASS: 142 |
-| Google session and additive-schema PostgreSQL checks | PASS: 11; 33 Python reference checks |
-| Authoring, USSD and membership PostgreSQL regression | PASS: 32; 72 Python reference checks |
-| Desktop/mobile legacy UI and omnichannel browser acceptance | PASS: 12 |
-| Both production frontend builds | PASS |
-| Google Compose overlay with synthetic values and no daemon mutation | PASS |
-| Real Google operator sign-in in deployed Servinexa | PASS: user confirmation and active approved durable session |
-| Real customer sign-in and live logout/expiry acceptance | NOT TESTED |
+| Check                                                                  | Result                                                      |
+| ---------------------------------------------------------------------- | ----------------------------------------------------------- |
+| Strict backend/workspace and both frontend TypeScript checks; ESLint   | PASS                                                        |
+| Backend, contract, equivalence and deployment-wrapper unit tests       | PASS: 251                                                   |
+| Legacy frontend unit tests, including Google proof/expiry/logout cases | PASS: 142                                                   |
+| Google session and additive-schema PostgreSQL checks                   | PASS: 11; 33 Python reference checks                        |
+| Authoring, USSD and membership PostgreSQL regression                   | PASS: 32; 72 Python reference checks                        |
+| Desktop/mobile legacy UI and omnichannel browser acceptance            | PASS: 12                                                    |
+| Both production frontend builds                                        | PASS                                                        |
+| Google Compose overlay with synthetic values and no daemon mutation    | PASS                                                        |
+| Real Google operator sign-in in deployed Servinexa                     | PASS: user confirmation and active approved durable session |
+| Real customer sign-in and live logout/expiry acceptance                | NOT TESTED                                                  |
 
 ## Recorded live release evidence
 
@@ -288,7 +266,8 @@ Recorded local results:
 - The database container/image/volume, shared bridge, JobAlert databases,
   JobAlert/Messaging process IDs, existing credential files and Nginx checksums
   were unchanged. No real provider was activated or business capability executed.
-- `/opt/servinexa/current` now points to the Google release. Sanitized resource,
+- At that acceptance, `/opt/servinexa/current` pointed to the Google release;
+  its current target is owned by the [OS guide](../deployment.md). Sanitized resource,
   imported-image and public acceptance evidence is retained in
   `/home/contact/servinexa-stage-20261109T183623Z-google-sso/`.
 - After deployment, the user completed the real Google Admin sign-in. A

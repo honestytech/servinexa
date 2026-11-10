@@ -1,4 +1,63 @@
+import { commercialFrench } from "./commercial-messages-fr";
+
 export const frenchMessages: Record<string, string> = {
+  ...commercialFrench,
+  Environment: "Environnement",
+  Sandbox: "Bac à sable",
+  Preview: "Aperçu",
+  "No business documents required for sandbox testing":
+    "Aucun document d’entreprise requis pour les essais en bac à sable",
+  "Create, save and publish sandbox versions, then run mock Studio preview. No public channels, real providers or external API calls.":
+    "Créez, enregistrez et publiez des versions en bac à sable, puis testez l’aperçu simulé du Studio. Aucun canal public, fournisseur réel ou appel d’API externe.",
+  "Workspace business verification and separate Servinexa approval are required for production. Verify once per workspace, not per app, version or channel; current status is rechecked. Publication does not authorize execution.":
+    "La production exige la vérification d’entreprise de l’espace client et une approbation Servinexa distincte. La vérification est unique par espace client, et non par application, version ou canal ; son statut actuel est contrôlé. La publication n’autorise pas l’exécution.",
+  "Complete provider onboarding and contracts directly with your channel provider. Servinexa validates technical connections and production authorization.":
+    "Effectuez les démarches d’adhésion et les contrats directement auprès de votre fournisseur de canal. Servinexa valide les connexions techniques et l’autorisation d’exécution en production.",
+  "Workspace verification is reused, not repeated for each promotion. Complete provider onboarding directly with your channel provider.":
+    "La vérification de l’espace client est réutilisée, sans être répétée à chaque promotion. Effectuez les démarches d’adhésion directement auprès de votre fournisseur de canal.",
+  "Verify your business once for this workspace before production. Verification is reused across apps, versions and channels; its current status is rechecked. Sandbox testing needs no business documents.":
+    "Vérifiez votre entreprise une fois pour cet espace client avant la production. La vérification est réutilisée pour les applications, versions et canaux ; son statut actuel est contrôlé. Les essais en bac à sable ne nécessitent aucun document d’entreprise.",
+  "Current evidence and explicit Servinexa approval are required before production execution.":
+    "Des justificatifs à jour et une approbation Servinexa explicite sont requis avant toute exécution en production.",
+  "Promote an immutable sandbox version from Versions / Audit to create a production draft.":
+    "Promouvez une version immuable du bac à sable depuis Versions / Audit pour créer un brouillon de production.",
+  "Mock Studio preview only": "Aperçu simulé du Studio uniquement",
+  "Open mock Studio preview": "Ouvrir l’aperçu simulé du Studio",
+  "Promote to production": "Promouvoir en production",
+  "Promote to production: version {0}":
+    "Promouvoir en production : version {0}",
+  "Only tenant admins can promote versions to production.":
+    "Seuls les administrateurs de l’espace client peuvent promouvoir des versions en production.",
+  "Complete workspace business verification before promoting to production.":
+    "Complétez la vérification d’entreprise de l’espace client avant la promotion en production.",
+  "Business documents are unavailable. Production promotion is blocked; sandbox testing remains available.":
+    "Les documents d’entreprise sont indisponibles. La promotion en production est bloquée ; les essais en bac à sable restent disponibles.",
+  "Only an immutable sandbox version can be promoted to its production counterpart.":
+    "Seule une version immuable du bac à sable peut être promue vers son application de production.",
+  "The selected version cannot be promoted. Refresh Versions / Audit and try again.":
+    "La version sélectionnée ne peut pas être promue. Actualisez Versions / Audit, puis réessayez.",
+  "Sandbox version {0}": "Version {0} du bac à sable",
+  "Copies only this immutable version’s definition, capability contracts and canvas into a production draft. Bindings, integrations, credentials, sessions, customer data and approvals are not copied.":
+    "Copie uniquement la définition, les contrats de capacités et le canevas de cette version immuable dans un brouillon de production. Les liaisons, intégrations, identifiants, sessions, données client et approbations ne sont pas copiés.",
+  "Nothing is published or activated. Current business verification, separate Servinexa approval and production channel permissions remain required. Your current canvas stays unchanged.":
+    "Rien n’est publié ni activé. La vérification d’entreprise à jour, l’approbation Servinexa distincte et les autorisations des canaux de production restent requises. Votre canevas actuel reste inchangé.",
+  "Promotion reason": "Motif de la promotion",
+  "Promoting…": "Promotion en cours…",
+  "Create production draft": "Créer le brouillon de production",
+  "Production draft ready. Nothing was published or activated; your current canvas is unchanged.":
+    "Brouillon de production prêt. Rien n’a été publié ni activé ; votre canevas actuel est inchangé.",
+  "Application promoted to production draft":
+    "Application promue en brouillon de production",
+  "Promotion details": "Détails de la promotion",
+  "Source application ID": "ID de l’application source",
+  "Source version ID": "ID de la version source",
+  "Source fingerprint": "Empreinte de la source",
+  "Production draft ID": "ID du brouillon de production",
+  "Production promotion": "Promotion en production",
+  "Complete business verification and obtain approval before creating a production release. Sandbox testing needs no business documents.":
+    "Complétez la vérification d’entreprise et obtenez l’approbation avant de créer une version de production. Les essais en bac à sable ne nécessitent aucun document d’entreprise.",
+  "Production verification documents are not enabled by the platform operator. Sandbox testing remains available.":
+    "Les documents de vérification de production ne sont pas activés par l’opérateur. Les essais en bac à sable restent disponibles.",
   "App availability": "Disponibilité de l’application",
   "App availability restored": "Disponibilité de l’application rétablie",
   "App availability paused": "Disponibilité de l’application suspendue",

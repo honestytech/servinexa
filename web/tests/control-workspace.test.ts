@@ -205,6 +205,64 @@ describe("legacy customer UI canonical transport", () => {
     expect(result.items.every((item) => item.short_code === "")).toBe(true);
   });
 
+  it("keeps sandbox filtering on later catalogue pages without reading channel bindings", async () => {
+    const first = { ...app, environment: "sandbox" };
+    const second = { ...first, id: "b".repeat(32) };
+    const fetcher = backend({
+      "GET /studio/apps?environment=sandbox&limit=100&offset=0": {
+        ...page([first]),
+        total: 2,
+      },
+      "GET /studio/apps?environment=sandbox&limit=100&offset=1": {
+        ...page([second]),
+        total: 2,
+      },
+    });
+    const result = await new ControlWorkspace("fixture-ui-token").request<{
+      items: { id: string; environment: string }[];
+    }>("/apps?environment=sandbox");
+    expect(result.items.map((item) => [item.id, item.environment])).toEqual([
+      [first.id, "sandbox"],
+      [second.id, "sandbox"],
+    ]);
+    expect(
+      fetcher.mock.calls.every(([url]) =>
+        url.includes("/studio/apps?environment=sandbox"),
+      ),
+    ).toBe(true);
+  });
+
+  it("preserves production provenance and never forwards an attempted environment edit", async () => {
+    const production = {
+      ...app,
+      environment: "production",
+      source_application_id: "b".repeat(32),
+    };
+    const fetcher = backend({
+      [`GET /studio/apps/${appId}`]: production,
+      [`PATCH /studio/apps/${appId}`]: production,
+      [`GET /connect/apps/${appId}/bindings`]: page([]),
+    });
+    const api = new ControlWorkspace("fixture-ui-token");
+    const result = await api.request(
+      `/apps/${appId}`,
+      { name: "Renamed", environment: "sandbox" },
+      "PATCH",
+    );
+    expect(result).toMatchObject({
+      environment: "production",
+      source_application_id: production.source_application_id,
+    });
+    const edit = fetcher.mock.calls.find(
+      ([, init]) => init.method === "PATCH",
+    )!;
+    expect(JSON.parse(edit[1].body as string)).toEqual({
+      name: "Renamed",
+      description: "",
+      status: "active",
+    });
+  });
+
   it("translates legacy history sorting and pagination without unsupported canonical query parameters", async () => {
     backend({
       [`GET /studio/apps/${appId}/drafts?limit=100&offset=0`]: page([

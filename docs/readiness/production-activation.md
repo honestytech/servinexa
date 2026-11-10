@@ -30,6 +30,9 @@ accepts an optional `version_id`. PUT requires `state` (`active`, `paused` or
 without credentials. Conflicting revisions return HTTP 409. Metadata is persisted
 transactionally with a scoped audit entry; no database migration is required.
 
+Workspace KYC is reused across apps and channels; provider onboarding belongs to
+the customer and its provider. See the [environment and responsibility policy](../environments-and-runtime-placement.md).
+
 ## Production authorization and historical qualification
 
 The dated records below describe earlier rollout states, not the current live

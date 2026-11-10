@@ -3,8 +3,14 @@ import type {
   ConnectIntegration,
   ControlIdentity,
   ExperienceDocument,
+  ApplicationEnvironment,
 } from "@servinexa/contracts";
-import { canonicalJson, digest, parseJson } from "@servinexa/contracts";
+import {
+  applicationEnvironment,
+  canonicalJson,
+  digest,
+  parseJson,
+} from "@servinexa/contracts";
 import {
   ControlPlane,
   ControlRejected,
@@ -16,6 +22,7 @@ import type { LocalPlatformOptions } from "../app.js";
 import { registerPlatform } from "./platform.js";
 import { registerChannels } from "./channels.js";
 import { registerWebsiteSettings } from "./website-chat.js";
+import { registerBilling } from "./billing.js";
 import type { AvailabilityChange } from "../application/application-lifecycle.js";
 
 const root = "/control/api";
@@ -55,19 +62,23 @@ const params = (extra = false) =>
 const read = <T>(request: FastifyRequest): T => request.body as T;
 const ids = (request: FastifyRequest) =>
   request.params as { appId: string; id: string };
-const pagination = (request: FastifyRequest) => {
+const pagination = (request: FastifyRequest, extra: string[] = []) => {
   const query = request.query as Record<string, string>,
     offset = Number(query.offset ?? "0"),
     limit = Number(query.limit ?? "50");
   if (
-    Object.keys(query).some((key) => !["offset", "limit"].includes(key)) ||
+    Object.keys(query).some(
+      (key) => !["offset", "limit", ...extra].includes(key),
+    ) ||
     !Number.isSafeInteger(offset) ||
     offset < 0 ||
     offset > 2147483647 ||
     !Number.isSafeInteger(limit) ||
     limit < 1 ||
     limit > 100 ||
-    Object.values(query).some((value) => !/^[0-9]{1,10}$/.test(value))
+    Object.entries(query).some(
+      ([key, value]) => !extra.includes(key) && !/^[0-9]{1,10}$/.test(value),
+    )
   )
     throw new ControlRejected(422, "INVALID_PAGINATION");
   return { offset, limit };
@@ -83,32 +94,46 @@ export async function registerControlPlane(
   });
   app.get(root + "/auth/config", async (request) => {
     const query = request.query as { portal?: string };
-    if (query.portal !== undefined && !["customer", "operator"].includes(query.portal))
+    if (
+      query.portal !== undefined &&
+      !["customer", "operator"].includes(query.portal)
+    )
       throw new ControlRejected(422, "INVALID_EXCHANGE");
     return control.options.identity.configuration
-      ? control.options.identity.configuration(query.portal as "customer" | "operator" | undefined)
+      ? control.options.identity.configuration(
+          query.portal as "customer" | "operator" | undefined,
+        )
       : {
           configured: false,
           development: control.options.identity.development,
           production_allowed: false,
         };
   });
-  app.post(root + "/auth/start", {
-    bodyLimit: 8192,
-    schema: { body: body({
-      portal: { enum: ["customer", "operator"] },
-      state: { type: "string", pattern: "^[A-Za-z0-9_-]{43}$" },
-      nonce: { type: "string", pattern: "^[A-Za-z0-9_-]{43}$" },
-      challenge: { type: "string", pattern: "^[A-Za-z0-9_-]{43}$" },
-    }) },
-  }, async (request) => {
-    if (!control.options.identity.start) throw new ControlRejected(503, "OIDC_DISABLED");
-    return control.options.identity.start(read(request));
-  });
+  app.post(
+    root + "/auth/start",
+    {
+      bodyLimit: 8192,
+      schema: {
+        body: body({
+          portal: { enum: ["customer", "operator"] },
+          state: { type: "string", pattern: "^[A-Za-z0-9_-]{43}$" },
+          nonce: { type: "string", pattern: "^[A-Za-z0-9_-]{43}$" },
+          challenge: { type: "string", pattern: "^[A-Za-z0-9_-]{43}$" },
+        }),
+      },
+    },
+    async (request) => {
+      if (!control.options.identity.start)
+        throw new ControlRejected(503, "OIDC_DISABLED");
+      return control.options.identity.start(read(request));
+    },
+  );
   app.post(root + "/auth/logout", { bodyLimit: 1024 }, async (request) => {
     if (control.options.identity.revoke) {
       const header = request.headers.authorization;
-      await control.options.identity.revoke(header?.startsWith("Bearer ") ? header.slice(7) : undefined);
+      await control.options.identity.revoke(
+        header?.startsWith("Bearer ") ? header.slice(7) : undefined,
+      );
     }
     return { signed_out: true };
   });
@@ -117,21 +142,22 @@ export async function registerControlPlane(
     {
       bodyLimit: 8192,
       schema: {
-        body: body({
-          code: text(4096),
-          verifier: { type: "string", pattern: "^[A-Za-z0-9._~-]{43,128}$" },
-          nonce: text(128, 32),
-          state: { type: "string", pattern: "^[A-Za-z0-9_-]{43}$" },
-          portal: { enum: ["customer", "operator"] },
-        }, ["code", "verifier", "nonce"]),
+        body: body(
+          {
+            code: text(4096),
+            verifier: { type: "string", pattern: "^[A-Za-z0-9._~-]{43,128}$" },
+            nonce: text(128, 32),
+            state: { type: "string", pattern: "^[A-Za-z0-9_-]{43}$" },
+            portal: { enum: ["customer", "operator"] },
+          },
+          ["code", "verifier", "nonce"],
+        ),
       },
     },
     async (request) => {
       if (!control.options.identity.exchange)
         throw new ControlRejected(503, "OIDC_DISABLED");
-      return control.options.identity.exchange(
-        read<AuthExchange>(request),
-      );
+      return control.options.identity.exchange(read<AuthExchange>(request));
     },
   );
   await app.register(async (scoped) => {
@@ -154,6 +180,11 @@ export async function registerControlPlane(
     const actor = (request: FastifyRequest) => identities.get(request)!;
     if (local.platform) await registerPlatform(scoped, local.platform, actor);
     if (local.channels) await registerChannels(scoped, local.channels, actor);
+    if (local.billing) await registerBilling(scoped, local.billing, actor);
+    scoped.get(root + "/billing/config", async () => ({
+      configured: !!local.billing,
+      collection_enabled: false,
+    }));
     await registerWebsiteSettings(scoped, local.websiteChat, actor);
     if (local.ussd) {
       scoped.post(
@@ -252,11 +283,23 @@ export async function registerControlPlane(
       requireRole(actor(request));
       return { items: control.options.templates };
     });
+    scoped.get(root + "/studio/sandbox-usage", async (request) =>
+      control.options.repository.sandboxUsage(requireRole(actor(request))),
+    );
     scoped.get(root + "/studio/apps", async (request) => {
       const tenant = requireRole(actor(request)),
-        { offset, limit } = pagination(request);
+        { offset, limit } = pagination(request, ["environment"]);
+      const environment = (request.query as { environment?: string })
+        .environment;
+      if (
+        environment !== undefined &&
+        !["sandbox", "production"].includes(environment)
+      )
+        throw new ControlRejected(422, "ENVIRONMENT_MISMATCH");
       return page(
-        await control.options.repository.applications(tenant),
+        (await control.options.repository.applications(tenant)).filter(
+          (app) => !environment || applicationEnvironment(app) === environment,
+        ),
         offset,
         limit,
       );
@@ -264,18 +307,50 @@ export async function registerControlPlane(
     scoped.post(
       root + "/studio/apps",
       {
-        schema: { body: body({ name: text(120), description: text(2000, 0) }) },
+        schema: {
+          body: body(
+            {
+              name: text(120),
+              description: text(2000, 0),
+              environment: { enum: ["sandbox", "production"] },
+            },
+            ["name", "description"],
+          ),
+        },
       },
       async (request, reply) => {
-        const values = read<{ name: string; description: string }>(request);
+        const values = read<{
+          name: string;
+          description: string;
+          environment?: ApplicationEnvironment;
+        }>(request);
         const result = await control.createApplication(
           actor(request),
           values.name,
           values.description,
+          values.environment,
         );
         reply.code(201);
         return result;
       },
+    );
+    scoped.post(
+      root + "/studio/apps/:appId/promotions",
+      {
+        schema: {
+          params: params(),
+          body: body(
+            { version_id: identifier, reason: text(2000), name: text(120) },
+            ["version_id", "reason"],
+          ),
+        },
+      },
+      (request) =>
+        control.environments.promote(
+          actor(request),
+          ids(request).appId,
+          read<{ version_id: string; reason: string; name?: string }>(request),
+        ),
     );
     scoped.get(
       root + "/studio/apps/:appId",

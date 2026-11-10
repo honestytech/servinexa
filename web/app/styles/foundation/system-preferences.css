@@ -1,0 +1,33 @@
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}
+@media (forced-colors: active) {
+  button,
+  input,
+  select,
+  textarea {
+    border: 1px solid ButtonText;
+  }
+  select:not(.fui-Select__select):not([multiple]) {
+    appearance: auto;
+    background-image: none;
+  }
+  select[multiple] option:checked {
+    background: Highlight;
+    color: HighlightText;
+  }
+  .nav-item.active,
+  .inspector-tabs [role="tab"][aria-selected="true"],
+  .flow-card.selected {
+    outline: 2px solid Highlight;
+  }
+  :focus-visible {
+    outline-color: Highlight;
+  }
+}

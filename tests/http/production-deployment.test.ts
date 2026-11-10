@@ -76,6 +76,8 @@ it("uses neutral retained images and existing external storage without migrating
   expect(output).toContain("verifyDeploymentSchema");
   expect(output).toContain("verifyGoogleSchema");
   expect(output).toContain("verifyProductionSchema");
+  expect(output).toContain("verifySandboxSchema");
+  expect(output).toContain("verifyBillingSchema");
   expect(output).toContain(
     "up -d --no-deps --no-build --pull never api studio operator",
   );

@@ -1,0 +1,147 @@
+.canvas-palette,
+.canvas-search,
+.canvas-context-menu,
+.canvas-step-editor {
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+  background: var(--surface);
+  box-shadow: 0 8px 32px #19213a24;
+  color: var(--ink);
+}
+.canvas-palette,
+.canvas-search,
+.canvas-context-menu {
+  display: grid;
+  gap: 0.5rem;
+  padding: 0.75rem;
+  width: min(20rem, calc(100% - 2rem));
+  max-height: calc(100% - 2rem);
+  overflow: auto;
+}
+.canvas-context-menu {
+  width: min(13.5rem, calc(100% - 1rem));
+  z-index: 20;
+}
+.canvas-context-menu > .action-tooltip-target,
+.canvas-context-menu > .action-tooltip-target > button {
+  width: 100%;
+}
+.canvas-shortcuts {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  gap: 0.75rem;
+}
+.canvas-shortcuts dt {
+  font-weight: 600;
+}
+.canvas-shortcuts dd {
+  margin: 0;
+}
+.canvas-palette > .action-tooltip-target,
+.canvas-search-results > .action-tooltip-target {
+  width: 100%;
+}
+.canvas-palette > .action-tooltip-target > button,
+.canvas-search-results > .action-tooltip-target > button {
+  width: 100%;
+  justify-content: flex-start;
+}
+.canvas-palette header,
+.canvas-step-editor header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+.canvas-palette h3,
+.canvas-step-editor h3 {
+  font-size: 1rem;
+  margin: 0;
+}
+.canvas-search-results {
+  display: grid;
+  gap: 0.5rem;
+  overflow: auto;
+}
+.canvas-editor-panel {
+  width: min(23rem, calc(100% - 1.5rem));
+  height: calc(100% - 1.5rem);
+  max-height: calc(100% - 1.5rem);
+}
+.canvas-step-editor {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.canvas-step-editor header,
+.canvas-step-editor footer {
+  flex-shrink: 0;
+  padding: 0.5rem 0.75rem;
+}
+.canvas-step-editor header {
+  border-bottom: 1px solid var(--border);
+}
+.canvas-step-editor form {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+}
+.canvas-step-fields {
+  min-height: 0;
+  overflow: auto;
+  padding: 0.75rem;
+}
+.canvas-step-editor footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  border-top: 1px solid var(--border);
+}
+.canvas-choice-fields {
+  display: grid;
+  gap: 0.5rem;
+  margin-bottom: 0.75rem;
+  padding: 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+}
+.canvas-choice-fields label {
+  margin: 0;
+}
+.canonical-node {
+  width: 235px;
+  min-height: 120px;
+  padding: 16px;
+}
+.canonical-node p {
+  overflow-wrap: anywhere;
+}
+.canonical-failure-edge path {
+  stroke: #b42318;
+  stroke-dasharray: 6 4;
+}
+.canonical-preview-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin-top: 16px;
+}
+.canonical-workspace pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.canonical-workspace form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.canonical-workspace .button-row {
+  flex-direction: row;
+  flex-wrap: wrap;
+}
+.canonical-interaction {
+  white-space: pre-wrap;
+}

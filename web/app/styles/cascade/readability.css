@@ -1,0 +1,77 @@
+/* Ordered cross-feature contrast overrides; keep after feature defaults. */
+/* Muted decoration stays soft; readable text uses stronger contrast. */
+.page-heading p,
+.metric-card > div > span,
+.metric-card small,
+.details-list dt,
+.details-list dd,
+.activity-item p,
+.activity-item time,
+.workflow-card p,
+.app-footer,
+.api-badge,
+.sidebar-tip p,
+.sidebar-bottom small,
+.workspace-switch small,
+.nav-label,
+.brand small,
+.eyebrow,
+.login-foot,
+.login-api,
+.token-note,
+.login-story > p {
+  color: #667085;
+}
+.overview-banner p,
+.banner-version,
+.ai-intro p,
+.guide-step p,
+.guide-note,
+.compose-footer > span,
+.proposal-explanation,
+.ai-answer,
+.publish-dialog p,
+.raw-proposal {
+  color: #65546f;
+}
+.metric-icon {
+  opacity: 1;
+}
+.workflow-card h3,
+.workflow-card p {
+  color: #6c5c84;
+}
+.guide-step strong,
+.ai-guide h2,
+.ai-intro h2 {
+  color: #625078;
+}
+th,
+td,
+.graph-header > span,
+.graph-caption,
+.flow-foot,
+.simulator-location,
+.simulator-panel > .muted,
+.footnote,
+.technical,
+.phone-idle,
+.phone-idle strong,
+.phone-status,
+.working-status > span:not(.dot):not(.studio-badge) {
+  color: #69748a;
+}
+.phone-choice > span:first-child {
+  color: #6d599a;
+}
+.text-preview,
+.choice-top,
+.editor-tabs button,
+.flow-meta,
+.variable-row code,
+.diff-columns > div > span,
+.simulator-location,
+.guide-step > span,
+.login-api code {
+  color: #6c5f83;
+}

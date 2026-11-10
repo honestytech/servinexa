@@ -6,3 +6,6 @@ export * from "./control-plane.js";
 export * from "./ussd.js";
 export * from "./channels.js";
 export * from "./legacy-menu.js";
+export * from "./sandbox.js";
+export * from "./billing.js";
+export * from "./billing-currencies.js";

@@ -160,6 +160,7 @@ export class MetaWorker {
       config.application_id,
       session?.version.id ?? config.version_id,
       !!session,
+      "production",
     );
     let view: ChannelConversation;
     if (previous) view = previous;
@@ -332,6 +333,7 @@ export class MetaWorker {
       config.application_id,
       config.version_id,
       true,
+      "production",
     );
     const payload = this.store.protection.open<Record<string, unknown>>(
       "outbox:" + config.id + ":" + id,

@@ -1,5 +1,12 @@
 # Security, identity and tenant authorization model
 
+> Historical pre-TypeScript control proposal. The Python baseline and proposed
+> permission matrix below are not the current authorization inventory. Use the
+> [TypeScript architecture](../../ARCHITECTURE.md), [Google identity guide](google-sso.md)
+> and [accepted deployment](../deployment.md) for current implementation/live scope.
+> Workspace verification is reused across apps/channels; provider onboarding is
+> customer-owned as explained in the [environment guide](../environments-and-runtime-placement.md).
+
 **Status: proposed architecture controls, not a completed security audit.**
 
 Verified baseline: `ussd_app/api/admin.py:authorized, editor, publisher,
@@ -28,20 +35,20 @@ Roles are permission bundles, not replacements for operation/resource policy.
 Every grant is tenant/application/environment-scoped unless explicitly operator.
 No role has implicit access to secret values or unrelated customer records.
 
-| Permission | Viewer | Author | Integrator | Service operator | Tenant security admin | Publisher | Platform operator |
-|---|---|---|---|---|---|---|---|
-| `experience.read` | Yes | Yes | Yes | Optional | Yes | Yes | No ambient tenant access |
-| `experience.draft.write` | No | Yes | Optional | No | Optional | Optional | No |
-| `capability.integration.configure` | No | No | Yes | No | Approval only | No | Platform egress approval only |
-| `integration.test.development` | No | No | Yes, confirmed | No | Optional | No | Audited delegated support only |
-| `operation.policy.manage` | No | No | Approved config | Scoped grant | Delegate only | No | No |
-| `invocation.support.read/reconcile` | No | No | No | Scoped, audited | Delegate only | No | Case-bound temporary grant |
-| `membership.role.manage` | No | No | No | No | Yes, cannot self-escalate | No | Onboarding/admin scope |
-| `channel.binding.manage` | No | No | Yes, approved | No | Ownership approval | No | Platform account-policy approval |
-| `release.review/approve` | No | No | No | No | Optional independent reviewer | Yes, not own change | No automatic business publication |
-| `release.production.activate` | No | No | No | No | No by default | Separate grant + reviewed release | Deployment approver only by explicit grant |
-| `retention.configure/legalhold` | No | No | No | No | Policy bounds / separate hold grant | No | Legal/case authorization required |
-| `usage.read` | Scoped | Scoped | Scoped | Scoped | Yes | Scoped | Platform aggregate/support scope |
+| Permission                          | Viewer | Author | Integrator      | Service operator | Tenant security admin               | Publisher                         | Platform operator                          |
+| ----------------------------------- | ------ | ------ | --------------- | ---------------- | ----------------------------------- | --------------------------------- | ------------------------------------------ |
+| `experience.read`                   | Yes    | Yes    | Yes             | Optional         | Yes                                 | Yes                               | No ambient tenant access                   |
+| `experience.draft.write`            | No     | Yes    | Optional        | No               | Optional                            | Optional                          | No                                         |
+| `capability.integration.configure`  | No     | No     | Yes             | No               | Approval only                       | No                                | Platform egress approval only              |
+| `integration.test.development`      | No     | No     | Yes, confirmed  | No               | Optional                            | No                                | Audited delegated support only             |
+| `operation.policy.manage`           | No     | No     | Approved config | Scoped grant     | Delegate only                       | No                                | No                                         |
+| `invocation.support.read/reconcile` | No     | No     | No              | Scoped, audited  | Delegate only                       | No                                | Case-bound temporary grant                 |
+| `membership.role.manage`            | No     | No     | No              | No               | Yes, cannot self-escalate           | No                                | Onboarding/admin scope                     |
+| `channel.binding.manage`            | No     | No     | Yes, approved   | No               | Ownership approval                  | No                                | Platform account-policy approval           |
+| `release.review/approve`            | No     | No     | No              | No               | Optional independent reviewer       | Yes, not own change               | No automatic business publication          |
+| `release.production.activate`       | No     | No     | No              | No               | No by default                       | Separate grant + reviewed release | Deployment approver only by explicit grant |
+| `retention.configure/legalhold`     | No     | No     | No              | No               | Policy bounds / separate hold grant | No                                | Legal/case authorization required          |
+| `usage.read`                        | Scoped | Scoped | Scoped          | Scoped           | Yes                                 | Scoped                            | Platform aggregate/support scope           |
 
 Operator onboarding reviewer, deployment approver, platform security and billing
 operator are distinct bundles. Tenant administrator cannot grant platform
@@ -55,12 +62,12 @@ AI wallet actor continuity.
 
 ## Capability risk and step-up
 
-| Class | Generic examples | Required policy |
-|---|---|---|
-| R0 public | Public status/catalog lookup with no sensitive customer leakage. | Anonymous permitted by tenant policy; abuse/rate limits. |
-| R1 low-risk write | Non-sensitive incident submission under a tenant-approved proof model. | Verified contact or business-approved constrained principal, confirmation, quota; channel address is not account ownership. |
-| R2 customer-sensitive | Retrieve/change private business records or sensitive operation. | Business-issued account proof, resource ownership, fresh step-up, argument-bound confirmation and audit. |
-| R3 privileged/high impact | Bulk changes, regulated operation, emergency override. | Strong MFA/short-lived delegated scope and independent authorization; not a default customer MVP flow. |
+| Class                     | Generic examples                                                       | Required policy                                                                                                             |
+| ------------------------- | ---------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| R0 public                 | Public status/catalog lookup with no sensitive customer leakage.       | Anonymous permitted by tenant policy; abuse/rate limits.                                                                    |
+| R1 low-risk write         | Non-sensitive incident submission under a tenant-approved proof model. | Verified contact or business-approved constrained principal, confirmation, quota; channel address is not account ownership. |
+| R2 customer-sensitive     | Retrieve/change private business records or sensitive operation.       | Business-issued account proof, resource ownership, fresh step-up, argument-bound confirmation and audit.                    |
+| R3 privileged/high impact | Bulk changes, regulated operation, emergency override.                 | Strong MFA/short-lived delegated scope and independent authorization; not a default customer MVP flow.                      |
 
 Step-up methods require business approval: external business login/delegated
 token, validated one-time challenge or approved in-person/support proof. Shared

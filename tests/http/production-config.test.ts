@@ -118,4 +118,35 @@ describe("explicit production composition configuration", () => {
       }).websiteChat,
     ).toBe(true);
   });
+  it("enforces positive bounded Sandbox limits and requires explicit commercial admission configuration", () => {
+    expect(productionConfig(env).sandboxLimits?.applications).toBe(3);
+    expect(
+      productionConfig({
+        ...env,
+        SERVINEXA_SANDBOX_APPLICATIONS: "7",
+        SERVINEXA_SANDBOX_PREVIEWS_PER_DAY: "200",
+      }).sandboxLimits,
+    ).toMatchObject({ applications: 7, preview_starts_per_day: 200 });
+    for (const value of ["0", "-1", "1.5", "10001", "invalid"])
+      expect(() =>
+        productionConfig({ ...env, SERVINEXA_SANDBOX_APPLICATIONS: value }),
+      ).toThrow("Sandbox limits");
+    expect(productionConfig(env).billing).toBeUndefined();
+    expect(
+      productionConfig({
+        ...env,
+        SERVINEXA_BILLING: "invoice_first",
+        SERVINEXA_BILLING_ADMISSION: "enforced",
+      }).billing,
+    ).toEqual({ enforceProductionAdmission: true });
+    for (const change of [
+      { SERVINEXA_BILLING: "unknown" },
+      { SERVINEXA_BILLING_ADMISSION: "enforced" },
+      {
+        SERVINEXA_BILLING: "invoice_first",
+        SERVINEXA_BILLING_ADMISSION: "unknown",
+      },
+    ])
+      expect(() => productionConfig({ ...env, ...change })).toThrow();
+  });
 });

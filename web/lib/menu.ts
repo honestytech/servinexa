@@ -2,6 +2,7 @@ import type {
   AvailabilityRecord,
   ExperienceDocument,
   StudioAudit,
+  ApplicationEnvironment,
 } from "@servinexa/contracts";
 
 export type Role = "admin" | "editor" | "viewer";
@@ -28,6 +29,8 @@ export interface Application {
   created_at: number;
   updated_at: number;
   published_version: number;
+  environment?: ApplicationEnvironment;
+  source_application_id?: string;
 }
 export type RequestParameters = Record<string, string | string[]>;
 export type RequestBodyType =
@@ -127,6 +130,7 @@ export interface Audit {
   version: number | null;
   created_at: number;
   details?: StudioAudit["details"];
+  promotion?: StudioAudit["promotion"];
 }
 export interface Overview {
   requests_total?: number;

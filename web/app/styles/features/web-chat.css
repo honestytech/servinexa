@@ -1,0 +1,16 @@
+.web-chat {
+  width: 100%;
+  min-width: 0;
+  max-width: 42rem;
+}
+.web-chat form {
+  display: grid;
+  gap: 0.75rem;
+}
+.web-chat [role="log"] {
+  overflow-wrap: anywhere;
+}
+.web-chat dd {
+  margin-inline-start: 0;
+  overflow-wrap: anywhere;
+}

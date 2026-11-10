@@ -1,6 +1,10 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ProductionStatus } from "@servinexa/contracts";
+import type {
+  ApplicationEnvironment,
+  ProductionStatus,
+} from "@servinexa/contracts";
 import type { ApplicationApi, DocumentApi } from "../lib/api";
 import ProductionActivation from "../../admin-web/components/production-activation";
 import CanonicalChannelsPanel from "../components/canonical-channels";
@@ -173,7 +177,7 @@ describe("production activation controls", () => {
     ).toBe(false);
   });
   it.each([false, true])(
-    "shows the actual production mode without granting execution (%s)",
+    "keeps Sandbox document-free and Production gated regardless of deployment configuration (%s)",
     async (configured) => {
       vi.stubGlobal("matchMedia", (media: string) => ({
         matches: false,
@@ -194,40 +198,63 @@ describe("production activation controls", () => {
         updated_at: 1,
         published_version: 0,
       };
+      const sandboxApp = {
+        ...app,
+        id: "synthetic-sandbox",
+        name: "Synthetic sandbox",
+        environment: "sandbox" as const,
+      };
       const request = vi.fn(async (path: string) => ({
-        items: path === "/apps" ? [app] : [],
+        items:
+          path === "/apps?environment=sandbox"
+            ? [sandboxApp]
+            : path === "/apps?environment=production"
+              ? [app]
+              : [],
       }));
-      render(
-        <AppCatalogue
-          api={{ request } as unknown as ApplicationApi}
-          identity={{
-            role: "admin",
-            can_edit: true,
-            can_publish: true,
-            ai_configured: false,
-            customer: { id: app.customer_id, name: "Synthetic tenant" },
-            production_configured: configured,
-            production_allowed: false,
-          }}
-          apps={[app]}
-          onApps={vi.fn()}
-          onSelect={vi.fn()}
-          onLogout={vi.fn()}
-          busy={false}
-          error=""
-          languageControl={<LanguageSwitcher />}
-          canonical
-        />,
+      function Catalogue() {
+        const [environment, setEnvironment] =
+          useState<ApplicationEnvironment>("sandbox");
+        return (
+          <AppCatalogue
+            api={{ request } as unknown as ApplicationApi}
+            identity={{
+              role: "admin",
+              can_edit: true,
+              can_publish: true,
+              ai_configured: false,
+              customer: { id: app.customer_id, name: "Synthetic tenant" },
+              production_configured: configured,
+              production_allowed: false,
+            }}
+            apps={[sandboxApp, app]}
+            onApps={vi.fn()}
+            onSelect={vi.fn()}
+            onLogout={vi.fn()}
+            busy={false}
+            error=""
+            languageControl={<LanguageSwitcher />}
+            environment={environment}
+            onEnvironment={setEnvironment}
+            onOnboarding={vi.fn()}
+            canonical
+          />
+        );
+      }
+      render(<Catalogue />);
+      expect(screen.getByRole("combobox", { name: "Environment" })).toHaveValue(
+        "sandbox",
       );
-      const localHint =
-        "Production remains disabled. Bind a local test code after publication.";
-      const productionHint =
-        "Production Web Chat requires business verification and separate Admin approval. USSD is not enabled.";
       expect(
-        screen.getByText(configured ? productionHint : localHint),
+        screen.getByText("No business documents required for sandbox testing"),
       ).toBeInTheDocument();
       expect(
-        screen.queryByText(configured ? localHint : productionHint),
+        screen.queryByRole("button", { name: "Business verification" }),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", {
+          name: "Open workspace for Synthetic app",
+        }),
       ).not.toBeInTheDocument();
       await waitFor(() =>
         expect(
@@ -237,7 +264,9 @@ describe("production activation controls", () => {
       fireEvent.click(screen.getByRole("button", { name: "Create app" }));
       const dialog = await screen.findByRole("dialog");
       expect(
-        within(dialog).getByText(configured ? productionHint : localHint),
+        within(dialog).getByText(
+          /No business documents required for sandbox testing/,
+        ),
       ).toBeInTheDocument();
       fireEvent.click(
         within(dialog).getByRole("button", { name: "Close create app" }),
@@ -245,27 +274,59 @@ describe("production activation controls", () => {
       await waitFor(() =>
         expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
       );
-      if (configured) {
-        expect(
-          screen.getByText(
-            "Only explicitly approved Web Chat publications can run in production.",
-          ),
-        ).toBeInTheDocument();
-        fireEvent.click(
-          screen.getByRole("button", {
-            name: "Français — Passer l’interface en français",
-          }),
-        );
-        expect(
-          screen.getByText(
-            "Le Web Chat en production nécessite la vérification de l’entreprise et une autorisation Admin distincte. L’USSD n’est pas activé.",
-          ),
-        ).toBeInTheDocument();
-      }
+      fireEvent.change(screen.getByRole("combobox", { name: "Environment" }), {
+        target: { value: "production" },
+      });
+      expect(screen.getByRole("button", { name: "Create app" })).toBeDisabled();
+      expect(
+        screen.getByRole("button", { name: "Business verification" }),
+      ).toBeEnabled();
+      expect(
+        screen.getByRole("button", {
+          name: "Open workspace for Synthetic app",
+        }),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", {
+          name: "Open workspace for Synthetic sandbox",
+        }),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.getByText(
+          /Verify once per workspace, not per app, version or channel/,
+        ),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByText(
+          "Only explicitly approved Web Chat publications can run in production.",
+        ),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByText("production access enabled"),
+      ).not.toBeInTheDocument();
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: "Français — Passer l’interface en français",
+        }),
+      );
+      expect(
+        screen.getByText(
+          /La vérification est unique par espace client, et non par application, version ou canal/,
+        ),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByText(
+          /Effectuez les démarches d’adhésion et les contrats directement auprès de votre fournisseur de canal/,
+        ),
+      ).toBeInTheDocument();
       await waitFor(() => expect(request).toHaveBeenCalledWith("/templates"));
       expect(
-        request.mock.calls.every(
-          ([path]) => path === "/apps" || path === "/templates",
+        request.mock.calls.every(([path]) =>
+          [
+            "/apps?environment=sandbox",
+            "/apps?environment=production",
+            "/templates",
+          ].includes(path),
         ),
       ).toBe(true);
     },

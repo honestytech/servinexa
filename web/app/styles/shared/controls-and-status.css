@@ -1,0 +1,128 @@
+.fui-FluentProvider :is(.primary, .secondary, .small-button, .banner-button) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border-radius: 8px;
+  padding: 10px 15px;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  line-height: 1.45;
+  white-space: nowrap;
+}
+.fui-FluentProvider .primary {
+  border: 1px solid var(--primary);
+  background: var(--primary);
+  color: white;
+  box-shadow: 0 3px 7px #6455d71b;
+}
+.fui-FluentProvider .primary:hover:not(:disabled) {
+  background: var(--primary-dark);
+  border-color: var(--primary-dark);
+}
+.fui-FluentProvider :is(.secondary, .small-button) {
+  background: white;
+  border: 1px solid #7b8396;
+  color: #47516c;
+}
+.fui-FluentProvider :is(.secondary, .small-button):hover:not(:disabled) {
+  background: #f4f2ff;
+  border-color: #bcb2ee;
+}
+.fui-FluentProvider .small-button {
+  padding: 6px 10px;
+  font-size: var(--text-sm);
+  border-radius: 6px;
+}
+.fui-FluentProvider .icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  flex: 0 0 32px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #69728a;
+  padding: 0;
+}
+.fui-FluentProvider .icon-button:hover:not(:disabled) {
+  background: #eeebfb;
+  color: var(--primary);
+}
+.fui-FluentProvider .text-button {
+  border: 0;
+  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 6px;
+  color: #6455bd;
+  padding: 5px 0;
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+.fui-FluentProvider .danger {
+  color: #a9394c;
+}
+.fui-FluentProvider .icon-button.danger:hover:not(:disabled) {
+  color: #a9394c;
+  background: #fff1f2;
+}
+.full {
+  width: 100%;
+}
+.dot {
+  display: inline-block;
+  height: 7px;
+  width: 7px;
+  flex: 0 0 7px;
+  border-radius: 50%;
+}
+.dot.green {
+  background: #29976f;
+}
+.dot.violet {
+  background: #8c7ae9;
+}
+.dot.amber {
+  background: #be8320;
+}
+.eyebrow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #737b91;
+  font-weight: 700;
+  letter-spacing: 1.6px;
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}
+.fui-Badge.studio-badge {
+  box-sizing: border-box;
+  height: auto;
+  min-height: 1.625rem;
+  max-width: 100%;
+  padding: 0.125rem 0.625rem;
+  font-size: var(--text-sm);
+  line-height: 1.4;
+  font-weight: var(--fontWeightSemibold);
+  white-space: normal;
+  vertical-align: middle;
+}
+.studio-badge-label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.studio-badge .fui-Badge__icon {
+  flex-shrink: 0;
+  font-size: inherit;
+}
+.studio-badge .fui-Badge__icon svg {
+  width: 1em;
+  height: 1em;
+}
+.status-badge--code {
+  text-transform: capitalize;
+}

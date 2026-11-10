@@ -148,6 +148,8 @@ export class WebsiteChat {
       app,
       async (workspace) => {
         await this.validateActor(actor);
+        if ((workspace.app.environment ?? "production") !== "production")
+          fail(409, "ENVIRONMENT_MISMATCH");
         const existing = source.binding_id
           ? workspace.bindings.find(
               (binding) =>
@@ -288,6 +290,7 @@ export class WebsiteChat {
           publication.application_id,
           publication.version.id,
           !!current,
+          "production",
         );
         return this.production.executeApprovedPublication(
           publication,
@@ -346,6 +349,8 @@ export class WebsiteChat {
               privacy_url: publication.binding.website_chat!.privacy_url,
             };
           },
+          undefined,
+          current ? "admitted_conversation" : "new_conversation",
         );
       });
     });
@@ -402,6 +407,7 @@ export class WebsiteChat {
           publication.application_id,
           publication.version.id,
           true,
+          "production",
         );
         return this.production.executeApprovedPublication(
           publication,
@@ -460,6 +466,8 @@ export class WebsiteChat {
             await save({ ...row, payload: this.store.encrypt(row, payload) });
             return payload.view;
           },
+          undefined,
+          "admitted_conversation",
         );
       });
     });

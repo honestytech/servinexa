@@ -17,7 +17,8 @@ import {
   CARRIER_TOKEN,
   controlCredentials,
   studioTemplates,
-  whatsappAccounts, whatsappKeys,
+  whatsappAccounts,
+  whatsappKeys,
   chatCredentials,
 } from "./fixture-data.js";
 import type { CanonicalUssd } from "../../apps/api/src/application/ussd.js";
@@ -45,7 +46,12 @@ export async function controlSystem(): Promise<
   await pool.query(
     readFileSync("apps/api/migrations/0002_canonical_ussd.sql", "utf8"),
   );
-  await pool.query(readFileSync("apps/api/migrations/0003_omnichannel.sql", "utf8"));
+  await pool.query(
+    readFileSync("apps/api/migrations/0003_omnichannel.sql", "utf8"),
+  );
+  await pool.query(
+    readFileSync("apps/api/migrations/sandbox/0001_usage.sql", "utf8"),
+  );
   return { ...controlFor(pool), schema, pool };
 }
 export function controlFor(

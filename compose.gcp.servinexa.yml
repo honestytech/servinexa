@@ -8,7 +8,7 @@ x-runtime: &runtime
   stop_grace_period: 30s
   logging:
     driver: json-file
-    options: {max-size: "10m", max-file: "3"}
+    options: { max-size: "10m", max-file: "3" }
 
 services:
   database:
@@ -27,7 +27,8 @@ services:
     mem_limit: 768m
     cpus: 0.75
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      test:
+        ["CMD-SHELL", 'pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
       interval: 5s
       timeout: 3s
       retries: 10
@@ -41,6 +42,13 @@ services:
       SERVINEXA_STUDIO_SIGNUP: isolated
       SERVINEXA_DOCUMENTS: disabled
       SERVINEXA_WEBSITE_CHAT: disabled
+      SERVINEXA_BILLING: ${SERVINEXA_BILLING:-disabled}
+      SERVINEXA_BILLING_ADMISSION: ${SERVINEXA_BILLING_ADMISSION:-disabled}
+      SERVINEXA_SANDBOX_APPLICATIONS: "${SERVINEXA_SANDBOX_APPLICATIONS:-3}"
+      SERVINEXA_SANDBOX_PREVIEWS_PER_DAY: "${SERVINEXA_SANDBOX_PREVIEWS_PER_DAY:-100}"
+      SERVINEXA_SANDBOX_REQUESTS_PER_MINUTE: "${SERVINEXA_SANDBOX_REQUESTS_PER_MINUTE:-60}"
+      SERVINEXA_SANDBOX_DRAFTS_PER_APP: "${SERVINEXA_SANDBOX_DRAFTS_PER_APP:-20}"
+      SERVINEXA_SANDBOX_STORAGE_BYTES: "${SERVINEXA_SANDBOX_STORAGE_BYTES:-20971520}"
       SERVINEXA_GOOGLE_AUTH_CONFIG: /run/servinexa/google-auth.json
       SERVINEXA_EXECUTION_KEY: ${SERVINEXA_EXECUTION_KEY:?Retain the existing execution key}
       SERVINEXA_WHATSAPP_KEY: ${SERVINEXA_WHATSAPP_KEY:?Retain the existing channel key}
@@ -55,13 +63,19 @@ services:
         source: ${SERVINEXA_GOOGLE_CONFIG_HOST:?Select protected Google configuration}
         target: /run/servinexa/google-auth.json
         read_only: true
-        bind: {create_host_path: false}
+        bind: { create_host_path: false }
     networks: [database, ingress]
     ports: ["127.0.0.1:${API_PORT:?Select the API loopback port}:8080"]
     mem_limit: 512m
     cpus: 0.75
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/ready',{signal:AbortSignal.timeout(3000)}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:8080/ready',{signal:AbortSignal.timeout(3000)}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -73,7 +87,13 @@ services:
     mem_limit: 768m
     cpus: 0.5
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/studio',{signal:AbortSignal.timeout(3000)}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000/studio',{signal:AbortSignal.timeout(3000)}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -85,13 +105,19 @@ services:
     mem_limit: 512m
     cpus: 0.5
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3002/admin',{signal:AbortSignal.timeout(3000)}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3002/admin',{signal:AbortSignal.timeout(3000)}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
       interval: 10s
       timeout: 5s
       retries: 5
 
 networks:
-  database: {internal: true}
+  database: { internal: true }
   ingress:
 volumes:
   postgres:

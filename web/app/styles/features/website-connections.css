@@ -1,0 +1,38 @@
+.website-connection {
+  border-top: 3px solid #6250e9;
+}
+.website-connection-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 1rem;
+}
+.website-connection .eyebrow {
+  color: #6250c9;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+.website-connection-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+}
+.website-connection fieldset {
+  border: 0;
+  padding: 0;
+  margin: 1rem 0;
+  min-width: 0;
+}
+.website-connection fieldset > label {
+  margin-top: 1rem;
+}
+.website-connection textarea {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 640px) {
+  .website-connection-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

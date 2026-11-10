@@ -264,10 +264,13 @@ export class GoogleControlIdentity implements ControlVerifier {
     this.#proofs.set(actor, proof);
     return actor;
   }
-  async revalidate(actor: ControlIdentity): Promise<void> {
+  async revalidate(
+    actor: ControlIdentity,
+    reader: Pick<PostgresGoogleAuthStore, "session"> = this.store,
+  ): Promise<void> {
     const proof = this.#proofs.get(actor);
     if (!proof) throw new ControlRejected(401, "AUTH_REQUIRED");
-    const current = await this.#sessionIdentity(proof);
+    const current = await this.#sessionIdentity(proof, reader);
     if (
       current.actor_id !== actor.actor_id ||
       current.tenant_id !== actor.tenant_id ||
@@ -276,8 +279,11 @@ export class GoogleControlIdentity implements ControlVerifier {
     )
       throw new ControlRejected(401, "AUTH_REQUIRED");
   }
-  async #sessionIdentity(proof: string): Promise<ControlIdentity> {
-    const session = await this.store.session(proof, this.clock());
+  async #sessionIdentity(
+    proof: string,
+    reader: Pick<PostgresGoogleAuthStore, "session"> = this.store,
+  ): Promise<ControlIdentity> {
+    const session = await reader.session(proof, this.clock());
     if (!session) throw new ControlRejected(401, "AUTH_REQUIRED");
     const base = {
       development: false,

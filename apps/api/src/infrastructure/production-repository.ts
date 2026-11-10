@@ -1,4 +1,5 @@
-import type { Pool } from "pg";
+import type { Pool, PoolClient } from "pg";
+import type { ControlIdentity } from "@servinexa/contracts";
 import type {
   ProductionActivation,
   ProductionRepository,
@@ -7,6 +8,7 @@ import type {
 import { ControlRejected } from "../application/control-plane.js";
 import type { OnboardingCase } from "../application/platform.js";
 import type { ChannelPublication } from "../application/channels.js";
+import { scopedBillingEntitlementReader } from "./billing-repository.js";
 
 export class PostgresProductionRepository implements ProductionRepository {
   constructor(
@@ -14,6 +16,10 @@ export class PostgresProductionRepository implements ProductionRepository {
     private readonly clock: () => number,
     private readonly newId: () => string,
     private readonly privateDocuments = false,
+    private readonly validateActor?: (
+      actor: ControlIdentity,
+      client: PoolClient,
+    ) => Promise<void>,
   ) {}
   async transaction<T>(
     tenant: string,
@@ -53,6 +59,7 @@ export class PostgresProductionRepository implements ProductionRepository {
          FROM connect_bindings b JOIN studio_applications a ON a.id=b.application_id
          JOIN studio_versions v ON v.application_id=a.id AND v.id=b.version_id
          WHERE a.tenant_id=$1 AND a.document::jsonb->>'status'='active'
+         AND coalesce(a.document::jsonb->>'environment','production')='production'
          ORDER BY b.id FOR SHARE OF b,a,v`,
           [tenant],
         )
@@ -69,6 +76,13 @@ export class PostgresProductionRepository implements ProductionRepository {
         )
       ).rows[0];
       const record: ProductionRecord = {
+        billing: scopedBillingEntitlementReader(client, tenant),
+        ...(this.validateActor
+          ? {
+              revalidateActor: (actor: ControlIdentity) =>
+                this.validateActor!(actor, client),
+            }
+          : {}),
         onboarding: {
           ...row,
           profile: JSON.parse(row.profile as string),

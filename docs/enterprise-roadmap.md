@@ -1,6 +1,6 @@
 # Enterprise ecosystem roadmap
 
-**Status: proposed direction, not implemented capabilities or deployment approval.**
+**Status: source foundations plus remaining delivery gates, not deployment approval.**
 Use [architecture](../ARCHITECTURE.md) and [OS deployment](deployment.md) for
 what actually exists. Enterprise readiness requires operational evidence,
 customer adoption and agreements, not just more features.
@@ -11,6 +11,11 @@ Keep one governed workflow engine with four logical product areas:
 **Studio** for authoring, **Connect** for integrations, **Runtime** for execution,
 and future **Network** for certified partners and distribution.
 These are not four mandatory microservices, databases or repositories.
+
+The [environment and Runtime placement policy](environments-and-runtime-placement.md)
+separates document-free Sandbox from KYC-gated Production. Studio stays on GCP;
+Runtime may remain on Servinexa GCP or, after hybrid qualification, run on the
+customer's premises. The guide distinguishes implemented scope from that target.
 
 ## Required layers
 
@@ -26,6 +31,39 @@ These are not four mandatory microservices, databases or repositories.
 Existing authentication, permissions, audit and accounting foundations must be
 qualified and extended where needed, not assumed absent or enterprise-complete.
 AI-credit accounting is not subscription billing, telco charging or payments.
+
+## Production launch gap register
+
+This is a planning checklist against current source foundations, **not an
+enterprise certification or a claim these controls are deployed**. Assign a
+named owner and attach acceptance evidence before closing a gap.
+
+| Area                      | Foundation / remaining gate                                                                                                                                                                                       | Accountable function            |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------- |
+| Customer trust            | Workspace verification exists; use one customer case, approved renewal policy and documented provider responsibility, not per-channel KYC                                                                         | Product / compliance            |
+| Commercial model          | Versioned plans/periods, entitlements and draft invoices/adjustments exist in source; approved prices/terms, complete subscription lifecycle, legal invoices and settlement remain gates                          | Product / finance / legal       |
+| Metering and spending     | Operator-ingested usage, source claims, included-allowance/capped-overage calculations and exact cumulative rounding exist; trusted Runtime reservations/metering, reconciliation and disputes remain gates       | Engineering / finance           |
+| Sandbox protection        | Source atomically limits workspace apps, daily previews, minute requests, drafts and metadata with visible usage; IP/global throttling, concurrency leases, journal retention and reviewed increases remain gates | Engineering / operations        |
+| Enterprise access         | Tenant-scoped Google identity and coarse roles exist; qualify enterprise SSO/MFA needs, granular roles, service identities, privileged access and joiner/leaver controls                                          | Engineering / security          |
+| Releases and integrations | Immutable versions and scoped approval exist; qualify provider compatibility, deprecation and safe rollback, including rotation of credentials                                                                    | Engineering / integration owner |
+| Hybrid Runtime            | Managed composition exists; customer Runtime packaging, signed delivery, enrollment, offline/revocation policy and upgrades remain gates                                                                          | Engineering / customer IT       |
+| Reliability               | Recovery foundations exist; prove agreed capacity, backup/PITR restoration, recovery objectives, failover and monitoring before offering service guarantees                                                       | Operations / engineering        |
+| Incident and support      | Define on-call ownership, severity/escalation, customer status/notifications, support hours and achievable contractual targets                                                                                    | Operations / customer support   |
+| Privacy and contracts     | Private-document controls exist; approve data maps/residency, subprocessors, retention/deletion, consent and customer/provider agreements                                                                         | Legal / compliance / security   |
+| Security assurance        | Existing isolation and audit tests are foundations; require risk review, abuse testing, vulnerability/dependency process, secret rotation and independent testing for the agreed scope                            | Security / engineering          |
+| Customer lifecycle        | Prove onboarding, suspension, billing grace, export, offboarding and deletion without losing pending operations or legally retained evidence                                                                      | Product / operations / legal    |
+
+Use the existing [commercial and usage policy](readiness/usage-cost-policy.md),
+[identity model](readiness/security-identity-model.md),
+[compliance review](readiness/compliance-review-checklist.md) and
+[operational targets](readiness/operational-slo-proposal.md) for detailed proposed
+controls. Customer needs and applicable jurisdictions may add gates; these
+documents do not establish legal compliance or guarantee completeness.
+
+Priority: agree the commercial plan and provider billing owner, implement
+trusted automatic metering and remaining abuse controls, then qualify a bounded paid pilot.
+Enterprise contracts and on-premises commitments require their own operational,
+security and support evidence; do not sell them merely because authoring works.
 
 ## Delivery order and acceptance
 
@@ -50,6 +88,9 @@ rollout approval; this roadmap creates no cloud resources or external traffic.
   review and evidence; UI features or automated checks do not establish them.
 - Preserve immutable publication history and Runtime effect/recovery guarantees
   while designing lawful retention, deletion and auditing policies.
+- Keep policy, orchestration, presentation/state and styles under explicit owners.
+  Source modularization and regression evidence do not replace enforceable
+  dependency/compatibility checks, measured performance budgets or recovery drills.
 
 The older [target architecture](architecture/target-architecture.md) and
 [MVP backlog](product/mvp-backlog.md) retain detailed proposal/history context;

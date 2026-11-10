@@ -1,0 +1,73 @@
+import type { SandboxLimits } from "@servinexa/contracts";
+import type { Workspace } from "./control-plane.js";
+import { ControlRejected } from "./control-policy.js";
+
+export function validateSandboxLimits(limits: SandboxLimits): SandboxLimits {
+  for (const [key, maximum] of Object.entries({
+    applications: 10000,
+    preview_starts_per_day: 100000,
+    preview_requests_per_minute: 10000,
+    drafts_per_application: 1000,
+    storage_bytes: 1024 * 1024 * 1024,
+  })) {
+    const value = limits[key as keyof SandboxLimits];
+    if (!Number.isSafeInteger(value) || value < 1 || value > maximum)
+      throw new Error("Sandbox limits must be explicit, positive and bounded");
+  }
+  return { ...limits };
+}
+
+export function workspaceBytes(workspace: Workspace): number {
+  return [
+    workspace.app,
+    ...workspace.drafts,
+    ...workspace.versions,
+    ...workspace.integrations,
+    ...workspace.bindings,
+    ...workspace.simulations,
+    ...workspace.audit,
+  ].reduce(
+    (total, record) => total + Buffer.byteLength(JSON.stringify(record)),
+    0,
+  );
+}
+
+export function assertSandboxUsage(
+  limits: SandboxLimits,
+  workspace: Workspace,
+  before: { bytes: number; drafts: number; simulations: number; audit: number },
+  usage: {
+    storage_bytes: number;
+    preview_starts: number;
+    preview_requests: number;
+  },
+) {
+  const starts = workspace.simulations.length - before.simulations;
+  const requests = workspace.audit
+    .slice(0, workspace.audit.length - before.audit)
+    .filter((record) =>
+      ["simulation.created", "simulation.requested"].includes(record.action),
+    ).length;
+  if (
+    usage.preview_starts + starts > limits.preview_starts_per_day &&
+    starts > 0
+  )
+    throw new ControlRejected(429, "SANDBOX_PREVIEW_LIMIT");
+  if (
+    usage.preview_requests + requests > limits.preview_requests_per_minute &&
+    requests > 0
+  )
+    throw new ControlRejected(429, "SANDBOX_RATE_LIMIT");
+  const drafts = workspace.drafts.filter(
+    (draft) => draft.status === "draft",
+  ).length;
+  if (drafts > limits.drafts_per_application && drafts > before.drafts)
+    throw new ControlRejected(429, "SANDBOX_DRAFT_LIMIT");
+  const bytes = workspaceBytes(workspace);
+  if (
+    usage.storage_bytes + bytes > limits.storage_bytes &&
+    bytes > before.bytes
+  )
+    throw new ControlRejected(429, "SANDBOX_STORAGE_LIMIT");
+  return { bytes, starts, requests };
+}

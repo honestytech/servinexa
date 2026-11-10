@@ -39,6 +39,16 @@ import {
   type MenuConfig,
 } from "../lib/menu";
 import { TemplateText } from "./template-text";
+import type { ApplicationEnvironment } from "@servinexa/contracts";
+import {
+  appEnvironment,
+  EnvironmentBadge,
+  EnvironmentSelect,
+  sandboxGuidance,
+  sandboxScope,
+  productionGuidance,
+  providerGuidance,
+} from "./application-environment";
 
 function CreateAppDialog({
   api,
@@ -56,7 +66,6 @@ function CreateAppDialog({
   canonical?: boolean;
 }) {
   const { t: ui } = useLocale();
-  const production = canonical && identity.production_configured === true;
   const [name, setName] = useState("");
   const [shortCode, setShortCode] = useState("");
   const [description, setDescription] = useState("");
@@ -71,7 +80,13 @@ function CreateAppDialog({
       void api
         .request<{ items: { name: string }[] }>("/templates")
         .then((result) => {
-          if (active) setExperiences(result.items);
+          if (active) {
+            setExperiences(result.items);
+            if (!result.items.length)
+              setMode((current) =>
+                current === "experience" ? "starter" : current,
+              );
+          }
         })
         .catch((error) => {
           if (active) setError(errorMessage(error));
@@ -201,6 +216,7 @@ function CreateAppDialog({
             ". It does not publish, activate, or provision a telco shortcode.",
           )}
         </p>
+        {canonical && <EnvironmentBadge environment="sandbox" />}
         <fieldset disabled={busy}>
           <Label>
             {ui("App name")}
@@ -237,11 +253,7 @@ function CreateAppDialog({
           )}
           {canonical && (
             <p className="muted small">
-              {ui(
-                production
-                  ? "Production Web Chat requires business verification and separate Admin approval. USSD is not enabled."
-                  : "Production remains disabled. Bind a local test code after publication.",
-              )}
+              {ui(sandboxGuidance)}. {ui(sandboxScope)}
             </p>
           )}
           <Label>
@@ -357,18 +369,25 @@ function CreateAppDialog({
                     required
                   />
                 </Label>
-                <Label>
-                  {ui("Closing response")}
-                  <Textarea
-                    rows={2}
-                    {...starterField(closing, setClosing)}
-                    required
-                  />
-                </Label>
-                <Label>
-                  {ui("Invalid-choice response")}
-                  <Textarea rows={2} {...starterField(invalid, setInvalid)} />
-                </Label>
+                {!canonical && (
+                  <>
+                    <Label>
+                      {ui("Closing response")}
+                      <Textarea
+                        rows={2}
+                        {...starterField(closing, setClosing)}
+                        required
+                      />
+                    </Label>
+                    <Label>
+                      {ui("Invalid-choice response")}
+                      <Textarea
+                        rows={2}
+                        {...starterField(invalid, setInvalid)}
+                      />
+                    </Label>
+                  </>
+                )}
                 <div className="starter-preview">
                   <strong>{ui("Exact content review")}</strong>
                   <div>
@@ -442,6 +461,9 @@ export default function AppCatalogue({
   languageControl,
   onOnboarding,
   canonical = false,
+  environment = "sandbox",
+  onEnvironment,
+  commercial,
 }: {
   api: ApplicationApi;
   identity: Identity;
@@ -454,9 +476,17 @@ export default function AppCatalogue({
   languageControl: React.ReactNode;
   onOnboarding?: () => void;
   canonical?: boolean;
+  environment?: ApplicationEnvironment;
+  onEnvironment?: (environment: ApplicationEnvironment) => void;
+  commercial?: React.ReactNode;
 }) {
   const { t: ui } = useLocale();
-  const production = canonical && identity.production_configured === true;
+  const production = canonical && environment === "production";
+  const visibleApps = apps?.filter(
+    (app) =>
+      app.customer_id === identity.customer.id &&
+      (!canonical || appEnvironment(app) === environment),
+  );
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [createOpen, setCreateOpen] = useState(false);
@@ -468,7 +498,9 @@ export default function AppCatalogue({
     setLoading(true);
     setLoadError("");
     try {
-      const response = await api.request<{ items: Application[] }>("/apps");
+      const response = await api.request<{ items: Application[] }>(
+        canonical ? `/apps?environment=${environment}` : "/apps",
+      );
       if (current !== generation.current) return;
       onAppsRef.current(
         response.items.filter(
@@ -489,7 +521,7 @@ export default function AppCatalogue({
     };
     // The unscoped client and customer identify this catalogue request.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [api, identity.customer.id]);
+  }, [api, identity.customer.id, canonical, environment]);
   return (
     <main id="main-content" tabIndex={-1} className="catalogue-page">
       <header className="catalogue-topbar">
@@ -534,6 +566,13 @@ export default function AppCatalogue({
             </p>
           </div>
           <div className="catalogue-actions">
+            {canonical && (
+              <EnvironmentSelect
+                value={environment}
+                disabled={busy}
+                onChange={(value) => onEnvironment?.(value)}
+              />
+            )}
             <Button
               className="secondary"
               disabled={loading || busy}
@@ -545,7 +584,11 @@ export default function AppCatalogue({
             <DialogButton
               className="primary"
               disabled={
-                identity.role !== "admin" || busy || loading || !!loadError
+                identity.role !== "admin" ||
+                busy ||
+                loading ||
+                !!loadError ||
+                production
               }
               onClick={() => setCreateOpen(true)}
             >
@@ -558,24 +601,38 @@ export default function AppCatalogue({
           <p>
             {ui(
               production
-                ? "Production Web Chat requires business verification and separate Admin approval. USSD is not enabled."
+                ? productionGuidance
                 : canonical
-                  ? "Production remains disabled. Bind a local test code after publication."
+                  ? sandboxGuidance
                   : "Shortcodes identify your apps. Creating or activating an app does not provision a telco code. Use only assigned codes; shortcode ownership cannot be reassigned here.",
             )}
           </p>
         </div>
-        {onOnboarding && (
+        {canonical && (
+          <p className="muted">
+            {ui(
+              production
+                ? "Promote an immutable sandbox version from Versions / Audit to create a production draft."
+                : sandboxScope,
+            )}
+          </p>
+        )}
+        {production && <p className="muted small">{ui(providerGuidance)}</p>}
+        {onOnboarding && (!canonical || production) && (
           <div className="catalogue-note">
             <p>
               {ui("Business verification: ")}
-              {identity.production_allowed === false
+              {canonical
                 ? ui(
-                    canonical
-                      ? "approval required before production activation"
-                      : "approval required before production activation or publication",
+                    "Current evidence and explicit Servinexa approval are required before production execution.",
                   )
-                : ui("production access enabled")}
+                : identity.production_allowed === false
+                  ? ui(
+                      canonical
+                        ? "approval required before production activation"
+                        : "approval required before production activation or publication",
+                    )
+                  : ui("production access enabled")}
               .
             </p>
             <Button
@@ -592,6 +649,7 @@ export default function AppCatalogue({
             {ui(error)}
           </MessageBar>
         )}
+        {commercial}
         {loadError && (
           <MessageBar className="alert error" role="alert">
             {ui("Apps could not load. ")}
@@ -606,24 +664,28 @@ export default function AppCatalogue({
             {ui(" Loading your apps…")}
           </div>
         )}
-        {!loading && !loadError && apps?.length === 0 && (
+        {!loading && !loadError && visibleApps?.length === 0 && (
           <div className="catalogue-empty">
             <span className="empty-app-icon">
               <Layers size={38} />
             </span>
             <h2>{ui("No apps yet")}</h2>
             <p>
-              {identity.role === "admin"
+              {production
                 ? ui(
-                    "Create a draft app using your approved content or a menu cloned from one of your own apps.",
+                    "Promote an immutable sandbox version from Versions / Audit to create a production draft.",
                   )
-                : ui(
-                    "Your customer has no apps yet. An admin can create the first app.",
-                  )}
+                : identity.role === "admin"
+                  ? ui(
+                      "Create a draft app using your approved content or a menu cloned from one of your own apps.",
+                    )
+                  : ui(
+                      "Your customer has no apps yet. An admin can create the first app.",
+                    )}
             </p>
             <DialogButton
               className="primary"
-              disabled={identity.role !== "admin"}
+              disabled={identity.role !== "admin" || production}
               onClick={() => setCreateOpen(true)}
             >
               <Plus size={16} /> {ui(" Create my first app")}
@@ -631,13 +693,16 @@ export default function AppCatalogue({
           </div>
         )}
         <section className="app-card-grid" aria-label={ui("My app catalogue")}>
-          {apps?.map((app) => (
+          {visibleApps?.map((app) => (
             <Card as="article" className="app-card" key={app.id}>
               <div className="app-card-top">
                 <span className="app-icon">
                   <Smartphone size={24} />
                 </span>
                 <StatusBadge className="app-status" status={app.status} />
+                {canonical && (
+                  <EnvironmentBadge environment={appEnvironment(app)} />
+                )}
               </div>
               <h2>{app.name}</h2>
               <p className="app-description">
@@ -646,17 +711,21 @@ export default function AppCatalogue({
               <div className="app-code">
                 <span>
                   {ui(
-                    production
-                      ? "Supported production channel"
-                      : canonical
-                        ? "Local USSD code"
-                        : "Assigned shortcode",
+                    canonical && environment === "sandbox"
+                      ? "Preview"
+                      : production
+                        ? "Supported production channel"
+                        : canonical
+                          ? "Local USSD code"
+                          : "Assigned shortcode",
                   )}
                 </span>
                 <strong>
-                  {production
-                    ? ui("Web Chat only")
-                    : app.short_code || ui("Not bound")}
+                  {canonical && environment === "sandbox"
+                    ? ui("Mock Studio preview only")
+                    : production
+                      ? ui("Web Chat only")
+                      : app.short_code || ui("Not bound")}
                 </strong>
               </div>
               <div className="app-card-meta">
@@ -670,7 +739,7 @@ export default function AppCatalogue({
                         "Only explicitly approved Web Chat publications can run in production.",
                       )
                     : canonical
-                      ? ui("Production remains disabled.")
+                      ? ui("Mock Studio preview only")
                       : app.status === "active"
                         ? ui("Accepting new sessions")
                         : ui("New sessions disabled")}
@@ -701,7 +770,9 @@ export default function AppCatalogue({
           canonical={canonical}
           identity={identity}
           apps={(apps || []).filter(
-            (app) => app.customer_id === identity.customer.id,
+            (app) =>
+              app.customer_id === identity.customer.id &&
+              (!canonical || appEnvironment(app) === "sandbox"),
           )}
           onClose={() => setCreateOpen(false)}
           onCreated={(app) => {

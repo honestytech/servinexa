@@ -2,10 +2,8 @@ import {
   canonicalJson,
   digest,
   parseCapability,
-  parseExperience,
   parseJson,
   validatePayload,
-  type CanvasMetadata,
   type ChannelBinding,
   type ConnectIntegration,
   type ControlIdentity,
@@ -19,25 +17,32 @@ import {
   type StudioSimulation,
   type StudioTemplate,
   type StudioVersion,
+  type ApplicationEnvironment,
+  type SandboxUsage,
 } from "@servinexa/contracts";
-import { TransitionEngine } from "@servinexa/runtime";
 import { ApplicationLifecycle } from "./application-lifecycle.js";
+import { ApplicationEnvironments } from "./application-environments.js";
+import { ControlRejected, requireRole } from "./control-policy.js";
+import { normalizeExperienceDocument } from "./experience-document.js";
+import { assertPublicContent } from "./public-content.js";
 
-export class ControlRejected extends Error {
-  constructor(
-    readonly status: number,
-    readonly code: string,
-  ) {
-    super(code);
-  }
-}
+export { ControlRejected, requireRole } from "./control-policy.js";
 export interface ControlVerifier {
   readonly development: boolean;
   verify(token: unknown): Promise<ControlIdentity>;
   isCredential(value: string): boolean;
-  configuration?(portal?: "customer" | "operator"): Promise<Record<string, unknown>>;
-  start?(source: { portal: "customer" | "operator"; state: string; nonce: string; challenge: string }): Promise<{ authorization_url: string }>;
-  exchange?(source: AuthExchange): Promise<{ token: string; expires_at?: number }>;
+  configuration?(
+    portal?: "customer" | "operator",
+  ): Promise<Record<string, unknown>>;
+  start?(source: {
+    portal: "customer" | "operator";
+    state: string;
+    nonce: string;
+    challenge: string;
+  }): Promise<{ authorization_url: string }>;
+  exchange?(
+    source: AuthExchange,
+  ): Promise<{ token: string; expires_at?: number }>;
   revoke?(token: unknown): Promise<void>;
 }
 export interface AuthExchange {
@@ -62,7 +67,12 @@ export interface ControlRepository {
     id: string,
   ): Promise<StudioApplication | undefined>;
   applications(tenant: string): Promise<StudioApplication[]>;
-  createApplication(app: StudioApplication, audit: StudioAudit): Promise<void>;
+  sandboxUsage(tenant: string): Promise<SandboxUsage | null>;
+  createApplication(
+    app: StudioApplication,
+    audit: StudioAudit,
+    draft?: StudioDraft,
+  ): Promise<void>;
   workspace<T>(
     tenant: string,
     id: string,
@@ -97,20 +107,7 @@ export interface ControlOptions {
   clock: () => number;
   newId: () => string;
   publicationValidator?: (document: ExperienceDocument) => void;
-}
-export function requireRole(
-  actor: ControlIdentity,
-  edit = false,
-  publish = false,
-): string {
-  if (
-    !actor.tenant_id ||
-    actor.role === "operator" ||
-    (publish && actor.role !== "admin") ||
-    (edit && actor.role === "viewer")
-  )
-    throw new ControlRejected(403, "FORBIDDEN");
-  return actor.tenant_id;
+  productionEligibility?: (actor: ControlIdentity) => Promise<void>;
 }
 export function page<T>(items: T[], offset: number, limit: number): Page<T> {
   return {
@@ -123,102 +120,25 @@ export function page<T>(items: T[], offset: number, limit: number): Page<T> {
 export class ControlPlane {
   readonly #validationKey: Uint8Array;
   readonly lifecycle: ApplicationLifecycle;
+  readonly environments: ApplicationEnvironments;
   constructor(readonly options: ControlOptions) {
     if (options.validationKey.length < 32)
       throw new Error("Explicit sandbox validation key required");
     this.#validationKey = options.validationKey.slice();
     this.lifecycle = new ApplicationLifecycle(options);
+    this.environments = new ApplicationEnvironments(this);
   }
   #public(value: unknown, configuration = false): void {
-    if (
-      typeof value === "string" &&
-      (this.options.identity.isCredential(value) ||
-        /(?:^Bearer\s|-----BEGIN .*PRIVATE KEY-----)/i.test(value))
-    )
-      throw new ControlRejected(422, "SECRET_PAYLOAD");
-    if (Array.isArray(value))
-      value.forEach((item) => this.#public(item, configuration));
-    else if (value !== null && typeof value === "object")
-      for (const [key, item] of Object.entries(value)) {
-        if (
-          configuration &&
-          ["auth_secret", "auth_username_secret"].includes(key)
-        ) {
-          if (
-            item !== null &&
-            (typeof item !== "string" || !/^CONNECTOR_[A-Z0-9_]+$/.test(item))
-          )
-            throw new ControlRejected(422, "SECRET_PAYLOAD");
-          continue;
-        }
-        if (configuration && key === "header_secrets") {
-          if (
-            !item ||
-            typeof item !== "object" ||
-            Array.isArray(item) ||
-            Object.values(item).some(
-              (ref) =>
-                typeof ref !== "string" || !/^CONNECTOR_[A-Z0-9_]+$/.test(ref),
-            )
-          )
-            throw new ControlRejected(422, "SECRET_PAYLOAD");
-          continue;
-        }
-        if (
-          /(?:^|[_.-])(?:password|secret|credential|credentials|token|pin|api_key)(?:$|[_.-])/i.test(
-            key,
-          )
-        )
-          throw new ControlRejected(422, "SECRET_PAYLOAD");
-        this.#public(item, configuration);
-      }
+    assertPublicContent(
+      value,
+      (item) => this.options.identity.isCredential(item),
+      configuration,
+    );
   }
   document(source: ExperienceDocument): ExperienceDocument {
-    const definition = parseExperience(parseJson(source.definition)),
-      raw = parseJson(source.capabilities);
-    if (!Array.isArray(raw) || raw.length > 64)
-      throw new ControlRejected(422, "INVALID_CAPABILITIES");
-    const capabilities = raw.map(parseCapability);
-    if (
-      new Set(capabilities.map((cap) => cap.id + ":" + cap.contract_version))
-        .size !== capabilities.length
-    )
-      throw new ControlRejected(422, "DUPLICATE_CAPABILITY");
-    this.#public(definition);
-    this.#public(capabilities);
-    new TransitionEngine(definition, {
-      capabilities,
-      result_key: this.#validationKey,
-    });
-    const canvas: CanvasMetadata = { positions: {}, names: {} };
-    for (const [id, position] of Object.entries(source.canvas.positions)) {
-      if (
-        !(id in definition.nodes) ||
-        !Number.isFinite(position.x) ||
-        !Number.isFinite(position.y) ||
-        Math.abs(position.x) > 100000 ||
-        Math.abs(position.y) > 100000
-      )
-        throw new ControlRejected(422, "INVALID_CANVAS");
-      Object.defineProperty(canvas.positions, id, {
-        value: { ...position },
-        enumerable: true,
-      });
-    }
-    for (const [id, name] of Object.entries(source.canvas.names)) {
-      if (!(id in definition.nodes) || !name.trim() || name.length > 120)
-        throw new ControlRejected(422, "INVALID_CANVAS");
-      this.#public(name);
-      Object.defineProperty(canvas.names, id, {
-        value: name,
-        enumerable: true,
-      });
-    }
-    return {
-      definition: canonicalJson(definition),
-      capabilities: canonicalJson(capabilities, false),
-      canvas,
-    };
+    return normalizeExperienceDocument(source, this.#validationKey, (value) =>
+      this.options.identity.isCredential(value),
+    );
   }
   audit(actor: ControlIdentity, action: string, resource: string): StudioAudit {
     return {
@@ -233,8 +153,13 @@ export class ControlPlane {
     actor: ControlIdentity,
     name: string,
     description: string,
+    environment: ApplicationEnvironment = "sandbox",
   ) {
     const tenant = requireRole(actor, false, true);
+    if (!["sandbox", "production"].includes(environment))
+      throw new ControlRejected(422, "ENVIRONMENT_MISMATCH");
+    if (environment === "production")
+      await this.environments.assertProduction(actor);
     this.#public(name);
     this.#public(description);
     const app: StudioApplication = {
@@ -245,6 +170,7 @@ export class ControlPlane {
       status: "active",
       version: 0,
       created_at: this.options.clock(),
+      environment,
     };
     if (!app.name) throw new ControlRejected(422, "NAME_REQUIRED");
     await this.options.repository.createApplication(
@@ -353,6 +279,9 @@ export class ControlPlane {
           fingerprint: digest(parseJson(document.definition)),
           published_by: actor.actor_id,
           published_at: this.options.clock(),
+          ...(draft.promoted_from
+            ? { promoted_from: draft.promoted_from }
+            : {}),
         };
         workspace.versions.unshift(version);
         workspace.app.version = version.version;
@@ -478,6 +407,10 @@ export class ControlPlane {
           (record) => record.id === id && record.actor_id === actor.actor_id,
         );
         if (!item) throw new ControlRejected(404, "NOT_FOUND");
+        if (operation !== "get")
+          workspace.audit.unshift(
+            this.audit(actor, "simulation.requested", item.id),
+          );
         return item;
       },
       operation !== "get",

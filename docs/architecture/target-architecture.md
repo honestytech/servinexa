@@ -1,6 +1,8 @@
 # Target architecture
 
-> Target proposal, not the current host topology. See
+> Historical pre-TypeScript target proposal, not a current completion report or
+> host topology. Python composition, initial approval limits and no-production
+> assumptions below describe the original snapshot. See
 > [current architecture](../../ARCHITECTURE.md) and
 > [OS deployment](../deployment.md).
 
@@ -120,19 +122,19 @@ allowlisted paths or a dedicated hostname after routing/security review.
 
 ## 3. Bounded contexts
 
-| Context | Owns | Existing seam |
-|---|---|---|
-| Organization and trust | Tenants, portal memberships, verification, approvals, suspension | `domain/apps.py:Customer`, onboarding/identity stores and operator APIs. |
-| Service catalog | Business applications and configurable versioned typed capabilities | `UssdApplication`, embedded `Action`; registry dispatches approved HTTP or generic platform operations, not vertical modules. |
-| Experience authoring | Canonical graph, validation, drafts, visual/structured projections | `MenuConfig`, menu editor/graph, configuration APIs. |
-| Release management | Immutable artifacts/dependency manifest, approvals, environment pointers | `Transaction.publish`, draft/version/audit history. |
-| Channel connectivity | Provider/account bindings, normalization, rendering, receipts | Existing XML-RPC adapter; new WhatsApp/Web Chat adapters. |
-| Conversation execution | State, transitions, inbox, action journal, deadlines/history | `SessionService`, claims/replays/session storage. |
-| Business integration | Approved egress, credential resolution, encoding, mappings, delivery | `ConnectorClient`, integration editor/tests, `DeliveryWorker`. |
-| End-customer identity | Business principals, assurance and authorization/handoff | New; deliberately separate from portal OIDC memberships. |
-| Operations and usage | Scoped audit, usage, quotas, diagnostics, replay/dead-letter administration | Existing telemetry/outbox/record tables; extend. |
-| AI authoring assistance | Reviewed proposals, provider contract and individual credit accounting | `MenuAssistant`, `AssistantModel`, `CreditStore`; not runtime routing. |
-| Discovery and agent access | Future opt-in listings and capability grants | New post-MVP context; consumes approved catalog, never private tenant data. |
+| Context                    | Owns                                                                        | Existing seam                                                                                                                 |
+| -------------------------- | --------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| Organization and trust     | Tenants, portal memberships, verification, approvals, suspension            | `domain/apps.py:Customer`, onboarding/identity stores and operator APIs.                                                      |
+| Service catalog            | Business applications and configurable versioned typed capabilities         | `UssdApplication`, embedded `Action`; registry dispatches approved HTTP or generic platform operations, not vertical modules. |
+| Experience authoring       | Canonical graph, validation, drafts, visual/structured projections          | `MenuConfig`, menu editor/graph, configuration APIs.                                                                          |
+| Release management         | Immutable artifacts/dependency manifest, approvals, environment pointers    | `Transaction.publish`, draft/version/audit history.                                                                           |
+| Channel connectivity       | Provider/account bindings, normalization, rendering, receipts               | Existing XML-RPC adapter; new WhatsApp/Web Chat adapters.                                                                     |
+| Conversation execution     | State, transitions, inbox, action journal, deadlines/history                | `SessionService`, claims/replays/session storage.                                                                             |
+| Business integration       | Approved egress, credential resolution, encoding, mappings, delivery        | `ConnectorClient`, integration editor/tests, `DeliveryWorker`.                                                                |
+| End-customer identity      | Business principals, assurance and authorization/handoff                    | New; deliberately separate from portal OIDC memberships.                                                                      |
+| Operations and usage       | Scoped audit, usage, quotas, diagnostics, replay/dead-letter administration | Existing telemetry/outbox/record tables; extend.                                                                              |
+| AI authoring assistance    | Reviewed proposals, provider contract and individual credit accounting      | `MenuAssistant`, `AssistantModel`, `CreditStore`; not runtime routing.                                                        |
+| Discovery and agent access | Future opt-in listings and capability grants                                | New post-MVP context; consumes approved catalog, never private tenant data.                                                   |
 
 Use synchronous application-service calls across contexts inside the monolith.
 Use a transactional outbox for durable work; do not introduce a distributed

@@ -1,0 +1,42 @@
+.publish-dialog {
+  border: 1px solid #e4def4;
+  border-radius: 17px;
+  padding: 32px;
+  width: calc(100% - 40px);
+  max-width: 460px;
+  color: var(--ink);
+  box-shadow: 0 25px 100px #17103830;
+}
+.fui-DialogSurface__backdrop {
+  background: #1d244872;
+  backdrop-filter: blur(4px);
+}
+.dialog-icon {
+  width: 51px;
+  height: 51px;
+  border-radius: 13px;
+  color: #917bc7;
+  background: #f0eafa;
+  display: grid;
+  place-items: center;
+  margin-bottom: 21px;
+}
+.publish-dialog h2 {
+  font-size: 1.4375rem;
+  margin-bottom: 15px;
+}
+.publish-dialog p {
+  font-size: var(--text-sm);
+  color: #868096;
+  line-height: 1.8;
+}
+.dialog-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 26px;
+}
+.sidebar-backdrop {
+  display: none;
+}

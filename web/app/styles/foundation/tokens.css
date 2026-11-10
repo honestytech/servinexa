@@ -1,0 +1,24 @@
+:root {
+  --bg: #f6f7fb;
+  --surface: #ffffff;
+  --ink: #19213a;
+  --muted: #667085;
+  --border: #e5e8f1;
+  --primary: #6455d7;
+  --primary-dark: #5142b9;
+  --violet-soft: #eeebff;
+  --green: #167657;
+  --shadow: 0 3px 16px rgba(23, 30, 64, 0.035);
+  --text-sm: 0.875rem;
+  --text-base: 1rem;
+  --text-lg: 1.125rem;
+  --text-xl: 1.25rem;
+  --text-title: 1.875rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.25rem;
+  --space-6: 1.5rem;
+  --page-gutter: clamp(1rem, 2vw, 1.75rem);
+  --sidebar-width: 15.5rem;
+}

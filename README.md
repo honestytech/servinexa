@@ -14,6 +14,13 @@ connect a carrier, send WhatsApp messages or enable external capabilities.
 Private documents, anonymous website chat and external providers are not enabled
 in the accepted production configuration.
 
+Source includes later app/version availability and Sandbox/Production work; it is
+not evidence that those changes are live. See
+[environments and Runtime placement](docs/environments-and-runtime-placement.md)
+for document-free mock preview, workspace verification and promotion boundaries.
+Studio stays on GCP; customer-premises Runtime delivery remains a target, not an
+available installation package.
+
 ## Local development
 
 Use Node 26 and the pnpm version pinned in `package.json`. PostgreSQL tools

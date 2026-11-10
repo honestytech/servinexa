@@ -14,6 +14,15 @@ test("JobAlert 4308 shares session currency and opens a compact phone dialog", a
   await page.goto("/studio");
   await expect(page.getByRole("heading", { name: /^My apps/ })).toBeVisible();
   await page
+    .getByRole("combobox", { name: "Environment", exact: true })
+    .selectOption("sandbox");
+  await expect(
+    page.getByRole("button", {
+      name: "Open workspace for JobAlert (4308)",
+      exact: true,
+    }),
+  ).toBeVisible();
+  await page
     .getByRole("button", {
       name: "Open workspace for JobAlert (4308)",
       exact: true,
@@ -350,6 +359,15 @@ test("JobAlert runs daily, weekly and monthly for both currencies with shared do
   page,
 }) => {
   await page.goto("/studio");
+  await page
+    .getByRole("combobox", { name: "Environment", exact: true })
+    .selectOption("sandbox");
+  await expect(
+    page.getByRole("button", {
+      name: "Open workspace for JobAlert (4308)",
+      exact: true,
+    }),
+  ).toBeVisible();
   await page
     .getByRole("button", {
       name: "Open workspace for JobAlert (4308)",

@@ -178,9 +178,13 @@ export class PostgresGoogleAuthStore {
       ],
     );
   }
-  async session(hash: string, now: number) {
+  async session(
+    hash: string,
+    now: number,
+    reader: Pick<Pool, "query"> = this.pool,
+  ) {
     return (
-      await this.pool.query(
+      await reader.query(
         `SELECT s.*,m.customer_id AS tenant_id,m.role,m.identity
        FROM servinexa_auth_sessions s LEFT JOIN customer_members m ON m.id=s.member_id
        WHERE s.token_hash=$1 AND s.revoked_at IS NULL AND s.expires_at>$2`,

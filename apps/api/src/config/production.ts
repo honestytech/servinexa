@@ -1,5 +1,10 @@
 import { createHash } from "node:crypto";
 import {
+  DEFAULT_SANDBOX_LIMITS,
+  type SandboxLimits,
+} from "@servinexa/contracts";
+import { validateSandboxLimits } from "../application/sandbox-limits.js";
+import {
   googleAuthentication,
   studioSignup,
   type GoogleAuthConfiguration,
@@ -10,6 +15,8 @@ export interface ProductionConfig {
   customerSignup?: boolean;
   documents?: { retentionDays: number };
   websiteChat?: boolean;
+  billing?: { enforceProductionAdmission: boolean };
+  sandboxLimits?: SandboxLimits;
   executionKey: Uint8Array;
   whatsappKey: Uint8Array;
   deployment: string;
@@ -50,10 +57,36 @@ export function productionConfig(env: NodeJS.ProcessEnv): ProductionConfig {
     throw new Error("Independent signing keys required");
   const documentMode = env.SERVINEXA_DOCUMENTS ?? "disabled";
   const websiteMode = env.SERVINEXA_WEBSITE_CHAT ?? "disabled";
+  const billingMode = env.SERVINEXA_BILLING ?? "disabled";
+  const billingAdmission = env.SERVINEXA_BILLING_ADMISSION ?? "disabled";
   const retentionDays = Number(env.DOCUMENT_RETENTION_DAYS ?? "365");
+  const sandboxLimits = validateSandboxLimits({
+    applications: Number(
+      env.SERVINEXA_SANDBOX_APPLICATIONS ?? DEFAULT_SANDBOX_LIMITS.applications,
+    ),
+    preview_starts_per_day: Number(
+      env.SERVINEXA_SANDBOX_PREVIEWS_PER_DAY ??
+        DEFAULT_SANDBOX_LIMITS.preview_starts_per_day,
+    ),
+    preview_requests_per_minute: Number(
+      env.SERVINEXA_SANDBOX_REQUESTS_PER_MINUTE ??
+        DEFAULT_SANDBOX_LIMITS.preview_requests_per_minute,
+    ),
+    drafts_per_application: Number(
+      env.SERVINEXA_SANDBOX_DRAFTS_PER_APP ??
+        DEFAULT_SANDBOX_LIMITS.drafts_per_application,
+    ),
+    storage_bytes: Number(
+      env.SERVINEXA_SANDBOX_STORAGE_BYTES ??
+        DEFAULT_SANDBOX_LIMITS.storage_bytes,
+    ),
+  });
   if (
     !["disabled", "private_postgres"].includes(documentMode) ||
     !["disabled", "public"].includes(websiteMode) ||
+    !["disabled", "invoice_first"].includes(billingMode) ||
+    !["disabled", "enforced"].includes(billingAdmission) ||
+    (billingAdmission === "enforced" && billingMode !== "invoice_first") ||
     (websiteMode === "public" && documentMode !== "private_postgres") ||
     !Number.isInteger(retentionDays) ||
     retentionDays < 1 ||
@@ -65,6 +98,14 @@ export function productionConfig(env: NodeJS.ProcessEnv): ProductionConfig {
   return {
     google,
     customerSignup: studioSignup(env),
+    sandboxLimits,
+    ...(billingMode === "invoice_first"
+      ? {
+          billing: {
+            enforceProductionAdmission: billingAdmission === "enforced",
+          },
+        }
+      : {}),
     ...(websiteMode === "public" ? { websiteChat: true } : {}),
     ...(documentMode === "private_postgres"
       ? { documents: { retentionDays } }

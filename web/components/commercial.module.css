@@ -1,0 +1,33 @@
+.facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  gap: 1rem;
+}
+.facts dt {
+  font-weight: 600;
+}
+.facts dd {
+  margin: 0.25rem 0 0;
+  overflow-wrap: anywhere;
+}
+.records {
+  padding-inline-start: 1.5rem;
+}
+.records > li {
+  padding-block: 0.75rem;
+  border-bottom: 1px solid var(--colorNeutralStroke2);
+}
+.view p,
+.view dd {
+  overflow-wrap: anywhere;
+}
+.disclosure > summary {
+  min-height: 44px;
+  display: list-item;
+  align-content: center;
+  cursor: pointer;
+  font-weight: 600;
+}
+.disclosure {
+  margin-block: 1rem;
+}

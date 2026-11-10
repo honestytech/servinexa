@@ -5,6 +5,22 @@ Start with `docs/README.md`, `ARCHITECTURE.md` and `DESIGN.md`.
 `docs/deployment.md` describes the accepted Linux installation; phase/approval
 documents record historical scope, not today's deployment status.
 
+## Task and model coordination
+
+- For substantial delegated implementation/debugging, use `gpt-6.1-sol`.
+  For substantial architecture, SOLID or UI/design review, use
+  `claude-opus-5.5`. These are task-routing preferences, not universal rankings.
+- Keep small tasks direct. Do not spawn agents simply to change models or
+  duplicate work. Routine test/build/lint agents use configured lightweight
+  defaults; use independent review when the change's risk warrants it.
+- If a preferred model is unavailable, use the configured available default
+  and disclose the fallback. Respect explicit user choices and credit limits;
+  never start a large workflow merely to obtain multiple model opinions.
+- Instructions do not switch the main conversation's model. `/model auto`
+  enables CLI-managed selection; do not silently change global settings.
+- Track implementation, verification, deployment and external approvals
+  separately. Documentation alone never closes an implementation task.
+
 ## Architecture and compatibility
 
 - Use the TypeScript/pnpm/Fastify modular monolith and generic typed contracts.
@@ -12,6 +28,16 @@ documents record historical scope, not today's deployment status.
   mandatory services. No business vertical is a required engine dependency.
 - Separate domain rules, application orchestration, HTTP adapters, persistence,
   frontend rendering and providers through focused injected contracts.
+- Extract by cohesive responsibility, not arbitrary line counts. Keep composition
+  roots thin, separate reusable policy from orchestration, and isolate rendering
+  from state/effects where that reduces coupling. Do not introduce dependency
+  cycles or abstractions that only rename an existing responsibility.
+- Give styles explicit foundation, shared-control or feature ownership. Preserve
+  import/cascade order, specificity, responsive and accessibility behavior when
+  extracting legacy styles; entrypoint stylesheets are not feature dumping grounds.
+- Prefer indexed, bounded data access and atomic idempotent counters. Keep
+  payment/provider control calls off the synchronous Runtime path; prove
+  performance and recovery before promising capacity or service guarantees.
 - Keep Runtime deterministic and free of database, network, clock, random,
   credential and AI I/O. The orchestrator owns effects and durable recovery.
 - Preserve lossless JSON/canonical numbers, schema versions, epoch doubles,
@@ -56,6 +82,14 @@ documents record historical scope, not today's deployment status.
 - Verification requirements remain jurisdiction-configurable. Do not equate
   uploads with authenticity/legal compliance or publication with production
   authorization. Keep evidence, expiry and audit boundaries intact.
+- DRC is the first market, not a domain constraint. Keep country/currency,
+  jurisdictional KYC/tax, payment-provider and residency policies configurable;
+  never hardcode DRC tax or USD pricing as universal platform behavior.
+- Keep Sandbox testing document-free and resource-bounded. Production business
+  verification belongs to the customer/workspace, not each app or channel;
+  customers complete provider-specific onboarding directly with their provider.
+- Studio remains on Servinexa GCP. Only Runtime placement may vary between
+  managed GCP and customer premises; neither placement grants production access.
 - AI creates reviewed proposals, never automatic publication. Use configured
   OpenAI server-side; never silently switch providers or send credentials/KYC
   documents. AI credits start at zero and use audited grants, atomic reservations,

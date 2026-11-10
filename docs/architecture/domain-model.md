@@ -1,5 +1,11 @@
 # Proposed core domain model
 
+> Historical pre-TypeScript model proposal; entity names and relationships are
+> conceptual, not today's storage contract. See the [current architecture](../../ARCHITECTURE.md)
+> and [immutable app environments and promotion](../environments-and-runtime-placement.md).
+> The pre-production/no-compatibility assumptions below do not authorize changes
+> to the [accepted installation](../deployment.md).
+
 **Status: proposal; not database DDL or an applied migration.**
 
 The user confirms this is pre-production. Replace USSD-centric model assumptions
@@ -15,25 +21,25 @@ providers and cannot become a platform dependency.
 
 ## Aggregates and ownership
 
-| Aggregate/entity | Invariants and responsibilities | Existing relationship |
-|---|---|---|
-| Tenant | Business owner, jurisdiction/profile, approvals and suspended/active policy. | Refactor `Customer`; explicit policy, no implicit grandfathered default tenant. |
-| PortalUser / Membership | Identity independent of tenant membership; membership has role, status and revocation. | Extend globally unique `customer_members` email/identity model without losing invitations or actor credit ownership. |
-| BusinessApplication | Tenant-owned service workspace; no mandatory channel address. | Replace `UssdApplication`; no compatibility resource. |
-| Environment | Tenant/application-scoped development or production policy and approved credentials. | New; preview executions are isolated, not a third default business environment. |
-| Capability / CapabilityVersion | Stable business-operation name, immutable contract and integration reference; explicit access/retry/confirmation policy. | Wrap and reuse embedded `Action`/`Connector`, rather than equating HTTP with a complete capability. |
-| IntegrationRevision | Approved request configuration and credential aliases, no secret values. | Reuse current safe REST configuration and secret resolver. |
-| Experience / Draft | Canonical typed graph; mutable draft has optimistic edit revision. | Replace menu/draft shape; no separate immutable revision catalog duplicating releases. |
-| Release | Immutable validated experience snapshot and dependency manifest with stable approver/audit data. | Replace menu versions with one release lineage; revision and schema version remain distinct. |
-| DeploymentPointer | Application/environment active release plus compatible enabled bindings. | New; current selection is latest menu version. |
-| ChannelBinding | Trusted app/environment/provider/account/address/widget, ownership proof, lifecycle and profile. | Shortcode becomes USSD-only binding data, not universal application identity. |
-| Conversation | Tenant/application/environment/binding scope, pinned release, revision, state, typed variables, deadlines/history. | Replace phone/sequence state directly; no old-session drain. |
-| ChannelParticipant | Address/provenance for a binding; may be anonymous and shared. | Phone/session binding currently exists, but no portable participant object. |
-| BusinessPrincipal | Business-issued identity/assurance, scopes and expiry; linking is explicit. | New; never infer from `MOBILE_NUMBER` or portal OIDC. |
-| InboxEvent | Scoped source event identity, digest, receive time, expected conversation/prompt revision and processing status. | Generalize request claims/replays; provider message IDs are not sequence numbers. |
-| CapabilityInvocation | Stable invocation ID, pinned contract/input digest, principal/confirmation evidence, status, typed result and retry policy. | New outcome journal around REST execution. |
-| SemanticOutput / MessageDelivery | Committed runtime response versus per-channel send attempt/receipt. | New conversational delivery; distinct from current business completion outbox. |
-| UsageEvent / AuditEvent | Durable scoped usage and stable actor/event attribution with minimized payload. | Extend telemetry and audit without changing historical records. |
+| Aggregate/entity                 | Invariants and responsibilities                                                                                             | Existing relationship                                                                                                |
+| -------------------------------- | --------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| Tenant                           | Business owner, jurisdiction/profile, approvals and suspended/active policy.                                                | Refactor `Customer`; explicit policy, no implicit grandfathered default tenant.                                      |
+| PortalUser / Membership          | Identity independent of tenant membership; membership has role, status and revocation.                                      | Extend globally unique `customer_members` email/identity model without losing invitations or actor credit ownership. |
+| BusinessApplication              | Tenant-owned service workspace; no mandatory channel address.                                                               | Replace `UssdApplication`; no compatibility resource.                                                                |
+| Environment                      | Tenant/application-scoped development or production policy and approved credentials.                                        | New; preview executions are isolated, not a third default business environment.                                      |
+| Capability / CapabilityVersion   | Stable business-operation name, immutable contract and integration reference; explicit access/retry/confirmation policy.    | Wrap and reuse embedded `Action`/`Connector`, rather than equating HTTP with a complete capability.                  |
+| IntegrationRevision              | Approved request configuration and credential aliases, no secret values.                                                    | Reuse current safe REST configuration and secret resolver.                                                           |
+| Experience / Draft               | Canonical typed graph; mutable draft has optimistic edit revision.                                                          | Replace menu/draft shape; no separate immutable revision catalog duplicating releases.                               |
+| Release                          | Immutable validated experience snapshot and dependency manifest with stable approver/audit data.                            | Replace menu versions with one release lineage; revision and schema version remain distinct.                         |
+| DeploymentPointer                | Application/environment active release plus compatible enabled bindings.                                                    | New; current selection is latest menu version.                                                                       |
+| ChannelBinding                   | Trusted app/environment/provider/account/address/widget, ownership proof, lifecycle and profile.                            | Shortcode becomes USSD-only binding data, not universal application identity.                                        |
+| Conversation                     | Tenant/application/environment/binding scope, pinned release, revision, state, typed variables, deadlines/history.          | Replace phone/sequence state directly; no old-session drain.                                                         |
+| ChannelParticipant               | Address/provenance for a binding; may be anonymous and shared.                                                              | Phone/session binding currently exists, but no portable participant object.                                          |
+| BusinessPrincipal                | Business-issued identity/assurance, scopes and expiry; linking is explicit.                                                 | New; never infer from `MOBILE_NUMBER` or portal OIDC.                                                                |
+| InboxEvent                       | Scoped source event identity, digest, receive time, expected conversation/prompt revision and processing status.            | Generalize request claims/replays; provider message IDs are not sequence numbers.                                    |
+| CapabilityInvocation             | Stable invocation ID, pinned contract/input digest, principal/confirmation evidence, status, typed result and retry policy. | New outcome journal around REST execution.                                                                           |
+| SemanticOutput / MessageDelivery | Committed runtime response versus per-channel send attempt/receipt.                                                         | New conversational delivery; distinct from current business completion outbox.                                       |
+| UsageEvent / AuditEvent          | Durable scoped usage and stable actor/event attribution with minimized payload.                                             | Extend telemetry and audit without changing historical records.                                                      |
 
 ## Relationship diagram
 

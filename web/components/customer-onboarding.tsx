@@ -34,15 +34,18 @@ import {
 } from "../lib/onboarding";
 import type { Identity } from "../lib/menu";
 import LanguageSwitcher from "./language-switcher";
+import { providerGuidance } from "./application-environment";
 
 export default function CustomerOnboarding({
   api,
   identity,
   onBack,
+  canonical = false,
 }: {
   api: DocumentApi;
   identity: Identity;
   onBack: () => void;
+  canonical?: boolean;
 }) {
   const {
     t: ui,
@@ -179,9 +182,12 @@ export default function CustomerOnboarding({
         </h1>
         <p>
           {ui(
-            "Submit your business details and required documents. Only the platform operator can approve production access.",
+            canonical
+              ? "Verify your business once for this workspace before production. Verification is reused across apps, versions and channels; its current status is rechecked. Sandbox testing needs no business documents."
+              : "Submit your business details and required documents. Only the platform operator can approve production access.",
           )}
         </p>
+        {canonical && <p className="muted small">{ui(providerGuidance)}</p>}
         {error && (
           <MessageBar className="alert error" role="alert">
             {ui(error)}

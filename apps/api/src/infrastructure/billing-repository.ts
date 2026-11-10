@@ -1,0 +1,166 @@
+import type { Pool, PoolClient } from "pg";
+import type { BillingRecord, WorkspaceEntitlement } from "@servinexa/contracts";
+import type {
+  BillingEntitlementReader,
+  BillingReader,
+  BillingRepository,
+  BillingTransaction,
+} from "../application/billing.js";
+import { ControlRejected } from "../application/control-plane.js";
+
+export function scopedBillingEntitlementReader(
+  client: PoolClient,
+  tenant: string,
+): BillingEntitlementReader {
+  return {
+    tenant_id: tenant,
+    latestEntitlement: async () => {
+      const row = (
+        await client.query(
+          "SELECT document FROM servinexa_billing_records WHERE customer_id=$1 AND kind='entitlement' ORDER BY sequence DESC LIMIT 1",
+          [tenant],
+        )
+      ).rows[0];
+      return row
+        ? (
+            JSON.parse(
+              row.document as string,
+            ) as BillingRecord<WorkspaceEntitlement>
+          ).data
+        : null;
+    },
+  };
+}
+function billingReader(client: PoolClient, tenant: string): BillingReader {
+  return {
+    get: async <D>(kind: string, id: string) => {
+      const row = (
+        await client.query(
+          "SELECT document FROM servinexa_billing_records WHERE customer_id=$1 AND kind=$2 AND id=$3",
+          [tenant, kind, id],
+        )
+      ).rows[0];
+      return row
+        ? (JSON.parse(row.document as string) as BillingRecord<D>)
+        : undefined;
+    },
+    latestEntitlement: scopedBillingEntitlementReader(client, tenant)
+      .latestEntitlement,
+    list: async (kind, offset, limit) =>
+      (
+        await client.query(
+          "SELECT document FROM servinexa_billing_records WHERE customer_id=$1 AND kind=$2 ORDER BY sequence DESC OFFSET $3 LIMIT $4",
+          [tenant, kind, offset, limit],
+        )
+      ).rows.map((row) => JSON.parse(row.document as string) as BillingRecord),
+  };
+}
+export class PostgresBillingRepository implements BillingRepository {
+  constructor(private readonly pool: Pool) {}
+  async read<T>(
+    tenant: string,
+    work: (reader: BillingReader) => Promise<T>,
+  ): Promise<T> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN READ ONLY");
+      await client.query("SET LOCAL statement_timeout='3s'");
+      if (
+        !(await client.query("SELECT id FROM customers WHERE id=$1", [tenant]))
+          .rowCount
+      )
+        throw new ControlRejected(404, "CUSTOMER_NOT_FOUND");
+      const result = await work(billingReader(client, tenant));
+      await client.query("COMMIT");
+      return result;
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+  async transaction<T>(
+    tenant: string,
+    work: (tx: BillingTransaction) => Promise<T>,
+  ): Promise<T> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("SET LOCAL lock_timeout='3s'");
+      // Separate from onboarding row locks: production admission may already hold those.
+      await client.query(
+        "SELECT pg_advisory_xact_lock(hashtextextended($1,770618))",
+        [tenant],
+      );
+      if (
+        !(await client.query("SELECT id FROM customers WHERE id=$1", [tenant]))
+          .rowCount
+      )
+        throw new ControlRejected(404, "CUSTOMER_NOT_FOUND");
+      const tx: BillingTransaction = {
+        ...billingReader(client, tenant),
+        append: async (record) => {
+          if (record.tenant_id !== tenant)
+            throw new ControlRejected(403, "FORBIDDEN");
+          await client.query(
+            "INSERT INTO servinexa_billing_records(customer_id,kind,id,document) VALUES($1,$2,$3,$4)",
+            [tenant, record.kind, record.id, JSON.stringify(record)],
+          );
+        },
+        claim: async (source, invoice) => {
+          const result = await client.query(
+            `INSERT INTO servinexa_billing_charges(customer_id,source,invoice_id) VALUES($1,$2,$3)
+             ON CONFLICT(customer_id,source) DO NOTHING RETURNING source`,
+            [tenant, source, invoice],
+          );
+          if (!result.rowCount)
+            throw new ControlRejected(409, "BILLING_ALREADY_INVOICED");
+        },
+        adjustmentTotal: async (invoice) =>
+          (
+            await client.query(
+              `SELECT coalesce(sum((document::jsonb->'data'->>'amount_minor')::numeric),0)::text AS total
+           FROM servinexa_billing_records WHERE customer_id=$1 AND kind='adjustment'
+           AND document::jsonb->'data'->>'invoice_id'=$2`,
+              [tenant, invoice],
+            )
+          ).rows[0].total as string,
+        periodConsumption: async (period) => {
+          const row = (
+            await client.query(
+              `WITH invoices AS MATERIALIZED (
+               SELECT id,document::jsonb->'data' AS data FROM servinexa_billing_records
+               WHERE customer_id=$1 AND kind='invoice' AND document::jsonb->'data'->'period'->>'id'=$2
+             )
+             SELECT coalesce(sum((i.data->'usage'->>'included_quantity')::numeric),0)::text AS included_quantity,
+               coalesce(sum((i.data->'usage'->>'overage_quantity')::numeric),0)::text AS overage_quantity,
+               (coalesce(sum((i.data->'usage'->>'overage_minor')::numeric),0) +
+                 coalesce(sum(a.positive_minor),0))::text AS overage_minor
+             FROM invoices i LEFT JOIN LATERAL (
+               SELECT sum((document::jsonb->'data'->>'amount_minor')::numeric) AS positive_minor
+               FROM servinexa_billing_records WHERE customer_id=$1 AND kind='adjustment'
+                 AND document::jsonb->'data'->>'invoice_id'=i.id
+                 AND (document::jsonb->'data'->>'amount_minor')::numeric>0
+             ) a ON true`,
+              [tenant, period],
+            )
+          ).rows[0];
+          return {
+            included_quantity: row.included_quantity as string,
+            overage_quantity: row.overage_quantity as string,
+            overage_minor: row.overage_minor as string,
+          };
+        },
+      };
+      const result = await work(tx);
+      await client.query("COMMIT");
+      return result;
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+}
