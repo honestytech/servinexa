@@ -15,13 +15,13 @@ action mappings; the existing pure runtime emits invocation intent and accepts
 validated local HMAC receipts without executing I/O. `invocations.py` defines
 the executor protocol and serializable request/result/pending types.
 `ussd_app/infrastructure/mock_capabilities.py` supplies the deterministic mock executor.
-See [usage, two executable fixtures and limitations](../../README.md#milestone-3-typed-actions-and-mock-capability-execution).
+See [original usage, executable fixtures and limitations](https://github.com/honestytech/servinexa/blob/c390709/README.md#milestone-3-typed-actions-and-mock-capability-execution).
 
 Milestone 4 wraps this boundary with tenant/actor-owned durable state, transactional
 dispatch intent and receipts, independently verified development principals/grants,
 expiring single-use confirmation, one-attempt claims and trusted recovery/
 reconciliation. These enforce local authorization rather than treating HMAC or
-policy declarations as permission. See [durable usage and limitations](../../README.md#milestone-4-durable-invocation-and-trusted-local-execution).
+policy declarations as permission. See [original durable usage and limitations](https://github.com/honestytech/servinexa/blob/c390709/README.md#milestone-4-durable-invocation-and-trusted-local-execution).
 
 Milestone 5's `HttpCapabilityExecutor` reuses existing REST authentication,
 request encoding and scalar projections. Trusted claims/confirmation and a durable
@@ -29,7 +29,7 @@ one-use dispatch fence gate socket I/O; fixed approved IPv4 pins, original-host 
 secret-reference scope, bounded requests/responses and explicit provider contracts
 protect the canonical HTTP path. Local environment aliases implement the neutral
 secret interface; legacy REST/API-testing transport is not globally hardened.
-See [HTTP usage, egress policy and limitations](../../README.md#milestone-5-secure-non-production-http-capability-connectors).
+See [original HTTP usage, egress policy and limitations](https://github.com/honestytech/servinexa/blob/c390709/README.md#milestone-5-secure-non-production-http-capability-connectors).
 
 Production identity/resource authority, production secret/egress governance, real
 provider reconciliation, nested values, transformations, timers and compensation

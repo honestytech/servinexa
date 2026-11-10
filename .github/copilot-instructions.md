@@ -1,110 +1,122 @@
-# Servinexa project instructions
+# Servinexa contributor instructions
 
-These requirements apply to the backend, customer portal, and operator portal.
-Read them before making changes. Preserve them when adding features or refactoring.
+These requirements apply to the API, Studio and Admin.
+Start with `docs/README.md`, `ARCHITECTURE.md` and `DESIGN.md`.
+`docs/deployment.md` describes the accepted Linux installation; phase/approval
+documents record historical scope, not today's deployment status.
 
-## Current direction and authorization (reviewed 2026-11-09)
+## Architecture and compatibility
 
-- Servinexa is the official product, currently deployed at https://servinexa.honestytech.cd with restricted development authentication and simulated providers. Product identity does not establish production readiness.
-- Product normalization is authorized locally: neutral bootstrap/configuration, Servinexa branding, legacy language-preference migration and explicit conflict-rejecting environment aliases. Keep simulation and development identities non-production. Do not change Runtime/authorization semantics, deployed resource identities, SQL bytes/digests, signing keys, credential paths, shared services, Nginx/certificate configuration or DNS. A rollout requires separate approval; see `docs/readiness/product-identity-normalization.md`.
-- The domain-agnostic Servinexa and open-source-first, cost-optimized GCP architecture is the accepted proposed baseline. Studio, Connect, Runtime and future Network are logical boundaries, not four services, databases or repositories.
-- Prefer one monorepo and a modular-monolith backend. Use generic typed experience/capability contracts and one deterministic runtime for USSD, WhatsApp and Web Chat. No appointment or other vertical module is a mandatory dependency; Network is outside MVP.
-- Reuse useful UI, transport, authorization and replay/effect safeguards, not historical phone/sequence state, default-account exceptions, shortcode application identity or old schema/API parity. Breaking changes require explicit scope approval; no compatibility facade, dual runtime or old reader is a default requirement.
-- Read `docs/README.md` and `docs/readiness/pr-1-final-approval-sheet.md`. ADR 0001/0002/0005's four-file foundation is implemented. Milestones 2-5 extend it locally; this is not a complete MVP/publication-ready format. Live providers, complete durable orchestration and channel/data cutover remain later work.
-- The user also authorizes `scripts/deploy-gcp.sh`, supporting Compose environment-file selection, tests and documentation. Validate offline only: no deployment, resources, migrations, running-infrastructure changes, repository initialization, dependency additions or unrelated refactoring.
-- Milestone 2 authorizes one pure four-node transition engine, explicit serializable state/inputs/interactions/errors, bounded transitions, two configuration-only demos and pytest coverage. It has no channel, database, GCP, provider, clock or AI I/O. Preserve definition/state separation and never claim that this internal subset completes the MVP, durable runtime or public publication format.
-- Milestone 3 authorizes schema 1.1 typed action nodes, a pure pending invocation/result boundary, confirmation metadata, serializable state, a deterministic mock executor, two configuration-only mock demos and tests. Preserve schema 1.0 compatibility. Local HMAC/permission fixtures are not production authentication or business authorization; no durable exactly-once claim, automatic retry, live HTTP, channels, migrations, AI actions or GCP changes are authorized.
-- Milestone 4 separately authorizes persistent canonical conversations/journal/confirmation/turn receipts, local trusted authentication/grants and recovery, additive Alembic migration files and disposable SQLite/PostgreSQL tests. Keep Runtime pure. A committed ready journal row is the dispatch outbox; serialize claims/results with existing transactions. Unknown/expired claims never automatically retry. Fixture credentials/result keys are not production IAM; no live migration, HTTP, channel wiring, infrastructure or deployment is authorized.
-- Milestone 5 separately authorizes disabled-by-default non-production HTTP capability execution and owned mock HTTP/HTTPS tests. Reuse `Connector`/`ConnectorClient` request/auth/mapping helpers; preserve the legacy test UI without claiming its transport is hardened. Require trusted tenant-scoped claims, exact approved HTTPS origins/fixed global IPv4 socket pins, secret references, confirmation, bounded I/O and a committed one-use dispatch fence (additive migration 0005). Loopback HTTP is fixture-only. Ambiguous writes never retry; provider idempotency/success/failure contracts must be explicit. Production identity/Secret Manager/independent egress governance and provider reconciliation remain gates. No production HTTP/credentials, live migration, channel wiring, GCP changes or deployment is authorized.
-- Development is local -> tests/AI-assisted inspection -> local Git commit where available -> manually authorized deployment. GitHub, PRs, feature branches, Actions and external reviewers are not prerequisites. Do not invent a CI/CD system.
-- The accepted target is TypeScript, pnpm, Fastify and a modular monolith. Migration Phase 1 separately authorizes local workspace/dependency tooling, canonical contracts, the pure Runtime, an inert health-only API factory and Python equivalence tests. Read `docs/architecture/typescript-phase-1.md`; use the lossless JSON codec, not native JSON transport for canonical numbers. Preserve both schema versions and existing Python/reference fixtures. Do not port durable/auth/HTTP/platform services, change operational schemas/deployment scripts, remove Python or modify GCP without separate authorization.
-- Migration Phase 2 separately authorizes the local durable/auth/confirmation/recovery port documented in `docs/architecture/typescript-phase-2.md`. Keep application ports independent of Drizzle/pg/Fastify, baseline the existing Alembic tables without automatic synchronization, preserve epoch doubles/lossless state/signed bigint advisory locks, and run `pnpm verify` plus `pnpm test:postgres` using the runner-owned disposable cluster. Python remains frozen. No live database, HTTP connector port, public Runtime routes, production identity, channel wiring, deployment or GCP changes are authorized; never run both operational dispatch workers against the same journal.
-- Migration Phase 3 separately authorizes the local secure HTTP port in `docs/architecture/typescript-phase-3.md`: shared REST encoding, scoped secret references, exact approved origins/public IPv4 pins, original-host TLS, bounded identity-only responses and trusted PostgreSQL fencing/results. Keep non-production opt-in explicit, private/loopback access fixture-only, and ambiguous writes unknown without redispatch. Preserve frozen Python, canonical schemas and pure Runtime. No providers, production secrets/identity, public Runtime routes, live migrations, deployment changes or GCP operations are authorized. Run strict types, ESLint, REST/Python equivalence and owned PostgreSQL HTTP/HTTPS tests.
-- Root README/ARCHITECTURE/DESIGN describe current source and optional configuration recipes, not live infrastructure or future constraints. Do not propagate their historical USSD/VM assumptions into the target.
+- Use the TypeScript/pnpm/Fastify modular monolith and generic typed contracts.
+  Studio, Connect, Runtime and future Network are logical boundaries, not four
+  mandatory services. No business vertical is a required engine dependency.
+- Separate domain rules, application orchestration, HTTP adapters, persistence,
+  frontend rendering and providers through focused injected contracts.
+- Keep Runtime deterministic and free of database, network, clock, random,
+  credential and AI I/O. The orchestrator owns effects and durable recovery.
+- Preserve lossless JSON/canonical numbers, schema versions, epoch doubles,
+  signed bigint locks, journal fencing, semantic deduplication and conflict
+  protection. Unknown/ambiguous writes must never automatically redispatch.
+- Python is a frozen test reference, not a production fallback. Read
+  `docs/legacy-retirement.md` before deleting reference code or UI components.
+- Preserve useful legacy import/projection behavior and stable authored IDs.
+  Do not rewrite migration SQL bytes, immutable metadata, key digests or stored
+  references as a cosmetic rename. Environment aliases reject conflicts.
+- Ordinary legacy transport fixes preserve XML-RPC `USSD_MESSAGE`'s seven string
+  fields: `SEQUENCE`, `END_OF_SESSION`, `LANGUAGE`, `SESSION_ID`, `SERVICE_KEY`,
+  `USSD_BODY`, `MOBILE_NUMBER`. Carrier codecs, not the generic Runtime, own these.
+  Platform bindings do not allocate telecom shortcodes.
 
-## Architecture and engineering
+## Product and trust boundaries
 
-- Keep Servinexa a standalone application, separate from the USSD load-testing scripts.
-- Apply SOLID: separate responsibilities, extend through explicit contracts, preserve substitutability, keep interfaces focused, and inject infrastructure dependencies into application services.
-- Keep domain rules, application orchestration, HTTP adapters, persistence, and external providers separated. Keep frontend feature logic separate from rendering and transport.
-- Build a scalable, reliable, maintainable, observable platform. Preserve structured logs, metrics, tracing, audit history, transactional session processing, idempotency, and durable completion delivery.
-- Use the existing stack and conventions unless a change is explicitly needed. Work end-to-end as a senior full-stack engineer: implement, verify, and finish the actual requested outcome.
-
-## Existing USSD functionality and target evolution
-
-- The current telco endpoint uses XML-RPC `USSD_MESSAGE` with seven string fields: `SEQUENCE`, `END_OF_SESSION`, `LANGUAGE`, `SESSION_ID`, `SERVICE_KEY`, `USSD_BODY`, `MOBILE_NUMBER`. Keep current behavior for ordinary fixes unless an approved breaking change replaces it; the target carrier codec/profile, not the core domain, owns transport fields and faults.
-- Current sessions use subscriber/sequence binding and identical-response replay. Retain semantic deduplication/conflict/effect safety in canonical conversations; do not require phone/sequence as universal identity or historical IDs across cutover.
-- Current `SERVICE_KEY` is an assigned numeric shortcode. Target business applications are phone-free service workspaces; approved USSD channel bindings own shortcodes under trusted provider/account context. Creating a platform binding never allocates a telecom code.
-- Make customer application/shortcode management easy. Enforce customer isolation and role permissions.
-- For captured demo menus, replicate verified content only; never invent unverified prices, PIN/payment behavior or enabled branches. New businesses may author arbitrary generic workflows under reviewed contracts; demo branch restrictions are not permanent platform rules. Preserve authored content/references unless an approved change replaces them.
-- Support configurable HTTP application interactions during navigation and durable actions at session completion.
-- Automatic `0. Return` is currently opt-in on non-entry/non-terminal nodes with explicit `0` precedence. Retain useful history/replay/no-repeat-effect behavior in the approved navigation contract; no mandatory legacy publication or identifier preservation across development cutover.
-- Connectors describe connections; workflow actions describe operations through connectors. Both support friendly names and stable IDs; present names prominently and IDs only in collapsed Technical details.
-- Reuse REST authentication, defaults, encoding, compact name/value editors, repeated values, bounded requests, managed transport/idempotency headers and explicit testing/publication. Current secrets use customer-approved CONNECTOR_ environment references; target tenant/environment-scoped Secret Manager aliases need approved wiring. Legacy GET-query/JSON-body interpretation is source behavior, not a canonical capability requirement.
-- Provide explicit connector GET probes and action tests against unsaved settings before assignment or saving. Require editor permission, customer/app scope and confirmation of every real external call; keep host/secret approvals and runtime request limits. Use temporary sample variables and separate test session/idempotency identifiers. Show HTTP status, duration, response size and mapped types, never credentials or response payloads. Results are temporary and configuration-specific, not publication approval; editing, assigning and saving never execute tests.
-- Generate cryptographically strong UIDs for new customers, apps, nodes, variables, connectors, and actions. New resource IDs must not require manual entry. Keep existing references stable; assigned shortcodes are not generated UIDs.
-- Generate node, variable, connector and action IDs when Add is clicked, behind the scenes. Do not show New ID fields or Generate ID buttons. Show friendly names in resource headings, lists and selectors; hide full node/connector/action/app IDs in collapsed Technical details with read-only references and Copy ID. Use friendly fallback labels and distinguish duplicate names without exposing IDs. Copying references must remain available to read-only users; never change stored IDs or protocol values.
-- Keep drafts separate from publications. Allow audited deletion of unpublished drafts without deleting publication history. Saving, previewing, restoring, and applying AI proposals never publish automatically.
+- Enforce tenant/app scope and role permissions server-side. Never trust a
+  frontend-supplied tenant or use customer credentials for operator actions.
+- Keep working edits, saved drafts and immutable publications distinct.
+  Preview, restore, AI proposals and saving never automatically publish.
+  Draft deletion is audited and never deletes publication/audit history.
+- Generate cryptographically strong resource IDs when Add is clicked; do not
+  require manual IDs. Show friendly names, with full stable IDs/references and
+  Copy ID in collapsed Technical details accessible to read-only users.
+- Preserve verified authored content; never invent prices, enabled branches,
+  PIN/payment behavior or provider success. Fixtures do not constrain arbitrary
+  user-authored generic workflows.
+- Preserve automatic Return precedence/history/replay semantics. Render
+  history-based Return, not fabricated fixed-parent arrows.
+- Connectors describe connections; actions describe operations. Keep friendly
+  names, repeated name/value inputs, managed headers, secret references and
+  bounded transport. Never display credentials or provider response payloads.
+- Explicit connector/action tests require permission, tenant scope and
+  confirmation for every real call. Unsaved sample inputs/results are temporary;
+  editing, assigning or saving never executes a test.
+- Secure HTTP uses exact approved origins/public IPv4 pins, original-host TLS,
+  tenant-scoped secrets, bounded I/O and durable one-use fencing. Loopback and
+  non-production permissions are fixture-only, not production authority.
+- Google customer access uses the External audience. Operator access requires
+  a verified `honestytech.cd` email **and** an explicitly allowlisted subject.
+- Verification requirements remain jurisdiction-configurable. Do not equate
+  uploads with authenticity/legal compliance or publication with production
+  authorization. Keep evidence, expiry and audit boundaries intact.
+- AI creates reviewed proposals, never automatic publication. Use configured
+  OpenAI server-side; never silently switch providers or send credentials/KYC
+  documents. AI credits start at zero and use audited grants, atomic reservations,
+  actual settlement, retry protection and uncertain-usage reconciliation.
+  Do not confuse credits with subscriptions, telco/session charges or payments.
 
 ## UI and accessibility
 
-- Canonical Studio is canvas-first for both new and existing menus, including legacy-compatible definitions. Never require a "Design on canvas" opt-in, menu conversion or publication just to show the modern canvas. Edit steps on the canvas, keep global Flow settings in the right drawer, and open the phone simulator separately. The older left-inspector layout rules below apply only to the frozen noncanonical reference UI.
-- Use Microsoft Fluent UI v2 React components, not a custom imitation or merely styled native dropdowns.
-- Do not author inline styles or JSX `style` props. Use reusable components, CSS classes, theme tokens, and class-based styling.
-- Preserve keyboard navigation, visible focus, meaningful accessible names, dialogs' focus management, screen-reader behavior, forced-colors support, enlarged text, and responsive reflow.
-- Use icon-plus-label buttons for expanded/mobile navigation, primary actions, dialogs, form submissions and actions whose meaning is not obvious from an icon. Reserve icon-only buttons for compact contextual controls (close, remove, reorder, navigation toggles, canvas zoom) and the collapsed navigation rail. Use shared `Button`/`DialogButton` with `iconOnly` when appropriate; retain hover/focus tooltips, accessible names, permission explanations, disabled behavior and 44px minimum targets. Phone keys use digit/symbol glyph icons.
-- Verify WCAG 2.2 AA accessibility and mobile/desktop behavior. Do not claim legal ADA certification from automated scans.
-- Optimize spacing, readable font sizes, and the workspace header without overlap or excessive scrolling.
-- On desktop, arrange connectors and actions in two columns. Menu Studio has a left Node/Shared settings inspector occupying one third of the width and spanning the full layout height. The right two thirds contains the canvas above side-by-side simulator and trusted backend previews. Keep inspector height independent of form expansion and scroll its contents internally; stack appropriately on small screens with a stable-height inspector.
-- Give the menu canvas sufficient visible space and keep it linked to the inspector's readily accessible node selector. Keep the phone frame height stable during navigation and scroll long responses inside its screen; preserve enlarged-text scaling.
-- Show directed navigation and choice labels on the canvas. Distinguish returns, conditions and action errors; never draw enabled routes for unsupported choices. Provide overview and selected-route views without changing menu configuration.
-- Hide normal return arrows by default and provide a show/hide button. Keep conditional/error routes visible and preserve node positions and menu navigation.
-- Hide the return-arrow toggle when there are no explicit normal return routes to display. Explain automatic Return plainly as going back to the previous screen, not as a graph implementation detail.
-- Show automatic Return on canvas cards as history-based navigation, not a fabricated fixed-parent arrow. Match backend rendering in the phone simulator and trusted preview.
-- Show each node's friendly name on the canvas; its stable ID belongs in the selected node inspector's collapsed Technical details, not on the card. Names are optional editor metadata, separate from subscriber-facing USSD text; preserve older configurations without names.
-- Prefer short node labels as the card heading, without a full ID beneath it. Do not use lengthy USSD message text as the default friendly name.
-- Keep the friendly node name and Menu/Terminal badge on one header row. Canvas cards grow with readable wrapped text; show three choices initially and use an accessible expand/collapse control for longer lists instead of internal list scrollbars. Keep automatic Return visible, all routes intact and expansion local to the canvas.
-- Choice editors are collapsible; at most one choice is expanded at a time. Preserve working values and validation state when collapsing them.
-- Keep a Save changes action visible in the menu inspector while its contents scroll. Saving persists the working menu as a draft, never an automatic publication.
-- Combine Node/Shared settings tabs, the compact labeled Save action and draft-status label in one inspector toolbar above the scrolling fields. Keep Save outside the tablist and preserve keyboard semantics; wrap when narrow screens or enlarged/localized text require it.
-- Use shared Fluent buttons in an accessible tablist with roving focus for a compact segmented Node/Settings inspector switch (accessible name Shared settings). Keep tab and Save labels unbroken, group Save with a concise Draft/Saved badge, and wrap whole groups rather than cramming text into narrow buttons.
-- Versions / Audit must show full, wrapping record values and accessible record-specific actions. Use stacked, labelled records in narrow layouts without losing table semantics. Cancelled draft loads stay on history; restores create only an unsaved working copy until explicitly saved or published.
-- Delivery / Outbox uses the same wrapping, accessible records. Explain completion delivery separately from SMS and menu history; only pending deliveries show a scheduled next attempt.
-- Table action buttons are icon-only with record-specific tooltips and accessible names, including when tables reflow into mobile records. Keep primary actions and expanded navigation labeled.
-- All record tables use scoped server-side pagination and allowlisted sorting, with accurate totals, stable tie ordering and nulls last. Provide page-size selection, accessible sortable headers and visible mobile sorting controls. Refresh resets tables to the newest first page; never silently truncate history to the API's first batch.
-- Use Fluent UI v2 Table/TableHeader/TableHeaderCell/TableBody/TableRow/TableCell and native sortable header interactions with built-in sort indicators, not separate custom header icon buttons. Keep desktop sorting in the headers; provide labeled sort/order selectors when mobile headers are visually clipped.
-- Operator registration offers Cancel and protects unsaved details on cancellation, sign-out and page exit. Confirmed sign-out clears registration state. Show clear progress and empty states; keep credit balances near their controls and clear stale balances, history and reasons when changing users.
-- Desktop left navigation can collapse to an icon rail and expand to show translated labels and workspace context without losing edits. The mobile drawer also shows labels. Retain translated tooltips and accessible names.
-- Connector forms and fields fill their container. Show readable friendly names; keep generated IDs safely accessible only in collapsed Technical details.
-- Keep controls, especially dropdowns, consistent and genuinely Fluent UI v2.
-- Use shared Fluent UI v2 Badge/StatusBadge for consistent rounded badges, readable wrapping labels and decorative status icons. Metadata counts stay neutral; success, waiting/attention and failure states use distinct Fluent semantic colors without relying on color alone. Unknown statuses remain neutral; configured-but-unverified AI must not look healthy or approved.
-- Localize customer and operator UI in English/French through the shared locale context and French message catalog, including dialogs, validation, tooltips, accessible names, dates and displayed numbers. Preserve customer-authored menu text, names, IDs, URLs, JSON, provider output and payload values; translate source-owned UI at presentation, never arbitrary DOM content or protocol/permission comparisons. Keep system notices in source language until rendered so changing language updates visible messages.
-- Use the shared icon-only language selector on both portals' login and workspace screens: US flag for English and France flag for French, with native-language tooltips and accessible names, selected state, keyboard access, 44px targets and a persisted preference. Language changes must preserve current edits.
-- Let Fluent record-table columns fit their content with automatic table layout, full wrapping, and the existing accessible narrow-screen record reflow; do not impose equal fixed column widths.
+- Apply `DESIGN.md`'s canonical canvas-first rules to both new and existing
+  legacy-compatible definitions. No opt-in, conversion, automatic editor opening,
+  dirty state or publication is required simply to display a flow.
+- Use genuine Fluent UI v2 React controls, theme tokens and shared components.
+  No JSX inline styles or custom imitations of dropdowns.
+- Keep primary actions, dialogs and expanded/mobile navigation labeled.
+  Compact contextual/table actions may be icon-only with record-specific names,
+  tooltips, permission explanations and 44px targets.
+- Preserve keyboard navigation, visible focus, dialog focus management,
+  screen readers, forced colors, enlarged text and desktop/mobile reflow.
+  Automated accessibility checks do not establish legal ADA certification.
+- Preserve manual positions and all routes. Use short friendly canvas headings,
+  wrapped cards, local expand/collapse for long choices and history-based Return.
+  Hide the return toggle when no explicit return routes exist. Choice editors
+  retain values/validation when collapsed.
+- Use Fluent tables with natural column sizing, wrapping and accessible mobile
+  record reflow. Preserve scoped server pagination, allowlisted sorting, accurate
+  totals, stable tie ordering, nulls last and visible mobile sort controls.
+- Versions, Audit and Outbox retain full values and record-specific actions.
+  Explain completion delivery separately from SMS/history; show next attempts
+  only for pending deliveries. Cancelled loads stay on history.
+- Preserve navigation collapse/expansion and unsaved state. Operator registration
+  has Cancel, protects edits and clears on confirmed sign-out. Clear stale credit
+  balances/history/reasons when switching users.
+- Use shared Fluent badges and semantic colors without color-only meaning.
+  Counts/unknown states remain neutral; configured-but-unverified is not healthy.
+- Localize source-owned customer/operator UI into English/French at presentation,
+  including validation, dates/numbers, tooltips and accessible names. Preserve
+  authored text, names, IDs, URLs, JSON and provider output. Do not translate DOM
+  content, protocol values or permission comparisons.
+- Use the persisted shared language selector with native-language tooltips,
+  accessible selected state and keyboard access. Language changes preserve edits.
 
-## Onboarding, identity, AI, and billing
+## Operations and verification
 
-- Implement customer business verification/KYB and applicable representative KYC, private documents, submission, operator review, audit history, expiry, and production approval gates.
-- Preserve distinct customer/operator grants, frontend boundaries and router tests; customer credentials never authorize operator actions. Backend physical isolation is an explicit trust-policy choice, not four mandatory services.
-- Checked-in Nginx examples use role-scoped honestytech.cd hosts; those are not immutable Servinexa domains or proof of deployment. New channel ingress/DNS needs explicit routing/security approval; do not widen a telco-only example accidentally.
-- Keep document requirements configurable by jurisdiction. Do not claim legal KYC compliance or document authenticity from upload validation alone.
-- Support verified SSO identities and scoped customer memberships. Development credentials are not a production authentication strategy.
-- Keep the shared Google OAuth project's audience External for customer access. Operator administration requires both a verified `honestytech.cd` email and an explicitly allowlisted Google subject; a company email alone never grants operator privileges. Enforce this in the API, not only Google's account-selection UI.
-- Use OpenAI for the assistant when configured, with a server-side API key. Retain explicit provider selection; never silently send data to another provider.
-- AI produces reviewed proposals and factual explanations, never automatic publication. Do not send KYC documents or credentials to AI providers.
-- Bill AI credits per user: zero initial balance, audited grants, atomic reservations, actual usage settlement, retry protection, and evidence-based reconciliation of uncertain usage.
-- Clearly distinguish AI-credit accounting from subscriptions, session billing, telco charges, and payment collection. Do not claim unimplemented payment integrations exist.
-
-## Deployment, testing, and deliverables
-
-- Test changes locally and obtain explicit user approval before deploying them.
-- The accepted proposed GCP baseline uses Cloud Run core/co-located adapters, two standalone frontends, a private same-image task handler, Cloud SQL PostgreSQL, Cloud Tasks/Scheduler, private GCS, Secret Manager and bounded managed telemetry. No resources are deployed by this proposal.
-- Request-billed scale-to-zero cannot rely on lifespan polling. SQL journal/outbox/fenced execution remains authoritative; private task callbacks use service-level IAM/OIDC, not per-route IAM on a public service. Qualify cold starts and bound fleet/revision database pools.
-- Use local development databases; dedicated SQL for pilot, HA/support when approved commercial targets require them. Do not claim shared/single-zone SQL has contractual enterprise availability. Redis/Valkey, Kubernetes, Kafka, Temporal, extra gateways and analytics stores remain deferred absent measured need.
-- VM/Nginx recipes remain optional existing-source references, not the target floor. Do not change shared infrastructure/DNS or assert a live deployment without evidence and explicit authorization.
-- Valuable development data requires an approved export/import or reset plan and backup before destructive changes. No legacy sessions need draining now; safe rolling upgrades/pinned work become operational requirements after a real deployment.
-- Use isolated fixtures and dummy data for demos and tests. Do not run load tests or real payment/subscription flows against external systems without current explicit authorization.
-- Provide accurate endpoint and raw XML examples for Postman; distinguish the backend endpoint from frontend proxy routes.
-- Preserve the requested telco proposal PPTX and MVP demonstration video. When updating them, use real verified UI captures and exclude credentials and customer data.
-- Run relevant backend, frontend, build, accessibility, and workflow checks before reporting completion. Do not claim a feature is live until its deployment is running and responsive.
-- Record durable project requirements here as they evolve; never record secrets, subscriber numbers, private KYC data, or temporary test values.
+- Live changes require current explicit approval and relevant local verification.
+  A GitHub push does not deploy. Use the production-only deployer and OS guide;
+  never introduce automatic deployment or infer approval from historical plans.
+- Preserve credentials, signing keys, the existing database volume/identity,
+  certificates, DNS and unrelated host services. Prove a fresh backup restores
+  before an approved destructive change. Never run two operational workers or
+  PostgreSQL containers against the same journal/storage.
+- Private documents, anonymous website chat and providers remain disabled in
+  the accepted production configuration. Do not enable them while cleaning names.
+- Use owned isolated fixtures and synthetic data; never stop another user's
+  fixture or run real load/payment/provider operations without authorization.
+- Run relevant types, lint, behavior, build and browser/accessibility checks.
+  Claim live behavior only after deployed readiness/public acceptance.
+- Future Cloud Run/SQL/Tasks/GCS/Secret Manager architecture is a proposal,
+  not the current VM. SQL journal/outbox remains authoritative; request-billed
+  scale-to-zero cannot rely on lifespan polling. Extra infrastructure needs
+  measured justification and approval.
+- Preserve requested proposal/media deliverables; captures exclude credentials
+  and customer data. Document actual endpoint/proxy differences accurately.
+- Keep durable contributor requirements here, not duplicated milestone status,
+  secrets, subscriber numbers, private documents or temporary test values.

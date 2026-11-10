@@ -1,5 +1,8 @@
 # Product and architecture gap analysis
 
+> Historical planning baseline, not a current completion/status report.
+> See the [current documentation index](../README.md).
+
 **Status: proposal based on inspected source; 2026-11-07.**
 
 Severity below describes a **product/architecture gap**, not a security

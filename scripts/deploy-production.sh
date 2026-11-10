@@ -1,0 +1,141 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+fail() { printf 'ERROR: %s\n' "$1" >&2; exit 1; }
+usage() {
+  cat <<'EOF'
+Usage: bash scripts/deploy-production.sh status|deploy|rollback [OPTIONS]
+  --env-file PATH       Protected production configuration (default: .env.servinexa)
+  --version TAG         Unique retained image tag; required for all actions
+  --confirm-project ID  Explicit approval of the selected Compose project
+  --backup-confirmed    Attest that a fresh backup has actually been restored
+  --dry-run             Validate configuration and print commands without mutations
+
+Production-only: Google authentication, retained images and existing storage.
+No Python/legacy stack, simulation credentials, builds, provisioning or migrations.
+The existing database container must be running; storage cutover is a separate operation.
+EOF
+}
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+action="${1:-}"
+if [[ "$action" == --help || "$action" == -h ]]; then usage; exit 0; fi
+[[ $# -gt 0 ]] || { usage; exit 1; }
+shift
+env_file="$root/.env.servinexa" version="" confirmation=""
+backup=false dry_run=false
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --env-file|--version|--confirm-project)
+      [[ $# -ge 2 && -n "$2" && "$2" != --* ]] || fail "Missing option value."
+      case "$1" in
+        --env-file) env_file="$2" ;;
+        --version) version="$2" ;;
+        --confirm-project) confirmation="$2" ;;
+      esac
+      shift 2 ;;
+    --backup-confirmed) backup=true; shift ;;
+    --dry-run) dry_run=true; shift ;;
+    *) fail "Unknown production option." ;;
+  esac
+done
+case "$action" in status|deploy|rollback) ;; *) fail "Production supports status, deploy and rollback only." ;; esac
+[[ "$version" =~ ^20[0-9]{6}T[0-9]{6}Z-[a-z-]+$ ]] || fail "Select a unique retained release tag."
+[[ "$env_file" == /* ]] || env_file="$root/$env_file"
+protected() {
+  [[ -f "$1" && ! -L "$1" && -r "$1" ]] || fail "Protected configuration must be an existing regular file."
+  local mode
+  mode="$(stat -c '%a' "$1" 2>/dev/null || stat -f '%Lp' "$1")"
+  [[ "$mode" == 400 || "$mode" == 600 ]] || fail "Configuration must be owner-only."
+}
+protected "$env_file"
+read_value() {
+  local line value="" count=0
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    line="${line%$'\r'}"
+    if [[ "$line" == "$1="* ]]; then
+      value="${line#*=}"; count=$((count + 1))
+    fi
+  done < "$env_file"
+  [[ "$count" == 1 && -n "$value" && "$value" != *'${'* && "$value" != *'$('* &&
+     "$value" != *'`'* && "$value" != YOUR_* && "$value" != RETAIN_* ]] ||
+    fail "Use one explicit literal value for $1."
+  printf '%s' "$value"
+}
+keys=(COMPOSE_PROJECT_NAME DEPLOY_HOSTNAME GCP_PROJECT_ID TARGET_PLATFORM DEPLOY_ID
+  POSTGRES_DB POSTGRES_USER POSTGRES_VOLUME POSTGRES_PASSWORD
+  SERVINEXA_EXECUTION_KEY SERVINEXA_WHATSAPP_KEY SERVINEXA_GOOGLE_CONFIG_HOST
+  API_PORT STUDIO_PORT OPERATOR_PORT)
+for key in "${keys[@]}"; do
+  value="$(read_value "$key")"
+  export "$key=$value"
+done
+project="$COMPOSE_PROJECT_NAME"
+[[ "$project" =~ ^servinexa-[a-z0-9-]{1,32}$ && "$project" != servinexa-demo-* ]] ||
+  fail "Select a neutral dedicated servinexa-* Compose project."
+[[ "$DEPLOY_HOSTNAME" == "$(hostname)" ]] || fail "Configuration belongs to another host."
+[[ "$TARGET_PLATFORM" == linux/amd64 || "$TARGET_PLATFORM" == linux/arm64 ]] || fail "Unsupported target architecture."
+[[ "$POSTGRES_VOLUME" =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*$ ]] || fail "Invalid existing volume name."
+[[ "$DEPLOY_ID" =~ ^servinexa-demo-[a-z0-9-]{1,32}$ &&
+   "$POSTGRES_DB" == servinexa_demo && "$POSTGRES_USER" == servinexa_demo ]] ||
+  fail "Retain the existing immutable storage identity; new-store provisioning is not supported."
+[[ "${#POSTGRES_PASSWORD}" -ge 24 && "$SERVINEXA_EXECUTION_KEY" =~ ^[a-f0-9]{64}$ &&
+   "$SERVINEXA_WHATSAPP_KEY" =~ ^[a-f0-9]{64}$ &&
+   "$SERVINEXA_EXECUTION_KEY" != "$SERVINEXA_WHATSAPP_KEY" ]] || fail "Retain valid independent production keys."
+ports=""
+for key in API_PORT STUDIO_PORT OPERATOR_PORT; do
+  value="$(read_value "$key")"
+  [[ "$value" =~ ^[0-9]{4,5}$ && $((10#$value)) -ge 1024 && $((10#$value)) -le 65535 &&
+     " $ports " != *" $value "* ]] || fail "Select distinct unprivileged loopback ports."
+  ports="$ports $value"
+done
+protected "$SERVINEXA_GOOGLE_CONFIG_HOST"
+[[ "$action" == status || "$dry_run" == true ||
+   ( "$confirmation" == "$project" && "$backup" == true ) ]] ||
+  fail "Production changes require matching --confirm-project and --backup-confirmed."
+endpoint="${DOCKER_HOST:-}"
+if [[ -n "${DOCKER_CONTEXT:-}" ]]; then
+  endpoint="$(docker context inspect "$DOCKER_CONTEXT" --format '{{.Endpoints.docker.Host}}')"
+elif [[ -z "$endpoint" ]]; then
+  endpoint="$(docker context inspect --format '{{.Endpoints.docker.Host}}')"
+fi
+[[ "$endpoint" == unix://* ]] || fail "Use a local Docker socket on the approved VM."
+export APP_VERSION="$version"
+compose=(docker compose --project-name "$project" --env-file "$env_file" -f "$root/compose.gcp.servinexa.yml")
+"${compose[@]}" config --quiet >/dev/null 2>&1 || fail "Invalid production composition."
+run() {
+  if [[ "$dry_run" == true ]]; then printf '[dry-run]'; printf ' %q' "$@"; printf '\n'
+  else "$@" >/dev/null 2>&1 || fail "Operation failed; inspect privately. No automatic rollback."; fi
+}
+if [[ "$action" == status ]]; then "${compose[@]}" ps; exit; fi
+if [[ "$dry_run" == false ]]; then
+  [[ "$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo)" -ge 3145728 ]] ||
+    fail "Insufficient spare memory for a production rollout."
+  [[ "$(df -Pk "$root" | awk 'NR==2 {print $4}')" -ge 8388608 ]] ||
+    fail "At least 8 GiB spare deployment disk required."
+  case "$(uname -m)" in x86_64) actual=linux/amd64 ;; arm64|aarch64) actual=linux/arm64 ;; *) fail "Unsupported host."; esac
+  [[ "$actual" == "$TARGET_PLATFORM" ]] || fail "Target architecture does not match the host."
+  actual_project="$(curl --fail --silent --show-error --noproxy '*' --connect-timeout 2 --max-time 5 \
+    -H 'Metadata-Flavor: Google' http://metadata.google.internal/computeMetadata/v1/project/project-id)" ||
+    fail "Cannot verify the approved GCP project."
+  [[ "$actual_project" == "$GCP_PROJECT_ID" ]] || fail "GCP project does not match."
+  database="$("${compose[@]}" ps -q database)"
+  [[ -n "$database" && "$(docker inspect --format '{{.State.Health.Status}}' "$database")" == healthy ]] ||
+    fail "The existing dedicated database must already be healthy."
+  [[ "$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/var/lib/postgresql/data"}}{{.Name}}{{end}}{{end}}' "$database")" == "$POSTGRES_VOLUME" ]] ||
+    fail "Database volume does not match the approved existing storage."
+fi
+run docker volume inspect "$POSTGRES_VOLUME"
+for service in api studio operator; do run docker image inspect "servinexa-$service:$version"; done
+run "${compose[@]}" run --rm -T --no-deps --pull never api node --input-type=module -e \
+  "import{Pool}from'pg';import{productionConfig,productionKeyDigest}from'./dist/config/production.js';import{verifyDeploymentSchema}from'./dist/bootstrap/schema.js';import{verifyGoogleSchema}from'./dist/bootstrap/google-schema.js';import{verifyProductionSchema}from'./dist/bootstrap/production-schema.js';const c=productionConfig(process.env),p=new Pool(c.database);try{await verifyDeploymentSchema(p,c.deployment,productionKeyDigest(c));await verifyGoogleSchema(p);await verifyProductionSchema(p)}finally{await p.end()}"
+run "${compose[@]}" up -d --no-deps --no-build --pull never api studio operator
+if [[ "$dry_run" == false ]]; then
+  for service in api studio operator; do
+    deadline=$((SECONDS + 120))
+    while [[ "$(docker inspect --format '{{.State.Health.Status}}' "$project-$service-1" 2>/dev/null)" != healthy ]]; do
+      [[ "$SECONDS" -lt "$deadline" ]] || fail "Application health timed out; no automatic rollback."
+      sleep 2
+    done
+  done
+fi
+printf 'Production %s accepted for %s; database, schema and storage identity unchanged.\n' "$action" "$project"

@@ -1,5 +1,9 @@
 # Current-state repository assessment
 
+> Historical pre-TypeScript source assessment. Use the
+> [current architecture](../../ARCHITECTURE.md) and
+> [actual OS deployment](../deployment.md) for today's implementation.
+
 **Status: verified source assessment plus proposed recommendations; 2026-11-07.**
 
 **Operating-context correction:** the user confirms Signal Studio is not in

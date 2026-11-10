@@ -69,4 +69,4 @@ Provider success/failure/idempotency contracts are explicit; uncertain writes
 never automatically retry. Loopback fixtures cover actual HTTP/TLS without live
 providers. Production registry governance, identity/Secret Manager, independent
 network egress controls and provider reconciliation remain gates. The broader ADR
-status is unchanged. See [implemented HTTP boundary](../../../README.md#milestone-5-secure-non-production-http-capability-connectors).
+status is unchanged. See [the original implemented HTTP boundary](https://github.com/honestytech/servinexa/blob/c390709/README.md#milestone-5-secure-non-production-http-capability-connectors).

@@ -9,6 +9,7 @@ data/
 !.env.example
 !.env.gcp.example
 !.env.servinexa-demo.example
+!.env.servinexa.example
 *.log
 node_modules/
 dist/

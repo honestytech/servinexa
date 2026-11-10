@@ -1,0 +1,111 @@
+import { execFileSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { hostname, tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, expect, it } from "vitest";
+
+const directory = mkdtempSync(join(tmpdir(), "servinexa-production-wrapper-"));
+const envFile = join(directory, "production.env");
+const google = join(directory, "google.json");
+const values = {
+  COMPOSE_PROJECT_NAME: "servinexa-fixture",
+  DEPLOY_HOSTNAME: hostname(),
+  GCP_PROJECT_ID: "synthetic-project",
+  TARGET_PLATFORM: "linux/amd64",
+  DEPLOY_ID: "servinexa-demo-storage-fixture",
+  POSTGRES_DB: "servinexa_demo",
+  POSTGRES_USER: "servinexa_demo",
+  POSTGRES_VOLUME: "retained-fixture-postgres",
+  POSTGRES_PASSWORD: "synthetic-password-" + randomBytes(32).toString("hex"),
+  SERVINEXA_EXECUTION_KEY: randomBytes(32).toString("hex"),
+  SERVINEXA_WHATSAPP_KEY: randomBytes(32).toString("hex"),
+  SERVINEXA_GOOGLE_CONFIG_HOST: google,
+  API_PORT: "8120",
+  STUDIO_PORT: "3120",
+  OPERATOR_PORT: "3122",
+};
+writeFileSync(google, "{}", { mode: 0o600 });
+writeFileSync(
+  join(directory, "docker"),
+  '#!/bin/sh\nif [ "$1" = context ]; then echo unix:///synthetic.sock; exit 0; fi\nif [ "$1" = compose ]; then exit 0; fi\nexit 79\n',
+  { mode: 0o700 },
+);
+afterAll(() => rmSync(directory, { recursive: true, force: true }));
+function invoke(
+  action = "deploy",
+  changes: Partial<typeof values> = {},
+  options: string[] = [],
+) {
+  writeFileSync(
+    envFile,
+    Object.entries({ ...values, ...changes })
+      .map(([key, value]) => `${key}=${value}`)
+      .join("\n"),
+    { mode: 0o600 },
+  );
+  return execFileSync(
+    "bash",
+    [
+      "scripts/deploy-production.sh",
+      action,
+      "--env-file",
+      envFile,
+      "--version",
+      "20261110T083000Z-production-naming",
+      "--dry-run",
+      ...options,
+    ],
+    {
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        PATH: directory + ":" + process.env.PATH,
+        DOCKER_HOST: "unix:///synthetic.sock",
+        DOCKER_CONTEXT: "",
+      },
+    },
+  );
+}
+it("uses neutral retained images and existing external storage without migrating or replacing the database", () => {
+  const output = invoke();
+  expect(output).toContain("--project-name servinexa-fixture");
+  expect(output).toContain("compose.gcp.servinexa.yml");
+  expect(output).toContain("servinexa-api:20261110T083000Z-production-naming");
+  expect(output).toContain("volume inspect retained-fixture-postgres");
+  expect(output).toContain("verifyDeploymentSchema");
+  expect(output).toContain("verifyGoogleSchema");
+  expect(output).toContain("verifyProductionSchema");
+  expect(output).toContain(
+    "up -d --no-deps --no-build --pull never api studio operator",
+  );
+  expect(output).not.toContain("servinexa-demo-api");
+  expect(output).not.toContain("provision");
+  expect(output).not.toContain("up -d database");
+  for (const secret of [
+    values.POSTGRES_PASSWORD,
+    values.SERVINEXA_EXECUTION_KEY,
+    values.SERVINEXA_WHATSAPP_KEY,
+  ])
+    expect(output).not.toContain(secret);
+});
+it("rejects foreign storage, demo project naming, duplicate ports and a wrong host", () => {
+  for (const change of [
+    { POSTGRES_DB: "jobalertPRODdb" },
+    { COMPOSE_PROJECT_NAME: "servinexa-demo-fixture" },
+    { API_PORT: values.STUDIO_PORT },
+    { DEPLOY_HOSTNAME: "not-the-approved-host" },
+  ])
+    expect(() => invoke("deploy", change)).toThrow();
+});
+it("has no legacy, build, migration or provider-enabling entry point", () => {
+  for (const action of ["build", "migrate"])
+    expect(() => invoke(action)).toThrow();
+  for (const options of [
+    ["--stack", "legacy"],
+    ["--public-website-chat"],
+    ["--meta-config", google],
+  ])
+    expect(() => invoke("deploy", {}, options)).toThrow();
+  expect(invoke("rollback")).toContain("Production rollback accepted");
+});

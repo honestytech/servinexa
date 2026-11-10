@@ -73,7 +73,7 @@ supported databases. The pure Runtime is unchanged.
 This implements the local durable invocation foundation, not production IAM,
 actual HTTP effects, provider reconciliation, scheduler/worker infrastructure,
 channel/API wiring or external exactly-once execution. Broader ADR acceptance and
-production deployment remain outside scope. See [current semantics](../../../README.md#milestone-4-durable-invocation-and-trusted-local-execution).
+production deployment remain outside scope. See [the original milestone semantics](https://github.com/honestytech/servinexa/blob/c390709/README.md#milestone-4-durable-invocation-and-trusted-local-execution).
 
 ## Milestone 5 scoped implementation
 

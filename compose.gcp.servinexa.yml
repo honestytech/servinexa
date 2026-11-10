@@ -1,0 +1,99 @@
+x-runtime: &runtime
+  platform: ${TARGET_PLATFORM:?Select the verified VM architecture}
+  read_only: true
+  tmpfs: ["/tmp:rw,noexec,nosuid,size=32m"]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  restart: unless-stopped
+  stop_grace_period: 30s
+  logging:
+    driver: json-file
+    options: {max-size: "10m", max-file: "3"}
+
+services:
+  database:
+    <<: *runtime
+    image: postgres:16-alpine
+    user: "70:70"
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?Retain the existing database role}
+      POSTGRES_DB: ${POSTGRES_DB:?Retain the existing database}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Retain the existing password}
+    volumes: [postgres:/var/lib/postgresql/data]
+    networks: [database]
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=32m
+      - /var/run/postgresql:rw,noexec,nosuid,uid=70,gid=70,mode=0700,size=8m
+    mem_limit: 768m
+    cpus: 0.75
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+  api:
+    <<: *runtime
+    image: servinexa-api:${APP_VERSION:?Select a retained release}
+    environment:
+      NODE_ENV: production
+      SERVINEXA_MODE: production
+      SERVINEXA_AUTH_MODE: google
+      SERVINEXA_STUDIO_SIGNUP: isolated
+      SERVINEXA_DOCUMENTS: disabled
+      SERVINEXA_WEBSITE_CHAT: disabled
+      SERVINEXA_GOOGLE_AUTH_CONFIG: /run/servinexa/google-auth.json
+      SERVINEXA_EXECUTION_KEY: ${SERVINEXA_EXECUTION_KEY:?Retain the existing execution key}
+      SERVINEXA_WHATSAPP_KEY: ${SERVINEXA_WHATSAPP_KEY:?Retain the existing channel key}
+      DEPLOY_ID: ${DEPLOY_ID:?Retain the immutable storage identity}
+      POSTGRES_HOST: database
+      POSTGRES_PORT: "5432"
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - type: bind
+        source: ${SERVINEXA_GOOGLE_CONFIG_HOST:?Select protected Google configuration}
+        target: /run/servinexa/google-auth.json
+        read_only: true
+        bind: {create_host_path: false}
+    networks: [database, ingress]
+    ports: ["127.0.0.1:${API_PORT:?Select the API loopback port}:8080"]
+    mem_limit: 512m
+    cpus: 0.75
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/ready',{signal:AbortSignal.timeout(3000)}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+  studio:
+    <<: *runtime
+    image: servinexa-studio:${APP_VERSION}
+    networks: [ingress]
+    ports: ["127.0.0.1:${STUDIO_PORT:?Select the Studio loopback port}:3000"]
+    mem_limit: 768m
+    cpus: 0.5
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/studio',{signal:AbortSignal.timeout(3000)}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+  operator:
+    <<: *runtime
+    image: servinexa-operator:${APP_VERSION}
+    networks: [ingress]
+    ports: ["127.0.0.1:${OPERATOR_PORT:?Select the Admin loopback port}:3002"]
+    mem_limit: 512m
+    cpus: 0.5
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3002/admin',{signal:AbortSignal.timeout(3000)}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+networks:
+  database: {internal: true}
+  ingress:
+volumes:
+  postgres:
+    external: true
+    name: ${POSTGRES_VOLUME:?Select the existing persistent database volume}

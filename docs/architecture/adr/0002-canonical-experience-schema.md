@@ -50,4 +50,4 @@ aliases, typed variable mappings, success/failure routes, permission/confirmatio
 metadata and bounded `end.display`. Schema 1.0 definitions and canonical bytes
 remain compatible. Nested values, subflows, waits, transformations, publication/
 UI/data cutover and live execution remain future scope; this ADR's broader status
-is unchanged. See [current usage](../../../README.md#milestone-3-typed-actions-and-mock-capability-execution).
+is unchanged. See [the original milestone usage](https://github.com/honestytech/servinexa/blob/c390709/README.md#milestone-3-typed-actions-and-mock-capability-execution).

@@ -1,5 +1,9 @@
 # Target architecture
 
+> Target proposal, not the current host topology. See
+> [current architecture](../../ARCHITECTURE.md) and
+> [OS deployment](../deployment.md).
+
 **Direction accepted as the proposed baseline; reviewed 2026-11-08.
 Scoped ADR 0001/0002/0005 contract foundation is approved and implemented.
 Full runtime/provider/infrastructure implementation remains future work.**

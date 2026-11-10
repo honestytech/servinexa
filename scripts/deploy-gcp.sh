@@ -8,6 +8,9 @@ usage() {
   cat <<'EOF'
 Usage: bash scripts/deploy-gcp.sh ACTION --environment development|production [OPTIONS]
 
+Historical/reference and private-simulation helper.
+The live production entry point is scripts/deploy-production.sh.
+
 Actions: build, deploy, migrate, rollback, status
 Options:
   --env-file PATH             Defaults to .env.servinexa-demo (legacy: .env.gcp*)

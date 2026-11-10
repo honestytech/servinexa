@@ -1,5 +1,8 @@
 # Proposed MVP backlog
 
+> Historical planning baseline. Story IDs and proposed acceptance criteria are
+> retained; use the [current guides](../README.md) for implemented/deployed scope.
+
 **Status: planning proposal; no implementation work is authorized or started.**
 
 **Servinexa alignment:** Studio, Connect and Runtime are logical responsibilities
