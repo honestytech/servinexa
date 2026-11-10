@@ -1,0 +1,9 @@
+node_modules/
+.onboarding-test-data/
+.next/
+coverage/
+test-results/
+playwright-report/
+*.tsbuildinfo
+.env*
+!.env.example

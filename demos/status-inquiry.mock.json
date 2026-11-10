@@ -1,0 +1,30 @@
+{
+  "experience": {
+    "schema_version": "1.1",
+    "id": "demo.status-inquiry",
+    "name": "Mock status inquiry",
+    "entry": "identifier",
+    "default_locale": "en",
+    "messages": {"identifier": "Enter a synthetic identifier.", "lookup": "Mock status lookup is pending.", "done": "Mock status returned.", "failed": "Mock lookup failed."},
+    "variables": {
+      "identifier": {"type": "string", "min_length": 1, "max_length": 16, "sensitivity": "internal", "persistence": "conversation"},
+      "status": {"type": "string", "max_length": 32, "sensitivity": "public", "persistence": "conversation"}
+    },
+    "capability_refs": {"lookup": {"id": "demo.lookup", "version": "1.0"}},
+    "nodes": {
+      "identifier": {"type": "collect", "message": "identifier", "variable": "identifier", "next": "lookup"},
+      "lookup": {"type": "action", "message": "lookup", "capability": "lookup", "inputs": {"identifier": "identifier"}, "outputs": {"status": "status"}, "success": "done", "failure": "failed", "authorization": {"permission": "status.read"}, "confirmation_required": false},
+      "done": {"type": "end", "message": "done", "display": ["status"]},
+      "failed": {"type": "end", "message": "failed"}
+    }
+  },
+  "capabilities": [{
+    "id": "demo.lookup", "contract_version": "1.0",
+    "inputs": {"type": "object", "properties": {"identifier": {"type": "string", "minLength": 1, "maxLength": 32}}, "required": ["identifier"], "additionalProperties": false},
+    "outputs": {"type": "object", "properties": {"status": {"type": "string", "maxLength": 32, "enum": ["available", "unknown"]}}, "required": ["status"], "additionalProperties": false},
+    "execution": {"kind": "http", "integration_revision": "mock.integration", "method": "GET", "path": "/status"},
+    "policy": {"effect": "read", "risk": "R0", "confirmation_required": false}
+  }],
+  "responses": {"lookup": {"status": "succeeded", "outputs": {"status": "available"}}},
+  "permissions": ["status.read"]
+}

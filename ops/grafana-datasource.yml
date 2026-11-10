@@ -1,0 +1,11 @@
+apiVersion: 1
+datasources:
+  - name: USSD Prometheus
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+  - name: USSD Traces
+    type: tempo
+    access: proxy
+    url: http://tempo:3200

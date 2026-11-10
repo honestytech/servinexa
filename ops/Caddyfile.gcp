@@ -1,0 +1,21 @@
+{$CUSTOMER_DOMAIN} {
+	@gateway path /api/v1/ussd/endpoint /backend/api/v1/ussd/endpoint
+	respond @gateway 404
+	encode zstd gzip
+	reverse_proxy dashboard:3000
+}
+
+{$GATEWAY_DOMAIN} {
+	@ussd path /api/v1/ussd/endpoint
+	handle @ussd {
+		reverse_proxy backend:8080
+	}
+	handle {
+		respond 404
+	}
+}
+
+{$OPERATOR_DOMAIN} {
+	encode zstd gzip
+	reverse_proxy operator-dashboard:3002
+}

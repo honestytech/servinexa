@@ -1,0 +1,185 @@
+{
+  "experience": {
+    "schema_version": "1.2",
+    "id": "jobalert-shared",
+    "name": "JobAlert - shared variables (mock)",
+    "default_locale": "fr",
+    "entry": "currency",
+    "navigation": {
+      "history_return": true,
+      "main_menu_return": true,
+      "goodbye_enabled": true,
+      "goodbye_target": "goodbye"
+    },
+    "messages": {
+      "currency": "Choisissez votre devise",
+      "welcome": "Bienvenue sur JobAlert ({currency})",
+      "domain": "Choisissez votre domaine",
+      "validity": "Choisissez la validité ({currency})",
+      "payment": "Instructions de souscription : {domain}, {period} - {amount} {currency}. Aucun paiement réel n'est exécuté dans cet aperçu.",
+      "goodbye": "Merci et à bientôt."
+    },
+    "variables": {
+      "daily_price": {
+        "type": "string",
+        "max_length": 32,
+        "default": "1000",
+        "sensitivity": "public",
+        "persistence": "conversation"
+      },
+      "currency": {
+        "type": "string",
+        "max_length": 8,
+        "default": "CDF",
+        "sensitivity": "public",
+        "persistence": "conversation"
+      },
+      "weekly_price": {
+        "type": "string",
+        "max_length": 16,
+        "default": "5120",
+        "sensitivity": "public",
+        "persistence": "conversation"
+      },
+      "monthly_price": {
+        "type": "string",
+        "max_length": 16,
+        "default": "15360",
+        "sensitivity": "public",
+        "persistence": "conversation"
+      },
+      "domain": {
+        "type": "string",
+        "max_length": 64,
+        "default": "",
+        "sensitivity": "public",
+        "persistence": "conversation"
+      },
+      "period": {
+        "type": "string",
+        "max_length": 32,
+        "default": "",
+        "sensitivity": "public",
+        "persistence": "conversation"
+      },
+      "amount": {
+        "type": "string",
+        "max_length": 32,
+        "default": "",
+        "sensitivity": "public",
+        "persistence": "conversation"
+      }
+    },
+    "nodes": {
+      "currency": {
+        "type": "menu",
+        "message": "currency",
+        "choices": [
+          {
+            "id": "1",
+            "label": "CDF",
+            "target": "welcome",
+            "assign": {
+              "currency": "CDF",
+              "daily_price": "1000",
+              "weekly_price": "5120",
+              "monthly_price": "15360",
+              "domain": "",
+              "period": "",
+              "amount": ""
+            }
+          },
+          {
+            "id": "2",
+            "label": "USD",
+            "target": "welcome",
+            "assign": {
+              "currency": "USD",
+              "daily_price": "Tarif à configurer",
+              "weekly_price": "2.0",
+              "monthly_price": "6.0",
+              "domain": "",
+              "period": "",
+              "amount": ""
+            }
+          }
+        ]
+      },
+      "welcome": {
+        "type": "menu",
+        "message": "welcome",
+        "choices": [
+          { "id": "1", "label": "S'abonner", "target": "domain" },
+          { "id": "2", "label": "Se désabonner", "enabled": false }
+        ]
+      },
+      "domain": {
+        "type": "menu",
+        "message": "domain",
+        "choices": [
+          {
+            "id": "1",
+            "label": "FIN et MKTG",
+            "target": "validity",
+            "assign": { "domain": "FIN et MKTG", "period": "", "amount": "" }
+          },
+          {
+            "id": "2",
+            "label": "TECH et IT",
+            "target": "validity",
+            "assign": { "domain": "TECH et IT", "period": "", "amount": "" }
+          },
+          {
+            "id": "3",
+            "label": "SANTE",
+            "target": "validity",
+            "assign": { "domain": "SANTE", "period": "", "amount": "" }
+          },
+          {
+            "id": "4",
+            "label": "DROIT et RH",
+            "target": "validity",
+            "assign": { "domain": "DROIT et RH", "period": "", "amount": "" }
+          },
+          {
+            "id": "5",
+            "label": "ADMIN et EDUC",
+            "target": "validity",
+            "assign": { "domain": "ADMIN et EDUC", "period": "", "amount": "" }
+          }
+        ]
+      },
+      "validity": {
+        "type": "menu",
+        "message": "validity",
+        "choices": [
+          {
+            "id": "1",
+            "label": "Journalier ({daily_price} {currency})",
+            "target": "payment",
+            "assign": { "period": "Journalier" },
+            "assign_from": { "amount": "daily_price" }
+          },
+          {
+            "id": "2",
+            "label": "Hebdomadaire ({weekly_price} {currency})",
+            "target": "payment",
+            "assign": { "period": "Hebdomadaire" },
+            "assign_from": { "amount": "weekly_price" }
+          },
+          {
+            "id": "3",
+            "label": "Mensuel ({monthly_price} {currency})",
+            "target": "payment",
+            "assign": { "period": "Mensuel" },
+            "assign_from": { "amount": "monthly_price" }
+          }
+        ]
+      },
+      "payment": { "type": "end", "message": "payment" },
+      "goodbye": { "type": "end", "message": "goodbye" }
+    }
+  },
+  "capabilities": [],
+  "responses": {}
+}

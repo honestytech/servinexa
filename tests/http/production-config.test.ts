@@ -1,0 +1,121 @@
+import { randomBytes } from "node:crypto";
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, describe, expect, it } from "vitest";
+import { productionConfig } from "../../apps/api/src/config/production.js";
+
+describe("explicit production composition configuration", () => {
+  const directory = mkdtempSync(join(tmpdir(), "servinexa-production-config-"));
+  const path = join(directory, "synthetic-google.json");
+  writeFileSync(
+    path,
+    JSON.stringify({
+      clientId: "production-fixture.apps.googleusercontent.com",
+      clientSecret: "synthetic-secret-not-a-google-credential",
+      redirects: {
+        customer: "https://servinexa.example.test/studio",
+        operator: "https://servinexa.example.test/admin",
+      },
+      operatorSubjects: ["synthetic-operator"],
+      operatorDomains: ["honestytech.cd"],
+      sessionSeconds: 300,
+    }),
+    { mode: 0o600 },
+  );
+  const env = {
+    SERVINEXA_MODE: "production",
+    NODE_ENV: "production",
+    SERVINEXA_AUTH_MODE: "google",
+    SERVINEXA_GOOGLE_AUTH_CONFIG: path,
+    DEPLOY_ID: "servinexa-demo-production-fixture",
+    POSTGRES_HOST: "database",
+    POSTGRES_PORT: "5432",
+    POSTGRES_DB: "servinexa_demo",
+    POSTGRES_USER: "servinexa_demo",
+    POSTGRES_PASSWORD: "synthetic-password-" + randomBytes(32).toString("hex"),
+    SERVINEXA_EXECUTION_KEY: randomBytes(32).toString("hex"),
+    SERVINEXA_WHATSAPP_KEY: randomBytes(32).toString("hex"),
+  };
+  afterAll(() => rmSync(directory, { recursive: true, force: true }));
+  it("retains the dedicated resource identities and explicitly provided durable keys", () => {
+    const config = productionConfig(env);
+    expect(config.deployment).toBe(env.DEPLOY_ID);
+    expect(config.database.database).toBe("servinexa_demo");
+    expect(Buffer.from(config.executionKey).toString("hex")).toBe(
+      env.SERVINEXA_EXECUTION_KEY,
+    );
+    expect(config.google.operatorDomains).toEqual(["honestytech.cd"]);
+  });
+  it("enables only explicit isolated Studio signup without changing operator policy", () => {
+    expect(productionConfig(env).customerSignup).toBe(false);
+    expect(
+      productionConfig({ ...env, SERVINEXA_STUDIO_SIGNUP: "isolated" })
+        .customerSignup,
+    ).toBe(true);
+    for (const mode of ["true", "open", "existing-tenant"])
+      expect(() =>
+        productionConfig({ ...env, SERVINEXA_STUDIO_SIGNUP: mode }),
+      ).toThrow("isolated Studio signup");
+  });
+  it("requires explicit private document storage and bounds the retention policy", () => {
+    expect(productionConfig(env).documents).toBeUndefined();
+    expect(
+      productionConfig({
+        ...env,
+        SERVINEXA_DOCUMENTS: "private_postgres",
+        DOCUMENT_RETENTION_DAYS: "90",
+      }).documents,
+    ).toEqual({ retentionDays: 90 });
+    for (const change of [
+      { SERVINEXA_DOCUMENTS: "public" },
+      { DOCUMENT_RETENTION_DAYS: "0" },
+      { DOCUMENT_RETENTION_DAYS: "1.5" },
+      { DOCUMENT_RETENTION_DAYS: "3651" },
+    ])
+      expect(() => productionConfig({ ...env, ...change })).toThrow(
+        "document storage",
+      );
+  });
+  it("rejects demo/development selection, missing or unsafe Google configuration, foreign resources and implicit key fallback", () => {
+    for (const change of [
+      { SERVINEXA_MODE: "private_demo" },
+      { NODE_ENV: "development" },
+      { SERVINEXA_AUTH_MODE: "development" },
+      { SERVINEXA_GOOGLE_AUTH_CONFIG: "" },
+      { POSTGRES_DB: "jobalertPRODdb" },
+      {
+        SERVINEXA_EXECUTION_KEY: "",
+        DEMO_EXECUTION_KEY: env.SERVINEXA_EXECUTION_KEY,
+      },
+      { SERVINEXA_WHATSAPP_KEY: env.SERVINEXA_EXECUTION_KEY },
+    ])
+      expect(() => productionConfig({ ...env, ...change })).toThrow();
+    chmodSync(path, 0o644);
+    try {
+      expect(() => productionConfig(env)).toThrow("protected Google");
+    } finally {
+      chmodSync(path, 0o600);
+    }
+  });
+  it("keeps anonymous chat opt-in and requires real private-document verification storage", () => {
+    expect(productionConfig(env).websiteChat).toBeUndefined();
+    expect(() =>
+      productionConfig({ ...env, SERVINEXA_WEBSITE_CHAT: "public" }),
+    ).toThrow();
+    expect(() =>
+      productionConfig({
+        ...env,
+        SERVINEXA_DOCUMENTS: "private_postgres",
+        SERVINEXA_WEBSITE_CHAT: "true",
+      }),
+    ).toThrow();
+    expect(
+      productionConfig({
+        ...env,
+        SERVINEXA_DOCUMENTS: "private_postgres",
+        SERVINEXA_WEBSITE_CHAT: "public",
+      }).websiteChat,
+    ).toBe(true);
+  });
+});

@@ -1,0 +1,18 @@
+services:
+  api:
+    command: ["node", "dist/bootstrap/meta-server.js"]
+    environment:
+      SERVINEXA_META_CONFIG_FILE: /run/servinexa-meta/connection.json
+      SERVINEXA_META_SECRET_DIRECTORY: /run/servinexa-meta/secrets
+      SERVINEXA_META_PILOT_APPROVED: ${SERVINEXA_META_CONNECTION_ID:?Explicit pilot connection approval required}
+    volumes:
+      - type: bind
+        source: ${SERVINEXA_META_CONFIG_HOST:?Owner-only pilot configuration required}
+        target: /run/servinexa-meta/connection.json
+        read_only: true
+        bind: { create_host_path: false }
+      - type: bind
+        source: ${SERVINEXA_META_SECRETS_HOST:?Owner-only pilot secret directory required}
+        target: /run/servinexa-meta/secrets
+        read_only: true
+        bind: { create_host_path: false }

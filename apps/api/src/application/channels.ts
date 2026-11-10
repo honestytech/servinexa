@@ -1,0 +1,1041 @@
+import {
+  canonicalJson,
+  isNavigationChoice,
+  codePointLength,
+  parseExperience,
+  parseJson,
+  type ChannelBinding,
+  type ChannelConversation,
+  type ChannelInput,
+  type ChannelLocale,
+  type ChannelTranslations,
+  type ControlIdentity,
+  type ConversationChannel,
+  type ConversationInteraction,
+  type ExperienceDocument,
+  type StudioSimulation,
+  type StudioVersion,
+  type WhatsAppInbound,
+  type WhatsAppMessage,
+  type WhatsAppOutbound,
+  type WhatsAppAccountMode,
+  type WhatsAppStatus,
+} from "@servinexa/contracts";
+import type { Interaction } from "@servinexa/runtime";
+import { ControlPlane, ControlRejected } from "./control-plane.js";
+import type { StudioRuntime } from "./control-plane.js";
+import { productionPublication, type ProductionService } from "./production.js";
+import {
+  exactMockResponses,
+  executeChannelTurn,
+  openChannelView,
+  type PreparedChannelTurn,
+} from "./channel-execution.js";
+
+export interface ChannelAccount {
+  id: string;
+  tenant_id: string;
+  mode: WhatsAppAccountMode;
+  credential_ref: string;
+  resume_template: { en: string; fr: string };
+}
+export interface ChannelPublication {
+  tenant_id: string;
+  application_id: string;
+  binding: ChannelBinding;
+  version: StudioVersion;
+}
+export interface ChannelSession {
+  id: string;
+  tenant_id: string;
+  application_id: string;
+  binding: ChannelBinding;
+  version: StudioVersion;
+  channel: ConversationChannel;
+  owner: string;
+  locale: ChannelLocale;
+  started_at: number;
+  expires_at: number;
+  last_sequence: number;
+  last_inbound_at: number;
+  simulation: StudioSimulation;
+  prepared?: PreparedChannelTurn & {
+    message_id: string;
+    digest: string;
+    sequence: number;
+  };
+  last?: ChannelConversation;
+  outbound: Record<string, WhatsAppOutbound>;
+}
+export interface ChannelReceipt {
+  scope: string;
+  message_id: string;
+  digest: string;
+  session_id: string;
+  response?: ChannelConversation | { accepted: true };
+}
+export interface ChannelStore {
+  publication(binding: string): Promise<ChannelPublication | undefined>;
+  accountBinding(account: string): Promise<ChannelPublication | undefined>;
+  outboundSession(
+    account: string,
+    outbound: string,
+  ): Promise<string | undefined>;
+  session<T>(
+    id: string,
+    work: (
+      session: ChannelSession | undefined,
+      save: (
+        session: ChannelSession,
+        receipt?: ChannelReceipt | ChannelReceipt[],
+      ) => Promise<void>,
+      reserve: (receipt: ChannelReceipt) => Promise<ChannelReceipt>,
+    ) => Promise<T>,
+  ): Promise<T>;
+}
+export interface WhatsAppProvider {
+  readonly localOnly: true;
+  send(
+    account: ChannelAccount,
+    message: WhatsAppMessage,
+    idempotencyKey: string,
+    signal: AbortSignal,
+  ): Promise<string>;
+}
+export interface ChannelsOptions {
+  control: ControlPlane;
+  store: ChannelStore;
+  clock: () => number;
+  identify: (purpose: string, value: string) => string;
+  isCredential: (value: string) => boolean;
+  accounts: ReadonlyMap<string, ChannelAccount>;
+  provider: WhatsAppProvider;
+  production?: { service: ProductionService; runtime: StudioRuntime };
+}
+const reject = (status: number, code: string): never => {
+  throw new ControlRejected(status, code);
+};
+const idText = (value: string) => /^[A-Za-z0-9_.:-]{1,128}$/.test(value);
+const localeCheck = (value: string) => value === "en" || value === "fr";
+export function channelSessionId(
+  identify: ChannelsOptions["identify"],
+  channel: string,
+  binding: string,
+  owner: string,
+  external: string,
+) {
+  return identify(
+    "channel.session",
+    channel + ":" + binding + ":" + owner + ":" + external,
+  );
+}
+function prepare(
+  input: ChannelInput | undefined,
+  interaction: Interaction,
+  revision: number,
+  inputDigest?: string,
+): PreparedChannelTurn {
+  const turn: PreparedChannelTurn = { revision };
+  if (!input) return turn;
+  if (interaction.type === "collect" && input.type === "text") {
+    let value: unknown = input.text;
+    if (interaction.input_schema.type !== "string")
+      try {
+        value = parseJson(input.text);
+      } catch {
+        /* Runtime validates the original text. */
+      }
+    turn.event = canonicalJson({ type: "value", value });
+  } else if (interaction.type === "menu" && input.type === "selection")
+    turn.event = canonicalJson({
+      type: "selection",
+      choice_id: input.choice_id,
+    });
+  else if (
+    interaction.type === "confirmation" &&
+    input.type === "confirmation"
+  ) {
+    if (input.confirmed) turn.confirm_digest = inputDigest!;
+    else turn.event = canonicalJson({ type: "confirmation", confirmed: false });
+  } else
+    turn.event = canonicalJson({
+      type: "selection",
+      choice_id: "invalid_input",
+    });
+  return turn;
+}
+function project(
+  interaction: Interaction,
+  session: ChannelSession,
+): ConversationInteraction {
+  const translation =
+    session.binding.translations?.[session.locale]?.[interaction.node_id];
+  const result: ConversationInteraction = {
+    type: interaction.type,
+    message: translation?.message ?? interaction.message,
+    locale: session.locale,
+  };
+  if (interaction.type === "menu")
+    result.choices = interaction.choices.map((choice) => ({
+      ...choice,
+      label: translation?.choices?.[choice.id] ?? choice.label,
+    }));
+  if (interaction.type === "collect")
+    result.input_type = interaction.input_schema.type;
+  if (interaction.type === "end" && interaction.data)
+    result.data = Object.fromEntries(
+      Object.entries(interaction.data).map(([key, value]) => [
+        key,
+        typeof value === "string" ? value : canonicalJson(value, false),
+      ]),
+    );
+  return result;
+}
+export function renderWhatsApp(view: ChannelConversation): WhatsAppMessage {
+  const value = view.interaction;
+  let text =
+    (view.invalid
+      ? value.locale === "fr"
+        ? "Saisie invalide.\n"
+        : "Invalid input.\n"
+      : "") + value.message;
+  if (value.type === "end" && value.data)
+    text +=
+      "\n" +
+      Object.entries(value.data)
+        .map(([key, data]) => key + ": " + data)
+        .join("\n");
+  const replies =
+    value.type === "confirmation"
+      ? [
+          {
+            id: "confirm",
+            title: value.locale === "fr" ? "Confirmer" : "Confirm",
+          },
+          {
+            id: "decline",
+            title: value.locale === "fr" ? "Refuser" : "Decline",
+          },
+        ]
+      : value.choices
+          ?.filter((choice) => choice.enabled)
+          .map((choice) => ({ id: choice.id, title: choice.label }));
+  if (codePointLength(text) > 4096) reject(422, "CHANNEL_RENDER_LIMIT");
+  if (
+    replies?.length &&
+    (!value.choices?.some(isNavigationChoice) ||
+      value.choices.every((choice) => choice.enabled)) &&
+    replies.length <= 3 &&
+    replies.every((reply) => codePointLength(reply.title) <= 20)
+  )
+    return { type: "interactive", text, replies };
+  if (value.choices)
+    text +=
+      "\n" +
+      value.choices
+        .map(
+          (choice, index) =>
+            `${isNavigationChoice(choice) || value.choices!.every((item) => /^[0-9]+$/.test(item.id)) ? choice.id : index + 1}. ${choice.label}${choice.enabled ? "" : value.locale === "fr" ? " (indisponible)" : " (unavailable)"}`,
+        )
+        .join("\n");
+  if (codePointLength(text) > 4096) reject(422, "CHANNEL_RENDER_LIMIT");
+  return { type: "text", text };
+}
+export function validateChannelPresentation(
+  document: ExperienceDocument,
+  translations: ChannelTranslations = {},
+) {
+  const definition = parseExperience(parseJson(document.definition));
+  for (const [nodeId, node] of Object.entries(definition.nodes)) {
+    if (node.type === "decision") continue;
+    if (node.type === "collect") {
+      const minimum =
+        node.validation?.min_length ??
+        definition.variables[node.variable]?.min_length ??
+        0;
+      if (minimum > 2048) reject(422, "CHANNEL_INPUT_LIMIT");
+    }
+    for (const locale of ["en", "fr"] as const) {
+      const translated = translations[locale]?.[nodeId];
+      const text = translated?.message ?? definition.messages[node.message]!;
+      const choices =
+        node.type === "menu"
+          ? node.choices.reduce(
+              (length, choice) =>
+                length +
+                codePointLength(
+                  translated?.choices?.[choice.id] ?? choice.label,
+                ) +
+                25,
+              0,
+            )
+          : 0;
+      const display =
+        node.type === "end"
+          ? (node.display ?? []).reduce((length, name) => {
+              const variable = definition.variables[name]!;
+              return (
+                length +
+                name.length +
+                4 +
+                (variable.type === "string"
+                  ? (variable.max_length ?? 4096)
+                  : 128)
+              );
+            }, 0)
+          : 0;
+      if (codePointLength(text) + choices + display + 80 > 4096)
+        reject(422, "CHANNEL_RENDER_LIMIT");
+    }
+  }
+}
+export class CanonicalChannels {
+  constructor(readonly options: ChannelsOptions) {
+    if (
+      options.production
+        ? options.control.options.identity.development ||
+          options.accounts.size > 0
+        : process.env.NODE_ENV === "production" ||
+          !options.control.options.identity.development ||
+          !options.provider.localOnly
+    )
+      throw new Error("Explicit local channels only");
+  }
+  #local() {
+    if (this.options.production || process.env.NODE_ENV === "production")
+      reject(403, "LOCAL_CHANNELS_ONLY");
+  }
+  #webChat() {
+    if (!this.options.production) this.#local();
+  }
+  #runtime() {
+    return (
+      this.options.production?.runtime ?? this.options.control.options.runtime
+    );
+  }
+  #guard<T>(
+    publication: ChannelPublication,
+    actor: ControlIdentity | undefined,
+    work: () => Promise<T>,
+  ) {
+    if (!this.options.production) return work();
+    if (!actor) reject(401, "AUTH_REQUIRED");
+    return this.options.production.service.execute(publication, actor!, work);
+  }
+  #clean(value: string) {
+    if (
+      !value.isWellFormed() ||
+      codePointLength(value) > 2048 ||
+      this.options.isCredential(value) ||
+      /(?:^Bearer\s|-----BEGIN .*PRIVATE KEY-----|^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$)/i.test(
+        value,
+      )
+    )
+      reject(422, "INVALID_CHANNEL_INPUT");
+  }
+  #identifier(value: string) {
+    return idText(value) && !this.options.isCredential(value);
+  }
+  async bind(
+    actor: ControlIdentity,
+    appId: string,
+    source: {
+      channel: ConversationChannel;
+      version_id: string;
+      name: string;
+      translations?: ChannelTranslations;
+      account_id?: string;
+    },
+  ) {
+    if (this.options.production) {
+      if (source.channel !== "web_chat")
+        reject(403, "PRODUCTION_CHANNEL_UNSUPPORTED");
+    } else this.#local();
+    this.#clean(source.name);
+    if (
+      !source.name.trim() ||
+      source.name.length > 120 ||
+      !["web_chat", "whatsapp"].includes(source.channel)
+    )
+      reject(422, "INVALID_BINDING");
+    const account = source.account_id
+      ? this.options.accounts.get(source.account_id)
+      : undefined;
+    if (
+      source.channel === "whatsapp" &&
+      (!account || account.tenant_id !== actor.tenant_id)
+    )
+      reject(403, "CHANNEL_ACCOUNT_DENIED");
+    if (source.channel === "web_chat" && source.account_id)
+      reject(422, "INVALID_BINDING");
+    return this.options.control.workspace(
+      actor,
+      appId,
+      (workspace) => {
+        const version = workspace.versions.find(
+          (item) => item.id === source.version_id,
+        );
+        if (!version) return reject(404, "NOT_FOUND");
+        if (
+          account &&
+          workspace.bindings.some((item) => item.account_id === account.id)
+        )
+          reject(409, "ACCOUNT_ALREADY_BOUND");
+        const definition = parseExperience(parseJson(version.definition));
+        const translations = source.translations ?? {};
+        for (const [locale, nodes] of Object.entries(translations)) {
+          if (!localeCheck(locale) || !nodes || Object.keys(nodes).length > 128)
+            reject(422, "INVALID_TRANSLATIONS");
+          for (const [id, presentation] of Object.entries(nodes)) {
+            const node = definition.nodes[id];
+            if (
+              !node ||
+              typeof presentation.message !== "string" ||
+              Object.keys(presentation).some(
+                (key) => !["message", "choices"].includes(key),
+              )
+            )
+              return reject(422, "INVALID_TRANSLATIONS");
+            this.#clean(presentation.message);
+            for (const [choice, label] of Object.entries(
+              presentation.choices ?? {},
+            )) {
+              if (
+                node.type !== "menu" ||
+                !node.choices.some((item) => item.id === choice)
+              )
+                return reject(422, "INVALID_TRANSLATIONS");
+              this.#clean(label);
+            }
+          }
+        }
+        validateChannelPresentation(version, translations);
+        const binding: ChannelBinding = {
+          id: this.options.control.options.newId(),
+          name: source.name,
+          channel: source.channel,
+          enabled: !!this.options.production,
+          ...(this.options.production
+            ? { execution_mode: "production" as const }
+            : { local_active: true as const }),
+          version_id: version.id,
+          ...(this.options.production
+            ? {}
+            : {
+                responses: exactMockResponses(workspace, version.capabilities),
+              }),
+          translations: JSON.parse(
+            JSON.stringify(translations),
+          ) as ChannelTranslations,
+          ...(account
+            ? { account_id: account.id, account_mode: account.mode }
+            : {}),
+        };
+        if (this.options.production)
+          productionPublication({
+            tenant_id: workspace.app.tenant_id,
+            application_id: workspace.app.id,
+            binding,
+            version,
+          });
+        workspace.bindings.unshift(binding);
+        workspace.audit.unshift(
+          this.options.control.audit(
+            actor,
+            this.options.production
+              ? "channel.bound.production"
+              : "channel.bound.local",
+            binding.id,
+          ),
+        );
+        return binding;
+      },
+      true,
+      true,
+    );
+  }
+  #actor(session: ChannelSession): ControlIdentity {
+    return {
+      actor_id: session.simulation.actor_id,
+      tenant_id: session.tenant_id,
+      role: "editor",
+      development: !this.options.production,
+      production_allowed: !!this.options.production,
+      session_expires_at: session.expires_at,
+    };
+  }
+  #owner(channel: string, binding: string, subject: string) {
+    return this.options.identify(
+      "channel.owner",
+      channel + ":" + binding + ":" + subject,
+    );
+  }
+  #snapshot(
+    session: ChannelSession,
+    interaction: Interaction,
+    invalid = false,
+  ): ChannelConversation {
+    return {
+      id: session.id,
+      binding_id: session.binding.id,
+      version_id: session.version.id,
+      fingerprint: session.version.fingerprint,
+      sequence: session.last_sequence,
+      interaction: project(interaction, session),
+      invalid,
+      expires_at: session.expires_at,
+      mode: this.options.production ? "production" : "mock",
+    };
+  }
+  async startChat(
+    actor: ControlIdentity,
+    bindingId: string,
+    clientId: string,
+    locale: ChannelLocale,
+  ) {
+    this.#webChat();
+    const publication = await this.options.store.publication(bindingId);
+    if (
+      !publication ||
+      publication.tenant_id !== actor.tenant_id ||
+      publication.binding.channel !== "web_chat"
+    )
+      return reject(404, "NOT_FOUND");
+    if (!this.#identifier(clientId) || !localeCheck(locale))
+      reject(422, "INVALID_CHANNEL_INPUT");
+    const owner = this.#owner("web_chat", bindingId, actor.actor_id);
+    return this.#turn(
+      actor,
+      publication,
+      clientId,
+      owner,
+      locale,
+      "start:" + clientId,
+      0,
+    );
+  }
+  async chat(
+    actor: ControlIdentity,
+    sessionId: string,
+    messageId?: string,
+    sequence?: number,
+    input?: ChannelInput,
+  ) {
+    this.#webChat();
+    return this.options.store
+      .session(sessionId, async (session) => {
+        if (
+          !session ||
+          session.channel !== "web_chat" ||
+          session.tenant_id !== actor.tenant_id ||
+          session.owner !==
+            this.#owner("web_chat", session.binding.id, actor.actor_id)
+        )
+          return reject(404, "NOT_FOUND");
+        if (!messageId) {
+          if (this.options.clock() >= session.expires_at)
+            reject(410, "CONVERSATION_EXPIRED");
+          return this.#guard(
+            {
+              tenant_id: session.tenant_id,
+              application_id: session.application_id,
+              binding: session.binding,
+              version: session.version,
+            },
+            actor,
+            async () => {
+              const view = await openChannelView(
+                this.#runtime(),
+                this.#actor(session),
+                session.simulation,
+              );
+              return this.#snapshot(session, view.outcome.interaction);
+            },
+          );
+        }
+        return session;
+      })
+      .then(async (result) => {
+        if (!("simulation" in result)) return result;
+        return this.#turn(
+          actor,
+          {
+            tenant_id: result.tenant_id,
+            application_id: result.application_id,
+            binding: result.binding,
+            version: result.version,
+          },
+          sessionId,
+          result.owner,
+          result.locale,
+          messageId!,
+          sequence!,
+          input,
+          undefined,
+          sessionId,
+        );
+      });
+  }
+  async #turn(
+    principal: ControlIdentity | undefined,
+    publication: ChannelPublication,
+    externalId: string,
+    owner: string,
+    locale: ChannelLocale,
+    messageId: string,
+    requestedSequence: number | undefined,
+    input?: ChannelInput,
+    inboundAt?: number,
+    existingId?: string,
+    replyTo?: string,
+    eventId?: string,
+  ) {
+    if (
+      !this.#identifier(externalId) ||
+      !this.#identifier(messageId) ||
+      (requestedSequence !== undefined &&
+        (!Number.isInteger(requestedSequence) ||
+          requestedSequence < 0 ||
+          requestedSequence > 255))
+    )
+      reject(422, "INVALID_CHANNEL_INPUT");
+    if (input?.type === "text") this.#clean(input.text);
+    if (
+      input?.type === "selection" &&
+      (!/^[A-Za-z0-9_.-]{1,64}$/.test(input.choice_id) ||
+        this.options.isCredential(input.choice_id))
+    )
+      reject(422, "INVALID_CHANNEL_INPUT");
+    const channel = publication.binding.channel as ConversationChannel;
+    const id =
+      existingId ??
+      channelSessionId(
+        this.options.identify,
+        channel,
+        publication.binding.id,
+        owner,
+        externalId,
+      );
+    const receipt: ChannelReceipt = {
+      scope:
+        channel +
+        ":" +
+        (publication.binding.account_id ?? publication.binding.id),
+      message_id: messageId,
+      session_id: id,
+      digest: this.options.identify(
+        "channel.request",
+        canonicalJson({
+          owner,
+          locale,
+          sequence: requestedSequence ?? null,
+          input: input ?? null,
+          sent_at: inboundAt ?? null,
+          reply_to: replyTo ?? null,
+        }),
+      ),
+    };
+    return this.options.store.session(id, (current, save, reserve) =>
+      this.#guard(publication, principal, async () => {
+        if (
+          current &&
+          (current.owner !== owner ||
+            current.tenant_id !== publication.tenant_id)
+        )
+          reject(404, "NOT_FOUND");
+        if (current && current.locale !== locale)
+          reject(409, "CHANNEL_LOCALE_CONFLICT");
+        const eventReceipt: ChannelReceipt | undefined = eventId
+          ? {
+              ...receipt,
+              scope: "wa.event:" + publication.binding.account_id,
+              message_id: eventId,
+            }
+          : undefined;
+        if (eventReceipt) await reserve(eventReceipt);
+        const previous = await reserve(receipt);
+        if (previous.response) {
+          if (current && eventReceipt)
+            await save(current, {
+              ...eventReceipt,
+              response: previous.response,
+            });
+          return previous.response as ChannelConversation;
+        }
+        const sequence =
+          requestedSequence ??
+          current?.prepared?.sequence ??
+          (current?.last_sequence ?? -1) + 1;
+        if (sequence > 255) reject(409, "CHANNEL_TURN_LIMIT");
+        const now = this.options.clock();
+        const session: ChannelSession = current ?? {
+          id,
+          tenant_id: publication.tenant_id,
+          application_id: publication.application_id,
+          binding: publication.binding,
+          version: publication.version,
+          channel,
+          owner,
+          locale,
+          started_at: now,
+          expires_at: now + (channel === "web_chat" ? 86400 : 604800),
+          last_sequence: -1,
+          last_inbound_at: inboundAt ?? now,
+          outbound: {},
+          simulation: {
+            ...publication.version,
+            id,
+            actor_id: channel + "." + owner,
+            responses: publication.binding.responses ?? {},
+          },
+        };
+        if (now >= session.expires_at) reject(410, "CONVERSATION_EXPIRED");
+        if (sequence !== session.last_sequence + 1)
+          reject(409, "CHANNEL_SEQUENCE_CONFLICT");
+        if (sequence === 0 ? !!input : !input)
+          reject(422, "INVALID_CHANNEL_INPUT");
+        if (session.last?.interaction.type === "end")
+          reject(409, "CONVERSATION_COMPLETED");
+        if (
+          inboundAt !== undefined &&
+          (inboundAt < session.last_inbound_at || inboundAt > now + 30)
+        )
+          reject(409, "CHANNEL_EVENT_ORDER");
+        if (
+          session.prepared &&
+          (session.prepared.message_id !== messageId ||
+            session.prepared.digest !== receipt.digest)
+        )
+          reject(409, "CHANNEL_SEQUENCE_CONFLICT");
+        const actor = this.#actor(session);
+        if (
+          channel === "whatsapp" &&
+          sequence > 0 &&
+          requestedSequence === undefined &&
+          replyTo !==
+            this.options.identify(
+              "channel.outbound",
+              id + ":" + session.last_sequence,
+            )
+        )
+          reject(409, "STALE_INTERACTION");
+        const view = await openChannelView(
+          this.#runtime(),
+          actor,
+          session.simulation,
+        );
+        let normalized = input;
+        if (
+          channel === "whatsapp" &&
+          input?.type === "selection" &&
+          view.outcome.interaction.type === "confirmation" &&
+          ["confirm", "decline"].includes(input.choice_id)
+        )
+          normalized = {
+            type: "confirmation",
+            confirmed: input.choice_id === "confirm",
+          };
+        if (
+          channel === "whatsapp" &&
+          input?.type === "text" &&
+          view.outcome.interaction.type === "menu"
+        ) {
+          const index = /^[1-9][0-9]*$/.test(input.text)
+            ? Number(input.text) - 1
+            : -1;
+          const choices = view.outcome.interaction.choices;
+          const reserved = choices.find(
+            (item) => item.id === input.text && isNavigationChoice(item),
+          );
+          const choice = reserved
+            ? reserved
+            : choices.every((item) => /^[0-9]+$/.test(item.id))
+              ? choices.find((item) => item.id === input.text)
+              : choices[index];
+          normalized = {
+            type: "selection",
+            choice_id: choice?.enabled ? choice.id : "invalid_input",
+          };
+        }
+        if (
+          channel === "whatsapp" &&
+          normalized?.type === "confirmation" &&
+          replyTo !==
+            this.options.identify(
+              "channel.outbound",
+              id + ":" + session.last_sequence,
+            )
+        )
+          reject(409, "STALE_INTERACTION");
+        if (!session.prepared) {
+          session.prepared = {
+            ...prepare(
+              normalized,
+              view.outcome.interaction,
+              view.revision,
+              view.outcome.state.pending?.request.input_digest,
+            ),
+            message_id: messageId,
+            digest: receipt.digest,
+            sequence,
+          };
+          await save(session);
+        }
+        const result = await executeChannelTurn(
+          this.#runtime(),
+          actor,
+          session.simulation,
+          session.prepared,
+          this.options.identify("channel.turn", id + ":" + messageId),
+        );
+        session.last_sequence = sequence;
+        session.last_inbound_at = inboundAt ?? now;
+        session.last = this.#snapshot(
+          session,
+          result.view.outcome.interaction,
+          result.invalid,
+        );
+        if (channel === "whatsapp") {
+          const outboundId = this.options.identify(
+            "channel.outbound",
+            id + ":" + sequence,
+          );
+          session.outbound[outboundId] = {
+            id: outboundId,
+            sequence,
+            message: renderWhatsApp(session.last),
+            status: "queued",
+          };
+        }
+        delete session.prepared;
+        await save(session, [
+          { ...receipt, response: session.last },
+          ...(eventReceipt
+            ? [{ ...eventReceipt, response: session.last }]
+            : []),
+        ]);
+        return session.last;
+      }),
+    );
+  }
+  async inbound(accountId: string, event: WhatsAppInbound) {
+    this.#local();
+    const publication = await this.options.store.accountBinding(accountId);
+    const account = this.options.accounts.get(accountId);
+    if (!publication || !account || account.tenant_id !== publication.tenant_id)
+      return reject(404, "NOT_FOUND");
+    if (
+      !this.#identifier(event.sender) ||
+      !this.#identifier(event.event_id) ||
+      !localeCheck(event.locale) ||
+      !Number.isFinite(event.sent_at)
+    )
+      reject(422, "INVALID_CHANNEL_INPUT");
+    // Sender is scoped to this provider account. It never identifies a USSD/chat customer.
+    const owner = this.#owner(
+      "whatsapp",
+      publication.binding.id,
+      accountId + ":" + event.sender,
+    );
+    const response = await this.#turn(
+      undefined,
+      publication,
+      event.conversation_id,
+      owner,
+      event.locale,
+      event.message_id,
+      event.sequence,
+      event.input,
+      event.sent_at,
+      undefined,
+      event.reply_to,
+      event.event_id,
+    );
+    return {
+      accepted: true as const,
+      conversation_id: response.id,
+      outbound_id: this.options.identify(
+        "channel.outbound",
+        response.id + ":" + response.sequence,
+      ),
+    };
+  }
+  async publishedMockTurn(
+    publication: ChannelPublication,
+    source: {
+      conversation: string;
+      owner: string;
+      message: string;
+      locale: ChannelLocale;
+      sequence: number;
+      sent_at: number;
+      input?: ChannelInput;
+      reply_to?: string;
+    },
+  ) {
+    this.#local();
+    if (
+      publication.binding.channel !== "whatsapp" ||
+      publication.binding.enabled !== false ||
+      publication.binding.local_active ||
+      !publication.binding.account_id
+    )
+      reject(403, "RESTRICTED_MOCK_PUBLICATION_REQUIRED");
+    // Internal mock execution only; native ingress authorization and Graph dispatch are separate.
+    return this.#turn(
+      undefined,
+      publication,
+      source.conversation,
+      source.owner,
+      source.locale,
+      source.message,
+      source.sequence,
+      source.input,
+      source.sent_at,
+      undefined,
+      source.reply_to,
+    );
+  }
+  async #authorized(actor: ControlIdentity, appId: string, sessionId: string) {
+    await this.options.control.workspace(actor, appId, () => undefined, true);
+    return this.options.store.session(sessionId, async (session) => {
+      if (
+        !session ||
+        session.application_id !== appId ||
+        session.tenant_id !== actor.tenant_id ||
+        session.channel !== "whatsapp"
+      )
+        return reject(404, "NOT_FOUND");
+      return session;
+    });
+  }
+  async whatsappSessions(
+    actor: ControlIdentity,
+    appId: string,
+    sessionId: string,
+  ) {
+    this.#local();
+    const session = await this.#authorized(actor, appId, sessionId);
+    return {
+      conversation: session.last,
+      outbound: Object.values(session.outbound),
+    };
+  }
+  async dispatch(
+    actor: ControlIdentity,
+    appId: string,
+    sessionId: string,
+    outboundId: string,
+  ) {
+    this.#local();
+    await this.#authorized(actor, appId, sessionId);
+    return this.options.store.session(sessionId, async (session, save) => {
+      const outbound = session!.outbound[outboundId];
+      if (!outbound) return reject(404, "NOT_FOUND");
+      if (outbound.status !== "queued") return outbound;
+      const account = this.options.accounts.get(session!.binding.account_id!);
+      if (!account || account.tenant_id !== session!.tenant_id)
+        return reject(403, "CHANNEL_ACCOUNT_DENIED");
+      if (
+        Object.values(session!.outbound).some(
+          (item) =>
+            item.sequence < outbound.sequence &&
+            ["queued", "unknown"].includes(item.status),
+        )
+      )
+        reject(409, "OUTBOUND_ORDER");
+      let message = outbound.message;
+      if (this.options.clock() - session!.last_inbound_at >= 86400) {
+        message = {
+          type: "template",
+          name: account.resume_template[session!.locale],
+          locale: session!.locale,
+        };
+        outbound.template_used = true;
+      }
+      // Commit uncertainty before any provider effect. Restart cannot redispatch an ambiguous send.
+      outbound.status = "unknown";
+      await save(session!);
+      const cancellation = new AbortController();
+      const timer = setTimeout(() => cancellation.abort(), 3000);
+      try {
+        const providerId = await Promise.race([
+          this.options.provider.send(
+            account,
+            message,
+            outbound.id,
+            cancellation.signal,
+          ),
+          new Promise<never>((_, reject) =>
+            cancellation.signal.addEventListener(
+              "abort",
+              () => reject(new Error("Local provider timeout")),
+              { once: true },
+            ),
+          ),
+        ]);
+        if (!this.#identifier(providerId)) return outbound;
+        outbound.provider_id = providerId;
+        outbound.status = "sent";
+        await save(session!);
+      } catch {
+        outbound.status = "unknown";
+        delete outbound.provider_id;
+        /* An ambiguous provider outcome remains unknown, never queued. */
+      } finally {
+        clearTimeout(timer);
+      }
+      return outbound;
+    });
+  }
+  async delivery(accountId: string, event: WhatsAppStatus) {
+    this.#local();
+    if (
+      !this.#identifier(event.event_id) ||
+      !this.#identifier(event.provider_id)
+    )
+      reject(422, "INVALID_CHANNEL_INPUT");
+    const sessionId = await this.options.store.outboundSession(
+      accountId,
+      event.outbound_id,
+    );
+    if (!sessionId) return reject(404, "NOT_FOUND");
+    return this.options.store.session(
+      sessionId,
+      async (session, save, reserve) => {
+        const receipt: ChannelReceipt = {
+          scope: "wa.status:" + accountId,
+          message_id: event.event_id,
+          digest: this.options.identify("channel.status", canonicalJson(event)),
+          session_id: sessionId,
+        };
+        const previous = await reserve(receipt);
+        if (previous.response) return { accepted: true as const };
+        const outbound = session!.outbound[event.outbound_id]!;
+        if (
+          outbound.status === "queued" ||
+          !idText(event.provider_id) ||
+          (outbound.provider_id && outbound.provider_id !== event.provider_id)
+        )
+          reject(409, "DELIVERY_CONFLICT");
+        const rank = {
+          queued: 0,
+          unknown: 0,
+          accepted: 1,
+          sent: 2,
+          failed: 2,
+          delivered: 3,
+          read: 4,
+        };
+        if (
+          rank[event.status] > rank[outbound.status] ||
+          (event.status === "failed" && outbound.status === "sent")
+        )
+          outbound.status = event.status;
+        outbound.provider_id = event.provider_id;
+        await save(session!, { ...receipt, response: { accepted: true } });
+        return { accepted: true as const };
+      },
+    );
+  }
+}

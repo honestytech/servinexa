@@ -1,0 +1,148 @@
+services:
+  database:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-ussd}
+      POSTGRES_DB: ${POSTGRES_DB:-ussd}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+  backend:
+    build: .
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      POSTGRES_HOST: database
+      POSTGRES_PORT: "5432"
+      POSTGRES_USER: ${POSTGRES_USER:-ussd}
+      POSTGRES_DB: ${POSTGRES_DB:-ussd}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      REDIS_URL: redis://redis:6379/0
+      CS_ADMIN_TOKEN: ${CS_ADMIN_TOKEN:?Set CS_ADMIN_TOKEN in .env}
+      CS_EDITOR_TOKEN: ${CS_EDITOR_TOKEN:-}
+      CS_VIEWER_TOKEN: ${CS_VIEWER_TOKEN:-}
+      USSD_API_TOKEN: ${USSD_API_TOKEN:-}
+      CUSTOMER_NAME: ${CUSTOMER_NAME:-My workspace}
+      CUSTOMER_ACCOUNTS: ${CUSTOMER_ACCOUNTS:-[]}
+      CONNECTOR_ALLOWED_HOSTS: ${CONNECTOR_ALLOWED_HOSTS:-}
+      OLLAMA_URL: ${OLLAMA_URL:-}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:0.5b}
+      AI_PROVIDER: ${AI_PROVIDER:-ollama}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4.1-mini}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+    ports:
+      - "127.0.0.1:8082:8080"
+    volumes:
+      - customer-documents:/app/data/customer-documents
+    depends_on:
+      database:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    stop_grace_period: 30s
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+  dashboard:
+    build:
+      context: ./web
+      args:
+        API_INTERNAL_URL: http://backend:8080
+    environment:
+      API_INTERNAL_URL: http://backend:8080
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      backend:
+        condition: service_healthy
+  ollama:
+    image: ollama/ollama:latest
+    profiles: ["ai"]
+    volumes:
+      - ollama-data:/root/.ollama
+  operator-api:
+    build: .
+    command: ["python", "-m", "uvicorn", "ussd_app.operator_main:app", "--host", "0.0.0.0", "--port", "8080", "--no-access-log"]
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      POSTGRES_HOST: database
+      POSTGRES_PORT: "5432"
+      POSTGRES_USER: ${POSTGRES_USER:-ussd}
+      POSTGRES_DB: ${POSTGRES_DB:-ussd}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      OIDC_REDIRECT_URI: ${OPERATOR_OIDC_REDIRECT_URI:-}
+      OIDC_CLIENT_ID: ${OPERATOR_OIDC_CLIENT_ID:-}
+    volumes:
+      - customer-documents:/app/data/customer-documents
+    ports:
+      - "127.0.0.1:8084:8080"
+    depends_on:
+      database:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+  operator-dashboard:
+    build:
+      context: .
+      dockerfile: admin-web/Dockerfile
+      args:
+        API_INTERNAL_URL: http://operator-api:8080
+    ports:
+      - "127.0.0.1:3002:3002"
+    depends_on:
+      operator-api:
+        condition: service_healthy
+  prometheus:
+    image: prom/prometheus:v3.2.1
+    profiles: ["observability"]
+    volumes:
+      - ./ops/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "127.0.0.1:9090:9090"
+    depends_on: [backend]
+  grafana:
+    image: grafana/grafana:11.6.0
+    profiles: ["observability"]
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-}
+    entrypoint: ["/bin/sh", "-c", "test -n \"$$GF_SECURITY_ADMIN_PASSWORD\" || { echo 'Set GRAFANA_ADMIN_PASSWORD'; exit 1; }; exec /run.sh"]
+    volumes:
+      - ./ops/grafana-datasource.yml:/etc/grafana/provisioning/datasources/default.yml:ro
+    ports:
+      - "127.0.0.1:3001:3000"
+    depends_on: [prometheus, tempo]
+  tempo:
+    image: grafana/tempo:2.7.2
+    profiles: ["observability"]
+    command: ["-config.file=/etc/tempo.yml"]
+    volumes:
+      - ./ops/tempo.yml:/etc/tempo.yml:ro
+volumes:
+  postgres-data:
+  redis-data:
+  ollama-data:
+  customer-documents:

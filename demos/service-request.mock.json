@@ -1,0 +1,32 @@
+{
+  "experience": {
+    "schema_version": "1.1",
+    "id": "demo.service-request",
+    "name": "Mock service request",
+    "entry": "category",
+    "default_locale": "en",
+    "messages": {"category": "Enter a synthetic category.", "description": "Describe the synthetic request.", "submit": "Confirm this mock submission. No external system will be contacted.", "done": "Mock reference returned; nothing was submitted externally.", "failed": "Mock request cancelled or failed."},
+    "variables": {
+      "category": {"type": "string", "min_length": 1, "max_length": 20, "sensitivity": "internal", "persistence": "conversation"},
+      "description": {"type": "string", "min_length": 8, "max_length": 160, "sensitivity": "internal", "persistence": "conversation"},
+      "reference": {"type": "string", "max_length": 64, "sensitivity": "public", "persistence": "conversation"}
+    },
+    "capability_refs": {"submit": {"id": "demo.submit", "version": "1.0"}},
+    "nodes": {
+      "category": {"type": "collect", "message": "category", "variable": "category", "next": "description"},
+      "description": {"type": "collect", "message": "description", "variable": "description", "next": "submit"},
+      "submit": {"type": "action", "message": "submit", "capability": "submit", "inputs": {"category": "category", "description": "description"}, "outputs": {"reference": "reference"}, "success": "done", "failure": "failed", "authorization": {"permission": "request.submit"}, "confirmation_required": true},
+      "done": {"type": "end", "message": "done", "display": ["reference"]},
+      "failed": {"type": "end", "message": "failed"}
+    }
+  },
+  "capabilities": [{
+    "id": "demo.submit", "contract_version": "1.0",
+    "inputs": {"type": "object", "properties": {"category": {"type": "string", "minLength": 1, "maxLength": 20}, "description": {"type": "string", "minLength": 8, "maxLength": 160}}, "required": ["category", "description"], "additionalProperties": false},
+    "outputs": {"type": "object", "properties": {"reference": {"type": "string", "maxLength": 64}}, "required": ["reference"], "additionalProperties": false},
+    "execution": {"kind": "generic_operation", "operation_id": "mock.acknowledge", "operation_version": "1.0"},
+    "policy": {"effect": "write", "risk": "R1", "confirmation_required": true}
+  }],
+  "responses": {"submit": {"status": "succeeded", "outputs": {"reference": "mock-reference-001"}}},
+  "permissions": ["request.submit"]
+}

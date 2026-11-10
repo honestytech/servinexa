@@ -1,0 +1,288 @@
+import { readFileSync } from "node:fs";
+import { fireEvent, screen, within } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import {
+  canonicalJson,
+  parseExperience,
+  parseExperienceDraft,
+  parseJson,
+  type ExperienceDocument,
+} from "@servinexa/contracts";
+import {
+  addCanvasStep,
+  canvasDefinition,
+  connectStep,
+  deleteCanvasSteps,
+  duplicateCanvasSteps,
+  editCanvas,
+} from "../lib/canvas-editing";
+import { useEditHistory } from "../lib/use-edit-history";
+import CanvasStepEditor from "../components/canvas-step-editor";
+import { render } from "./render";
+
+function fixture(name = "job-alert-shared.mock"): ExperienceDocument {
+  const value = JSON.parse(readFileSync(`../demos/${name}.json`, "utf8"));
+  return {
+    definition: canonicalJson(parseExperience(value.experience)),
+    capabilities: canonicalJson(value.capabilities ?? [], false),
+    canvas: { positions: {}, names: {} },
+  };
+}
+
+describe("canvas draft operations", () => {
+  it("allows disconnected design work without weakening runtime validation or changing the original", () => {
+    const original = fixture();
+    const added = addCanvasStep(
+      original,
+      "menu",
+      { x: 400, y: 80 },
+      "Extra menu",
+    );
+    expect(() =>
+      parseExperience(parseJson(added.document.definition)),
+    ).toThrow();
+    expect(() =>
+      parseExperienceDraft(parseJson(added.document.definition)),
+    ).not.toThrow();
+    expect(canvasDefinition(original).nodes[added.id]).toBeUndefined();
+    let connected = connectStep(
+      added.document,
+      added.id,
+      "choice:0",
+      "welcome",
+    );
+    connected = connectStep(connected, "currency", "choice:0", added.id);
+    expect(() =>
+      parseExperience(parseJson(connected.definition)),
+    ).not.toThrow();
+    expect(canvasDefinition(connected).nodes.currency).toMatchObject({
+      choices: [{ assign: { currency: "CDF" }, target: added.id }, {}],
+    });
+    expect(() =>
+      editCanvas(connected, (definition) => {
+        definition.nodes[added.id] = {
+          type: "collect",
+          message: "missing",
+          variable: "missing",
+          next: "missing",
+        };
+      }),
+    ).toThrow();
+  });
+
+  it("duplicates a selected subgraph with independent messages and internal connections, leaving execution paths untouched", () => {
+    const original = fixture();
+    const result = duplicateCanvasSteps(
+      original,
+      ["welcome", "domain"],
+      {
+        welcome: { x: 290, y: 40 },
+        domain: { x: 580, y: 40 },
+      },
+      "copy",
+    );
+    const definition = canvasDefinition(result.document);
+    expect(definition.nodes[result.ids[0]!]).toMatchObject({
+      type: "menu",
+      choices: [{ target: result.ids[1] }, {}],
+    });
+    expect(definition.nodes.currency).toEqual(
+      canvasDefinition(original).nodes.currency,
+    );
+    expect(definition.nodes[result.ids[0]!]).not.toMatchObject({
+      message: "welcome",
+    });
+    expect(() =>
+      parseExperience(parseJson(result.document.definition)),
+    ).toThrow();
+    const removed = deleteCanvasSteps(result.document, result.ids);
+    expect(canvasDefinition(removed)).toEqual(canvasDefinition(original));
+  });
+
+  it("pastes copied steps after their originals were deleted without reverting later edits", () => {
+    const original = fixture();
+    const copy = duplicateCanvasSteps(
+      original,
+      ["domain"],
+      { domain: { x: 40, y: 80 } },
+      "copy",
+    );
+    const id = copy.ids[0]!;
+    let current = deleteCanvasSteps(copy.document, [id]);
+    current = editCanvas(current, (definition) => {
+      definition.name = "Later work";
+    });
+    const pasted = duplicateCanvasSteps(
+      current,
+      [id],
+      copy.document.canvas.positions,
+      "copy",
+      copy.document,
+    );
+    expect(canvasDefinition(pasted.document).name).toBe("Later work");
+    expect(
+      canvasDefinition(pasted.document).nodes[pasted.ids[0]!],
+    ).toMatchObject({ type: "menu" });
+  });
+
+  it("protects the entry, shared Goodbye and required incoming routes, while removing menu links safely", () => {
+    const original = fixture();
+    expect(() => deleteCanvasSteps(original, ["currency"])).toThrow(
+      /cannot be deleted/,
+    );
+    expect(() => deleteCanvasSteps(original, ["goodbye"])).toThrow(
+      /cannot be deleted/,
+    );
+    const removed = deleteCanvasSteps(original, ["domain"]);
+    expect(canvasDefinition(removed).nodes.welcome).toMatchObject({
+      choices: [{ enabled: false }, {}],
+    });
+    expect(canvasDefinition(removed).variables).toEqual(
+      canvasDefinition(original).variables,
+    );
+    const api = fixture("api-directed-process.mock");
+    expect(() => deleteCanvasSteps(api, ["decide"])).toThrow(
+      /Redirect incoming/,
+    );
+    expect(() => connectStep(api, "request", "next", null)).toThrow(
+      /required route/,
+    );
+    expect(() =>
+      connectStep(api, "decide", "route:accepted", "not-a-step"),
+    ).toThrow();
+  });
+
+  it("reroutes an API output without losing its allowlist, authorization, mappings or failure route", () => {
+    const original = fixture("api-directed-process.mock");
+    const changed = canvasDefinition(
+      connectStep(original, "decide", "route:accepted", "review"),
+    );
+    expect(changed.nodes.decide).toMatchObject({
+      success: "review",
+      failure: "failed",
+      routing: {
+        output: "next_node",
+        targets: { accepted: "review", review: "review" },
+      },
+      authorization: { permission: "process.decide" },
+      inputs: { reference: "reference" },
+      outputs: { message: "message" },
+    });
+    expect(() => parseExperience(changed)).toThrow();
+    expect(() =>
+      addCanvasStep(fixture(), "action", { x: 0, y: 0 }, "API"),
+    ).toThrow(/capability/);
+  });
+});
+
+it("applies canvas text and choice edits without losing shared assignments", () => {
+  const original = fixture();
+  let latest = original;
+  render(
+    <CanvasStepEditor
+      document={original}
+      id="currency"
+      onApply={(document) => {
+        latest = document;
+      }}
+      onClose={() => {}}
+    />,
+  );
+  fireEvent.change(screen.getByLabelText("Step name"), {
+    target: { value: "Choose currency" },
+  });
+  fireEvent.change(screen.getByLabelText("Step message"), {
+    target: { value: "Select a currency" },
+  });
+  fireEvent.change(screen.getAllByLabelText("Choice label")[0]!, {
+    target: { value: "Congolese francs" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Apply step" }));
+  expect(latest.canvas.names.currency).toBe("Choose currency");
+  expect(canvasDefinition(latest).nodes.currency).toMatchObject({
+    choices: [
+      {
+        label: "Congolese francs",
+        assign: { currency: "CDF" },
+        target: "welcome",
+      },
+      {},
+    ],
+  });
+  expect(canvasDefinition(original).messages.currency).not.toBe(
+    "Select a currency",
+  );
+});
+
+it("undoes and redoes transactions, clears redo after a new edit, and resets between documents", () => {
+  function History() {
+    const history = useEditHistory(0);
+    return (
+      <>
+        <output>{history.value}</output>
+        <button onClick={() => history.commit((value) => value + 1)}>
+          Edit
+        </button>
+        <button disabled={!history.canUndo} onClick={() => history.undo()}>
+          Undo
+        </button>
+        <button disabled={!history.canRedo} onClick={() => history.redo()}>
+          Redo
+        </button>
+        <button onClick={() => history.reset(9)}>Load</button>
+      </>
+    );
+  }
+  render(<History />);
+  fireEvent.click(screen.getByText("Edit"));
+  fireEvent.click(screen.getByText("Edit"));
+  fireEvent.click(screen.getByText("Undo"));
+  expect(screen.getByRole("status")).toHaveTextContent("1");
+  fireEvent.click(screen.getByText("Redo"));
+  expect(screen.getByRole("status")).toHaveTextContent("2");
+  fireEvent.click(screen.getByText("Undo"));
+  fireEvent.click(screen.getByText("Edit"));
+  expect(screen.getByText("Redo")).toBeDisabled();
+  fireEvent.click(screen.getByText("Load"));
+  expect(screen.getByRole("status")).toHaveTextContent("9");
+  expect(screen.getByText("Undo")).toBeDisabled();
+});
+
+it("edits choice variables and navigation on the canvas without applying before confirmation", () => {
+  const original = fixture();
+  const apply = vi.fn();
+  render(
+    <CanvasStepEditor
+      document={original}
+      id="currency"
+      onApply={apply}
+      onClose={() => {}}
+    />,
+  );
+  const choice = within(screen.getByRole("group", { name: "Choice 1" }));
+  fireEvent.click(choice.getByText("Set variables on selection"));
+  fireEvent.change(choice.getByRole("combobox", { name: "Variable" }), {
+    target: { value: "currency" },
+  });
+  fireEvent.change(choice.getByRole("textbox", { name: "Value" }), {
+    target: { value: "USD" },
+  });
+  fireEvent.click(choice.getByRole("button", { name: "Set variable" }));
+  fireEvent.click(screen.getByText("Navigation for this step"));
+  fireEvent.click(
+    screen.getByRole("checkbox", { name: "0 · Return to the previous screen" }),
+  );
+  fireEvent.click(screen.getByRole("checkbox", { name: "99 · Goodbye" }));
+  expect(apply).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Apply step" }));
+  expect(apply).toHaveBeenCalledOnce();
+  expect(
+    canvasDefinition(apply.mock.calls[0]![0]).nodes.currency,
+  ).toMatchObject({
+    choices: [{ assign: { currency: "USD" } }, {}],
+    navigation: { history_return: false, goodbye: false },
+  });
+  expect(canvasDefinition(original).nodes.currency).toMatchObject({
+    choices: [{ assign: { currency: "CDF" } }, {}],
+  });
+});

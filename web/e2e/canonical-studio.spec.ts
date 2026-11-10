@@ -1,0 +1,1666 @@
+import { test, expect, type Page } from "@playwright/test";
+import AxeBuilder from "@axe-core/playwright";
+import type { StudioApplication, StudioTemplate } from "@servinexa/contracts";
+import { fixtureMenu } from "../tests/fixtures";
+const adminToken = process.env.SERVINEXA_STUDIO_ADMIN_TOKEN;
+if (!adminToken?.startsWith("fixture-studio-admin-"))
+  throw new Error("Owned development browser fixture required");
+
+test.beforeEach(async ({ page }, info) => {
+  if (info.title.startsWith("automatic localhost sign-in")) return;
+  await page.addInitScript(() => {
+    const url = new URL(window.location.href);
+    if (["/", "/studio", "/portal", "/admin"].includes(url.pathname)) {
+      url.searchParams.set("local_auth", "manual");
+      window.history.replaceState(null, "", url);
+    }
+  });
+});
+
+async function connect(page: Page) {
+  await page
+    .getByLabel("Customer-service bearer token", { exact: true })
+    .fill(adminToken!);
+  await page
+    .getByRole("button", { name: "Connect workspace", exact: true })
+    .click();
+  await expect(page.getByRole("heading", { name: /^My apps/ })).toBeVisible();
+}
+async function navigate(page: Page, name: string) {
+  await expect(page.getByLabel("Switch app", { exact: true })).toBeVisible();
+  if (
+    await page
+      .getByRole("button", { name: "Open navigation", exact: true })
+      .isVisible()
+  )
+    await page
+      .getByRole("button", { name: "Open navigation", exact: true })
+      .click();
+  await page
+    .getByRole("navigation", { name: "Main navigation", exact: true })
+    .getByRole("button", { name, exact: true })
+    .click();
+}
+async function create(
+  page: Page,
+  name: string,
+  template: string | { label: string } = "0",
+) {
+  await page.getByRole("button", { name: "Create app", exact: true }).click();
+  await page.getByLabel("App name", { exact: true }).fill(name);
+  await page
+    .getByLabel("Experience template", { exact: true })
+    .selectOption(template);
+  await expect(
+    page.getByLabel("Assigned shortcode", { exact: true }),
+  ).toHaveCount(0);
+  await page
+    .getByRole("button", { name: "Create draft app", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: `Open workspace for ${name}`, exact: true })
+    .click();
+  await navigate(page, "Menu Studio");
+}
+async function inspect(page: Page) {
+  await page
+    .getByRole("button", { name: "Flow settings", exact: true })
+    .click();
+}
+async function editStep(page: Page, id?: string) {
+  if (id) {
+    await page.getByRole("button", { name: "Fit view", exact: true }).click();
+    await page
+      .locator(`.react-flow__node[data-id="${id}"]`)
+      .getByRole("button", { name: /^Edit / })
+      .click();
+  } else {
+    await showCanvasTools(page);
+    await page
+      .getByRole("button", { name: "Edit selected step", exact: true })
+      .click();
+  }
+}
+async function closeSettings(page: Page) {
+  await page
+    .getByRole("button", { name: "Close flow settings", exact: true })
+    .click();
+  await expect(
+    page.getByRole("dialog", { name: "Flow settings", exact: true }),
+  ).toHaveCount(0);
+}
+async function showCanvasTools(page: Page) {
+  await expect(
+    page.getByRole("region", { name: "Experience canvas", exact: true }),
+  ).toBeVisible();
+  const toggle = page.getByRole("button", {
+    name: "More canvas tools",
+    exact: true,
+  });
+  if (
+    (await toggle.isVisible()) &&
+    (await toggle.getAttribute("aria-expanded")) === "false"
+  )
+    await toggle.click();
+}
+async function save(page: Page) {
+  await page
+    .getByLabel("Draft title", { exact: true })
+    .fill("Experience draft");
+  await page.getByRole("button", { name: "Save draft", exact: true }).click();
+  await expect(
+    page.getByRole("listitem", {
+      name: "Draft saved. Nothing has been published.",
+      exact: true,
+    }),
+  ).toBeVisible();
+}
+async function publish(page: Page) {
+  await page.getByRole("button", { name: "Publish", exact: true }).click();
+  await page.keyboard.press("Tab");
+  expect(
+    await page
+      .getByRole("dialog")
+      .evaluate((dialog) => dialog.contains(document.activeElement)),
+  ).toBe(true);
+  await page
+    .getByRole("button", { name: "Confirm publication", exact: true })
+    .click();
+  await expect(
+    page.getByRole("listitem", {
+      name: "Version 1 published successfully.",
+      exact: true,
+    }),
+  ).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Refresh data", exact: true }),
+  ).toBeEnabled();
+}
+
+test("Studio actions keep contextual icons, readable names and comfortable touch targets", async ({
+  page,
+}) => {
+  await page.goto("/studio");
+  await connect(page);
+  await page
+    .getByRole("button", {
+      name: "Open workspace for JobAlert (4308)",
+      exact: true,
+    })
+    .click();
+  async function checkActions() {
+    const problems = await page
+      .locator(".app-shell button, .flow-settings-drawer button")
+      .evaluateAll((buttons) =>
+        buttons.flatMap((button) => {
+          const bounds = button.getBoundingClientRect();
+          if (
+            !bounds.width ||
+            !bounds.height ||
+            getComputedStyle(button).visibility === "hidden" ||
+            button.closest(
+              '[hidden], [aria-hidden="true"], .react-flow__viewport',
+            )
+          )
+            return [];
+          const name = (
+            button.getAttribute("aria-label") ||
+            button.textContent ||
+            ""
+          ).trim();
+          const issues = [];
+          if (!name) issues.push("missing accessible name");
+          const minimum = button.closest(".modern-studio .graph-panel")
+            ? 36
+            : 44;
+          if (bounds.width < minimum || bounds.height < minimum)
+            issues.push(`touch target smaller than ${minimum}px`);
+          if (
+            button.classList.contains("action-button") &&
+            !button.querySelector("svg")
+          )
+            issues.push("missing action icon");
+          return issues.map((issue) => `${name}: ${issue}`);
+        }),
+      );
+    expect(problems).toEqual([]);
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBeLessThanOrEqual(page.viewportSize()!.width);
+  }
+  for (const section of [
+    "Overview",
+    "Menu Studio",
+    "AI Assistant",
+    "Applications & Actions",
+    "Delivery / Outbox",
+    "Versions / Audit",
+    "App settings",
+  ]) {
+    await navigate(page, section);
+    await checkActions();
+    if (section === "Menu Studio") {
+      await expect(page.locator(".react-flow__attribution")).toHaveCount(0);
+      expect(
+        (await page.locator(".toolbar-actions").boundingBox())!.height,
+      ).toBeLessThanOrEqual(48);
+      await expect(
+        page.getByLabel("Select saved draft", { exact: true }),
+      ).toBeHidden();
+      const graphBounds = (await page.locator(".graph-panel").boundingBox())!;
+      expect(graphBounds.height).toBeGreaterThanOrEqual(
+        page.viewportSize()!.height * 0.7,
+      );
+      await page.locator(".studio-draft-menu > summary").click();
+      await expect(
+        page.getByRole("button", { name: "Reload draft", exact: true }),
+      ).toBeVisible();
+      await checkActions();
+      await page.locator(".studio-draft-menu > summary").press("Escape");
+      await expect(
+        page.getByLabel("Select saved draft", { exact: true }),
+      ).toBeHidden();
+      await editStep(page, "currency");
+      const bindings = page.locator(".choice-variable-bindings").first();
+      await bindings.locator("summary").click();
+      const remove = bindings.getByRole("button", {
+        name: "Remove assignment currency",
+        exact: true,
+      });
+      await remove.scrollIntoViewIfNeeded();
+      await expect(remove).toBeVisible();
+      await expect(remove).toHaveClass(/danger/);
+      const defaultColor = await remove.evaluate(
+        (button) => getComputedStyle(button).color,
+      );
+      await remove.hover();
+      expect(
+        await remove.evaluate((button) => getComputedStyle(button).color),
+      ).toBe(defaultColor);
+      await checkActions();
+      await page.getByRole("button", { name: "Cancel", exact: true }).click();
+      await inspect(page);
+      await page.getByRole("tab", { name: "Variables", exact: true }).click();
+      await page.getByText("New variable", { exact: true }).click();
+      await page
+        .getByRole("button", { name: "Add variable", exact: true })
+        .scrollIntoViewIfNeeded();
+      await checkActions();
+      await closeSettings(page);
+    }
+  }
+});
+
+test("canvas-first editing opens settings on demand, edits steps, supports history and persists the resulting flow", async ({
+  page,
+}, info) => {
+  const name = `Canvas designer ${info.project.name}`;
+  await page.goto("/studio");
+  await connect(page);
+  await create(page, name);
+  const count = await page.locator(".react-flow__node").count();
+  const canvas = page.getByRole("region", {
+    name: "Experience canvas",
+    exact: true,
+  });
+  const entry = (await canvas
+    .locator(".react-flow__node")
+    .filter({
+      has: page.getByText("Entry step", { exact: true }),
+    })
+    .getAttribute("data-id"))!;
+  await expect(
+    page.getByRole("region", { name: "Menu inspector", exact: true }),
+  ).toHaveCount(0);
+  expect(
+    (await page.locator(".graph-panel").boundingBox())!.height,
+  ).toBeGreaterThanOrEqual(480);
+  await expect
+    .poll(() =>
+      canvas
+        .locator(".react-flow__viewport")
+        .evaluate(
+          (element) => new DOMMatrix(getComputedStyle(element).transform).a,
+        ),
+    )
+    .toBeGreaterThanOrEqual(0.75);
+  expect(
+    await canvas
+      .locator(".flow-title")
+      .first()
+      .evaluate((element) => getComputedStyle(element).fontSize),
+  ).toBe("15px");
+  const editControl = canvas.getByRole("button", {
+    name: "Edit selected step",
+    exact: true,
+  });
+  if (info.project.name === "desktop") await expect(editControl).toBeVisible();
+  else await expect(editControl).toBeHidden();
+  const topControls = await page
+    .locator(
+      ".canvas-command-bar > .action-tooltip-target > button, .canvas-command-bar > .canvas-tool-group > .action-tooltip-target > button, .canvas-secondary-tools .canvas-tool-group button, .canvas-header-actions button",
+    )
+    .evaluateAll((buttons) =>
+      buttons.flatMap((button) => {
+        const box = button.getBoundingClientRect();
+        return box.width && box.height
+          ? [
+              {
+                y: box.y + box.height / 2,
+                width: box.width,
+                height: box.height,
+                text: button.textContent?.trim(),
+                name: button.getAttribute("aria-label"),
+              },
+            ]
+          : [];
+      }),
+    );
+  expect(topControls).toHaveLength(info.project.name === "desktop" ? 18 : 9);
+  expect(
+    Math.max(...topControls.map((button) => button.y)) -
+      Math.min(...topControls.map((button) => button.y)),
+  ).toBeLessThanOrEqual(1);
+  expect(
+    topControls.every(
+      (button) =>
+        button.width === 36 &&
+        button.height === 36 &&
+        !button.text &&
+        button.name,
+    ),
+  ).toBe(true);
+  expect((await page.locator(".graph-header").boundingBox())!.height).toBe(0);
+  await canvas.getByRole("button", { name: "Add step", exact: true }).click();
+  await page
+    .getByRole("dialog", { name: "Add step", exact: true })
+    .getByRole("button", { name: "Menu", exact: true })
+    .click();
+  const editor = page.getByRole("dialog", { name: "Edit step", exact: true });
+  await editor.getByLabel("Step name", { exact: true }).fill("Canvas start");
+  await editor
+    .getByLabel("Step message", { exact: true })
+    .fill("Created directly on the canvas.");
+  await editor.getByLabel("Choice label", { exact: true }).fill("Begin");
+  await editor.getByLabel("Next step", { exact: true }).selectOption(entry);
+  await editor
+    .getByRole("button", { name: "Set as entry step", exact: true })
+    .click();
+  await expect(editor).toHaveCount(0);
+  await expect(page.locator(".react-flow__node")).toHaveCount(count + 1);
+  const start = page.locator('.react-flow__node[data-id="menu_1"]');
+  await expect(start).toContainText("Canvas start");
+  await expect(start).toContainText("Created directly on the canvas.");
+  await expect(start).toContainText("Entry step");
+  await page
+    .getByRole("button", { name: "Undo canvas change", exact: true })
+    .click();
+  await expect(start).not.toContainText("Canvas start");
+  await page
+    .getByRole("button", { name: "Redo canvas change", exact: true })
+    .click();
+  await expect(start).toContainText("Canvas start");
+  await canvas.focus();
+  await canvas.press("Control+d");
+  await expect(page.locator(".react-flow__node")).toHaveCount(count + 2);
+  await showCanvasTools(page);
+  await canvas
+    .getByRole("button", { name: "Delete selection", exact: true })
+    .click();
+  const deletion = page.getByRole("dialog", {
+    name: "Delete selected steps",
+    exact: true,
+  });
+  await deletion
+    .getByRole("button", { name: "Delete steps", exact: true })
+    .click();
+  await expect(deletion).toHaveCount(0);
+  await expect(page.locator(".react-flow__node")).toHaveCount(count + 1);
+  await page
+    .getByRole("button", { name: "Undo canvas change", exact: true })
+    .click();
+  await expect(page.locator(".react-flow__node")).toHaveCount(count + 2);
+  await page
+    .getByRole("button", { name: "Undo canvas change", exact: true })
+    .click();
+  await expect(page.locator(".react-flow__node")).toHaveCount(count + 1);
+  await canvas.focus();
+  await canvas.press("Control+c");
+  await canvas.press("Control+v");
+  await expect(page.locator(".react-flow__node")).toHaveCount(count + 2);
+  await canvas.press("Control+z");
+  await expect(page.locator(".react-flow__node")).toHaveCount(count + 1);
+  await canvas
+    .getByRole("button", { name: "Search steps", exact: true })
+    .click();
+  const search = canvas.getByRole("search", {
+    name: "Search steps",
+    exact: true,
+  });
+  await search.getByRole("textbox").fill("Canvas start");
+  await search
+    .getByRole("button", { name: "Canvas start", exact: true })
+    .click();
+  await expect(start).toHaveClass(/selected/);
+  await showCanvasTools(page);
+  await canvas
+    .getByRole("button", { name: "Snap to grid", exact: true })
+    .click();
+  await expect(
+    canvas.getByRole("button", { name: "Snap to grid", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await canvas
+    .getByRole("button", { name: "Toggle minimap", exact: true })
+    .click();
+  await expect(canvas.locator(".react-flow__minimap")).toBeVisible();
+  await canvas.getByRole("button", { name: "Hand tool", exact: true }).click();
+  await expect(
+    canvas.getByRole("button", { name: "Hand tool", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await canvas
+    .getByRole("button", { name: "Select tool", exact: true })
+    .click();
+  await canvas
+    .getByRole("button", { name: "Fullscreen canvas", exact: true })
+    .click();
+  await expect
+    .poll(() => page.evaluate(() => document.fullscreenElement !== null))
+    .toBe(true);
+  await page
+    .getByRole("button", { name: "Flow settings", exact: true })
+    .click();
+  await expect(
+    page.getByRole("dialog", { name: "Flow settings", exact: true }),
+  ).toBeVisible();
+  await closeSettings(page);
+  await page.getByRole("button", { name: "Simulator", exact: true }).click();
+  await expect(
+    page.getByRole("dialog", { name: "Simulator", exact: true }),
+  ).toBeVisible();
+  await page.mouse.click(4, 4);
+  await expect(
+    page.getByRole("dialog", { name: "Simulator", exact: true }),
+  ).toHaveCount(0);
+  await showCanvasTools(page);
+  await canvas
+    .getByRole("button", { name: "Exit fullscreen", exact: true })
+    .click();
+  await expect
+    .poll(() => page.evaluate(() => document.fullscreenElement === null))
+    .toBe(true);
+  await canvas.screenshot({
+    path: info.outputPath(`canvas-designer-${info.project.name}.png`),
+  });
+  await save(page);
+  await page.goto("/studio");
+  await connect(page);
+  await page
+    .getByRole("button", { name: `Open workspace for ${name}`, exact: true })
+    .click();
+  await navigate(page, "Menu Studio");
+  await expect(page.locator(".react-flow__node")).toHaveCount(count + 1);
+  await editStep(page, "menu_1");
+  await expect(
+    page.getByRole("textbox", { name: "Step message", exact: true }),
+  ).toHaveValue("Created directly on the canvas.");
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await inspect(page);
+  const drawer = page.getByRole("dialog", {
+    name: "Flow settings",
+    exact: true,
+  });
+  const bounds = (await drawer.boundingBox())!;
+  expect(bounds.x + bounds.width).toBeCloseTo(
+    page.viewportSize()!.width - 16,
+    0,
+  );
+  await expect(
+    page.getByRole("tab", { name: "Variables", exact: true }),
+  ).toBeVisible();
+  await expect(
+    drawer.getByRole("tab", { name: "Node", exact: true }),
+  ).toHaveCount(0);
+  await expect(drawer.getByLabel("Selected step", { exact: true })).toHaveCount(
+    0,
+  );
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  await drawer.getByRole("textbox").first().focus();
+  await page.keyboard.press("Escape");
+  await expect(drawer).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Flow settings", exact: true }),
+  ).toBeFocused();
+});
+
+test("drawing and removing canvas connections validates incomplete work before save", async ({
+  page,
+}, info) => {
+  const headers = { Authorization: `Bearer ${adminToken}` };
+  const name = `Canvas connections ${info.project.name}`;
+  const creation = await page.request.post(
+    "/servinexa-api/control/api/studio/apps",
+    {
+      headers,
+      data: { name, description: "" },
+    },
+  );
+  expect(creation.status()).toBe(201);
+  const app = (await creation.json()) as StudioApplication;
+  const draft = await page.request.post(
+    `/servinexa-api/control/api/studio/apps/${app.id}/drafts`,
+    {
+      headers,
+      data: {
+        definition: JSON.stringify({
+          schema_version: "1.2",
+          id: "canvas.connections",
+          name,
+          entry: "start",
+          default_locale: "en",
+          messages: { start: "Start", done: "Done" },
+          variables: {},
+          capability_refs: {},
+          navigation: { history_return: false, main_menu_return: false },
+          nodes: {
+            start: {
+              type: "menu",
+              message: "start",
+              choices: [{ id: "1", label: "Continue", target: "done" }],
+            },
+            done: { type: "end", message: "done" },
+          },
+        }),
+        capabilities: "[]",
+        canvas: {
+          names: {},
+          positions: { start: { x: 0, y: 40 }, done: { x: 700, y: 40 } },
+        },
+        title: "Initial connected flow",
+        base_version: 0,
+      },
+    },
+  );
+  expect(draft.status()).toBe(201);
+  await page.goto("/studio");
+  await connect(page);
+  await page
+    .getByRole("button", { name: `Open workspace for ${name}`, exact: true })
+    .click();
+  await navigate(page, "Menu Studio");
+  const canvas = page.getByRole("region", {
+    name: "Experience canvas",
+    exact: true,
+  });
+  await canvas.getByRole("button", { name: "Add step", exact: true }).click();
+  await page
+    .getByRole("dialog", { name: "Add step", exact: true })
+    .getByRole("button", { name: "Menu", exact: true })
+    .click();
+  await page
+    .getByRole("dialog", { name: "Edit step", exact: true })
+    .getByRole("button", { name: "Cancel", exact: true })
+    .click();
+  await expect(
+    page.getByRole("button", { name: "Save draft", exact: true }),
+  ).toBeDisabled();
+  await expect(
+    page.getByRole("button", { name: "Simulator", exact: true }),
+  ).toBeDisabled();
+  await canvas.getByRole("button", { name: "Fit view", exact: true }).click();
+  async function connectHandles(source: string, target: string) {
+    const from = canvas.locator(
+      `.react-flow__node[data-id="${source}"] .react-flow__handle[data-handleid="choice:0"]`,
+    );
+    const to = canvas.locator(
+      `.react-flow__node[data-id="${target}"] .react-flow__handle[data-handleid="in"]`,
+    );
+    await canvas.scrollIntoViewIfNeeded();
+    const a = (await from.boundingBox())!;
+    const b = (await to.boundingBox())!;
+    await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 20 });
+    await page.mouse.up();
+  }
+  await connectHandles("menu_1", "done");
+  await expect(canvas.locator(".react-flow__edge")).toHaveCount(2);
+  await connectHandles("start", "menu_1");
+  await expect(
+    page.getByRole("button", { name: "Simulator", exact: true }),
+  ).toBeEnabled();
+  await page
+    .getByLabel("Draft title", { exact: true })
+    .fill("Canvas connections");
+  await expect(
+    page.getByRole("button", { name: "Save draft", exact: true }),
+  ).toBeEnabled();
+  const edge = canvas.locator(
+    '.react-flow__edge[data-id="start:choice:0:menu_1"]',
+  );
+  await edge.click();
+  await showCanvasTools(page);
+  await canvas
+    .getByRole("button", { name: "Delete selection", exact: true })
+    .click();
+  await expect(canvas.locator(".react-flow__edge")).toHaveCount(1);
+  await expect(
+    page.getByRole("button", { name: "Save draft", exact: true }),
+  ).toBeDisabled();
+  await page
+    .getByRole("button", { name: "Undo canvas change", exact: true })
+    .click();
+  await expect(canvas.locator(".react-flow__edge")).toHaveCount(2);
+  await expect(
+    page.getByRole("button", { name: "Save draft", exact: true }),
+  ).toBeEnabled();
+  await save(page);
+});
+
+for (const kind of ["legacy", "canonical"] as const) {
+  test(`saved ${kind} canvas loads without overlap and keeps dropped node positions`, async ({
+    page,
+  }, info) => {
+    const { importLegacyMenu } = await import("@servinexa/contracts");
+    const headers = { Authorization: `Bearer ${adminToken}` };
+    const templatesResponse = await page.request.get(
+      "/servinexa-api/control/api/studio/templates",
+      { headers },
+    );
+    expect(templatesResponse.ok()).toBe(true);
+    const templates = (await templatesResponse.json()) as {
+      items: StudioTemplate[];
+    };
+    const menu = fixtureMenu();
+    menu.invalid_choice_text = "";
+    const id = "node_usd_welcome_" + "b".repeat(32);
+    menu.nodes[id] = {
+      ...menu.nodes.entry,
+      name: id,
+      title: Array(9).fill("A readable USSD menu message.").join("\n"),
+    };
+    delete menu.nodes.entry;
+    menu.start = id;
+    const document =
+      kind === "legacy"
+        ? importLegacyMenu(menu, "browser-" + crypto.randomUUID(), "en")
+        : templates.items[0];
+    const ids = Object.keys(JSON.parse(document.definition).nodes);
+    const name = `Canvas placement ${kind} ${info.project.name}`;
+    const creation = await page.request.post(
+      "/servinexa-api/control/api/studio/apps",
+      { headers, data: { name, description: "" } },
+    );
+    expect(creation.status()).toBe(201);
+    const app = (await creation.json()) as StudioApplication;
+    const draft = await page.request.post(
+      `/servinexa-api/control/api/studio/apps/${app.id}/drafts`,
+      {
+        headers,
+        data: {
+          definition: document.definition,
+          capabilities: document.capabilities,
+          canvas: {
+            ...document.canvas,
+            positions: Object.fromEntries(
+              ids.map((id) => [id, { x: 0, y: 0 }]),
+            ),
+          },
+          title: "Overlapping imported layout",
+          base_version: 0,
+        },
+      },
+    );
+    expect(draft.status()).toBe(201);
+    await page.goto("/studio");
+    await connect(page);
+    await page
+      .getByRole("button", { name: `Open workspace for ${name}`, exact: true })
+      .click();
+    await navigate(page, "Menu Studio");
+    const canvas = page.getByRole("region", {
+      name: kind === "legacy" ? "Live menu graph" : "Experience canvas",
+      exact: true,
+    });
+    const nodes = canvas.locator(".react-flow__node");
+    await expect(nodes).toHaveCount(ids.length);
+    await expect
+      .poll(() =>
+        nodes.evaluateAll((items) => {
+          const rectangles = items.map((item) => item.getBoundingClientRect());
+          if (rectangles.some((item) => !item.width || !item.height))
+            return true;
+          return rectangles.some((a, index) =>
+            rectangles
+              .slice(index + 1)
+              .some(
+                (b) =>
+                  a.left < b.right &&
+                  a.right > b.left &&
+                  a.top < b.bottom &&
+                  a.bottom > b.top,
+              ),
+          );
+        }),
+      )
+      .toBe(false);
+    if (kind === "legacy")
+      await expect(
+        page.getByRole("textbox", { name: "Friendly name", exact: true }),
+      ).toHaveValue("usd_welcome");
+    const node = nodes.first();
+    const position = () =>
+      node.evaluate((item) => (item as HTMLElement).style.transform);
+    const before = await position();
+    await node.locator(".flow-meta").scrollIntoViewIfNeeded();
+    const header = await node.locator(".flow-meta").boundingBox();
+    expect(header).not.toBeNull();
+    await page.mouse.move(
+      header!.x + header!.width / 2,
+      header!.y + header!.height / 2,
+    );
+    await page.mouse.down();
+    await page.mouse.move(
+      header!.x + header!.width / 2 + 55,
+      header!.y + header!.height / 2 + 30,
+      { steps: 12 },
+    );
+    await page.mouse.up();
+    await expect.poll(position).not.toBe(before);
+    const dropped = await position();
+    await nodes.last().click();
+    await expect.poll(position).toBe(dropped);
+    await save(page);
+    await page.goto("/studio");
+    await connect(page);
+    await page
+      .getByRole("button", { name: `Open workspace for ${name}`, exact: true })
+      .click();
+    await navigate(page, "Menu Studio");
+    await expect(
+      canvas.locator(".react-flow__edge-path").first(),
+    ).toHaveAttribute("d", /C/);
+    await expect.poll(position).toBe(dropped);
+    await canvas.screenshot({
+      path: info.outputPath(`canvas-${kind}-${info.project.name}.png`),
+    });
+  });
+}
+
+test("automatic localhost sign-in keeps portal identities separate and respects sign-out and manual mode", async ({
+  page,
+}) => {
+  await page.goto("/studio");
+  await expect(page.getByRole("heading", { name: /^My apps/ })).toBeVisible();
+  await expect(
+    page.getByLabel("Customer-service bearer token", { exact: true }),
+  ).not.toBeVisible();
+  expect(
+    await page.evaluate(() =>
+      JSON.stringify([
+        Object.entries(localStorage),
+        Object.entries(sessionStorage),
+      ]),
+    ),
+  ).not.toContain("fixture-studio-");
+  await page.reload();
+  await expect(page.getByRole("heading", { name: /^My apps/ })).toBeVisible();
+  if (
+    !(await page
+      .getByRole("button", { name: "Sign out", exact: true })
+      .isVisible())
+  )
+    await page
+      .getByRole("button", { name: "Open navigation", exact: true })
+      .click();
+  await page.getByRole("button", { name: "Sign out", exact: true }).click();
+  await expect(
+    page.getByLabel("Customer-service bearer token", { exact: true }),
+  ).toHaveValue("");
+  await page.goto("/admin");
+  await expect(
+    page.getByRole("button", { name: /^Review / }).first(),
+  ).toBeVisible();
+  await expect(
+    page.getByLabel("Development operator token", { exact: true }),
+  ).not.toBeVisible();
+  expect(
+    await page.evaluate(() =>
+      JSON.stringify([
+        Object.entries(localStorage),
+        Object.entries(sessionStorage),
+      ]),
+    ),
+  ).not.toContain("fixture-studio-");
+  await page.getByRole("button", { name: "Sign out", exact: true }).click();
+  await expect(
+    page.getByLabel("Development operator token", { exact: true }),
+  ).toHaveValue("");
+  await page.goto("/studio?local_auth=manual");
+  await expect(
+    page.getByLabel("Customer-service bearer token", { exact: true }),
+  ).toHaveValue("");
+  await page.goto("/admin?local_auth=manual");
+  await expect(
+    page.getByLabel("Development operator token", { exact: true }),
+  ).toHaveValue("");
+});
+
+test("Servinexa branding preserves legacy French preferences across portal paths", async ({
+  page,
+}) => {
+  await page.context().addCookies([
+    {
+      name: "signal-studio-language",
+      value: "fr",
+      url: process.env.SERVINEXA_STUDIO_URL!,
+    },
+  ]);
+  await page.goto("/studio");
+  await expect(page).toHaveTitle("Servinexa");
+  await expect(page.locator("html")).toHaveAttribute("lang", "fr");
+  await expect
+    .poll(() => page.evaluate(() => localStorage.getItem("servinexa-language")))
+    .toBe("fr");
+  await expect(page.locator("body")).not.toContainText(/signal[ -]?studio/i);
+  await page
+    .getByRole("button", { name: "English — Switch interface to English" })
+    .click();
+  await page.goto("/admin");
+  await expect(page).toHaveTitle("Servinexa · Administration");
+  await expect(page.locator("html")).toHaveAttribute("lang", "en");
+});
+
+test("operator production controls record attested scope and suspend without changing sandbox/provider state", async ({
+  page,
+}) => {
+  test.setTimeout(30000);
+  const operatorToken = process.env.SERVINEXA_STUDIO_OPERATOR_TOKEN!;
+  const grant = {
+    binding_id: "1".repeat(32),
+    version_id: "2".repeat(32),
+    fingerprint: "a".repeat(64),
+  };
+  let state = {
+    configured: true,
+    production_allowed: false,
+    state: "inactive",
+    revision: 0,
+    expires_at: null as number | null,
+    blockers: [] as string[],
+    grants: [] as (typeof grant)[],
+    candidates: [{ ...grant, name: "Synthetic production publication" }],
+  };
+  const changes: Record<string, unknown>[] = [];
+  // Transport-only production UI fixture; the real owned backend remains a sandbox.
+  await page.route(
+    "**/servinexa-api/control/api/platform/tenants/*/production",
+    async (route) => {
+      if (route.request().method() === "POST") {
+        const body = route.request().postDataJSON() as Record<string, unknown>;
+        expect(body.revision).toBe(state.revision);
+        changes.push(body);
+        state = {
+          ...state,
+          revision: state.revision + 1,
+          state: String(body.state),
+          production_allowed: body.state === "active",
+          expires_at:
+            typeof body.expires_at === "number"
+              ? body.expires_at
+              : state.expires_at,
+          grants: body.state === "active" ? [grant] : state.grants,
+        };
+      }
+      await route.fulfill({ json: state });
+    },
+  );
+  page.on("dialog", (dialog) => void dialog.accept());
+  await page.goto("/admin");
+  await page
+    .getByLabel("Development operator token", { exact: true })
+    .fill(operatorToken);
+  await page
+    .getByRole("button", { name: "Connect operator portal", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: /^Review / })
+    .first()
+    .click();
+  await expect(
+    page.getByRole("heading", { name: "Production activation", exact: true }),
+  ).toBeVisible();
+  await page
+    .getByLabel("External verification reference", { exact: true })
+    .fill("synthetic-browser-review");
+  await page
+    .getByLabel("Activation expiry", { exact: true })
+    .fill(new Date(Date.now() + 86400000).toISOString().slice(0, 16));
+  await page
+    .getByRole("textbox", { name: "Reason", exact: true })
+    .fill("Synthetic original evidence and content reviewed");
+  await page
+    .getByRole("button", { name: "Activate selected publication", exact: true })
+    .click();
+  await expect(
+    page.getByText("Production status: Production active", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Production allowed", { exact: true }),
+  ).toBeVisible();
+  expect(changes[0]).toMatchObject({
+    revision: 0,
+    state: "active",
+    evidence_ref: "synthetic-browser-review",
+    grants: [{ binding_id: grant.binding_id, version_id: grant.version_id }],
+  });
+  await page
+    .getByRole("textbox", { name: "Reason", exact: true })
+    .fill("Synthetic browser suspension");
+  await page
+    .getByRole("button", { name: "Suspend production", exact: true })
+    .click();
+  await expect(
+    page.getByText("Production status: Production suspended", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Production blocked", { exact: true }),
+  ).toBeVisible();
+  expect(changes[1]).toEqual({
+    revision: 1,
+    state: "suspended",
+    reason: "Synthetic browser suspension",
+  });
+  await page
+    .getByRole("button", {
+      name: "Français — Passer l’interface en français",
+      exact: true,
+    })
+    .click();
+  await expect(
+    page.getByRole("heading", {
+      name: "Activation en production",
+      exact: true,
+    }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Statut de production: Production suspendue", {
+      exact: true,
+    }),
+  ).toBeVisible();
+});
+
+test("imported 4308 restores in the legacy inspector, graph and server-mediated phone", async ({
+  page,
+}, testInfo) => {
+  await page.goto("/studio");
+  await connect(page);
+  await create(page, "JobAlert browser " + testInfo.project.name, {
+    label: "JobAlert (4308)",
+  });
+  await expect(
+    page.getByRole("heading", { name: "Menu inspector", exact: true }),
+  ).toBeAttached();
+  await expect(
+    page.getByRole("region", { name: "Live menu graph", exact: true }),
+  ).toBeVisible();
+  await expect(page.locator(".app-shell .sidebar .brand")).toBeAttached();
+  await save(page);
+  await page.getByRole("button", { name: "Simulator", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Start preview", exact: true })
+    .click();
+  const preview = page.getByRole("region", {
+    name: "Simulated USSD response",
+    exact: true,
+  });
+  await expect(preview).toContainText("Choisir la devise de paiement");
+  expect(
+    await preview.evaluate(
+      (element) => element.scrollHeight <= element.clientHeight,
+    ),
+  ).toBe(true);
+  const dialPad = page.getByRole("group", {
+    name: "Phone dial pad",
+    exact: true,
+  });
+  await expect(page.getByLabel("Computer local time")).toHaveText(
+    await page.evaluate(() =>
+      new Intl.DateTimeFormat(undefined, {
+        hour: "2-digit",
+        minute: "2-digit",
+      }).format(new Date()),
+    ),
+  );
+  const abcKey = dialPad.getByRole("button", { name: "2 ABC", exact: true });
+  await expect(abcKey.getByText("ABC", { exact: true })).toBeVisible();
+  await expect(
+    dialPad
+      .getByRole("button", { name: "7 PQRS", exact: true })
+      .getByText("PQRS", { exact: true }),
+  ).toBeVisible();
+  const keyBounds = await abcKey.boundingBox();
+  expect(keyBounds?.width).toBeGreaterThanOrEqual(44);
+  expect(keyBounds?.height).toBeGreaterThanOrEqual(44);
+  await abcKey.click();
+  await expect(
+    page.getByRole("textbox", { name: "Simulation input", exact: true }),
+  ).toHaveValue("2");
+  await page
+    .getByRole("button", { name: "Delete last input character", exact: true })
+    .click();
+  await expect(
+    page.getByRole("textbox", { name: "Simulation input", exact: true }),
+  ).toHaveValue("");
+  await page.locator(".simulator-panel .phone").screenshot({
+    path: testInfo.outputPath("phone-keypad-" + testInfo.project.name + ".png"),
+  });
+  for (const [key, name, expected] of [
+    ["1", "1", "Bienvenue sur JobAlert"],
+    ["1", "1", "Choisissez votre domaine"],
+    ["0", "0 +", "Bienvenue sur JobAlert"],
+    ["3", "3 DEF", "Au revoir"],
+  ]) {
+    await dialPad.getByRole("button", { name, exact: true }).click();
+    await expect(
+      page.getByRole("textbox", { name: "Simulation input", exact: true }),
+    ).toHaveValue(key);
+    await page
+      .getByRole("button", { name: "Continue simulation", exact: true })
+      .click();
+    await expect(preview).toContainText(expected);
+  }
+  await expect(preview).toContainText("Session ended. Reset to start again.");
+  await page.getByRole("button", { name: "Done", exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: "Start preview", exact: true }),
+  ).toBeEnabled();
+  await page.keyboard.press("Escape");
+  await page
+    .getByRole("button", { name: "Validate experience", exact: true })
+    .click();
+  await publish(page);
+  await navigate(page, "Applications & Actions");
+  await page
+    .getByLabel("Local USSD code", { exact: true })
+    .fill(testInfo.project.name === "desktop" ? "4308" : "430800");
+  await page
+    .getByRole("button", { name: "Bind local USSD", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: "Start USSD session", exact: true })
+    .click();
+  const interaction = page.getByRole("region", {
+    name: "USSD interaction",
+    exact: true,
+  });
+  await expect(interaction).toContainText("Choisir la devise de paiement");
+  for (const [input, expected] of [
+    ["1", "Bienvenue sur JobAlert"],
+    ["1", "Choisissez votre domaine"],
+    ["0", "Bienvenue sur JobAlert"],
+    ["3", "Au revoir"],
+  ]) {
+    await page.getByLabel("USSD input", { exact: true }).fill(input);
+    await page
+      .getByRole("button", { name: "Send USSD input", exact: true })
+      .click();
+    await expect(interaction).toContainText(expected);
+  }
+  await expect(page.getByText("Session closed", { exact: true })).toBeVisible();
+  await page
+    .getByRole("button", { name: "Replay last USSD request", exact: true })
+    .click();
+  await expect(
+    page.getByLabel("Local USSD usage", { exact: true }),
+  ).toContainText("Local requests: 5.");
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth,
+    ),
+  ).toBe(true);
+});
+
+test("localhost verification uploads and authenticated downloads use the private local file adapter", async ({
+  page,
+}, testInfo) => {
+  await page.goto("/studio");
+  await connect(page);
+  await page
+    .getByRole("button", { name: "Business verification", exact: true })
+    .click();
+  await expect(
+    page.getByRole("heading", { name: "Private documents", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByText(
+      "Private document storage is not enabled. Contact the platform operator.",
+      { exact: true },
+    ),
+  ).toHaveCount(0);
+  const original = Buffer.from(
+    "%PDF-1.7\nSynthetic localhost verification " +
+      testInfo.project.name +
+      "\n%%EOF",
+  );
+  await page.getByLabel("Document file", { exact: true }).setInputFiles({
+    name: "synthetic-local-verification.pdf",
+    mimeType: "application/pdf",
+    buffer: original,
+  });
+  await page
+    .getByRole("button", { name: "Upload private document", exact: true })
+    .click();
+  await expect(
+    page.getByRole("listitem", {
+      name: "Private document uploaded.",
+      exact: true,
+    }),
+  ).toBeVisible();
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    page
+      .locator(".document-row")
+      .last()
+      .getByRole("button", { name: "Download document", exact: true })
+      .click(),
+  ]);
+  const stream = await download.createReadStream();
+  expect(stream).not.toBeNull();
+  const chunks: Buffer[] = [];
+  for await (const chunk of stream!) chunks.push(Buffer.from(chunk));
+  expect(Buffer.concat(chunks)).toEqual(original);
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth,
+    ),
+  ).toBe(true);
+  await testInfo.attach("localhost-private-document-onboarding", {
+    body: await page.screenshot({ fullPage: true }),
+    contentType: "image/png",
+  });
+});
+
+test("action toasts do not resize the canvas and dismiss automatically", async ({
+  page,
+}, info) => {
+  await page.goto("/studio");
+  await connect(page);
+  await create(page, `Toast example ${info.project.name}`);
+  const canvas = page.getByRole("region", {
+    name: "Experience canvas",
+    exact: true,
+  });
+  const before = await canvas.boundingBox();
+  const validate = page.getByRole("button", {
+    name: "Validate experience",
+    exact: true,
+  });
+  await validate.click();
+  const toast = page.getByRole("listitem", {
+    name: "The canonical experience is valid.",
+    exact: true,
+  });
+  await expect(toast).toBeVisible();
+  await expect
+    .poll(() =>
+      toast.locator(".fui-ToastTitle").evaluate((element) => {
+        let opacity = 1;
+        for (
+          let current: Element | null = element;
+          current;
+          current = current.parentElement
+        )
+          opacity *= Number(getComputedStyle(current).opacity);
+        return opacity;
+      }),
+    )
+    .toBe(1);
+  expect(
+    await toast.evaluate((element) => element.contains(document.activeElement)),
+  ).toBe(false);
+  expect(await canvas.boundingBox()).toEqual(before);
+  expect(
+    await toast
+      .locator("..")
+      .evaluate((element) => getComputedStyle(element).position),
+  ).toBe("fixed");
+  const bounds = await toast.boundingBox();
+  expect(bounds!.x).toBeGreaterThanOrEqual(0);
+  expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(
+    page.viewportSize()!.width,
+  );
+  const accessibility = await new AxeBuilder({ page })
+    .include(".fui-Toaster")
+    .exclude("i[data-tabster-dummy]")
+    .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
+    .analyze();
+  expect(accessibility.violations).toEqual([]);
+  await expect(toast).toHaveCount(0, { timeout: 10000 });
+  await validate.click();
+  await expect(toast).toBeVisible();
+  await page
+    .getByRole("button", { name: "Dismiss notification", exact: true })
+    .click();
+  await expect(toast).toHaveCount(0);
+});
+
+test("visual experience, validation, draft, mock result, publication and canonical USSD", async ({
+  page,
+}, testInfo) => {
+  await page.goto("/studio");
+  await connect(page);
+  await create(page, "Synthetic browser application " + testInfo.project.name);
+  await expect(
+    page.getByRole("region", { name: "Experience canvas" }),
+  ).toBeVisible();
+  await editStep(page);
+  await page
+    .getByRole("textbox", { name: "Step message", exact: true })
+    .fill("Enter a browser synthetic identifier.");
+  await page.getByLabel("Step name", { exact: true }).fill("Synthetic input");
+  await page.getByRole("button", { name: "Apply step", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Validate experience", exact: true })
+    .click();
+  await expect(
+    page.getByRole("listitem", {
+      name: "The canonical experience is valid.",
+      exact: true,
+    }),
+  ).toBeVisible();
+  await save(page);
+  await page.locator(".studio-draft-menu > summary").click();
+  await page
+    .getByLabel("Select saved draft", { exact: true })
+    .selectOption({ label: "Experience draft · base v0" });
+  await page.locator(".studio-draft-menu > summary").press("Escape");
+  await page
+    .getByRole("button", { name: "Validate experience", exact: true })
+    .click();
+  const validNotice = page.getByRole("listitem", {
+    name: "The canonical experience is valid.",
+    exact: true,
+  });
+  await expect(validNotice).toHaveCount(1);
+  await expect(validNotice).toBeVisible();
+  await inspect(page);
+  await page.getByRole("tab", { name: "Integrations", exact: true }).click();
+  await page.getByText("Mock capabilities", { exact: true }).click();
+  await page
+    .getByRole("button", { name: "Configure mock capabilities", exact: true })
+    .click();
+  await closeSettings(page);
+  await expect(
+    page.getByRole("listitem", {
+      name: "Mock capabilities configured. No external call was made.",
+      exact: true,
+    }),
+  ).toBeAttached();
+  await page.getByRole("button", { name: "Simulator", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Start preview", exact: true })
+    .click();
+  await expect(
+    page
+      .getByText("Enter a browser synthetic identifier.", { exact: true })
+      .last(),
+  ).toBeVisible();
+  await page.getByLabel("Simulation input", { exact: true }).fill("synthetic");
+  await page
+    .getByRole("button", { name: "Continue simulation", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: "Execute mock operation", exact: true })
+    .click();
+  await expect(
+    page.getByLabel("Execution result", { exact: true }),
+  ).toContainText("available");
+  await page.keyboard.press("Escape");
+  await publish(page);
+  await navigate(page, "Versions / Audit");
+  await expect(
+    page.getByRole("button", {
+      name: "Restore into draft: version 1",
+      exact: true,
+    }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Experience draft", { exact: true }),
+  ).toBeVisible();
+  await navigate(page, "Applications & Actions");
+  await page
+    .getByLabel("Local USSD code", { exact: true })
+    .fill(testInfo.project.name === "desktop" ? "777001" : "777002");
+  await page
+    .getByRole("button", { name: "Bind local USSD", exact: true })
+    .click();
+  await expect(
+    page.getByText("Local binding ready", { exact: true }),
+  ).toBeVisible();
+  await expect(page.locator(".workspace-switch code")).toHaveText(
+    testInfo.project.name === "desktop" ? "777001" : "777002",
+  );
+  await page
+    .getByRole("button", { name: "Start USSD session", exact: true })
+    .click();
+  await expect(
+    page.getByRole("region", { name: "USSD interaction", exact: true }),
+  ).toContainText("Enter a browser synthetic identifier.");
+  await page.getByLabel("USSD input", { exact: true }).fill("synthetic");
+  await page
+    .getByRole("button", { name: "Send USSD input", exact: true })
+    .click();
+  await expect(page.getByText("Session closed", { exact: true })).toBeVisible();
+  await page.getByText("USSD execution result", { exact: true }).click();
+  await expect(
+    page.getByLabel("USSD execution result", { exact: true }),
+  ).toContainText('"status":"available"');
+  await expect(
+    page.getByLabel("Local USSD usage", { exact: true }),
+  ).toContainText("Local requests: 2.");
+  await page
+    .getByRole("button", { name: "Replay last USSD request", exact: true })
+    .click();
+  await expect(
+    page.getByLabel("Local USSD usage", { exact: true }),
+  ).toContainText("Local requests: 2.");
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth,
+    ),
+  ).toBe(true);
+  // Tabster's hidden focus-transfer sentinels are not authored controls; keep all application controls in the scan.
+  const accessibility = await new AxeBuilder({ page })
+    .exclude("i[data-tabster-dummy]")
+    .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
+    .analyze();
+  expect(accessibility.violations).toEqual([]);
+});
+
+test("confirmation, French UI and separate operator authorization", async ({
+  page,
+}) => {
+  await page.goto("/studio");
+  await connect(page);
+  await create(page, "Synthetic write browser " + crypto.randomUUID(), "1");
+  await inspect(page);
+  await page.getByRole("tab", { name: "Integrations", exact: true }).click();
+  await page.getByText("Mock capabilities", { exact: true }).click();
+  await page
+    .getByRole("button", { name: "Configure mock capabilities", exact: true })
+    .click();
+  await closeSettings(page);
+  await page.getByRole("button", { name: "Simulator", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Start preview", exact: true })
+    .click();
+  const simulation = page.getByRole("region", {
+    name: "Simulated USSD response",
+    exact: true,
+  });
+
+  for (const [prompt, input] of [
+    ["Enter a synthetic category.", "synthetic"],
+    ["Describe the synthetic request.", "Synthetic browser request"],
+  ]) {
+    await expect(simulation.getByText(prompt, { exact: true })).toBeVisible();
+    await page.getByLabel("Simulation input", { exact: true }).fill(input);
+    await page
+      .getByRole("button", { name: "Continue simulation", exact: true })
+      .click();
+  }
+  await expect(
+    page.getByRole("button", { name: "Execute mock operation", exact: true }),
+  ).toHaveCount(0);
+  await page
+    .getByRole("button", { name: "Confirm mock operation", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: "Execute mock operation", exact: true })
+    .click();
+  await expect(
+    page.getByLabel("Execution result", { exact: true }),
+  ).toContainText("mock-reference-001");
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: /Français/ }).click();
+  await page
+    .getByRole("button", { name: "Paramètres du parcours", exact: true })
+    .click();
+  await expect(
+    page.getByRole("dialog", { name: "Paramètres du parcours", exact: true }),
+  ).toBeVisible();
+  await page.goto(process.env.SERVINEXA_OPERATOR_URL + "/admin");
+  await page
+    .getByLabel("Jeton opérateur de développement", { exact: true })
+    .fill(adminToken);
+  await page
+    .getByRole("button", {
+      name: "Connecter le portail opérateur",
+      exact: true,
+    })
+    .click();
+  await expect(
+    page.getByText("Une permission opérateur est requise.", { exact: true }),
+  ).toBeVisible();
+});
+
+test("generic process follows the configured API result rather than a hard-coded next step", async ({
+  page,
+}) => {
+  await page.goto("/studio");
+  await connect(page);
+  await create(page, "API process " + crypto.randomUUID(), {
+    label: "API-directed process (mock)",
+  });
+  await editStep(page, "decide");
+  await expect(page.getByLabel("Routing output", { exact: true })).toHaveValue(
+    "next_node",
+  );
+  await expect(
+    page.getByLabel("Next step for review", { exact: true }),
+  ).toHaveValue("review");
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await inspect(page);
+  await page.getByRole("tab", { name: "Integrations", exact: true }).click();
+  await page.getByText("Mock capabilities", { exact: true }).click();
+  await page.getByLabel("Mock responses by capability", { exact: true }).fill(
+    JSON.stringify({
+      "demo.process-decision:1.0": JSON.stringify({
+        next_node: "review",
+        message: "Selected by the configured API result.",
+      }),
+    }),
+  );
+  await page
+    .getByRole("button", { name: "Configure mock capabilities", exact: true })
+    .click();
+  await closeSettings(page);
+  await expect(
+    page.getByRole("listitem", {
+      name: "Mock capabilities configured. No external call was made.",
+      exact: true,
+    }),
+  ).toBeAttached();
+  await page.getByRole("button", { name: "Simulator", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Start preview", exact: true })
+    .click();
+  await page
+    .getByLabel("Simulation input", { exact: true })
+    .fill("process-example");
+  await page
+    .getByRole("button", { name: "Continue simulation", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: "Execute mock operation", exact: true })
+    .click();
+  await expect(
+    page.getByRole("region", { name: "Simulated USSD response", exact: true }),
+  ).toContainText(
+    "Request requires review. Selected by the configured API result.",
+  );
+  await page.mouse.click(5, 5);
+  await expect(
+    page.getByRole("dialog", { name: "Simulator", exact: true }),
+  ).toHaveCount(0);
+});
+
+test("single-origin portal, Studio and base-path administration survive navigation and refresh", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await expect(
+    page.getByLabel("Customer-service bearer token", { exact: true }),
+  ).toBeVisible();
+  await page.goto("/portal");
+  await connect(page);
+  await expect(
+    page.getByRole("heading", { name: "JobAlert (4308)", exact: true }),
+  ).toBeVisible();
+  const name = "Portal application " + crypto.randomUUID();
+  await create(page, name);
+  const appId = await page
+    .getByLabel("Switch app", { exact: true })
+    .inputValue();
+  await page.goto("/studio?application=" + appId);
+  await page.reload();
+  await page
+    .getByLabel("Customer-service bearer token", { exact: true })
+    .fill(adminToken);
+  await page
+    .getByRole("button", { name: "Connect workspace", exact: true })
+    .click();
+  await expect(page.getByLabel("Switch app", { exact: true })).toHaveValue(
+    new URL(page.url()).searchParams.get("application")!,
+  );
+  if (
+    !(await page
+      .getByRole("button", { name: "Sign out", exact: true })
+      .isVisible())
+  )
+    await page
+      .getByRole("button", { name: "Open navigation", exact: true })
+      .click();
+  await page.getByRole("button", { name: "Sign out", exact: true }).click();
+  await expect(
+    page.getByLabel("Customer-service bearer token", { exact: true }),
+  ).toHaveValue("");
+  const preferences = await page.evaluate(() => ({
+    storage: Object.values(localStorage).join(" "),
+    cookies: document.cookie,
+  }));
+  expect(preferences.storage).not.toContain(adminToken);
+  expect(preferences.cookies).toContain("servinexa-language=");
+  expect(preferences.cookies).not.toContain(adminToken);
+  await page.goto("/studio?application=unavailable-in-this-tenant");
+  await page
+    .getByLabel("Customer-service bearer token", { exact: true })
+    .fill(adminToken);
+  await page
+    .getByRole("button", { name: "Connect workspace", exact: true })
+    .click();
+  await expect(
+    page.getByText("The selected application is unavailable in this tenant.", {
+      exact: true,
+    }),
+  ).toBeVisible();
+  await page.goto("/admin");
+  await page.reload();
+  await expect(
+    page.getByRole("heading", {
+      name: "Customer administration",
+      exact: true,
+    }),
+  ).toBeVisible();
+  const assets = await page
+    .locator("script[src]")
+    .evaluateAll((scripts) =>
+      scripts
+        .map((script) => script.getAttribute("src")!)
+        .filter((src) => src.includes("/_next/")),
+    );
+  expect(assets.length).toBeGreaterThan(0);
+  expect(assets.every((src) => src.startsWith("/admin/_next/"))).toBe(true);
+  const operatorToken = process.env.SERVINEXA_STUDIO_OPERATOR_TOKEN;
+  if (!operatorToken?.startsWith("fixture-studio-operator-"))
+    throw new Error("Owned operator fixture required");
+  await page
+    .getByLabel("Development operator token", { exact: true })
+    .fill(adminToken);
+  await page
+    .getByRole("button", { name: "Connect operator portal", exact: true })
+    .click();
+  await expect(
+    page.getByText("Operator permission is required.", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Customer onboarding", exact: true }),
+  ).not.toBeVisible();
+  await page
+    .getByLabel("Development operator token", { exact: true })
+    .fill(operatorToken);
+  await page
+    .getByRole("button", { name: "Connect operator portal", exact: true })
+    .click();
+  await expect(
+    page.getByRole("heading", { name: "Customer onboarding", exact: true }),
+  ).toBeVisible();
+  const directory = await page.request.get(
+    "/admin/servinexa-api/control/api/platform/tenants?limit=50&offset=0",
+    { headers: { Authorization: `Bearer ${operatorToken}` } },
+  );
+  expect(directory.status()).toBe(200);
+  const tenants = (await directory.json()) as {
+    items: { id: string; name: string }[];
+  };
+  expect(tenants.items.length).toBeGreaterThan(0);
+  await expect(
+    page
+      .getByRole("region", { name: "Customer verification queue", exact: true })
+      .getByRole("heading", { name: tenants.items[0]!.name, exact: true }),
+  ).toBeVisible();
+  await page
+    .getByRole("button", { name: "Onboard new customer", exact: true })
+    .click();
+  const tenantName = "Operator customer " + crypto.randomUUID();
+  await page.getByLabel("Business name", { exact: true }).fill(tenantName);
+  await expect(
+    page.getByLabel("Representative email", { exact: true }),
+  ).not.toBeVisible();
+  const creation = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname ===
+        "/admin/servinexa-api/control/api/platform/tenants" &&
+      response.request().method() === "POST",
+  );
+  await page
+    .getByRole("button", { name: "Create tenant", exact: true })
+    .click();
+  const tenantCreationResponse = await creation;
+  expect(tenantCreationResponse.status()).toBe(201);
+  expect(tenantCreationResponse.request().postDataJSON()).toEqual({
+    name: tenantName,
+  });
+  expect(await tenantCreationResponse.json()).toMatchObject({
+    name: tenantName,
+    production_allowed: false,
+  });
+  await expect(
+    page.getByRole("listitem", {
+      name: "Tenant created. Customer profile submission is required; production remains blocked.",
+      exact: true,
+    }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: tenantName, exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Production blocked", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Record user invitation", exact: true }),
+  ).toBeDisabled();
+  await expect(
+    page.getByRole("button", { name: "Grant audited AI credits", exact: true }),
+  ).toBeDisabled();
+  await expect(
+    page.getByRole("button", { name: "View user credit ledger", exact: true }),
+  ).toBeDisabled();
+  await expect(
+    page.getByLabel("Credits to grant", { exact: true }),
+  ).toHaveValue("");
+  await expect(
+    page.getByText(
+      "Paid credit grants, balances, ledgers and reconciliation are unavailable in the canonical API. No credit data is displayed or changed.",
+      { exact: true },
+    ),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Invitation recorded", exact: true }),
+  ).not.toBeVisible();
+  await expect(
+    page.getByLabel("Development customer token", { exact: true }),
+  ).not.toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Record decision", exact: true }),
+  ).not.toBeVisible();
+  await page
+    .getByRole("button", { name: "Back to customers", exact: true })
+    .click();
+  await expect(
+    page
+      .getByRole("region", { name: "Customer verification queue", exact: true })
+      .getByRole("heading", { name: tenantName, exact: true }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Sign out", exact: true }).click();
+  await expect(
+    page.getByLabel("Development operator token", { exact: true }),
+  ).toHaveValue("");
+  const legacy = await page.request.get("/backend/health");
+  expect(legacy.status()).toBe(404);
+  const privateApi = await page.request.get(
+    "/admin/servinexa-api/control/api/platform/tenants",
+  );
+  expect(privateApi.status()).toBe(401);
+});

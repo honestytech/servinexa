@@ -1,0 +1,107 @@
+{
+  "experience": {
+    "schema_version": "1.2",
+    "id": "demo.api-directed-process",
+    "name": "API-directed process (mock)",
+    "entry": "request",
+    "default_locale": "en",
+    "messages": {
+      "request": "Enter a request reference.",
+      "decide": "Checking the configured decision API.",
+      "accepted": "Request accepted. {message}",
+      "review": "Request requires review. {message}",
+      "failed": "The request could not be checked."
+    },
+    "variables": {
+      "reference": {
+        "type": "string",
+        "min_length": 1,
+        "max_length": 32,
+        "sensitivity": "internal",
+        "persistence": "conversation"
+      },
+      "message": {
+        "type": "string",
+        "max_length": 160,
+        "sensitivity": "public",
+        "persistence": "conversation"
+      }
+    },
+    "capability_refs": {
+      "decide": { "id": "demo.process-decision", "version": "1.0" }
+    },
+    "nodes": {
+      "request": {
+        "type": "collect",
+        "message": "request",
+        "variable": "reference",
+        "next": "decide"
+      },
+      "decide": {
+        "type": "action",
+        "message": "decide",
+        "capability": "decide",
+        "inputs": { "reference": "reference" },
+        "outputs": { "message": "message" },
+        "success": "accepted",
+        "failure": "failed",
+        "routing": {
+          "output": "next_node",
+          "targets": { "accepted": "accepted", "review": "review" }
+        },
+        "authorization": { "permission": "process.decide" },
+        "confirmation_required": false
+      },
+      "accepted": { "type": "end", "message": "accepted" },
+      "review": { "type": "end", "message": "review" },
+      "failed": { "type": "end", "message": "failed" }
+    }
+  },
+  "capabilities": [
+    {
+      "id": "demo.process-decision",
+      "contract_version": "1.0",
+      "inputs": {
+        "type": "object",
+        "properties": {
+          "reference": { "type": "string", "minLength": 1, "maxLength": 32 }
+        },
+        "required": ["reference"],
+        "additionalProperties": false
+      },
+      "outputs": {
+        "type": "object",
+        "properties": {
+          "next_node": {
+            "type": "string",
+            "maxLength": 64,
+            "enum": ["accepted", "review"]
+          },
+          "message": { "type": "string", "maxLength": 160 }
+        },
+        "required": ["next_node", "message"],
+        "additionalProperties": false
+      },
+      "execution": {
+        "kind": "http",
+        "integration_revision": "mock.process-decision",
+        "method": "GET",
+        "path": "/decision"
+      },
+      "policy": {
+        "effect": "read",
+        "risk": "R0",
+        "confirmation_required": false
+      }
+    }
+  ],
+  "responses": {
+    "decide": {
+      "status": "succeeded",
+      "outputs": {
+        "next_node": "accepted",
+        "message": "The configured decision returned this result."
+      }
+    }
+  }
+}

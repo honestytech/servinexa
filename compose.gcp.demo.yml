@@ -1,0 +1,139 @@
+x-api: &api
+  platform: ${TARGET_PLATFORM:?Select the verified VM architecture}
+  image: servinexa-demo-api:${APP_VERSION:?Select a unique release tag}
+  build:
+    context: .
+    dockerfile: Dockerfile.typescript
+    target: api
+  environment:
+    NODE_ENV: development
+    SERVINEXA_MODE: private_demo
+    DEPLOY_ID: ${DEPLOY_ID:?Select the isolated deployment}
+    POSTGRES_HOST: database
+    POSTGRES_PORT: "5432"
+    POSTGRES_DB: servinexa_demo
+    POSTGRES_USER: servinexa_demo
+    POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Generate synthetic database credentials}
+    DEMO_ADMIN_TOKEN: ${DEMO_ADMIN_TOKEN:?Generate synthetic admin credentials}
+    DEMO_OPERATOR_TOKEN: ${DEMO_OPERATOR_TOKEN:?Generate synthetic operator credentials}
+    DEMO_CHAT_TOKEN: ${DEMO_CHAT_TOKEN:?Generate synthetic chat credentials}
+    DEMO_CARRIER_TOKEN: ${DEMO_CARRIER_TOKEN:?Generate synthetic carrier credentials}
+    DEMO_EXECUTION_KEY: ${DEMO_EXECUTION_KEY:?Generate a durable demo signing key}
+    DEMO_WHATSAPP_KEY: ${DEMO_WHATSAPP_KEY:?Generate a synthetic webhook key}
+  networks: [demo]
+  read_only: true
+  tmpfs: ["/tmp:rw,noexec,nosuid,size=32m"]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  mem_limit: 512m
+  cpus: 0.75
+  stop_grace_period: 30s
+  logging: &logging
+    driver: json-file
+    options: {max-size: "10m", max-file: "3"}
+
+services:
+  database:
+    platform: ${TARGET_PLATFORM}
+    image: postgres:16-alpine
+    user: "70:70"
+    environment:
+      POSTGRES_USER: servinexa_demo
+      POSTGRES_DB: servinexa_demo
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Generate synthetic database credentials}
+    volumes: [demo-postgres:/var/lib/postgresql/data]
+    networks: [demo]
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=32m
+      - /var/run/postgresql:rw,noexec,nosuid,uid=70,gid=70,mode=0700,size=8m
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 768m
+    cpus: 0.75
+    restart: unless-stopped
+    stop_grace_period: 30s
+    logging: *logging
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U servinexa_demo -d servinexa_demo"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+  migrate:
+    <<: *api
+    pull_policy: never
+    command: ["node", "dist/bootstrap/provision.js"]
+    environment:
+      NODE_ENV: development
+      SERVINEXA_MODE: private_demo
+      DEPLOY_ID: ${DEPLOY_ID}
+      POSTGRES_HOST: database
+      POSTGRES_PORT: "5432"
+      POSTGRES_DB: servinexa_demo
+      POSTGRES_USER: servinexa_demo
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      DEMO_ADMIN_TOKEN: ${DEMO_ADMIN_TOKEN}
+      DEMO_OPERATOR_TOKEN: ${DEMO_OPERATOR_TOKEN}
+      DEMO_CHAT_TOKEN: ${DEMO_CHAT_TOKEN}
+      DEMO_CARRIER_TOKEN: ${DEMO_CARRIER_TOKEN}
+      DEMO_EXECUTION_KEY: ${DEMO_EXECUTION_KEY}
+      DEMO_WHATSAPP_KEY: ${DEMO_WHATSAPP_KEY}
+      DEMO_SCHEMA_APPROVED: ${DEMO_SCHEMA_APPROVED:-}
+    restart: "no"
+  api:
+    <<: *api
+    networks: [demo, ingress]
+    ports: ["127.0.0.1:${API_PORT:?Select a free loopback port}:8080"]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/ready',{signal:AbortSignal.timeout(3000)}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+  studio:
+    platform: ${TARGET_PLATFORM}
+    image: servinexa-demo-studio:${APP_VERSION}
+    build: {context: ., dockerfile: Dockerfile.typescript, target: studio}
+    networks: [ingress]
+    ports: ["127.0.0.1:${STUDIO_PORT:?Select a free loopback port}:3000"]
+    read_only: true
+    tmpfs: ["/tmp:rw,noexec,nosuid,size=32m"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 768m
+    cpus: 0.5
+    restart: unless-stopped
+    stop_grace_period: 30s
+    logging: *logging
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/studio',{signal:AbortSignal.timeout(3000)}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+  operator:
+    platform: ${TARGET_PLATFORM}
+    image: servinexa-demo-operator:${APP_VERSION}
+    build: {context: ., dockerfile: Dockerfile.typescript, target: operator}
+    networks: [ingress]
+    ports: ["127.0.0.1:${OPERATOR_PORT:?Select a free loopback port}:3002"]
+    read_only: true
+    tmpfs: ["/tmp:rw,noexec,nosuid,size=32m"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 512m
+    cpus: 0.5
+    restart: unless-stopped
+    stop_grace_period: 30s
+    logging: *logging
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3002/admin',{signal:AbortSignal.timeout(3000)}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+networks:
+  demo:
+    internal: true
+  ingress:
+volumes:
+  demo-postgres:

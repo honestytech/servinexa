@@ -1,0 +1,12 @@
+services:
+  api:
+    environment:
+      NODE_ENV: production
+      SERVINEXA_MODE: production
+      SERVINEXA_AUTH_MODE: google
+      SERVINEXA_STUDIO_SIGNUP: isolated
+      SERVINEXA_DOCUMENTS: private_postgres
+      DOCUMENT_RETENTION_DAYS: "365"
+      SERVINEXA_WEBSITE_CHAT: ${SERVINEXA_WEBSITE_CHAT:-disabled}
+      SERVINEXA_EXECUTION_KEY: ${DEMO_EXECUTION_KEY:?Retain the existing execution key}
+      SERVINEXA_WHATSAPP_KEY: ${DEMO_WHATSAPP_KEY:?Retain the existing channel key}

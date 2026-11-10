@@ -1,0 +1,121 @@
+export type StudioRole = "admin" | "editor" | "viewer" | "operator";
+export interface ControlIdentity {
+  actor_id: string;
+  tenant_id: string | null;
+  role: StudioRole;
+  development: boolean;
+  production_allowed: boolean;
+  session_expires_at?: number;
+}
+export interface ProductionGrant {
+  binding_id: string;
+  version_id: string;
+  fingerprint: string;
+}
+export interface ProductionStatus {
+  configured: boolean;
+  production_allowed: boolean;
+  state: "inactive" | "active" | "suspended" | "blocked";
+  revision: number;
+  expires_at: number | null;
+  blockers: string[];
+  grants: ProductionGrant[];
+  candidates: (ProductionGrant & {
+    name: string;
+    audience?: "website_visitors";
+    origins?: string[];
+  })[];
+}
+export interface CanvasMetadata {
+  positions: Record<string, { x: number; y: number }>;
+  names: Record<string, string>;
+}
+export interface ExperienceDocument {
+  definition: string;
+  capabilities: string;
+  canvas: CanvasMetadata;
+}
+export interface StudioApplication {
+  id: string;
+  tenant_id: string;
+  name: string;
+  description: string;
+  status: "active" | "archived";
+  version: number;
+  created_at: number;
+}
+export interface StudioDraft extends ExperienceDocument {
+  id: string;
+  title: string;
+  base_version: number;
+  revision: number;
+  status: "draft" | "published";
+  created_at: number;
+}
+export interface StudioVersion extends ExperienceDocument {
+  id: string;
+  draft_id: string;
+  version: number;
+  fingerprint: string;
+  published_by: string;
+  published_at: number;
+}
+export interface ConnectIntegration {
+  id: string;
+  revision: number;
+  name: string;
+  mode: "mock" | "http";
+  capability: string;
+  response: string;
+  configuration: string;
+  approved: false;
+  execution_enabled: false;
+}
+export interface ChannelBinding {
+  website_chat?: {
+    revision: number;
+    enabled: boolean;
+    title: string;
+    origins: string[];
+    privacy_url: string;
+  };
+  id: string;
+  name: string;
+  channel: "ussd" | "whatsapp" | "web_chat";
+  enabled: boolean;
+  execution_mode?: "production";
+  service_key?: string;
+  version_id?: string;
+  local_active?: true;
+  responses?: Record<string, string>;
+  translations?: import("./channels.js").ChannelTranslations;
+  account_id?: string;
+  account_mode?: import("./channels.js").WhatsAppAccountMode;
+}
+export interface StudioSimulation extends ExperienceDocument {
+  id: string;
+  actor_id: string;
+  responses: Record<string, string>;
+}
+export interface StudioAudit {
+  id: string;
+  action: string;
+  actor_id: string;
+  resource_id: string;
+  created_at: number;
+}
+export interface Page<T> {
+  items: T[];
+  total: number;
+  offset: number;
+  limit: number;
+}
+export interface SimulationResponse {
+  id: string;
+  view: string;
+  mode: "mock" | "production";
+}
+export interface StudioTemplate extends ExperienceDocument {
+  name: string;
+  responses: Record<string, string>;
+}

@@ -1,0 +1,240 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { Link2, PhoneCall, RotateCcw } from "lucide-react";
+import {
+  controlMessage,
+  errorMessage,
+  type ControlClient,
+} from "@servinexa/api-client";
+import type {
+  ChannelBinding,
+  ChannelUsage,
+  StudioVersion,
+  UssdFields,
+  UssdSessionResponse,
+} from "@servinexa/contracts";
+import { Badge, Button, Card, Input, Label, MessageBar, Select } from "./ui";
+import { useLocale } from "../lib/i18n";
+import {
+  PhoneChrome,
+  PhoneDialPad,
+  PhoneInput,
+  PhoneSessionActions,
+} from "./phone-simulator";
+
+export default function CanonicalUssdPanel({
+  client,
+  appId,
+  versions,
+  publisher,
+  editable,
+  onBound,
+}: {
+  client: ControlClient;
+  appId: string;
+  versions: StudioVersion[];
+  publisher: boolean;
+  editable: boolean;
+  onBound?: (binding: ChannelBinding) => void;
+}) {
+  const { t } = useLocale();
+  const [code, setCode] = useState("777"),
+    [version, setVersion] = useState(""),
+    [binding, setBinding] = useState<ChannelBinding | null>(null);
+  const [session, setSession] = useState<UssdSessionResponse | null>(null),
+    [request, setRequest] = useState<UssdFields | null>(null);
+  const [input, setInput] = useState(""),
+    [result, setResult] = useState(""),
+    [usage, setUsage] = useState<ChannelUsage | null>(null);
+  const [busy, setBusy] = useState(false),
+    [error, setError] = useState("");
+  useEffect(() => {
+    let active = true;
+    void client
+      .bindings(appId)
+      .then((page) => {
+        const item = page.items.find(
+          (binding) => binding.channel === "ussd" && binding.local_active,
+        );
+        if (active && item) {
+          setBinding(item);
+          setCode(item.service_key!);
+          setVersion(item.version_id!);
+        }
+      })
+      .catch((error) => {
+        if (active) setError(t(controlMessage(errorMessage(error))));
+      });
+    return () => {
+      active = false;
+    };
+  }, [client, appId, t]);
+  async function run(work: () => Promise<void>) {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      await work();
+    } catch (error) {
+      setError(t(controlMessage(errorMessage(error))));
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function send(next: UssdFields) {
+    const response = await client.ussd(appId, next);
+    setSession(response);
+    setRequest(next);
+    setInput("");
+    const [inspect, metered] = await Promise.all([
+      client.ussdSession(appId, response.id),
+      client.usage(appId),
+    ]);
+    setResult(inspect.view);
+    setUsage(metered);
+  }
+  return (
+    <Card as="section" className="card" aria-labelledby="canonical-ussd-title">
+      <h2 id="canonical-ussd-title">{t("Canonical USSD · local only")}</h2>
+      <p>
+        {t(
+          "Bind an immutable publication and simulate a carrier session. No telecom or provider is activated.",
+        )}
+      </p>
+      {error && <MessageBar className="alert error">{error}</MessageBar>}
+      <Label htmlFor="ussd-version">{t("USSD published version")}</Label>
+      <Select
+        id="ussd-version"
+        value={version || versions[0]?.id || ""}
+        disabled={busy || !!binding || !publisher}
+        onChange={(event) => setVersion(event.target.value)}
+      >
+        {!versions.length && (
+          <option value="">{t("Publish a local version first")}</option>
+        )}
+        {versions.map((item) => (
+          <option key={item.id} value={item.id}>
+            {t("Local version {0}", { 0: String(item.version) })}
+          </option>
+        ))}
+      </Select>
+      <Label htmlFor="ussd-code">{t("Local USSD code")}</Label>
+      <Input
+        id="ussd-code"
+        value={code}
+        disabled={busy || !!binding || !publisher}
+        onChange={(event) => setCode(event.target.value)}
+      />
+      <div className="button-row">
+        <Button
+          icon={<Link2 />}
+          disabled={busy || !publisher || !versions.length || !!binding}
+          onClick={() =>
+            void run(async () => {
+              const created = await client.bindUssd(
+                appId,
+                version || versions[0]!.id,
+                code,
+              );
+              setBinding(created);
+              onBound?.(created);
+            })
+          }
+        >
+          {t("Bind local USSD")}
+        </Button>
+        {binding && <Badge>{t("Local binding ready")}</Badge>}
+        <Button
+          icon={<PhoneCall />}
+          disabled={busy || !editable || !binding}
+          onClick={() =>
+            void run(async () => {
+              setResult("");
+              setSession(null);
+              await send({
+                SEQUENCE: "0",
+                END_OF_SESSION: "FALSE",
+                LANGUAGE: "ENG",
+                SESSION_ID: "studio-" + crypto.randomUUID(),
+                SERVICE_KEY: binding!.service_key!,
+                USSD_BODY: "",
+                MOBILE_NUMBER: "243000000000",
+              });
+            })
+          }
+        >
+          {t("Start USSD session")}
+        </Button>
+      </div>
+      {session && (
+        <section aria-label={t("USSD interaction")}>
+          <PhoneChrome active>
+            <div className="phone-screen" aria-live="polite" tabIndex={0}>
+              <pre>{session.response.USSD_BODY}</pre>
+            </div>
+            <Badge>
+              {session.response.END_OF_SESSION === "TRUE"
+                ? t("Session closed")
+                : t("Session open")}
+            </Badge>
+            {session.response.END_OF_SESSION === "FALSE" && (
+              <PhoneInput
+                label={t("USSD input")}
+                sendLabel={t("Send USSD input")}
+                value={input}
+                disabled={busy || !editable}
+                onChange={setInput}
+                onSend={() =>
+                  void run(() =>
+                    send({
+                      ...request!,
+                      SEQUENCE: String(Number(request!.SEQUENCE) + 1),
+                      USSD_BODY: input,
+                    }),
+                  )
+                }
+              />
+            )}
+            <PhoneSessionActions
+              ended={session.response.END_OF_SESSION === "TRUE"}
+              disabled={busy}
+              onCancel={() => {
+                setSession(null);
+                setRequest(null);
+                setInput("");
+              }}
+            />
+            <PhoneDialPad
+              disabled={
+                busy || !editable || session.response.END_OF_SESSION === "TRUE"
+              }
+              onKey={(key) => setInput((value) => value + key)}
+            />
+          </PhoneChrome>
+          <Button
+            icon={<RotateCcw />}
+            disabled={busy || !request || !editable}
+            onClick={() => void run(() => send(request!))}
+          >
+            {t("Replay last USSD request")}
+          </Button>
+        </section>
+      )}
+      {usage && (
+        <p aria-label={t("Local USSD usage")}>
+          {t("Local requests: {0}. Sessions: {1}. Billing is disabled.", {
+            0: usage.requests,
+            1: usage.sessions,
+          })}
+        </p>
+      )}
+      {result && (
+        <details>
+          <summary>{t("USSD execution result")}</summary>
+          <pre aria-label={t("USSD execution result")}>{result}</pre>
+        </details>
+      )}
+    </Card>
+  );
+}

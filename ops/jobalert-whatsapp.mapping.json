@@ -1,0 +1,15 @@
+{
+  "business_application": "JobAlert",
+  "published_application_name": "JobAlert deployment verification",
+  "tenant_id": "default",
+  "application_id": "b1d1afa8534044e59b346d5c26681333",
+  "version_id": "c6138b302c134c2389707887e0bbb068",
+  "version_number": 1,
+  "fingerprint": "2e7f99e4ef1775b59c100ec864ccf22d2589509603983eabb9072a965552d254",
+  "definition_id": "legacy-4308",
+  "locale": "fr",
+  "existing_ussd_binding_id": "01d3ea96c06e4b62a1a79878205ddec0",
+  "service_key": "4308",
+  "capabilities": "mock",
+  "max_turns": 2
+}

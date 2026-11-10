@@ -1,0 +1,86 @@
+{
+  "name": "JobAlert",
+  "start": "currency",
+  "invalid_choice_text": "",
+  "closing_text": "Merci d'avoir utilise notre service JobAlert. Au revoir !",
+  "variables": {
+    "cdf_daily": "1000",
+    "cdf_weekly": "5120",
+    "cdf_monthly": "15360",
+    "usd_weekly": "2.0",
+    "usd_monthly": "6.0"
+  },
+  "nodes": {
+    "currency": {
+      "title": "Choisir la devise de paiement :",
+      "choices": [
+        {"input": "1", "label": "CDF (Franc Congolais)", "target": "welcome"},
+        {"input": "2", "label": "USD (Dollar Americain)", "target": "node_usd_welcome_b0946cdaaa6c447681cfccf4532c3f06"},
+        {"input": "0", "label": "Retour", "target": "currency"}
+      ]
+    },
+    "welcome": {
+      "title": "Bienvenue sur JobAlert",
+      "choices": [
+        {"input": "1", "label": "S'abonner au service", "target": "domain"},
+        {"input": "2", "label": "Se desabonner", "target": null, "enabled": false},
+        {"input": "3", "label": "Quitter", "target": "goodbye"}
+      ]
+    },
+    "domain": {
+      "title": "Choisissez votre domaine :",
+      "choices": [
+        {"input": "1", "label": "FIN et MKTG", "target": "validity_cdf"},
+        {"input": "2", "label": "TECH et IT", "target": "validity_cdf"},
+        {"input": "3", "label": "SANTE", "target": "validity_cdf"},
+        {"input": "4", "label": "DROIT et RH", "target": "validity_cdf"},
+        {"input": "5", "label": "ADMIN et EDUC", "target": "validity_cdf"},
+        {"input": "0", "label": "Retour", "target": "welcome"}
+      ]
+    },
+    "node_usd_welcome_b0946cdaaa6c447681cfccf4532c3f06": {
+      "title": "Bienvenue sur JobAlert",
+      "choices": [
+        {"input": "1", "label": "S'abonner au service", "target": "node_usd_domain_b433bb1ef1f140b3a1a0272bf38c9c81"},
+        {"input": "2", "label": "Se desabonner", "target": null, "enabled": false},
+        {"input": "3", "label": "Quitter", "target": "goodbye"}
+      ]
+    },
+    "node_usd_domain_b433bb1ef1f140b3a1a0272bf38c9c81": {
+      "title": "Choisissez votre domaine :",
+      "choices": [
+        {"input": "1", "label": "FIN et MKTG", "target": "validity_usd"},
+        {"input": "2", "label": "TECH et IT", "target": "validity_usd"},
+        {"input": "3", "label": "SANTE", "target": "validity_usd"},
+        {"input": "4", "label": "DROIT et RH", "target": "validity_usd"},
+        {"input": "5", "label": "ADMIN et EDUC", "target": "validity_usd"},
+        {"input": "0", "label": "Retour", "target": "node_usd_welcome_b0946cdaaa6c447681cfccf4532c3f06"}
+      ]
+    },
+    "validity_cdf": {
+      "title": "Choisir la validite JobAlert (CDF) :",
+      "choices": [
+        {"input": "1", "label": "Journalier ({cdf_daily} CDF)", "target": "payment_cdf_daily"},
+        {"input": "2", "label": "Hebdomadaire ({cdf_weekly} CDF)", "target": null, "enabled": false},
+        {"input": "3", "label": "Mensuel ({cdf_monthly} CDF)", "target": null, "enabled": false},
+        {"input": "0", "label": "Retour", "target": "currency"}
+      ]
+    },
+    "validity_usd": {
+      "title": "Choisir la validite JobAlert (USD) :",
+      "choices": [
+        {"input": "1", "label": "Hebdomadaire ({usd_weekly} USD)", "target": null, "enabled": false},
+        {"input": "2", "label": "Mensuel ({usd_monthly} USD)", "target": null, "enabled": false},
+        {"input": "0", "label": "Retour", "target": "currency"}
+      ]
+    },
+    "payment_cdf_daily": {
+      "title": "JobAlert : Entrez votre code secret PIN on l'ecran qui va s'afficher pour payer {cdf_daily} CDF.",
+      "end_of_session": true
+    },
+    "goodbye": {
+      "title": "Merci d'avoir utilise notre service JobAlert. Au revoir !",
+      "end_of_session": true
+    }
+  }
+}

@@ -1,0 +1,91 @@
+x-api: &api
+  image: signalstudio-api:${APP_VERSION:-local}
+  env_file: ${GCP_ENV_FILE:-.env.gcp}
+  environment: &production
+    AUTH_MODE: production
+    ALLOW_LEGACY_OPERATOR: "false"
+  extra_hosts:
+    - "host.docker.internal:host-gateway"
+  restart: unless-stopped
+  stop_grace_period: 30s
+  healthcheck:
+    test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=3)"]
+    interval: 10s
+    timeout: 5s
+    retries: 5
+
+services:
+  migrate:
+    <<: *api
+    command: ["python", "-m", "alembic", "upgrade", "head"]
+    restart: "no"
+    healthcheck:
+      disable: true
+
+  backend:
+    <<: *api
+    build: .
+    environment:
+      <<: *production
+      REDIS_URL: ""
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  dashboard:
+    image: signalstudio-customer-web:${APP_VERSION:-local}
+    build:
+      context: ./web
+      args:
+        API_INTERNAL_URL: http://backend:8080
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+
+  operator-api:
+    <<: *api
+    command: ["python", "-m", "uvicorn", "ussd_app.operator_main:app", "--host", "0.0.0.0", "--port", "8080", "--no-access-log"]
+    environment:
+      <<: *production
+      OIDC_CLIENT_ID: ${OPERATOR_OIDC_CLIENT_ID:?Set OPERATOR_OIDC_CLIENT_ID}
+      OIDC_CLIENT_SECRET: ${OPERATOR_OIDC_CLIENT_SECRET:-}
+      OIDC_REDIRECT_URI: ${OPERATOR_OIDC_REDIRECT_URI:?Set OPERATOR_OIDC_REDIRECT_URI}
+      OIDC_OPERATOR_EMAIL_DOMAINS: ${OIDC_OPERATOR_EMAIL_DOMAINS:?Set OIDC_OPERATOR_EMAIL_DOMAINS}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  operator-dashboard:
+    image: signalstudio-operator-web:${APP_VERSION:-local}
+    build:
+      context: .
+      dockerfile: admin-web/Dockerfile
+      args:
+        API_INTERNAL_URL: http://operator-api:8080
+    restart: unless-stopped
+    depends_on:
+      operator-api:
+        condition: service_healthy
+
+  proxy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      CUSTOMER_DOMAIN: ${CUSTOMER_DOMAIN:?Set CUSTOMER_DOMAIN}
+      OPERATOR_DOMAIN: ${OPERATOR_DOMAIN:?Set OPERATOR_DOMAIN}
+      GATEWAY_DOMAIN: ${GATEWAY_DOMAIN:?Set GATEWAY_DOMAIN}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./ops/Caddyfile.gcp:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - dashboard
+      - operator-dashboard
+
+volumes:
+  caddy-data:
+  caddy-config:

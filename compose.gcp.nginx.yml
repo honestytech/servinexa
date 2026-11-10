@@ -1,0 +1,17 @@
+services:
+  dashboard:
+    ports:
+      - "127.0.0.1:3100:3000"
+
+  operator-dashboard:
+    ports:
+      - "127.0.0.1:3102:3002"
+
+  proxy:
+    profiles:
+      - standalone-caddy
+
+networks:
+  default:
+    name: signalstudio-app
+    external: true

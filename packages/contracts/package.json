@@ -1,0 +1,9 @@
+{
+  "name": "@servinexa/contracts",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "exports": { ".": { "servinexa-source": "./src/index.ts", "types": "./dist/index.d.ts", "import": "./dist/index.js" } },
+  "scripts": { "typecheck": "tsc --noEmit", "build": "tsc -p tsconfig.build.json" },
+  "dependencies": { "@sinclair/typebox": "0.34.41", "@noble/hashes": "1.8.0", "ajv": "8.17.1" }
+}

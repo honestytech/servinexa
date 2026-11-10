@@ -1,0 +1,97 @@
+[
+  {"name":"read restart, committed fence and duplicate result","steps":[
+    {"op":"create"},{"op":"advance"},{"op":"restart"},{"op":"get"},{"op":"claim","actor":"worker"},
+    {"op":"dispatch","actor":"worker","consume":false},{"op":"dispatch","actor":"worker"},
+    {"op":"dispatch","actor":"worker"},{"op":"result","actor":"worker"},{"op":"restart"},
+    {"op":"result","actor":"worker","duplicate":true},{"op":"get"}
+  ]},
+  {"name":"tenant and actor isolation before reads","steps":[
+    {"op":"create"},{"op":"advance"},{"op":"get","actor":"outsider"},{"op":"get","actor":"other_actor"},
+    {"op":"advance","actor":"outsider","turn":"attack"},{"op":"get"}
+  ]},
+  {"name":"unauthorized owner stays awaiting authorization","steps":[
+    {"op":"create","actor":"denied"},{"op":"advance","actor":"denied"},
+    {"op":"claim","actor":"worker"},{"op":"authorize","actor":"denied"},{"op":"get","actor":"denied"}
+  ]},
+  {"name":"resource-scoped grants reject other resources","steps":[
+    {"op":"create"},{"op":"advance","value":"not-owned"},{"op":"claim","actor":"worker"},{"op":"get"}
+  ]},
+  {"name":"write confirmation, expiration, replay and renewal","steps":[
+    {"op":"create","workflow":"service-request"},{"op":"advance"},{"op":"advance","turn":"second","value":"Synthetic description"},
+    {"op":"advance","turn":"bypass","type":"confirmation","value":true},{"op":"authorize"},
+    {"op":"issue","input_digest":"0000000000000000000000000000000000000000000000000000000000000000"},
+    {"op":"issue","ttl":10},{"op":"clock","value":1011},{"op":"authorize"},
+    {"op":"issue","ttl":10},{"op":"authorize"},{"op":"authorize"},{"op":"clock","value":1022},
+    {"op":"claim","actor":"worker"},{"op":"issue"},{"op":"authorize"},{"op":"restart"},
+    {"op":"claim","actor":"worker"},{"op":"dispatch","actor":"worker"},
+    {"op":"result","actor":"worker","outputs":{"reference":"mock-reference-001"}}
+  ]},
+  {"name":"confirmation cannot transfer across invocations or actors","steps":[
+    {"op":"create","workflow":"service-request","cid":"first"},{"op":"advance","cid":"first"},
+    {"op":"advance","cid":"first","turn":"second","value":"Synthetic description"},
+    {"op":"create","workflow":"service-request","cid":"second"},{"op":"advance","cid":"second"},
+    {"op":"advance","cid":"second","turn":"second","value":"Synthetic description"},
+    {"op":"issue","cid":"first"},{"op":"authorize","cid":"second","evidence":"first"},
+    {"op":"authorize","cid":"first","actor":"other_actor"},{"op":"authorize","cid":"first"}
+  ]},
+  {"name":"lost mock response remains unknown without retry","steps":[
+    {"op":"create"},{"op":"advance"},{"op":"lost","actor":"worker"},{"op":"restart"},
+    {"op":"get"},{"op":"claim","actor":"worker"},{"op":"reconcile","actor":"reconciler"},{"op":"get"}
+  ]},
+  {"name":"expired claim recovers across restart and accepts authenticated late result","steps":[
+    {"op":"create"},{"op":"advance"},{"op":"claim","actor":"worker","lease":5},
+    {"op":"clock","value":1006},{"op":"restart"},{"op":"recover","actor":"reconciler"},
+    {"op":"claim","actor":"worker"},{"op":"result","actor":"worker"},{"op":"get"}
+  ]},
+  {"name":"invalid outputs and forged duplicate signatures are atomic","steps":[
+    {"op":"create"},{"op":"advance"},{"op":"claim","actor":"worker"},
+    {"op":"result","actor":"worker","outputs":{"status":"invalid"}},{"op":"get"},
+    {"op":"result","actor":"worker","bad_signature":true},{"op":"get"},
+    {"op":"result","actor":"worker"},{"op":"result","actor":"worker","duplicate":true,"bad_signature":true},
+    {"op":"result","actor":"worker","status":"failed","outputs":{},"patch":{"error_code":"PROVIDER_FAILED"}}
+  ]},
+  {"name":"definitive failure follows failure transition","steps":[
+    {"op":"create"},{"op":"advance"},{"op":"claim","actor":"worker"},
+    {"op":"result","actor":"worker","status":"failed","outputs":{},"patch":{"error_code":"PROVIDER_FAILED"}},{"op":"get"}
+  ]},
+  {"name":"intermediate receipts stay durable and unknown is sticky","steps":[
+    {"op":"create"},{"op":"advance"},{"op":"claim","actor":"worker"},
+    {"op":"result","actor":"worker","status":"pending","outputs":{}},{"op":"result","actor":"worker","duplicate":true},
+    {"op":"result","actor":"worker","status":"unknown","outputs":{},"patch":{"error_code":"OUTCOME_UNKNOWN"}},
+    {"op":"restart"},{"op":"result","actor":"worker","duplicate":true},
+    {"op":"result","actor":"worker","status":"pending","outputs":{},"patch":{"error_code":"OUTCOME_UNKNOWN"}},
+    {"op":"claim","actor":"worker"},{"op":"reconcile","actor":"reconciler"}
+  ]},
+  {"name":"authorization revocation stops dispatch but not late accounting","steps":[
+    {"op":"create"},{"op":"advance"},{"op":"claim","actor":"worker"},{"op":"revoke"},
+    {"op":"dispatch","actor":"worker"},{"op":"result","actor":"worker"},{"op":"get"}
+  ]},
+  {"name":"signed results are not role or claim authority","steps":[
+    {"op":"create"},{"op":"advance"},{"op":"claim","actor":"worker"},
+    {"op":"result","actor":"customer"},{"op":"result","actor":"outsider"},
+    {"op":"result","actor":"worker","claim_token":"wrong"},{"op":"result","actor":"worker"}
+  ]},
+  {"name":"duplicate turns replay current state and stale revisions reject","steps":[
+    {"op":"create"},{"op":"advance","revision":1},{"op":"get"},{"op":"advance","revision":1},
+    {"op":"advance","revision":1,"value":"changed"},{"op":"advance","turn":"other","revision":1},
+    {"op":"create"},{"op":"get"}
+  ]},
+  {"name":"customer decline commits failure with zero attempts","steps":[
+    {"op":"create","workflow":"service-request"},{"op":"advance"},{"op":"advance","turn":"second","value":"Synthetic description"},
+    {"op":"advance","type":"confirmation","value":false,"turn":"decline"},{"op":"restart"},{"op":"get"}
+  ]},
+  {"name":"confirmation, leases and integration declarations are bounded","steps":[
+    {"op":"create"},{"op":"advance"},{"op":"issue"},{"op":"issue","ttl":0},
+    {"op":"claim","actor":"worker","lease":0},{"op":"claim","actor":"worker"},
+    {"op":"dispatch","actor":"worker","integration":"invalid"},{"op":"dispatch","actor":"worker","claim_token":"wrong"}
+  ]},
+  {"name":"credential-like values never enter state","steps":[
+    {"op":"create"},{"op":"advance","value":"Bearer synthetic-fixture-text"},{"op":"get"},
+    {"op":"get","actor":"unknown"}
+  ]},
+  {"name":"schema 1.0 remains durable and serializable","steps":[
+    {"op":"create","workflow":"incident-intake"},{"op":"advance","value":"facility"},
+    {"op":"advance","value":"Synthetic description","turn":"second"},{"op":"advance","value":3,"turn":"third"},
+    {"op":"restart"},{"op":"get"}
+  ]}
+]

@@ -1,0 +1,86 @@
+import Fastify from "fastify";
+import { ContractError } from "@servinexa/contracts";
+import { ControlPlane, ControlRejected, type ControlVerifier } from "./application/control-plane.js";
+import { ExecutionRejected } from "./application/authorization.js";
+import { registerControlPlane } from "./http/control-plane.js";
+import { registerUssd, type DevelopmentCarrierIdentity } from "./http/ussd.js";
+import { UssdFault, type CanonicalUssd } from "./application/ussd.js";
+import type { PlatformService } from "./application/platform.js";
+import type { CanonicalChannels } from "./application/channels.js";
+import { registerWhatsAppWebhook, type WhatsAppWebhookVerifier } from "./http/channels.js";
+import { registerPublicWebsiteChat } from "./http/website-chat.js";
+import type { WebsiteChat } from "./application/website-chat.js";
+
+export interface LocalPlatformOptions {
+  websiteChat?: WebsiteChat;
+  ussd?: CanonicalUssd;
+  carrier?: DevelopmentCarrierIdentity;
+  platform?: PlatformService;
+  channels?: CanonicalChannels;
+  whatsapp?: WhatsAppWebhookVerifier;
+  chatIdentity?: ControlVerifier;
+}
+export function createApp(
+  control?: ControlPlane,
+  local: LocalPlatformOptions = {},
+) {
+  const app = Fastify({
+    logger: false,
+    bodyLimit: 800 * 1024,
+    ajv: {
+      customOptions: {
+        coerceTypes: false,
+        removeAdditional: false,
+        useDefaults: false,
+      },
+    },
+  });
+  app.setErrorHandler((error, _request, reply) => {
+    if (error instanceof UssdFault)
+      return reply
+        .code(error.status === 200 ? error.code : error.status)
+        .send({ error: "USSD_PROTOCOL_ERROR" });
+    if (error instanceof ControlRejected)
+      return reply.code(error.status).send({ error: error.code });
+    if (error instanceof ExecutionRejected)
+      return reply
+        .code(
+          ["AUTH_REQUIRED", "ACCESS_DENIED", "FORBIDDEN"].includes(
+            error.message,
+          )
+            ? 403
+            : 409,
+        )
+        .send({ error: error.message });
+    if (error instanceof ContractError)
+      return reply.code(422).send({ error: "INVALID_CONTRACT" });
+    const failure = error as {
+      validation?: unknown;
+      statusCode?: number;
+      code?: string;
+    };
+    if (failure.validation)
+      return reply.code(422).send({ error: "INVALID_REQUEST" });
+    if (
+      failure.statusCode &&
+      failure.statusCode >= 400 &&
+      failure.statusCode < 500
+    )
+      return reply.code(failure.statusCode).send({ error: "INVALID_REQUEST" });
+    return reply.code(503).send({ error: "CONTROL_PLANE_UNAVAILABLE" });
+  });
+  app.get("/health", async () => ({
+    status: "ok",
+    phase: "migration-foundation",
+  }));
+  if (control)
+    void app.register(async (scoped) =>
+      registerControlPlane(scoped, control, local),
+    );
+  if (local.ussd && local.carrier)
+    void registerUssd(app, local.ussd, local.carrier);
+  if (local.channels && local.whatsapp)
+    void registerWhatsAppWebhook(app, local.channels, local.whatsapp);
+  if (local.websiteChat) void registerPublicWebsiteChat(app, local.websiteChat);
+  return app;
+}

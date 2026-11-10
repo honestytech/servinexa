@@ -1,0 +1,13 @@
+packages:
+  - apps/*
+  - packages/*
+  - web
+  - admin-web
+injectWorkspacePackages: true
+syncInjectedDepsAfterScripts:
+  - build
+allowBuilds:
+  esbuild: true
+overrides:
+  react: 19.2.0
+  react-dom: 19.2.0

@@ -1,0 +1,12 @@
+services:
+  api:
+    environment:
+      SERVINEXA_AUTH_MODE: google
+      SERVINEXA_GOOGLE_AUTH_CONFIG: /run/servinexa/google-auth.json
+    volumes:
+      - type: bind
+        source: ${SERVINEXA_GOOGLE_CONFIG_HOST:?Select an approved protected Google configuration}
+        target: /run/servinexa/google-auth.json
+        read_only: true
+        bind:
+          create_host_path: false

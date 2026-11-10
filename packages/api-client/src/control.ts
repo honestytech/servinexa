@@ -1,0 +1,379 @@
+import {
+  canonicalJson,
+  type ConnectIntegration,
+  type ControlIdentity,
+  type ExperienceDocument,
+  type InputEvent,
+  type Page,
+  type SimulationResponse,
+  type StudioApplication,
+  type StudioAudit,
+  type StudioDraft,
+  type StudioTemplate,
+  type StudioVersion,
+  type ChannelBinding,
+  type ChannelUsage,
+  type UssdFields,
+  type UssdSessionResponse,
+  type ChannelConversation,
+  type ChannelInput,
+  type ChannelLocale,
+  type ChannelTranslations,
+  type ConversationChannel,
+  type WhatsAppOutbound,
+} from "@servinexa/contracts";
+import { ApiError } from "./api.js";
+
+export function controlMessage(code: string): string {
+  const messages: Record<string, string> = {
+    INVALID_WEBSITE_ORIGIN: "Enter an exact public HTTPS website origin without paths or wildcards.",
+    INVALID_WEBSITE_SETTINGS: "Check the chat title, allowed websites and company privacy notice URL.",
+    WEBSITE_SETTINGS_CONFLICT: "The website connection changed. Reload before continuing.",
+    WEBSITE_CHAT_UNAVAILABLE: "Anonymous website chat is not configured by the platform operator.",
+    WEBSITE_ORIGIN_DENIED: "This website is not allowed to use the chat.",
+    WEBSITE_CHAT_PAUSED: "This website connection is paused.",
+    WEBSITE_CHAT_QUOTA: "The website chat is busy. Please try again shortly.",
+    WEBSITE_CHAT_BUSY: "The website chat is busy. Please try again shortly.",
+    LOCAL_API_UNAVAILABLE: "The local API is unavailable.",
+    EXPERIENCE_VALID: "The canonical experience is valid.",
+    DRAFT_SAVED: "Draft saved. Nothing was published.",
+    MOCK_CONFIGURED: "Mock capabilities configured. No external call was made.",
+    LOCAL_VERSION_PUBLISHED:
+      "Immutable local version published. Production remains disabled.",
+    TENANT_IDENTITY_REQUIRED: "A tenant identity is required.",
+    OPERATOR_REQUIRED: "Operator permission is required.",
+    APPLICATION_NOT_FOUND:
+      "The selected application is unavailable in this tenant.",
+    INVALID_CONTRACT: "The canonical contract is invalid.",
+    INVALID_REQUEST: "The request is invalid.",
+    INVALID_CAPABILITIES: "The capabilities are invalid.",
+    INVALID_MOCK_OUTPUT: "The mock output is invalid.",
+    CONTROL_PLANE_UNAVAILABLE: "The control plane is unavailable.",
+    AUTH_REQUIRED: "Sign-in is required.",
+    FORBIDDEN: "Your role does not permit this action.",
+    CONFIGURE_EXACT_MOCK_CAPABILITY:
+      "Configure a mock matching the exact capability contract.",
+    VERSION_CONFLICT: "The version changed. Reload before continuing.",
+    DRAFT_CONFLICT: "The draft changed. Reload before continuing.",
+    SECRET_PAYLOAD: "Credentials are forbidden in experience documents.",
+    HTTP_ACTIVATION_DISABLED: "HTTP provider execution is disabled.",
+    INVALID_HTTP_CONFIGURATION: "The HTTP configuration is unsafe or invalid.",
+    INVALID_BINDING: "Choose a valid local code and published version.",
+    USSD_PROTOCOL_ERROR:
+      "The USSD request is invalid, closed, expired or out of sequence.",
+    OIDC_DISABLED: "OIDC provider activation is disabled.",
+    PRODUCTION_NOT_ALLOWED:
+      "Production access is inactive, expired, suspended or no longer approved.",
+    PRODUCTION_NOT_CONFIGURED:
+      "Production composition is not configured. Activation is unavailable.",
+    PRODUCTION_PREREQUISITES_REQUIRED:
+      "Complete verification, valid evidence and a Google-bound administrator before activation.",
+    PRODUCTION_PUBLICATION_UNSUPPORTED:
+      "Choose an eligible production Web Chat publication without external capabilities.",
+    PRODUCTION_CHANNEL_UNSUPPORTED:
+      "This channel is not supported by the production composition.",
+    ACTIVATION_CONFLICT:
+      "Production approval changed. Reload before continuing.",
+    INVALID_ACTIVATION:
+      "Check the verification reference, publication and expiry. Activation cannot exceed 30 days or evidence validity.",
+    SANDBOX_COMPOSITION_REQUIRED:
+      "Author simulation is available only in the separate sandbox composition.",
+    VERIFICATION_REQUIRED: "Current business verification is required.",
+    INCOMPLETE_PROFILE: "Complete the business profile.",
+    DOCUMENTS_REQUIRED:
+      "Current required verification documents are missing or expired.",
+    PRIVATE_DOCUMENTS_UNAVAILABLE:
+      "Private document storage is not enabled. Contact the platform operator.",
+    INVALID_DOCUMENT:
+      "Choose a valid PDF, PNG or JPEG of at most 5 MB with a future expiry.",
+    DOCUMENT_QUOTA_EXCEEDED:
+      "Document storage is full. Remove an obsolete document before uploading another.",
+    DOCUMENT_NOT_FOUND: "This private document is unavailable.",
+    DOCUMENT_RETENTION_EXPIRED: "The document retention period has ended.",
+    ONBOARDING_CONFLICT: "Verification changed. Refresh before continuing.",
+    SUBMISSION_LOCKED:
+      "Verification is under review. Editing is locked until a decision.",
+    BOUND_ADMIN_REQUIRED: "A Google-bound tenant administrator is required.",
+    ACTIVATION_EXPIRED: "Production approval has expired.",
+    VERIFICATION_CHANGED: "Verification changed after production approval.",
+    PUBLICATION_CHANGED: "An approved publication or binding changed.",
+    USSD_CODE_IN_USE:
+      "This local USSD code is already bound. Choose another code.",
+  };
+  return messages[code] ?? code;
+}
+
+export class ControlClient {
+  constructor(
+    private readonly token: string,
+    private readonly base = "/servinexa-api",
+  ) {}
+  private document(value: ExperienceDocument): ExperienceDocument {
+    return {
+      definition: value.definition,
+      capabilities: value.capabilities,
+      canvas: value.canvas,
+    };
+  }
+  async request<T>(
+    path: string,
+    data?: unknown,
+    method = data === undefined ? "GET" : "POST",
+  ): Promise<T> {
+    const response = await fetch(this.base + "/control/api" + path, {
+      method,
+      headers: {
+        Authorization: `Bearer ${this.token}`,
+        ...(data === undefined ? {} : { "Content-Type": "application/json" }),
+      },
+      ...(data === undefined ? {} : { body: JSON.stringify(data) }),
+      cache: "no-store",
+      redirect: "error",
+    });
+    const result = (await response.json()) as T & { error?: string };
+    if (!response.ok)
+      throw new ApiError(
+        response.status,
+        result.error ?? "CONTROL_PLANE_UNAVAILABLE",
+      );
+    return result;
+  }
+  identity() {
+    return this.request<ControlIdentity>("/platform/me");
+  }
+  async upload<T>(path: string, file: File): Promise<T> {
+    const response = await fetch(this.base + "/control/api" + path, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${this.token}`,
+        "Content-Type": file.type,
+      },
+      body: file,
+      cache: "no-store",
+      redirect: "error",
+    });
+    const result = (await response.json()) as T & { error?: string };
+    if (!response.ok)
+      throw new ApiError(
+        response.status,
+        controlMessage(result.error ?? "CONTROL_PLANE_UNAVAILABLE"),
+      );
+    return result;
+  }
+  async download(path: string, filename: string) {
+    const response = await fetch(this.base + "/control/api" + path, {
+      headers: { Authorization: `Bearer ${this.token}` },
+      cache: "no-store",
+      redirect: "error",
+    });
+    if (!response.ok) {
+      const error = (await response.json()) as { error?: string };
+      throw new ApiError(
+        response.status,
+        controlMessage(error.error ?? "DOCUMENT_NOT_FOUND"),
+      );
+    }
+    const url = URL.createObjectURL(await response.blob()),
+      link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+  bindChannel(
+    app: string,
+    channel: ConversationChannel,
+    version_id: string,
+    translations: ChannelTranslations = {},
+    account_id?: string,
+    name = "Local " + channel,
+  ) {
+    return this.request<ChannelBinding>(
+      `/connect/apps/${app}/channel-bindings`,
+      {
+        channel,
+        version_id,
+        name,
+        translations,
+        ...(account_id ? { account_id } : {}),
+      },
+    );
+  }
+  startChat(binding_id: string, client_id: string, locale: ChannelLocale) {
+    return this.request<ChannelConversation>(
+      "/channels/web-chat/conversations",
+      { binding_id, client_id, locale },
+    );
+  }
+  chat(id: string) {
+    return this.request<ChannelConversation>(
+      `/channels/web-chat/conversations/${id}`,
+    );
+  }
+  chatInput(
+    id: string,
+    message_id: string,
+    sequence: number,
+    input: ChannelInput,
+  ) {
+    return this.request<ChannelConversation>(
+      `/channels/web-chat/conversations/${id}/messages`,
+      { message_id, sequence, input },
+    );
+  }
+  whatsapp(app: string, id: string) {
+    return this.request<{
+      conversation: ChannelConversation;
+      outbound: WhatsAppOutbound[];
+    }>(`/connect/apps/${app}/whatsapp-conversations/${id}`);
+  }
+  dispatchWhatsApp(app: string, id: string, outbound_id: string) {
+    return this.request<WhatsAppOutbound>(
+      `/connect/apps/${app}/whatsapp-conversations/${id}/dispatch`,
+      { outbound_id },
+    );
+  }
+  tenants(offset = 0) {
+    return this.request<Page<{ id: string; name: string }>>(
+      `/platform/tenants?offset=${offset}`,
+    );
+  }
+  createTenant(name: string) {
+    return this.request<{ id: string; name: string }>("/platform/tenants", {
+      name,
+    });
+  }
+  applications(offset = 0) {
+    return this.request<Page<StudioApplication>>(
+      `/studio/apps?offset=${offset}`,
+    );
+  }
+  createApplication(name: string, description = "") {
+    return this.request<StudioApplication>("/studio/apps", {
+      name,
+      description,
+    });
+  }
+  templates() {
+    return this.request<{ items: StudioTemplate[] }>("/studio/templates");
+  }
+  drafts(app: string, offset = 0) {
+    return this.request<Page<StudioDraft>>(
+      `/studio/apps/${app}/drafts?offset=${offset}`,
+    );
+  }
+  versions(app: string, offset = 0) {
+    return this.request<Page<StudioVersion>>(
+      `/studio/apps/${app}/versions?offset=${offset}`,
+    );
+  }
+  audit(app: string) {
+    return this.request<Page<StudioAudit>>(`/studio/apps/${app}/audit`);
+  }
+  validate(app: string, document: ExperienceDocument) {
+    return this.request<{ valid: true; fingerprint: string }>(
+      `/studio/apps/${app}/validate`,
+      this.document(document),
+    );
+  }
+  saveDraft(
+    app: string,
+    document: ExperienceDocument,
+    title: string,
+    base_version: number,
+    draft?: StudioDraft,
+  ) {
+    return draft?.status === "draft"
+      ? this.request<StudioDraft>(
+          `/studio/apps/${app}/drafts/${draft.id}`,
+          {
+            ...this.document(document),
+            title,
+            base_version,
+            revision: draft.revision,
+          },
+          "PUT",
+        )
+      : this.request<StudioDraft>(`/studio/apps/${app}/drafts`, {
+          ...this.document(document),
+          title,
+          base_version,
+        });
+  }
+  publish(app: string, draft: StudioDraft) {
+    return this.request<StudioVersion>(
+      `/studio/apps/${app}/drafts/${draft.id}/publish`,
+      { revision: draft.revision },
+    );
+  }
+  configureMock(
+    app: string,
+    name: string,
+    capability: string,
+    response: string,
+  ) {
+    return this.request<ConnectIntegration>(
+      `/connect/apps/${app}/integrations`,
+      { name, mode: "mock", capability, response, configuration: "{}" },
+    );
+  }
+  simulate(app: string, document: ExperienceDocument) {
+    return this.request<SimulationResponse>(
+      `/studio/apps/${app}/simulations`,
+      this.document(document),
+    );
+  }
+  simulation(app: string, id: string) {
+    return this.request<SimulationResponse>(
+      `/studio/apps/${app}/simulations/${id}`,
+    );
+  }
+  input(
+    app: string,
+    simulation: SimulationResponse,
+    revision: number,
+    event: InputEvent,
+    turn_id = crypto.randomUUID().replaceAll("-", ""),
+  ) {
+    return this.request<SimulationResponse>(
+      `/studio/apps/${app}/simulations/${simulation.id}/input`,
+      { event: canonicalJson(event, false), revision, turn_id },
+    );
+  }
+  confirm(app: string, id: string, input_digest: string) {
+    return this.request<SimulationResponse>(
+      `/studio/apps/${app}/simulations/${id}/confirm`,
+      { input_digest },
+    );
+  }
+  execute(app: string, id: string) {
+    return this.request<SimulationResponse>(
+      `/studio/apps/${app}/simulations/${id}/execute`,
+      {},
+    );
+  }
+  bindUssd(app: string, version_id: string, service_key: string) {
+    return this.request<ChannelBinding>(`/connect/apps/${app}/ussd-bindings`, {
+      name: "Local USSD",
+      version_id,
+      service_key,
+    });
+  }
+  ussd(app: string, request: UssdFields) {
+    return this.request<UssdSessionResponse>(
+      `/connect/apps/${app}/ussd-simulate`,
+      request,
+    );
+  }
+  ussdSession(app: string, id: string) {
+    return this.request<{ id: string; version_id: string; view: string }>(
+      `/connect/apps/${app}/ussd-sessions/${id}`,
+    );
+  }
+  usage(app: string) {
+    return this.request<ChannelUsage>(`/studio/apps/${app}/usage`);
+  }
+  bindings(app: string) {
+    return this.request<Page<ChannelBinding>>(`/connect/apps/${app}/bindings`);
+  }
+}

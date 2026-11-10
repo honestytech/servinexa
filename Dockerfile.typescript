@@ -1,0 +1,44 @@
+FROM node:26-bookworm-slim AS build
+WORKDIR /source
+RUN npm install --global pnpm@11.21.0
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig*.json ./
+COPY apps ./apps
+COPY packages ./packages
+COPY web ./web
+COPY admin-web ./admin-web
+COPY demos ./demos
+RUN pnpm install --frozen-lockfile
+ARG SERVINEXA_PRIVATE_DEMO=true
+ENV NEXT_TELEMETRY_DISABLED=1 SERVINEXA_PRIVATE_DEMO=$SERVINEXA_PRIVATE_DEMO SERVINEXA_SINGLE_HOST=true API_INTERNAL_URL=http://api:8080
+RUN pnpm build && pnpm --filter @servinexa/studio-web --filter @servinexa/operator-web -r build
+RUN pnpm --filter @servinexa/api deploy --prod /output/api
+RUN find /output/api/dist -type f -name '*.test.*' -delete
+
+FROM node:26-bookworm-slim AS api
+WORKDIR /app
+ENV NODE_ENV=development SERVINEXA_MODE=private_demo
+COPY --from=build --chown=node:node /output/api ./
+COPY --from=build --chown=node:node /source/demos/status-inquiry.mock.json /source/demos/service-request.mock.json /source/demos/job-alert-4308.studio.json /source/demos/job-alert-shared.mock.json /source/demos/api-directed-process.mock.json ./demos/
+USER node
+RUN node --input-type=module -e "await import('./dist/bootstrap/platform.js')"
+EXPOSE 8080
+CMD ["node", "dist/bootstrap/server.js"]
+
+FROM node:26-bookworm-slim AS studio
+WORKDIR /app
+ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 PORT=3000 HOSTNAME=0.0.0.0
+COPY --from=build --chown=node:node /source/web/.next/standalone ./
+COPY --from=build --chown=node:node /source/web/.next/static ./web/.next/static
+COPY --from=build --chown=node:node /source/web/public ./web/public
+USER node
+EXPOSE 3000
+CMD ["node", "web/server.js"]
+
+FROM node:26-bookworm-slim AS operator
+WORKDIR /app
+ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 PORT=3002 HOSTNAME=0.0.0.0
+COPY --from=build --chown=node:node /source/admin-web/.next/standalone ./
+COPY --from=build --chown=node:node /source/admin-web/.next/static ./admin-web/.next/static
+USER node
+EXPOSE 3002
+CMD ["node", "admin-web/server.js"]

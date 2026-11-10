@@ -1,0 +1,50 @@
+{
+  "schema_version": "1.0",
+  "id": "demo.service-selection",
+  "name": "Service selection demonstration",
+  "entry": "select",
+  "default_locale": "en",
+  "messages": {
+    "select": "Choose individual or group service information.",
+    "units": "How many people are in the group? Enter an integer from 3 to 10.",
+    "individual": "Individual service information selected. No external request was made.",
+    "group": "Group service information selected. No external request was made."
+  },
+  "variables": {
+    "units": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 10,
+      "default": 1,
+      "sensitivity": "public",
+      "persistence": "conversation"
+    }
+  },
+  "nodes": {
+    "select": {
+      "type": "menu",
+      "message": "select",
+      "choices": [
+        {"id": "individual", "label": "Individual information", "target": "evaluate"},
+        {"id": "group", "label": "Group information", "target": "units"},
+        {"id": "unavailable", "label": "Future option", "enabled": false}
+      ]
+    },
+    "units": {
+      "type": "collect",
+      "message": "units",
+      "variable": "units",
+      "next": "evaluate",
+      "validation": {"minimum": 3}
+    },
+    "evaluate": {
+      "type": "decision",
+      "cases": [
+        {"variable": "units", "operator": "equals", "value": 1, "target": "individual"}
+      ],
+      "default": "group"
+    },
+    "individual": {"type": "end", "message": "individual"},
+    "group": {"type": "end", "message": "group"}
+  }
+}

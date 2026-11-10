@@ -1,0 +1,713 @@
+{
+  "endpoint": "https://34.35.183.214/api/v1/ussd/endpoint",
+  "captured_at": "2026-11-06T17:43:32Z",
+  "certificate_verified": false,
+  "paths": [
+    {
+      "label": "welcome",
+      "steps": [
+        {
+          "sequence": 0,
+          "input": "",
+          "response": {
+            "USSD_BODY": "Bienvenue sur JobAlert\n\n1. S'abonner au service\n2. Se desabonner\n3. Quitter",
+            "END_OF_SESSION": "FALSE"
+          }
+        }
+      ]
+    },
+    {
+      "label": "domain",
+      "steps": [
+        {
+          "sequence": 0,
+          "input": "",
+          "response": {
+            "USSD_BODY": "Bienvenue sur JobAlert\n\n1. S'abonner au service\n2. Se desabonner\n3. Quitter",
+            "END_OF_SESSION": "FALSE"
+          }
+        },
+        {
+          "sequence": 1,
+          "input": "1",
+          "response": {
+            "USSD_BODY": "Choisissez votre domaine :\n\n1. FIN et MKTG\n2. TECH et IT\n3. SANTE\n4. DROIT et RH\n5. ADMIN et EDUC\n0. Retour",
+            "END_OF_SESSION": "FALSE"
+          }
+        }
+      ]
+    },
+    {
+      "label": "domain_1_currency",
+      "steps": [
+        {
+          "sequence": 0,
+          "input": "",
+          "response": {
+            "USSD_BODY": "Bienvenue sur JobAlert\n\n1. S'abonner au service\n2. Se desabonner\n3. Quitter",
+            "END_OF_SESSION": "FALSE"
+          }
+        },
+        {
+          "sequence": 1,
+          "input": "1",
+          "response": {
+            "USSD_BODY": "Choisissez votre domaine :\n\n1. FIN et MKTG\n2. TECH et IT\n3. SANTE\n4. DROIT et RH\n5. ADMIN et EDUC\n0. Retour",
+            "END_OF_SESSION": "FALSE"
+          }
+        },
+        {
+          "sequence": 2,
+          "input": "1",
+          "response": {
+            "USSD_BODY": "Choisir la devise de paiement :\n\n1. CDF (Franc Congolais)\n2. USD (Dollar Americain)\n0. Retour",
+            "END_OF_SESSION": "FALSE"
+          }
+        }
+      ]
+    },
+    {
+      "label": "domain_1_currency_1_validity",
+      "steps": [
+        {
+          "sequence": 0,
+          "input": "",
+          "response": {
+            "USSD_BODY": "Bienvenue sur JobAlert\n\n1. S'abonner au service\n2. Se desabonner\n3. Quitter",
+            "END_OF_SESSION": "FALSE"
+          }
+        },
+        {
+          "sequence": 1,
+          "input": "1",
+          "response": {
+            "USSD_BODY": "Choisissez votre domaine :\n\n1. FIN et MKTG\n2. TECH et IT\n3. SANTE\n4. DROIT et RH\n5. ADMIN et EDUC\n0. Retour",
+            "END_OF_SESSION": "FALSE"
+          }
+        },
+        {
+          "sequence": 2,
+          "input": "1",
+          "response": {
+            "USSD_BODY": "Choisir la devise de paiement :\n\n1. CDF (Franc Congolais)\n2. USD (Dollar Americain)\n0. Retour",
+            "END_OF_SESSION": "FALSE"
+          }
+        },
+        {
+          "sequence": 3,
+          "input": "1",
+          "response": {
+            "USSD_BODY": "Choisir la validite JobAlert (CDF) :\n\n1. Journalier (1000 CDF)\n2. Hebdomadaire (5120 CDF)\n3. Mensuel (15360 CDF)\n0. Retour",
+            "END_OF_SESSION": "FALSE"
+          }
+        }
+      ]
+    },
+    {
+      "label": "domain_1_currency_2_validity",
+      "steps": [
+        {
+          "sequence": 0,
+          "input": "",
+          "response": {
+            "USSD_BODY": "Bienvenue sur JobAlert\n\n1. S'abonner au service\n2. Se desabonner\n3. Quitter",
+            "END_OF_SESSION": "FALSE"
+          }
+        },
+        {
+          "sequence": 1,
+          "input": "1",
+          "response": {
+            "USSD_BODY": "Choisissez votre domaine :\n\n1. FIN et MKTG\n2. TECH et IT\n3. SANTE\n4. DROIT et RH\n5. ADMIN et EDUC\n0. Retour",
+            "END_OF_SESSION": "FALSE"
+          }
+        },
+        {
+          "sequence": 2,
+          "input": "1",
+          "response": {
+            "USSD_BODY": "Choisir la devise de paiement :\n\n1. CDF (Franc Congolais)\n2. USD (Dollar Americain)\n0. Retour",
+            "END_OF_SESSION": "FALSE"
+          }
+        },
+        {
+          "sequence": 3,
+          "input": "2",
+          "response": {
+            "USSD_BODY": "Choisir la validite JobAlert (USD) :\n\n1. Hebdomadaire (2.0 USD)\n2. Mensuel (6.0 USD)\n0. Retour",
+            "END_OF_SESSION": "FALSE"
+          }
+        }
+      ]
+    },
+    {
+      "label": "domain_2_currency",
+      "steps": [
+        {
+          "sequence": 0,
+          "input": "",
+          "response": {
+            "USSD_BODY": "Bienvenue sur JobAlert\n\n1. S'abonner au service\n2. Se desabonner\n3. Quitter",
+            "END_OF_SESSION": "FALSE"
+          }
+        },
+        {
+          "sequence": 1,
+          "input": "1",
+          "response": {
+            "USSD_BODY": "Choisissez votre domaine :\n\n1. FIN et MKTG\n2. TECH et IT\n3. SANTE\n4. DROIT et RH\n5. ADMIN et EDUC\n0. Retour",
+            "END_OF_SESSION": "FALSE"
+          }
+        },
+        {
+          "sequence": 2,
+          "input": "2",
+          "response": {
+            "USSD_BODY": "Choisir la devise de paiement :\n\n1. CDF (Franc Congolais)\n2. USD (Dollar Americain)\n0. Retour",
+            "END_OF_SESSION": "FALSE"
+          }
+        }
+      ]
+    },
+    {
+      "label": "domain_2_currency_1_validity",
+      "steps": [
+        {
+          "sequence": 0,
+          "input": "",
+          "response": {
+            "USSD_BODY": "Bienvenue sur JobAlert\n\n1. S'abonner au service\n2. Se desabonner\n3. Quitter",
+            "END_OF_SESSION": "FALSE"
+          }
+        },
+        {
+          "sequence": 1,
+          "input": "1",
+          "response": {
+            "USSD_BODY": "Choisissez votre domaine :\n\n1. FIN et MKTG\n2. TECH et IT\n3. SANTE\n4. DROIT et RH\n5. ADMIN et EDUC\n0. Retour",
+            "END_OF_SESSION": "FALSE"
+          }
+        },
+        {
+          "sequence": 2,
+          "input": "2",
+          "response": {
+            "USSD_BODY": "Choisir la devise de paiement :\n\n1. CDF (Franc Congolais)\n2. USD (Dollar Americain)\n0. Retour",
+            "END_OF_SESSION": "FALSE"
+          }
+        },
+        {
+          "sequence": 3,
+          "input": "1",
+          "response": {
+            "USSD_BODY": "Choisir la validite JobAlert (CDF) :\n\n1. Journalier (1000 CDF)\n2. Hebdomadaire (5120 CDF)\n3. Mensuel (15360 CDF)\n0. Retour",
+            "END_OF_SESSION": "FALSE"
+          }
+        }
+      ]
+    },
+    {
+      "label": "domain_2_currency_2_validity",
+      "steps": [
+        {
+          "sequence": 0,
+          "input": "",
+          "response": {
+            "USSD_BODY": "Bienvenue sur JobAlert\n\n1. S'abonner au service\n2. Se desabonner\n3. Quitter",
+            "END_OF_SESSION": "FALSE"
+          }
+        },
+        {
+          "sequence": 1,
+          "input": "1",
+          "response": {
+            "USSD_BODY": "Choisissez votre domaine :\n\n1. FIN et MKTG\n2. TECH et IT\n3. SANTE\n4. DROIT et RH\n5. ADMIN et EDUC\n0. Retour",
+            "END_OF_SESSION": "FALSE"
+          }
+        },
+        {
+          "sequence": 2,
+          "input": "2",
+          "response": {
+            "USSD_BODY": "Choisir la devise de paiement :\n\n1. CDF (Franc Congolais)\n2. USD (Dollar Americain)\n0. Retour",
+            "END_OF_SESSION": "FALSE"
+          }
+        },
+        {
+          "sequence": 3,
+          "input": "2",
+          "response": {
+            "USSD_BODY": "Choisir la validite JobAlert (USD) :\n\n1. Hebdomadaire (2.0 USD)\n2. Mensuel (6.0 USD)\n0. Retour",
+            "END_OF_SESSION": "FALSE"
+          }
+        }
+      ]
+    },
+    {
+      "label": "domain_3_currency",
+      "steps": [
+        {
+          "sequence": 0,
+          "input": "",
+          "response": {
+            "USSD_BODY": "Bienvenue sur JobAlert\n\n1. S'abonner au service\n2. Se desabonner\n3. Quitter",
+            "END_OF_SESSION": "FALSE"
+          }
+        },
+        {
+          "sequence": 1,
+          "input": "1",
+          "response": {
+            "USSD_BODY": "Choisissez votre domaine :\n\n1. FIN et MKTG\n2. TECH et IT\n3. SANTE\n4. DROIT et RH\n5. ADMIN et EDUC\n0. Retour",
+            "END_OF_SESSION": "FALSE"
+          }
+        },
+        {
+          "sequence": 2,
+          "input": "3",
+          "response": {
+            "USSD_BODY": "Choisir la devise de paiement :\n\n1. CDF (Franc Congolais)\n2. USD (Dollar Americain)\n0. Retour",
+            "END_OF_SESSION": "FALSE"
+          }
+        }
+      ]
+    },
+    {
+      "label": "domain_3_currency_1_validity",
+      "steps": [
+        {
+          "sequence": 0,
+          "input": "",
+          "response": {
+            "USSD_BODY": "Bienvenue sur JobAlert\n\n1. S'abonner au service\n2. Se desabonner\n3. Quitter",
+            "END_OF_SESSION": "FALSE"
+          }
+        },
+        {
+          "sequence": 1,
+          "input": "1",
+          "response": {
+            "USSD_BODY": "Choisissez votre domaine :\n\n1. FIN et MKTG\n2. TECH et IT\n3. SANTE\n4. DROIT et RH\n5. ADMIN et EDUC\n0. Retour",
+            "END_OF_SESSION": "FALSE"
+          }
+        },
+        {
+          "sequence": 2,
+          "input": "3",
+          "response": {
+            "USSD_BODY": "Choisir la devise de paiement :\n\n1. CDF (Franc Congolais)\n2. USD (Dollar Americain)\n0. Retour",
+            "END_OF_SESSION": "FALSE"
+          }
+        },
+        {
+          "sequence": 3,
+          "input": "1",
+          "response": {
+            "USSD_BODY": "Choisir la validite JobAlert (CDF) :\n\n1. Journalier (1000 CDF)\n2. Hebdomadaire (5120 CDF)\n3. Mensuel (15360 CDF)\n0. Retour",
+            "END_OF_SESSION": "FALSE"
+          }
+        }
+      ]
+    },
+    {
+      "label": "domain_3_currency_2_validity",
+      "steps": [
+        {
+          "sequence": 0,
+          "input": "",
+          "response": {
+            "USSD_BODY": "Bienvenue sur JobAlert\n\n1. S'abonner au service\n2. Se desabonner\n3. Quitter",
+            "END_OF_SESSION": "FALSE"
+          }
+        },
+        {
+          "sequence": 1,
+          "input": "1",
+          "response": {
+            "USSD_BODY": "Choisissez votre domaine :\n\n1. FIN et MKTG\n2. TECH et IT\n3. SANTE\n4. DROIT et RH\n5. ADMIN et EDUC\n0. Retour",
+            "END_OF_SESSION": "FALSE"
+          }
+        },
+        {
+          "sequence": 2,
+          "input": "3",
+          "response": {
+            "USSD_BODY": "Choisir la devise de paiement :\n\n1. CDF (Franc Congolais)\n2. USD (Dollar Americain)\n0. Retour",
+            "END_OF_SESSION": "FALSE"
+          }
+        },
+        {
+          "sequence": 3,
+          "input": "2",
+          "response": {
+            "USSD_BODY": "Choisir la validite JobAlert (USD) :\n\n1. Hebdomadaire (2.0 USD)\n2. Mensuel (6.0 USD)\n0. Retour",
+            "END_OF_SESSION": "FALSE"
+          }
+        }
+      ]
+    },
+    {
+      "label": "domain_4_currency",
+      "steps": [
+        {
+          "sequence": 0,
+          "input": "",
+          "response": {
+            "USSD_BODY": "Bienvenue sur JobAlert\n\n1. S'abonner au service\n2. Se desabonner\n3. Quitter",
+            "END_OF_SESSION": "FALSE"
+          }
+        },
+        {
+          "sequence": 1,
+          "input": "1",
+          "response": {
+            "USSD_BODY": "Choisissez votre domaine :\n\n1. FIN et MKTG\n2. TECH et IT\n3. SANTE\n4. DROIT et RH\n5. ADMIN et EDUC\n0. Retour",
+            "END_OF_SESSION": "FALSE"
+          }
+        },
+        {
+          "sequence": 2,
+          "input": "4",
+          "response": {
+            "USSD_BODY": "Choisir la devise de paiement :\n\n1. CDF (Franc Congolais)\n2. USD (Dollar Americain)\n0. Retour",
+            "END_OF_SESSION": "FALSE"
+          }
+        }
+      ]
+    },
+    {
+      "label": "domain_4_currency_1_validity",
+      "steps": [
+        {
+          "sequence": 0,
+          "input": "",
+          "response": {
+            "USSD_BODY": "Bienvenue sur JobAlert\n\n1. S'abonner au service\n2. Se desabonner\n3. Quitter",
+            "END_OF_SESSION": "FALSE"
+          }
+        },
+        {
+          "sequence": 1,
+          "input": "1",
+          "response": {
+            "USSD_BODY": "Choisissez votre domaine :\n\n1. FIN et MKTG\n2. TECH et IT\n3. SANTE\n4. DROIT et RH\n5. ADMIN et EDUC\n0. Retour",
+            "END_OF_SESSION": "FALSE"
+          }
+        },
+        {
+          "sequence": 2,
+          "input": "4",
+          "response": {
+            "USSD_BODY": "Choisir la devise de paiement :\n\n1. CDF (Franc Congolais)\n2. USD (Dollar Americain)\n0. Retour",
+            "END_OF_SESSION": "FALSE"
+          }
+        },
+        {
+          "sequence": 3,
+          "input": "1",
+          "response": {
+            "USSD_BODY": "Choisir la validite JobAlert (CDF) :\n\n1. Journalier (1000 CDF)\n2. Hebdomadaire (5120 CDF)\n3. Mensuel (15360 CDF)\n0. Retour",
+            "END_OF_SESSION": "FALSE"
+          }
+        }
+      ]
+    },
+    {
+      "label": "domain_4_currency_2_validity",
+      "steps": [
+        {
+          "sequence": 0,
+          "input": "",
+          "response": {
+            "USSD_BODY": "Bienvenue sur JobAlert\n\n1. S'abonner au service\n2. Se desabonner\n3. Quitter",
+            "END_OF_SESSION": "FALSE"
+          }
+        },
+        {
+          "sequence": 1,
+          "input": "1",
+          "response": {
+            "USSD_BODY": "Choisissez votre domaine :\n\n1. FIN et MKTG\n2. TECH et IT\n3. SANTE\n4. DROIT et RH\n5. ADMIN et EDUC\n0. Retour",
+            "END_OF_SESSION": "FALSE"
+          }
+        },
+        {
+          "sequence": 2,
+          "input": "4",
+          "response": {
+            "USSD_BODY": "Choisir la devise de paiement :\n\n1. CDF (Franc Congolais)\n2. USD (Dollar Americain)\n0. Retour",
+            "END_OF_SESSION": "FALSE"
+          }
+        },
+        {
+          "sequence": 3,
+          "input": "2",
+          "response": {
+            "USSD_BODY": "Choisir la validite JobAlert (USD) :\n\n1. Hebdomadaire (2.0 USD)\n2. Mensuel (6.0 USD)\n0. Retour",
+            "END_OF_SESSION": "FALSE"
+          }
+        }
+      ]
+    },
+    {
+      "label": "domain_5_currency",
+      "steps": [
+        {
+          "sequence": 0,
+          "input": "",
+          "response": {
+            "USSD_BODY": "Bienvenue sur JobAlert\n\n1. S'abonner au service\n2. Se desabonner\n3. Quitter",
+            "END_OF_SESSION": "FALSE"
+          }
+        },
+        {
+          "sequence": 1,
+          "input": "1",
+          "response": {
+            "USSD_BODY": "Choisissez votre domaine :\n\n1. FIN et MKTG\n2. TECH et IT\n3. SANTE\n4. DROIT et RH\n5. ADMIN et EDUC\n0. Retour",
+            "END_OF_SESSION": "FALSE"
+          }
+        },
+        {
+          "sequence": 2,
+          "input": "5",
+          "response": {
+            "USSD_BODY": "Choisir la devise de paiement :\n\n1. CDF (Franc Congolais)\n2. USD (Dollar Americain)\n0. Retour",
+            "END_OF_SESSION": "FALSE"
+          }
+        }
+      ]
+    },
+    {
+      "label": "domain_5_currency_1_validity",
+      "steps": [
+        {
+          "sequence": 0,
+          "input": "",
+          "response": {
+            "USSD_BODY": "Bienvenue sur JobAlert\n\n1. S'abonner au service\n2. Se desabonner\n3. Quitter",
+            "END_OF_SESSION": "FALSE"
+          }
+        },
+        {
+          "sequence": 1,
+          "input": "1",
+          "response": {
+            "USSD_BODY": "Choisissez votre domaine :\n\n1. FIN et MKTG\n2. TECH et IT\n3. SANTE\n4. DROIT et RH\n5. ADMIN et EDUC\n0. Retour",
+            "END_OF_SESSION": "FALSE"
+          }
+        },
+        {
+          "sequence": 2,
+          "input": "5",
+          "response": {
+            "USSD_BODY": "Choisir la devise de paiement :\n\n1. CDF (Franc Congolais)\n2. USD (Dollar Americain)\n0. Retour",
+            "END_OF_SESSION": "FALSE"
+          }
+        },
+        {
+          "sequence": 3,
+          "input": "1",
+          "response": {
+            "USSD_BODY": "Choisir la validite JobAlert (CDF) :\n\n1. Journalier (1000 CDF)\n2. Hebdomadaire (5120 CDF)\n3. Mensuel (15360 CDF)\n0. Retour",
+            "END_OF_SESSION": "FALSE"
+          }
+        }
+      ]
+    },
+    {
+      "label": "domain_5_currency_2_validity",
+      "steps": [
+        {
+          "sequence": 0,
+          "input": "",
+          "response": {
+            "USSD_BODY": "Bienvenue sur JobAlert\n\n1. S'abonner au service\n2. Se desabonner\n3. Quitter",
+            "END_OF_SESSION": "FALSE"
+          }
+        },
+        {
+          "sequence": 1,
+          "input": "1",
+          "response": {
+            "USSD_BODY": "Choisissez votre domaine :\n\n1. FIN et MKTG\n2. TECH et IT\n3. SANTE\n4. DROIT et RH\n5. ADMIN et EDUC\n0. Retour",
+            "END_OF_SESSION": "FALSE"
+          }
+        },
+        {
+          "sequence": 2,
+          "input": "5",
+          "response": {
+            "USSD_BODY": "Choisir la devise de paiement :\n\n1. CDF (Franc Congolais)\n2. USD (Dollar Americain)\n0. Retour",
+            "END_OF_SESSION": "FALSE"
+          }
+        },
+        {
+          "sequence": 3,
+          "input": "2",
+          "response": {
+            "USSD_BODY": "Choisir la validite JobAlert (USD) :\n\n1. Hebdomadaire (2.0 USD)\n2. Mensuel (6.0 USD)\n0. Retour",
+            "END_OF_SESSION": "FALSE"
+          }
+        }
+      ]
+    },
+    {
+      "label": "domain_back",
+      "steps": [
+        {
+          "sequence": 0,
+          "input": "",
+          "response": {
+            "USSD_BODY": "Bienvenue sur JobAlert\n\n1. S'abonner au service\n2. Se desabonner\n3. Quitter",
+            "END_OF_SESSION": "FALSE"
+          }
+        },
+        {
+          "sequence": 1,
+          "input": "1",
+          "response": {
+            "USSD_BODY": "Choisissez votre domaine :\n\n1. FIN et MKTG\n2. TECH et IT\n3. SANTE\n4. DROIT et RH\n5. ADMIN et EDUC\n0. Retour",
+            "END_OF_SESSION": "FALSE"
+          }
+        },
+        {
+          "sequence": 2,
+          "input": "0",
+          "response": {
+            "USSD_BODY": "Bienvenue sur JobAlert\n\n1. S'abonner au service\n2. Se desabonner\n3. Quitter",
+            "END_OF_SESSION": "FALSE"
+          }
+        }
+      ]
+    },
+    {
+      "label": "currency_back",
+      "steps": [
+        {
+          "sequence": 0,
+          "input": "",
+          "response": {
+            "USSD_BODY": "Bienvenue sur JobAlert\n\n1. S'abonner au service\n2. Se desabonner\n3. Quitter",
+            "END_OF_SESSION": "FALSE"
+          }
+        },
+        {
+          "sequence": 1,
+          "input": "1",
+          "response": {
+            "USSD_BODY": "Choisissez votre domaine :\n\n1. FIN et MKTG\n2. TECH et IT\n3. SANTE\n4. DROIT et RH\n5. ADMIN et EDUC\n0. Retour",
+            "END_OF_SESSION": "FALSE"
+          }
+        },
+        {
+          "sequence": 2,
+          "input": "1",
+          "response": {
+            "USSD_BODY": "Choisir la devise de paiement :\n\n1. CDF (Franc Congolais)\n2. USD (Dollar Americain)\n0. Retour",
+            "END_OF_SESSION": "FALSE"
+          }
+        },
+        {
+          "sequence": 3,
+          "input": "0",
+          "response": {
+            "USSD_BODY": "Choisissez votre domaine :\n\n1. FIN et MKTG\n2. TECH et IT\n3. SANTE\n4. DROIT et RH\n5. ADMIN et EDUC\n0. Retour",
+            "END_OF_SESSION": "FALSE"
+          }
+        }
+      ]
+    },
+    {
+      "label": "validity_back",
+      "steps": [
+        {
+          "sequence": 0,
+          "input": "",
+          "response": {
+            "USSD_BODY": "Bienvenue sur JobAlert\n\n1. S'abonner au service\n2. Se desabonner\n3. Quitter",
+            "END_OF_SESSION": "FALSE"
+          }
+        },
+        {
+          "sequence": 1,
+          "input": "1",
+          "response": {
+            "USSD_BODY": "Choisissez votre domaine :\n\n1. FIN et MKTG\n2. TECH et IT\n3. SANTE\n4. DROIT et RH\n5. ADMIN et EDUC\n0. Retour",
+            "END_OF_SESSION": "FALSE"
+          }
+        },
+        {
+          "sequence": 2,
+          "input": "1",
+          "response": {
+            "USSD_BODY": "Choisir la devise de paiement :\n\n1. CDF (Franc Congolais)\n2. USD (Dollar Americain)\n0. Retour",
+            "END_OF_SESSION": "FALSE"
+          }
+        },
+        {
+          "sequence": 3,
+          "input": "1",
+          "response": {
+            "USSD_BODY": "Choisir la validite JobAlert (CDF) :\n\n1. Journalier (1000 CDF)\n2. Hebdomadaire (5120 CDF)\n3. Mensuel (15360 CDF)\n0. Retour",
+            "END_OF_SESSION": "FALSE"
+          }
+        },
+        {
+          "sequence": 4,
+          "input": "0",
+          "response": {
+            "USSD_BODY": "Choisir la devise de paiement :\n\n1. CDF (Franc Congolais)\n2. USD (Dollar Americain)\n0. Retour",
+            "END_OF_SESSION": "FALSE"
+          }
+        }
+      ]
+    },
+    {
+      "label": "invalid_welcome",
+      "steps": [
+        {
+          "sequence": 0,
+          "input": "",
+          "response": {
+            "USSD_BODY": "Bienvenue sur JobAlert\n\n1. S'abonner au service\n2. Se desabonner\n3. Quitter",
+            "END_OF_SESSION": "FALSE"
+          }
+        },
+        {
+          "sequence": 1,
+          "input": "9",
+          "response": {
+            "USSD_BODY": "Bienvenue sur JobAlert\n\n1. S'abonner au service\n2. Se desabonner\n3. Quitter",
+            "END_OF_SESSION": "FALSE"
+          }
+        }
+      ]
+    },
+    {
+      "label": "quit",
+      "steps": [
+        {
+          "sequence": 0,
+          "input": "",
+          "response": {
+            "USSD_BODY": "Bienvenue sur JobAlert\n\n1. S'abonner au service\n2. Se desabonner\n3. Quitter",
+            "END_OF_SESSION": "FALSE"
+          }
+        },
+        {
+          "sequence": 1,
+          "input": "3",
+          "response": {
+            "USSD_BODY": "Merci d'avoir utilise notre service JobAlert. Au revoir !",
+            "END_OF_SESSION": "TRUE"
+          }
+        }
+      ]
+    }
+  ],
+  "excluded": [
+    "Payment-plan selection: may initiate a real payment prompt",
+    "Welcome option 2: may immediately unsubscribe the number"
+  ]
+}

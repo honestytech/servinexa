@@ -1,0 +1,1633 @@
+import { createHash, randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
+import {
+  canonicalJson,
+  type ChannelBinding,
+  type ChannelConversation,
+  type ProductionStatus,
+} from "@servinexa/contracts";
+import { controlSystem } from "../control/support.js";
+import { CONTROL_TOKENS } from "../control/fixture-data.js";
+import { createProductionPlatform } from "../../apps/api/src/bootstrap/production.js";
+import {
+  PostgresGoogleAuthStore,
+  googleIssuer,
+} from "../../apps/api/src/infrastructure/google-auth-store.js";
+import { PostgresChannelStore } from "../../apps/api/src/infrastructure/channel-store.js";
+import { ProductionRuntime } from "../../apps/api/src/infrastructure/production-runtime.js";
+import { PostgresInvocationJournal } from "../../apps/api/src/infrastructure/postgres-journal.js";
+import { PostgresPrivateDocuments } from "../../apps/api/src/infrastructure/private-documents.js";
+
+describe("scoped production Web Chat on owned PostgreSQL", () => {
+  let fixture: Awaited<ReturnType<typeof controlSystem>>,
+    system: ReturnType<typeof createProductionPlatform>;
+  let binding: ChannelBinding,
+    mockBinding: ChannelBinding,
+    appId: string,
+    versionId: string,
+    unsupportedVersion: string;
+  const now = Math.floor(Date.now() / 1000),
+    executionKey = randomBytes(32);
+  const profile = {
+    name: "Synthetic verified business",
+    country: "CD",
+    registration_number: "synthetic-registration",
+    business_address: "Synthetic address",
+    representative_name: "Synthetic representative",
+    representative_email: "representative@example.test",
+    service_description: "Synthetic request intake",
+  };
+  const config = {
+    google: {
+      clientId: "production-fixture.apps.googleusercontent.com",
+      clientSecret: "synthetic-secret-not-a-google-credential",
+      redirects: {
+        customer: "https://servinexa.example.test/studio",
+        operator: "https://servinexa.example.test/admin",
+      },
+      operatorSubjects: ["90001"],
+      operatorDomains: ["honestytech.cd"],
+      sessionSeconds: 300,
+    },
+    executionKey,
+    whatsappKey: randomBytes(32),
+    deployment: "servinexa-demo-production-fixture",
+    database: {
+      host: "database",
+      port: 5432,
+      database: "servinexa_demo",
+      user: "servinexa_demo",
+      password: "synthetic-unused-password",
+    },
+  };
+  const tokens = Object.fromEntries(
+    ["admin", "operator", "outsider", "colleague"].map((role) => [
+      role,
+      "svx_session_" + randomBytes(32).toString("base64url"),
+    ]),
+  ) as Record<"admin" | "operator" | "outsider" | "colleague", string>;
+  const request = (
+    path: string,
+    actor: keyof typeof tokens = "admin",
+    payload?: object,
+  ) =>
+    system.app.inject({
+      url: "/control/api" + path,
+      method: payload ? "POST" : "GET",
+      headers: { authorization: "Bearer " + tokens[actor] },
+      ...(payload ? { payload } : {}),
+    });
+  const activation = (changes: object = {}) => ({
+    revision: 0,
+    state: "active",
+    reason: "Synthetic content and original evidence reviewed",
+    evidence_ref: "synthetic-case-2026-001",
+    expires_at: now + 600,
+    grants: [{ binding_id: binding.id, version_id: versionId }],
+    ...changes,
+  });
+  const activate = (changes: object = {}) =>
+    request(
+      "/platform/tenants/default/production",
+      "operator",
+      activation(changes),
+    );
+  const start = (id = "synthetic-conversation") =>
+    request("/channels/web-chat/conversations", "admin", {
+      binding_id: binding.id,
+      client_id: id,
+      locale: "en",
+    });
+  const websiteSystem = async () => {
+    const enhanced = createProductionPlatform(fixture.pool, {
+      ...config,
+      documents: { retentionDays: 365 },
+      websiteChat: true,
+    });
+    const auth = (
+      path: string,
+      payload?: object,
+      actor: keyof typeof tokens = "admin",
+    ) =>
+      enhanced.app.inject({
+        method: payload ? "POST" : "GET",
+        url: "/control/api" + path,
+        headers: { authorization: "Bearer " + tokens[actor] },
+        ...(payload ? { payload } : {}),
+      });
+    await fixture.pool.query("DELETE FROM servinexa_website_sessions");
+    await fixture.pool.query(
+      "DELETE FROM customer_documents WHERE customer_id='default'",
+    );
+    await fixture.pool.query(
+      "UPDATE customer_onboarding SET status='draft',revision=1,review_due_at=NULL WHERE customer_id='default'",
+    );
+    await enhanced.app.inject({
+      method: "PUT",
+      url: "/control/api/platform/onboarding",
+      headers: { authorization: "Bearer " + tokens.admin },
+      payload: { revision: 1, profile },
+    });
+    for (const [index, category] of [
+      "business_registration",
+      "representative_authorization",
+    ].entries()) {
+      expect(
+        (
+          await enhanced.app.inject({
+            method: "POST",
+            url: `/control/api/platform/onboarding/documents?category=${category}&revision=${index + 2}`,
+            headers: {
+              authorization: "Bearer " + tokens.admin,
+              "content-type": "application/pdf",
+            },
+            payload: Buffer.from("%PDF-1.7\nsynthetic website original\n%%EOF"),
+          })
+        ).statusCode,
+      ).toBe(200);
+    }
+    expect(
+      (await auth("/platform/onboarding/submit", { revision: 4 })).statusCode,
+    ).toBe(200);
+    expect(
+      (
+        await auth(
+          "/platform/tenants/default/review",
+          {
+            revision: 5,
+            status: "under_review",
+            reason: "Synthetic original review",
+          },
+          "operator",
+        )
+      ).statusCode,
+    ).toBe(200);
+    expect(
+      (
+        await auth(
+          "/platform/tenants/default/review",
+          {
+            revision: 6,
+            status: "approved",
+            reason: "Synthetic original review complete",
+            review_due_at: now + 1200,
+          },
+          "operator",
+        )
+      ).statusCode,
+    ).toBe(200);
+    const settings = {
+      enabled: true,
+      title: "Synthetic company",
+      origins: [
+        "https://company.example.test",
+        "https://www.company.example.test",
+      ],
+      privacy_url: "https://company.example.test/privacy",
+    };
+    const configured = await auth(`/connect/apps/${appId}/website-chat`, {
+      revision: 0,
+      version_id: versionId,
+      settings,
+    });
+    expect(configured.statusCode).toBe(200);
+    const website = configured.json<ChannelBinding>();
+    const approve = () =>
+      auth(
+        "/platform/tenants/default/production",
+        activation({
+          grants: [{ binding_id: website.id, version_id: versionId }],
+        }),
+        "operator",
+      );
+    const call = (
+      path: string,
+      payload: object,
+      token?: string,
+      origin = settings.origins[0]!,
+    ) =>
+      enhanced.app.inject({
+        method: "POST",
+        url: `/public/web-chat/${website.id}/conversations${path}`,
+        headers: {
+          origin,
+          ...(token ? { authorization: "Bearer " + token } : {}),
+        },
+        payload,
+      });
+    return { enhanced, auth, settings, website, approve, call };
+  };
+  beforeAll(async () => {
+    fixture = await controlSystem();
+    await fixture.pool.query(
+      readFileSync("apps/api/migrations/auth/0001_google_sessions.sql", "utf8"),
+    );
+    await fixture.pool.query(
+      readFileSync(
+        "apps/api/migrations/production/0001_activation.sql",
+        "utf8",
+      ),
+    );
+    await fixture.pool.query(
+      readFileSync(
+        "apps/api/migrations/documents/0001_private_payloads.sql",
+        "utf8",
+      ),
+    );
+    await fixture.pool.query(
+      readFileSync(
+        "apps/api/migrations/website-chat/0001_anonymous_sessions.sql",
+        "utf8",
+      ),
+    );
+    const actor = await fixture.identity.verify(CONTROL_TOKENS.admin);
+    appId = (
+      await fixture.control.createApplication(actor, "Production fixture", "")
+    ).id;
+    const definition = {
+      schema_version: "1.1",
+      id: "synthetic.intake",
+      name: "Synthetic intake",
+      entry: "start",
+      default_locale: "en",
+      messages: {
+        start: "Choose an option.",
+        request: "Enter a synthetic request.",
+        end: "Synthetic request recorded.",
+      },
+      variables: {
+        request: {
+          type: "string",
+          min_length: 1,
+          max_length: 80,
+          sensitivity: "internal",
+          persistence: "conversation",
+        },
+      },
+      capability_refs: {},
+      nodes: {
+        start: {
+          type: "menu",
+          message: "start",
+          choices: [{ id: "1", label: "Request", target: "request" }],
+        },
+        request: {
+          type: "collect",
+          message: "request",
+          variable: "request",
+          next: "end",
+        },
+        end: { type: "end", message: "end", display: ["request"] },
+      },
+    };
+    const draft = await fixture.control.saveDraft(actor, appId, {
+      definition: canonicalJson(definition),
+      capabilities: "[]",
+      canvas: { positions: {}, names: {} },
+      title: "Synthetic production",
+      base_version: 0,
+    });
+    versionId = (
+      await fixture.control.publish(actor, appId, draft.id, draft.revision)
+    ).id;
+    mockBinding = await fixture.channels.bind(actor, appId, {
+      channel: "web_chat",
+      version_id: versionId,
+      name: "Mock fixture",
+    });
+    const template = fixture.templates[0]!;
+    const unsupported = await fixture.control.saveDraft(actor, appId, {
+      ...template,
+      title: "Unsupported action",
+      base_version: 1,
+    });
+    unsupportedVersion = (
+      await fixture.control.publish(
+        actor,
+        appId,
+        unsupported.id,
+        unsupported.revision,
+      )
+    ).id;
+    for (const [index, role] of ["admin", "outsider", "colleague"].entries()) {
+      await fixture.pool.query(
+        "INSERT INTO customer_members(id,customer_id,email,role,identity,created_at) VALUES($1,$2,$3,'admin',$4,$5)",
+        [
+          String(index + 1).repeat(32),
+          role === "outsider" ? "other" : "default",
+          role + "@example.test",
+          googleIssuer + "|" + String(91001 + index),
+          now,
+        ],
+      );
+    }
+    const store = new PostgresGoogleAuthStore(fixture.pool);
+    for (const [role, token] of Object.entries(tokens)) {
+      const index = ["admin", "outsider", "colleague"].indexOf(role);
+      await store.issue({
+        token_hash: createHash("sha256").update(token).digest("hex"),
+        member_id: index < 0 ? null : String(index + 1).repeat(32),
+        subject: index < 0 ? "90001" : String(91001 + index),
+        operator_domain: index < 0 ? "honestytech.cd" : null,
+        created_at: now,
+        expires_at: now + 3600,
+      });
+    }
+    vi.stubEnv("NODE_ENV", "production");
+    system = createProductionPlatform(fixture.pool, config);
+    const bound = await request(
+      `/connect/apps/${appId}/channel-bindings`,
+      "admin",
+      {
+        channel: "web_chat",
+        version_id: versionId,
+        name: "Synthetic production Web Chat",
+      },
+    );
+    expect(bound.statusCode).toBe(200);
+    binding = bound.json();
+  });
+  beforeEach(async () => {
+    await fixture.pool.query(
+      "DELETE FROM servinexa_production_activations WHERE customer_id='default'",
+    );
+    await fixture.pool.query(
+      `INSERT INTO customer_onboarding(customer_id,profile,status,revision,review_due_at,updated_at)
+       VALUES('default',$1,'approved',7,$2,$3) ON CONFLICT(customer_id) DO UPDATE SET profile=$1,status='approved',revision=7,review_due_at=$2`,
+      [JSON.stringify(profile), now + 1200, now],
+    );
+    await fixture.pool.query(
+      "DELETE FROM customer_documents WHERE customer_id='default'",
+    );
+    for (const [index, category] of [
+      "business_registration",
+      "representative_authorization",
+    ].entries())
+      await fixture.pool.query(
+        `INSERT INTO customer_documents(id,customer_id,category,content_type,object_key,size,sha256,expires_at,retention_until,uploaded_by,created_at)
+         VALUES($1,'default',$2,'application/pdf',$3,80,$4,$5,$6,'synthetic-reviewer',$7)`,
+        [
+          String(index + 7).repeat(32),
+          category,
+          "synthetic/" + category,
+          "a".repeat(64),
+          now + 1000,
+          now + 2000,
+          now,
+        ],
+      );
+    await fixture.pool.query(
+      "UPDATE customer_members SET role='admin',identity=$1 WHERE id=$2",
+      [googleIssuer + "|91001", "1".repeat(32)],
+    );
+    await fixture.pool.query(
+      "UPDATE customer_members SET role='viewer' WHERE id=$1",
+      ["3".repeat(32)],
+    );
+  });
+  afterAll(async () => {
+    vi.unstubAllEnvs();
+    await system?.app.close();
+    await fixture?.app.close();
+    await fixture?.pool.end();
+  });
+  it("allows an authenticated author's mock phone preview before verification without granting production execution", async () => {
+    await fixture.pool.query(
+      "UPDATE customer_onboarding SET status='draft',review_due_at=NULL WHERE customer_id='default'",
+    );
+    const workspace = await system.control.options.repository.workspace(
+      "default",
+      appId,
+      (record) => {
+        const version = record.versions.find((item) => item.id === versionId)!;
+        return {
+          definition: version.definition,
+          capabilities: version.capabilities,
+          canvas: version.canvas,
+        };
+      },
+    );
+    const path = `/studio/apps/${appId}/simulations`;
+    const opened = await request(path, "admin", workspace);
+    expect(opened.statusCode, opened.body).toBe(201);
+    const simulation = opened.json();
+    expect(simulation.mode).toBe("mock");
+    expect(JSON.parse(simulation.view).outcome.interaction.message).toBe(
+      "Choose an option.",
+    );
+    expect((await request("/platform/production")).json()).toMatchObject({
+      production_allowed: false,
+    });
+    expect((await start("preview-is-not-production")).statusCode).toBe(403);
+    expect((await request(path, "colleague", workspace)).statusCode).toBe(403);
+    expect(
+      (await request(`${path}/${simulation.id}`, "outsider")).statusCode,
+    ).toBe(404);
+    const advance = (current: typeof simulation, event: object) =>
+      request(`${path}/${simulation.id}/input`, "admin", {
+        revision: JSON.parse(current.view).revision,
+        turn_id: randomBytes(16).toString("hex"),
+        event: canonicalJson(event),
+      });
+    const selected = await advance(simulation, {
+      type: "selection",
+      choice_id: "1",
+    });
+    expect(selected.statusCode, selected.body).toBe(200);
+    const finished = await advance(selected.json(), {
+      type: "value",
+      value: "Synthetic preview request",
+    });
+    expect(finished.statusCode, finished.body).toBe(200);
+    expect(JSON.parse(finished.json().view).outcome.interaction).toMatchObject({
+      type: "end",
+      message: "Synthetic request recorded.",
+    });
+    await fixture.pool.query(
+      "UPDATE customer_members SET role='viewer' WHERE id=$1",
+      ["1".repeat(32)],
+    );
+    expect((await request(`${path}/${simulation.id}`)).statusCode).toBe(403);
+  });
+  it("executes explicitly configured author mocks without contacting providers or promoting a production binding", async () => {
+    const template = fixture.templates[0]!;
+    const capabilities = JSON.parse(template.capabilities);
+    for (const capability of capabilities) {
+      const configured = await request(
+        `/connect/apps/${appId}/integrations`,
+        "admin",
+        {
+          name: "Synthetic author-only mock",
+          mode: "mock",
+          capability: canonicalJson(capability),
+          response:
+            template.responses[
+              capability.id + ":" + capability.contract_version
+            ],
+          configuration: "{}",
+        },
+      );
+      expect(configured.statusCode, configured.body).toBe(201);
+    }
+    const network = vi
+      .spyOn(globalThis, "fetch")
+      .mockRejectedValue(
+        new Error("A phone preview must never contact a provider"),
+      );
+    try {
+      const path = `/studio/apps/${appId}/simulations`;
+      const opened = await request(path, "admin", {
+        definition: template.definition,
+        capabilities: template.capabilities,
+        canvas: template.canvas,
+      });
+      expect(opened.statusCode, opened.body).toBe(201);
+      const simulation = opened.json();
+      const selected = await request(
+        `${path}/${simulation.id}/input`,
+        "admin",
+        {
+          revision: JSON.parse(simulation.view).revision,
+          turn_id: randomBytes(16).toString("hex"),
+          event: canonicalJson({ type: "value", value: "synthetic-client" }),
+        },
+      );
+      expect(selected.statusCode, selected.body).toBe(200);
+      const executed = await request(
+        `${path}/${simulation.id}/execute`,
+        "admin",
+        {},
+      );
+      expect(executed.statusCode, executed.body).toBe(200);
+      expect(executed.json().mode).toBe("mock");
+      expect(JSON.parse(executed.json().view)).toMatchObject({
+        conversation_id: "preview." + simulation.id,
+        outcome: {
+          interaction: { type: "end", data: { status: "available" } },
+        },
+      });
+      expect(network).not.toHaveBeenCalled();
+      expect((await start("author-mocks-are-not-production")).statusCode).toBe(
+        403,
+      );
+    } finally {
+      network.mockRestore();
+    }
+  });
+  it("serves real anonymous published turns with exact-origin proofs, isolated retries, restart recovery and immediate suspension", async () => {
+    const { enhanced, auth, settings, website, approve, call } =
+      await websiteSystem();
+    try {
+      const start = { client_nonce: "a".repeat(64), locale: "en" };
+      expect((await call("", start)).statusCode).toBe(403);
+      const status = (
+        await auth("/platform/production")
+      ).json<ProductionStatus>();
+      expect(
+        status.candidates.find((item) => item.binding_id === website.id),
+      ).toMatchObject({
+        audience: "website_visitors",
+        origins: settings.origins,
+      });
+      expect((await approve()).statusCode).toBe(200);
+      const preflight = await enhanced.app.inject({
+        method: "OPTIONS",
+        url: `/public/web-chat/${website.id}/conversations`,
+        headers: {
+          origin: settings.origins[0],
+          "access-control-request-method": "POST",
+          "access-control-request-headers": "authorization,content-type",
+        },
+      });
+      expect(preflight.statusCode).toBe(204);
+      expect(preflight.headers["access-control-allow-origin"]).toBe(
+        settings.origins[0],
+      );
+      expect(
+        preflight.headers["access-control-allow-credentials"],
+      ).toBeUndefined();
+      const denied = await call(
+        "",
+        start,
+        undefined,
+        "https://company.example.test.evil.test",
+      );
+      expect(denied.statusCode).toBe(403);
+      expect(denied.headers["access-control-allow-origin"]).toBeUndefined();
+      const opened = await call("", start);
+      expect(opened.statusCode).toBe(200);
+      const { token, view } = opened.json<{
+        token: string;
+        view: ChannelConversation;
+      }>();
+      expect(view).toMatchObject({
+        mode: "production",
+        sequence: 0,
+        interaction: { type: "menu" },
+      });
+      expect((await call("", start)).json()).toEqual(opened.json());
+      const message = {
+        message_id: "b".repeat(32),
+        sequence: 1,
+        input: { type: "selection", choice_id: "1" },
+      };
+      expect((await call(`/${view.id}/messages`, message)).statusCode).toBe(
+        401,
+      );
+      expect(
+        (await call(`/${view.id}/messages`, message, tokens.admin)).statusCode,
+      ).toBe(401);
+      expect(
+        (
+          await call(
+            `/${view.id}/messages`,
+            message,
+            token,
+            settings.origins[1],
+          )
+        ).statusCode,
+      ).toBe(401);
+      const next = await call(`/${view.id}/messages`, message, token);
+      expect(next.json()).toMatchObject({
+        sequence: 1,
+        interaction: { type: "collect" },
+      });
+      expect(
+        (await call(`/${view.id}/messages`, message, token)).json(),
+      ).toEqual(next.json());
+      expect(
+        (
+          await call(
+            `/${view.id}/messages`,
+            {
+              ...message,
+              input: { type: "selection", choice_id: "different" },
+            },
+            token,
+          )
+        ).statusCode,
+      ).toBe(409);
+      expect(
+        (
+          await enhanced.app.inject({
+            method: "GET",
+            url: "/control/api/platform/me",
+            headers: { authorization: "Bearer " + token },
+          })
+        ).statusCode,
+      ).toBe(401);
+      const recovered = createProductionPlatform(fixture.pool, {
+        ...config,
+        documents: { retentionDays: 365 },
+        websiteChat: true,
+      });
+      try {
+        const complete = await recovered.app.inject({
+          method: "POST",
+          url: `/public/web-chat/${website.id}/conversations/${view.id}/messages`,
+          headers: {
+            origin: settings.origins[0],
+            authorization: "Bearer " + token,
+          },
+          payload: {
+            message_id: "c".repeat(32),
+            sequence: 2,
+            input: {
+              type: "text",
+              text: "Synthetic anonymous original request",
+            },
+          },
+        });
+        expect(complete.statusCode).toBe(200);
+        expect(complete.json()).toMatchObject({
+          sequence: 2,
+          interaction: {
+            type: "end",
+            data: { request: "Synthetic anonymous original request" },
+          },
+        });
+      } finally {
+        await recovered.app.close();
+      }
+      const stored = (
+        await fixture.pool.query(
+          "SELECT payload FROM servinexa_website_sessions WHERE id=$1",
+          [view.id],
+        )
+      ).rows[0].payload as Buffer;
+      expect(
+        stored.includes(Buffer.from("Synthetic anonymous original request")),
+      ).toBe(false);
+      expect(
+        (
+          await auth(
+            "/platform/tenants/default/production",
+            {
+              revision: 1,
+              state: "suspended",
+              reason: "Synthetic anonymous suspension",
+            },
+            "operator",
+          )
+        ).statusCode,
+      ).toBe(200);
+      expect(
+        (await call(`/${view.id}/messages`, message, token)).statusCode,
+      ).toBe(403);
+      expect(
+        (await call("", { ...start, client_nonce: "d".repeat(64) })).statusCode,
+      ).toBe(403);
+    } finally {
+      await enhanced.app.close();
+    }
+  });
+  it("requires administrative origin changes and renewed exact-publication approval, with bounded session allocation", async () => {
+    const { enhanced, auth, settings, website, approve, call } =
+      await websiteSystem();
+    try {
+      expect(
+        (
+          await auth(
+            `/connect/apps/${appId}/website-chat`,
+            {
+              revision: 1,
+              binding_id: website.id,
+              version_id: versionId,
+              settings,
+            },
+            "colleague",
+          )
+        ).statusCode,
+      ).toBe(403);
+      expect(
+        (
+          await auth(
+            `/connect/apps/${appId}/website-chat`,
+            {
+              revision: 1,
+              binding_id: website.id,
+              version_id: versionId,
+              settings,
+            },
+            "outsider",
+          )
+        ).statusCode,
+      ).toBe(404);
+      expect(
+        (
+          await auth(`/connect/apps/${appId}/website-chat`, {
+            revision: 1,
+            binding_id: website.id,
+            version_id: versionId,
+            settings: {
+              ...settings,
+              origins: ["https://company.example.test/"],
+            },
+          })
+        ).statusCode,
+      ).toBe(422);
+      expect((await approve()).statusCode).toBe(200);
+      for (let index = 0; index < 20; index++)
+        expect(
+          (
+            await call("", {
+              client_nonce: index.toString(16).padStart(64, "0"),
+              locale: "en",
+            })
+          ).statusCode,
+        ).toBe(200);
+      expect(
+        (await call("", { client_nonce: "e".repeat(64), locale: "en" }))
+          .statusCode,
+      ).toBe(429);
+      const changed = await auth(`/connect/apps/${appId}/website-chat`, {
+        revision: 1,
+        binding_id: website.id,
+        version_id: versionId,
+        settings: {
+          ...settings,
+          origins: ["https://new.company.example.test"],
+          privacy_url: "https://new.company.example.test/privacy",
+        },
+      });
+      expect(changed.statusCode).toBe(200);
+      expect((await auth("/platform/production")).json()).toMatchObject({
+        production_allowed: false,
+        blockers: expect.arrayContaining(["PUBLICATION_CHANGED"]),
+      });
+      expect(
+        (await call("", { client_nonce: "a".repeat(64), locale: "en" }))
+          .statusCode,
+      ).toBe(403);
+      expect(
+        (
+          await auth(`/connect/apps/${appId}/website-chat`, {
+            revision: 1,
+            binding_id: website.id,
+            version_id: versionId,
+            settings,
+          })
+        ).statusCode,
+      ).toBe(409);
+    } finally {
+      await enhanced.app.close();
+    }
+  });
+  it("expires anonymous authority and purges the complete encrypted conversation payload", async () => {
+    const { enhanced, approve, call } = await websiteSystem();
+    try {
+      expect((await approve()).statusCode).toBe(200);
+      const { token, view } = (
+        await call("", { client_nonce: "f".repeat(64), locale: "fr" })
+      ).json<{ token: string; view: ChannelConversation }>();
+      const time = vi
+        .spyOn(Date, "now")
+        .mockReturnValue((view.expires_at + 1) * 1000);
+      try {
+        expect(
+          (
+            await call(
+              `/${view.id}/messages`,
+              {
+                message_id: "a".repeat(32),
+                sequence: 1,
+                input: { type: "selection", choice_id: "1" },
+              },
+              token,
+            )
+          ).statusCode,
+        ).toBe(410);
+        await enhanced.websiteChat!.store.purge(view.expires_at + 1);
+        expect(
+          (
+            await fixture.pool.query(
+              "SELECT count(*) FROM servinexa_website_sessions WHERE id=$1",
+              [view.id],
+            )
+          ).rows[0].count,
+        ).toBe("0");
+      } finally {
+        time.mockRestore();
+      }
+    } finally {
+      await enhanced.app.close();
+    }
+  });
+  it("preserves canonical fractional values across encrypted public-chat persistence", async () => {
+    const { enhanced, auth, settings } = await websiteSystem();
+    try {
+      const actor = await enhanced.control.options.identity.verify(
+        tokens.admin,
+      );
+      const definition = {
+        schema_version: "1.1",
+        id: "synthetic.fraction",
+        name: "Synthetic fractional flow",
+        default_locale: "en",
+        entry: "amount",
+        messages: {
+          amount: "Enter a fractional amount.",
+          confirm: "Continue?",
+          end: "Recorded.",
+        },
+        variables: {
+          amount: {
+            type: "number",
+            minimum: 0,
+            maximum: 100,
+            sensitivity: "internal",
+            persistence: "conversation",
+          },
+        },
+        capability_refs: {},
+        nodes: {
+          amount: {
+            type: "collect",
+            message: "amount",
+            variable: "amount",
+            next: "confirm",
+          },
+          confirm: {
+            type: "menu",
+            message: "confirm",
+            choices: [{ id: "continue", label: "Continue", target: "end" }],
+          },
+          end: { type: "end", message: "end", display: ["amount"] },
+        },
+      };
+      const app = await enhanced.control.workspace(
+        actor,
+        appId,
+        (workspace) => workspace.app,
+      );
+      const draft = await enhanced.control.saveDraft(actor, appId, {
+        definition: canonicalJson(definition),
+        capabilities: "[]",
+        canvas: { positions: {}, names: {} },
+        title: "Synthetic fraction",
+        base_version: app.version,
+      });
+      const published = await enhanced.control.publish(
+        actor,
+        appId,
+        draft.id,
+        draft.revision,
+      );
+      const configured = await auth(`/connect/apps/${appId}/website-chat`, {
+        revision: 0,
+        version_id: published.id,
+        settings,
+      });
+      expect(configured.statusCode).toBe(200);
+      const bindingId = configured.json<ChannelBinding>().id;
+      expect(
+        (
+          await auth(
+            "/platform/tenants/default/production",
+            activation({
+              grants: [{ binding_id: bindingId, version_id: published.id }],
+            }),
+            "operator",
+          )
+        ).statusCode,
+      ).toBe(200);
+      const opened = await enhanced.websiteChat!.start(
+        bindingId,
+        settings.origins[0]!,
+        "d".repeat(64),
+        "en",
+      );
+      const amount = await enhanced.websiteChat!.send(
+        bindingId,
+        settings.origins[0]!,
+        opened.view.id,
+        opened.token,
+        "1".repeat(32),
+        1,
+        { type: "text", text: "1.25" },
+      );
+      expect(amount.interaction.type).toBe("menu");
+      const complete = await enhanced.websiteChat!.send(
+        bindingId,
+        settings.origins[0]!,
+        opened.view.id,
+        opened.token,
+        "2".repeat(32),
+        2,
+        { type: "selection", choice_id: "continue" },
+      );
+      expect(complete.interaction.data).toEqual({ amount: "1.25" });
+    } finally {
+      await enhanced.app.close();
+    }
+  });
+  it("completes real private-document onboarding and review before activation, without accepting metadata-only evidence", async () => {
+    const enhanced = createProductionPlatform(fixture.pool, {
+      ...config,
+      documents: { retentionDays: 365 },
+    });
+    const send = (
+      path: string,
+      method: "GET" | "POST" | "PUT" | "DELETE" = "GET",
+      payload?: object | Buffer,
+      role: keyof typeof tokens = "admin",
+      type = "application/json",
+    ) =>
+      enhanced.app.inject({
+        method,
+        url: "/control/api/platform" + path,
+        headers: {
+          authorization: "Bearer " + tokens[role],
+          ...(payload === undefined ? {} : { "content-type": type }),
+        },
+        ...(payload ? { payload } : {}),
+      });
+    try {
+      expect((await send("/production")).json().blockers).toContain(
+        "DOCUMENTS_REQUIRED",
+      );
+      await fixture.pool.query(
+        "DELETE FROM customer_documents WHERE customer_id='default'",
+      );
+      await fixture.pool.query(
+        "UPDATE customer_onboarding SET status='draft',revision=1,review_due_at=NULL WHERE customer_id='default'",
+      );
+      expect(
+        (await send("/onboarding", "PUT", { revision: 1, profile })).json(),
+      ).toMatchObject({ revision: 2, documents_configured: true });
+      expect(
+        (
+          await send(
+            "/onboarding/documents?category=business_registration&revision=2",
+            "POST",
+            Buffer.from("not a PDF"),
+            "admin",
+            "application/pdf",
+          )
+        ).statusCode,
+      ).toBe(422);
+      expect(
+        (
+          await send(
+            "/onboarding/documents?category=business_registration&revision=2",
+            "POST",
+            Buffer.from("%PDF-1.7\nsynthetic"),
+            "colleague",
+            "application/pdf",
+          )
+        ).statusCode,
+      ).toBe(403);
+      const bytes = Buffer.from(
+        "%PDF-1.7\nsynthetic private original evidence\n%%EOF",
+      );
+      const first = await send(
+        "/onboarding/documents?category=business_registration&revision=2",
+        "POST",
+        bytes,
+        "admin",
+        "application/pdf",
+      );
+      expect(first.statusCode).toBe(200);
+      const documentId = first.json().documents[0].id as string;
+      expect(first.json().revision).toBe(3);
+      expect(
+        (
+          await send(
+            "/onboarding/documents?category=representative_authorization&revision=2",
+            "POST",
+            bytes,
+            "admin",
+            "application/pdf",
+          )
+        ).statusCode,
+      ).toBe(409);
+      const second = await send(
+        "/onboarding/documents?category=representative_authorization&revision=3",
+        "POST",
+        bytes,
+        "admin",
+        "application/pdf",
+      );
+      expect(second.statusCode).toBe(200);
+      expect(second.json().revision).toBe(4);
+      const stored = (
+        await fixture.pool.query(
+          "SELECT ciphertext FROM servinexa_private_documents WHERE document_id=$1",
+          [documentId],
+        )
+      ).rows[0].ciphertext as Buffer;
+      expect(stored.includes(bytes)).toBe(false);
+      const downloaded = await send("/onboarding/documents/" + documentId);
+      expect(downloaded.rawPayload).toEqual(bytes);
+      expect(downloaded.headers["content-disposition"]).toContain(
+        "attachment;",
+      );
+      expect(downloaded.headers["x-content-type-options"]).toBe("nosniff");
+      expect(downloaded.headers["cache-control"]).toBe("no-store");
+      expect(
+        (
+          await send(
+            "/tenants/default/documents/" + documentId,
+            "GET",
+            undefined,
+            "operator",
+          )
+        ).rawPayload,
+      ).toEqual(bytes);
+      expect(
+        (
+          await send(
+            "/tenants/default/documents/" + documentId,
+            "GET",
+            undefined,
+            "outsider",
+          )
+        ).statusCode,
+      ).toBe(403);
+      expect(
+        (await send("/onboarding/submit", "POST", { revision: 4 })).json(),
+      ).toMatchObject({ status: "submitted", revision: 5 });
+      expect(
+        (
+          await send(
+            "/onboarding/documents?category=business_registration&revision=5",
+            "POST",
+            bytes,
+            "admin",
+            "application/pdf",
+          )
+        ).statusCode,
+      ).toBe(409);
+      expect(
+        (
+          await send(
+            "/tenants/default/review",
+            "POST",
+            {
+              revision: 5,
+              status: "under_review",
+              reason: "Synthetic evidence review started",
+            },
+            "operator",
+          )
+        ).json().revision,
+      ).toBe(6);
+      expect(
+        (
+          await send(
+            "/tenants/default/review",
+            "POST",
+            {
+              revision: 6,
+              status: "approved",
+              review_due_at: now + 600,
+              reason: "Synthetic originals inspected",
+            },
+            "operator",
+          )
+        ).json().status,
+      ).toBe("approved");
+      expect((await send("/production")).json().blockers).toEqual([]);
+      expect(
+        (
+          await send(
+            "/tenants/default/production",
+            "POST",
+            activation({ expires_at: now + 300 }),
+            "operator",
+          )
+        ).statusCode,
+      ).toBe(200);
+      expect((await send("/production")).json().production_allowed).toBe(true);
+      expect(
+        (
+          await send(
+            "/onboarding/documents/" + documentId + "?revision=7",
+            "DELETE",
+          )
+        ).statusCode,
+      ).toBe(200);
+      expect((await send("/production")).json().production_allowed).toBe(false);
+      expect(
+        (
+          await fixture.pool.query(
+            "SELECT count(*)::integer count FROM servinexa_private_documents WHERE document_id=$1",
+            [documentId],
+          )
+        ).rows[0].count,
+      ).toBe(0);
+    } finally {
+      await enhanced.app.close();
+    }
+  });
+  it("denies retained document access after expiry and purges the encrypted payload", async () => {
+    const enhanced = createProductionPlatform(fixture.pool, {
+      ...config,
+      documents: { retentionDays: 1 },
+    });
+    try {
+      await fixture.pool.query(
+        "DELETE FROM customer_documents WHERE customer_id='default'",
+      );
+      await fixture.pool.query(
+        "UPDATE customer_onboarding SET status='draft',revision=1 WHERE customer_id='default'",
+      );
+      const uploaded = await enhanced.app.inject({
+        method: "POST",
+        url: "/control/api/platform/onboarding/documents?category=business_registration&revision=1",
+        headers: {
+          authorization: "Bearer " + tokens.admin,
+          "content-type": "application/pdf",
+        },
+        payload: Buffer.from("%PDF-1.7\nsynthetic expired document"),
+      });
+      expect(uploaded.statusCode).toBe(200);
+      const id = uploaded.json().documents[0].id as string;
+      await fixture.pool.query(
+        "UPDATE customer_documents SET retention_until=$2 WHERE id=$1",
+        [id, now - 1],
+      );
+      expect(
+        (
+          await enhanced.app.inject({
+            url: "/control/api/platform/onboarding/documents/" + id,
+            headers: { authorization: "Bearer " + tokens.admin },
+          })
+        ).statusCode,
+      ).toBe(410);
+      await new PostgresPrivateDocuments(
+        fixture.pool,
+        executionKey,
+        () => now,
+        () => randomBytes(16).toString("hex"),
+        1,
+        async () => {},
+      ).purge();
+      expect(
+        (
+          await fixture.pool.query(
+            "SELECT count(*)::integer count FROM servinexa_private_documents WHERE document_id=$1",
+            [id],
+          )
+        ).rows[0].count,
+      ).toBe(0);
+    } finally {
+      await enhanced.app.close();
+    }
+  });
+  it("requires Google sessions, operator authority and tenant isolation", async () => {
+    expect((await request("/platform/onboarding")).json()).toMatchObject({
+      production_configured: true,
+      production_allowed: false,
+    });
+    expect(
+      (await system.app.inject({ url: "/control/api/platform/production" }))
+        .statusCode,
+    ).toBe(401);
+    expect(
+      (
+        await system.app.inject({
+          url: "/control/api/platform/production",
+          headers: { authorization: "Bearer " + CONTROL_TOKENS.admin },
+        })
+      ).statusCode,
+    ).toBe(401);
+    expect(
+      (
+        await request(
+          "/platform/tenants/default/production",
+          "admin",
+          activation(),
+        )
+      ).statusCode,
+    ).toBe(403);
+    expect(
+      (await request("/platform/tenants/default/production", "outsider"))
+        .statusCode,
+    ).toBe(403);
+    expect((await start("before-activation")).json()).toEqual({
+      error: "PRODUCTION_NOT_ALLOWED",
+    });
+  });
+  it("requires approved verification, valid documents, a bound administrator and bounded attested grants", async () => {
+    await fixture.pool.query(
+      "UPDATE customer_onboarding SET status='under_review' WHERE customer_id='default'",
+    );
+    expect((await activate()).statusCode).toBe(409);
+    await fixture.pool.query(
+      "UPDATE customer_onboarding SET status='approved' WHERE customer_id='default'",
+    );
+    await fixture.pool.query(
+      "UPDATE customer_members SET identity=NULL WHERE id=$1",
+      ["1".repeat(32)],
+    );
+    expect((await activate()).statusCode).toBe(409);
+    await fixture.pool.query(
+      "UPDATE customer_members SET identity=$1 WHERE id=$2",
+      [googleIssuer + "|91001", "1".repeat(32)],
+    );
+    for (const change of [
+      { evidence_ref: "" },
+      { expires_at: now - 1 },
+      { expires_at: now + 2000 },
+      { grants: [] },
+      { grants: [{ binding_id: mockBinding.id, version_id: versionId }] },
+      { grants: [{ binding_id: binding.id, version_id: unsupportedVersion }] },
+    ])
+      expect((await activate(change)).statusCode).toBeGreaterThanOrEqual(400);
+    await fixture.pool.query(
+      "UPDATE customer_documents SET expires_at=$1 WHERE customer_id='default'",
+      [now - 1],
+    );
+    expect((await activate()).statusCode).toBe(409);
+  });
+  it("runs real, durable canonical turns without mock invocations and survives application replacement", async () => {
+    expect((await activate()).json<ProductionStatus>().production_allowed).toBe(
+      true,
+    );
+    expect(
+      (await request("/platform/onboarding")).json().production_allowed,
+    ).toBe(true);
+    let response = await start("durable-production");
+    expect(response.statusCode).toBe(200);
+    let conversation = response.json<ChannelConversation>();
+    expect(conversation.mode).toBe("production");
+    response = await request(
+      `/channels/web-chat/conversations/${conversation.id}/messages`,
+      "admin",
+      {
+        message_id: "production-choice",
+        sequence: 1,
+        input: { type: "selection", choice_id: "1" },
+      },
+    );
+    expect(response.statusCode).toBe(200);
+    conversation = response.json();
+    const payload = {
+      message_id: "production-value",
+      sequence: 2,
+      input: { type: "text", text: "Synthetic request" },
+    };
+    response = await request(
+      `/channels/web-chat/conversations/${conversation.id}/messages`,
+      "admin",
+      payload,
+    );
+    expect(response.statusCode).toBe(200);
+    expect(response.json().interaction.data).toEqual({
+      request: "Synthetic request",
+    });
+    const result = response.json();
+    await system.app.close();
+    system = createProductionPlatform(fixture.pool, config);
+    expect(
+      (
+        await request(`/channels/web-chat/conversations/${conversation.id}`)
+      ).json().interaction,
+    ).toEqual(result.interaction);
+    expect(
+      (
+        await request(
+          `/channels/web-chat/conversations/${conversation.id}/messages`,
+          "admin",
+          payload,
+        )
+      ).json(),
+    ).toEqual(result);
+    expect(
+      (
+        await request(
+          `/channels/web-chat/conversations/${conversation.id}`,
+          "colleague",
+        )
+      ).statusCode,
+    ).toBe(404);
+    const journal = (
+      await fixture.pool.query(
+        "SELECT capabilities,state FROM runtime_conversations WHERE id=$1",
+        [conversation.id],
+      )
+    ).rows[0];
+    expect(JSON.parse(journal.capabilities)).toEqual([]);
+    expect(JSON.parse(journal.state).values.request).toBe("Synthetic request");
+    expect(
+      (
+        await fixture.pool.query(
+          "SELECT count(*)::int AS count FROM runtime_invocations WHERE conversation_id=$1",
+          [conversation.id],
+        )
+      ).rows[0].count,
+    ).toBe(0);
+  });
+  it("does not promote mock bindings, capability workflows or other providers", async () => {
+    expect((await activate()).statusCode).toBe(200);
+    expect(
+      (
+        await request("/channels/web-chat/conversations", "admin", {
+          binding_id: mockBinding.id,
+          client_id: "mock-in-production",
+          locale: "en",
+        })
+      ).statusCode,
+    ).toBe(404);
+    expect(
+      await fixture.channels.options.store.publication(binding.id),
+    ).toBeUndefined();
+    expect(
+      (
+        await request(`/connect/apps/${appId}/channel-bindings`, "admin", {
+          channel: "web_chat",
+          version_id: unsupportedVersion,
+          name: "Unsupported",
+        })
+      ).statusCode,
+    ).toBe(409);
+    expect(
+      (
+        await request(`/connect/apps/${appId}/channel-bindings`, "admin", {
+          channel: "whatsapp",
+          version_id: versionId,
+          name: "Unsupported",
+        })
+      ).statusCode,
+    ).toBe(403);
+    expect(
+      (await system.app.inject({ url: "/webhooks/meta/whatsapp/synthetic" }))
+        .statusCode,
+    ).toBe(404);
+    expect(
+      (
+        await request(
+          `/connect/apps/${appId}/whatsapp-conversations/${"0".repeat(32)}`,
+        )
+      ).statusCode,
+    ).toBe(403);
+    expect(
+      (
+        await request("/studio/simulations", "admin", {
+          application_id: appId,
+          version_id: versionId,
+        })
+      ).statusCode,
+    ).toBeGreaterThanOrEqual(400);
+  });
+  it("serializes concurrent activation and persists immutable, complete audit records", async () => {
+    const before = (
+      await fixture.pool.query(
+        "SELECT count(*)::int AS count FROM servinexa_production_events",
+      )
+    ).rows[0].count;
+    const results = await Promise.all([activate(), activate()]);
+    expect(results.map((result) => result.statusCode).sort()).toEqual([
+      200, 409,
+    ]);
+    expect(
+      (
+        await fixture.pool.query(
+          "SELECT count(*)::int AS count FROM servinexa_production_events",
+        )
+      ).rows[0].count,
+    ).toBe(before + 1);
+    const event = (
+      await fixture.pool.query(
+        "SELECT document,reason FROM servinexa_production_events ORDER BY created_at DESC,id DESC",
+      )
+    ).rows.find(
+      (row) =>
+        JSON.parse(row.document).evidence_ref === "synthetic-case-2026-001",
+    );
+    expect(JSON.parse(event.document).grants[0].binding_id).toBe(binding.id);
+    await expect(
+      fixture.pool.query("DELETE FROM servinexa_production_events"),
+    ).rejects.toThrow("immutable");
+  });
+  it("suspends existing conversations and cached retries before any journal access", async () => {
+    await activate();
+    const conversation = (
+      await start("suspended-production")
+    ).json<ChannelConversation>();
+    const result = await request(
+      "/platform/tenants/default/production",
+      "operator",
+      {
+        revision: 1,
+        state: "suspended",
+        reason: "Synthetic immediate suspension",
+      },
+    );
+    expect(result.statusCode).toBe(200);
+    expect(result.json().production_allowed).toBe(false);
+    expect((await start("suspended-production")).statusCode).toBe(403);
+    expect(
+      (await request(`/channels/web-chat/conversations/${conversation.id}`))
+        .statusCode,
+    ).toBe(403);
+    expect((await activate({ revision: 1 })).json()).toEqual({
+      error: "ACTIVATION_CONFLICT",
+    });
+    expect((await activate({ revision: 2 })).json().revision).toBe(3);
+  });
+  it("rechecks expiry, document hashes, verification changes, bound membership and publication configuration", async () => {
+    await activate();
+    const conversation = (
+      await start("revalidation-production")
+    ).json<ChannelConversation>();
+    for (const [mutation, restore] of [
+      [
+        `UPDATE customer_onboarding SET review_due_at=1 WHERE customer_id='default'`,
+        `UPDATE customer_onboarding SET review_due_at=${now + 1200} WHERE customer_id='default'`,
+      ],
+      [
+        `UPDATE customer_documents SET sha256='${"b".repeat(64)}' WHERE customer_id='default'`,
+        `UPDATE customer_documents SET sha256='${"a".repeat(64)}' WHERE customer_id='default'`,
+      ],
+      [
+        `UPDATE customer_documents SET retention_until=1 WHERE customer_id='default'`,
+        `UPDATE customer_documents SET retention_until=${now + 2000} WHERE customer_id='default'`,
+      ],
+      [
+        "UPDATE customer_onboarding SET revision=8 WHERE customer_id='default'",
+        "UPDATE customer_onboarding SET revision=7 WHERE customer_id='default'",
+      ],
+      [
+        `UPDATE customer_members SET role='viewer' WHERE id='${"1".repeat(32)}'`,
+        `UPDATE customer_members SET role='admin' WHERE id='${"1".repeat(32)}'`,
+      ],
+      [
+        `UPDATE connect_bindings SET document=jsonb_set(document::jsonb,'{name}','"Changed"')::text WHERE id='${binding.id}'`,
+        `UPDATE connect_bindings SET document=jsonb_set(document::jsonb,'{name}','"Synthetic production Web Chat"')::text WHERE id='${binding.id}'`,
+      ],
+      [
+        `UPDATE studio_applications SET document=jsonb_set(document::jsonb,'{status}','"archived"')::text WHERE id='${appId}'`,
+        `UPDATE studio_applications SET document=jsonb_set(document::jsonb,'{status}','"active"')::text WHERE id='${appId}'`,
+      ],
+    ]) {
+      await fixture.pool.query(mutation!);
+      try {
+        expect(
+          (await request(`/channels/web-chat/conversations/${conversation.id}`))
+            .statusCode,
+        ).toBe(403);
+        expect(
+          (await request("/platform/production")).json().production_allowed,
+        ).toBe(false);
+      } finally {
+        await fixture.pool.query(restore!);
+      }
+    }
+    await fixture.pool.query(
+      "UPDATE servinexa_production_activations SET document=jsonb_set(document::jsonb,'{expires_at}','1')::text WHERE customer_id='default'",
+    );
+    expect(
+      (await request(`/channels/web-chat/conversations/${conversation.id}`))
+        .statusCode,
+    ).toBe(403);
+  });
+  it("orders suspension behind an already authorized turn and denies every subsequent turn", async () => {
+    await activate();
+    const publication = (await new PostgresChannelStore(
+      fixture.pool,
+      "production",
+    ).publication(binding.id))!;
+    const actor = await system.control.options.identity.verify(tokens.admin);
+    let enter!: () => void, release!: () => void;
+    const entered = new Promise<void>((resolve) => {
+      enter = resolve;
+    });
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const order: string[] = [];
+    const turn = system.production.execute(publication, actor, async () => {
+      enter();
+      await held;
+      order.push("turn");
+    });
+    await entered;
+    const suspension = request(
+      "/platform/tenants/default/production",
+      "operator",
+      {
+        revision: 1,
+        state: "suspended",
+        reason: "Synthetic concurrent suspension",
+      },
+    ).then((result) => {
+      order.push("suspension");
+      return result;
+    });
+    try {
+      await vi.waitFor(async () => {
+        const locks = await fixture.pool.query(
+          "SELECT count(*)::int AS count FROM pg_stat_activity WHERE application_name=$1 AND wait_event_type='Lock'",
+          ["servinexa_phase2_" + process.pid],
+        );
+        expect(locks.rows[0].count).toBeGreaterThan(0);
+      });
+    } finally {
+      release();
+    }
+    await turn;
+    expect((await suspension).statusCode).toBe(200);
+    expect(order).toEqual(["turn", "suspension"]);
+    const denied = vi.fn(async () => undefined);
+    await expect(
+      system.production.execute(publication, actor, denied),
+    ).rejects.toThrow("PRODUCTION_NOT_ALLOWED");
+    expect(denied).not.toHaveBeenCalled();
+  });
+  it("rejects synthetic sandbox authority, capability execution and expired internal principals", async () => {
+    const actor = {
+      actor_id: "synthetic.operator",
+      tenant_id: null,
+      role: "operator" as const,
+      development: true,
+      production_allowed: false,
+    };
+    await expect(
+      system.production.change(
+        actor,
+        "default",
+        activation() as Parameters<typeof system.production.change>[2],
+      ),
+    ).rejects.toThrow("FORBIDDEN");
+    const publication = (await new PostgresChannelStore(
+      fixture.pool,
+      "production",
+    ).publication(binding.id))!;
+    const runtime = new ProductionRuntime(
+      new PostgresInvocationJournal(fixture.pool),
+      executionKey,
+      () => now,
+    );
+    const principal = {
+      actor_id: "synthetic.owner",
+      tenant_id: "default",
+      role: "editor" as const,
+      development: false,
+      production_allowed: true,
+      session_expires_at: now + 60,
+    };
+    const execution = {
+      ...publication.version,
+      id: "synthetic-denied-execution",
+      actor_id: principal.actor_id,
+      responses: {},
+    };
+    await expect(
+      runtime.run({ ...principal, development: true }, execution, "create"),
+    ).rejects.toThrow("PRODUCTION_EXECUTION_DENIED");
+    await expect(runtime.run(principal, execution, "execute")).rejects.toThrow(
+      "PRODUCTION_EXECUTION_DENIED",
+    );
+    await expect(
+      runtime.run(
+        { ...principal, session_expires_at: now - 1 },
+        execution,
+        "create",
+      ),
+    ).rejects.toThrow("AUTH_REQUIRED");
+  });
+  it("rechecks queued request authority after a role change or logout", async () => {
+    await activate();
+    const publication = (await new PostgresChannelStore(
+      fixture.pool,
+      "production",
+    ).publication(binding.id))!;
+    const actor = await system.control.options.identity.verify(tokens.admin),
+      work = vi.fn(async () => undefined);
+    await fixture.pool.query(
+      "UPDATE customer_members SET role='viewer' WHERE id=$1",
+      ["1".repeat(32)],
+    );
+    await expect(
+      system.production.execute(publication, actor, work),
+    ).rejects.toThrow("AUTH_REQUIRED");
+    await fixture.pool.query(
+      "UPDATE customer_members SET role='admin' WHERE id=$1",
+      ["1".repeat(32)],
+    );
+    const hash = createHash("sha256").update(tokens.admin).digest("hex");
+    try {
+      await new PostgresGoogleAuthStore(fixture.pool).revoke(hash, now);
+      await expect(
+        system.production.execute(publication, actor, work),
+      ).rejects.toThrow("AUTH_REQUIRED");
+    } finally {
+      await fixture.pool.query(
+        "UPDATE servinexa_auth_sessions SET revoked_at=NULL WHERE token_hash=$1",
+        [hash],
+      );
+    }
+    expect(work).not.toHaveBeenCalled();
+  });
+});

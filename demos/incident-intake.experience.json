@@ -1,0 +1,58 @@
+{
+  "schema_version": "1.0",
+  "id": "demo.incident-intake",
+  "name": "Incident draft demonstration",
+  "entry": "category",
+  "default_locale": "en",
+  "messages": {
+    "category": "Choose a category: facility or other.",
+    "description": "Describe the issue in 8 to 160 characters. Use demonstration data only.",
+    "severity": "Choose an integer severity from 1 to 3.",
+    "review": "Incident draft needs attention. Data was collected locally; nothing was submitted.",
+    "complete": "Incident draft complete. Data was collected locally; nothing was submitted."
+  },
+  "variables": {
+    "category": {
+      "type": "string",
+      "min_length": 1,
+      "max_length": 20,
+      "enum": ["facility", "other"],
+      "sensitivity": "public",
+      "persistence": "conversation"
+    },
+    "description": {
+      "type": "string",
+      "min_length": 1,
+      "max_length": 160,
+      "sensitivity": "internal",
+      "persistence": "conversation"
+    },
+    "severity": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 3,
+      "sensitivity": "public",
+      "persistence": "conversation"
+    }
+  },
+  "nodes": {
+    "category": {"type": "collect", "message": "category", "variable": "category", "next": "description"},
+    "description": {
+      "type": "collect",
+      "message": "description",
+      "variable": "description",
+      "next": "severity",
+      "validation": {"min_length": 8}
+    },
+    "severity": {"type": "collect", "message": "severity", "variable": "severity", "next": "evaluate"},
+    "evaluate": {
+      "type": "decision",
+      "cases": [
+        {"variable": "severity", "operator": "equals", "value": 3, "target": "review"}
+      ],
+      "default": "complete"
+    },
+    "review": {"type": "end", "message": "review"},
+    "complete": {"type": "end", "message": "complete"}
+  }
+}
