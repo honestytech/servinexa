@@ -31,15 +31,26 @@ Use [OS deployment](deployment.md) for running services and recovery.
 and example flows. Historical names inside immutable records are provenance,
 not the application's current runtime mode.
 
-## Next removal order
+## Step 1: canonical CI boundary
 
-1. Make canonical TypeScript and owned integration/browser checks the maintained
-   CI path; keep Python only where it provides reference assertions.
-2. Replace reference-only frontend tests with canonical equivalents and remove
+The [CI workflow](../.github/workflows/ci.yml) maintains Node 26 and the pinned
+pnpm workspace: canonical types/lint/behavior, both frontend builds/typechecks,
+owned PostgreSQL/reference assertions and canonical desktop/mobile browser checks.
+Python is prepared only for jobs that invoke frozen references, not as the
+production backend or a standalone legacy lint/test gate.
+
+The runners create their own disposable database and browser services; no
+production credentials, deployment or external provider calls are configured.
+The existing historical frontend build-composition flag does not enable
+simulation authentication or alter the production API.
+
+## Remaining removal order
+
+1. Replace reference-only frontend tests with canonical equivalents and remove
    unsupported reference routes/components as one bounded change.
-3. Extract independent golden vectors, remove Python oracles, then remove the
+2. Extract independent golden vectors, remove Python oracles, then remove the
    frozen application, Alembic/reference deployment recipes and unused dependencies.
-4. Handle storage and certificate naming separately from code deletion.
+3. Handle storage and certificate naming separately from code deletion.
 
 Each step requires an import/reference audit, relevant regressions and a
 qualified production build. Do not equate an old filename with unused code,
