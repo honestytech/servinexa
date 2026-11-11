@@ -260,11 +260,26 @@ export default function WebChat({
             id={id + "-input"}
             value={text}
             disabled={busy || !!pending}
-            autoComplete="off"
+            type={
+              interaction.input_purpose === "otp"
+                ? "password"
+                : interaction.input_purpose === "phone_number"
+                  ? "tel"
+                  : "text"
+            }
+            autoComplete={
+              interaction.input_purpose === "otp"
+                ? "one-time-code"
+                : interaction.input_purpose === "phone_number"
+                  ? "tel"
+                  : "off"
+            }
             inputMode={
-              ["integer", "number"].includes(interaction.input_type ?? "")
-                ? "decimal"
-                : "text"
+              interaction.input_purpose === "phone_number"
+                ? "tel"
+                : ["integer", "number"].includes(interaction.input_type ?? "")
+                  ? "decimal"
+                  : "text"
             }
             onChange={(event) => setText(event.target.value)}
           />

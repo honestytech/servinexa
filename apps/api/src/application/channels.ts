@@ -32,6 +32,10 @@ import {
   openChannelView,
   type PreparedChannelTurn,
 } from "./channel-execution.js";
+import type {
+  PhoneVerification,
+  PhoneVerificationState,
+} from "./phone-verification.js";
 
 export interface ChannelAccount {
   id: string;
@@ -47,6 +51,8 @@ export interface ChannelPublication {
   version: StudioVersion;
 }
 export interface ChannelSession {
+  phone_verification?: PhoneVerificationState;
+  phone_authenticated?: true;
   sandbox?: {
     application_id: string;
     version_id: string;
@@ -110,6 +116,7 @@ export interface WhatsAppProvider {
   ): Promise<string>;
 }
 export interface ChannelsOptions {
+  phoneVerification?: PhoneVerification;
   control: ControlPlane;
   store: ChannelStore;
   clock: () => number;
@@ -521,14 +528,53 @@ export class CanonicalChannels {
     interaction: Interaction,
     invalid = false,
   ): ChannelConversation {
+    let projected = project(interaction, session);
+    const verification = session.phone_verification;
+    if (verification && verification.step !== "approved") {
+      const fr = session.locale === "fr";
+      if (verification.step === "cancelled")
+        projected = {
+          type: "end",
+          message: fr ? "Demande annulée." : "Request cancelled.",
+          locale: session.locale,
+        };
+      else {
+        const code = verification.step === "code";
+        const mock = !this.options.production || !!session.sandbox;
+        const error = verification.error
+          ? fr
+            ? "Vérification non aboutie. Réessayez plus tard ou saisissez 0 pour annuler.\n"
+            : "Verification unsuccessful. Try again later or enter 0 to cancel.\n"
+          : "";
+        projected = {
+          type: "collect",
+          input_type: "string",
+          input_purpose: code ? "otp" : "phone_number",
+          locale: session.locale,
+          message:
+            error +
+            (code
+              ? mock
+                ? fr
+                  ? "Simulation uniquement : saisissez 123456 pour vérifier, ou 0 pour annuler. Aucun SMS envoyé."
+                  : "Simulation only: enter 123456 to verify, or 0 to cancel. No SMS was sent."
+                : fr
+                  ? "Saisissez le code reçu par SMS pour envoyer votre demande. Saisissez resend pour renvoyer le code, ou 0 pour annuler."
+                  : "Enter the SMS code to submit your request. Enter resend to resend the code, or 0 to cancel."
+              : fr
+                ? "Avant l’envoi, vérifiez votre numéro de téléphone au format international (+...). Saisissez 0 pour annuler."
+                : "Before submitting, verify your phone number in international format (+...). Enter 0 to cancel."),
+        };
+      }
+    }
     return {
       id: session.id,
       binding_id: session.binding.id,
       version_id: session.sandbox?.version_id ?? session.version.id,
       fingerprint: session.sandbox?.fingerprint ?? session.version.fingerprint,
       sequence: session.last_sequence,
-      interaction: project(interaction, session),
-      invalid,
+      interaction: projected,
+      invalid: invalid || !!verification?.error,
       expires_at: session.expires_at,
       mode: this.options.production && !session.sandbox ? "production" : "mock",
       ...(session.simulation.context
@@ -766,6 +812,11 @@ export class CanonicalChannels {
             ),
           },
         };
+        if (
+          channel === "whatsapp" &&
+          /^\+?[1-9][0-9]{7,14}$/.test(nativeUser ?? "")
+        )
+          session.phone_authenticated = true;
         if (selected)
           await this.options.control.lifecycle.assertServing(
             publication.tenant_id,
@@ -810,6 +861,11 @@ export class CanonicalChannels {
           actor,
           session.simulation,
         );
+        const verifyingPhone =
+          session.phone_verification &&
+          ["phone", "code"].includes(session.phone_verification.step);
+        let phoneInput =
+          verifyingPhone && input?.type === "text" ? input.text : undefined;
         let normalized = input;
         if (
           channel === "whatsapp" &&
@@ -855,12 +911,14 @@ export class CanonicalChannels {
           reject(409, "STALE_INTERACTION");
         if (!session.prepared) {
           session.prepared = {
-            ...prepare(
-              normalized,
-              view.outcome.interaction,
-              view.revision,
-              view.outcome.state.pending?.request.input_digest,
-            ),
+            ...(verifyingPhone
+              ? { revision: view.revision }
+              : prepare(
+                  normalized,
+                  view.outcome.interaction,
+                  view.revision,
+                  view.outcome.state.pending?.request.input_digest,
+                )),
             message_id: messageId,
             digest: receipt.digest,
             sequence,
@@ -873,6 +931,34 @@ export class CanonicalChannels {
           session.simulation,
           session.prepared,
           this.options.identify("channel.turn", id + ":" + messageId),
+          async (pending) => {
+            if (session.phone_authenticated) return true;
+            if (!this.options.phoneVerification) {
+              if (this.options.production && !session.sandbox)
+                reject(503, "PHONE_VERIFICATION_UNAVAILABLE");
+              return true;
+            }
+            const request = pending.outcome.state.pending?.request;
+            if (!request) return reject(409, "NO_PENDING_INVOCATION");
+            const result = await this.options.phoneVerification.require(
+              {
+                tenant: session.tenant_id,
+                application: session.application_id,
+                binding: session.binding.id,
+                conversation: session.id,
+                mock: !this.options.production || !!session.sandbox,
+              },
+              request,
+              session.phone_verification,
+              phoneInput,
+              async (state) => {
+                session.phone_verification = state;
+                await save(session);
+              },
+            );
+            phoneInput = undefined;
+            return result.allowed;
+          },
         );
         session.last_sequence = sequence;
         session.last_inbound_at = inboundAt ?? now;

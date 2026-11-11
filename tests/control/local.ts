@@ -227,10 +227,60 @@ try {
   await pool.query(
     readFileSync("apps/api/migrations/sandbox/0001_usage.sql", "utf8"),
   );
+  if (process.env.SERVINEXA_LOCAL_PHONE_VERIFICATION === "true")
+    await pool.query(
+      readFileSync(
+        "apps/api/migrations/phone-verification/0001_twilio_verify.sql",
+        "utf8",
+      ),
+    );
   await pool.query("COMMIT");
   const { seedLegacy4308 } =
     await import("../../apps/api/dist/infrastructure/legacy-studio.js");
   await seedLegacy4308(control, await identity.verify(CONTROL_TOKENS.admin));
+  if (process.env.SERVINEXA_LOCAL_PHONE_VERIFICATION === "true") {
+    const actor = await identity.verify(CONTROL_TOKENS.admin);
+    const application = await control.createApplication(
+      actor,
+      "Phone verification · local preview",
+      "Synthetic request; no customer API or SMS execution from chat.",
+    );
+    const template = studioTemplates()[1]!;
+    const capabilities = JSON.parse(template.capabilities) as {
+      id: string;
+      contract_version: string;
+    }[];
+    for (const capability of capabilities)
+      await control.integration(actor, application.id, {
+        name: "Synthetic request",
+        mode: "mock",
+        capability: JSON.stringify(capability),
+        response:
+          template.responses[
+            capability.id + ":" + capability.contract_version
+          ]!,
+        configuration: "{}",
+      });
+    const draft = await control.saveDraft(actor, application.id, {
+      ...template,
+      title: "Phone verification · local preview",
+      base_version: 0,
+    });
+    const version = await control.publish(
+      actor,
+      application.id,
+      draft.id,
+      draft.revision,
+    );
+    await local.channels.bind(actor, application.id, {
+      channel: "web_chat",
+      version_id: version.id,
+      name: "OTP local chat",
+    });
+    console.log(
+      "OTP preview: choose Phone verification · local preview, then its Web Chat phone. After confirming the synthetic request, use an international phone number and code 123456. Chat never sends SMS. The separate Twilio test panel sends a real SMS only after customer credentials and consent.",
+    );
+  }
   const api = await app.listen({ host: "127.0.0.1", port: 0 });
   if (!(await fetch(api + "/health")).ok)
     throw new Error("Owned API readiness failed");

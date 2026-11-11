@@ -77,6 +77,20 @@ describe("explicit production composition configuration", () => {
         "production feature configuration",
       );
   });
+  it("opts into customer-owned Twilio Verify without changing Google sign-in or enabling customer-service APIs", () => {
+    expect(productionConfig(env).phoneVerification).toBeUndefined();
+    const selected = productionConfig({
+      ...env,
+      SERVINEXA_PHONE_VERIFICATION: "twilio_verify",
+    });
+    expect(selected.phoneVerification).toBe(true);
+    expect(selected.google).toEqual(productionConfig(env).google);
+    expect(selected.providerOnboarding).toBeUndefined();
+    expect(selected.websiteChat).toBeUndefined();
+    expect(() =>
+      productionConfig({ ...env, SERVINEXA_PHONE_VERIFICATION: "true" }),
+    ).toThrow("production feature configuration");
+  });
   it("rejects demo/development selection, missing or unsafe Google configuration, foreign resources and implicit key fallback", () => {
     for (const change of [
       { SERVINEXA_MODE: "private_demo" },

@@ -11,6 +11,11 @@ import { PostgresChannelStore } from "./channel-store.js";
 import { LocalWhatsAppWebhookVerifier } from "../http/channels.js";
 import { DevelopmentControlIdentity } from "./control-identity.js";
 import type { ControlIdentity } from "@servinexa/contracts";
+import { PhoneVerification } from "../application/phone-verification.js";
+import { PhoneVerificationTests } from "../application/phone-verification-test.js";
+import { PostgresPhoneVerificationStore } from "./phone-verification-store.js";
+import { TwilioVerify } from "./twilio-verify.js";
+import { ControlRejected } from "../application/control-policy.js";
 
 export function localPlatform(
   control: ControlPlane,
@@ -44,7 +49,20 @@ export function localPlatform(
   const channelSecrets = [...whatsappKeys.values()].flatMap((key) =>
     [Buffer.from(key).toString("hex"), Buffer.from(key).toString("base64")]);
   const chatIdentity = new DevelopmentControlIdentity(chatCredentials, "test");
+  const phoneVerification = process.env.SERVINEXA_LOCAL_PHONE_VERIFICATION === "true"
+    ? new PostgresPhoneVerificationStore(pool, key, clock, async (actor) => {
+        if (!actor.development || process.env.NODE_ENV === "production")
+          throw new ControlRejected(403, "FORBIDDEN");
+      })
+    : undefined;
+  const verification = phoneVerification
+    ? new PhoneVerification(phoneVerification, new TwilioVerify(), clock)
+    : undefined;
   return {
+    ...(phoneVerification && verification ? {
+      phoneVerification,
+      phoneVerificationTests: new PhoneVerificationTests(phoneVerification, verification),
+    } : {}),
     ussd: new CanonicalUssd({
       control,
       runtime: control.options.runtime,
@@ -68,6 +86,7 @@ export function localPlatform(
     ),
     channels: new CanonicalChannels({
       control, store: new PostgresChannelStore(pool), clock, identify,
+      ...(verification ? { phoneVerification: verification } : {}),
       isCredential: (value) => control.options.identity.isCredential(value) || carrier.isCredential(value) ||
         chatIdentity.isCredential(value) || channelSecrets.includes(value),
       accounts: new Map([...whatsappAccounts].map(([id, account]) => [id, structuredClone(account)])), provider,

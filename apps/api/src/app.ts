@@ -21,8 +21,12 @@ import type { BillingService } from "./application/billing.js";
 import type { CommercialOnboardingService } from "./application/commercial-onboarding.js";
 import type { SandboxHttp } from "./infrastructure/sandbox-http.js";
 import type { ProviderOnboarding } from "./infrastructure/provider-onboarding.js";
+import type { PostgresPhoneVerificationStore } from "./infrastructure/phone-verification-store.js";
+import type { PhoneVerificationTests } from "./application/phone-verification-test.js";
 
 export interface LocalPlatformOptions {
+  phoneVerification?: PostgresPhoneVerificationStore;
+  phoneVerificationTests?: PhoneVerificationTests;
   providerOnboarding?: ProviderOnboarding;
   sandboxHttp?: SandboxHttp;
   billing?: BillingService;
@@ -89,7 +93,10 @@ export function createApp(
       code?: string;
     };
     if (failure.code === "DATABASE_BUSY")
-      return reply.header("Retry-After", "1").code(503).send({ error: "DATABASE_BUSY" });
+      return reply
+        .header("Retry-After", "1")
+        .code(503)
+        .send({ error: "DATABASE_BUSY" });
     if (failure.validation)
       return reply.code(422).send({ error: "INVALID_REQUEST" });
     if (

@@ -28,6 +28,7 @@ import { registerCommercialOnboarding } from "./commercial-onboarding.js";
 import type { AvailabilityChange } from "../application/application-lifecycle.js";
 import { registerSandboxHttp } from "./sandbox-http.js";
 import { registerProviderOnboarding } from "./provider-onboarding.js";
+import { registerPhoneVerification } from "./phone-verification.js";
 
 const root = "/control/api";
 const text = (maxLength: number, minLength = 1) => ({
@@ -184,6 +185,12 @@ export async function registerControlPlane(
     const actor = (request: FastifyRequest) => identities.get(request)!;
     registerSandboxHttp(scoped, actor, local.sandboxHttp);
     registerProviderOnboarding(scoped, actor, local.providerOnboarding);
+    registerPhoneVerification(
+      scoped,
+      actor,
+      local.phoneVerification,
+      local.phoneVerificationTests,
+    );
     if (local.platform) await registerPlatform(scoped, local.platform, actor);
     if (local.channels) await registerChannels(scoped, local.channels, actor);
     if (local.billing) await registerBilling(scoped, local.billing, actor);

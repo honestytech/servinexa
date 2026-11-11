@@ -12,6 +12,7 @@ import {
 } from "./google-auth.js";
 
 export interface ProductionConfig {
+  phoneVerification?: boolean;
   providerOnboarding?: boolean;
   sandboxHttp?: SandboxHttpConfiguration;
   google: GoogleAuthConfiguration;
@@ -71,6 +72,7 @@ export function productionConfig(env: NodeJS.ProcessEnv): ProductionConfig {
   const billingMetering = env.SERVINEXA_BILLING_METERING ?? "disabled";
   const commercialMode = env.SERVINEXA_COMMERCIAL_ONBOARDING ?? "disabled";
   const providerMode = env.SERVINEXA_PROVIDER_ONBOARDING ?? "disabled";
+  const phoneVerificationMode = env.SERVINEXA_PHONE_VERIFICATION ?? "disabled";
   const retentionDays = Number(env.DOCUMENT_RETENTION_DAYS ?? "365");
   const sandboxLimits = validateSandboxLimits({
     applications: Number(
@@ -101,6 +103,7 @@ export function productionConfig(env: NodeJS.ProcessEnv): ProductionConfig {
     !["disabled", "managed"].includes(billingMetering) ||
     !["disabled", "workspace"].includes(commercialMode) ||
     !["disabled", "workspace"].includes(providerMode) ||
+    !["disabled", "twilio_verify"].includes(phoneVerificationMode) ||
     (billingAdmission === "enforced" && billingMode !== "invoice_first") ||
     (billingMetering === "managed" && billingAdmission !== "enforced") ||
     (commercialMode === "workspace" && billingAdmission !== "enforced") ||
@@ -113,6 +116,9 @@ export function productionConfig(env: NodeJS.ProcessEnv): ProductionConfig {
     );
   return {
     google,
+    ...(phoneVerificationMode === "twilio_verify"
+      ? { phoneVerification: true }
+      : {}),
     ...(providerMode === "workspace" ? { providerOnboarding: true } : {}),
     ...(sandboxHttp ? { sandboxHttp } : {}),
     customerSignup: studioSignup(env),

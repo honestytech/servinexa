@@ -69,6 +69,7 @@ import ExperienceCanvas from "./experience-canvas";
 import RuntimePhone from "./runtime-phone";
 import CanonicalUssdPanel from "./canonical-ussd";
 import CanonicalChannelsPanel from "./canonical-channels";
+import PhoneVerificationSettingsPanel from "./phone-verification-settings";
 import PromoteVersion, { PromotionAuditDetails } from "./promote-version";
 import {
   appEnvironment,
@@ -2220,6 +2221,12 @@ export default function Dashboard({
               )}
               {api instanceof ControlWorkspace && environment === "sandbox" ? (
                 <>
+                  <PhoneVerificationSettingsPanel
+                    key={"phone.verification." + application.id}
+                    client={api.control}
+                    appId={application.id}
+                    editable={publishable && !busy}
+                  />
                   <SandboxHttpIntegrations
                     key={"sandbox.http." + application.id}
                     client={api.control}

@@ -14,3 +14,4 @@ export * from "./sandbox-http.js";
 export * from "./provider-onboarding.js";
 export * from "./openapi.js";
 export * from "./context.js";
+export * from "./phone-verification.js";

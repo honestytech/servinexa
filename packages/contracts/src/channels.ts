@@ -22,6 +22,7 @@ export interface ConversationInteraction {
     navigation?: boolean;
   }[];
   input_type?: "string" | "integer" | "number" | "boolean" | "null";
+  input_purpose?: "phone_number" | "otp";
   data?: Record<string, string>;
 }
 export interface ChannelConversation {

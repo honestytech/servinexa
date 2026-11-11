@@ -13,6 +13,7 @@ import { Button, Card, Label, MessageBar, Select } from "./ui";
 import { useLocale } from "../lib/i18n";
 import WebsiteChatSettings from "./website-chat-settings";
 import ChannelTesters from "./channel-testers";
+import PhoneVerificationSettingsPanel from "./phone-verification-settings";
 
 export default function CanonicalChannelsPanel({
   client,
@@ -70,6 +71,11 @@ export default function CanonicalChannelsPanel({
   }, [client, appId]);
   return (
     <>
+      <PhoneVerificationSettingsPanel
+        client={client}
+        appId={appId}
+        editable={publisher}
+      />
       <ChannelTesters client={client} appId={appId} publisher={publisher} />
       <Card as="section" className="card">
         <h2>

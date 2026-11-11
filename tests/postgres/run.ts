@@ -127,7 +127,9 @@ try {
     );
     if (local.status !== 0) throw new Error("Owned Studio fixture failed");
   } else {
-    const selected = process.argv.includes("--providers")
+    const selected = process.argv.includes("--phone-verification")
+      ? ["tests/postgres/phone-verification.test.ts", "tests/postgres/channels.test.ts", "tests/postgres/ussd.test.ts"]
+      : process.argv.includes("--providers")
       ? ["tests/postgres/provider-onboarding.test.ts"]
       : process.argv.includes("--storage")
       ? [

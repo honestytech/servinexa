@@ -57,6 +57,7 @@ export async function executeChannelTurn(
   simulation: StudioSimulation,
   prepared: PreparedChannelTurn,
   turnId: string,
+  beforeExecute?: (view: ConversationView) => Promise<boolean>,
 ) {
   let view = await openChannelView(runtime, actor, simulation);
   let invalid = false;
@@ -102,9 +103,11 @@ export async function executeChannelTurn(
     let count = 0;
     !invalid && view.invocation_status === "ready" && count < 128;
     count++
-  )
+  ) {
+    if (beforeExecute && !(await beforeExecute(view))) break;
     view = decodeChannelView(
       (await runtime.run(actor, simulation, "execute")).view,
     );
+  }
   return { view, invalid };
 }

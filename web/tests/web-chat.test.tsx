@@ -80,3 +80,30 @@ it("restores only a public conversation handle and renders French confirmation/c
   expect(screen.getByRole("log")).toHaveTextContent("mock-001");
   expect(sessionStorage.getItem("chat:" + "b".repeat(32))).toBe("a".repeat(32));
 });
+it("masks OTP input and never places a submitted code in chat history or browser storage", async () => {
+  const initial = conversation();
+  initial.interaction.input_purpose = "otp";
+  const final = conversation(1);
+  final.interaction = { type: "end", message: "Submitted", locale: "en" };
+  const transport: WebChatTransport = {
+    start: vi.fn().mockResolvedValue(initial),
+    get: vi.fn(),
+    send: vi.fn().mockResolvedValue(final),
+  };
+  render(
+    <WebChat
+      bindingId={"b".repeat(32)}
+      transport={transport}
+      storageKey="otp-chat"
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Start chat" }));
+  const input = await screen.findByLabelText("Chat input");
+  expect(input).toHaveAttribute("type", "password");
+  expect(input).toHaveAttribute("autocomplete", "one-time-code");
+  fireEvent.change(input, { target: { value: "654321" } });
+  fireEvent.click(screen.getByRole("button", { name: "Send chat input" }));
+  await screen.findByText("Conversation complete");
+  expect(screen.getByRole("log")).not.toHaveTextContent("654321");
+  expect(JSON.stringify(sessionStorage)).not.toContain("654321");
+});

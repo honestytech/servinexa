@@ -43,6 +43,11 @@ import { PostgresSandboxHttpStore } from "../infrastructure/sandbox-http-store.j
 import { verifySandboxHttpSchema } from "./sandbox-http-schema.js";
 import { ProviderOnboarding } from "../infrastructure/provider-onboarding.js";
 import { verifyProviderSchema } from "./provider-schema.js";
+import { PhoneVerification } from "../application/phone-verification.js";
+import { PhoneVerificationTests } from "../application/phone-verification-test.js";
+import { PostgresPhoneVerificationStore } from "../infrastructure/phone-verification-store.js";
+import { TwilioVerify } from "../infrastructure/twilio-verify.js";
+import { verifyPhoneVerificationSchema } from "./phone-verification-schema.js";
 
 export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
   if (
@@ -165,8 +170,28 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
     production,
     documents,
   );
+  const phoneVerification = config.phoneVerification
+    ? new PostgresPhoneVerificationStore(
+        pool,
+        config.executionKey,
+        clock,
+        (actor, client) =>
+          identity.revalidate(actor, {
+            session: (hash, now) => authStore.session(hash, now, client),
+          }),
+      )
+    : undefined;
   const channels = new CanonicalChannels({
     control,
+    ...(phoneVerification
+      ? {
+          phoneVerification: new PhoneVerification(
+            phoneVerification,
+            new TwilioVerify(),
+            clock,
+          ),
+        }
+      : {}),
     store: new PostgresChannelStore(pool, "production", meter),
     clock,
     identify: (purpose, value) =>
@@ -212,6 +237,15 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
       )
     : undefined;
   const app = createApp(control, {
+    ...(phoneVerification
+      ? {
+          phoneVerification,
+          phoneVerificationTests: new PhoneVerificationTests(
+            phoneVerification,
+            new PhoneVerification(phoneVerification, new TwilioVerify(), clock),
+          ),
+        }
+      : {}),
     ...(config.providerOnboarding
       ? {
           providerOnboarding: new ProviderOnboarding(
@@ -259,6 +293,10 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
   if (config.providerOnboarding)
     app.addHook("onReady", () =>
       verifyProviderSchema(pool, config.executionKey),
+    );
+  if (phoneVerification)
+    app.addHook("onReady", () =>
+      verifyPhoneVerificationSchema(pool, config.executionKey),
     );
   if (billing) app.addHook("onReady", () => verifyBillingSchema(pool));
   if (commercialOnboarding)

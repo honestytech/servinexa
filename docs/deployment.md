@@ -215,6 +215,50 @@ Invoice-first billing is disabled by default. Enabling
 collection or automatic metering. Retained older images without these configured
 extensions keep their original preflight checks for application rollback.
 
+Customer-owned Twilio Verify is opt-in with
+`SERVINEXA_PHONE_VERIFICATION=twilio_verify`. Before enabling it, separately
+approve and qualify `dist/bootstrap/provision-phone-verification.js`, setting
+`SERVINEXA_PHONE_VERIFICATION_SCHEMA_APPROVED` to the retained deployment ID.
+This provisions encrypted per-application credentials, durable rate counters and
+short-lived encrypted connection-test state;
+startup only verifies the schema/key fingerprint. No credentials belong in
+deployment files. Customers configure their Account SID, Verify Service SID and
+write-only Auth Token in **Applications & Actions → Phone verification · Twilio**.
+Twilio fees are charged to the customer's account.
+
+After saving an enabled configuration, an administrator can use **Test a real
+SMS** in the same panel. Explicit recipient authorization and acceptance of Twilio
+charges are required. The masked code is checked against Twilio; successful tests
+never submit a customer-service request or authenticate a channel conversation.
+Test IDs deduplicate sends, are private to the initiating administrator, and share
+the app/phone limits with channel verification. Encrypted test records are bounded
+to 100 per app and purged on subsequent tests after expiry plus one day.
+
+Phone verification is an implicit channel step after submission confirmation
+and immediately before an API action executes; it does not replace Google
+Studio/operator authentication or require authors to add a canvas node.
+Only trusted telecom-authenticated USSD and verified phone-based WhatsApp
+identities are exempt. Other live channel API actions fail closed when
+verification is unavailable or unconfigured. Proofs are bound to the tenant,
+app, binding, conversation, exact invocation and credential revision; they expire
+after five minutes and do not authorize a subsequent request. SMS sends/checks
+have persistent per-app/per-phone limits, five guesses per challenge and a
+60-second resend cooldown. OTP values are never written to execution state.
+Mock channel previews, when this feature is composed, use the displayed
+synthetic code `123456` and never contact Twilio. A mock proof cannot authorize
+a live request. Existing managed Production capability-free restrictions remain
+unchanged; this integration does not activate external customer-service APIs,
+USSD, WhatsApp or anonymous website chat. This extension has not been applied live.
+
+For an owned, loopback-only interactive preview, run
+`SERVINEXA_LOCAL_PHONE_VERIFICATION=true pnpm studio:local`. The disposable runner
+provisions its own OTP tables and adds **Phone verification · local preview** with
+a mock Web Chat publication. Confirm its synthetic request, enter an international
+phone number and use `123456`; chat sends no SMS and calls no customer API. The
+separate **Test a real SMS** panel is real only when you explicitly save your own
+Twilio credentials and consent to sending. Do not enter credentials into chat or
+commit them. The local flag is development-only and does not enable Production.
+
 For application rollback, use the same production composition/deployer with
 `rollback --version <qualified-neutral-tag>`. Neutral rollback aliases for
 `20261110T074500Z-modern-studio` were verified against the original image IDs.
