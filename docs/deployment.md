@@ -4,15 +4,23 @@ The actual installation is **Debian 12 / Linux AMD64** on GCP VM `airtel-4308`,
 project `airtel-vas`, zone `africa-south1-b`. It is not the proposed Cloud Run
 architecture and is not a Git checkout.
 
-**Accepted release:** `20261110T233448Z-public-homepage` (2026-11-10).
+**Accepted release:** `20261111T005638Z-public-homepage` (2026-11-11 UTC).
 The public homepage opens directly at `/`, with separate `/login`, `/signup`
 and `/studio` routes and no HTTP Basic dialog. This scoped release preserves
-the accepted private Studio source. API and Operator binaries are unchanged
-from `20261110T230952Z-public-homepage`; the existing `signup_enabled` metadata
+the accepted private Studio behavior; only its decorative brand glyphs changed.
+API and Operator binaries are unchanged
+from `20261110T233448Z-public-homepage`; the existing `signup_enabled` metadata
 continues to expose the isolated-registration policy. No database migration
 or broader enterprise feature rollout was performed.
 
-The latest homepage adds outcome-led English/French messaging, illustrative
+The latest release adds the original routed-S logo, favicon/app icon, reusable
+light/dark SVG wordmarks, Servinexa Indigo palette, system-native typography
+hierarchy and consistent icons. Its responsive English/French light/dark layouts
+preserve the existing homepage features and availability disclosures.
+The prior accepted release `20261110T233448Z-public-homepage` remains available
+for rollback.
+
+The homepage retains outcome-led English/French messaging, illustrative
 service journeys, an actual Studio capture of a local mock workflow and a
 separate Production-planning path. The pictured workflow contains no customer
 data and performs no provider calls. Its English screenshot is explicitly
