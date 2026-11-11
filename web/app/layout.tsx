@@ -1,14 +1,19 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import "@xyflow/react/dist/style.css";
 import "./globals.css";
 import { AccessibilityNavigation, UiProvider } from "../components/ui";
 
 export const metadata: Metadata = {
   title: "Servinexa",
+  applicationName: "Servinexa",
   description:
-    process.env.NEXT_PUBLIC_SERVINEXA_SINGLE_HOST === "true"
-      ? "Servinexa service workflows. Simulation mode; no real provider calls."
-      : "Live USSD configuration, visual menu design and reviewed AI proposals.",
+    "Turn everyday requests into connected services. Design workflows visually, test in Sandbox and launch approved services with Servinexa.",
+};
+export const viewport: Viewport = {
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#ffffff" },
+    { media: "(prefers-color-scheme: dark)", color: "#0e1020" },
+  ],
 };
 export default function RootLayout({
   children,

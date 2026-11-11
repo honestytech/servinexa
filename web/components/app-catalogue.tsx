@@ -18,7 +18,6 @@ import {
 
 import { useEffect, useRef, useState } from "react";
 import {
-  Activity,
   ArrowRight,
   Copy,
   Layers,
@@ -38,6 +37,7 @@ import {
   type Identity,
   type MenuConfig,
 } from "../lib/menu";
+import { ServinexaMark } from "./brand-mark";
 import { TemplateText } from "./template-text";
 import type { ApplicationEnvironment } from "@servinexa/contracts";
 import {
@@ -527,7 +527,7 @@ export default function AppCatalogue({
       <header className="catalogue-topbar">
         <div className="brand">
           <span className="brand-icon">
-            <Activity size={23} />
+            <ServinexaMark size={23} />
           </span>
           <span>
             servinexa

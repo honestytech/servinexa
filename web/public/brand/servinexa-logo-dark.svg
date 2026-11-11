@@ -1,0 +1,55 @@
+<svg
+  xmlns="http://www.w3.org/2000/svg"
+  width="256"
+  height="56"
+  viewBox="0 0 256 56"
+  role="img"
+  aria-labelledby="title"
+>
+  <title id="title">Servinexa</title>
+  <defs>
+    <linearGradient
+      id="tile"
+      x1="0"
+      y1="0"
+      x2="32"
+      y2="32"
+      gradientUnits="userSpaceOnUse"
+    >
+      <stop stop-color="#5d59d9" />
+      <stop offset="1" stop-color="#3631a0" />
+    </linearGradient>
+  </defs>
+  <g transform="translate(4 4) scale(1.5)">
+    <rect width="32" height="32" rx="8" fill="url(#tile)" />
+    <g transform="translate(4 4)" fill="none">
+      <path
+        d="M19 5.5H9.5A3.25 3.25 0 0 0 9.5 12H14.5A3.25 3.25 0 0 1 14.5 18.5H5"
+        stroke="#fff"
+        stroke-width="2.25"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      />
+      <circle cx="19" cy="5.5" r="2.25" fill="#fff" />
+      <circle
+        cx="5"
+        cy="18.5"
+        r="2.6"
+        fill="#2fd3bd"
+        stroke="#fff"
+        stroke-width="1.25"
+      />
+    </g>
+  </g>
+  <text
+    x="68"
+    y="39"
+    fill="#f3f4f8"
+    font-family="system-ui, -apple-system, 'Segoe UI', sans-serif"
+    font-size="34"
+    font-weight="750"
+    letter-spacing="-1.3"
+  >
+    servinexa
+  </text>
+</svg>

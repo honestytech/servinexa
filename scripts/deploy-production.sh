@@ -9,6 +9,7 @@ Usage: bash scripts/deploy-production.sh status|deploy|rollback [OPTIONS]
   --version TAG         Unique retained image tag; required for all actions
   --confirm-project ID  Explicit approval of the selected Compose project
   --backup-confirmed    Attest that a fresh backup has actually been restored
+  --public-homepage     Require public UI without Basic auth and protected APIs
   --dry-run             Validate configuration and print commands without mutations
 
 Production-only: Google authentication, retained images and existing storage.
@@ -22,7 +23,7 @@ if [[ "$action" == --help || "$action" == -h ]]; then usage; exit 0; fi
 [[ $# -gt 0 ]] || { usage; exit 1; }
 shift
 env_file="$root/.env.servinexa" version="" confirmation=""
-backup=false dry_run=false
+backup=false dry_run=false public_homepage=false
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --env-file|--version|--confirm-project)
@@ -34,11 +35,14 @@ while [[ $# -gt 0 ]]; do
       esac
       shift 2 ;;
     --backup-confirmed) backup=true; shift ;;
+    --public-homepage) public_homepage=true; shift ;;
     --dry-run) dry_run=true; shift ;;
     *) fail "Unknown production option." ;;
   esac
 done
 case "$action" in status|deploy|rollback) ;; *) fail "Production supports status, deploy and rollback only." ;; esac
+[[ "$public_homepage" == false || "$action" == deploy ]] ||
+  fail "Public homepage acceptance applies to a new deployment only."
 [[ "$version" =~ ^20[0-9]{6}T[0-9]{6}Z-[a-z-]+$ ]] || fail "Select a unique retained release tag."
 [[ "$env_file" == /* ]] || env_file="$root/$env_file"
 protected() {
@@ -127,7 +131,7 @@ fi
 run docker volume inspect "$POSTGRES_VOLUME"
 for service in api studio operator; do run docker image inspect "servinexa-$service:$version"; done
 run "${compose[@]}" run --rm -T --no-deps --pull never api node --input-type=module -e \
-  "import{Pool}from'pg';import{productionConfig,productionKeyDigest}from'./dist/config/production.js';import{verifyDeploymentSchema}from'./dist/bootstrap/schema.js';import{verifyGoogleSchema}from'./dist/bootstrap/google-schema.js';import{verifyProductionSchema}from'./dist/bootstrap/production-schema.js';const c=productionConfig(process.env),p=new Pool(c.database);try{await verifyDeploymentSchema(p,c.deployment,productionKeyDigest(c));await verifyGoogleSchema(p);await verifyProductionSchema(p);if(c.sandboxLimits)await(await import('./dist/bootstrap/sandbox-schema.js')).verifySandboxSchema(p);if(c.billing)await(await import('./dist/bootstrap/billing-schema.js')).verifyBillingSchema(p)}finally{await p.end()}"
+  "import{Pool}from'pg';import{productionConfig,productionKeyDigest}from'./dist/config/production.js';import{verifyDeploymentSchema}from'./dist/bootstrap/schema.js';import{verifyGoogleSchema}from'./dist/bootstrap/google-schema.js';import{verifyProductionSchema}from'./dist/bootstrap/production-schema.js';const c=productionConfig(process.env),p=new Pool(c.database);try{await verifyDeploymentSchema(p,c.deployment,productionKeyDigest(c));await verifyGoogleSchema(p);await verifyProductionSchema(p);if(c.sandboxLimits)await(await import('./dist/bootstrap/sandbox-schema.js')).verifySandboxSchema(p);if(c.runtimeIndexesRequired)await(await import('./dist/bootstrap/runtime-index-schema.js')).verifyRuntimeIndexSchema(p);if(c.billing)await(await import('./dist/bootstrap/billing-schema.js')).verifyBillingSchema(p);if(c.commercialOnboarding)await(await import('./dist/infrastructure/commercial-onboarding-schema.js')).verifyCommercialOnboardingSchema(p)}finally{await p.end()}"
 run "${compose[@]}" up -d --no-deps --no-build --pull never api studio operator
 if [[ "$dry_run" == false ]]; then
   for service in api studio operator; do
@@ -137,5 +141,8 @@ if [[ "$dry_run" == false ]]; then
       sleep 2
     done
   done
+fi
+if [[ "$public_homepage" == true ]]; then
+  run bash "$root/scripts/check-public-origin.sh"
 fi
 printf 'Production %s accepted for %s; database, schema and storage identity unchanged.\n' "$action" "$project"

@@ -1,0 +1,813 @@
+import AxeBuilder from "@axe-core/playwright";
+import { expect, test, type Page } from "@playwright/test";
+
+async function openMobileNavigation(page: Page) {
+  const menu = page.getByRole("button", {
+    name: "Open navigation",
+    exact: true,
+  });
+  if (await menu.isVisible()) await menu.click();
+}
+
+test("top navigation stays organized in English and French across desktop, tablet and mobile", async ({
+  page,
+}, testInfo) => {
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const widths =
+    testInfo.project.name === "desktop"
+      ? [1440, 1280, 1210, 1024]
+      : [768, 390, 320];
+  for (const language of ["en", "fr"]) {
+    await page.goto("/");
+    if (language === "fr") {
+      await openMobileNavigation(page);
+      await page
+        .getByRole("button", {
+          name: "Français — Passer l’interface en français",
+        })
+        .click();
+    }
+    for (const width of widths) {
+      await page.setViewportSize({ width, height: 1000 });
+      const header = page.locator("header");
+      const navigation = header.getByRole("navigation");
+      const toggle = header.getByRole("button", {
+        name: language === "en" ? "Open navigation" : "Ouvrir la navigation",
+        exact: true,
+      });
+      const close = header.getByRole("button", {
+        name: language === "en" ? "Close navigation" : "Fermer la navigation",
+        exact: true,
+      });
+      if (await close.isVisible()) await close.click();
+      const collapsed = await toggle.isVisible();
+      if (collapsed) {
+        await expect(navigation).not.toBeVisible();
+        await toggle.press("Enter");
+        await expect(close).toHaveAttribute("aria-expanded", "true");
+      }
+      await expect(navigation.getByRole("link")).toHaveCount(7);
+      await expect(navigation).toBeVisible();
+      const positioning = await header.evaluate((element) => {
+        const controls = Array.from(
+          element.querySelectorAll<HTMLElement>("a, button"),
+        )
+          .map((control) => ({
+            name: control.getAttribute("aria-label") || control.textContent,
+            rect: control.getBoundingClientRect(),
+          }))
+          .filter(({ rect }) => rect.width > 0 && rect.height > 0);
+        const problems: string[] = [];
+        for (const [index, control] of controls.entries()) {
+          if (control.rect.left < -1 || control.rect.right > innerWidth + 1)
+            problems.push(`clipped: ${control.name}`);
+          for (const other of controls.slice(index + 1)) {
+            const overlapX =
+              Math.min(control.rect.right, other.rect.right) -
+              Math.max(control.rect.left, other.rect.left);
+            const overlapY =
+              Math.min(control.rect.bottom, other.rect.bottom) -
+              Math.max(control.rect.top, other.rect.top);
+            if (overlapX > 1 && overlapY > 1)
+              problems.push(`overlap: ${control.name} / ${other.name}`);
+          }
+        }
+        return problems;
+      });
+      expect(positioning, `${language}, ${width}px`).toEqual([]);
+      if (!collapsed)
+        expect((await header.boundingBox())!.height).toBeLessThan(100);
+      if (collapsed) {
+        await page.keyboard.press("Escape");
+        await expect(toggle).toBeFocused();
+        await expect(navigation).not.toBeVisible();
+        await toggle.press("Enter");
+        await navigation.getByRole("link").last().click();
+        await expect(navigation).not.toBeVisible();
+        await expect(page).toHaveURL(/#questions$/);
+      }
+    }
+  }
+  expect(pageErrors).toEqual([]);
+});
+
+test("light and dark themes remain accessible and the selected theme persists", async ({
+  page,
+}) => {
+  await page.emulateMedia({ colorScheme: "light", reducedMotion: "reduce" });
+  await page.goto("/");
+  await openMobileNavigation(page);
+  const theme = page.getByRole("button", { name: "Dark theme", exact: true });
+  await expect(theme).toHaveAttribute("aria-pressed", "false");
+  for (const mode of ["light", "dark"]) {
+    if (mode === "dark") await theme.click();
+    const results = await new AxeBuilder({ page })
+      .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa", "best-practice"])
+      .analyze();
+    expect(results.violations, mode).toEqual([]);
+  }
+  await page.reload();
+  await openMobileNavigation(page);
+  await expect(theme).toHaveAttribute("aria-pressed", "true");
+  const close = page.getByRole("button", {
+    name: "Close navigation",
+    exact: true,
+  });
+  if (await close.isVisible()) await close.click();
+  const footer = page.getByRole("contentinfo", { name: "Site footer" });
+  await footer
+    .getByRole("link", { name: "Data & access", exact: true })
+    .click();
+  await expect(page.locator("#data-and-access")).toHaveAttribute("open", "");
+  await page.getByRole("button", { name: "Back to top", exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toBeInViewport();
+});
+
+test("professional layout reflows from desktop to narrow mobile, enlarged text and forced colors", async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  for (const width of [1440, 1024, 768, 390, 320]) {
+    await page.setViewportSize({ width, height: 1000 });
+    await page.goto("/");
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth + 1,
+      ),
+      `width ${width}`,
+    ).toBe(true);
+    const header = page.locator("header");
+    const brand = await header
+      .getByRole("link", { name: "Servinexa homepage" })
+      .boundingBox();
+    const signup = await header
+      .getByRole("link", { name: "Sign up", exact: true })
+      .boundingBox();
+    expect(brand).not.toBeNull();
+    expect(signup).not.toBeNull();
+    if (brand && signup) {
+      const overlapX =
+        brand.x < signup.x + signup.width && signup.x < brand.x + brand.width;
+      const overlapY =
+        brand.y < signup.y + signup.height && signup.y < brand.y + brand.height;
+      expect(overlapX && overlapY, `header overlap at ${width}`).toBe(false);
+    }
+  }
+  await page.addStyleTag({ content: "html { font-size: 200%; }" });
+  await page.emulateMedia({ forcedColors: "active", reducedMotion: "reduce" });
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth + 1,
+    ),
+  ).toBe(true);
+  const results = await new AxeBuilder({ page })
+    .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa", "best-practice"])
+    .analyze();
+  expect(results.violations).toEqual([]);
+});
+
+test("workflow loops continuously, supports pause and respects reduced-motion preferences", async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.goto("/");
+  const preview = page.getByRole("figure", {
+    name: "Illustrative workflow preview",
+  });
+  await expect(preview).toBeVisible();
+  await preview.scrollIntoViewIfNeeded();
+  const animationCount = () =>
+    preview
+      .locator(':scope > div[aria-hidden="true"]')
+      .evaluate((element) => element.getAnimations({ subtree: true }).length);
+  await expect.poll(animationCount).toBeGreaterThanOrEqual(5);
+  const canvas = preview.locator(':scope > div[aria-hidden="true"]');
+  expect(
+    await canvas.evaluate((element) =>
+      element
+        .getAnimations({ subtree: true })
+        .every(
+          (animation) => animation.effect?.getTiming().iterations === Infinity,
+        ),
+    ),
+  ).toBe(true);
+  await expect(
+    preview.getByRole("button", { name: "Replay", exact: true }),
+  ).toHaveCount(0);
+  const before = await canvas.evaluate((element) =>
+    Number(element.getAnimations({ subtree: true })[0]?.currentTime ?? 0),
+  );
+  await expect
+    .poll(() =>
+      canvas.evaluate((element) =>
+        Number(element.getAnimations({ subtree: true })[0]?.currentTime ?? 0),
+      ),
+    )
+    .toBeGreaterThan(before + 100);
+  await preview
+    .getByRole("button", { name: "Pause workflow animation", exact: true })
+    .focus();
+  await page.keyboard.press("Enter");
+  const resume = preview.getByRole("button", {
+    name: "Resume workflow animation",
+    exact: true,
+  });
+  await expect(resume).toBeFocused();
+  expect(
+    await canvas.evaluate((element) =>
+      element
+        .getAnimations({ subtree: true })
+        .every((animation) => animation.playState === "paused"),
+    ),
+  ).toBe(true);
+  await resume.click();
+  expect(
+    await canvas.evaluate((element) =>
+      element
+        .getAnimations({ subtree: true })
+        .every((animation) => animation.playState === "running"),
+    ),
+  ).toBe(true);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  expect(
+    await preview.evaluate(
+      (element) => getComputedStyle(element).animationName,
+    ),
+  ).toBe("none");
+  await expect(
+    preview.getByRole("button", {
+      name: "Pause workflow animation",
+      exact: true,
+    }),
+  ).not.toBeVisible();
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "Sign up", exact: true }),
+  ).toBeVisible();
+});
+
+test("French typography reflows at 200% and with WCAG text-spacing overrides", async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/");
+  await openMobileNavigation(page);
+  await page
+    .getByRole("button", { name: "Français — Passer l’interface en français" })
+    .click();
+  for (const style of [
+    "html {font-size:200% !important}",
+    "* {line-height:1.5 !important;letter-spacing:.12em !important;word-spacing:.16em !important} p {margin-bottom:2em !important}",
+  ]) {
+    await page.goto("/");
+    await page.addStyleTag({ content: style });
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth + 1,
+      ),
+    ).toBe(true);
+    const overlaps = await page.locator("header").evaluate((element) => {
+      const boxes = Array.from(
+        element.querySelectorAll("a,button"),
+        (control) => control.getBoundingClientRect(),
+      ).filter((box) => box.width && box.height);
+      return boxes.some((a, index) =>
+        boxes
+          .slice(index + 1)
+          .some(
+            (b) =>
+              Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 &&
+              Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1,
+          ),
+      );
+    });
+    expect(overlaps).toBe(false);
+    const menu = page.getByRole("button", {
+      name: "Ouvrir la navigation",
+      exact: true,
+    });
+    if (await menu.isVisible()) await menu.click();
+    const billing = page.locator('#public-navigation a[href="#billing"]');
+    await billing.focus();
+    await page.keyboard.press("Enter");
+    await expect(billing).toHaveAttribute("aria-current", "location");
+    await page
+      .getByRole("button", { name: "Essayer l’USSD", exact: true })
+      .click();
+    const phone = page.getByRole("dialog", { name: "Démo USSD sur téléphone" });
+    expect(
+      await phone.evaluate(
+        (element) => element.scrollWidth <= element.clientWidth + 1,
+      ),
+    ).toBe(true);
+    await phone.getByRole("button", { name: "Appeler", exact: true }).click();
+    await expect(phone.getByRole("status")).toContainText(
+      "Bienvenue chez Servinexa",
+    );
+    await phone
+      .getByRole("button", {
+        name: "Fermer la démo sur téléphone",
+        exact: true,
+      })
+      .click();
+    await expect(phone).toHaveCount(0);
+  }
+});
+
+test("navigation highlights the current section after clicks, manual scrolling and direct links", async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/");
+  const current = page.locator("#public-navigation a[aria-current='location']");
+  await expect(current).toHaveCount(0);
+  for (const id of [
+    "use-cases",
+    "platform",
+    "channels",
+    "journey",
+    "deployment",
+    "billing",
+    "questions",
+  ]) {
+    await openMobileNavigation(page);
+    await page.locator(`#public-navigation a[href="#${id}"]`).click();
+    await expect(current).toHaveCount(1);
+    await expect(current).toHaveAttribute("href", `#${id}`);
+  }
+  await page
+    .locator("#journey")
+    .evaluate((element) => element.scrollIntoView({ behavior: "instant" }));
+  await expect(current).toHaveAttribute("href", "#journey");
+  await page.goto("/#deployment");
+  await expect(current).toHaveAttribute("href", "#deployment");
+  await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
+  await expect(current).toHaveCount(0);
+});
+
+test("service examples, real Studio capture and Production planning work in both languages", async ({
+  page,
+}, testInfo) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/");
+  for (const language of ["en", "fr"]) {
+    if (language === "fr") {
+      await openMobileNavigation(page);
+      await page
+        .getByRole("button", {
+          name: "Français — Passer l’interface en français",
+        })
+        .click();
+      const close = page.getByRole("button", {
+        name: "Fermer la navigation",
+        exact: true,
+      });
+      if (await close.isVisible()) await close.click();
+    }
+    await page
+      .getByRole("link", {
+        name:
+          language === "en"
+            ? "See what you can build"
+            : "Découvrez ce que vous pouvez créer",
+        exact: true,
+      })
+      .click();
+    await expect(page).toHaveURL(/#use-cases$/);
+    await expect(page.locator("#use-cases article")).toHaveCount(3);
+    await page.locator('footer a[href="#channels"]').click();
+    const channels = page.locator("#channels");
+    await expect(channels.getByRole("article")).toHaveCount(3);
+    await expect(channels).toContainText(
+      language === "en"
+        ? "Mobile operator or USSD gateway"
+        : "Opérateur mobile ou passerelle USSD",
+    );
+    await expect(
+      channels.getByText(
+        language === "en"
+          ? "Production qualification pending"
+          : "Qualification de production en attente",
+        { exact: true },
+      ),
+    ).toHaveCount(2);
+    await channels.getByRole("link").click();
+    await expect(page.locator("#support-and-rollout")).toHaveAttribute(
+      "open",
+      "",
+    );
+    const image = page.locator("#platform img");
+    await image.scrollIntoViewIfNeeded();
+    await expect
+      .poll(() =>
+        image.evaluate(
+          (element) =>
+            element instanceof HTMLImageElement &&
+            element.complete &&
+            element.naturalWidth > 0,
+        ),
+      )
+      .toBe(true);
+    await page
+      .getByRole("link", {
+        name:
+          language === "en"
+            ? "Check channel availability"
+            : "Vérifier la disponibilité des canaux",
+        exact: true,
+      })
+      .click();
+    await expect(page.locator("#channel-availability")).toHaveAttribute(
+      "open",
+      "",
+    );
+    await expect(page.locator("#channel-availability")).toContainText(
+      language === "en"
+        ? "approved Web Chat releases"
+        : "versions Web Chat approuvées",
+    );
+    await page
+      .getByRole("link", {
+        name:
+          language === "en"
+            ? "Planning a Production launch?"
+            : "Vous préparez une mise en production ?",
+        exact: true,
+      })
+      .click();
+    await expect(page).toHaveURL(/#production-planning$/);
+    await page
+      .getByRole("link", {
+        name:
+          language === "en"
+            ? "Plan your Production launch"
+            : "Préparer votre mise en production",
+        exact: true,
+      })
+      .click();
+    await expect(page.locator("#support-and-rollout")).toHaveAttribute(
+      "open",
+      "",
+    );
+    await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
+    await page.screenshot({
+      path: testInfo.outputPath(
+        `homepage-storytelling-${language}-${testInfo.project.name}.png`,
+      ),
+      fullPage: true,
+    });
+  }
+});
+
+test("deployment marketing distinguishes available cloud from planned on-premises delivery", async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/#deployment");
+  const deployment = page.locator("#deployment");
+  await expect(deployment.getByRole("heading", { level: 2 })).toHaveText(
+    "One Studio. Built around your infrastructure.",
+  );
+  await expect(
+    deployment.getByText("Available today", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    deployment.getByText("Planned enterprise option", { exact: true }),
+  ).toBeVisible();
+  await expect(deployment.getByText(/^Not yet available\./)).toBeVisible();
+  await expect(
+    deployment.getByRole("link", { name: "Start in Sandbox", exact: true }),
+  ).toHaveAttribute("href", "/signup");
+  await deployment
+    .getByRole("link", { name: "Plan your deployment", exact: true })
+    .click();
+  await expect(page.locator("#support-and-rollout")).toHaveAttribute(
+    "open",
+    "",
+  );
+  await expect(
+    page.locator("#public-navigation a[aria-current='location']"),
+  ).toHaveAttribute("href", "#questions");
+});
+
+test("grouped FAQs support keyboard disclosure, footer deep links and both languages", async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/#questions");
+  const questions = page.locator("#questions");
+  for (const name of [
+    "Getting started",
+    "Integrations & data",
+    "Going live & support",
+  ]) {
+    const group = questions.getByRole("group", { name, exact: true });
+    const first = group.locator("summary").first();
+    await first.focus();
+    await page.keyboard.press("Enter");
+    await expect(group.locator("details").first()).toHaveAttribute("open", "");
+    await page.keyboard.press("Space");
+    await expect(group.locator("details").first()).not.toHaveAttribute(
+      "open",
+      "",
+    );
+  }
+  const footer = page.getByRole("contentinfo", { name: "Site footer" });
+  for (const id of [
+    "provider-accounts",
+    "data-and-access",
+    "support-and-rollout",
+  ]) {
+    await footer.locator(`a[href="#${id}"]`).click();
+    await expect(questions.locator(`#${id}`)).toHaveAttribute("open", "");
+  }
+  await questions.locator("details").evaluateAll((items) =>
+    items.forEach((item) => {
+      if (item instanceof HTMLDetailsElement) item.open = true;
+    }),
+  );
+  for (const language of ["en", "fr"]) {
+    if (language === "fr") {
+      await openMobileNavigation(page);
+      await page
+        .getByRole("button", {
+          name: "Français — Passer l’interface en français",
+        })
+        .click();
+      await expect(
+        questions.getByRole("group", { name: "Intégrations et données" }),
+      ).toBeVisible();
+    }
+    const results = await new AxeBuilder({ page })
+      .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa", "best-practice"])
+      .analyze();
+    expect(results.violations, language).toEqual([]);
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth + 1,
+      ),
+    ).toBe(true);
+  }
+});
+
+test("interactive USSD phone dials, validates menu choices and shows responses without API requests", async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/");
+  const requests: string[] = [];
+  page.on("request", (request) => {
+    if (["fetch", "xhr"].includes(request.resourceType()))
+      requests.push(request.url());
+  });
+  const trigger = page.getByRole("button", {
+    name: "Try USSD",
+    exact: true,
+  });
+  await trigger.click();
+  const dialog = page.getByRole("dialog", {
+    name: "USSD phone demo",
+  });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole("heading")).toHaveCount(0);
+  const input = dialog.getByRole("textbox", { name: "USSD input" });
+  const screen = dialog.getByRole("status", { name: "USSD demo screen" });
+  const keypad = dialog.getByRole("group", { name: "Phone keypad" });
+  await input.fill("*999#");
+  await dialog.getByRole("button", { name: "Call", exact: true }).click();
+  await expect(dialog.getByRole("alert")).toHaveText(
+    "Use the demo code *123#.",
+  );
+  await input.fill("");
+  for (const digit of ["*", "1", "2", "3", "#"])
+    await keypad.getByRole("button", { name: digit, exact: true }).click();
+  await input.press("Enter");
+  await expect(screen).toContainText("Welcome to Servinexa");
+  await keypad.getByRole("button", { name: "9", exact: true }).click();
+  await dialog.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(dialog.getByRole("alert")).toHaveText(
+    "Choose 1, 2 or 3, then press Send.",
+  );
+  await dialog.getByRole("button", { name: "Delete last digit" }).click();
+  for (const [digit, answer] of [
+    ["1", /No payment details required/],
+    ["2", /isolated Sandbox credentials/],
+    ["3", /Servinexa operator activates/],
+  ] as const) {
+    await keypad.getByRole("button", { name: digit, exact: true }).click();
+    await dialog.getByRole("button", { name: "Send", exact: true }).click();
+    await expect(screen).toContainText(answer);
+    await keypad.getByRole("button", { name: "0", exact: true }).click();
+    await input.press("Enter");
+    await expect(screen).toContainText("Welcome to Servinexa");
+  }
+  const results = await new AxeBuilder({ page })
+    .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa", "best-practice"])
+    .analyze();
+  expect(results.violations).toEqual([]);
+  await dialog.getByRole("button", { name: "End", exact: true }).click();
+  await expect(screen).toHaveText("Phone");
+  await expect(input).toHaveValue("*123#");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+  expect(requests).toEqual([]);
+});
+
+test("phone clock follows local computer time and updates across minute changes", async ({
+  page,
+}) => {
+  await page.clock.install({ time: new Date("2026-11-10T18:59:30Z") });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Try USSD", exact: true }).click();
+  const phone = page.getByRole("dialog", { name: "USSD phone demo" });
+  const localTime = () =>
+    page.evaluate(() => {
+      const now = new Date();
+      return `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+    });
+  await expect(phone.locator("time")).toHaveText(await localTime());
+  const before = await phone.locator("time").textContent();
+  await page.clock.fastForward(31000);
+  await expect(phone.locator("time")).toHaveText(await localTime());
+  expect(await phone.locator("time").textContent()).not.toBe(before);
+  await page.keyboard.press("Escape");
+  await page.clock.fastForward(60000);
+  await page.getByRole("button", { name: "Try USSD", exact: true }).click();
+  await expect(phone.locator("time")).toHaveText(await localTime());
+});
+
+test("USSD phone is usable in French dark mode and fits narrow screens", async ({
+  page,
+}) => {
+  await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
+  await page.goto("/");
+  await openMobileNavigation(page);
+  await page
+    .getByRole("button", { name: "Français — Passer l’interface en français" })
+    .click();
+  const closeMenu = page.getByRole("button", {
+    name: "Fermer la navigation",
+    exact: true,
+  });
+  if (await closeMenu.isVisible()) await closeMenu.click();
+  await page
+    .getByRole("button", { name: "Essayer l’USSD", exact: true })
+    .click();
+  const dialog = page.getByRole("dialog", {
+    name: "Démo USSD sur téléphone",
+  });
+  await dialog.getByRole("button", { name: "Appeler", exact: true }).click();
+  const screen = dialog.getByRole("status", { name: "Écran de la démo USSD" });
+  await expect(screen).toContainText("Bienvenue chez Servinexa");
+  await dialog
+    .getByRole("group", { name: "Clavier du téléphone" })
+    .getByRole("button", { name: "3", exact: true })
+    .click();
+  await dialog.getByRole("button", { name: "Envoyer", exact: true }).click();
+  await expect(screen).toContainText("opérateur Servinexa");
+  const box = await dialog.boundingBox();
+  expect(box!.x).toBeGreaterThanOrEqual(0);
+  expect(box!.x + box!.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+  const results = await new AxeBuilder({ page })
+    .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa", "best-practice"])
+    .analyze();
+  expect(results.violations).toEqual([]);
+  await dialog
+    .getByRole("button", { name: "Fermer la démo sur téléphone", exact: true })
+    .click();
+  await expect(dialog).toHaveCount(0);
+});
+
+test("back-to-top appears only after scrolling, stays fixed and restores keyboard focus", async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/");
+  const button = page.getByRole("button", { name: "Back to top", exact: true });
+  await expect(button).toHaveCount(0);
+  await page
+    .locator("#billing")
+    .evaluate((element) => element.scrollIntoView({ behavior: "instant" }));
+  await expect(button).toBeVisible();
+  expect(
+    await button.evaluate((element) => getComputedStyle(element).position),
+  ).toBe("fixed");
+  const first = await button.boundingBox();
+  await page
+    .getByRole("contentinfo", { name: "Site footer" })
+    .scrollIntoViewIfNeeded();
+  await expect(button).toBeVisible();
+  const last = await button.boundingBox();
+  expect(last?.y).toBeCloseTo(first!.y, 0);
+  expect(last?.x).toBeCloseTo(first!.x, 0);
+  await button.focus();
+  await page.keyboard.press("Enter");
+  await expect(button).toHaveCount(0);
+  await expect(page.locator("main")).toBeFocused();
+  expect(await page.evaluate(() => scrollY)).toBe(0);
+});
+
+test("public homepage explains signup, Sandbox, Production and billing in both languages", async ({
+  page,
+}) => {
+  const privateRequests: string[] = [];
+  page.on("request", (request) => {
+    if (/\/(platform|studio)\/(me|apps|onboarding)/.test(request.url()))
+      privateRequests.push(request.url());
+  });
+  await page.goto("/");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(
+    "Turn everyday requests into connected services.",
+  );
+  const menu = page.getByRole("button", {
+    name: "Open navigation",
+    exact: true,
+  });
+  if (await menu.isVisible()) {
+    await menu.click();
+    const close = page.getByRole("button", {
+      name: "Close navigation",
+      exact: true,
+    });
+    await expect(close).toHaveAttribute("aria-expanded", "true");
+    await close.press("Escape");
+    await expect(menu).toHaveAttribute("aria-expanded", "false");
+    await expect(menu).toBeFocused();
+    await menu.click();
+  }
+  await page
+    .getByRole("navigation", { name: "Platform navigation" })
+    .getByRole("link", { name: "Billing", exact: true })
+    .click();
+  await expect(
+    page.getByRole("heading", { name: "Know what you pay for." }),
+  ).toBeVisible();
+  await page.getByText("Can anyone create a Sandbox?", { exact: true }).click();
+  await expect(
+    page.getByText(/A company email or Servinexa invitation is not required/),
+  ).toBeVisible();
+  expect(privateRequests).toEqual([]);
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth + 1,
+    ),
+  ).toBe(true);
+  const results = await new AxeBuilder({ page })
+    .withTags(["wcag2a", "wcag2aa", "wcag21aa", "best-practice"])
+    .analyze();
+  expect(results.violations).toEqual([]);
+  if (await menu.isVisible()) await menu.click();
+  await page
+    .getByRole("button", { name: "Français — Passer l’interface en français" })
+    .click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(
+    "Transformez les demandes du quotidien en services connectés.",
+  );
+  await expect(
+    page.getByRole("heading", { name: "Sachez ce que vous payez." }),
+  ).toBeVisible();
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth + 1,
+    ),
+  ).toBe(true);
+  await page.getByRole("link", { name: "S’inscrire", exact: true }).click();
+  await expect(page).toHaveURL(/\/signup$/);
+  await expect(
+    page.getByRole("heading", { name: "Créer votre compte développeur" }),
+  ).toBeVisible();
+  await expect(
+    page.getByText(
+      "L’aperçu local utilise des comptes de test. L’inscription Google n’est pas activée ici.",
+    ),
+  ).toBeVisible();
+});
+
+test("signup does not mistake a local fixture for a new developer account and login still opens Studio", async ({
+  page,
+}) => {
+  await page.goto("/signup");
+  await expect(
+    page.getByRole("heading", { name: "Create your Developer account" }),
+  ).toBeVisible();
+  await expect(
+    page.getByText(
+      "Local preview uses synthetic accounts. Google signup is not enabled here.",
+    ),
+  ).toBeVisible();
+  await expect(page.getByRole("heading", { name: /^My apps/ })).toHaveCount(0);
+  const results = await new AxeBuilder({ page })
+    .withTags(["wcag2a", "wcag2aa", "wcag21aa", "best-practice"])
+    .analyze();
+  expect(results.violations).toEqual([]);
+  await page.getByRole("link", { name: "Log in", exact: true }).click();
+  await expect(page.getByRole("heading", { name: /^My apps/ })).toBeVisible();
+  await expect(
+    page.getByText("Build and test your apps in Sandbox", { exact: true }),
+  ).toBeVisible();
+});

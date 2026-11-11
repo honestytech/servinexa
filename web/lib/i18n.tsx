@@ -96,11 +96,9 @@ export function LocaleProvider({
           ? translate("Servinexa · Administration", language)
           : "Servinexa";
       const description =
-        process.env.NEXT_PUBLIC_SERVINEXA_SINGLE_HOST === "true"
-          ? "Servinexa service workflows. Simulation mode; no real provider calls."
-          : portal === "operator"
-            ? "Restricted customer verification and AI credit administration."
-            : "Live USSD configuration, visual menu design and reviewed AI proposals.";
+        portal === "operator"
+          ? "Restricted customer verification and AI credit administration."
+          : "Workflow orchestration. Build and test in Sandbox, then go live with Servinexa.";
       document
         .querySelector('meta[name="description"]')
         ?.setAttribute("content", translate(description, language));

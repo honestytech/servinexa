@@ -20,6 +20,7 @@ import type { ApplicationEnvironment } from "@servinexa/contracts";
 import { useLocale } from "../lib/i18n";
 import type { Application, Identity } from "../lib/menu";
 import type { useWorkspaceNavigation } from "../lib/use-workspace-navigation";
+import { ServinexaMark } from "./brand-mark";
 import { Button } from "./ui";
 
 export const workspacePageLabels = {
@@ -126,7 +127,7 @@ export default function WorkspaceSidebar({
         </Button>
         <div className="brand">
           <span className="brand-icon">
-            <Activity size={23} />
+            <ServinexaMark size={23} />
           </span>
           <span>
             servinexa

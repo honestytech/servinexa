@@ -1,6 +1,8 @@
 import { commercialFrench } from "./commercial-messages-fr";
+import { publicFrench } from "./public-messages-fr";
 
 export const frenchMessages: Record<string, string> = {
+  ...publicFrench,
   ...commercialFrench,
   Environment: "Environnement",
   Sandbox: "Bac à sable",

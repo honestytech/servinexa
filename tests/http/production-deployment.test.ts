@@ -111,3 +111,10 @@ it("has no legacy, build, migration or provider-enabling entry point", () => {
     expect(() => invoke("deploy", {}, options)).toThrow();
   expect(invoke("rollback")).toContain("Production rollback accepted");
 });
+it("requires explicit public-origin acceptance without silently changing Nginx or weakening Google access", () => {
+  expect(invoke("deploy", {}, ["--public-homepage"])).toContain(
+    "check-public-origin.sh",
+  );
+  expect(invoke()).not.toContain("check-public-origin.sh");
+  expect(() => invoke("rollback", {}, ["--public-homepage"])).toThrow();
+});

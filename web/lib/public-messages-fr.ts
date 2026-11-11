@@ -1,0 +1,410 @@
+export const publicFrench: Record<string, string> = {
+  Channels: "Canaux",
+  "Servinexa-managed Runtime": "Runtime géré par Servinexa",
+  "Channels & providers": "Canaux et fournisseurs",
+  "CHANNELS & PROVIDERS": "CANAUX ET FOURNISSEURS",
+  "Your service. The right channel.": "Votre service. Le bon canal.",
+  "The channel reaches your customer. Servinexa runs the workflow behind it.":
+    "Le canal vous relie à votre client. Servinexa exécute le workflow qui l’accompagne.",
+  "Available for approved releases": "Disponible pour les versions approuvées",
+  "Production qualification pending": "Qualification de production en attente",
+  "Run approved web-chat workflows on our managed cloud, with Production setup and activation agreed with Servinexa.":
+    "Exécutez vos workflows de chat web approuvés sur notre cloud géré, avec une configuration et une activation de production convenues avec Servinexa.",
+  "Mobile operator or USSD gateway": "Opérateur mobile ou passerelle USSD",
+  "The planned connection requires provider access, a shortcode and a qualified USSD adapter. It is not yet available in managed Production.":
+    "La connexion prévue nécessite un accès fournisseur, un code court et un adaptateur USSD qualifié. Elle n’est pas encore disponible en production gérée.",
+  "Meta or a WhatsApp Business provider":
+    "Meta ou un fournisseur WhatsApp Business",
+  "The planned connection requires a business account, an approved sender and a qualified messaging adapter. It is not yet available in managed Production.":
+    "La connexion prévue nécessite un compte professionnel, un expéditeur approuvé et un adaptateur de messagerie qualifié. Elle n’est pas encore disponible en production gérée.",
+  "Provider route": "Mode de connexion",
+  "Provider accounts, approvals, numbers, shortcodes and third-party fees are separate unless your agreement says otherwise. Signup does not activate a telecom or messaging provider.":
+    "Les comptes fournisseurs, approbations, numéros, codes courts et frais tiers restent distincts, sauf disposition contraire de votre accord. L’inscription n’active aucun fournisseur télécom ou de messagerie.",
+  "Plan a provider connection": "Préparer une connexion fournisseur",
+  "Use cases": "Cas d’usage",
+  "Turn everyday requests": "Transformez les demandes du quotidien",
+  "into connected services.": "en services connectés.",
+  "Design workflows visually. Test in Sandbox. Launch approved services with Servinexa.":
+    "Concevez vos workflows visuellement. Testez dans le bac à sable. Lancez vos services approuvés avec Servinexa.",
+  "See what you can build": "Découvrez ce que vous pouvez créer",
+  "Planning a Production launch?": "Vous préparez une mise en production ?",
+  "Illustrative workflow preview": "Aperçu illustratif du workflow",
+  "No-call simulations": "Simulations sans appel réel",
+  "Versioned workflows": "Workflows versionnés",
+  "Managed cloud": "Cloud géré",
+  "BUILT AROUND EVERYDAY NEEDS": "PENSÉ POUR LES BESOINS DU QUOTIDIEN",
+  "What will you make easier?": "Qu’allez-vous simplifier ?",
+  "Give people a clear path to request a service, share information or find an answer.":
+    "Offrez un parcours clair pour demander un service, transmettre des informations ou trouver une réponse.",
+  "Service requests": "Demandes de service",
+  "Guide people through the details you need, with a clear next step instead of a confusing process.":
+    "Guidez chaque personne pour recueillir les détails nécessaires, avec une prochaine étape claire plutôt qu’un processus confus.",
+  "Describe the request": "Décrire la demande",
+  "Review the details": "Vérifier les détails",
+  "Registration journeys": "Parcours d’inscription",
+  "Collect information one question at a time and help people understand what comes next.":
+    "Recueillez les informations une question à la fois et aidez chacun à comprendre la suite du parcours.",
+  "Share information": "Transmettre les informations",
+  "See the next step": "Découvrir la prochaine étape",
+  "Status enquiries": "Demandes de suivi",
+  "Design a reference-number journey with clear answers and a helpful fallback when information is unavailable.":
+    "Concevez un parcours à partir d’une référence, avec des réponses claires et une solution de repli si l’information n’est pas disponible.",
+  "Enter a reference": "Saisir une référence",
+  "Follow your workflow": "Suivre votre workflow",
+  "Receive a response": "Recevoir une réponse",
+  "Illustrative journeys, not preconfigured services. Channels and integrations depend on qualified connections.":
+    "Ces exemples de parcours ne sont pas des services préconfigurés. Les canaux et intégrations dépendent de connexions qualifiées.",
+  "Check channel availability": "Vérifier la disponibilité des canaux",
+  "SEE THE PRODUCT": "DÉCOUVREZ LE PRODUIT",
+  "Your workflow. Their next step.": "Votre workflow. Leur prochaine étape.",
+  "Connect the steps on your canvas to the experience you want people to have. Build the journey around your service, not the other way around.":
+    "Reliez les étapes de votre canevas à l’expérience que vous souhaitez offrir. Adaptez le parcours à votre service, et non l’inverse.",
+  "Design in Studio": "Concevez dans le Studio",
+  "Actual Servinexa Studio canvas showing category, description, mock submission and result branches.":
+    "Canevas réel de Servinexa Studio avec catégorie, description, envoi simulé et branches de résultat.",
+  "Actual Studio capture. Mock service request, shown in English.":
+    "Capture réelle du Studio. Demande de service simulée, présentée en anglais.",
+  "View full-size capture": "Voir la capture en taille réelle",
+  "Make each step clear": "Clarifiez chaque étape",
+  "Illustrative service request conversation":
+    "Exemple de conversation pour une demande de service",
+  "What type of help do you need?": "De quelle aide avez-vous besoin ?",
+  "Connection support": "Assistance connexion",
+  "Describe your request.": "Décrivez votre demande.",
+  "My connection is not working.": "Ma connexion ne fonctionne pas.",
+  "Review your details before continuing.":
+    "Vérifiez vos informations avant de continuer.",
+  "Illustrative conversation. Nothing is submitted.":
+    "Exemple de conversation. Aucune demande n’est envoyée.",
+  "Arrange menus, questions and branches on a visual canvas.":
+    "Organisez menus, questions et embranchements sur un canevas visuel.",
+  "Test before launch": "Testez avant le lancement",
+  "Walk through your service in the no-call simulator before you share it.":
+    "Parcourez votre service dans le simulateur sans appel réel avant de le partager.",
+  "Keep your releases clear": "Maîtrisez vos versions",
+  "Save drafts and publish versions without changing an active Production service.":
+    "Enregistrez des brouillons et publiez des versions sans modifier un service actif en production.",
+  "Build in your own workspace. Test before launch. Keep control of every release.":
+    "Créez dans votre propre espace. Testez avant le lancement. Gardez le contrôle de chaque mise en production.",
+  "An isolated workspace for your apps, workflows and settings.":
+    "Un espace isolé pour vos applications, workflows et paramètres.",
+  "Keep drafts separate from published versions, with Production activation handled by Servinexa.":
+    "Séparez les brouillons des versions publiées ; Servinexa prend en charge l’activation de la production.",
+  "Agree usage limits, pricing and provider responsibilities before launch.":
+    "Convenez des limites d’usage, des tarifs et des responsabilités des fournisseurs avant le lancement.",
+  "Create your first flow, save a version and explore the conversation in the no-call simulator.":
+    "Créez votre premier parcours, enregistrez une version et explorez la conversation dans le simulateur sans appel réel.",
+  "Confirm your plan and supported connections with Servinexa, then request Production activation.":
+    "Confirmez votre offre et les connexions prises en charge avec Servinexa, puis demandez l’activation de la production.",
+  "Create apps, save drafts and versions, and explore your service in the no-call simulator.":
+    "Créez des applications, enregistrez brouillons et versions, et explorez votre service dans le simulateur sans appel réel.",
+  "Plan your Production launch": "Préparer votre mise en production",
+  "Explore your service with no-call simulations. Provider API tests require a separately enabled, qualified Sandbox configuration.":
+    "Explorez votre service avec des simulations sans appel réel. Les tests d’API fournisseurs nécessitent une configuration de bac à sable activée et qualifiée séparément.",
+  "Agree Sandbox limits and Production terms before launch. Confirm the usage and spending controls enabled for your workspace.":
+    "Convenez des limites du bac à sable et des conditions de production avant le lancement. Confirmez les contrôles d’usage et de dépenses activés pour votre espace.",
+  "Build apps, save versions and simulate conversations. Connect provider test APIs only when the required Sandbox configuration is enabled.":
+    "Créez des applications, enregistrez des versions et simulez des conversations. Connectez des API de test fournisseurs uniquement lorsque la configuration de bac à sable nécessaire est activée.",
+  "App development, saved versions and no-call simulations. Provider API tests and automated usage controls require a separately enabled, qualified configuration.":
+    "Développement d’applications, versions enregistrées et simulations sans appel réel. Les tests d’API fournisseurs et les contrôles d’usage automatisés nécessitent une configuration activée et qualifiée séparément.",
+  "Agree the definition of a billable Production conversation in your workspace plan. Turns and retries are not new conversations.":
+    "Convenez de la définition d’une conversation de production facturable dans l’offre de votre espace. Les échanges et nouvelles tentatives ne sont pas de nouvelles conversations.",
+  "Confirm your allowance, quota enforcement, spending controls and overage handling with Servinexa before activation.":
+    "Confirmez votre forfait, l’application des quotas, les contrôles de dépenses et le traitement des dépassements avec Servinexa avant l’activation.",
+  "Limits, reset periods and automated controls depend on the configuration enabled for your workspace. Agree additional capacity with Servinexa. Sandbox does not become paid Production automatically.":
+    "Les limites, périodes de réinitialisation et contrôles automatisés dépendent de la configuration activée pour votre espace. Convenez de toute capacité supplémentaire avec Servinexa. Le bac à sable ne devient pas automatiquement une production payante.",
+  "Real HTTPS tests require a separately enabled, qualified Sandbox configuration with isolated credentials and bounded usage. Otherwise, use the no-call Studio simulator. Inbound webhooks and outbound channel adapters require separate provider qualification; an API test is not a complete channel activation.":
+    "Les tests HTTPS réels nécessitent une configuration de bac à sable activée et qualifiée séparément, avec des identifiants isolés et un usage limité. Sinon, utilisez le simulateur du Studio sans appel réel. Les webhooks entrants et adaptateurs de canaux sortants nécessitent une qualification fournisseur distincte ; un test d’API n’active pas entièrement un canal.",
+  "BUILT FOR YOUR DEPLOYMENT STRATEGY":
+    "PENSÉ POUR VOTRE STRATÉGIE DE DÉPLOIEMENT",
+  "One Studio.": "Un seul Studio.",
+  "Built around your infrastructure.": "Pensé pour votre infrastructure.",
+  "Design once in Servinexa Studio. Run on our managed cloud today, with an on-premises Runtime planned for organizations that need local execution and operational control.":
+    "Concevez dans Servinexa Studio. Exécutez sur notre cloud géré dès aujourd’hui ; un Runtime sur site est prévu pour les organisations qui souhaitent une exécution locale et la maîtrise de leur exploitation.",
+  "Available today": "Disponible aujourd’hui",
+  "Launch faster. Leave infrastructure to us.":
+    "Lancez plus vite. Confiez-nous l’infrastructure.",
+  "Bring your service to life on Servinexa-managed Google Cloud infrastructure. Start free in Sandbox, then launch qualified Production services on an agreed workspace plan.":
+    "Donnez vie à votre service sur une infrastructure Google Cloud gérée par Servinexa. Commencez gratuitement dans le bac à sable, puis lancez vos services de production qualifiés selon l’offre convenue pour votre espace.",
+  "No infrastructure for you to provision":
+    "Aucune infrastructure à provisionner",
+  "Managed operations by Servinexa": "Exploitation gérée par Servinexa",
+  "One Studio, from design to release":
+    "Un Studio, de la conception à la mise en service",
+  "Start in Sandbox": "Commencer dans le bac à sable",
+  "Planned enterprise option": "Option entreprise prévue",
+  "On-premises Runtime": "Runtime sur site",
+  "Keep execution close to your business.":
+    "Rapprochez l’exécution de votre métier.",
+  "Planned for organizations that need provider connections, credentials and conversation data within their own infrastructure, with workflow design and release management in Servinexa Studio.":
+    "Prévu pour les organisations qui souhaitent conserver les connexions fournisseurs, identifiants et données de conversation sur leur propre infrastructure, avec la conception des workflows et la gestion des versions dans Servinexa Studio.",
+  "Local provider connections": "Connexions fournisseurs locales",
+  "Execution and credentials on your infrastructure":
+    "Exécution et identifiants sur votre infrastructure",
+  "Centralized design and release management":
+    "Conception et gestion des versions centralisées",
+  "Not yet available. Enterprise delivery, installation, security, upgrades and support require a separately qualified rollout.":
+    "Pas encore disponible. La livraison entreprise, l’installation, la sécurité, les mises à niveau et le support nécessitent un déploiement qualifié séparément.",
+  "Plan your deployment": "Préparer votre déploiement",
+  "Production activation and commercial terms are agreed with Servinexa. Channel-provider contracts and fees are separate unless your agreement states otherwise. Runtime placement never bypasses operator activation.":
+    "L’activation de la production et les conditions commerciales sont convenues avec Servinexa. Les contrats et frais fournisseurs restent distincts, sauf disposition contraire de votre accord. L’emplacement du Runtime ne dispense jamais de l’activation par un opérateur.",
+  "Your ideas. Connected.": "Vos idées. Connectées.",
+  "Try USSD": "Essayer l’USSD",
+  "USSD phone demo": "Démo USSD sur téléphone",
+  Phone: "Téléphone",
+  "Close phone demo": "Fermer la démo sur téléphone",
+  "USSD demo screen": "Écran de la démo USSD",
+  "Welcome to Servinexa": "Bienvenue chez Servinexa",
+  "Processing demo request…": "Traitement de la demande…",
+  "0. Back to menu": "0. Retour au menu",
+  "USSD input": "Saisie USSD",
+  "Enter a number": "Saisir un numéro",
+  "Delete last digit": "Effacer le dernier chiffre",
+  "Phone keypad": "Clavier du téléphone",
+  "Use the demo code *123#.": "Utilisez le code de démonstration *123#.",
+  "Choose 1, 2 or 3, then press Send.":
+    "Choisissez 1, 2 ou 3, puis appuyez sur Envoyer.",
+  "Enter 0 to return to the menu.": "Saisissez 0 pour revenir au menu.",
+  Call: "Appeler",
+  Send: "Envoyer",
+  End: "Terminer",
+  "Explore Sandbox": "Découvrir le bac à sable",
+  "Connect an API": "Connecter une API",
+  "Go live": "Passer en production",
+  "Build workflows and test in a free Sandbox. No payment details required.":
+    "Créez des workflows et testez dans un bac à sable gratuit. Aucune donnée de paiement requise.",
+  "Test supported provider APIs with isolated Sandbox credentials and usage limits.":
+    "Testez les API fournisseurs prises en charge avec des identifiants isolés et des limites d’usage.",
+  "Agree your workspace plan. A Servinexa operator activates your qualified Production release.":
+    "Convenez de l’offre de votre espace. Un opérateur Servinexa active votre version de production qualifiée.",
+  FAQs: "FAQ",
+  "Pause workflow animation": "Suspendre l’animation du workflow",
+  "Resume workflow animation": "Reprendre l’animation du workflow",
+  "COMMON QUESTIONS": "QUESTIONS FRÉQUENTES",
+  "A few essentials for your first Sandbox, your integrations and your launch.":
+    "L’essentiel pour votre premier bac à sable, vos intégrations et votre mise en service.",
+  "Getting started": "Bien démarrer",
+  "Integrations & data": "Intégrations et données",
+  "Going live & support": "Mise en service et support",
+  "Display preferences": "Préférences d’affichage",
+  "Integrate and test": "Intégrer et tester",
+  "Use supported Sandbox provider APIs with isolated credentials and usage limits. Keep the simulator available for no-call previews.":
+    "Utilisez les API fournisseurs prises en charge dans le bac à sable, avec des identifiants isolés et des limites de consommation. Le simulateur reste disponible pour les aperçus sans appel réel.",
+  "Prepare your launch": "Préparez votre lancement",
+  "Keep Sandbox and Production settings separate. Agree a workspace plan and let a Servinexa operator activate the qualified release.":
+    "Séparez les paramètres du bac à sable et de la production. Convenez d’une offre pour votre espace et laissez un opérateur Servinexa activer la version qualifiée.",
+  "Build apps, save versions and test supported provider APIs within workspace limits. Simulations stay available, and usage is visible in Studio.":
+    "Créez des applications, enregistrez des versions et testez les API fournisseurs prises en charge dans les limites de votre espace. Les simulations restent disponibles et la consommation est visible dans le Studio.",
+  "App development, saved versions, simulations and configured provider API tests, with resource and usage limits.":
+    "Développement d’applications, versions enregistrées, simulations et tests d’API fournisseurs configurés, avec des limites de ressources et de consommation.",
+  "No card required. Provider accounts and fees are separate.":
+    "Aucune carte requise. Les comptes et frais fournisseurs sont distincts.",
+  "Dark theme": "Thème sombre",
+  "Switch to light theme": "Passer au thème clair",
+  "Switch to dark theme": "Passer au thème sombre",
+  Deployment: "Déploiement",
+  "WHERE YOUR SERVICE RUNS": "OÙ S’EXÉCUTE VOTRE SERVICE",
+  "Cloud Studio. A clear choice for your Runtime.":
+    "Un Studio dans le cloud. Un choix clair pour votre Runtime.",
+  "The Runtime executes your menus and workflows. Studio is where you design and manage them, and stays hosted by Servinexa.":
+    "Le Runtime exécute vos menus et workflows. Le Studio permet de les concevoir et de les gérer ; il reste hébergé par Servinexa.",
+  "Servinexa-managed cloud": "Cloud géré par Servinexa",
+  "Run approved services on Servinexa-managed Google Cloud infrastructure. Start in Sandbox and move to Production on an agreed workspace plan.":
+    "Exécutez vos services approuvés sur l’infrastructure Google Cloud gérée par Servinexa. Commencez dans le bac à sable, puis passez en production selon une offre convenue pour votre espace.",
+  "Servinexa operates the managed environment. Your channel-provider contracts and fees remain separate unless your agreement says otherwise.":
+    "Servinexa exploite l’environnement géré. Les contrats et frais de vos fournisseurs de canaux restent distincts, sauf disposition contraire de votre accord.",
+  "Runtime on your premises": "Runtime dans vos locaux",
+  "Planned option": "Option prévue",
+  "The planned model runs the Runtime on your infrastructure, with local provider connections, credentials and conversation data. Studio and release management stay on Servinexa.":
+    "Le modèle prévu exécute le Runtime sur votre infrastructure, avec les connexions fournisseurs, identifiants et données de conversation en local. Le Studio et la gestion des versions restent chez Servinexa.",
+  "This is not a self-service installation available today. Installation, security, upgrades, support and commercial terms need a separately qualified rollout.":
+    "Cette installation en libre-service n’est pas disponible aujourd’hui. L’installation, la sécurité, les mises à niveau, le support et les conditions commerciales nécessitent un déploiement qualifié séparément.",
+  "Runtime location does not grant Production access. Operator activation and agreed commercial terms apply in either model.":
+    "L’emplacement du Runtime n’accorde pas l’accès à la production. L’activation par un opérateur et les conditions commerciales convenues s’appliquent aux deux modèles.",
+  "Which channels and APIs can I connect?":
+    "Quels canaux et API puis-je connecter ?",
+  "The platform has USSD, Web Chat and WhatsApp channel models and HTTPS API integration contracts. Actual availability depends on the qualified adapter and configured provider. Managed Production currently supports approved Web Chat releases; creating a Sandbox does not activate a telecom or messaging provider.":
+    "La plateforme dispose de modèles de canaux USSD, Web Chat et WhatsApp ainsi que de contrats d’intégration d’API HTTPS. La disponibilité dépend de l’adaptateur qualifié et du fournisseur configuré. La production gérée prend actuellement en charge les versions Web Chat approuvées ; créer un bac à sable n’active pas de fournisseur télécom ou de messagerie.",
+  "Can I test real provider APIs in Sandbox?":
+    "Puis-je tester de vraies API fournisseurs dans le bac à sable ?",
+  "Configured Sandbox HTTPS tests use provider test endpoints, isolated credentials and bounded usage. The Studio simulator remains a no-call option. Inbound webhooks and outbound channel adapters require separate provider qualification; an API test is not a complete channel activation.":
+    "Les tests HTTPS configurés du bac à sable utilisent les points de test fournisseurs, des identifiants isolés et une consommation limitée. Le simulateur du Studio reste une option sans appel réel. Les webhooks entrants et les adaptateurs de canaux sortants nécessitent une qualification distincte ; un test d’API n’est pas une activation complète de canal.",
+  "Do I need separate provider accounts or a shortcode?":
+    "Ai-je besoin de comptes fournisseurs distincts ou d’un code court ?",
+  "Arrange provider registration, access approval, numbers or shortcodes directly with your channel provider. Servinexa does not automatically create provider accounts, allocate shortcodes or include third-party charges.":
+    "Effectuez l’inscription fournisseur, l’approbation d’accès et l’obtention des numéros ou codes courts directement auprès du fournisseur de canal. Servinexa ne crée pas automatiquement de comptes fournisseurs, n’attribue pas de codes courts et n’inclut pas les frais tiers.",
+  "Do people using my service need Developer accounts?":
+    "Les utilisateurs de mon service ont-ils besoin de comptes développeur ?",
+  "No. The Developer account is for the person building and managing the workspace. People using your service interact through its configured channel, not through Studio.":
+    "Non. Le compte développeur est destiné à la personne qui crée et gère l’espace. Les utilisateurs de votre service interagissent via le canal configuré, pas via le Studio.",
+  "What moves from Sandbox to Production?":
+    "Qu’est-ce qui passe du bac à sable à la production ?",
+  "An explicit promotion copies the chosen published workflow into a separate Production draft. Test credentials, integrations, bindings, sessions and approvals are not copied. Configure Production separately and obtain operator activation before serving real traffic.":
+    "Une promotion explicite copie le workflow publié choisi dans un brouillon de production distinct. Les identifiants de test, intégrations, liaisons, sessions et approbations ne sont pas copiés. Configurez la production séparément et obtenez l’activation par un opérateur avant de traiter du trafic réel.",
+  "Where will my data and credentials be handled?":
+    "Où seront traités mes données et identifiants ?",
+  "Runtime placement determines where execution and conversation storage run. Credentials are separate from authored workflows. Confirm data location, access, retention and backup requirements with Servinexa before Production.":
+    "L’emplacement du Runtime détermine où s’exécutent les traitements et où les conversations sont stockées. Les identifiants sont distincts des workflows créés. Confirmez avec Servinexa les exigences de localisation, d’accès, de conservation et de sauvegarde avant la production.",
+  "Is AI required, and is it included?":
+    "L’IA est-elle obligatoire et incluse ?",
+  "You can build workflows manually. Where configured, AI assistance produces proposals for your review, not automatic publication. AI credits are separate from your workspace plan and provider fees.":
+    "Vous pouvez créer des workflows manuellement. Lorsqu’elle est configurée, l’assistance IA produit des propositions à examiner, sans publication automatique. Les crédits IA sont distincts de votre offre d’espace et des frais fournisseurs.",
+  "How do I arrange Production, support or an on-premises rollout?":
+    "Comment organiser la production, le support ou un déploiement sur site ?",
+  "Start with a Developer account and Sandbox. Agree the service scope, pricing, support and deployment requirements directly with Servinexa before activation. On-premises delivery requires separate qualification; signing up does not create an installation or service-level commitment.":
+    "Commencez avec un compte développeur et un bac à sable. Convenez directement avec Servinexa du périmètre du service, du tarif, du support et des exigences de déploiement avant l’activation. La livraison sur site nécessite une qualification distincte ; l’inscription ne crée aucun engagement d’installation ou de niveau de service.",
+  "Site footer": "Pied de page du site",
+  "The workflow platform for connected services. Build with clarity. Launch with control.":
+    "La plateforme de workflows pour des services connectés. Créez avec clarté. Lancez en gardant le contrôle.",
+  "One Developer account. From Sandbox to Production.":
+    "Un compte développeur. Du bac à sable à la production.",
+  "Explore Servinexa": "Découvrir Servinexa",
+  "Deployment options": "Options de déploiement",
+  "Data & access": "Données et accès",
+  "Get started": "Premiers pas",
+  "Create a Developer account": "Créer un compte développeur",
+  "Planning & support": "Préparation et support",
+  "Common questions": "Questions fréquentes",
+  "Provider requirements": "Prérequis fournisseurs",
+  "Support & rollout": "Support et mise en service",
+  "© {0} Servinexa": "© {0} Servinexa",
+  "Available in English and French": "Disponible en anglais et en français",
+  "Back to top": "Retour en haut",
+  "Why Servinexa": "Pourquoi Servinexa",
+  "Platform capabilities": "Capacités de la plateforme",
+  "Visual Studio": "Studio visuel",
+  "API integrations": "Intégrations API",
+  "Governed releases": "Mises en production encadrées",
+  "Usage visibility": "Visibilité sur la consommation",
+  "BUILT FOR CONTROL": "CONÇU POUR GARDER LE CONTRÔLE",
+  "Move forward. Stay in control.": "Avancez. Gardez le contrôle.",
+  "A clear operating model for your services, from the first experiment to an approved Production release.":
+    "Un fonctionnement clair pour vos services, du premier essai à une mise en production approuvée.",
+  "Your workspace, isolated": "Votre espace, isolé",
+  "Your Developer account belongs to your workspace. Access to apps and actions is enforced by the platform, not just hidden in the interface.":
+    "Votre compte développeur appartient à votre espace. L’accès aux applications et aux actions est contrôlé par la plateforme, pas simplement masqué dans l’interface.",
+  "Every release is intentional": "Chaque mise en production est délibérée",
+  "Drafts, published versions and Production activation are separate decisions. Keep a clear history of what changed and what was approved.":
+    "Les brouillons, les versions publiées et l’activation de la production sont des décisions distinctes. Conservez un historique clair des changements et des approbations.",
+  "Usage with clear boundaries": "Une consommation clairement encadrée",
+  "See Sandbox limits in Studio. Move to Production on agreed workspace terms, with conversation allowances and explicit spending controls.":
+    "Consultez les limites du bac à sable dans le Studio. Passez en production selon les conditions convenues pour votre espace, avec des quotas de conversations et des plafonds de dépenses explicites.",
+  "Build your next service.": "Créez votre prochain service.",
+  "Start in Sandbox.": "Commencez dans le bac à sable.",
+  "Design visual workflows. Test for free. Go live with Servinexa when you are ready.":
+    "Concevez des workflows visuels. Testez gratuitement. Passez en production avec Servinexa quand vous êtes prêt.",
+  "Servinexa homepage": "Accueil Servinexa",
+  "Platform navigation": "Navigation de la plateforme",
+  Platform: "Plateforme",
+  "How it works": "Comment ça marche",
+  Billing: "Facturation",
+  "Log in": "Se connecter",
+  "Sign up": "S’inscrire",
+  "YOUR IDEAS. CONNECTED.": "VOS IDÉES. CONNECTÉES.",
+  "Build your next service. Start in Sandbox.":
+    "Créez votre prochain service. Commencez dans le bac à sable.",
+  "Design interactive workflows, test your ideas and prepare for real conversations. One Developer account. One workspace. A clear path to Production.":
+    "Concevez des workflows interactifs, testez vos idées et préparez de vraies conversations. Un compte développeur. Un espace de travail. Un parcours clair vers la production.",
+  "Create your free Sandbox": "Créer mon bac à sable gratuit",
+  "See how it works": "Découvrir le fonctionnement",
+  "Free to start. No payment details required.":
+    "Démarrez gratuitement. Aucune donnée de paiement requise.",
+  "Your workflow": "Votre workflow",
+  "Start a conversation": "Commencer une conversation",
+  "Choose a service": "Choisir un service",
+  "Your logic. Your flow.": "Votre logique. Votre parcours.",
+  "Deliver a response": "Fournir une réponse",
+  "Illustrative workflow · Test safely before going live":
+    "Exemple de workflow · Testez avant la mise en production",
+  "MEET SERVINEXA": "DÉCOUVREZ SERVINEXA",
+  "One workspace. From first idea to live service.":
+    "Un espace de travail. De l’idée au service en production.",
+  "A workflow orchestration platform for the services you want to build, not another system to manage your business.":
+    "Une plateforme d’orchestration de workflows pour les services que vous souhaitez créer, pas un autre outil de gestion d’entreprise.",
+  "Design visually": "Concevez visuellement",
+  "Build menus and branching flows on a visual canvas. Save drafts and publish versions when you choose.":
+    "Créez des menus et des parcours à embranchements sur un canevas visuel. Enregistrez des brouillons et publiez vos versions quand vous le souhaitez.",
+  "Test without real calls": "Testez sans appels réels",
+  "Try your flow in the Studio simulator. Sandbox uses mock interactions, not live channels or external API calls.":
+    "Testez votre parcours dans le simulateur du Studio. Le bac à sable utilise des interactions simulées, sans canaux réels ni appels d’API externes.",
+  "Connect when ready": "Connectez quand vous êtes prêt",
+  "Prepare connections to your systems and supported channels. Real traffic starts only after operator activation.":
+    "Préparez les connexions à vos systèmes et aux canaux pris en charge. Le trafic réel commence uniquement après activation par un opérateur.",
+  "FROM SIGNUP TO GO-LIVE": "DE L’INSCRIPTION À LA PRODUCTION",
+  "A simple path to Production.": "Un parcours simple vers la production.",
+  "Start on your own. Bring Servinexa in when you are ready for real users.":
+    "Commencez en autonomie. Faites appel à Servinexa quand vous êtes prêt à accueillir de vrais utilisateurs.",
+  "Start building": "Commencer à créer",
+  "Create your Developer account": "Créer votre compte développeur",
+  "Sign up with Google to get your own workspace. No invitation or team setup is needed.":
+    "Inscrivez-vous avec Google pour obtenir votre propre espace. Aucune invitation ni configuration d’équipe nécessaire.",
+  "Build and test in Sandbox": "Créer et tester dans le bac à sable",
+  "Create apps, save versions and run mock previews for free within your workspace limits. Your usage and limits are visible in Studio.":
+    "Créez des applications, enregistrez des versions et lancez des aperçus simulés gratuitement dans les limites de votre espace. Votre consommation et vos limites sont visibles dans le Studio.",
+  "Go live with Servinexa": "Passer en production avec Servinexa",
+  "Agree your Production plan and request activation. Only a Servinexa operator can make an app live. Saving, publishing or creating a Production draft does not activate real traffic.":
+    "Convenez de votre offre de production et demandez l’activation. Seul un opérateur Servinexa peut mettre une application en service. L’enregistrement, la publication ou la création d’un brouillon de production n’activent pas le trafic réel.",
+  "CLEAR FROM THE START": "CLAIR DÈS LE DÉPART",
+  "Know what you pay for.": "Sachez ce que vous payez.",
+  "Explore for free. Agree your commercial terms before Production is activated.":
+    "Explorez gratuitement. Convenez des conditions commerciales avant l’activation de la production.",
+  "Free to build and test": "Créez et testez gratuitement",
+  "Mock previews, saved drafts and published Sandbox versions, with resource and usage limits.":
+    "Aperçus simulés, brouillons enregistrés et versions publiées dans le bac à sable, avec des limites de ressources et de consommation.",
+  "No card required. No live provider traffic.":
+    "Aucune carte requise. Aucun trafic réel vers les fournisseurs.",
+  "A plan for your workspace": "Une offre pour votre espace",
+  "Agree the price, currency, included conversations and spending limit with Servinexa before activation. No automatic card collection.":
+    "Convenez avec Servinexa du prix, de la devise, des conversations incluses et du plafond de dépenses avant l’activation. Aucun prélèvement automatique par carte.",
+  "Conversations, not clicks": "Des conversations, pas des clics",
+  "Each new Production conversation is metered once. Turns and retries are not new conversations.":
+    "Chaque nouvelle conversation en production est comptabilisée une fois. Les échanges et nouvelles tentatives ne sont pas de nouvelles conversations.",
+  "Stay in control of usage": "Gardez le contrôle de votre consommation",
+  "At your allowance, new conversations stop unless you have accepted capped overage. Already admitted conversations can continue.":
+    "Lorsque votre quota est atteint, les nouvelles conversations s’arrêtent, sauf si vous avez accepté un dépassement plafonné. Les conversations déjà admises peuvent continuer.",
+  "Separate costs, clearly stated":
+    "Des coûts distincts et clairement indiqués",
+  "AI credits and channel-provider fees are separate from Runtime usage. Your agreed terms explain the charges.":
+    "Les crédits IA et les frais des fournisseurs de canaux sont distincts de la consommation du Runtime. Les conditions convenues précisent les frais.",
+  "Before you start": "Avant de commencer",
+  "Can anyone create a Sandbox?": "Tout le monde peut créer un bac à sable ?",
+  "Yes. Use a verified Google account from any email domain to create your Developer account and an isolated workspace. A company email or Servinexa invitation is not required.":
+    "Oui. Utilisez un compte Google vérifié de n’importe quel domaine pour créer votre compte développeur et un espace isolé. Aucune adresse d’entreprise ni invitation Servinexa n’est requise.",
+  "Does publishing make my app live?":
+    "Publier met mon application en production ?",
+  "No. Publishing saves an immutable version. Production requires agreed commercial terms, supported channel configuration and explicit Servinexa operator activation.":
+    "Non. La publication enregistre une version immuable. La production nécessite des conditions commerciales convenues, une configuration de canal prise en charge et une activation explicite par un opérateur Servinexa.",
+  "What happens when I reach a Sandbox limit?":
+    "Que se passe-t-il quand j’atteins une limite du bac à sable ?",
+  "Studio shows your limits and usage. A limited action stays unavailable until usage resets or capacity is agreed with Servinexa. Sandbox does not become paid Production automatically.":
+    "Le Studio affiche vos limites et votre consommation. Une action limitée reste indisponible jusqu’à la réinitialisation de la consommation ou un accord de capacité avec Servinexa. Le bac à sable ne devient pas automatiquement une production payante.",
+  "An idea is enough to get started.": "Une idée suffit pour commencer.",
+  "Create your Developer account and make your first flow.":
+    "Créez votre compte développeur et votre premier parcours.",
+  "Workflow orchestration": "Orchestration de workflows",
+  "Sandbox to Production": "Du bac à sable à la production",
+  "One Developer account. Your own Sandbox. Production when you are ready.":
+    "Un compte développeur. Votre propre bac à sable. La production quand vous êtes prêt.",
+  "Use Google to create your account and a private Sandbox workspace. No invitation or payment details required.":
+    "Utilisez Google pour créer votre compte et un espace de bac à sable privé. Aucune invitation ni donnée de paiement requise.",
+  "Use your Google account to access your Developer workspace.":
+    "Utilisez votre compte Google pour accéder à votre espace développeur.",
+  "Sign up with Google": "S’inscrire avec Google",
+  "Already have an account?": "Vous avez déjà un compte ?",
+  "New to Servinexa?": "Vous découvrez Servinexa ?",
+  "Sandbox is free within usage limits. Production requires an agreed plan and operator activation.":
+    "Le bac à sable est gratuit dans les limites de consommation. La production nécessite une offre convenue et l’activation par un opérateur.",
+  "Public signup is not enabled on this installation. Existing developers can log in.":
+    "L’inscription publique n’est pas activée sur cette installation. Les développeurs existants peuvent se connecter.",
+  "Local preview uses synthetic accounts. Google signup is not enabled here.":
+    "L’aperçu local utilise des comptes de test. L’inscription Google n’est pas activée ici.",
+  "Open local Sandbox": "Ouvrir le bac à sable local",
+  "This opens the existing test workspace, not a new Google account.":
+    "Cela ouvre l’espace de test existant, pas un nouveau compte Google.",
+  "Google sign-in is unavailable. Try again later.":
+    "La connexion Google est indisponible. Réessayez plus tard.",
+  "Learn about Sandbox, Production and billing":
+    "Découvrir le bac à sable, la production et la facturation",
+  "Workflow orchestration. Build and test in Sandbox, then go live with Servinexa.":
+    "Orchestration de workflows. Créez et testez dans le bac à sable, puis passez en production avec Servinexa.",
+};

@@ -4,6 +4,7 @@ export interface SsoConfig {
   local_credential?: string;
   flow?: string;
   provider?: string;
+  signup_enabled?: boolean;
   authorization_endpoint?: string;
   client_id?: string;
   redirect_uri?: string;

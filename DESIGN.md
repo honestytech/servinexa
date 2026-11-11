@@ -33,6 +33,22 @@ Keep canvas controls compact without hiding required actions on narrow screens.
 Use clear success/error feedback without claiming a save, publication or
 activation that the server did not confirm.
 
+## Public identity
+
+The Servinexa mark is a routed workflow connector forming an "S", from a start
+node to a signal-teal end node. `web/components/brand-mark.tsx` owns it for
+the website, auth pages and Studio brand tiles; `web/app/icon.svg` and
+`apple-icon.png` are its favicon renderings. `web/lib/public-theme.ts` owns the
+public Servinexa Indigo ramp, cool neutrals and system-native type stacks
+(display/text plus monospace for eyebrows, statuses and step numbers); public
+icons are Lucide glyphs in shared tinted tiles. Use signal teal only as
+decoration, never as the only status cue, and keep the mark decorative inside
+labelled brand links. Do not imitate other platforms' or providers' marks.
+
+Reusable SVG assets live in `web/public/brand/`: `servinexa-mark.svg`,
+`servinexa-logo.svg` for light backgrounds and `servinexa-logo-dark.svg` for dark
+backgrounds. The wordmarks use the same system-native font stack as the website.
+
 ## Sources of truth
 
 Style ownership lives in `web/app/styles/`: `foundation/` owns tokens, base

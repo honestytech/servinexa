@@ -1,0 +1,22 @@
+.mark {
+  display: block;
+  flex-shrink: 0;
+  overflow: visible;
+}
+
+.start {
+  fill: currentColor;
+}
+
+.end {
+  fill: var(--servinexa-signal, #2fd3bd);
+  stroke: currentColor;
+  stroke-width: 1.25;
+}
+
+@media (forced-colors: active) {
+  .end {
+    fill: currentColor;
+    stroke: none;
+  }
+}

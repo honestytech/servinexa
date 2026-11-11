@@ -64,6 +64,7 @@ import {
   type StudioVersion,
   type ApplicationEnvironment,
 } from "@servinexa/contracts";
+import { ServinexaMark } from "./brand-mark";
 import FlowSettings from "./flow-settings";
 import ExperienceCanvas from "./experience-canvas";
 import RuntimePhone from "./runtime-phone";
@@ -161,7 +162,8 @@ const printable = (value: unknown) =>
 
 export default function Dashboard({
   canonical = canonicalWorkspace,
-}: { canonical?: boolean } = {}) {
+  signup = false,
+}: { canonical?: boolean; signup?: boolean } = {}) {
   const { t: ui, language, date: uiDate, number: uiNumber } = useLocale();
   const interfaceLanguage = language;
   const t = Object.fromEntries(
@@ -179,6 +181,8 @@ export default function Dashboard({
   const [onboardingOpen, setOnboardingOpen] = useState(false);
   const [ssoEnabled, setSsoEnabled] = useState(false);
   const [ssoProvider, setSsoProvider] = useState("");
+  const [signupEnabled, setSignupEnabled] = useState(false);
+  const [authReady, setAuthReady] = useState(false);
   const [developmentLogin, setDevelopmentLogin] = useState(!canonical);
   const [inspectorTab, setInspectorTab] = useState<"node" | "settings">("node");
   const [simulatorOpen, setSimulatorOpen] = useState(false);
@@ -316,12 +320,20 @@ export default function Dashboard({
           setSsoEnabled(config.configured);
           setSsoProvider(config.provider ?? "");
           setDevelopmentLogin(config.development);
+          setSignupEnabled(config.signup_enabled === true);
         }
         return config;
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        if (active) setAuthReady(true);
+      });
     void configuration
-      .then((config) => completeSso(config ?? undefined))
+      .then((config) =>
+        signup && !window.location.search.match(/[?&](code|error)=/)
+          ? null
+          : completeSso(config ?? undefined),
+      )
       .then(async (credential) => {
         if (!credential || !active) return;
         const client = canonical
@@ -339,7 +351,7 @@ export default function Dashboard({
     return () => {
       active = false;
     };
-  }, [canonical]);
+  }, [canonical, signup]);
   useEffect(() => {
     if (identity?.session_expires_at === undefined) return;
     const timer = setTimeout(
@@ -974,19 +986,29 @@ export default function Dashboard({
         <section className="login-story">
           <a className="brand" href="/">
             <span className="brand-icon">
-              <Activity size={23} />
+              <ServinexaMark size={23} />
             </span>
             <span>
               servinexa
-              <small aria-hidden="true">{ui("USSD EXPERIENCE PLATFORM")}</small>
+              <small aria-hidden="true">{ui("Workflow orchestration")}</small>
             </span>
           </a>
           <span className="eyebrow">
             <span className="dot green" />{" "}
             {ui(" CONFIGURABLE. CONNECTED. AI-FIRST.")}
           </span>
-          <h1 lang={language}>{t.title}</h1>
-          <p lang={language}>{t.subtitle}</p>
+          <h1 lang={language}>
+            {signup
+              ? ui("Build your next service. Start in Sandbox.")
+              : t.title}
+          </h1>
+          <p lang={language}>
+            {signup
+              ? ui(
+                  "One Developer account. Your own Sandbox. Production when you are ready.",
+                )
+              : t.subtitle}
+          </p>
           <div className="login-visual" aria-hidden="true">
             <div className="visual-ring ring-one" />
             <div className="visual-ring ring-two" />
@@ -1019,12 +1041,16 @@ export default function Dashboard({
               <Zap size={27} />
             </div>
             <span className="eyebrow">SERVINEXA</span>
-            <h2 lang={language}>{t.signIn}</h2>
+            <h2 lang={language}>
+              {signup ? ui("Create your Developer account") : t.signIn}
+            </h2>
             <p className="muted">
               {ui(
-                ssoProvider === "google"
-                  ? "Use your invited Google account. Your tenant membership determines your permissions."
-                  : "Use your customer-service token to load the live configuration. Your role determines which actions are available.",
+                signup
+                  ? "Use Google to create your account and a private Sandbox workspace. No invitation or payment details required."
+                  : ssoProvider === "google"
+                    ? "Use your Google account to access your Developer workspace."
+                    : "Use your customer-service token to load the live configuration. Your role determines which actions are available.",
               )}
             </p>
             {!canonical && (
@@ -1037,24 +1063,60 @@ export default function Dashboard({
                 icon={<LogIn />}
                 type="button"
                 className="primary full"
-                disabled={!!busy}
-                onClick={() =>
-                  void beginSso().catch((err) => setError(errorMessage(err)))
-                }
+                disabled={!!busy || (signup && !signupEnabled)}
+                onClick={async () => {
+                  setBusy("login");
+                  setError("");
+                  try {
+                    await beginSso();
+                  } catch (err) {
+                    setError(errorMessage(err));
+                    setBusy("");
+                  }
+                }}
               >
                 {ssoProvider === "google"
-                  ? ui("Sign in with Google")
+                  ? signup
+                    ? ui("Sign up with Google")
+                    : ui("Sign in with Google")
                   : ui("Sign in with SSO")}
               </Button>
             )}
-            {!developmentLogin && (
+            {signup && authReady && ssoEnabled && !signupEnabled && (
+              <MessageBar role="status">
+                {ui(
+                  "Public signup is not enabled on this installation. Existing developers can log in.",
+                )}
+              </MessageBar>
+            )}
+            {signup && authReady && developmentLogin && (
+              <>
+                <MessageBar role="status">
+                  {ui(
+                    "Local preview uses synthetic accounts. Google signup is not enabled here.",
+                  )}
+                </MessageBar>
+                <Link href="/studio">{ui("Open local Sandbox")}</Link>
+                <p className="muted">
+                  {ui(
+                    "This opens the existing test workspace, not a new Google account.",
+                  )}
+                </p>
+              </>
+            )}
+            {authReady && !developmentLogin && !ssoEnabled && (
+              <MessageBar role="alert">
+                {ui("Google sign-in is unavailable. Try again later.")}
+              </MessageBar>
+            )}
+            {canonical && (
               <p>
                 {ui(
-                  "Production access uses your invited, verified SSO identity.",
+                  "Sandbox is free within usage limits. Production requires an agreed plan and operator activation.",
                 )}
               </p>
             )}
-            {developmentLogin && (
+            {developmentLogin && !signup && (
               <>
                 <Label lang={language}>
                   {t.token}
@@ -1100,14 +1162,27 @@ export default function Dashboard({
                 {ui(error)}
               </MessageBar>
             )}
-            <div className="login-api">
-              <span>{ui("API connection")}</span>
-              <code>
-                {canonical
-                  ? canonicalBase
-                  : process.env.NEXT_PUBLIC_API_BASE || "/backend"}
-              </code>
-            </div>
+            <p>
+              {ui(signup ? "Already have an account?" : "New to Servinexa?")}{" "}
+              <Link href={signup ? "/login" : "/signup"}>
+                {ui(signup ? "Log in" : "Sign up")}
+              </Link>
+            </p>
+            <p>
+              <Link href="/#journey">
+                {ui("Learn about Sandbox, Production and billing")}
+              </Link>
+            </p>
+            {developmentLogin && !signup && (
+              <div className="login-api">
+                <span>{ui("API connection")}</span>
+                <code>
+                  {canonical
+                    ? canonicalBase
+                    : process.env.NEXT_PUBLIC_API_BASE || "/backend"}
+                </code>
+              </div>
+            )}
           </form>
         </section>
       </main>

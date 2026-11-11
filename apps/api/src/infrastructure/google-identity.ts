@@ -141,6 +141,7 @@ export class GoogleControlIdentity implements ControlVerifier {
       development: false,
       production_allowed: false,
       provider: "google",
+      signup_enabled: portal === "customer" && this.customerSignup,
       flow: "server_transaction",
       authorization_endpoint: "https://accounts.google.com/o/oauth2/v2/auth",
       client_id: this.config.clientId,

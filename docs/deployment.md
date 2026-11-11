@@ -4,10 +4,27 @@ The actual installation is **Debian 12 / Linux AMD64** on GCP VM `airtel-4308`,
 project `airtel-vas`, zone `africa-south1-b`. It is not the proposed Cloud Run
 architecture and is not a Git checkout.
 
-**Accepted release:** `20261110T083000Z-production-naming` (2026-11-10).
-It uses the unchanged qualified application binaries from
-`20261110T074500Z-modern-studio`; this release changes infrastructure naming,
-not customer flows, schema or features.
+**Accepted release:** `20261110T233448Z-public-homepage` (2026-11-10).
+The public homepage opens directly at `/`, with separate `/login`, `/signup`
+and `/studio` routes and no HTTP Basic dialog. This scoped release preserves
+the accepted private Studio source. API and Operator binaries are unchanged
+from `20261110T230952Z-public-homepage`; the existing `signup_enabled` metadata
+continues to expose the isolated-registration policy. No database migration
+or broader enterprise feature rollout was performed.
+
+The latest homepage adds outcome-led English/French messaging, illustrative
+service journeys, an actual Studio capture of a local mock workflow and a
+separate Production-planning path. The pictured workflow contains no customer
+data and performs no provider calls. Its English screenshot is explicitly
+labeled in both languages; the adjacent conversation is illustrative.
+The image update was transferred as a verified delta against retained layers.
+The previous accepted release remains available for rollback.
+
+The visible Channels & Providers section distinguishes approved managed Web Chat
+from USSD and WhatsApp routes that are not yet qualified for managed Production.
+Mobile operators, USSD gateways and Meta/WhatsApp Business providers describe
+connection routes, not activated integrations or partnership endorsements.
+Provider accounts, approvals, numbers/shortcodes and separate fees remain explicit.
 
 ## Linux services and routing
 
@@ -16,7 +33,7 @@ flowchart TB
     browser["Customer / operator browser"]
     google["Google sign-in"]
     subgraph vm["airtel-4308: Debian 12 / AMD64"]
-        nginx["nginx.service<br/>TLS :443 / HTTP :80<br/>Basic perimeter: Servinexa"]
+        nginx["nginx.service<br/>TLS :443 / HTTP :80<br/>Public UI / Google-protected actions"]
         certbot["certbot.timer<br/>Retained certificate and webroot"]
         subgraph docker["docker.service + containerd.service"]
             subgraph project["Compose: servinexa-honestytech"]
@@ -32,7 +49,7 @@ flowchart TB
     browser -->|"HTTPS"| nginx
     browser -.->|"Sign-in redirect"| google
     api -->|"HTTPS verification"| google
-    nginx -->|"/studio, /portal<br/>127.0.0.1:3120"| studio
+    nginx -->|"/, /login, /signup<br/>/studio, /portal<br/>127.0.0.1:3120"| studio
     nginx -->|"/admin<br/>127.0.0.1:3122"| operator
     nginx -->|"Scoped control API<br/>127.0.0.1:8120"| api
     api -->|"Internal database network"| database
@@ -50,10 +67,38 @@ The API and database share the internal `servinexa-honestytech_database`
 network; the three applications share `servinexa-honestytech_ingress`.
 The dedicated database is not the unrelated host PostgreSQL 15 cluster.
 
-HTTP redirects to HTTPS; `/` redirects to `/studio`. Nginx forwards
+HTTP redirects to HTTPS; HTTPS `/` serves the homepage without redirecting
+to `/studio`. Nginx forwards
 `/servinexa-api/control/api/` and `/admin/servinexa-api/control/api/` to
 `/control/api/` on the API. These scoped API routes enforce application
-authentication separately from the UI's Basic perimeter.
+authentication; public UI access does not grant access to private APIs.
+
+### Public homepage and access
+
+The installed Servinexa site matches the reviewed
+[public ingress template](../ops/nginx.servinexa.conf): Basic authentication
+is disabled only on this origin and `/` proxies to the public homepage.
+`/login` and `/signup` are public entry points. Google authentication,
+workspace isolation and the separate operator domain/subject allowlist
+continue to protect application actions.
+
+The rollout preserved the certificate, ACME webroot, protected credentials,
+ports, database, unrelated virtual hosts and shared services. A fresh protected
+database dump was restored in an isolated, network-disabled temporary container
+before deployment. The actual Nginx configuration was backed up and validated
+before reload; recovery credentials were retained and IAM was not changed.
+
+Public browser acceptance covered the homepage, phone demo and Google
+login/signup handoff on desktop and mobile. No real Google account was
+authenticated. Future public rollouts must include `--public-homepage`, which runs
+[`check-public-origin.sh`](../scripts/check-public-origin.sh) before declaring
+acceptance. This requires HTTP 200 on the homepage/login/signup/Studio/Admin UI,
+no Basic challenge, the actual homepage at `/`, and unauthenticated private
+APIs rejected with 401/403. It does not sign in as a real Google user.
+
+The application deployer intentionally does not rewrite Nginx automatically.
+Removing the Basic perimeter was an explicitly requested, separately reviewed
+ingress change, not a bypass of application authentication.
 
 ## Files and compatibility exceptions
 
@@ -82,10 +127,18 @@ authentication separately from the UI's Basic perimeter.
 ```
 
 Application code/dependencies are inside the retained images under `/app`.
-The production composition is
-[`compose.gcp.servinexa.yml`](../compose.gcp.servinexa.yml); the protected
-configuration shape is [`.env.servinexa.example`](../.env.servinexa.example).
+The installed composition is
+`/opt/servinexa/current/compose.gcp.servinexa.yml`, retained unchanged for this
+release. The repository
+[composition](../compose.gcp.servinexa.yml) also contains source-stage options;
+their presence does not mean they are enabled live. The protected configuration
+shape is [`.env.servinexa.example`](../.env.servinexa.example).
 Do not copy example placeholders over the installed configuration.
+
+The release manifest, `source-plan.json` and `source-snapshot.tar.gz` retain the
+exact homepage build context: accepted source `c390709` plus the explicitly
+qualified public-page/authentication changes. The newer billing, approval,
+Sandbox and provider changes in the working tree are not part of this release.
 
 The **database and role `servinexa_demo`, existing volume, immutable deployment
 ID and signing-key bytes remain unchanged**. Their names are persistent
@@ -106,7 +159,8 @@ Static development tokens and direct JWTs are rejected.
 
 Private documents, anonymous website chat and external providers remain disabled.
 No tenant activation, customer publication or database migration was performed
-by the naming cleanup. Public browser acceptance verifies the Google/PKCE
+by the homepage rollout. Its phone is a local demonstration, not provider traffic.
+Public browser acceptance verifies the Google/PKCE
 handoff before real authentication, not a successful real Google account login.
 
 ## Release and rollback
