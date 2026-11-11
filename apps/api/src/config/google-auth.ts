@@ -14,6 +14,7 @@ export interface GoogleAuthConfiguration {
   operatorSubjects: string[];
   operatorDomains: string[];
   sessionSeconds: number;
+  tenantDomains?: Record<string, string[]>;
 }
 
 export function googleAuthConfiguration(
@@ -29,6 +30,7 @@ export function googleAuthConfiguration(
     "operatorSubjects",
     "operatorDomains",
     "sessionSeconds",
+    "tenantDomains",
   ];
   if (
     Object.keys(source).some((key) => !fields.includes(key)) ||
@@ -93,6 +95,33 @@ export function googleAuthConfiguration(
     throw new Error(
       "Explicit Google operator subjects and Workspace domains required",
     );
+  const tenantDomains = source.tenantDomains;
+  if (tenantDomains !== undefined) {
+    if (
+      !tenantDomains ||
+      typeof tenantDomains !== "object" ||
+      Array.isArray(tenantDomains) ||
+      Object.keys(tenantDomains).length > 50
+    )
+      throw new Error("Invalid managed Workspace configuration");
+    for (const [tenant, allowed] of Object.entries(tenantDomains)) {
+      if (
+        !/^[A-Za-z0-9_.-]{1,64}$/.test(tenant) ||
+        !Array.isArray(allowed) ||
+        allowed.length < 1 ||
+        allowed.length > 10 ||
+        new Set(allowed).size !== allowed.length ||
+        allowed.some(
+          (domain) =>
+            typeof domain !== "string" ||
+            !/^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?\.[a-z]{2,63}$/.test(
+              domain,
+            ),
+        )
+      )
+        throw new Error("Invalid managed Workspace configuration");
+    }
+  }
   return {
     clientId: source.clientId,
     clientSecret: source.clientSecret,
@@ -100,6 +129,16 @@ export function googleAuthConfiguration(
     operatorSubjects: [...subjects],
     operatorDomains: [...domains],
     sessionSeconds: Number(source.sessionSeconds),
+    ...(tenantDomains !== undefined
+      ? {
+          tenantDomains: Object.fromEntries(
+            Object.entries(tenantDomains).map(([tenant, allowed]) => [
+              tenant,
+              [...(allowed as string[])],
+            ]),
+          ),
+        }
+      : {}),
   };
 }
 

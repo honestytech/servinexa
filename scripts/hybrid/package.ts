@@ -92,7 +92,13 @@ export function packageHybrid(output: string, repository = process.cwd()) {
       throw new Error(`Unqualified optional dependencies: ${name}`);
   }
   dependency("@servinexa/runtime", repository);
-  for (const file of ["runner.ts", "crypto.ts", "package.ts", "retrieve.ts"])
+  for (const file of [
+    "runner.ts",
+    "crypto.ts",
+    "package.ts",
+    "retrieve.ts",
+    "sync.ts",
+  ])
     cpSync(join(repository, "scripts/hybrid", file), join(output, file));
   writeFileSync(
     join(output, "package.json"),

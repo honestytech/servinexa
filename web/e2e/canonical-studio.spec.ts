@@ -40,6 +40,64 @@ async function connect(page: Page) {
   await expect(page.getByRole("heading", { name: /^My apps/ })).toBeVisible();
 }
 commercialCases(connect);
+test("permanent app offboarding requires explicit consent and leaves retained settings read-only", async ({
+  page,
+}, info) => {
+  const name = "Owned exit " + info.project.name + " " + Date.now();
+  const french = info.project.name === "mobile";
+  const l = (en: string, fr: string) => (french ? fr : en);
+  await page.goto("/studio");
+  await connect(page);
+  await create(page, name, "1");
+  await navigate(page, "App settings");
+  if (french)
+    await page
+      .getByRole("button", {
+        name: "Français — Passer l’interface en français",
+        exact: true,
+      })
+      .click();
+  const card = page.getByRole("region", {
+    name: l("Offboard this application", "Clôturer cette application"),
+    exact: true,
+  });
+  const submit = card.getByRole("button", {
+    name: l(
+      "Archive and revoke credentials",
+      "Archiver et révoquer les identifiants",
+    ),
+    exact: true,
+  });
+  await expect(submit).toBeDisabled();
+  await card
+    .getByLabel(
+      l("Retype the application name", "Retapez le nom de l’application"),
+      { exact: true },
+    )
+    .fill(name);
+  await card
+    .getByLabel(l("Offboarding reason", "Motif de clôture"), { exact: true })
+    .fill("Synthetic browser exit");
+  await expect(submit).toBeDisabled();
+  await card.getByRole("checkbox").check();
+  const response = page.waitForResponse(
+    (response) =>
+      response.request().method() === "POST" &&
+      response.url().endsWith("/offboarding"),
+  );
+  await submit.click();
+  expect((await response).status()).toBe(200);
+  await expect(card.getByRole("status")).toHaveText(
+    l(
+      "Application archived; stored credentials revoked.",
+      "Application archivée ; identifiants stockés révoqués.",
+    ),
+  );
+  await expect(card.getByRole("button")).toHaveCount(0);
+  await expect(
+    page.getByLabel(l("App name", "Nom de l’application"), { exact: true }),
+  ).toBeDisabled();
+});
 async function selectEnvironment(
   page: Page,
   environment: "sandbox" | "production",

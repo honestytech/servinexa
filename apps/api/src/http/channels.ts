@@ -49,6 +49,10 @@ export async function registerChannels(
             version_id: identifier,
             name: { type: "string", minLength: 1, maxLength: 120 },
             account_id: providerId,
+            sandbox_http: object({
+              confirmed: { const: true },
+              integration_id: identifier,
+            }),
             translations: {
               type: "object",
               maxProperties: 2,
@@ -92,6 +96,7 @@ export async function registerChannels(
           name: string;
           translations?: ChannelTranslations;
           account_id?: string;
+          sandbox_http?: { confirmed: true; integration_id: string };
         },
       ),
   );
@@ -99,7 +104,15 @@ export async function registerChannels(
     root + "/channels/web-chat/conversations",
     {
       schema: {
-        body: object({ binding_id: identifier, client_id: providerId, locale }),
+        body: object(
+          {
+            binding_id: identifier,
+            client_id: providerId,
+            locale,
+            sandbox_http: object({ confirmed: { const: true } }),
+          },
+          ["binding_id", "client_id", "locale"],
+        ),
       },
     },
     (request) => {
@@ -107,12 +120,14 @@ export async function registerChannels(
         binding_id: string;
         client_id: string;
         locale: ChannelLocale;
+        sandbox_http?: { confirmed: true };
       };
       return channels.startChat(
         actor(request),
         body.binding_id,
         body.client_id,
         body.locale,
+        body.sandbox_http?.confirmed === true,
       );
     },
   );

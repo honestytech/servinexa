@@ -23,8 +23,13 @@ import type { SandboxHttp } from "./infrastructure/sandbox-http.js";
 import type { ProviderOnboarding } from "./infrastructure/provider-onboarding.js";
 import type { PostgresPhoneVerificationStore } from "./infrastructure/phone-verification-store.js";
 import type { PhoneVerificationTests } from "./application/phone-verification-test.js";
+import type { HttpAdmissionLimits } from "./config/http-admission.js";
+import { registerHttpAdmission } from "./http/http-admission.js";
+import type { ApplicationOffboarding } from "./infrastructure/application-offboarding.js";
 
 export interface LocalPlatformOptions {
+  httpAdmission?: HttpAdmissionLimits;
+  applicationOffboarding?: ApplicationOffboarding;
   phoneVerification?: PostgresPhoneVerificationStore;
   phoneVerificationTests?: PhoneVerificationTests;
   providerOnboarding?: ProviderOnboarding;
@@ -54,6 +59,7 @@ export function createApp(
       },
     },
   });
+  if (local.httpAdmission) registerHttpAdmission(app, local.httpAdmission);
   app.setErrorHandler((error, _request, reply) => {
     if (error instanceof UssdFault)
       return reply

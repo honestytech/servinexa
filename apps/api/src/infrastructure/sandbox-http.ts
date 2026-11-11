@@ -7,10 +7,13 @@ import {
   parseJson,
   validatePayload,
   type CapabilityVersion,
+  type ConnectIntegration,
+  type ControlIdentity,
   type JsonObject,
   type SandboxHttpTestRequest,
   type SandboxHttpTestResult,
   type Scalar,
+  type SandboxWorkflowRequest,
 } from "@servinexa/contracts";
 import { ControlRejected, requireRole } from "../application/control-policy.js";
 import {
@@ -30,6 +33,10 @@ import {
   PostgresSandboxHttpStore,
   type SandboxHttpScope,
 } from "./sandbox-http-store.js";
+import { SandboxWorkflow } from "./sandbox-workflow.js";
+import type { SandboxChannelHttp } from "../application/channels.js";
+import type { StudioRuntime } from "../application/control-plane.js";
+import type { ConversationView } from "../application/execution.js";
 
 export interface SandboxHttpOptions {
   store: PostgresSandboxHttpStore;
@@ -43,6 +50,110 @@ export interface SandboxHttpOptions {
 export class SandboxHttp {
   readonly #key: Uint8Array;
   readonly #policies: readonly EgressPolicy[];
+  readonly channel: SandboxChannelHttp = {
+    reserveTurn: async (actor, pinned) => {
+      const scope = {
+        actor,
+        app: pinned.application_id,
+        integration: pinned.integration_id,
+      };
+      const id = digest([
+        "sandbox.channel.turn",
+        pinned.run_id,
+        pinned.turn_id,
+      ]).slice(0, 32);
+      await this.options.store.reserve(
+        scope,
+        id,
+        digest({ actor: actor.actor_id, ...pinned }),
+        65536,
+      );
+      return () => this.options.store.finish(scope, id, "succeeded");
+    },
+    authorize: async (actor, app, integration, version) => {
+      const scope = { actor, app, integration };
+      const stored = await this.options.store.workflow(scope, version);
+      for (const item of stored.integrations)
+        this.executor({ ...scope, integration: item.id }, item);
+    },
+    runtime: (actor, pinned) => {
+      const scoped = {
+        actor,
+        app: pinned.application_id,
+        integration: pinned.integration_id,
+      };
+      const run: StudioRuntime["run"] = async (
+        current,
+        simulation,
+        operation,
+        payload,
+      ) => {
+        if (
+          current.actor_id !== actor.actor_id ||
+          simulation.actor_id !== actor.actor_id ||
+          simulation.id !== pinned.run_id
+        )
+          throw new ControlRejected(403, "SANDBOX_ONLY");
+        let view: ConversationView | undefined;
+        const workflow = new SandboxWorkflow({
+          ...this.options,
+          key: this.#key,
+          executor: (scope, integration) => this.executor(scope, integration),
+          channel: {
+            context: pinned.context,
+            view: (value) => {
+              view = value;
+            },
+          },
+        });
+        const inspect = () =>
+          workflow.run(scoped, pinned.version_id, pinned.run_id);
+        const identifier = (value: unknown) =>
+          digest(["sandbox.channel.operation", pinned.run_id, value]).slice(
+            0,
+            32,
+          );
+        if (operation === "create")
+          await workflow.run(scoped, pinned.version_id, pinned.run_id, {
+            operation: "create",
+            operation_id: identifier("create"),
+          });
+        else if (operation === "input")
+          await workflow.run(scoped, pinned.version_id, pinned.run_id, {
+            operation: "input",
+            operation_id: identifier(payload?.turn_id),
+            revision: payload?.revision ?? 0,
+            event: payload?.event ?? "",
+          });
+        else if (operation === "confirm" || operation === "execute") {
+          await inspect();
+          const pending = view?.outcome.state.pending?.request;
+          if (!pending || !view)
+            throw new ControlRejected(409, "NO_PENDING_INVOCATION");
+          if (operation === "execute") await pinned.beforeExecute(pending);
+          await workflow.run(scoped, pinned.version_id, pinned.run_id, {
+            operation,
+            operation_id: identifier([operation, pending.invocation_id]),
+            revision: view.revision,
+            invocation_id: pending.invocation_id,
+            input_digest:
+              operation === "confirm"
+                ? (payload?.input_digest ?? "")
+                : pending.input_digest,
+            confirmed: true,
+          });
+        } else await inspect();
+        if (!view)
+          throw new ControlRejected(409, "SANDBOX_WORKFLOW_UNAVAILABLE");
+        return {
+          id: simulation.id,
+          view: canonicalJson(view, false),
+          mode: "sandbox_http",
+        };
+      };
+      return { run };
+    },
+  };
   constructor(private readonly options: SandboxHttpOptions) {
     if (options.key.length !== 32)
       throw new Error("Independent Sandbox-only result key required");
@@ -80,8 +191,23 @@ export class SandboxHttp {
   credential(scope: SandboxHttpScope, reference: string, value: string | null) {
     return this.options.store.credential(scope, reference, value);
   }
+  revokeApplicationCredentials(actor: ControlIdentity, app: string) {
+    return this.options.store.revokeApplicationCredentials(actor, app);
+  }
   result(scope: SandboxHttpScope, test: string) {
     return this.options.store.result(scope, test);
+  }
+  workflow(
+    scope: SandboxHttpScope,
+    version: string,
+    run: string,
+    source?: SandboxWorkflowRequest,
+  ) {
+    return new SandboxWorkflow({
+      ...this.options,
+      key: this.#key,
+      executor: (scoped, integration) => this.executor(scoped, integration),
+    }).run(scope, version, run, source);
   }
   private definition(cap: CapabilityVersion, inputs: JsonObject) {
     return parseExperience({
@@ -142,18 +268,7 @@ export class SandboxHttp {
       },
     });
   }
-  async test(
-    scope: SandboxHttpScope,
-    source: SandboxHttpTestRequest,
-  ): Promise<SandboxHttpTestResult> {
-    if (
-      source.confirmed !== true ||
-      !/^[a-f0-9]{32}$/.test(source.test_id) ||
-      typeof source.inputs !== "string" ||
-      Buffer.byteLength(source.inputs) > 16384
-    )
-      throw new ControlRejected(422, "SANDBOX_TEST_CONSENT_REQUIRED");
-    const stored = await this.options.store.integration(scope);
+  private executor(scope: SandboxHttpScope, stored: ConnectIntegration) {
     const cap = parseCapability(parseJson(stored.capability));
     if (cap.execution.kind !== "http")
       throw new ControlRejected(422, "HTTP_INTEGRATION_REQUIRED");
@@ -169,9 +284,6 @@ export class SandboxHttp {
         policy.local_fixture === egress.local_fixture,
     );
     if (!allowed) throw new ControlRejected(403, "SANDBOX_TEST_ORIGIN_DENIED");
-    const inputs = parseJson(source.inputs) as Record<string, Scalar>;
-    validatePayload(cap.inputs, inputs);
-    const definition = this.definition(cap, inputs);
     const tenant = requireRole(scope.actor, true);
     const registry: HttpIntegration = {
       ...configuration,
@@ -209,6 +321,26 @@ export class SandboxHttp {
     });
     if (registry.connector.timeout_seconds > 10)
       throw new ControlRejected(422, "SANDBOX_TEST_TIMEOUT_LIMIT");
+    return executor;
+  }
+  async test(
+    scope: SandboxHttpScope,
+    source: SandboxHttpTestRequest,
+  ): Promise<SandboxHttpTestResult> {
+    if (
+      source.confirmed !== true ||
+      !/^[a-f0-9]{32}$/.test(source.test_id) ||
+      typeof source.inputs !== "string" ||
+      Buffer.byteLength(source.inputs) > 16384
+    )
+      throw new ControlRejected(422, "SANDBOX_TEST_CONSENT_REQUIRED");
+    const stored = await this.options.store.integration(scope);
+    const executor = this.executor(scope, stored);
+    const cap = parseCapability(parseJson(stored.capability));
+    const inputs = parseJson(source.inputs) as Record<string, Scalar>;
+    validatePayload(cap.inputs, inputs);
+    const definition = this.definition(cap, inputs);
+    const tenant = requireRole(scope.actor, true);
     const fingerprint = digest({
       actor: scope.actor.actor_id,
       app: scope.app,

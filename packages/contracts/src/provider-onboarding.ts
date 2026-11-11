@@ -25,3 +25,13 @@ export interface ProviderConnection extends ProviderConnectionChange {
   changed_by: string;
   execution_enabled: false;
 }
+
+export interface ProviderReadiness {
+  connection_id: string;
+  revision: number;
+  environment: ApplicationEnvironment;
+  configuration_ready: boolean;
+  missing_credentials: string[];
+  issues: string[];
+  execution_enabled: false;
+}

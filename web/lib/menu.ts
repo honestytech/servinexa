@@ -3,6 +3,7 @@ import type {
   ExperienceDocument,
   StudioAudit,
   ApplicationEnvironment,
+  StudioApplication,
 } from "@servinexa/contracts";
 
 export type Role = "admin" | "editor" | "viewer";
@@ -31,6 +32,7 @@ export interface Application {
   published_version: number;
   environment?: ApplicationEnvironment;
   source_application_id?: string;
+  offboarding?: StudioApplication["offboarding"];
 }
 export type RequestParameters = Record<string, string | string[]>;
 export type RequestBodyType =

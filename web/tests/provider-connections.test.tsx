@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { ControlClient } from "@servinexa/api-client";
 import type { ProviderConnection } from "@servinexa/contracts";
@@ -31,6 +31,21 @@ function fixture(configured = true, canConfigure = true) {
           can_configure: canConfigure,
           providers: { ussd_xmlrpc: ["gateway_secret"] },
         };
+      if (path.endsWith("/readiness"))
+        return {
+          connection_id: connection.id,
+          revision: connection.revision,
+          environment: connection.environment,
+          configuration_ready:
+            connection.credential_slots.includes("gateway_secret"),
+          missing_credentials: connection.credential_slots.includes(
+            "gateway_secret",
+          )
+            ? []
+            : ["gateway_secret"],
+          issues: [],
+          execution_enabled: false,
+        };
       if (path.endsWith("/credential")) {
         expect(method).toBe("PUT");
         connection = {
@@ -43,7 +58,11 @@ function fixture(configured = true, canConfigure = true) {
       return { items: [connection] };
     },
   );
-  return { request, client: { request } as unknown as ControlClient };
+  return {
+    connection,
+    request,
+    client: { request } as unknown as ControlClient,
+  };
 }
 describe("provider onboarding", () => {
   it("does not offer write access to restricted legacy memberships", async () => {
@@ -71,6 +90,9 @@ describe("provider onboarding", () => {
     fireEvent.change(await screen.findByLabelText("Provider connection"), {
       target: { value: "a".repeat(32) },
     });
+    await screen.findByText(
+      "Configuration is incomplete or expired. Check provider approval and required credentials.",
+    );
     expect(
       request.mock.calls.filter((call) => call[1] !== undefined),
     ).toHaveLength(0);
@@ -103,6 +125,9 @@ describe("provider onboarding", () => {
         "Provider configuration saved. No channel has been activated.",
       ),
     ).toBeVisible();
+    await screen.findByText(
+      "Configuration complete; qualification and activation remain separate.",
+    );
     fireEvent.change(screen.getByLabelText("Credential slot"), {
       target: { value: "gateway_secret" },
     });
@@ -110,12 +135,78 @@ describe("provider onboarding", () => {
       screen.getByRole("button", { name: "Revoke provider credential" }),
     );
     await waitFor(() =>
-      expect(request).toHaveBeenLastCalledWith(
+      expect(
+        request.mock.calls.filter((call) => call[1] !== undefined).at(-1),
+      ).toEqual([
         "/connect/apps/owned-app/providers/" + "a".repeat(32) + "/credential",
         { revision: 2, slot: "gateway_secret", value: null },
         "PUT",
-      ),
+      ]),
     );
+  });
+  it("ignores an old application's pending credential write after switching apps", async () => {
+    const { request, client, connection } = fixture();
+    const original = request.getMockImplementation()!;
+    let finish: (value: ProviderConnection) => void = () => {};
+    const pending = new Promise<ProviderConnection>((resolve) => {
+      finish = resolve;
+    });
+    request.mockImplementation(async (path, data, method) => {
+      if (method === "PUT") return pending;
+      if (path === "/connect/apps/next-app/providers") return { items: [] };
+      return original(path, data, method);
+    });
+    const { rerender } = render(
+      <ProviderConnections client={client} application="owned-app" editable />,
+    );
+    fireEvent.change(await screen.findByLabelText("Provider connection"), {
+      target: { value: connection.id },
+    });
+    fireEvent.change(screen.getByLabelText("Credential slot"), {
+      target: { value: "gateway_secret" },
+    });
+    fireEvent.change(screen.getByLabelText("New provider credential"), {
+      target: { value: "synthetic-old-app-credential" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Rotate provider credential" }),
+    );
+    await waitFor(() =>
+      expect(request.mock.calls.some((call) => call[2] === "PUT")).toBe(true),
+    );
+    rerender(
+      <ProviderConnections client={client} application="next-app" editable />,
+    );
+    await screen.findByLabelText("Provider connection");
+    await act(async () => {
+      finish({
+        ...connection,
+        revision: 2,
+        credential_slots: ["gateway_secret"],
+      });
+      await pending;
+    });
+    expect(screen.getByLabelText("Provider connection")).toHaveValue("");
+    expect(screen.queryByLabelText("New provider credential")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(
+        "Provider configuration saved. No channel has been activated.",
+      ),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("option", { name: "Owned carrier" }),
+    ).not.toBeInTheDocument();
+  });
+  it("shows configuration readiness in French without claiming channel activation", async () => {
+    localStorage.setItem(languagePreference, "fr");
+    const { client } = fixture();
+    render(
+      <ProviderConnections client={client} application="owned-app" editable />,
+    );
+    fireEvent.change(await screen.findByLabelText("Connexion fournisseur"), {
+      target: { value: "a".repeat(32) },
+    });
+    expect(await screen.findByText(/Configuration incomplète/)).toBeVisible();
   });
   it("keeps unavailable installation features disabled and explains the boundary in French", async () => {
     localStorage.setItem(languagePreference, "fr");

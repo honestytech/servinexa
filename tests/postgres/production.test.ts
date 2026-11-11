@@ -20,6 +20,7 @@ import {
   type StudioDraft,
   type StudioVersion,
   type ApplicationPromotion,
+  type CommercialProfileChange,
 } from "@servinexa/contracts";
 import { controlSystem } from "../control/support.js";
 import { CONTROL_TOKENS } from "../control/fixture-data.js";
@@ -36,6 +37,7 @@ import {
   contextCapability,
   contextExperience,
 } from "../fixtures/channel-context.js";
+import { commercialPolicyConfiguration } from "../../apps/api/src/config/commercial-policy.js";
 
 describe("scoped production Web Chat on owned PostgreSQL", () => {
   let fixture: Awaited<ReturnType<typeof controlSystem>>,
@@ -137,6 +139,18 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
       locale: "en",
     });
   let commercialProvisioned = false;
+  const commercialTerms: CommercialProfileChange = {
+    revision: 0,
+    legal_name: "Synthetic company",
+    billing_address: "Synthetic address",
+    jurisdiction: "CD",
+    currency: "CDF",
+    minor_unit_exponent: 2,
+    tax_treatment: "Synthetic agreed treatment",
+    payment_terms: "Synthetic invoice-first terms",
+    runtime_placement: "managed_gcp",
+    contract_refs: ["synthetic-agreement"],
+  };
   const websiteSystem = async (commercial = false) => {
     if (commercial && !commercialProvisioned) {
       for (const migration of [
@@ -191,6 +205,53 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
               meterManagedConversations: true,
             },
             commercialOnboarding: true,
+            commercialPolicies: commercialPolicyConfiguration({
+              schema_version: 1,
+              invoice: null,
+              commercial: {
+                status: "approved",
+                approval_ref: "synthetic-owned-production-commercial-policy",
+                approved_at: now - 120,
+                expires_at: now + 1200,
+                version: "synthetic-owned-production-commercial-v1",
+                markets: [{
+                  status: "approved",
+                  approval_ref: "synthetic-owned-production-market",
+                  approved_at: now - 120,
+                  expires_at: now + 1200,
+                  country: "CD",
+                  sector: "synthetic-sector",
+                  channel: "web_chat",
+                  provider: "none",
+                  runtime_placement: "managed_gcp",
+                  processing_region: "synthetic-region",
+                }],
+                qualifications: [{
+                  status: "approved",
+                  approval_ref: "synthetic-owned-production-qualification",
+                  approved_at: now - 120,
+                  expires_at: now + 1200,
+                  tenant_id: "default",
+                  profile: { ...commercialTerms, revision: 1 },
+                  scope: [{
+                    country: "CD",
+                    sector: "synthetic-sector",
+                    channel: "web_chat",
+                    provider: "none",
+                    runtime_placement: "managed_gcp",
+                    processing_region: "synthetic-region",
+                  }],
+                  consent_ref: "synthetic-owned-production-consent",
+                  opt_out_ref: "synthetic-owned-production-opt-out",
+                  residency_ref: "synthetic-owned-production-residency",
+                  retention_ref: "synthetic-owned-production-retention",
+                  provider_asset_ownership: "not_applicable",
+                  provider_asset_ref: "synthetic-owned-production-no-provider",
+                  export_ref: "synthetic-owned-production-export",
+                  offboarding_ref: "synthetic-owned-production-offboarding",
+                }],
+              },
+            }),
           }
         : {}),
     });
@@ -2447,18 +2508,7 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
         collection_enabled: false,
       });
       const root = "/commercial/tenants/default";
-      const terms = {
-        revision: 0,
-        legal_name: "Synthetic company",
-        billing_address: "Synthetic address",
-        jurisdiction: "CD",
-        currency: "CDF",
-        minor_unit_exponent: 2,
-        tax_treatment: "Synthetic agreed treatment",
-        payment_terms: "Synthetic invoice-first terms",
-        runtime_placement: "managed_gcp",
-        contract_refs: ["synthetic-agreement"],
-      };
+      const terms = commercialTerms;
       expect((await auth(root + "/profile", terms)).statusCode).toBe(403);
       expect(
         (await auth(root + "/profile", terms, "operator")).statusCode,
@@ -2484,9 +2534,14 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
           tax_terms: terms.tax_treatment,
         },
       };
-      expect((await auth(root + "/offers", offer, "operator")).statusCode).toBe(
-        200,
-      );
+      const offered = await auth(root + "/offers", offer, "operator");
+      expect(offered.statusCode, offered.body).toBe(200);
+      expect(offered.json()).toMatchObject({
+        eligibility_approval: {
+          policy_version: "synthetic-owned-production-commercial-v1",
+          qualification_ref: "synthetic-owned-production-qualification",
+        },
+      });
       const activation = {
         id: "owned-commercial-activation",
         revision: 3,

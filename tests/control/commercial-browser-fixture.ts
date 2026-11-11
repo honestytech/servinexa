@@ -1,13 +1,63 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import type { Pool } from "pg";
+import type { CommercialOffer } from "@servinexa/contracts";
 import type { ProductionConfig } from "../../apps/api/src/config/production.js";
+import type { ApprovedCommercialPolicy } from "../../apps/api/src/application/commercial-policy.js";
+import { commercialPolicyConfiguration } from "../../apps/api/dist/config/commercial-policy.js";
+
+function syntheticBrowserPolicies() {
+  const now = Math.floor(Date.now() / 1000);
+  const approval = {
+    status: "approved" as const,
+    approval_ref: "synthetic-owned-browser-approval",
+    approved_at: now - 3600,
+    expires_at: now + 86400,
+  };
+  const scope = {
+    country: "CD", sector: "synthetic-sector", channel: "web_chat", provider: "none",
+    runtime_placement: "managed_gcp" as const, processing_region: "synthetic-region",
+  };
+  const commercial: ApprovedCommercialPolicy = {
+    ...approval,
+    version: "synthetic-owned-commercial-browser-v1",
+    markets: [{ ...scope, ...approval }],
+    qualifications: ["desktop", "mobile"].map((project) => ({
+      ...approval,
+      approval_ref: `synthetic-owned-commercial-${project}`,
+      tenant_id: "default",
+      profile: {
+        revision: 1,
+        legal_name: `Synthetic commercial ${project}`,
+        billing_address: "Synthetic owned fixture address",
+        jurisdiction: "Synthetic configurable jurisdiction",
+        currency: "JPY",
+        minor_unit_exponent: 0,
+        tax_treatment: "Synthetic explicit treatment; not an actual tax assessment",
+        payment_terms: "Synthetic negotiated invoice-first terms",
+        runtime_placement: "managed_gcp",
+        contract_refs: ["synthetic-commercial-agreement-v1"],
+      },
+      scope: [scope],
+      consent_ref: "synthetic-browser-consent",
+      opt_out_ref: "synthetic-browser-opt-out",
+      residency_ref: "synthetic-browser-residency",
+      retention_ref: "synthetic-browser-retention",
+      provider_asset_ownership: "not_applicable",
+      provider_asset_ref: "synthetic-browser-no-provider",
+      export_ref: "synthetic-browser-export",
+      offboarding_ref: "synthetic-browser-offboarding",
+    })),
+  };
+  // The journey creates no invoices; tax/identity snapshot authorization stays absent.
+  return commercialPolicyConfiguration({ schema_version: 1, invoice: null, commercial });
+}
 
 // Raw, source-hashed fixture DDL is deliberately separate from production provisioning.
 export async function provisionCommercialBrowser(
   pool: Pool,
 ): Promise<
-  Required<Pick<ProductionConfig, "billing" | "commercialOnboarding">>
+  Required<Pick<ProductionConfig, "billing" | "commercialOnboarding" | "commercialPolicies">>
 > {
   const client = await pool.connect();
   try {
@@ -85,6 +135,7 @@ export async function provisionCommercialBrowser(
     return {
       billing: { enforceProductionAdmission: true },
       commercialOnboarding: true,
+      commercialPolicies: syntheticBrowserPolicies(),
     };
   } catch (error) {
     await client.query("ROLLBACK");
@@ -104,6 +155,12 @@ export async function assertCommercialBrowserEvidence(pool: Pool) {
   );
   const count = (rows: { kind: string }[], kind: string) =>
     rows.filter((row) => row.kind === kind).length;
+  const offered = commercial.rows.find((row) => row.kind === "offer");
+  const offer = offered
+    ? (JSON.parse(offered.document) as { data: { offer: CommercialOffer } }).data.offer
+    : undefined;
+  const qualification = offer?.eligibility_approval;
+  const scope = qualification?.scope[0];
   const completions = commercial.rows
     .filter((row) => row.kind === "completion")
     .map(
@@ -135,6 +192,13 @@ export async function assertCommercialBrowserEvidence(pool: Pool) {
   ).rows[0];
   if (
     count(commercial.rows, "offer") !== 1 ||
+    qualification?.policy_version !== "synthetic-owned-commercial-browser-v1" ||
+    !["synthetic-owned-commercial-desktop", "synthetic-owned-commercial-mobile"].includes(qualification.qualification_ref) ||
+    qualification.scope.length !== 1 ||
+    scope?.country !== "CD" || scope.sector !== "synthetic-sector" ||
+    scope.channel !== "web_chat" || scope.provider !== "none" ||
+    scope.runtime_placement !== "managed_gcp" || scope.processing_region !== "synthetic-region" ||
+    qualification.requirements.provider_asset_ownership !== "not_applicable" ||
     count(commercial.rows, "acceptance") !== 1 ||
     completions.length !== 2 ||
     completions.some((row) => row.data.phase !== "completed") ||

@@ -14,6 +14,7 @@ import { parseJson } from "@servinexa/contracts";
 import { useLocale } from "../lib/i18n";
 import { Button, Card, Input, Label, MessageBar, Select, Textarea } from "./ui";
 import TechnicalDetails from "./technical-details";
+import SandboxWorkflowTest from "./sandbox-workflow-test";
 
 function objectJson(source: string) {
   try {
@@ -318,6 +319,15 @@ export default function SandboxHttpIntegrations({
                 </>
               )}
             </fieldset>
+          )}
+          {selected && (
+            <SandboxWorkflowTest
+              key={`${application}:${selected}`}
+              client={client}
+              application={application}
+              integration={selected}
+              editable={editable}
+            />
           )}
         </>
       )}

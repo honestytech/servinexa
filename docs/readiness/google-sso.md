@@ -58,6 +58,25 @@ business authorization. The separately deployed scoped production composition
 still requires verification and explicit publication grants; see
 [production activation](production-activation.md).
 
+## Optional managed Workspace policy (source implementation, not deployed)
+
+The existing protected Google JSON file accepts optional
+`"tenantDomains": {"tenant-id": ["workspace.example"]}`. Only tenants explicitly
+listed are restricted; omitted/empty policy preserves ordinary Google sign-in.
+At most 50 tenant rules and 1–10 exact lowercase domains per rule are accepted.
+The server first resolves existing membership, then requires the cryptographically
+verified Google `hd` claim to match that tenant's rule. Email suffixes, client
+headers and lookalike domains cannot satisfy it. This grants no new membership,
+role, Operator access or business authorization.
+
+Session proofs are namespaced by a canonical digest of the complete policy.
+Changing it invalidates pre-change proofs without modifying the authentication
+schema. Coordinate the protected configuration and API restart across instances
+and require reauthentication; reordering identical rules does not revoke sessions.
+Operator subjects/domains and current membership/session revalidation remain
+independent. Google Workspace administrators must enforce their actual MFA policy:
+this integration does not infer MFA from an ID token or claim to implement it.
+
 ## Bounded noninteractive service access (source implementation, not deployed)
 
 The opt-in service-access module is a separate authentication boundary, **not**

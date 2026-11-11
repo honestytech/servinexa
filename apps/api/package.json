@@ -22,7 +22,7 @@
     "@servinexa/runtime": "workspace:*",
     "drizzle-orm": "0.45.4",
     "pg": "8.23.1",
-    "fastify": "5.12.5",
+    "fastify": "5.12.6",
     "jose": "^6.1.0",
     "fast-xml-parser": "^5.3.0"
   },

@@ -12,6 +12,44 @@ export interface SandboxHttpTestResult {
   replay: boolean;
 }
 
+export type SandboxWorkflowRequest = {
+  operation_id: string;
+} & (
+  | { operation: "create" }
+  | { operation: "input"; event: string; revision: number }
+  | {
+      operation: "execute";
+      confirmed: true;
+      invocation_id: string;
+      input_digest: string;
+      revision: number;
+    }
+);
+
+export interface SandboxWorkflowView {
+  revision: number;
+  status: "waiting" | "completed" | "pending";
+  node_id: string;
+  type: "menu" | "collect" | "end" | "confirmation" | "pending";
+  message: string;
+  input_type?: import("./models.js").ScalarSchema["type"];
+  choices?: { id: string; label: string; enabled: boolean }[];
+  pending?: {
+    invocation_id: string;
+    input_digest: string;
+    capability_id: string;
+    status: string | null;
+  };
+}
+
+export interface SandboxWorkflowResult {
+  mode: "sandbox_http";
+  run_id: string;
+  version_id: string;
+  view: SandboxWorkflowView | null;
+  operation?: SandboxHttpTestResult;
+}
+
 export interface SandboxHttpPolicy {
   enabled: boolean;
   origins: string[];

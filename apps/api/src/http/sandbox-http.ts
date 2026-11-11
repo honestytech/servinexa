@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import type {
   ControlIdentity,
   SandboxHttpTestRequest,
+  SandboxWorkflowRequest,
 } from "@servinexa/contracts";
 import type { SandboxHttp } from "../infrastructure/sandbox-http.js";
 import { ControlRejected, requireRole } from "../application/control-policy.js";
@@ -107,6 +108,85 @@ export function registerSandboxHttp(
       return service!.result(
         scoped,
         (request.params as { testId: string }).testId,
+      );
+    },
+  );
+  const workflow =
+    root + "/apps/:appId/integrations/:id/sandbox-workflows/:versionId/:runId";
+  const workflowParams = {
+    type: "object",
+    properties: { appId: id, id, versionId: id, runId: id },
+    required: ["appId", "id", "versionId", "runId"],
+    additionalProperties: false,
+  };
+  app.get(workflow, { schema: { params: workflowParams } }, async (request) => {
+    const scoped = scope(request);
+    const { versionId, runId } = request.params as {
+      versionId: string;
+      runId: string;
+    };
+    return service!.workflow(scoped, versionId, runId);
+  });
+  app.post(
+    workflow,
+    {
+      bodyLimit: 20000,
+      schema: {
+        params: workflowParams,
+        body: {
+          oneOf: [
+            {
+              type: "object",
+              additionalProperties: false,
+              required: ["operation_id", "operation"],
+              properties: { operation_id: id, operation: { const: "create" } },
+            },
+            {
+              type: "object",
+              additionalProperties: false,
+              required: ["operation_id", "operation", "revision", "event"],
+              properties: {
+                operation_id: id,
+                operation: { const: "input" },
+                revision: { type: "integer", minimum: 1 },
+                event: { type: "string", minLength: 2, maxLength: 16384 },
+              },
+            },
+            {
+              type: "object",
+              additionalProperties: false,
+              required: [
+                "operation_id",
+                "operation",
+                "revision",
+                "confirmed",
+                "invocation_id",
+                "input_digest",
+              ],
+              properties: {
+                operation_id: id,
+                operation: { const: "execute" },
+                revision: { type: "integer", minimum: 1 },
+                confirmed: { const: true },
+                invocation_id: { type: "string", minLength: 1, maxLength: 192 },
+                input_digest: { type: "string", pattern: "^[a-f0-9]{64}$" },
+              },
+            },
+          ],
+        },
+      },
+    },
+    async (request) => {
+      const scoped = scope(request);
+      const { versionId, runId } = request.params as {
+        versionId: string;
+        runId: string;
+      };
+      return service!.workflow(
+        scoped,
+        versionId,
+        runId,
+        request.body as SandboxWorkflowRequest,
       );
     },
   );

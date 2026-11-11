@@ -23,6 +23,7 @@ import {
 import { ControlRejected, requireRole } from "./control-policy.js";
 import { assertPublicContent } from "./public-content.js";
 import { billingAllowance, roundedUsageMinor } from "./billing-allowance.js";
+import type { InvoicePolicy } from "./commercial-policy.js";
 import {
   assertInvoiceBasisCurrency,
   calculateInvoiceSnapshot,
@@ -226,6 +227,7 @@ export class BillingService {
     readonly validateActor: (actor: ControlIdentity) => Promise<void>,
     readonly isCredential: (value: string) => boolean,
     readonly meteringEnabled = false,
+    readonly invoicePolicy?: InvoicePolicy,
   ) {}
   #safe(value: unknown): void {
     assertPublicContent(
@@ -690,6 +692,9 @@ export class BillingService {
       if (!period) throw new ControlRejected(404, "BILLING_PERIOD_NOT_FOUND");
       const plan = (await tx.get<CommercialPlan>("plan", period.plan_id))!.data;
       assertInvoiceBasisCurrency(source, plan);
+      if (!this.invoicePolicy)
+        throw new ControlRejected(503, "BILLING_POLICY_UNCONFIGURED");
+      this.invoicePolicy.assertApproved(tenant, source, plan, this.clock());
       for (const identity of [source.seller, source.buyer]) {
         const stored = await tx.get<InvoiceIdentity>("invoice_identity", identity.version_ref);
         if (stored) {
@@ -724,7 +729,12 @@ export class BillingService {
       if (basis.data.tax?.status !== "assessed")
         throw new ControlRejected(409, "BILLING_TAX_ASSESSMENT_REQUIRED");
       assertInvoiceBasisCurrency(basis.data, invoice.data.plan);
+      validateInvoiceBasis(basis.data, this.clock());
+      if (!this.invoicePolicy)
+        throw new ControlRejected(503, "BILLING_POLICY_UNCONFIGURED");
+      const approval = this.invoicePolicy.assertApproved(tenant, basis.data, invoice.data.plan, this.clock());
       const data = calculateInvoiceSnapshot(source.id, invoice, basis, await tx.adjustmentTotal(invoice.id));
+      data.policy_approval = approval;
       const record = this.#record(actor, tenant, "invoice_snapshot", source.id, source, data);
       await tx.append(record);
       return record;

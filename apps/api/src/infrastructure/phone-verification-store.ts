@@ -395,4 +395,28 @@ export class PostgresPhoneVerificationStore implements PhoneVerificationStore {
       }
     }
   }
+  async purge() {
+    const now = this.clock();
+    const tests = await this.pool.query(
+      `WITH expired AS (
+             SELECT tenant_id,application_id,id FROM servinexa_phone_verification_tests
+             WHERE expires_at<$1 ORDER BY expires_at LIMIT 1000 FOR UPDATE SKIP LOCKED
+           )
+           DELETE FROM servinexa_phone_verification_tests t USING expired e
+           WHERE t.tenant_id=e.tenant_id AND t.application_id=e.application_id AND t.id=e.id`,
+      [now - 86400],
+    );
+    const usage = await this.pool.query(
+      `WITH expired AS (
+             SELECT tenant_id,application_id,operation,subject,window_started_at
+             FROM servinexa_phone_verification_usage
+             WHERE window_started_at<$1 ORDER BY window_started_at LIMIT 1000 FOR UPDATE SKIP LOCKED
+           )
+           DELETE FROM servinexa_phone_verification_usage t USING expired e
+           WHERE t.tenant_id=e.tenant_id AND t.application_id=e.application_id
+             AND t.operation=e.operation AND t.subject=e.subject AND t.window_started_at=e.window_started_at`,
+      [Math.floor(now - 172800)],
+    );
+    return { tests: tests.rowCount ?? 0, usage: usage.rowCount ?? 0 };
+  }
 }

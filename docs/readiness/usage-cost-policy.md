@@ -56,8 +56,80 @@ The dedicated billing HTTP adapter additionally exposes operator-only
 `POST .../invoice-bases` and `POST .../invoice-snapshots`. Existing scoped,
 authenticated `GET .../records/invoice_basis` and
 `GET .../records/invoice_snapshot` expose their immutable history/details.
-The source implementation records supplied approvals; it neither grants legal
-approval nor establishes the truth of an identity or tax decision.
+The source implementation checks independently configured approval evidence;
+it neither grants legal approval nor establishes the truth of an identity or tax
+decision. An Operator-entered approval reference or checked acknowledgement is
+not sufficient authority.
+
+`BillingService` accepts a server-injected `InvoicePolicy` (sixth constructor
+argument, after the existing metering flag). Without it, new bases and new
+assessed snapshots fail with `BILLING_POLICY_UNCONFIGURED`; ordinary draft
+invoices, existing entitlement admission, historical reads and exact successful
+retries remain unchanged. No payment or invoice prerequisite is added to
+commercial activation.
+
+`ConfiguredInvoicePolicy` takes an explicitly approved, versioned and expiring
+configuration: exact approved seller identity versions, buyer jurisdictions,
+supported source/target currencies and exponents, allowed FX sources, and
+tenant-scoped assessments of the **exact complete basis**. A claimed decision
+reference, arbitrary seller, unsupported currency, changed payer/period/FX/tax,
+missing/expired assessment or ambiguous duplicate approval cannot pass.
+Even zero tax requires its own approved assessment; no country, including DRC,
+implies VAT, exemption or cross-border treatment. The existing pinned currency
+precision checks and exact half-up arithmetic still apply.
+
+Approval is checked both before storing a new basis and before each new
+snapshot; snapshots additionally retain `policy_approval` with policy version,
+assessment reference and approval/expiry times. Legacy snapshots may lack this
+field and are never rewritten. Configuration is trusted backend input, not a
+customer/Operator HTTP approval endpoint. The composition root must explicitly
+inject the policy; no approval configuration, business decision, migration or
+live deployment is created automatically.
+
+The protected adapter is `apps/api/src/config/commercial-policy.ts`.
+`commercialPolicies(env)` reads only the optional
+`SERVINEXA_COMMERCIAL_POLICY_FILE` and returns
+`CommercialPolicyConfiguration | undefined`, whose exact optional properties are
+`invoicePolicy?: InvoicePolicy` and `commercialPolicy?: CommercialPolicy`.
+Absence does not read a default file or enable/disable other serving features.
+The parent configuration/composition must explicitly connect those properties:
+
+```ts
+const policies = commercialPolicies(env);
+// Existing repository, validation and metering parameters are unchanged.
+const billing = new BillingService(
+  repository, clock, validateActor, isCredential, meteringEnabled,
+  policies?.invoicePolicy,
+);
+const onboarding = createCommercialOnboarding({
+  ...existingCommercialDependencies,
+  ...(policies?.commercialPolicy
+    ? { commercialPolicy: policies.commercialPolicy }
+    : {}),
+});
+```
+
+The selected file must have an absolute canonical path, be a regular,
+single-link file owned by the process user, have owner-read permission and no
+execute/group/other permissions, and contain at most 256 KiB. Symlink files and
+symlink path components are refused; reads use a bounded descriptor buffer.
+Malformed/unsafe selected files produce only
+`Invalid protected commercial policy configuration`, without the selected path,
+identity, policy content or underlying exception.
+
+The closed JSON root is exactly
+`{"schema_version":1,"invoice":null,"commercial":null}`: each nullable block may
+instead contain the complete `ApprovedInvoicePolicy` or
+`ApprovedCommercialPolicy` structure exported by
+`application/commercial-policy.ts`. No fields are inferred or defaulted.
+Duplicate JSON keys, unknown/missing nested fields, unsupported precision and
+ambiguous duplicate approval keys are rejected. Limits are 64 sellers,
+jurisdictions, currencies and FX sources; 256 assessments and qualifications;
+512 market tuples; 100 scope tuples per qualification; and existing bounded
+identity/basis/profile fields. Explicit `unapproved`, future or expired decisions
+are structurally loadable but cannot approve gated operations. Either `null`
+block stays unconfigured. Keep these private files outside source control;
+loading them never establishes the validity of the supplied real-world decisions.
 
 The existing Operator commercial panel now includes explicit identity/basis
 configuration and a separate assessed-snapshot action through the typed billing

@@ -4,7 +4,22 @@ import {
   type SandboxLimits,
 } from "@servinexa/contracts";
 import { validateSandboxLimits } from "../application/sandbox-limits.js";
-import { sandboxHttpConfiguration, type SandboxHttpConfiguration } from "./sandbox-http.js";
+import {
+  sandboxHttpConfiguration,
+  type SandboxHttpConfiguration,
+} from "./sandbox-http.js";
+import {
+  httpAdmissionConfiguration,
+  type HttpAdmissionLimits,
+} from "./http-admission.js";
+import {
+  commercialPolicies,
+  type CommercialPolicyConfiguration,
+} from "./commercial-policy.js";
+import {
+  hybridDeliveryConfiguration,
+  type HybridDeliveryConfiguration,
+} from "./hybrid-delivery.js";
 import {
   googleAuthentication,
   studioSignup,
@@ -12,6 +27,9 @@ import {
 } from "./google-auth.js";
 
 export interface ProductionConfig {
+  httpAdmission?: HttpAdmissionLimits;
+  commercialPolicies?: CommercialPolicyConfiguration;
+  hybridDelivery?: HybridDeliveryConfiguration;
   phoneVerification?: boolean;
   providerOnboarding?: boolean;
   sandboxHttp?: SandboxHttpConfiguration;
@@ -56,6 +74,9 @@ export function productionConfig(env: NodeJS.ProcessEnv): ProductionConfig {
   const google = googleAuthentication(env);
   if (!google) throw new Error("Google authentication required");
   const sandboxHttp = sandboxHttpConfiguration(env);
+  const httpAdmission = httpAdmissionConfiguration(env);
+  const policies = commercialPolicies(env);
+  const hybridDelivery = hybridDeliveryConfiguration(env);
   const keys = ["SERVINEXA_EXECUTION_KEY", "SERVINEXA_WHATSAPP_KEY"].map(
     (name) => {
       if (!/^[a-f0-9]{64}$/.test(env[name] ?? ""))
@@ -116,6 +137,9 @@ export function productionConfig(env: NodeJS.ProcessEnv): ProductionConfig {
     );
   return {
     google,
+    ...(policies ? { commercialPolicies: policies } : {}),
+    ...(hybridDelivery ? { hybridDelivery } : {}),
+    ...(httpAdmission ? { httpAdmission } : {}),
     ...(phoneVerificationMode === "twilio_verify"
       ? { phoneVerification: true }
       : {}),

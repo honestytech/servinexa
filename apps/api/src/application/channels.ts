@@ -21,6 +21,8 @@ import {
   type WhatsAppOutbound,
   type WhatsAppAccountMode,
   type WhatsAppStatus,
+  type ChannelContext,
+  type InvocationRequest,
 } from "@servinexa/contracts";
 import type { Interaction } from "@servinexa/runtime";
 import { ControlPlane, ControlRejected } from "./control-plane.js";
@@ -58,6 +60,9 @@ export interface ChannelSession {
     version_id: string;
     fingerprint: string;
     revision: number;
+    execution?: "http";
+    integration_id?: string;
+    actor_id?: string;
   };
   id: string;
   tenant_id: string;
@@ -89,6 +94,7 @@ export interface ChannelReceipt {
 }
 export interface ChannelStore {
   publication(binding: string): Promise<ChannelPublication | undefined>;
+  sandboxPublication?(binding: string): Promise<ChannelPublication | undefined>;
   accountBinding(account: string): Promise<ChannelPublication | undefined>;
   outboundSession(
     account: string,
@@ -106,6 +112,36 @@ export interface ChannelStore {
     ) => Promise<T>,
   ): Promise<T>;
 }
+export interface SandboxChannelHttp {
+  authorize(
+    actor: ControlIdentity,
+    app: string,
+    integration: string,
+    version: string,
+  ): Promise<void>;
+  reserveTurn(
+    actor: ControlIdentity,
+    scope: {
+      application_id: string;
+      integration_id: string;
+      version_id: string;
+      run_id: string;
+      turn_id: string;
+      digest: string;
+    },
+  ): Promise<() => Promise<void>>;
+  runtime(
+    actor: ControlIdentity,
+    scope: {
+      application_id: string;
+      integration_id: string;
+      version_id: string;
+      run_id: string;
+      context: ChannelContext;
+      beforeExecute(request: InvocationRequest): Promise<void>;
+    },
+  ): StudioRuntime;
+}
 export interface WhatsAppProvider {
   readonly localOnly: true;
   send(
@@ -116,6 +152,7 @@ export interface WhatsAppProvider {
   ): Promise<string>;
 }
 export interface ChannelsOptions {
+  sandboxHttp?: SandboxChannelHttp;
   phoneVerification?: PhoneVerification;
   control: ControlPlane;
   store: ChannelStore;
@@ -327,7 +364,41 @@ export class CanonicalChannels {
   #webChat() {
     if (!this.options.production) this.#local();
   }
-  #runtime(session?: ChannelSession) {
+  #runtime(session?: ChannelSession, principal?: ControlIdentity) {
+    if (session?.sandbox?.execution === "http") {
+      if (
+        !principal ||
+        !this.options.sandboxHttp ||
+        !session.sandbox.integration_id ||
+        !session.simulation.context
+      )
+        return reject(503, "SANDBOX_HTTP_DISABLED");
+      return this.options.sandboxHttp.runtime(principal, {
+        application_id: session.sandbox.application_id,
+        integration_id: session.sandbox.integration_id,
+        version_id: session.sandbox.version_id,
+        run_id: session.id,
+        context: session.simulation.context,
+        beforeExecute: async (request) => {
+          if (!this.options.phoneVerification)
+            return reject(503, "PHONE_VERIFICATION_UNAVAILABLE");
+          const verified = await this.options.phoneVerification.require(
+            {
+              tenant: session.tenant_id,
+              application: session.sandbox!.application_id,
+              binding: session.binding.id,
+              conversation: session.id,
+              mock: false,
+            },
+            request,
+            session.phone_verification,
+            undefined,
+            async () => {},
+          );
+          if (!verified.allowed) reject(403, "PHONE_VERIFICATION_REQUIRED");
+        },
+      });
+    }
     if (session?.sandbox) {
       if (this.options.production && !this.options.production.sandboxRuntime)
         reject(503, "SANDBOX_TEST_TARGET_UNAVAILABLE");
@@ -346,6 +417,38 @@ export class CanonicalChannels {
     session: ChannelSession | undefined,
     work: () => Promise<T>,
   ) {
+    const real =
+      !!publication.binding.sandbox_http ||
+      session?.sandbox?.execution === "http";
+    if (real) {
+      const target = session?.sandbox ?? publication.binding.sandbox_http;
+      if (
+        !actor ||
+        !this.options.sandboxHttp ||
+        !target?.integration_id ||
+        publication.binding.channel !== "web_chat" ||
+        (session?.sandbox?.actor_id &&
+          session.sandbox.actor_id !== actor.actor_id)
+      )
+        return reject(403, "SANDBOX_ONLY");
+      const version = session?.version ?? publication.version;
+      if (publication.binding.sandbox_http?.fingerprint !== version.fingerprint)
+        return reject(409, "SANDBOX_WORKFLOW_CONFLICT");
+      await this.options.control.lifecycle.assertServing(
+        publication.tenant_id,
+        publication.application_id,
+        version.id,
+        !!session,
+        "sandbox",
+      );
+      await this.options.sandboxHttp.authorize(
+        actor,
+        publication.application_id,
+        target.integration_id,
+        version.id,
+      );
+      return work();
+    }
     await this.options.control.lifecycle.assertServing(
       publication.tenant_id,
       publication.application_id,
@@ -393,12 +496,28 @@ export class CanonicalChannels {
       name: string;
       translations?: ChannelTranslations;
       account_id?: string;
+      sandbox_http?: { confirmed: true; integration_id: string };
     },
   ) {
     if (this.options.production) {
       if (source.channel !== "web_chat")
         reject(403, "PRODUCTION_CHANNEL_UNSUPPORTED");
     } else this.#local();
+    const real = source.sandbox_http;
+    if (real) {
+      if (
+        real.confirmed !== true ||
+        source.channel !== "web_chat" ||
+        !this.options.sandboxHttp
+      )
+        return reject(403, "SANDBOX_ONLY");
+      await this.options.sandboxHttp.authorize(
+        actor,
+        appId,
+        real.integration_id,
+        source.version_id,
+      );
+    }
     this.#clean(source.name);
     if (
       !source.name.trim() ||
@@ -421,8 +540,9 @@ export class CanonicalChannels {
       appId,
       (workspace) => {
         if (
-          this.options.production &&
-          applicationEnvironment(workspace.app) !== "production"
+          (this.options.production || real) &&
+          applicationEnvironment(workspace.app) !==
+            (real ? "sandbox" : "production")
         )
           reject(409, "ENVIRONMENT_MISMATCH");
         const version = workspace.versions.find(
@@ -467,12 +587,20 @@ export class CanonicalChannels {
           id: this.options.control.options.newId(),
           name: source.name,
           channel: source.channel,
-          enabled: !!this.options.production,
-          ...(this.options.production
-            ? { execution_mode: "production" as const }
-            : { local_active: true as const }),
+          enabled: !!this.options.production && !real,
+          ...(real
+            ? {
+                sandbox_http: {
+                  integration_id: real.integration_id,
+                  fingerprint: version.fingerprint,
+                  consented_by: actor.actor_id,
+                },
+              }
+            : this.options.production
+              ? { execution_mode: "production" as const }
+              : { local_active: true as const }),
           version_id: version.id,
-          ...(this.options.production
+          ...(this.options.production || real
             ? {}
             : {
                 responses: exactMockResponses(workspace, version.capabilities),
@@ -484,7 +612,7 @@ export class CanonicalChannels {
             ? { account_id: account.id, account_mode: account.mode }
             : {}),
         };
-        if (this.options.production)
+        if (this.options.production && !real)
           productionPublication({
             tenant_id: workspace.app.tenant_id,
             application_id: workspace.app.id,
@@ -495,9 +623,11 @@ export class CanonicalChannels {
         workspace.audit.unshift(
           this.options.control.audit(
             actor,
-            this.options.production
-              ? "channel.bound.production"
-              : "channel.bound.local",
+            real
+              ? "channel.bound.sandbox-http"
+              : this.options.production
+                ? "channel.bound.production"
+                : "channel.bound.local",
             binding.id,
           ),
         );
@@ -507,7 +637,19 @@ export class CanonicalChannels {
       true,
     );
   }
-  #actor(session: ChannelSession): ControlIdentity {
+  #actor(
+    session: ChannelSession,
+    principal?: ControlIdentity,
+  ): ControlIdentity {
+    if (session.sandbox?.execution === "http") {
+      if (
+        !principal ||
+        principal.actor_id !== session.sandbox.actor_id ||
+        principal.tenant_id !== session.tenant_id
+      )
+        return reject(403, "SANDBOX_ONLY");
+      return principal;
+    }
     return {
       actor_id: session.simulation.actor_id,
       tenant_id: session.tenant_id,
@@ -540,7 +682,9 @@ export class CanonicalChannels {
         };
       else {
         const code = verification.step === "code";
-        const mock = !this.options.production || !!session.sandbox;
+        const mock =
+          session.sandbox?.execution !== "http" &&
+          (!this.options.production || !!session.sandbox);
         const error = verification.error
           ? fr
             ? "Vérification non aboutie. Réessayez plus tard ou saisissez 0 pour annuler.\n"
@@ -576,7 +720,12 @@ export class CanonicalChannels {
       interaction: projected,
       invalid: invalid || !!verification?.error,
       expires_at: session.expires_at,
-      mode: this.options.production && !session.sandbox ? "production" : "mock",
+      mode:
+        session.sandbox?.execution === "http"
+          ? "sandbox_http"
+          : this.options.production && !session.sandbox
+            ? "production"
+            : "mock",
       ...(session.simulation.context
         ? { context: session.simulation.context }
         : {}),
@@ -587,9 +736,12 @@ export class CanonicalChannels {
     bindingId: string,
     clientId: string,
     locale: ChannelLocale,
+    realSandboxConsent = false,
   ) {
     this.#webChat();
-    const publication = await this.options.store.publication(bindingId);
+    const publication = realSandboxConsent
+      ? await this.options.store.sandboxPublication?.(bindingId)
+      : await this.options.store.publication(bindingId);
     if (
       !publication ||
       publication.tenant_id !== actor.tenant_id ||
@@ -607,6 +759,13 @@ export class CanonicalChannels {
       locale,
       "start:" + clientId,
       0,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      realSandboxConsent,
     );
   }
   async chat(
@@ -641,8 +800,8 @@ export class CanonicalChannels {
             session,
             async () => {
               const view = await openChannelView(
-                this.#runtime(session),
-                this.#actor(session),
+                this.#runtime(session, actor),
+                this.#actor(session, actor),
                 session.simulation,
               );
               return this.#snapshot(session, view.outcome.interaction);
@@ -686,6 +845,7 @@ export class CanonicalChannels {
     replyTo?: string,
     eventId?: string,
     nativeUser?: string,
+    realSandboxConsent = false,
   ) {
     if (
       !this.#identifier(externalId) ||
@@ -742,6 +902,20 @@ export class CanonicalChannels {
           reject(404, "NOT_FOUND");
         if (current && current.locale !== locale)
           reject(409, "CHANNEL_LOCALE_CONFLICT");
+        const real =
+          current?.sandbox?.execution === "http" || realSandboxConsent;
+        const finishTurn = real
+          ? await this.options.sandboxHttp!.reserveTurn(principal!, {
+              application_id: publication.application_id,
+              integration_id:
+                current?.sandbox?.integration_id ??
+                publication.binding.sandbox_http!.integration_id,
+              version_id: (current?.version ?? publication.version).id,
+              run_id: id,
+              turn_id: messageId,
+              digest: receipt.digest,
+            })
+          : undefined;
         const eventReceipt: ChannelReceipt | undefined = eventId
           ? {
               ...receipt,
@@ -757,6 +931,7 @@ export class CanonicalChannels {
               ...eventReceipt,
               response: previous.response,
             });
+          await finishTurn?.();
           return previous.response as ChannelConversation;
         }
         const sequence =
@@ -765,30 +940,44 @@ export class CanonicalChannels {
           (current?.last_sequence ?? -1) + 1;
         if (sequence > 255) reject(409, "CHANNEL_TURN_LIMIT");
         const now = this.options.clock();
-        const selected = current
-          ? undefined
-          : await this.options.control.testerRouting.select(
-              publication.tenant_id,
-              publication.application_id,
-              publication.binding,
-              principal?.actor_id ?? nativeUser ?? owner,
-            );
+        const selected =
+          current || real
+            ? undefined
+            : await this.options.control.testerRouting.select(
+                publication.tenant_id,
+                publication.application_id,
+                publication.binding,
+                principal?.actor_id ?? nativeUser ?? owner,
+              );
         const session: ChannelSession = current ?? {
           id,
           tenant_id: publication.tenant_id,
           application_id: publication.application_id,
           binding: publication.binding,
           version: publication.version,
-          ...(selected
+          ...(real
             ? {
                 sandbox: {
-                  application_id: selected.application_id,
-                  version_id: selected.version.id,
-                  fingerprint: selected.version.fingerprint,
-                  revision: selected.revision,
+                  application_id: publication.application_id,
+                  version_id: publication.version.id,
+                  fingerprint: publication.version.fingerprint,
+                  revision: 0,
+                  execution: "http" as const,
+                  integration_id:
+                    publication.binding.sandbox_http!.integration_id,
+                  actor_id: principal!.actor_id,
                 },
               }
-            : {}),
+            : selected
+              ? {
+                  sandbox: {
+                    application_id: selected.application_id,
+                    version_id: selected.version.id,
+                    fingerprint: selected.version.fingerprint,
+                    revision: selected.revision,
+                  },
+                }
+              : {}),
           channel,
           owner,
           locale,
@@ -800,7 +989,9 @@ export class CanonicalChannels {
           simulation: {
             ...(selected?.version ?? publication.version),
             id,
-            actor_id: (selected ? "channel.test." : "") + channel + "." + owner,
+            actor_id: real
+              ? principal!.actor_id
+              : (selected ? "channel.test." : "") + channel + "." + owner,
             responses:
               selected?.responses ?? publication.binding.responses ?? {},
             context: this.options.control.testerRouting.context(
@@ -843,7 +1034,7 @@ export class CanonicalChannels {
             session.prepared.digest !== receipt.digest)
         )
           reject(409, "CHANNEL_SEQUENCE_CONFLICT");
-        const actor = this.#actor(session);
+        const actor = this.#actor(session, principal);
         if (
           channel === "whatsapp" &&
           sequence > 0 &&
@@ -857,7 +1048,7 @@ export class CanonicalChannels {
           reject(409, "STALE_INTERACTION");
         if (!current) await save(session);
         const view = await openChannelView(
-          this.#runtime(session),
+          this.#runtime(session, principal),
           actor,
           session.simulation,
         );
@@ -926,15 +1117,15 @@ export class CanonicalChannels {
           await save(session);
         }
         const result = await executeChannelTurn(
-          this.#runtime(session),
+          this.#runtime(session, principal),
           actor,
           session.simulation,
           session.prepared,
           this.options.identify("channel.turn", id + ":" + messageId),
           async (pending) => {
-            if (session.phone_authenticated) return true;
+            if (session.phone_authenticated && !real) return true;
             if (!this.options.phoneVerification) {
-              if (this.options.production && !session.sandbox)
+              if (real || (this.options.production && !session.sandbox))
                 reject(503, "PHONE_VERIFICATION_UNAVAILABLE");
               return true;
             }
@@ -943,10 +1134,12 @@ export class CanonicalChannels {
             const result = await this.options.phoneVerification.require(
               {
                 tenant: session.tenant_id,
-                application: session.application_id,
+                application: real
+                  ? session.sandbox!.application_id
+                  : session.application_id,
                 binding: session.binding.id,
                 conversation: session.id,
-                mock: !this.options.production || !!session.sandbox,
+                mock: !real && (!this.options.production || !!session.sandbox),
               },
               request,
               session.phone_verification,
@@ -986,6 +1179,7 @@ export class CanonicalChannels {
             ? [{ ...eventReceipt, response: session.last }]
             : []),
         ]);
+        await finishTurn?.();
         return session.last;
       }),
     );

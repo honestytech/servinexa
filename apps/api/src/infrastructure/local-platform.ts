@@ -16,6 +16,7 @@ import { PhoneVerificationTests } from "../application/phone-verification-test.j
 import { PostgresPhoneVerificationStore } from "./phone-verification-store.js";
 import { TwilioVerify } from "./twilio-verify.js";
 import { ControlRejected } from "../application/control-policy.js";
+import { ApplicationOffboarding } from "./application-offboarding.js";
 
 export function localPlatform(
   control: ControlPlane,
@@ -59,6 +60,10 @@ export function localPlatform(
     ? new PhoneVerification(phoneVerification, new TwilioVerify(), clock)
     : undefined;
   return {
+    applicationOffboarding: new ApplicationOffboarding(pool, control, clock, async (actor) => {
+      if (!actor.development || process.env.NODE_ENV === "production")
+        throw new ControlRejected(403, "FORBIDDEN");
+    }),
     ...(phoneVerification && verification ? {
       phoneVerification,
       phoneVerificationTests: new PhoneVerificationTests(phoneVerification, verification),

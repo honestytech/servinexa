@@ -128,6 +128,8 @@ export class GoogleOidcProvider {
 export class GoogleControlIdentity implements ControlVerifier {
   readonly development = false;
   readonly #proofs = new WeakMap<ControlIdentity, string>();
+  readonly #tenantDomains: Map<string, Set<string>>;
+  readonly #sessionNamespace: string;
   private activeExchanges = 0;
   constructor(
     readonly config: GoogleAuthConfiguration,
@@ -135,7 +137,28 @@ export class GoogleControlIdentity implements ControlVerifier {
     private readonly provider: GoogleOidcProvider,
     private readonly clock: () => number,
     private readonly customerSignup = false,
-  ) {}
+  ) {
+    const domains = Object.entries(config.tenantDomains ?? {})
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([tenant, allowed]) => [tenant, [...allowed].sort()] as const);
+    this.#tenantDomains = new Map(
+      domains.map(([tenant, allowed]) => [tenant, new Set(allowed)]),
+    );
+    // Older ungoverned sessions must not bypass a newly enabled domain policy.
+    this.#sessionNamespace = domains.length
+      ? hash(JSON.stringify(domains))
+      : "";
+  }
+  #sessionProof(token: string) {
+    return hash(
+      this.#sessionNamespace
+        ? "servinexa.google.workspace.v1:" +
+            this.#sessionNamespace +
+            ":" +
+            token
+        : token,
+    );
+  }
   async configuration(portal: AuthPortal = "customer") {
     return {
       configured: true,
@@ -235,6 +258,12 @@ export class GoogleControlIdentity implements ControlVerifier {
           domain === "gmail.com" || claims.hd === domain,
           this.customerSignup ? { now: this.clock() } : undefined,
         );
+        const allowed = this.#tenantDomains.get(member.tenant_id);
+        if (
+          allowed &&
+          (typeof claims.hd !== "string" || !allowed.has(claims.hd))
+        )
+          throw new ControlRejected(403, "WORKSPACE_SSO_REQUIRED");
         memberId = member.id;
       }
       const token = "svx_session_" + randomBytes(32).toString("base64url");
@@ -243,7 +272,7 @@ export class GoogleControlIdentity implements ControlVerifier {
       if (expires <= now)
         throw new ControlRejected(401, "OIDC_EXCHANGE_REJECTED");
       await this.store.issue({
-        token_hash: hash(token),
+        token_hash: this.#sessionProof(token),
         member_id: memberId,
         subject,
         operator_domain: operatorDomain,
@@ -261,7 +290,7 @@ export class GoogleControlIdentity implements ControlVerifier {
   async verify(source: unknown): Promise<ControlIdentity> {
     if (typeof source !== "string" || !opaque.test(source))
       throw new ControlRejected(401, "AUTH_REQUIRED");
-    const proof = hash(source);
+    const proof = this.#sessionProof(source);
     const actor = await this.#sessionIdentity(proof);
     this.#proofs.set(actor, proof);
     return actor;
@@ -322,7 +351,7 @@ export class GoogleControlIdentity implements ControlVerifier {
   }
   async revoke(source: unknown) {
     if (typeof source === "string" && opaque.test(source))
-      await this.store.revoke(hash(source), this.clock());
+      await this.store.revoke(this.#sessionProof(source), this.clock());
   }
   isCredential(value: string) {
     return (

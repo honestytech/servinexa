@@ -48,6 +48,8 @@ import { PhoneVerificationTests } from "../application/phone-verification-test.j
 import { PostgresPhoneVerificationStore } from "../infrastructure/phone-verification-store.js";
 import { TwilioVerify } from "../infrastructure/twilio-verify.js";
 import { verifyPhoneVerificationSchema } from "./phone-verification-schema.js";
+import { createHybridDelivery } from "./hybrid-delivery.js";
+import { ApplicationOffboarding } from "../infrastructure/application-offboarding.js";
 
 export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
   if (
@@ -81,6 +83,7 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
         (actor) => identity.revalidate(actor),
         (value) => identity.isCredential(value),
         config.billing.meterManagedConversations ?? false,
+        config.commercialPolicies?.invoicePolicy,
       )
     : undefined;
   const meter = config.billing?.meterManagedConversations
@@ -153,6 +156,9 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
   const commercialOnboarding = config.commercialOnboarding
     ? createCommercialOnboarding({
         repository: new PostgresCommercialOnboardingRepository(pool),
+        ...(config.commercialPolicies?.commercialPolicy
+          ? { commercialPolicy: config.commercialPolicies.commercialPolicy }
+          : {}),
         billing: billing!,
         clock,
         validateActor: (actor) => identity.revalidate(actor),
@@ -181,8 +187,26 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
           }),
       )
     : undefined;
+  const sandboxHttp = config.sandboxHttp
+    ? new SandboxHttp({
+        store: new PostgresSandboxHttpStore(
+          pool,
+          config.sandboxHttp.key,
+          clock,
+          (actor, client) =>
+            identity.revalidate(actor, {
+              session: (hash, now) => authStore.session(hash, now, client),
+            }),
+        ),
+        journal: new PostgresInvocationJournal(pool),
+        key: config.sandboxHttp.key,
+        clock,
+        origins: config.sandboxHttp.origins,
+      })
+    : undefined;
   const channels = new CanonicalChannels({
     control,
+    ...(sandboxHttp ? { sandboxHttp: sandboxHttp.channel } : {}),
     ...(phoneVerification
       ? {
           phoneVerification: new PhoneVerification(
@@ -237,6 +261,13 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
       )
     : undefined;
   const app = createApp(control, {
+    applicationOffboarding: new ApplicationOffboarding(
+      pool,
+      control,
+      clock,
+      (actor) => identity.revalidate(actor),
+    ),
+    ...(config.httpAdmission ? { httpAdmission: config.httpAdmission } : {}),
     ...(phoneVerification
       ? {
           phoneVerification,
@@ -260,25 +291,7 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
           ),
         }
       : {}),
-    ...(config.sandboxHttp
-      ? {
-          sandboxHttp: new SandboxHttp({
-            store: new PostgresSandboxHttpStore(
-              pool,
-              config.sandboxHttp.key,
-              clock,
-              (actor, client) =>
-                identity.revalidate(actor, {
-                  session: (hash, now) => authStore.session(hash, now, client),
-                }),
-            ),
-            journal: new PostgresInvocationJournal(pool),
-            key: config.sandboxHttp.key,
-            clock,
-            origins: config.sandboxHttp.origins,
-          }),
-        }
-      : {}),
+    ...(sandboxHttp ? { sandboxHttp } : {}),
     platform,
     channels,
     chatIdentity: identity,
@@ -286,6 +299,16 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
     ...(billing ? { billing } : {}),
     ...(commercialOnboarding ? { commercialOnboarding } : {}),
   });
+  const hybridDelivery = config.hybridDelivery
+    ? createHybridDelivery(config.hybridDelivery, {
+        production,
+        ...(billing ? { commercial: billing } : {}),
+        control: control.options.repository,
+        identity,
+        clock,
+        newId,
+      })
+    : undefined;
   if (config.sandboxHttp)
     app.addHook("onReady", () =>
       verifySandboxHttpSchema(pool, config.sandboxHttp!.key),
@@ -303,6 +326,7 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
     app.addHook("onReady", () => verifyCommercialOnboardingSchema(pool));
   {
     let timer: ReturnType<typeof setInterval> | undefined;
+    let maintenance: Promise<unknown> | undefined;
     app.addHook("onReady", async () => {
       const websiteProvisioned = !!(
         await pool.query(
@@ -310,24 +334,40 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
         )
       ).rows[0].marker;
       await documents?.purge();
+      await phoneVerification?.purge();
       if (websiteProvisioned) await websiteStore.purge(clock());
-      if (!documents && !websiteProvisioned) return;
+      if (!documents && !websiteProvisioned && !phoneVerification) return;
       timer = setInterval(() => {
-        void Promise.all([
+        if (maintenance) return;
+        maintenance = Promise.all([
           documents?.purge(),
+          phoneVerification?.purge(),
           websiteProvisioned ? websiteStore.purge(clock()) : undefined,
-        ]).catch(() => {
-          console.error(
-            JSON.stringify({
-              event: "servinexa.private_retention_purge_failed",
-            }),
-          );
-        });
+        ])
+          .catch(() => {
+            console.error(
+              JSON.stringify({
+                event: "servinexa.private_retention_purge_failed",
+              }),
+            );
+          })
+          .finally(() => {
+            maintenance = undefined;
+          });
       }, 60000);
       timer.unref();
     });
     app.addHook("onClose", async () => {
       if (timer) clearInterval(timer);
+      await maintenance;
+    });
+  }
+  if (hybridDelivery) {
+    app.addHook("onReady", async () => {
+      await hybridDelivery.start();
+    });
+    app.addHook("preClose", async () => {
+      await hybridDelivery.close();
     });
   }
   return {

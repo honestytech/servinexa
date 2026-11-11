@@ -1,5 +1,92 @@
 # OS deployment
 
+## Unreleased controls and activation boundaries
+
+The following source controls do not change the accepted installation below.
+No new schema, protected configuration, listener or provider has been activated.
+
+### Optional bounded HTTP admission and private-state maintenance
+
+`SERVINEXA_HTTP_ADMISSION=bounded` enables per-instance handler concurrency and
+fixed-minute request budgets before request-body parsing. Defaults are 64 active
+handlers, 6,000 requests/minute, 600 requests/minute per socket IP, and at most
+4,096 tracked IPs. The corresponding `SERVINEXA_HTTP_CONCURRENT`,
+`SERVINEXA_HTTP_REQUESTS_PER_MINUTE`, `SERVINEXA_HTTP_IP_REQUESTS_PER_MINUTE`, and
+`SERVINEXA_HTTP_TRACKED_IPS` variables accept bounded positive integers.
+Concurrency exhaustion returns 503; rate/capacity exhaustion returns 429;
+both include `Retry-After`. The cheap static `GET /health` remains available.
+This gate is disabled by default and has not been enabled on the live service.
+
+Forwarded headers never select admission identity. Behind a reverse proxy,
+socket-IP budgets are shared by that proxy's clients; size that budget for the
+proxy, and separately configure authenticated edge/client limits. These are
+process-local controls, not distributed tenant quotas, enterprise capacity
+certification, MFA enforcement, or a replacement for ingress protection.
+Existing durable Sandbox quotas remain separate.
+
+When customer phone verification is enabled, private connection-test records
+are eligible for deletion one day after their verification expiry, and expired
+rate buckets after two days. Startup and nonoverlapping minute maintenance
+passes delete at most 1,000 rows per table, using expiry indexes and
+`SKIP LOCKED`; a backlog can therefore require multiple passes. Credentials
+and active verifications are not deleted by this maintenance. The optional
+phone-verification schema includes the expiry indexes and still needs its own
+explicit provisioning approval. Shutdown drains an active maintenance pass;
+failure logs contain only the generic retention event, never private state.
+
+### Protected commercial policy and optional hybrid delivery
+
+`SERVINEXA_COMMERCIAL_POLICY_FILE` selects an optional canonical, owner-only
+regular JSON file. Use an explicitly reviewed Compose overlay to bind only that
+file read-only at the configured absolute container path. Do not mount the shared
+secret directory or populate approval references from examples. Invoice and
+commercial qualification policies feed the actual billing/onboarding constructors;
+absent approval cannot authorize legal invoices or new active commercial grants.
+
+`SERVINEXA_HYBRID=delivery` additionally requires
+`SERVINEXA_HYBRID_APPROVED` to equal the retained `DEPLOY_ID`, approved commercial
+configuration, pinned signing keys, TLS files and a persistent state directory.
+The base Compose file forwards optional settings but mounts no hybrid files and
+publishes no hybrid port. Default host is container loopback and default port
+8443; a reviewed overlay must deliberately select the listener and exposure.
+Use individual read-only key/certificate mounts and a dedicated writable state
+mount. Private files must be owned by the API UID with mode 0600; the state
+directory requires 0700. Never reuse that single-host store among replica writers.
+Retained signing-key arrays contain at most four `{path,keyId}` entries per role;
+IDs pin SHA-256 SPKI DER. Preserve state, locks and recovery markers across releases.
+
+Production constructs the optional delivery service after configuration validation,
+starts it only after schema and retention startup checks, and closes it before
+shutdown. Disabled remains the default. Signed renewal/rotation, offline leases,
+recovery and sync are source-qualified controls, not customer-network acceptance
+or an authorization to distribute real keys. See the
+[Runtime placement guide](environments-and-runtime-placement.md).
+
+### Explicit permanent application offboarding
+
+An authenticated current Developer can use Application Settings to permanently
+offboard an owned app by retyping its exact name, providing a non-secret reason
+and explicitly consenting to stored-credential deletion. The API first archives
+and unpublishes the app with a permanent marker, then deletes only its scoped
+provider, Twilio/private-test and Sandbox HTTP credential copies. A failed
+credential transaction leaves the app archived and returns
+`APPLICATION_OFFBOARDING_PENDING`; retry the same explicit action after resolving
+the storage failure. Completed retries do not duplicate audit events.
+
+Permanent offboarding blocks edits, publication and managed serving, including
+existing conversations. Read-only publication/history access remains available.
+Bounded terminal metadata can exceed a full Sandbox metadata allowance so exit
+is possible; it is still accounted, and archived apps do not refund app quotas.
+Versions, audit, billing, quotas and invocation/reconciliation evidence are retained.
+This is not a legal erasure procedure or a blanket journal-retention policy.
+External provider accounts/tokens must be revoked with their owners; stored-copy
+deletion cannot recall dispatched or uncertain requests. An offline Runtime also
+requires separately issued signed revocation and cannot observe it while offline.
+No new table is required for the marker; optional credential tables are touched
+only when actually present. A deployment still needs normal release approval.
+
+## Accepted installation
+
 The actual installation is **Debian 12 / Linux AMD64** on GCP VM `airtel-4308`,
 project `airtel-vas`, zone `africa-south1-b`. It is not the proposed Cloud Run
 architecture and is not a Git checkout.

@@ -11,3 +11,4 @@ allowBuilds:
 overrides:
   react: 19.2.0
   react-dom: 19.2.0
+  "minimatch@>=7.0.0 <11.0.1": 11.0.1

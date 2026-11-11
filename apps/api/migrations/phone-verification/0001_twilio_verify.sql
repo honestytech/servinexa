@@ -30,3 +30,7 @@ CREATE TABLE servinexa_phone_verification_tests (
   FOREIGN KEY (tenant_id, application_id)
     REFERENCES servinexa_phone_verification(tenant_id, application_id)
 );
+CREATE INDEX servinexa_phone_verification_tests_expiry
+  ON servinexa_phone_verification_tests(expires_at);
+CREATE INDEX servinexa_phone_verification_usage_expiry
+  ON servinexa_phone_verification_usage(window_started_at);

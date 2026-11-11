@@ -19,6 +19,7 @@ import type { Application, Identity } from "../lib/menu";
 import TechnicalDetails from "./technical-details";
 import ScopedAvailability from "./scoped-availability";
 import type { ControlClient } from "@servinexa/api-client";
+import ApplicationOffboarding from "./application-offboarding";
 
 export default function AppSettings({
   api,
@@ -53,7 +54,7 @@ export default function AppSettings({
     callback.current(dirty);
     return () => callback.current(false);
   }, [dirty]);
-  const admin = identity.role === "admin";
+  const admin = identity.role === "admin" && !app.offboarding;
   async function patch(body: {
     name?: string;
     description?: string;
@@ -173,6 +174,25 @@ export default function AppSettings({
           </>
         )}
       </Card>
+      {canonical && availabilityClient && (
+        <ApplicationOffboarding
+          client={availabilityClient}
+          app={app}
+          admin={identity.role === "admin"}
+          onUpdated={(updated) =>
+            onUpdated({
+              ...app,
+              status: "unpublished",
+              ...(updated.availability
+                ? { availability: updated.availability }
+                : {}),
+              ...(updated.offboarding
+                ? { offboarding: updated.offboarding }
+                : {}),
+            })
+          }
+        />
+      )}
       {canonical && availabilityClient ? (
         <ScopedAvailability
           client={availabilityClient}

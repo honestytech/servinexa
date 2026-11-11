@@ -169,10 +169,18 @@ export interface InvoiceSnapshotRequest {
   invoice_id: string;
   basis_id: string;
 }
+export interface InvoicePolicyApproval {
+  policy_version: string;
+  assessment_ref: string;
+  approved_at: number;
+  expires_at: number;
+}
 export interface InvoiceSnapshot {
   id: string;
   invoice: BillingRecord<WorkspaceInvoice>;
   basis: BillingRecord<InvoiceBasis>;
+  // Absent on legacy snapshots; never inferred from operator-entered free text.
+  policy_approval?: InvoicePolicyApproval;
   // Plan-currency adjustments recorded at snapshot time, never an FX adjustment.
   adjustments_minor: string;
   source_subtotal_minor: string;

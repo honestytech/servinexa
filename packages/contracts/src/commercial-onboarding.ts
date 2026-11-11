@@ -32,6 +32,33 @@ export interface CommercialOffer {
   created_at: number;
   profile: CommercialProfile;
   plan: CommercialPlan;
+  // Immutable evidence of the policy checked when this offer was published.
+  eligibility_approval?: CommercialEligibilityApproval;
+}
+export interface CommercialEligibilityApproval {
+  policy_version: string;
+  qualification_ref: string;
+  approved_at: number;
+  expires_at: number;
+  scope: CommercialMarketScope[];
+  requirements: {
+    consent_ref: string;
+    opt_out_ref: string;
+    residency_ref: string;
+    retention_ref: string;
+    provider_asset_ownership: "customer" | "approved_platform" | "not_applicable";
+    provider_asset_ref: string;
+    export_ref: string;
+    offboarding_ref: string;
+  };
+}
+export interface CommercialMarketScope {
+  country: string;
+  sector: string;
+  channel: string;
+  provider: string;
+  runtime_placement: CommercialProfile["runtime_placement"];
+  processing_region: string;
 }
 export interface CommercialAcceptance {
   offer_id: string;

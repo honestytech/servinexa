@@ -13,8 +13,10 @@ import {
   authorizeHybridExecution,
   hybridPayloadFromDocument,
   updateHybridAuthority,
+  renewHybridEnrollment,
   type HybridRelease,
   type HybridScope,
+  type HybridRenewal,
 } from "@servinexa/runtime";
 import { signHybrid } from "../../scripts/hybrid/crypto.ts";
 import { fixture } from "./fixtures.ts";
@@ -605,6 +607,7 @@ test("projects canonical Studio document strings without canvas or loss of large
       },
     },
   });
+
   const document: ExperienceDocument = {
     definition: canonicalJson(experience),
     capabilities: "[]",
@@ -620,5 +623,144 @@ test("projects canonical Studio document strings without canvas or loss of large
   assert.throws(
     () => hybridPayloadFromDocument({ ...document, capabilities: "[{}]" }),
     /capabilities/,
+  );
+});
+
+test("root-authorized lease renewal preserves identity, release sequence, payload and revocations without extending offline authority", () => {
+  const f = fixture();
+  const state = admitHybridRelease(
+    f.enrollment,
+    f.state,
+    f.signedRelease,
+    f.payload,
+    f.trust,
+    f.now,
+  );
+  const enrollment = signHybrid(
+    { ...f.enrolled, issuedAt: f.now, expiresAt: f.now + 2000 },
+    f.root.privateKey,
+  );
+  const release = signHybrid(
+    { ...f.release, issuedAt: f.now, expiresAt: f.now + 1500 },
+    f.releaseKey.privateKey,
+  );
+  const certificate: HybridRenewal = {
+    kind: "servinexa.renewal/1",
+    scope: f.scope,
+    enrollmentId: f.enrolled.enrollmentId,
+    previousEnrollmentDigest: digest(f.enrollment),
+    enrollmentDigest: digest(enrollment),
+    previousReleaseDigest: digest(state.active),
+    releaseDigest: digest(release),
+    issuedAt: f.now,
+    expiresAt: enrollment.payload.expiresAt,
+  };
+  const bundle = {
+    authorization: signHybrid(certificate, f.root.privateKey),
+    enrollment,
+    previousRelease: state.active,
+    release,
+  };
+  const renewed = renewHybridEnrollment(
+    f.enrollment,
+    state,
+    bundle,
+    f.trust,
+    f.now,
+  );
+  assert.equal(
+    renewed.active?.payload.sequence,
+    state.active?.payload.sequence,
+  );
+  authorizeHybridExecution(enrollment, renewed, f.payload, f.trust, f.now);
+  assert.throws(
+    () =>
+      authorizeHybridExecution(
+        enrollment,
+        renewed,
+        f.payload,
+        f.trust,
+        f.now + 100,
+      ),
+    /lease/,
+  );
+  assert.throws(
+    () => renewHybridEnrollment(enrollment, renewed, bundle, f.trust, f.now),
+    /renewal/,
+  );
+  for (const change of [
+    { enrollmentDigest: "0".repeat(64) },
+    { previousEnrollmentDigest: "0".repeat(64) },
+    { scope: { ...f.scope, tenantId: "other" } },
+  ]) {
+    assert.throws(() =>
+      renewHybridEnrollment(
+        f.enrollment,
+        state,
+        {
+          ...bundle,
+          authorization: signHybrid(
+            { ...certificate, ...change },
+            f.root.privateKey,
+          ),
+        },
+        f.trust,
+        f.now,
+      ),
+    );
+  }
+  const substituted = signHybrid(
+    { ...release.payload, publicationId: "other" },
+    f.releaseKey.privateKey,
+  );
+  assert.throws(
+    () =>
+      renewHybridEnrollment(
+        f.enrollment,
+        state,
+        {
+          ...bundle,
+          release: substituted,
+          authorization: signHybrid(
+            { ...certificate, releaseDigest: digest(substituted) },
+            f.root.privateKey,
+          ),
+        },
+        f.trust,
+        f.now,
+      ),
+    /publication/,
+  );
+  assert.throws(
+    () =>
+      renewHybridEnrollment(
+        f.enrollment,
+        {
+          ...state,
+          revokedEnrollmentIds: [f.enrolled.enrollmentId],
+        },
+        bundle,
+        f.trust,
+        f.now,
+      ),
+    /revoked/,
+  );
+  const historical = renewHybridEnrollment(
+    f.enrollment,
+    state,
+    bundle,
+    f.trust,
+    f.now + 1100,
+  );
+  assert.throws(
+    () =>
+      authorizeHybridExecution(
+        enrollment,
+        historical,
+        f.payload,
+        f.trust,
+        f.now + 1100,
+      ),
+    /lease/,
   );
 });

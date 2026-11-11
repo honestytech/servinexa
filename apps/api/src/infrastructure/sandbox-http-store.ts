@@ -2,13 +2,18 @@ import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import {
   applicationEnvironment,
+  digest,
+  parseCapability,
+  parseJson,
   type ConnectIntegration,
   type ControlIdentity,
   type SandboxHttpPolicy,
   type SandboxHttpTestResult,
   type StudioApplication,
+  type StudioVersion,
 } from "@servinexa/contracts";
 import { ControlRejected, requireRole } from "../application/control-policy.js";
+import { availabilityOf } from "../application/application-lifecycle.js";
 
 export const sandboxHttpLimits: SandboxHttpPolicy["limits"] = Object.freeze({
   tests_per_day: 100,
@@ -111,6 +116,95 @@ export class PostgresSandboxHttpStore {
       scope,
       async (_client, _tenant, integration) => integration,
     );
+  }
+  async revokeApplicationCredentials(actor: ControlIdentity, app: string) {
+    const tenant = requireRole(actor, true, true);
+    if (actor.development || (actor.session_expires_at ?? 0) <= this.clock())
+      throw new ControlRejected(403, "AUTH_REQUIRED");
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("SET LOCAL statement_timeout='3s'");
+      await client.query("SET LOCAL lock_timeout='3s'");
+      await client.query(
+        "SELECT pg_advisory_xact_lock(hashtextextended($1, 770620))",
+        ["sandbox.http." + tenant],
+      );
+      await this.revalidate(actor, client);
+      const result = await client.query(
+        "SELECT document FROM studio_applications WHERE tenant_id=$1 AND id=$2 FOR SHARE",
+        [tenant, app],
+      );
+      if (!result.rows[0]) throw new ControlRejected(404, "NOT_FOUND");
+      const application = JSON.parse(
+        result.rows[0].document,
+      ) as StudioApplication;
+      if (applicationEnvironment(application) !== "sandbox")
+        throw new ControlRejected(403, "SANDBOX_ONLY");
+      if (application.status !== "archived")
+        throw new ControlRejected(409, "SANDBOX_OFFBOARDING_REQUIRES_ARCHIVE");
+      const removed = await client.query(
+        "DELETE FROM sandbox_http_credentials WHERE tenant_id=$1 AND application_id=$2",
+        [tenant, app],
+      );
+      await client.query("COMMIT");
+      return { deleted: removed.rowCount ?? 0 };
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+  workflow(scope: SandboxHttpScope, versionId: string) {
+    return this.scoped(scope, async (client, _tenant, anchor) => {
+      const application = await client.query(
+        "SELECT document FROM studio_applications WHERE id=$1",
+        [scope.app],
+      );
+      const app = JSON.parse(application.rows[0].document) as StudioApplication;
+      if (
+        [availabilityOf(app), availabilityOf(app, versionId)].some(
+          (record) => record.state !== "active",
+        )
+      )
+        throw new ControlRejected(409, "SANDBOX_WORKFLOW_UNAVAILABLE");
+      const result = await client.query(
+        "SELECT document FROM studio_versions WHERE application_id=$1 AND id=$2",
+        [scope.app, versionId],
+      );
+      if (!result.rows[0]) throw new ControlRejected(404, "NOT_FOUND");
+      const version = JSON.parse(result.rows[0].document) as StudioVersion;
+      const raw = parseJson(version.capabilities);
+      if (!Array.isArray(raw) || !raw.length || raw.length > 32)
+        throw new ControlRejected(422, "INVALID_CAPABILITIES");
+      const capabilities = raw.map(parseCapability);
+      const rows = await client.query(
+        "SELECT document FROM connect_integrations WHERE application_id=$1 ORDER BY id LIMIT 129",
+        [scope.app],
+      );
+      if (rows.rows.length > 128)
+        throw new ControlRejected(422, "SANDBOX_WORKFLOW_LIMIT");
+      const registry = rows.rows.map(
+        (row) => JSON.parse(row.document) as ConnectIntegration,
+      );
+      const integrations = capabilities.map((cap) => {
+        const matches = registry.filter(
+          (item) =>
+            item.mode === "http" &&
+            digest(parseCapability(parseJson(item.capability))) === digest(cap),
+        );
+        if (cap.execution.kind !== "http" || matches.length !== 1)
+          throw new ControlRejected(
+            422,
+            "SANDBOX_WORKFLOW_INTEGRATION_REQUIRED",
+          );
+        return matches[0]!;
+      });
+      if (!integrations.some((item) => item.id === anchor.id))
+        throw new ControlRejected(422, "SANDBOX_WORKFLOW_INTEGRATION_REQUIRED");
+      return { version, capabilities, integrations };
+    });
   }
   private aad(tenant: string, scope: SandboxHttpScope, reference: string) {
     return JSON.stringify([

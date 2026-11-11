@@ -3,7 +3,8 @@
 Source implementation, not a deployed provider qualification. The authenticated
 phone simulator remains **mock-only**. Separately, a Developer can save a generic
 HTTP integration, store app/integration-scoped test credentials and explicitly
-exercise an allowlisted provider test API over real pinned HTTPS. No documents,
+exercise an allowlisted provider test API over real pinned HTTPS, either as a
+single action or an immutable published multi-step Sandbox workflow. No documents,
 Production grant, subscription or AI credit is required for this bounded path.
 Saving settings or credentials never sends a provider request.
 
@@ -20,7 +21,7 @@ Saving settings or credentials never sends a provider request.
   `sandboxHttpTestResult` and `sandboxHttpPolicy` are supported canonical client
   methods. Unsaved legacy connector tests are not silently proxied or executed.
 
-This is not a WhatsApp Cloud API, carrier/USSD or other channel adapter. Generic
+This is not a WhatsApp Cloud API or carrier/USSD adapter. Generic
 API calls do not create an inbound webhook, bind provider phone numbers or
 shortcodes, authenticate channel events, route end-user conversations or provide
 channel delivery receipts. Existing local WhatsApp/USSD fixtures are still
@@ -71,6 +72,20 @@ New tables: `sandbox_http_credentials`, `sandbox_http_usage`,
 canonical invocation journal together with the existing database and keys.
 Never apply this provisioning command to a live installation without approval.
 
+For approved app offboarding, `SandboxHttp.revokeApplicationCredentials(actor,
+appId)` revalidates the real admin session and requires an already archived
+Sandbox app before deleting only its scoped rows. The credential table is
+`sandbox_http_credentials(tenant_id, application_id, integration_id, reference,
+sealed)`; the first four columns form its primary key. Repeated deletion is
+idempotent. Quota rows, test reservations, invocation journals, immutable
+publications and audit evidence are not deleted or reset.
+
+Deleting credentials alone is not workflow revocation: unauthenticated
+integrations have no credential dependency, and already resolved/in-flight
+effects cannot be recalled. Archive/unpublish first, then revoke credentials,
+and retain/reconcile any unknown effects independently. The normal Sandbox scope
+checks reject archived apps before new execution or secret resolution.
+
 ## API and isolation
 
 All paths below are under `/control/api`; all revalidate the real Google session
@@ -99,7 +114,77 @@ documents, not a native JSON object. The server parses it losslessly; the focuse
 UI preserves its source text rather than rounding large integers or float epochs
 through `JSON.parse`/`JSON.stringify`.
 
-Each explicit test creates a one-action trusted Sandbox-only conversation with
+## Real multi-step Studio workflows
+
+The same Connections panel offers **Real Sandbox workflow** after selecting an
+HTTP integration. Choose an immutable published Sandbox version and start a run.
+This is a distinct mode (`sandbox_http`), not an upgrade of a mock phone session.
+Starting, choosing a menu option or supplying a collected value never dispatches
+HTTP. Each pending action requires **Authorize this real Sandbox action** and
+fresh consent for that exact invocation/input digest/revision. Even an authored
+read action without a confirmation requirement requires this explicit real-call
+consent. One approval executes one action, never the rest of the flow.
+
+The server loads the version and its exact capability digests from the scoped
+application, then selects the unique matching HTTP integrations in that app.
+The selected integration must belong to that version; no submitted definition,
+capability catalogue, integration configuration, actor, tenant or channel context
+is accepted. At most 32 capabilities and 128 registry records are supported per
+run. Mixed mock/HTTP catalogues or ambiguous/missing exact integrations fail
+closed rather than silently mocking a step. HTTP outputs feed the existing
+deterministic engine's variable mappings, decisions and following actions.
+No second workflow engine, channel authority or Production execution port exists.
+
+The API is under the same authenticated, disabled-by-default Sandbox HTTP service:
+
+```
+POST /control/api/connect/apps/:app/integrations/:integration/sandbox-workflows/:version/:run
+GET  /control/api/connect/apps/:app/integrations/:integration/sandbox-workflows/:version/:run
+```
+
+Version, run and operation IDs are 32 lowercase hex characters. POST accepts
+exactly one of:
+
+```json
+{"operation":"create","operation_id":"32-lowercase-hex"}
+{"operation":"input","operation_id":"32-lowercase-hex","revision":1,"event":"{\"type\":\"value\",\"value\":\"synthetic\"}"}
+{"operation":"execute","operation_id":"32-lowercase-hex","revision":2,"confirmed":true,"invocation_id":"server-invocation-id","input_digest":"server-64-lowercase-hex-digest"}
+```
+
+Input events use the existing typed, lossless Runtime event contract. The Studio
+control sends plain text for string variables and JSON scalar text for numeric
+or boolean variables. The response includes a sanitized `view`: current node,
+authored message/choice templates, enabled choices, input type, revision and
+pending invocation identifiers/status. Provider values, interpolated output
+templates, final display data and journal state are withheld. A successful
+operation status means the turn was processed, not that every provider action
+in the journey succeeded; inspect the resulting node and pending state.
+
+Every POST, including create/input turns, consumes the same durable daily,
+minute, retained-record and conservative journal-storage allowance as an API
+test. GET only inspects the run and never dispatches or reserves storage.
+Operation IDs fence replay across processes; changed payload/scope conflicts.
+A replay returns the durable operation status and current sanitized run view,
+which may have advanced since that operation. A crash before journal creation
+can return a null view: inspect the durable operation rather than resubmitting
+with a new ID. The panel exposes copyable run and operation IDs. The existing
+`GET /connect/apps/:app/integrations/:integration/sandbox-tests/:operation`
+endpoint reads an operation reservation even if journal creation did not finish.
+Failed and ambiguous reservations are not refunded.
+
+Runs are pinned to tenant/app/version/integration and the authenticated Developer
+actor. A new process or renewed session for that same actor can inspect them.
+Session/membership, active Sandbox application/version and exact integrations
+are revalidated before dispatch. Paused/unpublished/archived or Production apps
+fail closed. Unknown write outcomes stay fenced; there is no recovery API,
+automatic retry or reconciliation that could send a second provider request.
+
+The author-only Studio path does not accept synthetic channel actors or mock
+phone/OTP proofs. Channel tester routing and the phone simulator remain
+mock-only. The opt-in authenticated Web Chat path above separately enforces the
+customer-owned Twilio gate for real channel actions.
+
+Each explicit single-capability test creates a one-action trusted Sandbox-only conversation with
 its own derived result key and exact capability grant; there are no Production
 grants. A committed workspace reservation precedes every outgoing call. Tenant
 advisory locks and transactional counters serialize replicas and replays.
@@ -108,6 +193,64 @@ integration/input/actor scope conflicts. Crashes can leave `started`, and
 disconnects or ambiguous outcomes produce `unknown`/`pending`. No automatic
 redispatch, refund or reconciliation is implemented. Use the GET endpoint and
 check the provider before explicitly authorizing a genuinely new attempt.
+
+## Authenticated canonical Web Chat with real Sandbox APIs
+
+**Open real Sandbox Web Chat** in the Connections panel explicitly opts into
+real execution for the selected immutable version and integration. It uses the
+existing canonical Web Chat widget and authenticated per-turn endpoints, not
+the author-only workflow endpoint or a separate conversation engine. Opening
+the panel or choosing a version never binds, sends SMS or executes HTTP.
+
+Binding requires `sandbox_http: {confirmed:true,integration_id:"…"}` on the
+existing `POST /connect/apps/:app/channel-bindings`, with `channel:"web_chat"`
+and the immutable `version_id`. The server validates the real Google session,
+tenant/app scope, Sandbox environment, exact capability integrations and approved
+egress. It records server-derived publication fingerprint/consenting actor and
+leaves the binding disabled for Production and local/mock dispatch. Starting
+through `POST /channels/web-chat/conversations` separately requires
+`sandbox_http:{confirmed:true}`; ordinary starts cannot select this route.
+
+All subsequent GET/message requests use existing ownership, sequence,
+receipt-replay, prepared-turn and expiry checks. The actual request's Google
+actor/session is passed through a server-owned execution context, revalidated
+against the scoped Sandbox store, and never replaced with a privileged synthetic
+Google identity. Only the actor ID is persisted, not its session credential.
+The response mode is `sandbox_http`, distinct from `mock` and `production`.
+
+Every action in this channel mode requires explicit confirmation, even when the
+authored read action did not require it. Confirmation leads to the existing
+customer-owned Twilio Verify phone gate: enter the phone, receive an actual
+provider verification, then check its code. Both the channel gate and the
+executor adapter verify the exact invocation-bound, unexpired real proof before
+HTTP dispatch. `session.sandbox` does not select mock verification here.
+Mock-sealed approvals, the simulator's `123456`, authenticated-phone shortcuts
+and proofs for another request/scope cannot grant execution. Credentials remain
+the customer's app-scoped encrypted Twilio configuration. Missing/disabled
+configuration fails closed; neither a platform SMS account nor mock proof is
+borrowed.
+
+Every canonical turn, including phone/code attempts, conservatively reserves
+64 KiB against the shared durable Sandbox quota, in addition to workflow
+journal mutations. Replay does not charge or send again. Wrong OTPs send no
+HTTP; a valid OTP permits exactly that one pending invocation. The next action
+requires fresh confirmation and its own phone proof. Lost responses use the
+same canonical message ID/sequence; journal fencing prevents a second HTTP call.
+
+Composition requires `sandboxHttp: sandboxHttp.channel` in `ChannelsOptions`,
+alongside the existing real `phoneVerification` service. Existing
+`PostgresChannelStore` now provides strictly Sandbox-only publication lookup;
+normal Production publication lookup/approval and the capability-free managed
+Production Runtime are unchanged. No new migration or provider-enabling flag
+is introduced. The already optional Sandbox HTTP and phone-verification schemas,
+keys, origins and customer configuration must be separately approved/provisioned.
+
+Owned proof exercises real HTTPS with isolated credentials plus fake Twilio:
+canonical confirmation → phone send → wrong/mock OTP (zero HTTP) → correct OTP
+(one HTTP) → exact message replay (still one HTTP), real actor ownership and
+rejection of a transplanted mock approval. This is source fixture evidence, not
+live provider qualification. Public/anonymous website chat, WhatsApp and carrier
+routes remain outside this real Sandbox Web Chat path.
 
 ## Bounds
 
@@ -124,8 +267,11 @@ Shared across all Sandbox apps and members in a workspace:
 - Failed/unknown attempts retain their usage/storage reservation. The main
   authoring/app/draft/preview budgets remain separate and unchanged.
 
-Raw provider bodies, projected values, headers, secrets, internal signed results
-and journal state are never returned by these endpoints. Saved authored
+Raw provider bodies, headers, secrets, internal signed results and journal state
+are never returned. Single-action and author-only workflow endpoints also
+withhold projected values. Canonical Web Chat returns its normal authored
+interaction, including explicitly mapped scalar display data, not a provider
+response dump. Saved authored
 contracts/configuration remain inspectable, so they must contain references and
 non-sensitive data only.
 
@@ -137,7 +283,7 @@ authentication and success/failure/idempotency/reconciliation contracts, and run
 explicitly approved provider acceptance. No such external traffic is part of the
 owned fixture proof.
 
-Real inbound/outbound channel journeys additionally need an implemented
+WhatsApp, carrier and public inbound/outbound channel journeys additionally need an implemented
 provider-specific adapter, authenticated webhook/carrier codec and replay
 protection, environment-scoped bindings/identifiers, end-user routing, bounded
 channel metering, provider delivery/reconciliation handling and qualification.

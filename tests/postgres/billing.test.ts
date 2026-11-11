@@ -11,7 +11,7 @@ import {
 } from "../../apps/api/src/bootstrap/billing-schema.js";
 import { PostgresProductionRepository } from "../../apps/api/src/infrastructure/production-repository.js";
 import { poolFor, prepare, fixtureUrl } from "./support.js";
-import { invoiceBasisFixture } from "../http/billing-invoice-fixture.js";
+import { invoiceBasisFixture, syntheticInvoicePolicy } from "../http/billing-invoice-fixture.js";
 
 describe("persistent invoice-first billing on owned PostgreSQL", () => {
   let pool: ReturnType<typeof poolFor>, billing: BillingService;
@@ -85,6 +85,8 @@ describe("persistent invoice-first billing on owned PostgreSQL", () => {
       () => 150,
       async () => {},
       (value) => value === "synthetic-opaque-secret",
+      false,
+      syntheticInvoicePolicy,
     );
     await billing.plan(operator, "default", plan);
     await billing.entitlement(operator, "default", {
@@ -135,7 +137,7 @@ describe("persistent invoice-first billing on owned PostgreSQL", () => {
       buyer: { ...revised.buyer, legal_name: "Unversioned change" },
     })).rejects.toThrow("BILLING_IDENTITY_VERSION_CONFLICT");
     await billing.adjustment(operator, tenant, { id: "credit", invoice_id: invoice.id, amount_minor: "-50", reason: "Synthetic credit" });
-    const fresh = new BillingService(new PostgresBillingRepository(pool), () => 150, async () => {}, () => false);
+    const fresh = new BillingService(new PostgresBillingRepository(pool), () => 150, async () => {}, () => false, false, syntheticInvoicePolicy);
     expect(await fresh.invoiceSnapshot(operator, tenant, request)).toEqual(snapshots[0]);
     const next = await fresh.invoiceSnapshot(operator, tenant, { ...request, id: "snapshot-v2", basis_id: revised.id });
     expect(next.data).toMatchObject({ adjustments_minor: "-50", subtotal_minor: "2" });

@@ -19,9 +19,15 @@ export class Ed25519HybridSigning implements HybridSigning {
   readonly rootKeyId: string;
   readonly releaseKeyId: string;
   readonly #publicKeys: Map<string, KeyObject>;
+  readonly #roots = new Map<string, KeyObject>();
+  readonly #releases = new Map<string, KeyObject>();
   constructor(
-    private readonly rootPrivateKey: KeyObject,
-    private readonly releasePrivateKey: KeyObject,
+    rootPrivateKey: KeyObject,
+    releasePrivateKey: KeyObject,
+    retained: { roots: KeyObject[]; releases: KeyObject[] } = {
+      roots: [],
+      releases: [],
+    },
   ) {
     const root = createPublicKey(
       rootPrivateKey.export({ type: "pkcs8", format: "pem" }),
@@ -37,12 +43,38 @@ export class Ed25519HybridSigning implements HybridSigning {
       [this.rootKeyId, root],
       [this.releaseKeyId, release],
     ]);
+    if (retained.roots.length > 4 || retained.releases.length > 4)
+      throw new Error("Hybrid key ring capacity reached");
+    for (const [keys, target] of [
+      [[rootPrivateKey, ...retained.roots], this.#roots],
+      [[releasePrivateKey, ...retained.releases], this.#releases],
+    ] as const) {
+      for (const key of keys) {
+        if (key.type !== "private")
+          throw new Error("Private signing key required");
+        const publicKey = createPublicKey(
+          key.export({ type: "pkcs8", format: "pem" }),
+        );
+        const id = keyId(publicKey);
+        if (target.has(id) || (this.#roots.has(id) && target !== this.#roots))
+          throw new Error("Separate unique hybrid signing keys required");
+        target.set(id, key);
+        this.#publicKeys.set(id, publicKey);
+      }
+    }
   }
-  root<T>(payload: T) {
-    return this.#sign(payload, this.rootKeyId, this.rootPrivateKey);
+  get signingKeyIds(): readonly string[] {
+    return [...this.#publicKeys.keys()];
   }
-  release<T>(payload: T) {
-    return this.#sign(payload, this.releaseKeyId, this.releasePrivateKey);
+  root<T>(payload: T, id = this.rootKeyId) {
+    const key = this.#roots.get(id);
+    if (!key) throw new Error("Retired hybrid root key");
+    return this.#sign(payload, id, key);
+  }
+  release<T>(payload: T, id = this.releaseKeyId) {
+    const key = this.#releases.get(id);
+    if (!key) throw new Error("Retired hybrid release key");
+    return this.#sign(payload, id, key);
   }
   #sign<T>(payload: T, id: string, key: KeyObject) {
     return {
@@ -76,11 +108,16 @@ export class Ed25519HybridSigning implements HybridSigning {
       return false;
     }
   }
-  trust(scope: HybridScope, runtimeDigest: string): HybridTrust {
+  trust(
+    scope: HybridScope,
+    runtimeDigest: string,
+    rootKeyId = this.rootKeyId,
+  ): HybridTrust {
+    if (!this.#roots.has(rootKeyId)) throw new Error("Retired hybrid root key");
     return {
       scope,
       runtimeDigest,
-      rootKeyId: this.rootKeyId,
+      rootKeyId,
       verify: (id, message, signature) => {
         const key = this.#publicKeys.get(id);
         return (

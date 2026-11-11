@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Pool } from "pg";
 import {
   canonicalJson,
@@ -8,10 +8,20 @@ import {
   parseJson,
   type ConnectIntegration,
   type ControlIdentity,
+  type SandboxWorkflowResult,
+  type ChannelConversation,
 } from "@servinexa/contracts";
 import { createApp } from "../../apps/api/src/app.js";
 import { ControlPlane } from "../../apps/api/src/application/control-plane.js";
 import { SandboxHttp } from "../../apps/api/src/infrastructure/sandbox-http.js";
+import {
+  CanonicalChannels,
+  type ChannelSession,
+} from "../../apps/api/src/application/channels.js";
+import { PostgresChannelStore } from "../../apps/api/src/infrastructure/channel-store.js";
+import { PhoneVerification } from "../../apps/api/src/application/phone-verification.js";
+import { PostgresPhoneVerificationStore } from "../../apps/api/src/infrastructure/phone-verification-store.js";
+import type { ProductionService } from "../../apps/api/src/application/production.js";
 import {
   PostgresSandboxHttpStore,
   sandboxHttpLimits,
@@ -95,6 +105,263 @@ describe("bounded genuine Sandbox HTTP dispatch", () => {
       headers: { authorization: "Bearer " + token },
       payload,
     });
+  async function publishedWorkflow(write = false) {
+    const cap = parseCapability(parseJson(integration.capability));
+    if (write) {
+      if (cap.execution.kind !== "http") throw new Error("Owned fixture");
+      cap.execution.method = "POST";
+      cap.policy = { effect: "write", risk: "R1", confirmation_required: true };
+      integration.capability = canonicalJson(cap);
+      const configuration = parseJson(integration.configuration) as Record<
+        string,
+        unknown
+      >;
+      configuration.query_parameters = {};
+      configuration.body_parameters = { identifier: "identifier" };
+      integration.configuration = canonicalJson(configuration);
+      await control.workspace(
+        actor,
+        appId,
+        (workspace) => {
+          Object.assign(workspace.integrations[0]!, integration);
+        },
+        true,
+      );
+    }
+    const secondCap = parseCapability(parseJson(canonicalJson(cap)));
+    secondCap.id = "demo.second";
+    delete secondCap.inputs.properties.identifier!.minLength;
+    if (secondCap.execution.kind !== "http") throw new Error("Owned fixture");
+    secondCap.execution.integration_revision = "sandbox_fixture_second";
+    const second = {
+      ...integration,
+      id: id(),
+      capability: canonicalJson(secondCap),
+    };
+    await control.workspace(
+      actor,
+      appId,
+      (workspace) => {
+        workspace.integrations.push(second);
+      },
+      true,
+    );
+    await service().credential(
+      { ...scope(), integration: second.id },
+      "CONNECTOR_TEST_KEY",
+      SECRET,
+    );
+    const bundle = parseJson(
+      readFileSync("demos/status-inquiry.mock.json", "utf8"),
+    ) as {
+      experience: Record<string, unknown>;
+    };
+    const definition = {
+      ...bundle.experience,
+      schema_version: "1.2",
+      messages: {
+        identifier: "Enter a synthetic identifier.",
+        lookup: "First test action.",
+        second: "Second test action.",
+        done: "Provider value withheld: {status}",
+        failed: "Test failed.",
+      },
+      capability_refs: {
+        lookup: { id: cap.id, version: cap.contract_version },
+        second: { id: secondCap.id, version: secondCap.contract_version },
+      },
+      nodes: {
+        identifier: {
+          type: "collect",
+          message: "identifier",
+          variable: "identifier",
+          next: "lookup",
+        },
+        lookup: {
+          type: "action",
+          message: "lookup",
+          capability: "lookup",
+          inputs: { identifier: "identifier" },
+          outputs: { status: "status" },
+          success: "route",
+          failure: "failed",
+          authorization: { permission: "status.read" },
+          confirmation_required: write,
+        },
+        route: {
+          type: "decision",
+          cases: [
+            {
+              variable: "status",
+              operator: "equals",
+              value: "available",
+              target: "second",
+            },
+          ],
+          default: "failed",
+        },
+        second: {
+          type: "action",
+          message: "second",
+          capability: "second",
+          inputs: { identifier: "status" },
+          outputs: {},
+          success: "done",
+          failure: "failed",
+          authorization: { permission: "status.read" },
+          confirmation_required: write,
+        },
+        done: { type: "end", message: "done", display: ["status"] },
+        failed: { type: "end", message: "failed" },
+      },
+    };
+    const draft = await control.saveDraft(actor, appId, {
+      definition: canonicalJson(definition),
+      capabilities: canonicalJson([cap, secondCap]),
+      canvas: { positions: {}, names: {} },
+      title: "Two real test actions",
+      base_version: 0,
+    });
+    const version = await control.publish(
+      actor,
+      appId,
+      draft.id,
+      draft.revision,
+    );
+    return { version, second };
+  }
+  const action = (result: SandboxWorkflowResult) => ({
+    operation: "execute" as const,
+    operation_id: id(),
+    confirmed: true as const,
+    revision: result.view!.revision,
+    invocation_id: result.view!.pending!.invocation_id,
+    input_digest: result.view!.pending!.input_digest,
+  });
+  async function canonicalRealChat() {
+    await base.pool.query(
+      readFileSync(
+        "apps/api/migrations/phone-verification/0001_twilio_verify.sql",
+        "utf8",
+      ),
+    );
+    const bundle = parseJson(
+      readFileSync("demos/status-inquiry.mock.json", "utf8"),
+    ) as { experience: unknown };
+    const draft = await control.saveDraft(actor, appId, {
+      definition: canonicalJson(bundle.experience),
+      capabilities: canonicalJson([
+        parseCapability(parseJson(integration.capability)),
+      ]),
+      canvas: { positions: {}, names: {} },
+      title: "Real channel test",
+      base_version: 0,
+    });
+    const version = await control.publish(
+      actor,
+      appId,
+      draft.id,
+      draft.revision,
+    );
+    const phoneStore = new PostgresPhoneVerificationStore(
+      base.pool,
+      encryptionKey,
+      () => now,
+      (current, client) =>
+        google.revalidate(current, {
+          session: (hash, time) => sessions.session(hash, time, client),
+        }),
+    );
+    await phoneStore.configure(actor, appId, {
+      revision: 0,
+      enabled: true,
+      account_sid: "AC" + "a".repeat(32),
+      service_sid: "VA" + "b".repeat(32),
+      auth_token: "c".repeat(32),
+    });
+    const sms = {
+      start: vi.fn(
+        async (_credentials: unknown, _phone: string) => "VE" + "d".repeat(32),
+      ),
+      check: vi.fn(
+        async (
+          _credentials: unknown,
+          _verification: string,
+          _phone: string,
+          code: string,
+        ) => code === "923741",
+      ),
+    };
+    const managed = vi.fn(async () => {
+      throw new Error("Managed Production must stay capability-free");
+    });
+    const channels = new CanonicalChannels({
+      ...base.channels.options,
+      control,
+      clock: () => now,
+      store: new PostgresChannelStore(base.pool, "production"),
+      accounts: new Map(),
+      isCredential: (value) => google.isCredential(value),
+      phoneVerification: new PhoneVerification(phoneStore, sms, () => now),
+      sandboxHttp: service().channel,
+      production: {
+        service: { execute: managed } as unknown as ProductionService,
+        runtime: { run: managed },
+      },
+    });
+    await portal.close();
+    portal = createApp(control, { channels, sandboxHttp: service() });
+    const bindingResponse = await portal.inject({
+      method: "POST",
+      url: `/control/api/connect/apps/${appId}/channel-bindings`,
+      headers: { authorization: "Bearer " + tokens.admin },
+      payload: {
+        name: "Explicit real Sandbox Web Chat",
+        channel: "web_chat",
+        version_id: version.id,
+        sandbox_http: { confirmed: true, integration_id: integration.id },
+      },
+    });
+    expect(bindingResponse.statusCode).toBe(200);
+    const binding = bindingResponse.json() as { id: string };
+    const start = (consent = true) =>
+      portal.inject({
+        method: "POST",
+        url: "/control/api/channels/web-chat/conversations",
+        headers: { authorization: "Bearer " + tokens.admin },
+        payload: {
+          binding_id: binding.id,
+          client_id: "owned-real-sandbox-chat",
+          locale: "en",
+          ...(consent ? { sandbox_http: { confirmed: true } } : {}),
+        },
+      });
+    const send = (
+      conversation: ChannelConversation,
+      text: string | true,
+      message = id(),
+    ) => {
+      const payload = {
+        message_id: message,
+        sequence: conversation.sequence + 1,
+        input:
+          text === true
+            ? { type: "confirmation", confirmed: true }
+            : { type: "text", text },
+      };
+      return {
+        payload,
+        request: () =>
+          portal.inject({
+            method: "POST",
+            url: `/control/api/channels/web-chat/conversations/${conversation.id}/messages`,
+            headers: { authorization: "Bearer " + tokens.admin },
+            payload,
+          }),
+      };
+    };
+    return { start, send, sms, managed, phoneStore, binding, version };
+  }
   beforeEach(async () => {
     base = await controlSystem();
     provider = await fixture(true);
@@ -162,7 +429,7 @@ describe("bounded genuine Sandbox HTTP dispatch", () => {
     const cap = parseCapability(bundle.capabilities[0]);
     if (cap.execution.kind !== "http")
       throw new Error("Owned fixture capability");
-    cap.execution.integration_revision = "sandbox.fixture.v1";
+    cap.execution.integration_revision = "sandbox_fixture_v1";
     integration = {
       id: id(),
       name: "Owned HTTPS test",
@@ -210,6 +477,420 @@ describe("bounded genuine Sandbox HTTP dispatch", () => {
     }
   });
 
+  it("revokes only archived-app Sandbox credentials idempotently and retains quota, test and invocation evidence", async () => {
+    const current = service();
+    await expect(
+      current.revokeApplicationCredentials(actor, appId),
+    ).rejects.toMatchObject({
+      code: "SANDBOX_OFFBOARDING_REQUIRES_ARCHIVE",
+    });
+    await current.test(scope(), test());
+    const usage = await base.pool.query(
+      "SELECT daily,minutely,stored_tests,storage_bytes FROM sandbox_http_usage",
+    );
+    const history = await base.pool.query(
+      "SELECT test_id,status,fingerprint FROM sandbox_http_tests",
+    );
+    const journal = await base.pool.query(
+      "SELECT id,state FROM runtime_conversations",
+    );
+    await control.workspace(
+      actor,
+      appId,
+      (workspace) => {
+        workspace.app.status = "archived";
+      },
+      true,
+    );
+    expect(await current.revokeApplicationCredentials(actor, appId)).toEqual({
+      deleted: 1,
+    });
+    expect(await current.revokeApplicationCredentials(actor, appId)).toEqual({
+      deleted: 0,
+    });
+    expect(
+      (
+        await base.pool.query(
+          "SELECT count(*) count FROM sandbox_http_credentials",
+        )
+      ).rows[0].count,
+    ).toBe("0");
+    expect(
+      (
+        await base.pool.query(
+          "SELECT daily,minutely,stored_tests,storage_bytes FROM sandbox_http_usage",
+        )
+      ).rows,
+    ).toEqual(usage.rows);
+    expect(
+      (
+        await base.pool.query(
+          "SELECT test_id,status,fingerprint FROM sandbox_http_tests",
+        )
+      ).rows,
+    ).toEqual(history.rows);
+    expect(
+      (await base.pool.query("SELECT id,state FROM runtime_conversations"))
+        .rows,
+    ).toEqual(journal.rows);
+    await expect(current.test(scope(), test())).rejects.toMatchObject({
+      code: "SANDBOX_ONLY",
+    });
+    expect(provider.requests).toHaveLength(1);
+  });
+
+  it("uses canonical authenticated Web Chat turns for consent, real customer-owned Twilio verification and one fenced HTTPS action", async () => {
+    const chat = await canonicalRealChat();
+    expect((await chat.start(false)).statusCode).toBe(404);
+    let response = await chat.start();
+    expect(response.statusCode).toBe(200);
+    let conversation = response.json() as ChannelConversation;
+    expect(conversation.mode).toBe("sandbox_http");
+    response = await chat.send(conversation, "synthetic").request();
+    expect(response.statusCode).toBe(200);
+    conversation = response.json();
+    expect(conversation.interaction.type).toBe("confirmation");
+    expect(chat.sms.start).not.toHaveBeenCalled();
+    expect(provider.requests).toHaveLength(0);
+    response = await chat.send(conversation, true).request();
+    expect(response.statusCode).toBe(200);
+    conversation = response.json();
+    expect(conversation.interaction).toMatchObject({
+      type: "collect",
+      input_purpose: "phone_number",
+    });
+    expect(chat.sms.start).not.toHaveBeenCalled();
+    response = await chat.send(conversation, "+12025550124").request();
+    expect(response.statusCode).toBe(200);
+    conversation = response.json();
+    expect(conversation.interaction).toMatchObject({
+      type: "collect",
+      input_purpose: "otp",
+    });
+    expect(response.body).not.toContain("123456");
+    expect(chat.sms.start).toHaveBeenCalledTimes(1);
+    expect(chat.sms.start.mock.calls[0]?.[0]).toMatchObject({
+      account_sid: "AC" + "a".repeat(32),
+      service_sid: "VA" + "b".repeat(32),
+    });
+    // The old synthetic mock code is a wrong code on the real customer gate.
+    response = await chat.send(conversation, "123456").request();
+    expect(response.statusCode).toBe(200);
+    conversation = response.json();
+    expect(conversation.invalid).toBe(true);
+    expect(conversation.interaction).toMatchObject({
+      type: "collect",
+      input_purpose: "otp",
+    });
+    expect(chat.sms.check).toHaveBeenCalledTimes(1);
+    expect(provider.requests).toHaveLength(0);
+    const approved = chat.send(conversation, "923741");
+    response = await approved.request();
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({
+      mode: "sandbox_http",
+      interaction: { type: "end" },
+    });
+    expect(provider.requests).toHaveLength(1);
+    expect(chat.sms.check).toHaveBeenCalledTimes(2);
+    const replay = await approved.request();
+    expect(replay.statusCode).toBe(200);
+    expect(replay.json()).toEqual(response.json());
+    expect(provider.requests).toHaveLength(1);
+    expect(chat.sms.start).toHaveBeenCalledTimes(1);
+    expect(chat.sms.check).toHaveBeenCalledTimes(2);
+    expect(chat.managed).not.toHaveBeenCalled();
+    const stored = await base.pool.query(
+      "SELECT document FROM connect_channel_sessions WHERE id=$1",
+      [conversation.id],
+    );
+    const session = JSON.parse(stored.rows[0].document) as ChannelSession;
+    expect(session.simulation.actor_id).toBe(actor.actor_id);
+    expect(session.sandbox).toMatchObject({
+      execution: "http",
+      actor_id: actor.actor_id,
+      version_id: chat.version.id,
+    });
+    expect(stored.rows[0].document).not.toContain(tokens.admin);
+    const journal = await base.pool.query(
+      "SELECT actor_id FROM runtime_conversations WHERE id LIKE 'sandbox.channel.%'",
+    );
+    expect(journal.rows.map((row) => row.actor_id)).toEqual([actor.actor_id]);
+    const forbidden = await portal.inject({
+      url: `/control/api/channels/web-chat/conversations/${conversation.id}`,
+      headers: { authorization: "Bearer " + tokens.viewer },
+    });
+    expect(forbidden.statusCode).toBe(404);
+    const quota = await base.pool.query("SELECT daily FROM sandbox_http_usage");
+    expect(quota.rows[0].daily).toBe(10);
+    const receipts = await base.pool.query(
+      "SELECT count(*) count FROM connect_channel_receipts WHERE session_id=$1",
+      [conversation.id],
+    );
+    const denied = await chat.send(response.json(), "another-turn").request();
+    expect(denied.statusCode).toBe(429);
+    expect(
+      (
+        await base.pool.query(
+          "SELECT count(*) count FROM connect_channel_receipts WHERE session_id=$1",
+          [conversation.id],
+        )
+      ).rows,
+    ).toEqual(receipts.rows);
+    expect(provider.requests).toHaveLength(1);
+  });
+
+  it("never accepts a mock-sealed approved proof or an authenticated-phone flag as real Sandbox HTTP authority", async () => {
+    const chat = await canonicalRealChat();
+    let conversation = (await chat.start()).json() as ChannelConversation;
+    conversation = (
+      await chat.send(conversation, "synthetic").request()
+    ).json();
+    conversation = (await chat.send(conversation, true).request()).json();
+    const row = await base.pool.query(
+      "SELECT document FROM connect_channel_sessions WHERE id=$1",
+      [conversation.id],
+    );
+    const session = JSON.parse(row.rows[0].document) as ChannelSession;
+    const fingerprint = session.phone_verification!.request;
+    session.phone_verification = {
+      request: fingerprint,
+      revision: session.phone_verification!.revision,
+      step: "approved",
+      attempts: 0,
+      expires_at: now + 300,
+      sealed: chat.phoneStore.seal(
+        {
+          tenant: "default",
+          application: appId,
+          binding: chat.binding.id,
+          conversation: conversation.id,
+          mock: true,
+        },
+        fingerprint,
+        {
+          phone: "+12025550124",
+          verification: "mock-verification",
+          approved: true,
+        },
+      ),
+    };
+    session.phone_authenticated = true;
+    const forged = chat.send(conversation, "123456");
+    // Model an interrupted prepared turn carrying a transplanted mock approval.
+    // No client field can create this server-only state.
+    session.prepared = {
+      revision: 1,
+      message_id: forged.payload.message_id,
+      sequence: forged.payload.sequence,
+      digest: base.channels.options.identify(
+        "channel.request",
+        canonicalJson({
+          owner: session.owner,
+          locale: session.locale,
+          sequence: forged.payload.sequence,
+          input: forged.payload.input,
+          sent_at: null,
+          reply_to: null,
+        }),
+      ),
+    };
+    await base.pool.query(
+      "UPDATE connect_channel_sessions SET document=$2 WHERE id=$1",
+      [conversation.id, JSON.stringify(session)],
+    );
+    const response = await forged.request();
+    expect(response.statusCode).toBe(403);
+    expect(response.json()).toMatchObject({
+      error: "PHONE_VERIFICATION_REQUIRED",
+    });
+    expect(provider.requests).toHaveLength(0);
+    expect(chat.sms.start).not.toHaveBeenCalled();
+    expect(chat.sms.check).not.toHaveBeenCalled();
+    expect(chat.managed).not.toHaveBeenCalled();
+  });
+  it("runs a pinned published workflow through collect, HTTP output-dependent branching and two separately consented actions", async () => {
+    const { version } = await publishedWorkflow();
+    const run = id();
+    const suffix = `/sandbox-workflows/${version.id}/${run}`;
+    const created = await request(suffix, {
+      operation: "create",
+      operation_id: id(),
+    });
+    expect(created.statusCode).toBe(200);
+    expect(created.json().view).toMatchObject({
+      node_id: "identifier",
+      type: "collect",
+    });
+    const input = {
+      operation: "input",
+      operation_id: id(),
+      revision: created.json().view.revision,
+      event: '{"type":"value","value":"synthetic"}',
+    };
+    const pending = await request(suffix, input);
+    expect(pending.statusCode).toBe(200);
+    expect(pending.json().view).toMatchObject({
+      node_id: "lookup",
+      pending: { capability_id: "demo.lookup" },
+    });
+    expect(provider.requests).toHaveLength(0);
+    const first = action(pending.json());
+    expect(
+      (await request(suffix, { ...first, confirmed: false })).statusCode,
+    ).toBe(422);
+    expect(provider.requests).toHaveLength(0);
+    const simultaneous = await Promise.all([
+      request(suffix, first),
+      request(suffix, first),
+    ]);
+    expect(simultaneous.some((result) => result.json().operation?.replay)).toBe(
+      true,
+    );
+    const second = simultaneous.find(
+      (result) => !result.json().operation?.replay,
+    )!;
+    expect(second.statusCode).toBe(200);
+    expect(second.json().view).toMatchObject({
+      node_id: "second",
+      pending: { capability_id: "demo.second" },
+    });
+    expect(provider.requests).toHaveLength(1);
+    // Same operation reads the durable reservation; a new ID with old consent cannot run the next action.
+    expect((await request(suffix, first)).json().operation.replay).toBe(true);
+    expect(
+      (await request(suffix, { ...first, operation_id: id() })).statusCode,
+    ).toBe(409);
+    expect(provider.requests).toHaveLength(1);
+    const restarted = await service().workflow(scope(), version.id, run);
+    expect(restarted.view?.node_id).toBe("second");
+    const completed = await request(suffix, action(restarted));
+    expect(completed.json().view).toMatchObject({
+      status: "completed",
+      node_id: "done",
+      message: "Provider value withheld: {status}",
+    });
+    expect(provider.requests).toHaveLength(2);
+    expect(provider.requests[1]!.path).toContain("identifier=available");
+    expect(completed.body).not.toContain("available");
+    expect(completed.body).not.toContain(SECRET);
+    expect(completed.body).not.toContain("outputs");
+    const inspect = await portal.inject({
+      method: "GET",
+      url: path() + suffix,
+      headers: { authorization: "Bearer " + tokens.admin },
+    });
+    expect(inspect.json().view.status).toBe("completed");
+    expect(provider.requests).toHaveLength(2);
+  });
+
+  it("bounds non-dispatch turns and real actions durably across replicas while leaving inspection non-dispatching", async () => {
+    const { version } = await publishedWorkflow();
+    const run = id();
+    const limits = {
+      ...sandboxHttpLimits,
+      tests_per_day: 2,
+      tests_per_minute: 2,
+    };
+    const first = await service(limits).workflow(scope(), version.id, run, {
+      operation: "create",
+      operation_id: id(),
+    });
+    const pending = await service(limits).workflow(scope(), version.id, run, {
+      operation: "input",
+      operation_id: id(),
+      revision: first.view!.revision,
+      event: '{"type":"value","value":"synthetic"}',
+    });
+    await expect(
+      service(limits).workflow(scope(), version.id, run, action(pending)),
+    ).rejects.toMatchObject({ code: "SANDBOX_HTTP_LIMIT" });
+    expect(
+      (await service(limits).workflow(scope(), version.id, run)).view?.node_id,
+    ).toBe("lookup");
+    expect(provider.requests).toHaveLength(0);
+    const usage = await base.pool.query(
+      "SELECT stored_tests FROM sandbox_http_usage",
+    );
+    expect(usage.rows[0].stored_tests).toBe(2);
+  });
+
+  it("keeps ambiguous write actions fenced and rejects synthetic mock actors, other tenants and unavailable versions", async () => {
+    const { version } = await publishedWorkflow(true);
+    const run = id();
+    const initial = await service().workflow(scope(), version.id, run, {
+      operation: "create",
+      operation_id: id(),
+    });
+    const pending = await service().workflow(scope(), version.id, run, {
+      operation: "input",
+      operation_id: id(),
+      revision: initial.view!.revision,
+      event: '{"type":"value","value":"synthetic"}',
+    });
+    provider.state.mode = "disconnect";
+    const execute = action(pending);
+    const unknown = await service().workflow(scope(), version.id, run, execute);
+    expect(unknown.operation?.status).toBe("unknown");
+    expect(provider.requests).toHaveLength(1);
+    expect(
+      (await service().workflow(scope(), version.id, run, execute)).operation
+        ?.replay,
+    ).toBe(true);
+    await service().workflow(scope(), version.id, run, {
+      ...execute,
+      operation_id: id(),
+      revision: unknown.view!.revision,
+    });
+    expect(provider.requests).toHaveLength(1);
+    const suffix = `/sandbox-workflows/${version.id}/${run}`;
+    expect(
+      (
+        await request(
+          suffix,
+          { operation: "create", operation_id: id() },
+          tokens.outsider,
+        )
+      ).statusCode,
+    ).toBe(404);
+    expect(
+      (
+        await request(
+          suffix,
+          { operation: "create", operation_id: id() },
+          tokens.viewer,
+        )
+      ).statusCode,
+    ).toBe(403);
+    await expect(
+      service().workflow(
+        {
+          ...scope(),
+          actor: { ...actor, actor_id: "channel.test.synthetic" },
+        },
+        version.id,
+        run,
+      ),
+    ).rejects.toBeDefined();
+    await control.workspace(
+      actor,
+      appId,
+      (workspace) => {
+        workspace.app.availability = {
+          state: "paused",
+          revision: 1,
+          changed_at: now,
+          changed_by: actor.actor_id,
+          reason: "Owned fixture pause",
+        };
+      },
+      true,
+    );
+    await expect(
+      service().workflow(scope(), version.id, run),
+    ).rejects.toMatchObject({ code: "SANDBOX_WORKFLOW_UNAVAILABLE" });
+    expect(provider.requests).toHaveLength(1);
+  });
   it("calls an owned TLS endpoint with scoped credentials, returns no payload/secrets, and never redispatches a replay", async () => {
     const disabledProductionPath = await request("/test", {
       definition: "{}",

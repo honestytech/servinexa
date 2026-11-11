@@ -1,4 +1,29 @@
 import type { InvoiceBasis } from "@servinexa/contracts";
+import type { CommercialPolicy, InvoicePolicy } from "../../apps/api/src/application/commercial-policy.js";
+
+// Test doubles isolate existing ledger/lifecycle tests from policy qualification tests.
+export const syntheticInvoicePolicy: InvoicePolicy = {
+  assertApproved: () => ({
+    policy_version: "synthetic-policy-v1", assessment_ref: "synthetic-review",
+    approved_at: 100, expires_at: 1000,
+  }),
+};
+export const syntheticCommercialPolicy: CommercialPolicy = {
+  assertApproved: (_tenant, profile) => ({
+    policy_version: "synthetic-policy-v1", qualification_ref: "synthetic-qualification",
+    approved_at: 100, expires_at: 1000,
+    scope: [{
+      country: "CD", sector: "synthetic-sector", channel: "web_chat", provider: "none",
+      runtime_placement: profile.runtime_placement, processing_region: "synthetic-region",
+    }],
+    requirements: {
+      consent_ref: "synthetic-consent", opt_out_ref: "synthetic-opt-out",
+      residency_ref: "synthetic-residency", retention_ref: "synthetic-retention",
+      provider_asset_ownership: "not_applicable", provider_asset_ref: "synthetic-none",
+      export_ref: "synthetic-export", offboarding_ref: "synthetic-offboarding",
+    },
+  }),
+};
 
 export function invoiceBasisFixture(period = "period-1"): InvoiceBasis {
   return {

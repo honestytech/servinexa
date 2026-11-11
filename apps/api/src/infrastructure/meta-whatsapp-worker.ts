@@ -127,6 +127,8 @@ export class MetaWorker {
     row: MetaInboxRecord,
     event: Extract<MetaEvent, { kind: "message" }>,
   ) {
+    if (await this.store.optedOut(config.id, row.recipient_id, client))
+      return metaFail(403, "META_RECIPIENT_OPTED_OUT");
     if (!event.input) return metaFail(422, "META_UNSUPPORTED_MESSAGE");
     const now = this.store.clock();
     if (event.at > now + 30 || event.at < now - 604800)
@@ -297,6 +299,16 @@ export class MetaWorker {
       )
     ).rows[0];
     if (!row) return;
+    if (
+      await this.store.optedOut(row.connection_id, row.recipient_id, client)
+    ) {
+      await client.query(
+        "UPDATE meta_outbox SET status='blocked',code='META_RECIPIENT_OPTED_OUT' WHERE id=$1",
+        [id],
+      );
+      await this.store.mirror(id, "failed", null);
+      return;
+    }
     let config: MetaConnection;
     try {
       config = await this.store.connection(row.connection_id, client);

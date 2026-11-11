@@ -271,6 +271,7 @@ export class ControlClient {
     translations: ChannelTranslations = {},
     account_id?: string,
     name = "Local " + channel,
+    sandbox_http?: { confirmed: true; integration_id: string },
   ) {
     return this.request<ChannelBinding>(
       `/connect/apps/${app}/channel-bindings`,
@@ -280,13 +281,24 @@ export class ControlClient {
         name,
         translations,
         ...(account_id ? { account_id } : {}),
+        ...(sandbox_http ? { sandbox_http } : {}),
       },
     );
   }
-  startChat(binding_id: string, client_id: string, locale: ChannelLocale) {
+  startChat(
+    binding_id: string,
+    client_id: string,
+    locale: ChannelLocale,
+    sandbox_http?: { confirmed: true },
+  ) {
     return this.request<ChannelConversation>(
       "/channels/web-chat/conversations",
-      { binding_id, client_id, locale },
+      {
+        binding_id,
+        client_id,
+        locale,
+        ...(sandbox_http ? { sandbox_http } : {}),
+      },
     );
   }
   chat(id: string) {

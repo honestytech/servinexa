@@ -87,6 +87,22 @@ export type HybridDelivery = {
   authority: HybridEnvelope<HybridAuthority>;
   release: HybridEnvelope<HybridRelease> | null;
   payload: HybridPayload | null;
+  renewals?: HybridRenewalBundle[];
+};
+export type HybridRenewal = Lease & {
+  kind: "servinexa.renewal/1";
+  scope: HybridScope;
+  enrollmentId: string;
+  previousEnrollmentDigest: string;
+  enrollmentDigest: string;
+  previousReleaseDigest: string | null;
+  releaseDigest: string | null;
+};
+export type HybridRenewalBundle = {
+  authorization: HybridEnvelope<HybridRenewal>;
+  enrollment: HybridEnvelope<HybridEnrollment>;
+  previousRelease: HybridEnvelope<HybridRelease> | null;
+  release: HybridEnvelope<HybridRelease> | null;
 };
 
 const hash = (value: unknown) =>
@@ -422,4 +438,103 @@ export function authorizeHybridExecution(
   unrevoked(current, enrolled, trust, active);
   validateHybridPayload(payload, active.payloadDigest);
   return current;
+}
+
+/** Root-authorized lease renewal, not publication/key replacement or replay reset. */
+export function renewHybridEnrollment(
+  previous: HybridEnvelope<HybridEnrollment>,
+  state: HybridState,
+  bundle: HybridRenewalBundle,
+  trust: HybridTrust,
+  now: number,
+): HybridState {
+  stateShape(state);
+  exact(bundle, "authorization,enrollment,previousRelease,release");
+  const before = enrollment(
+    previous,
+    trust,
+    Math.min(now, previous.payload.expiresAt - 1),
+  );
+  const next = enrollment(
+    bundle.enrollment,
+    trust,
+    Math.min(now, bundle.enrollment.payload.expiresAt - 1),
+  );
+  const authorization = signed(bundle.authorization, trust.rootKeyId, trust);
+  exact(
+    authorization,
+    "kind,scope,enrollmentId,previousEnrollmentDigest,enrollmentDigest,previousReleaseDigest,releaseDigest,issuedAt,expiresAt",
+  );
+  scope(authorization.scope, trust.scope);
+  lease(authorization, Math.min(now, authorization.expiresAt - 1), 30 * 86400);
+  requireCondition(
+    now >= state.lastNow &&
+      state.enrollmentDigest === digest(previous) &&
+      authorization.kind === "servinexa.renewal/1" &&
+      authorization.enrollmentId === before.enrollmentId &&
+      authorization.previousEnrollmentDigest === digest(previous) &&
+      authorization.enrollmentDigest === digest(bundle.enrollment) &&
+      authorization.previousReleaseDigest ===
+        (bundle.previousRelease ? digest(bundle.previousRelease) : null) &&
+      authorization.releaseDigest ===
+        (bundle.release ? digest(bundle.release) : null) &&
+      authorization.issuedAt < before.expiresAt &&
+      authorization.issuedAt === next.issuedAt &&
+      authorization.expiresAt <= next.expiresAt &&
+      next.enrollmentId === before.enrollmentId &&
+      next.releaseKeyId === before.releaseKeyId &&
+      next.maxOfflineSeconds === before.maxOfflineSeconds &&
+      next.issuedAt >= before.issuedAt &&
+      next.expiresAt > before.expiresAt,
+    "Invalid or replayed hybrid renewal",
+  );
+  let active = state.active;
+  if (bundle.previousRelease) {
+    requireCondition(bundle.release, "Renewal cannot remove active release");
+    const previousRelease = signed(
+      bundle.previousRelease,
+      before.releaseKeyId,
+      trust,
+    );
+    const replacement = release(
+      bundle.release,
+      next,
+      trust,
+      Math.min(now, bundle.release.payload.expiresAt - 1),
+    );
+    const unchanged = (value: HybridRelease) => ({
+      ...value,
+      issuedAt: 0,
+      expiresAt: 0,
+    });
+    requireCondition(
+      digest(unchanged(previousRelease)) === digest(unchanged(replacement)) &&
+        replacement.issuedAt >= previousRelease.issuedAt &&
+        replacement.issuedAt === next.issuedAt &&
+        replacement.expiresAt > previousRelease.expiresAt &&
+        replacement.expiresAt <= next.expiresAt,
+      "Renewal cannot replace publication or release sequence",
+    );
+    if (active) {
+      if (digest(active) === digest(bundle.previousRelease))
+        active = bundle.release;
+      else
+        requireCondition(
+          signed(active, before.releaseKeyId, trust).sequence <
+            replacement.sequence,
+          "Conflicting hybrid renewal release",
+        );
+    }
+  } else
+    requireCondition(
+      bundle.release === null && active === null,
+      "Renewal cannot issue a release",
+    );
+  unrevoked(state, next, trust, active?.payload);
+  return cloneJson({
+    ...state,
+    enrollmentDigest: digest(bundle.enrollment),
+    lastNow: now,
+    active,
+  });
 }

@@ -133,6 +133,7 @@ export class ControlWorkspace extends Api {
       updated_at: app.created_at,
       published_version: app.version,
       environment: app.environment ?? "production",
+      ...(app.offboarding ? { offboarding: app.offboarding } : {}),
       ...(app.source_application_id
         ? { source_application_id: app.source_application_id }
         : {}),

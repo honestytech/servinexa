@@ -1,11 +1,12 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ControlClient } from "@servinexa/api-client";
 import type {
   ChannelProvider,
   ProviderConnection,
   ProviderOnboardingPolicy,
+  ProviderReadiness,
 } from "@servinexa/contracts";
 import { useLocale } from "../lib/i18n";
 import { Button, Card, Input, Label, MessageBar, Select } from "./ui";
@@ -30,7 +31,7 @@ export default function ProviderConnections({
   application: string;
   editable: boolean;
 }) {
-  const { t: ui } = useLocale();
+  const { t: ui, language } = useLocale();
   const [configuration, setConfiguration] =
     useState<ProviderOnboardingPolicy>();
   const [connections, setConnections] = useState<ProviderConnection[]>([]);
@@ -48,8 +49,34 @@ export default function ProviderConnections({
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [failure, setFailure] = useState("");
+  const [readiness, setReadiness] = useState<ProviderReadiness>();
+  const generation = useRef(0);
   useEffect(() => {
     let active = true;
+    setReadiness(undefined);
+    if (selected)
+      void client
+        .request<ProviderReadiness>(
+          `/connect/apps/${application}/providers/${selected.id}/readiness`,
+        )
+        .then(
+          (value) => {
+            if (active && value.revision === selected.revision)
+              setReadiness(value);
+          },
+          () => {
+            if (active) setFailure("Provider configuration is unavailable.");
+          },
+        );
+    return () => {
+      active = false;
+    };
+  }, [client, application, selected]);
+  useEffect(() => {
+    let active = true;
+    generation.current++;
+    setBusy(false);
+    setNotice("");
     setConfiguration(undefined);
     setConnections([]);
     setSelected(undefined);
@@ -80,6 +107,7 @@ export default function ProviderConnections({
       });
     return () => {
       active = false;
+      generation.current++;
     };
   }, [client, application]);
   function choose(connection?: ProviderConnection) {
@@ -100,11 +128,14 @@ export default function ProviderConnections({
     setNotice("");
   }
   async function run(work: () => Promise<ProviderConnection>) {
+    if (busy) return;
+    const current = generation.current;
     setBusy(true);
     setFailure("");
     setNotice("");
     try {
       const saved = await work();
+      if (current !== generation.current) return;
       choose(saved);
       setConnections((items) => [
         ...items.filter((item) => item.id !== saved.id),
@@ -112,12 +143,13 @@ export default function ProviderConnections({
       ]);
       setNotice("Provider configuration saved. No channel has been activated.");
     } catch {
+      if (current !== generation.current) return;
       setSecret("");
       setFailure(
         "Provider configuration could not be saved. Refresh before retrying.",
       );
     } finally {
-      setBusy(false);
+      if (current === generation.current) setBusy(false);
     }
   }
   return (
@@ -139,6 +171,20 @@ export default function ProviderConnections({
         </MessageBar>
       )}
       {notice && <p role="status">{ui(notice)}</p>}
+      {readiness && (
+        <p role="status">
+          {readiness.configuration_ready
+            ? language === "fr"
+              ? "Configuration complète ; la qualification et l’activation restent distinctes."
+              : "Configuration complete; qualification and activation remain separate."
+            : language === "fr"
+              ? "Configuration incomplète ou expirée. Vérifiez l’approbation du fournisseur et les identifiants requis."
+              : "Configuration is incomplete or expired. Check provider approval and required credentials."}
+          {!!readiness.missing_credentials.length && (
+            <span> {readiness.missing_credentials.join(", ")}</span>
+          )}
+        </p>
+      )}
       {configuration && !configuration.configured && (
         <p>{ui("Provider onboarding is disabled for this installation.")}</p>
       )}

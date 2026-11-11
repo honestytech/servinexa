@@ -18,6 +18,11 @@ import { registerNativeMeta } from "../http/meta-whatsapp.js";
 import { createPlatform } from "./platform.js";
 import { verifyDeploymentSchema } from "./schema.js";
 import { verifyGoogleSchema } from "./google-schema.js";
+import { verifyProviderSchema } from "./provider-schema.js";
+import {
+  PostgresProviderSecrets,
+  ProviderMetaSecrets,
+} from "../infrastructure/provider-secrets.js";
 
 let pool: Pool | undefined;
 let app: ReturnType<typeof createPlatform>["app"] | undefined;
@@ -30,12 +35,19 @@ try {
   if (!meta.enabled || process.env.SERVINEXA_META_PILOT_APPROVED !== meta.id)
     throw new Error("Explicit restricted pilot startup approval required");
   const capacity = databaseCapacity(process.env);
-  pool = new BoundedPostgresPool({
-    ...config.database,
-    max: capacity.connections,
-    connectionTimeoutMillis: 3000,
-  }, capacity.waiting);
-  pool.on("error", () => console.error(JSON.stringify({ event: "servinexa.database_connection_error" })));
+  pool = new BoundedPostgresPool(
+    {
+      ...config.database,
+      max: capacity.connections,
+      connectionTimeoutMillis: 3000,
+    },
+    capacity.waiting,
+  );
+  pool.on("error", () =>
+    console.error(
+      JSON.stringify({ event: "servinexa.database_connection_error" }),
+    ),
+  );
   await verifyDeploymentSchema(
     pool,
     config.deployment,
@@ -50,9 +62,23 @@ try {
   if (digest(installed) !== digest(meta))
     throw new Error("Pilot configuration differs from approved record");
   await store.publication(installed);
-  const secrets = new FileMetaSecrets(
-    process.env.SERVINEXA_META_SECRET_DIRECTORY ?? "",
-  );
+  const providerRevision = process.env.SERVINEXA_META_PROVIDER_REVISION;
+  if (
+    providerRevision !== undefined &&
+    (!/^[1-9][0-9]{0,9}$(?![\s\S])/.test(providerRevision) ||
+      Number(providerRevision) >= 2147483647)
+  )
+    throw new Error("Explicit current provider revision required");
+  if (providerRevision !== undefined)
+    await verifyProviderSchema(pool, config.executionKey);
+  const secrets =
+    providerRevision === undefined
+      ? new FileMetaSecrets(process.env.SERVINEXA_META_SECRET_DIRECTORY ?? "")
+      : new ProviderMetaSecrets(
+          new PostgresProviderSecrets(pool, config.executionKey, epochClock),
+          meta.id,
+          Number(providerRevision),
+        );
   for (const reference of Object.values(meta.secrets))
     await secrets.resolve(meta, reference);
   registerNativeMeta(app, store, secrets);
@@ -85,6 +111,11 @@ try {
         deploymentKeyDigest(config),
       );
       await verifyMetaSchema(pool!);
+      if (providerRevision !== undefined) {
+        await verifyProviderSchema(pool!, config.executionKey);
+        for (const reference of Object.values(meta.secrets))
+          await secrets.resolve(meta, reference);
+      }
       if (config.google) await verifyGoogleSchema(pool!);
       await store.connection(meta.id);
       return {

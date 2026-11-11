@@ -19,6 +19,7 @@ import {
   googleIssuer,
   PostgresGoogleAuthStore,
 } from "../../apps/api/src/infrastructure/google-auth-store.js";
+import { googleAuthConfiguration } from "../../apps/api/src/config/google-auth.js";
 
 describe("durable Google authentication on owned PostgreSQL", () => {
   let fixture: Awaited<ReturnType<typeof controlSystem>>;
@@ -611,6 +612,83 @@ describe("durable Google authentication on owned PostgreSQL", () => {
         (await request("/platform/tenants", session.token)).statusCode,
       ).toBe(403);
     }
+  });
+  it("enforces optional tenant Workspace domains from verified Google claims and fences older policy sessions", async () => {
+    const invited = await invite(
+      "managed-customer@enterprise.test",
+      "managed-customer",
+    );
+    const legacy = await identity.exchange(
+      await begin(invited.email, "customer", {
+        sub: "managed-customer",
+      }),
+    );
+    const policy = googleAuthConfiguration({
+      ...config,
+      tenantDomains: { default: ["enterprise.test", "another.test"] },
+    });
+    const managed = new GoogleControlIdentity(
+      policy,
+      store,
+      provider,
+      () => now,
+    );
+    await expect(managed.verify(legacy.token)).rejects.toMatchObject({
+      status: 401,
+    });
+    for (const claims of [
+      { sub: "managed-customer" },
+      { sub: "managed-customer", hd: "enterprise.test.evil.test" },
+      { sub: "managed-customer", hd: "foreign.test" },
+    ])
+      await expect(
+        managed.exchange(await begin(invited.email, "customer", claims)),
+      ).rejects.toMatchObject({ status: 403, code: "WORKSPACE_SSO_REQUIRED" });
+    const valid = await managed.exchange(
+      await begin(invited.email, "customer", {
+        sub: "managed-customer",
+        hd: "enterprise.test",
+      }),
+    );
+    const restarted = new GoogleControlIdentity(
+      {
+        ...policy,
+        tenantDomains: { default: ["another.test", "enterprise.test"] },
+      },
+      store,
+      provider,
+      () => now,
+    );
+    expect(await restarted.verify(valid.token)).toMatchObject({
+      tenant_id: "default",
+      role: "admin",
+      actor_id: "member." + invited.id,
+    });
+    const changed = new GoogleControlIdentity(
+      {
+        ...policy,
+        tenantDomains: { default: ["another.test"] },
+      },
+      store,
+      provider,
+      () => now,
+    );
+    await expect(changed.verify(valid.token)).rejects.toMatchObject({
+      status: 401,
+    });
+    await managed.revoke(valid.token);
+    await expect(restarted.verify(valid.token)).rejects.toMatchObject({
+      status: 401,
+    });
+    for (const tenantDomains of [
+      { default: [] },
+      { default: ["Enterprise.test"] },
+      { default: ["enterprise.test", "enterprise.test"] },
+      { default: ["https://enterprise.test"] },
+    ])
+      expect(() =>
+        googleAuthConfiguration({ ...config, tenantDomains }),
+      ).toThrow();
   });
   it("disables static demo and JWT authentication everywhere, including Web Chat", async () => {
     for (const token of [

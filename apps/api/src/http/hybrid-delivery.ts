@@ -77,6 +77,15 @@ export async function registerHybridDelivery(
       ),
     ),
   );
+  app.post(root + "/renewals", options, (request, reply) =>
+    send(reply, async () =>
+      service.renew(
+        await actor(request),
+        scope(request),
+        request.body as { revision: number; reason: string },
+      ),
+    ),
+  );
   app.post("/runtime/api/hybrid/delivery", options, (request, reply) =>
     send(reply, async () => {
       // Do not trust caller-controlled X-Forwarded-Proto as Runtime transport authentication.

@@ -258,6 +258,53 @@ describe("restricted native Meta pilot on owned PostgreSQL", () => {
     expect(calls).toHaveLength(1);
     return (await outbox())[0]!;
   }
+  it.each(["STOP", " arrêt ", "unsubscribe"])(
+    "durably honors %s at the receipt limit, suppresses queued sends and never implicitly re-enrolls",
+    async (command) => {
+      replyStatus = 429;
+      replyBody = { error: { code: 130429 } };
+      const outbound = await start();
+      expect(outbound.status).toBe("queued");
+      await system.pool.query(
+        `INSERT INTO meta_webhooks
+       SELECT md5('full:'||n),$1,$2,'synthetic-retention-fixture'
+       FROM generate_series(1,255) n`,
+        [config.app_slot, now],
+      );
+      expect(
+        (await post(envelope([message("wamid.opt-out=", command)]))).statusCode,
+      ).toBe(200);
+      expect(await store.optedOut(config.id, config.recipients[0]!.id)).toBe(
+        true,
+      );
+      expect((await outbox())[0]!.status).toBe("blocked");
+      const client = await system.pool.connect();
+      try {
+        const session = await store.session(outbound.session_id, client);
+        expect(session?.outbound[outbound.id]?.status).toBe("failed");
+      } finally {
+        client.release();
+      }
+      now += 10;
+      await worker.runOnce();
+      expect(calls).toHaveLength(1);
+      expect(
+        (await post(envelope([message("wamid.opt-out-retry=", command)])))
+          .statusCode,
+      ).toBe(200);
+      expect(
+        (await post(envelope([message("wamid.not-re-enrolled=", "START")])))
+          .statusCode,
+      ).toBe(200);
+      await worker.runOnce();
+      expect(calls).toHaveLength(1);
+      expect(
+        (await inbox()).filter(
+          (row) => row.code === "META_RECIPIENT_OPTED_OUT",
+        ),
+      ).toHaveLength(1);
+    },
+  );
   it("blocks paused new conversations and withdrawn queued sends before contacting Meta", async () => {
     const actor = await system.identity.verify(CONTROL_TOKENS.admin);
     const change = async (state: "active" | "paused" | "unpublished") => {

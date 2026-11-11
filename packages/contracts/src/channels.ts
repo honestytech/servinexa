@@ -35,7 +35,7 @@ export interface ChannelConversation {
   interaction: ConversationInteraction;
   invalid: boolean;
   expires_at: number;
-  mode: "mock" | "production";
+  mode: "mock" | "production" | "sandbox_http";
 }
 export type WhatsAppAccountMode = "business_owned" | "platform_managed";
 export type WhatsAppDelivery =

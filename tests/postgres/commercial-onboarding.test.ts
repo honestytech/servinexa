@@ -20,6 +20,7 @@ import { fixtureUrl, prepare } from "./support.js";
 import { provisionCommercialBrowser } from "../control/commercial-browser-fixture.js";
 import { verifyCommercialOnboardingSchema } from "../../apps/api/src/infrastructure/commercial-onboarding-schema.js";
 import { verifyBillingSchema } from "../../apps/api/src/bootstrap/billing-schema.js";
+import { syntheticCommercialPolicy } from "../http/billing-invoice-fixture.js";
 
 describe("owned PostgreSQL commercial onboarding", () => {
   let pool: Pool, service: CommercialOnboardingService, billing: BillingService;
@@ -86,6 +87,7 @@ describe("owned PostgreSQL commercial onboarding", () => {
       () => false,
     );
     ports = {
+      commercialPolicy: syntheticCommercialPolicy,
       repository: new PostgresCommercialOnboardingRepository(pool),
       billing,
       clock: () => 150,

@@ -22,6 +22,7 @@ import {
 } from "./commercial-repository.js";
 import { ControlRejected } from "./control-policy.js";
 import { assertPublicContent } from "./public-content.js";
+import type { CommercialPolicy } from "./commercial-policy.js";
 
 export interface CommercialOnboardingDependencies {
   repository: CommercialRepository;
@@ -32,6 +33,7 @@ export interface CommercialOnboardingDependencies {
   isCredential: (value: string) => boolean;
   // Must check current, workspace-level verification. Never provider-specific KYC.
   assertWorkspaceEligible: (tenant: string) => Promise<void>;
+  commercialPolicy?: CommercialPolicy;
 }
 interface StoredOffer {
   request: CommercialOfferRequest;
@@ -87,6 +89,24 @@ function epoch(value: unknown): asserts value is number {
 
 export class CommercialOnboardingService {
   constructor(private readonly ports: CommercialOnboardingDependencies) {}
+  #qualification(tenant: string, profile: CommercialProfile) {
+    if (!this.ports.commercialPolicy)
+      throw new ControlRejected(503, "COMMERCIAL_POLICY_UNCONFIGURED");
+    return this.ports.commercialPolicy.assertApproved(tenant, profile, this.ports.clock());
+  }
+  #assertOfferQualified(
+    tenant: string,
+    offer: CommercialOffer,
+    period?: { starts_at: number; ends_at: number },
+  ) {
+    const approval = this.#qualification(tenant, offer.profile);
+    if (!offer.eligibility_approval)
+      throw new ControlRejected(409, "COMMERCIAL_OFFER_REQUALIFICATION_REQUIRED");
+    if (canonicalJson(offer.eligibility_approval) !== canonicalJson(approval))
+      throw new ControlRejected(409, "COMMERCIAL_QUALIFICATION_CHANGED");
+    if (period && (period.starts_at < approval.approved_at || period.ends_at > approval.expires_at))
+      throw new ControlRejected(409, "COMMERCIAL_QUALIFICATION_PERIOD_MISMATCH");
+  }
   async #authorize(
     actor: ControlIdentity,
     tenant: string,
@@ -317,7 +337,10 @@ export class CommercialOnboardingService {
         source.plan.tax_terms !== profile.public.tax_treatment
       )
         invalid();
-      return { existing: null, profile: profile.public };
+      return {
+        existing: null, profile: profile.public,
+        approval: this.#qualification(tenant, profile.public),
+      };
     };
     const before = await this.ports.repository.read(tenant, check);
     if (before.existing) return before.existing;
@@ -332,6 +355,7 @@ export class CommercialOnboardingService {
         created_at: this.ports.clock(),
         profile: checked.profile,
         plan: plan.data,
+        eligibility_approval: checked.approval,
       };
       await tx.append(
         "offer",
@@ -367,8 +391,9 @@ export class CommercialOnboardingService {
       if (existing) return existing.data;
       const head = await tx.head();
       if (head.revision !== source.revision) conflict();
-      if (!(await tx.get("offer", source.offer_id)))
-        throw new ControlRejected(404, "COMMERCIAL_OFFER_NOT_FOUND");
+      const offer = (await tx.get<StoredOffer>("offer", source.offer_id))?.data.offer;
+      if (!offer) throw new ControlRejected(404, "COMMERCIAL_OFFER_NOT_FOUND");
+      this.#assertOfferQualified(tenant, offer);
       const acceptance: CommercialAcceptance = {
         offer_id: source.offer_id,
         actor_id: actor.actor_id,
@@ -437,6 +462,7 @@ export class CommercialOnboardingService {
       if (!offer) throw new ControlRejected(404, "COMMERCIAL_OFFER_NOT_FOUND");
       if (!(await tx.get("acceptance", source.offer_id)))
         throw new ControlRejected(409, "COMMERCIAL_ACCEPTANCE_REQUIRED");
+      if (source.state === "active") this.#assertOfferQualified(tenant, offer, source);
       const current = await this.#operation(tx, head.current_id);
       if (
         source.state === "suspended" &&
@@ -498,25 +524,35 @@ export class CommercialOnboardingService {
   ): Promise<CommercialActivation> {
     await this.#authorize(actor, tenant, "operator");
     identifier(id);
-    const operation = await this.ports.repository.read(
+    const qualified = await this.ports.repository.read(
       tenant,
       async (reader) => {
         const completed = await reader.get<CommercialActivation>(
           "completion",
           id,
         );
-        if (completed) return completed.data;
+        if (completed) return { operation: completed.data, offer: null };
         const stored = await reader.get<StoredActivation>("activation", id);
         if (!stored)
           throw new ControlRejected(404, "COMMERCIAL_ACTIVATION_NOT_FOUND");
         const head = await reader.head();
         if (head.pending_id !== id) conflict();
-        return stored.data.activation;
+        let offer: CommercialOffer | null = null;
+        if (stored.data.activation.state === "active") {
+          offer = (await reader.get<StoredOffer>("offer", stored.data.activation.offer_id))?.data.offer ?? null;
+          if (!offer) throw new ControlRejected(404, "COMMERCIAL_OFFER_NOT_FOUND");
+          this.#assertOfferQualified(tenant, offer, stored.data.activation.period);
+        }
+        return { operation: stored.data.activation, offer };
       },
     );
+    const { operation, offer } = qualified;
     if (operation.phase === "completed") return operation;
-    if (operation.state === "active")
+    if (operation.state === "active") {
       await this.ports.assertWorkspaceEligible(tenant);
+      if (!offer) throw new ControlRejected(404, "COMMERCIAL_OFFER_NOT_FOUND");
+      this.#assertOfferQualified(tenant, offer, operation.period);
+    }
     // No commercial transaction/client/lock is held over finance calls. Stable
     // entitlement and period IDs make a crash after finance commit recoverable.
     await this.ports.billing.entitlement(actor, tenant, {

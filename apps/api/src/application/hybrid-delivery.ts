@@ -9,6 +9,7 @@ import {
   hybridPayloadFromDocument,
   HYBRID_ABI,
   updateHybridAuthority,
+  renewHybridEnrollment,
   type HybridAuthority,
   type HybridDelivery,
   type HybridDeliveryRequest,
@@ -19,6 +20,8 @@ import {
   type HybridScope,
   type HybridState,
   type HybridTrust,
+  type HybridRenewal,
+  type HybridRenewalBundle,
 } from "@servinexa/runtime";
 import { ControlRejected } from "./control-policy.js";
 import type { BillingEntitlementReader, BillingService } from "./billing.js";
@@ -28,11 +31,16 @@ import type { ProductionService } from "./production.js";
 export interface HybridSigning {
   rootKeyId: string;
   releaseKeyId: string;
-  root<T>(payload: T): HybridEnvelope<T>;
-  release<T>(payload: T): HybridEnvelope<T>;
+  signingKeyIds: readonly string[];
+  root<T>(payload: T, keyId?: string): HybridEnvelope<T>;
+  release<T>(payload: T, keyId?: string): HybridEnvelope<T>;
   runtimeKeyId(publicKey: string): string;
   verifyRuntime(publicKey: string, message: string, signature: string): boolean;
-  trust(scope: HybridScope, runtimeDigest: string): HybridTrust;
+  trust(
+    scope: HybridScope,
+    runtimeDigest: string,
+    rootKeyId?: string,
+  ): HybridTrust;
 }
 export type HybridEnrollmentRecord = {
   scope: HybridScope;
@@ -46,6 +54,7 @@ export type HybridEnrollmentRecord = {
   requestSequence: number;
   revision: number;
   revoked: boolean;
+  renewals?: HybridRenewalBundle[];
   audit: { actor: string; operation: string; at: number; reason: string }[];
 };
 export interface HybridDeliveryRepository {
@@ -223,11 +232,12 @@ export class HybridDeliveryService {
     };
     record.guard = updateHybridAuthority(
       record.enrollment,
-      this.ports.signing.root(payload),
+      this.ports.signing.root(payload, record.enrollment.keyId),
       record.guard,
       this.ports.signing.trust(
         record.scope,
         record.enrollment.payload.runtimeDigest,
+        record.enrollment.keyId,
       ),
       now,
     );
@@ -238,6 +248,7 @@ export class HybridDeliveryService {
       authority: record.guard.authority,
       release: record.revoked ? null : record.guard.active,
       payload: record.revoked ? null : record.payload,
+      ...(record.renewals?.length ? { renewals: record.renewals } : {}),
     });
   }
   async enroll(actor: ControlIdentity, source: HybridEnrollmentInput) {
@@ -259,11 +270,7 @@ export class HybridDeliveryService {
     } catch {
       throw new ControlRejected(422, "INVALID_HYBRID_KEY");
     }
-    if (
-      [this.ports.signing.rootKeyId, this.ports.signing.releaseKeyId].includes(
-        runtimeKeyId,
-      )
-    )
+    if (this.ports.signing.signingKeyIds.includes(runtimeKeyId))
       throw new ControlRejected(422, "INVALID_HYBRID_KEY");
     return this.#approved(
       source.scope,
@@ -368,27 +375,30 @@ export class HybridDeliveryService {
           this.#authority(record, expiry, false);
           const payload = hybridPayloadFromDocument(publication.version);
           const now = this.#now();
-          const release = this.ports.signing.release<HybridRelease>({
-            kind: "servinexa.release/1",
-            scope,
-            enrollmentId: record.enrollment.payload.enrollmentId,
-            releaseId: this.ports.newId(),
-            sequence: (record.guard.active?.payload.sequence ?? 0) + 1,
-            publicationSequence: publication.version.version,
-            publicationId: publication.version.id,
-            provenanceDigest: fingerprint,
-            runtimeDigest: record.enrollment.payload.runtimeDigest,
-            abi: HYBRID_ABI,
-            payloadDigest: digest(payload),
-            mode: source.mode,
-            rollbackFrom: source.rollbackFrom,
-            issuedAt: now,
-            expiresAt: Math.min(
-              now + 7 * 86400,
-              expiry,
-              record.enrollment.payload.expiresAt,
-            ),
-          });
+          const release = this.ports.signing.release<HybridRelease>(
+            {
+              kind: "servinexa.release/1",
+              scope,
+              enrollmentId: record.enrollment.payload.enrollmentId,
+              releaseId: this.ports.newId(),
+              sequence: (record.guard.active?.payload.sequence ?? 0) + 1,
+              publicationSequence: publication.version.version,
+              publicationId: publication.version.id,
+              provenanceDigest: fingerprint,
+              runtimeDigest: record.enrollment.payload.runtimeDigest,
+              abi: HYBRID_ABI,
+              payloadDigest: digest(payload),
+              mode: source.mode,
+              rollbackFrom: source.rollbackFrom,
+              issuedAt: now,
+              expiresAt: Math.min(
+                now + 7 * 86400,
+                expiry,
+                record.enrollment.payload.expiresAt,
+              ),
+            },
+            record.enrollment.payload.releaseKeyId,
+          );
           try {
             record.guard = admitHybridRelease(
               record.enrollment,
@@ -398,6 +408,7 @@ export class HybridDeliveryService {
               this.ports.signing.trust(
                 scope,
                 record.enrollment.payload.runtimeDigest,
+                record.enrollment.keyId,
               ),
               now,
             );
@@ -519,6 +530,107 @@ export class HybridDeliveryService {
       return { revision: record.revision, ...this.#delivery(record) };
     });
   }
+  async renew(
+    actor: ControlIdentity,
+    scope: HybridScope,
+    source: { revision: number; reason: string },
+  ) {
+    await this.#operator(actor);
+    validateHybridScope(scope);
+    exact(source, "revision,reason");
+    reason(source.reason);
+    const current = await this.ports.repository.read(scope);
+    if (!current) throw new ControlRejected(404, "HYBRID_NOT_ENROLLED");
+    return this.#approved(
+      scope,
+      current.bindingId,
+      actor,
+      async (publication, expiry) =>
+        this.ports.repository.transaction(scope, async (record, save) => {
+          if (!record || record.revoked)
+            throw new ControlRejected(403, "HYBRID_REVOKED");
+          if (record.revision !== source.revision)
+            throw new ControlRejected(409, "HYBRID_REVISION_CONFLICT");
+          const now = this.#now();
+          if (
+            now >= record.enrollment.payload.expiresAt ||
+            (record.renewals?.length ?? 0) >= 8 ||
+            (record.guard.active &&
+              record.fingerprint !==
+                digest({
+                  binding: publication.binding,
+                  version: publication.version,
+                }))
+          )
+            throw new ControlRejected(409, "HYBRID_RENEWAL_REFUSED");
+          const enrollment = this.ports.signing.root(
+            {
+              ...record.enrollment.payload,
+              issuedAt: now,
+              expiresAt: Math.min(now + 86400, expiry),
+            },
+            record.enrollment.keyId,
+          );
+          const release = record.guard.active
+            ? this.ports.signing.release(
+                {
+                  ...record.guard.active.payload,
+                  issuedAt: now,
+                  expiresAt: Math.min(
+                    now + 7 * 86400,
+                    expiry,
+                    enrollment.payload.expiresAt,
+                  ),
+                },
+                record.enrollment.payload.releaseKeyId,
+              )
+            : null;
+          const authorization = this.ports.signing.root<HybridRenewal>(
+            {
+              kind: "servinexa.renewal/1",
+              scope,
+              enrollmentId: record.enrollment.payload.enrollmentId,
+              previousEnrollmentDigest: digest(record.enrollment),
+              enrollmentDigest: digest(enrollment),
+              previousReleaseDigest: record.guard.active
+                ? digest(record.guard.active)
+                : null,
+              releaseDigest: release ? digest(release) : null,
+              issuedAt: now,
+              expiresAt: enrollment.payload.expiresAt,
+            },
+            record.enrollment.keyId,
+          );
+          const bundle = {
+            authorization,
+            enrollment,
+            previousRelease: record.guard.active,
+            release,
+          };
+          try {
+            record.guard = renewHybridEnrollment(
+              record.enrollment,
+              record.guard,
+              bundle,
+              this.ports.signing.trust(
+                scope,
+                enrollment.payload.runtimeDigest,
+                enrollment.keyId,
+              ),
+              now,
+            );
+          } catch {
+            throw new ControlRejected(409, "HYBRID_RENEWAL_REFUSED");
+          }
+          record.enrollment = enrollment;
+          record.renewals = [...(record.renewals ?? []), bundle];
+          this.#authority(record, expiry, false);
+          this.#audit(record, actor, "renew", source.reason);
+          save(record);
+          return { revision: record.revision, ...this.#delivery(record) };
+        }),
+    );
+  }
   async status(actor: ControlIdentity, scope: HybridScope) {
     await this.#operator(actor);
     validateHybridScope(scope);
@@ -529,6 +641,9 @@ export class HybridDeliveryService {
       revision: record.revision,
       enrollmentId: record.enrollment.payload.enrollmentId,
       runtimeKeyId: record.runtimeKeyId,
+      rootKeyId: record.enrollment.keyId,
+      releaseKeyId: record.enrollment.payload.releaseKeyId,
+      renewalCount: record.renewals?.length ?? 0,
       runtimeDigest: record.enrollment.payload.runtimeDigest,
       expiresAt: record.enrollment.payload.expiresAt,
       revoked: record.revoked,

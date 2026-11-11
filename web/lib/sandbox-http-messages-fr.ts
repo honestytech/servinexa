@@ -1,4 +1,29 @@
 export const sandboxHttpFrench: Record<string, string> = {
+  "Open real Sandbox Web Chat":
+    "Ouvrir la discussion Web réelle en bac à sable",
+  "Real Sandbox Web Chat": "Discussion Web réelle en bac à sable",
+  "Open real Sandbox Web Chat for this immutable version? Each real API action requires confirmation and your customer-owned SMS verification. External test data may change.":
+    "Ouvrir la discussion Web réelle en bac à sable pour cette version immuable ? Chaque action d’API réelle exige une confirmation et la vérification SMS de votre propre compte. Les données de test externes peuvent changer.",
+  "This chat uses real Sandbox HTTPS and customer-owned SMS verification, not mock phone proofs.":
+    "Cette discussion utilise le HTTPS réel du bac à sable et la vérification SMS de votre propre compte, et non les preuves téléphoniques simulées.",
+  "Real Sandbox workflow": "Parcours réel en bac à sable",
+  "Run an immutable published Sandbox flow. Every real API action requires separate consent. The phone simulator stays mock-only. Provider values are withheld.":
+    "Exécutez un parcours publié immuable du bac à sable. Chaque action d’API réelle exige un consentement distinct. Le simulateur téléphonique reste simulé. Les valeurs du fournisseur ne sont pas affichées.",
+  "Published Sandbox version": "Version publiée du bac à sable",
+  "Choose a version": "Choisir une version",
+  "Start real Sandbox workflow": "Démarrer un parcours réel en bac à sable",
+  "Workflow run ID": "Identifiant d’exécution du parcours",
+  "Workflow operation ID": "Identifiant de l’opération du parcours",
+  "Check workflow without sending again":
+    "Consulter le parcours sans nouvel envoi",
+  "Close workflow": "Fermer le parcours",
+  "Workflow status": "État du parcours",
+  "Workflow input": "Saisie du parcours",
+  "Continue workflow": "Continuer le parcours",
+  "Authorize this real Sandbox action":
+    "Autoriser cette action réelle en bac à sable",
+  "Workflow result unavailable. Check this run without sending again before authorizing another action.":
+    "Résultat du parcours indisponible. Consultez cette exécution sans nouvel envoi avant d’autoriser une autre action.",
   "The workspace Sandbox API test allowance or retained storage limit is reached. Inspect the existing test before starting another attempt.":
     "La limite d’essais d’API ou de stockage conservé du bac à sable de l’espace est atteinte. Consultez l’essai existant avant de lancer une autre tentative.",
   "This test ID already belongs to different inputs or integration scope. It cannot be reused for another request.":

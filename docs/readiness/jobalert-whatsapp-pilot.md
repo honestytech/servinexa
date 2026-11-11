@@ -1,5 +1,27 @@
 # JobAlert: restricted native Meta WhatsApp pilot
 
+## Native recipient opt-out
+
+Signed text `STOP`, `ARRET` / `ARRÊT`, and `UNSUBSCRIBE` revoke the configured
+recipient's consent for that connection. Matching is case-insensitive and trims
+whitespace. Revocation commits under the same recipient lock as native dispatch
+before the webhook is acknowledged. Pending native sends become blocked
+(canonical delivery status: failed), existing pending messages cannot run,
+and later messages cannot implicitly re-enroll the recipient. Already accepted
+or uncertain sends cannot be recalled.
+
+The existing pilot tables retain a minimal durable opt-out marker per recipient
+and one consent receipt per app slot. This reserved metadata can still be
+written when ordinary receipt quotas are exhausted; repeated STOP messages do
+not grow it. Delivery-status events remain eligible for honest delivery
+reconciliation. Mixed signed batches can retain their existing encrypted
+receipt under normal pilot limits. A busy lock/database returns failure rather
+than acknowledging an unpersisted opt-out. Re-enrollment needs an independently
+reviewed new connection and renewed consent; `START` is not authorization.
+Do not roll an activated opt-out-aware native service back to an older binary
+that does not enforce these tombstones. This source behavior does not activate
+the native service or grant real business execution.
+
 **Decision: GO for local synthetic verification; NO-GO for real Meta activation.**
 The native adapter is implemented locally. No real Meta request was sent. No
 GCP configuration, database, publication, credential, service or signing key was
@@ -158,7 +180,7 @@ Only after reviewing authorized test assets, fill the owner-only file with:
   their respective approvals. Keep `capabilities:"mock"` and `max_turns:2`.
 
 Secrets remain references named `app-secret`, `verify-token`, `access-token`.
-They resolve only under:
+By default they resolve only under:
 
 ```text
 <secret-root>/default/<connection-id>/<reference>
@@ -170,6 +192,17 @@ symlink files are rejected. The container runs as UID 1000 (`node`), so mounted
 files and all three resolver directory levels must be owned by UID 1000.
 Do not modify existing credential files or add Meta secrets to the existing
 deployment environment file. Do not supply tokens through command arguments.
+
+An alternative, opt-in native bridge resolves credentials from the customer's
+encrypted provider connection. Set `SERVINEXA_META_PROVIDER_REVISION` to its exact
+current revision only after the provider schema is provisioned and verified.
+The installed pilot connection ID must equal the provider connection ID, and
+tenant, application, Production environment, Meta asset IDs and Graph version must
+match exactly. All three credential slots and a current provider attestation are
+required. Rotation, revocation, expiry, archival or asset changes fail closed until
+the qualified configuration/revision is explicitly updated. This does not activate
+the connection, change the recipient/turn restrictions or authorize API actions.
+No plaintext credentials are exported to pilot files or returned through HTTP.
 
 Use an approved password manager/private operator console to create those
 files only after secret-custody review. The verification token is independent

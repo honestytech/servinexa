@@ -212,6 +212,52 @@ the authoritative workspace commercial terms and activation/billing references
 needed for its service. CRM, commissions, referral payouts and sales forecasting
 are outside this implementation, not deferred requirements.
 
+## Configured commercial qualification boundary
+
+The source `CommercialOnboardingService` now requires a server-injected
+`commercialPolicy` for publishing a new offer and granting/reconciling an active
+commercial entitlement. Missing configuration fails explicitly with
+`COMMERCIAL_POLICY_UNCONFIGURED`. Configuring a draft profile, reading historical
+offers, retrying completed operations and suspending an existing agreement do
+not require a new qualification. Existing serving/admission paths, free Sandbox
+and invoice-first/payment semantics are unchanged.
+
+`ConfiguredCommercialPolicy` checks an approved, expiring, versioned matrix of
+exact country/sector/channel/provider/Runtime-placement/processing-region tuples.
+There is no worldwide default, wildcard expansion or eligibility inferred from
+currency, language or a DRC launch. A tenant-specific qualification must bind the
+exact commercial profile and explicit scope to reviewed consent, opt-out,
+residency, retention, provider-asset ownership, export and offboarding references.
+Missing, expired, unapproved or ambiguous decisions fail closed. Provider-free
+scope declares provider `none`; provider-backed scope cannot claim asset
+ownership is not applicable.
+
+New immutable offers snapshot the qualification version, scope and requirement
+references in `eligibility_approval`. New acceptance and active grants recheck
+current approval, including on recovery and after asynchronous workspace
+verification immediately before the finance call. The complete activation period
+must fit the snapshotted approval window; a short-lived approval cannot authorize
+a longer entitlement without later requalification. A changed qualification cannot
+silently broaden an accepted offer: prepare and accept a new offer instead.
+Legacy offers without qualification evidence require a newly qualified offer
+before a new active grant. This does not revoke existing entitlements or block
+unrelated capability-free serving.
+
+These are real commercial offer/activation gates, **not** carrier authorization,
+application/channel release checks, a per-message consent/opt-out implementation,
+residency enforcement, a retention/deletion worker, data-export delivery or a
+completed customer exit. Those technical workflows still need their own
+implementation/qualification. The trusted configuration must come from actual
+authorized business/compliance decisions; no real market, selling entity, sector,
+provider or data policy is approved by these source changes. The composition root
+must explicitly inject the policy; no request applies configuration or schema
+changes to a live database.
+
+The shared protected file adapter and exact injection properties are documented
+under [assessed invoice snapshots](usage-cost-policy.md#assessed-invoice-snapshots-local-source-not-issued-invoices).
+An explicit unapproved configuration is not an approval and does not prevent
+unrelated existing serving.
+
 ## 7. Launch checklist
 
 - Approved selling entity, initial market scope, versioned pricebook and exception authority.

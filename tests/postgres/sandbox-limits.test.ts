@@ -11,6 +11,7 @@ import { ControlPlane } from "../../apps/api/src/application/control-plane.js";
 import { PostgresControlRepository } from "../../apps/api/src/infrastructure/control-repository.js";
 import { CONTROL_TOKENS } from "../control/fixture-data.js";
 import { controlSystem } from "../control/support.js";
+import { ApplicationOffboarding } from "../../apps/api/src/infrastructure/application-offboarding.js";
 
 describe("server-enforced workspace Sandbox budgets", () => {
   let fixture: Awaited<ReturnType<typeof controlSystem>>;
@@ -65,6 +66,44 @@ describe("server-enforced workspace Sandbox budgets", () => {
     await fixture.pool.end();
   });
 
+  it("allows bounded terminal exit metadata at the storage limit without freeing app quotas or blocking retained reads", async () => {
+    const initial = limited();
+    const app = await initial.control.createApplication(
+      admin,
+      "At-capacity exit",
+      "",
+    );
+    const usage = (await initial.repository.sandboxUsage("default"))!;
+    const capped = limited({ storage_bytes: usage.storage_bytes });
+    const exit = new ApplicationOffboarding(
+      fixture.pool,
+      capped.control,
+      () => now,
+      async () => {},
+    );
+    const result = await exit.offboard(admin, app.id, {
+      confirmation_name: app.name,
+      reason: "Synthetic exit at quota",
+      revoke_credentials: true,
+    });
+    expect(result.offboarding?.credentials_revoked_at).toBe(now);
+    expect(
+      (await capped.repository.sandboxUsage("default"))?.applications,
+    ).toBe(1);
+    expect(
+      (await capped.repository.sandboxUsage("default"))!.storage_bytes,
+    ).toBeGreaterThan(usage.storage_bytes);
+    expect(
+      await capped.control.workspace(
+        admin,
+        app.id,
+        (workspace) => workspace.app,
+      ),
+    ).toMatchObject({ status: "archived" });
+    await expect(
+      capped.control.createApplication(admin, "No quota reset", ""),
+    ).rejects.toMatchObject({ code: "SANDBOX_STORAGE_LIMIT" });
+  });
   it("serializes concurrent app creation across instances and cannot reset limits by archiving or restarting", async () => {
     const first = limited({ applications: 2 });
     const second = limited({ applications: 2 });

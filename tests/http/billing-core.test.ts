@@ -22,7 +22,8 @@ import {
 import type { ChannelPublication } from "../../apps/api/src/application/channels.js";
 import { createApp } from "../../apps/api/src/app.js";
 import { registerBilling } from "../../apps/api/src/http/billing.js";
-import { invoiceBasisFixture } from "./billing-invoice-fixture.js";
+import { invoiceBasisFixture, syntheticInvoicePolicy } from "./billing-invoice-fixture.js";
+import { ConfiguredInvoicePolicy } from "../../apps/api/src/application/commercial-policy.js";
 
 const operator: ControlIdentity = {
   actor_id: "operator",
@@ -181,7 +182,45 @@ describe("invoice-first workspace commercial billing", () => {
       () => now,
       revalidate,
       (value) => value === "synthetic-opaque-secret",
+      false,
+      syntheticInvoicePolicy,
     );
+  });
+  it("keeps the draft ledger available but gates new bases/snapshots on independent current approval, preserving historical retries", async () => {
+    await setup({ ...plan, subscription_minor: "100" });
+    const unconfigured = new BillingService(billing.repository, () => now, revalidate, () => false);
+    const invoice = await unconfigured.invoice(operator, "workspace", {
+      id: "policy-source", period_id: grant.period.id, payer: "customer",
+      include_subscription: true, usage_ids: [], reason: "Synthetic draft, not tax approval",
+    });
+    expect(invoice.data.tax_calculation).toBe("not_performed");
+    const basis = invoiceBasisFixture();
+    await expect(unconfigured.invoiceBasis(operator, "workspace", basis))
+      .rejects.toThrow("BILLING_POLICY_UNCONFIGURED");
+    expect((await billing.list(operator, "workspace", "invoice_identity")).items).toHaveLength(0);
+    const window = { status: "approved" as const, approval_ref: "synthetic-approval", approved_at: 100, expires_at: 200 };
+    const policy = new ConfiguredInvoicePolicy({
+      ...window, version: "synthetic-approved-policy", sellers: [basis.seller],
+      buyer_jurisdictions: [basis.buyer.jurisdiction],
+      currencies: [{ currency: "USD", minor_unit_exponent: 2 }, { currency: "JPY", minor_unit_exponent: 0 }],
+      fx_sources: [basis.fx.source_ref],
+      assessments: [{ ...window, tenant_id: "workspace", basis }],
+    });
+    const configured = new BillingService(billing.repository, () => now, revalidate, () => false, false, policy);
+    await configured.invoiceBasis(operator, "workspace", basis);
+    const request = { id: "policy-snapshot", invoice_id: invoice.id, basis_id: basis.id };
+    await expect(unconfigured.invoiceSnapshot(operator, "workspace", request))
+      .rejects.toThrow("BILLING_POLICY_UNCONFIGURED");
+    const snapshot = await configured.invoiceSnapshot(operator, "workspace", request);
+    expect(snapshot.data.policy_approval).toEqual({
+      policy_version: "synthetic-approved-policy", assessment_ref: "synthetic-approval",
+      approved_at: 100, expires_at: 200,
+    });
+    now = 200;
+    await expect(configured.invoiceSnapshot(operator, "workspace", { ...request, id: "expired-snapshot" }))
+      .rejects.toThrow("BILLING_POLICY_NOT_APPROVED");
+    expect(await unconfigured.invoiceSnapshot(operator, "workspace", request)).toEqual(snapshot);
+    expect(await configured.invoiceBasis(operator, "workspace", basis)).toMatchObject({ data: basis });
   });
   it("freezes approved identities, exact FX, assessed tax and the as-of adjustment balance independently of later versions", async () => {
     await setup({ ...plan, subscription_minor: "9007199254740993" });

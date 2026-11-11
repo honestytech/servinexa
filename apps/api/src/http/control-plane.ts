@@ -29,6 +29,7 @@ import type { AvailabilityChange } from "../application/application-lifecycle.js
 import { registerSandboxHttp } from "./sandbox-http.js";
 import { registerProviderOnboarding } from "./provider-onboarding.js";
 import { registerPhoneVerification } from "./phone-verification.js";
+import { registerApplicationOffboarding } from "./application-offboarding.js";
 
 const root = "/control/api";
 const text = (maxLength: number, minLength = 1) => ({
@@ -183,6 +184,7 @@ export async function registerControlPlane(
       );
     });
     const actor = (request: FastifyRequest) => identities.get(request)!;
+    registerApplicationOffboarding(scoped, actor, local.applicationOffboarding);
     registerSandboxHttp(scoped, actor, local.sandboxHttp);
     registerProviderOnboarding(scoped, actor, local.providerOnboarding);
     registerPhoneVerification(

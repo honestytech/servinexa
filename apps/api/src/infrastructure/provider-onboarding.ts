@@ -101,6 +101,53 @@ export class ProviderOnboarding {
       return { items: result.rows.map((row) => row.document) };
     });
   }
+  readiness(actor: ControlIdentity, application: string, id: string) {
+    return this.scoped(
+      actor,
+      application,
+      false,
+      async (client, tenant, app) => {
+        const document = (
+          await client.query<{ document: ProviderConnection }>(
+            "SELECT document FROM servinexa_provider_connections WHERE tenant_id=$1 AND application_id=$2 AND id=$3",
+            [tenant, application, id],
+          )
+        ).rows[0]?.document;
+        if (!document) fail(404, "NOT_FOUND");
+        const slots = (
+          await client.query<{ slot: string }>(
+            "SELECT slot FROM servinexa_provider_credentials WHERE tenant_id=$1 AND application_id=$2 AND connection_id=$3",
+            [tenant, application, id],
+          )
+        ).rows.map((row) => row.slot);
+        const missing = providerSlots[document!.provider].filter(
+          (slot) => !slots.includes(slot),
+        );
+        const issues = [
+          ...(app.status !== "active" ? ["application_archived"] : []),
+          ...(document!.environment !== applicationEnvironment(app)
+            ? ["environment_mismatch"]
+            : []),
+          ...(document!.expires_at <= this.clock()
+            ? ["configuration_expired"]
+            : []),
+          ...(!document!.provider_approved
+            ? ["provider_approval_required"]
+            : []),
+          ...(missing.length ? ["credentials_required"] : []),
+        ];
+        return {
+          connection_id: id,
+          revision: document!.revision,
+          environment: applicationEnvironment(app),
+          configuration_ready: issues.length === 0,
+          missing_credentials: missing,
+          issues,
+          execution_enabled: false as const,
+        };
+      },
+    );
+  }
   private validate(change: ProviderConnectionChange) {
     const fields = [
       "revision",

@@ -357,7 +357,124 @@ export class PostgresMetaStore {
       ]),
     );
   }
+  async optedOut(
+    connection: string,
+    recipient: string,
+    database: Pool | PoolClient = this.pool,
+  ) {
+    return (
+      (
+        await database.query(
+          `SELECT 1 FROM meta_inbox WHERE connection_id=$1 AND recipient_id=$2
+       AND code='META_RECIPIENT_OPTED_OUT' LIMIT 1`,
+          [connection, recipient],
+        )
+      ).rows.length > 0
+    );
+  }
+  private async optOut(slot: string, items: MetaItem[]) {
+    const recipients = [
+      ...new Map(
+        items.map((item) => [
+          item.connection.id + ":" + item.recipient.id,
+          item,
+        ]),
+      ).entries(),
+    ].sort(([a], [b]) => a.localeCompare(b));
+    if (!recipients.length) return;
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("SET LOCAL statement_timeout='5s'");
+      await client.query("SET LOCAL lock_timeout='2s'");
+      for (const [scope] of recipients)
+        await client.query("SELECT pg_advisory_xact_lock($1::bigint)", [
+          advisoryLockId("meta.recipient:" + scope).toString(),
+        ]);
+      const receipt = this.protection.identify("consent", slot);
+      await client.query(
+        "INSERT INTO meta_webhooks VALUES($1,$2,$3,$4) ON CONFLICT(id) DO NOTHING",
+        [
+          receipt,
+          slot,
+          this.clock(),
+          this.protection.seal(
+            "webhook:" + slot + ":" + receipt,
+            '{"purpose":"recipient_opt_out"}',
+          ),
+        ],
+      );
+      for (const [scope, item] of recipients) {
+        const current = await this.connection(item.connection.id, client);
+        if (
+          current.app_slot !== slot ||
+          digest(current) !== digest(item.connection)
+        )
+          metaFail(409, "META_CONNECTION_CONFLICT");
+        const id = this.protection.identify("optout", scope);
+        await client.query(
+          `INSERT INTO meta_inbox(connection_id,id,webhook_id,recipient_id,digest,payload,state,due_at,code)
+           VALUES($1,$2,$3,$4,$5,$6,'blocked',$7,'META_RECIPIENT_OPTED_OUT')
+           ON CONFLICT(connection_id,id) DO NOTHING`,
+          [
+            current.id,
+            id,
+            receipt,
+            item.recipient.id,
+            digest({ purpose: "recipient_opt_out", scope }),
+            this.protection.seal("inbox:" + current.id + ":" + id, {
+              purpose: "recipient_opt_out",
+            }),
+            this.clock(),
+          ],
+        );
+        await client.query(
+          `UPDATE meta_outbox SET status='blocked',code='META_RECIPIENT_OPTED_OUT'
+           WHERE connection_id=$1 AND recipient_id=$2 AND status='queued'`,
+          [current.id, item.recipient.id],
+        );
+      }
+      await client.query("COMMIT");
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
+    for (const [, item] of recipients) {
+      const blocked = await this.pool.query<{ id: string }>(
+        `SELECT id FROM meta_outbox WHERE connection_id=$1 AND recipient_id=$2
+         AND status='blocked' AND code='META_RECIPIENT_OPTED_OUT'`,
+        [item.connection.id, item.recipient.id],
+      );
+      for (const row of blocked.rows)
+        await this.mirror(row.id, "failed", null);
+    }
+  }
   async accept(slot: string, bytes: Buffer, items: MetaItem[]) {
+    await this.optOut(
+      slot,
+      items.filter(
+        ({ event }) =>
+          event.kind === "message" &&
+          event.input?.type === "text" &&
+          ["STOP", "ARRET", "UNSUBSCRIBE"].includes(
+            event.input.value
+              .normalize("NFD")
+              .replace(/\p{M}/gu, "")
+              .trim()
+              .toUpperCase(),
+          ),
+      ),
+    );
+    const accepted: MetaItem[] = [];
+    for (const item of items)
+      if (
+        item.event.kind !== "message" ||
+        !(await this.optedOut(item.connection.id, item.recipient.id))
+      )
+        accepted.push(item);
+    if (!accepted.length) return;
     const rawDigest = createHash("sha256").update(bytes).digest("hex");
     const id = this.protection.identify("webhook", slot + ":" + rawDigest);
     const client = await this.pool.connect();
@@ -375,8 +492,8 @@ export class PostgresMetaStore {
           Number(
             (
               await client.query(
-                "SELECT count(*) n FROM meta_webhooks WHERE app_slot=$1",
-                [slot],
+                "SELECT count(*) n FROM meta_webhooks WHERE app_slot=$1 AND id<>$2",
+                [slot, this.protection.identify("consent", slot)],
               )
             ).rows[0].n,
           ) >= 256
@@ -391,7 +508,7 @@ export class PostgresMetaStore {
             bytes.toString("utf8"),
           ),
         ]);
-        for (const item of items) {
+        for (const item of accepted) {
           const current = await this.connection(item.connection.id, client);
           if (digest(current) !== digest(item.connection))
             metaFail(409, "META_CONNECTION_CONFLICT");

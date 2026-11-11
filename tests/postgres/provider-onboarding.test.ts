@@ -18,6 +18,11 @@ import type {
 } from "@servinexa/contracts";
 import { ProviderOnboarding } from "../../apps/api/src/infrastructure/provider-onboarding.js";
 import {
+  PostgresProviderSecrets,
+  ProviderMetaSecrets,
+} from "../../apps/api/src/infrastructure/provider-secrets.js";
+import { metaConnection } from "../../apps/api/src/application/meta-whatsapp.js";
+import {
   verifyProviderSchema,
   provisionProviderSchema,
 } from "../../apps/api/src/bootstrap/provider-schema.js";
@@ -151,6 +156,132 @@ describe("owned PostgreSQL provider onboarding", () => {
         assets: { provider_id: "synthetic", account_id: "test" },
       }),
     ).rejects.toMatchObject({ code: "PROVIDER_KIND_IMMUTABLE" });
+  });
+  it("reports actual credential readiness and fences native Meta resolution by app, environment, assets and revision", async () => {
+    const connection = id();
+    const assets = {
+      app_id: "123",
+      waba_id: "456",
+      phone_number_id: "789",
+      graph_version: "v23.0",
+    };
+    await service.save(actor, app, connection, {
+      ...change(),
+      provider: "meta_cloud",
+      assets,
+    });
+    expect(await service.readiness(actor, app, connection)).toMatchObject({
+      configuration_ready: false,
+      missing_credentials: ["app_secret", "verify_token", "access_token"],
+      execution_enabled: false,
+    });
+    const secrets = new PostgresProviderSecrets(pool, key, clock);
+    let revision = 1;
+    for (const slot of ["app_secret", "verify_token", "access_token"])
+      revision = (
+        await service.credential(
+          actor,
+          app,
+          connection,
+          revision,
+          slot,
+          "owned-synthetic-" + slot,
+        )
+      ).revision;
+    const scope = {
+      tenant,
+      application: app,
+      connection,
+      revision,
+      environment: "sandbox" as const,
+    };
+    const expected = { provider: "meta_cloud" as const, assets };
+    expect(await secrets.resolve(scope, "access_token", expected)).toBe(
+      "owned-synthetic-access_token",
+    );
+    const readiness = await service.readiness(actor, app, connection);
+    expect(readiness).toMatchObject({
+      configuration_ready: true,
+      revision: 4,
+      missing_credentials: [],
+      execution_enabled: false,
+    });
+    expect(JSON.stringify(readiness)).not.toContain("owned-synthetic");
+    for (const changed of [
+      { ...scope, tenant: "another-workspace" },
+      { ...scope, application: id() },
+      { ...scope, revision: 3 },
+      { ...scope, environment: "production" as const },
+    ])
+      await expect(
+        secrets.resolve(changed, "access_token", expected),
+      ).rejects.toBeDefined();
+    await expect(
+      secrets.resolve(scope, "access_token", {
+        ...expected,
+        assets: { ...assets, phone_number_id: "999" },
+      }),
+    ).rejects.toMatchObject({ code: "PROVIDER_RUNTIME_SCOPE_DENIED" });
+    await pool.query(
+      "UPDATE studio_applications SET document=jsonb_set(document::jsonb,'{environment}','\"production\"')::text WHERE id=$1",
+      [app],
+    );
+    await pool.query(
+      "UPDATE servinexa_provider_connections SET document=jsonb_set(document,'{environment}','\"production\"') WHERE id=$1",
+      [connection],
+    );
+    // Re-seal through the existing rotation path so the credential AAD matches the new fixture environment.
+    for (const slot of ["app_secret", "verify_token", "access_token"])
+      revision = (
+        await service.credential(
+          actor,
+          app,
+          connection,
+          revision,
+          slot,
+          "owned-synthetic-" + slot,
+        )
+      ).revision;
+    const native = metaConnection({
+      id: connection,
+      tenant_id: tenant,
+      application_id: app,
+      binding_id: id(),
+      version_id: id(),
+      fingerprint: "a".repeat(64),
+      ownership: "business_owned",
+      app_slot: "owned",
+      ...assets,
+      graph_addresses: ["157.240.1.1"],
+      locale: "en",
+      enabled: true,
+      approved_test_sender: true,
+      capabilities: "mock",
+      expires_at: 2000,
+      max_turns: 32,
+      recipients: [{ id: id(), phone: "12025550129", consent: true }],
+      secrets: {
+        app_secret: "app-secret",
+        verify_token: "verify-token",
+        access_token: "access-token",
+      },
+    });
+    const bridge = new ProviderMetaSecrets(secrets, connection, revision);
+    expect(await bridge.resolve(native, "access-token")).toBe(
+      "owned-synthetic-access_token",
+    );
+    await service.credential(
+      actor,
+      app,
+      connection,
+      revision,
+      "access_token",
+      null,
+    );
+    await expect(bridge.resolve(native, "access-token")).rejects.toBeDefined();
+    expect(
+      (await service.readiness(actor, app, connection)).configuration_ready,
+    ).toBe(false);
   });
   it.each([
     {

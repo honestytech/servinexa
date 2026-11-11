@@ -45,6 +45,7 @@ function result(
 }
 function client(initial = result()) {
   return {
+    request: vi.fn(async () => ({ configured: false })),
     availability: vi.fn(async () => initial),
     changeAvailability: vi.fn(
       async (

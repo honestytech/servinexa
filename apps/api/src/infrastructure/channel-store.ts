@@ -21,6 +21,7 @@ export class PostgresChannelStore implements ChannelStore {
   async #publication(
     predicate: string,
     value: string,
+    sandboxHttp = false,
   ): Promise<ChannelPublication | undefined> {
     const row = (
       await this.pool.query(
@@ -28,7 +29,7 @@ export class PostgresChannelStore implements ChannelStore {
        FROM connect_bindings b JOIN studio_applications a ON a.id=b.application_id
        JOIN studio_versions v ON v.application_id=a.id AND v.id=b.version_id
        WHERE ${predicate} AND a.document::jsonb->>'status'='active'
-       ${this.mode === "production" ? "AND coalesce(a.document::jsonb->>'environment','production')='production'" : ""}`,
+       ${sandboxHttp ? "AND a.document::jsonb->>'environment'='sandbox'" : this.mode === "production" ? "AND coalesce(a.document::jsonb->>'environment','production')='production'" : ""}`,
         [value],
       )
     ).rows[0] as
@@ -42,13 +43,19 @@ export class PostgresChannelStore implements ChannelStore {
     if (!row) return undefined;
     const binding = JSON.parse(row.binding) as ChannelPublication["binding"];
     if (
-      this.mode === "production"
-        ? binding.execution_mode !== "production" ||
-          !binding.enabled ||
-          !!binding.local_active
-        : !binding.local_active ||
+      sandboxHttp
+        ? !binding.sandbox_http ||
+          binding.channel !== "web_chat" ||
           binding.enabled !== false ||
+          !!binding.local_active ||
           binding.execution_mode === "production"
+        : this.mode === "production"
+          ? binding.execution_mode !== "production" ||
+            !binding.enabled ||
+            !!binding.local_active
+          : !binding.local_active ||
+            binding.enabled !== false ||
+            binding.execution_mode === "production"
     )
       return undefined;
     return {
@@ -60,6 +67,9 @@ export class PostgresChannelStore implements ChannelStore {
   }
   publication(id: string) {
     return this.#publication("b.id=$1", id);
+  }
+  sandboxPublication(id: string) {
+    return this.#publication("b.id=$1", id, true);
   }
   accountBinding(account: string) {
     return this.#publication("b.document::jsonb->>'account_id'=$1", account);

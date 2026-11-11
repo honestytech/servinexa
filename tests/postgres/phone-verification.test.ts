@@ -311,6 +311,44 @@ describe("owned PostgreSQL phone verification", () => {
       ).rows.every((value) => !value.subject.includes("12025550123")),
     ).toBe(true);
   });
+  it("purges expired private tests in bounded batches without deleting current tests or credentials", async () => {
+    const now = s.control.options.clock();
+    await s.pool.query(
+      `INSERT INTO servinexa_phone_verification_tests
+       SELECT 'default',$1,md5('cleanup:'||n),'synthetic-admin','{}'::jsonb,$2
+       FROM generate_series(1,1002) n`,
+      [application, now - 86401],
+    );
+    await s.pool.query(
+      `INSERT INTO servinexa_phone_verification_tests VALUES
+       ('default',$1,md5('cleanup-current'),'synthetic-admin','{}'::jsonb,$2)`,
+      [application, now + 300],
+    );
+    await s.pool.query(
+      `INSERT INTO servinexa_phone_verification_usage VALUES
+       ('default',$1,'send','cleanup-expired',$2,1)`,
+      [application, Math.floor(now - 172801)],
+    );
+    const first = await store.purge();
+    expect(first).toEqual({ tests: 1000, usage: 1 });
+    expect((await store.purge()).tests).toBe(2);
+    expect(
+      (
+        await store.settings(
+          await s.identity.verify(CONTROL_TOKENS.admin),
+          application,
+        )
+      ).credential_configured,
+    ).toBe(true);
+    expect(
+      (
+        await s.pool.query(
+          "SELECT count(*) n FROM servinexa_phone_verification_tests WHERE id=md5('cleanup-current')",
+        )
+      ).rows[0].n,
+    ).toBe("1");
+    expect((await store.purge()).tests).toBe(0);
+  });
   it("inserts a persistent implicit step after confirmation, keeps OTP out of the journal, and resumes the same request once", async () => {
     const actor = await s.identity.verify(CONTROL_TOKENS.admin);
     const binding = await s.channels.bind(actor, application, {

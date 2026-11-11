@@ -137,6 +137,8 @@ export class ApplicationLifecycle {
   ) {
     const application = await this.options.repository.application(tenant, app);
     if (!application) throw new ControlRejected(404, "NOT_FOUND");
+    if (application.offboarding)
+      throw new ControlRejected(409, "APPLICATION_OFFBOARDED");
     if (environment && applicationEnvironment(application) !== environment)
       throw new ControlRejected(409, "ENVIRONMENT_MISMATCH");
     for (const record of [

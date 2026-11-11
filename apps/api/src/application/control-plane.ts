@@ -194,6 +194,8 @@ export class ControlPlane {
       tenant,
       appId,
       async (workspace) => {
+        if ((edit || publish) && workspace.app.offboarding)
+          throw new ControlRejected(409, "APPLICATION_OFFBOARDED");
         if (edit && workspace.app.status !== "active")
           throw new ControlRejected(409, "APPLICATION_ARCHIVED");
         return work(workspace);

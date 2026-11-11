@@ -64,9 +64,22 @@ export function assertSandboxUsage(
   if (drafts > limits.drafts_per_application && drafts > before.drafts)
     throw new ControlRejected(429, "SANDBOX_DRAFT_LIMIT");
   const bytes = workspaceBytes(workspace);
+  const exitMetadata =
+    workspace.app.status === "archived" &&
+    !!workspace.app.offboarding &&
+    starts === 0 &&
+    requests === 0 &&
+    drafts === before.drafts &&
+    workspace.audit.length - before.audit <= 1 &&
+    bytes - before.bytes <= 8192 &&
+    [
+      "application.offboarding.requested",
+      "application.offboarding.credentials_revoked",
+    ].includes(workspace.audit[0]?.action ?? "");
   if (
     usage.storage_bytes + bytes > limits.storage_bytes &&
-    bytes > before.bytes
+    bytes > before.bytes &&
+    !exitMetadata
   )
     throw new ControlRejected(429, "SANDBOX_STORAGE_LIMIT");
   return { bytes, starts, requests };

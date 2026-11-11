@@ -234,9 +234,12 @@ export default function Dashboard({
   const [audit, setAudit] = useState<Audit[] | null>(null);
   const [outbox, setOutbox] = useState<Delivery[] | null>(null);
   const [jsonErrors, setJsonErrors] = useState<Record<string, boolean>>({});
-  const hasUnparsedJson = Object.entries(jsonErrors).some(([field, invalid]) => field !== "capability-form" && invalid);
+  const hasUnparsedJson = Object.entries(jsonErrors).some(
+    ([field, invalid]) => field !== "capability-form" && invalid,
+  );
   const hasPendingCapability = !!jsonErrors["capability-form"];
-  const hasJsonErrors = canvasEditing || hasUnparsedJson || hasPendingCapability;
+  const hasJsonErrors =
+    canvasEditing || hasUnparsedJson || hasPendingCapability;
   const [dataErrors, setDataErrors] = useState<Record<string, string>>({});
   const [dataLoading, setDataLoading] = useState(false);
   const [draftId, setDraftId] = useState("");
@@ -277,8 +280,12 @@ export default function Dashboard({
         });
     } else setError("The selected application is unavailable in this tenant.");
   }, [canonical, api, identity, apps, application]);
-  const editable = identity ? canEdit(identity) : false;
-  const publishable = identity ? canPublish(identity) : false;
+  const editable = identity
+    ? canEdit(identity) && !application?.offboarding
+    : false;
+  const publishable = identity
+    ? canPublish(identity) && !application?.offboarding
+    : false;
   const issues = menu && !generic ? validateMenu(menu) : [];
   if (generic && experience) {
     try {
@@ -1480,7 +1487,9 @@ export default function Dashboard({
           )}
           {hasPendingCapability && (
             <MessageBar role="status">
-              {ui("Apply or cancel the capability changes in Flow settings before saving or publishing.")}
+              {ui(
+                "Apply or cancel the capability changes in Flow settings before saving or publishing.",
+              )}
             </MessageBar>
           )}
 
@@ -1889,7 +1898,13 @@ export default function Dashboard({
                   modern={modernStudio}
                   open={modernStudio ? flowSettingsOpen : inspectorVisible}
                   onClose={() => {
-                    if (hasPendingCapability && !window.confirm(ui("Discard unapplied capability changes?"))) return;
+                    if (
+                      hasPendingCapability &&
+                      !window.confirm(
+                        ui("Discard unapplied capability changes?"),
+                      )
+                    )
+                      return;
                     setFlowSettingsOpen(false);
                   }}
                 >

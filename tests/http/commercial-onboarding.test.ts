@@ -29,6 +29,7 @@ import {
 import { createApp } from "../../apps/api/src/app.js";
 import { registerCommercialOnboarding } from "../../apps/api/src/http/commercial-onboarding.js";
 import { ControlRejected } from "../../apps/api/src/application/control-policy.js";
+import { syntheticCommercialPolicy } from "./billing-invoice-fixture.js";
 
 class MemoryCommercial implements CommercialRepository {
   records = new Map<string, CommercialRecord>();
@@ -207,6 +208,7 @@ function fixture() {
   let eligible = true;
   let financeFailure: "before" | "after" | null = null;
   const ports: CommercialOnboardingDependencies = {
+    commercialPolicy: syntheticCommercialPolicy,
     repository,
     clock: () => 150,
     validateActor: async () => {
@@ -275,6 +277,96 @@ function fixture() {
 }
 
 describe("workspace commercial onboarding", () => {
+  it("fails closed before publishing or activating unqualified commercial terms without changing historical reads or suspension", async () => {
+    const f = fixture();
+    delete f.ports.commercialPolicy;
+    await f.service.configure(operator, "workspace", profile);
+    await expect(f.service.publishOffer(operator, "workspace", f.offer))
+      .rejects.toThrow("COMMERCIAL_POLICY_UNCONFIGURED");
+    expect(f.finance.records.size).toBe(0);
+    f.ports.commercialPolicy = syntheticCommercialPolicy;
+    const offer = await f.service.publishOffer(operator, "workspace", f.offer);
+    expect(offer.eligibility_approval).toMatchObject({ qualification_ref: "synthetic-qualification" });
+    await f.service.accept(admin, "workspace", { revision: 2, offer_id: f.offer.id });
+    delete f.ports.commercialPolicy;
+    await expect(f.service.activate(operator, "workspace", f.activation))
+      .rejects.toThrow("COMMERCIAL_POLICY_UNCONFIGURED");
+    expect(f.repository.state.pending_id).toBeNull();
+    expect((await f.billing.status(operator, "workspace")).entitlement).toBeNull();
+    expect((await f.service.offer(admin, "workspace", f.offer.id)).offer).toEqual(offer);
+    expect(await f.service.publishOffer(operator, "workspace", f.offer)).toEqual(offer);
+    f.ports.commercialPolicy = syntheticCommercialPolicy;
+    await f.service.activate(operator, "workspace", f.activation);
+    delete f.ports.commercialPolicy;
+    const suspended = await f.service.activate(operator, "workspace", {
+      ...f.activation, id: "policy-suspended", revision: 5, state: "suspended",
+    });
+    expect(suspended.phase).toBe("completed");
+    expect((await f.billing.status(operator, "workspace")).blocker).toBe("BILLING_SUSPENDED");
+  });
+  it("rechecks qualification before a pending active operation grants any finance entitlement", async () => {
+    const f = fixture();
+    await f.prepare();
+    f.failFinance("before");
+    await expect(f.service.activate(operator, "workspace", f.activation)).rejects.toThrow("Synthetic finance failure");
+    delete f.ports.commercialPolicy;
+    await expect(f.service.reconcile(operator, "workspace", f.activation.id))
+      .rejects.toThrow("COMMERCIAL_POLICY_UNCONFIGURED");
+    expect((await f.billing.status(operator, "workspace")).entitlement).toBeNull();
+    f.ports.commercialPolicy = syntheticCommercialPolicy;
+    expect((await f.service.reconcile(operator, "workspace", f.activation.id)).phase).toBe("completed");
+  });
+  it("does not silently replace accepted market/data terms with a changed qualification", async () => {
+    const f = fixture();
+    await f.prepare();
+    f.ports.commercialPolicy = {
+      assertApproved: (...args) => ({
+        ...syntheticCommercialPolicy.assertApproved(...args),
+        qualification_ref: "synthetic-replacement-qualification",
+      }),
+    };
+    await expect(f.service.activate(operator, "workspace", f.activation))
+      .rejects.toThrow("COMMERCIAL_QUALIFICATION_CHANGED");
+    expect((await f.billing.status(operator, "workspace")).entitlement).toBeNull();
+    expect(f.repository.state.pending_id).toBeNull();
+  });
+  it("rejects new acceptance without current qualification and active periods outside the approved window", async () => {
+    const f = fixture();
+    await f.service.configure(operator, "workspace", profile);
+    await f.service.publishOffer(operator, "workspace", f.offer);
+    delete f.ports.commercialPolicy;
+    await expect(f.service.accept(admin, "workspace", { revision: 2, offer_id: f.offer.id }))
+      .rejects.toThrow("COMMERCIAL_POLICY_UNCONFIGURED");
+    expect(f.repository.state.revision).toBe(2);
+    f.ports.commercialPolicy = syntheticCommercialPolicy;
+    await f.service.accept(admin, "workspace", { revision: 2, offer_id: f.offer.id });
+    for (const bounds of [{ starts_at: 99 }, { ends_at: 1001 }]) {
+      await expect(f.service.activate(operator, "workspace", { ...f.activation, ...bounds }))
+        .rejects.toThrow("COMMERCIAL_QUALIFICATION_PERIOD_MISMATCH");
+      expect(f.repository.state.pending_id).toBeNull();
+    }
+    expect((await f.billing.status(operator, "workspace")).entitlement).toBeNull();
+  });
+  it("rechecks qualification after asynchronous workspace verification before finance can grant access", async () => {
+    const f = fixture();
+    let now = 150;
+    let verifications = 0;
+    f.ports.clock = () => now;
+    f.ports.commercialPolicy = {
+      assertApproved: (...args) => {
+        if (args[2] >= 200) throw new ControlRejected(409, "COMMERCIAL_POLICY_NOT_APPROVED");
+        return { ...syntheticCommercialPolicy.assertApproved(...args), expires_at: 200 };
+      },
+    };
+    f.ports.assertWorkspaceEligible = async () => {
+      if (++verifications === 2) now = 200;
+    };
+    await f.prepare();
+    await expect(f.service.activate(operator, "workspace", f.activation))
+      .rejects.toThrow("COMMERCIAL_POLICY_NOT_APPROVED");
+    expect(f.repository.state.pending_id).toBe(f.activation.id);
+    expect((await f.billing.status(operator, "workspace")).entitlement).toBeNull();
+  });
   it("serves authenticated bounded HTTP actions using server identity, never body-supplied tenant or role authority", async () => {
     const f = fixture();
     const app = createApp();

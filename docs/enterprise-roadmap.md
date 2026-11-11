@@ -5,6 +5,22 @@ Use [architecture](../ARCHITECTURE.md) and [OS deployment](deployment.md) for
 what actually exists. Enterprise readiness requires operational evidence,
 customer adoption and agreements, not just more features.
 
+The current source increment passes canonical verification (383 Vitest and
+16 Runtime archive/recovery tests), all 305 owned PostgreSQL cases, 202 frozen
+reference tests, 337 Studio unit tests, both shipping frontend builds, and
+focused desktop/mobile commercial, provider and permanent-offboarding journeys.
+These browser fixtures use synthetic server-issued sessions and isolated data,
+not real Google/provider/customer acceptance. The broad Studio browser attempt
+was not clean; remaining layout/legacy acceptance discrepancies and the broader
+ad hoc frontend lint findings are not waived by targeted passes.
+
+Remaining source scope includes native USSD Production bridging, exact
+vendor-specific BSP execution and general Runtime-journal retention. Optional
+activation/schema approval, real commercial/tax/privacy policies, Workspace MFA,
+customer-network acceptance and staffed operational ownership remain distinct
+external gates. Production is unchanged; this is not an all-workstreams-complete
+or release-ready declaration.
+
 ## Product boundaries
 
 Keep one governed workflow engine with four logical product areas:
@@ -43,15 +59,15 @@ named owner and attach acceptance evidence before closing a gap.
 | Customer trust            | Use a workspace operator approval backed by external verification, not a built-in mandatory KYC/document journey or per-channel case. The agreed simplification is being implemented; provider approval remains independent.                                | Product / compliance            |
 | Commercial model          | Versioned workspace offers, exact Developer acceptance, activation, plans/periods, entitlements and draft invoices/adjustments exist locally; approved live terms, complete subscription lifecycle, legal invoices and settlement remain gates              | Product / finance / legal       |
 | Metering and spending     | First-durable-session managed metering, atomic period counters, replay protection, allowance/capped-overage enforcement and exact rounding exist locally; provider reconciliation, remote Runtime usage and disputes remain gates                           | Engineering / finance           |
-| Sandbox protection        | Source atomically limits workspace apps, daily previews, minute requests, drafts and metadata with visible usage; IP/global throttling, concurrency leases, journal retention and reviewed increases remain gates                                           | Engineering / operations        |
-| Enterprise access         | One customer Developer account uses internal admin permissions; Servinexa Operator remains separate. Preserve restricted legacy memberships while qualifying SSO/MFA, scoped permissions, service identities and access lifecycle controls                  | Engineering / security          |
+| Sandbox protection        | Durable workspace quotas and real pinned HTTPS workflow/Web Chat tests exist, with customer-owned real Twilio required before real actions. Optional bounded socket-IP/global HTTP budgets and handler concurrency are implemented; edge limits, general journal retention and reviewed quota increases remain gates | Engineering / operations |
+| Enterprise access         | One Developer retains admin authority and separate Operator access; bounded read-only service identities, optional exact signed Workspace-domain policy and existing session revalidation are implemented. Actual MFA enforcement, privileged-access reviews and independent assurance remain external gates | Engineering / security |
 | Releases and integrations | Immutable versions and scoped approval exist; qualify provider compatibility, deprecation and safe rollback, including rotation of credentials                                                                                                              | Engineering / integration owner |
-| Hybrid Runtime            | Managed composition exists; customer Runtime packaging, signed delivery, enrollment, offline/revocation policy and upgrades remain gates                                                                                                                    | Engineering / customer IT       |
+| Hybrid Runtime            | Runtime-only package, scoped signed enrollment/renewal, optional protected-key TLS factory, staged signing-key rotation and offline/revocation/rollback/recovery tests exist; approved deployment and customer-network operational acceptance remain gates  | Engineering / customer IT       |
 | Reliability               | Shared authorization guards, indexed hot paths, bounded database admission and isolated two-instance HTTP evidence exist; qualify target capacity, backup/PITR restoration, recovery objectives, failover and monitoring before offering service guarantees | Operations / engineering        |
 | Incident and support      | Define on-call ownership, severity/escalation, customer status/notifications, support hours and achievable contractual targets                                                                                                                              | Operations / customer support   |
 | Privacy and contracts     | Private-document controls exist; approve data maps/residency, subprocessors, retention/deletion, consent and customer/provider agreements                                                                                                                   | Legal / compliance / security   |
 | Security assurance        | Existing isolation and audit tests are foundations; require risk review, abuse testing, vulnerability/dependency process, secret rotation and independent testing for the agreed scope                                                                      | Security / engineering          |
-| Customer lifecycle        | Prove onboarding, suspension, billing grace, export, offboarding and deletion without losing pending operations or legally retained evidence                                                                                                                | Product / operations / legal    |
+| Customer lifecycle        | Explicit archive-first permanent offboarding, retryable app-scoped stored-secret deletion and retained read-only publication/history are source-qualified, including full-quota exit. External account revocation, offline Runtime revocation delivery, legal deletion/holds and staffed support remain operational gates | Product / operations / legal |
 
 Use the existing [commercial and usage policy](readiness/usage-cost-policy.md),
 [identity model](readiness/security-identity-model.md),

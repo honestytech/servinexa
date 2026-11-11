@@ -122,21 +122,22 @@ session/CSRF/origin protection; generic resource authorization/replay tests; ret
 verification and documented incident response. No exploitable findings or legal
 certification are asserted by this planning document.
 
-## Dependency advisory gate — 2026-11-10
+## Dependency advisory gate — current source
 
-GitHub advisory metadata re-fetched with `gh api` at **2026-11-11 01:39 UTC**
-(2026-11-10 19:39 UTC−6) contained **36 open Dependabot alert records**
-(6 critical, 12 high, 16 moderate,
-2 low), including duplicate advisories across manifests/locks. These are not
-36 verified exploitable findings; no exploit testing or alert dismissal occurred.
-Local fixes were rechecked on source `9c1e544` plus the uncommitted remediation,
-not inferred from GitHub's still-open alert state.
+At pre-push qualification, `gh api` reported **three open Dependabot records**:
+Fastify #37 and #38 (low, including duplicate lock records), and minimatch #31
+(medium). These are advisory records, not three independently demonstrated
+exploits. Qualified source patches all three targets: Fastify
+**5.12.6** and minimatch **11.0.1**. The actual installed recursive graph contains
+only those patched versions for these packages. GitHub closure still requires
+observing a successful rescan after pushing the changes; live and retained
+deployment images are not thereby patched.
 
 | Boundary | Alert records | Source remediation / remaining gate |
 | --- | --- | --- |
-| Shipped Node production | #1–10, #13–18, #20, #23–27 | Fastify **5.12.5** and AJV **8.20.0**, including Fastify's transitive AJV paths, replace affected versions in the canonical pnpm lock. |
+| Shipped Node production | Earlier #1–10, #13–18, #20, #23–27; current #37–38 | Fastify **5.12.6** and AJV **8.20.0**, including Fastify's transitive AJV paths, replace affected versions in the canonical pnpm lock. |
 | Development/build-only | #11–12, #19, #21–22, #28–30 | Vitest and `@vitest/mocker` **4.1.12**; tinypool removed from the canonical tree. Advisory fixes require the bounded Vitest 3→4 upgrade; its worker `execArgv` configuration was migrated without changing browser-storage behavior. |
-| Development/build-only, blocked | #31 | Minimatch **10.2.6** remains through ESLint, `@eslint/config-array` and typescript-eslint. Advisory GHSA-g3hv-75wg-m249 fixes **11.0.1+**; published 10.x remains 10.2.6. Latest ESLint 10.14.0, config-array 0.23.5 and typescript-estree 8.72.2 all require `^10` ranges. No compatible fixed resolution, arbitrary override or suppression. Await supported upstream ranges or separately qualify a bounded parent upgrade. |
+| Development/build-only, patched with a qualified override | #31 | A bounded pnpm override selects **11.0.1** for `minimatch@>=7.0.0 <11.0.1`, including ESLint/config-array/typescript-eslint paths. This deliberately crosses upstream major ranges; it is not an upstream semver-supported resolution. Canonical full lint, builds and regression suites qualify compatibility. Keep the override until supported upstream ranges permit removal; do not suppress the alert or restore the vulnerable graph. |
 | Obsolete npm source, removed | #32–36 | Removed exactly `web/package-lock.json`. Canonical CI/image builds use root `pnpm-lock.yaml`; Python oracles never install frontend dependencies, and frozen deployment-wrapper tests simulate Docker. Only historical, already unqualified npm Docker/Compose recipes referenced this stale lock. Their unsupported rebuild boundary is explicit in the [retirement guide](../legacy-retirement.md); no deployment image, recipe or Python reference was deleted. |
 | Frozen Python reference | No alerts in this snapshot | Requirements and oracles unchanged. Canonical production stages contain Node, not Python; CI installs Python only for differential/reference coverage. Absence of alerts does not establish safety. |
 
@@ -145,28 +146,15 @@ output. Production dependency-tree inspection excludes Vitest, mocker, tinypool
 and minimatch. Development/CI risks still count. Deployment images and legacy
 reference recipes were not changed or rebuilt.
 
-Minimatch source review at **19:10 UTC** found ESLint/config-array matchers passing
-`{ dot: true }`, and typescript-estree's optional `allowDefaultProject` matcher
-doing the same. Installed minimatch defaults `optimizationLevel` to **1**; the
-advisory's amplification path is enabled at **≥2**. No inspected callsite enables
-it, and repository lint patterns come from checked-in scripts/configuration, not
-tenant-authored Runtime input. This bounds observed exposure, not a declaration
-of non-exploitability or a substitute for patching. Preserve isolated,
-time-bounded CI (currently 30 minutes, `contents: read`, no production credentials);
-do not accept tenant-supplied glob patterns or enable aggressive optimization in
-lint tooling. Recheck upstream patch ranges before dependency updates.
+Earlier exposure review of the unpatched minimatch paths was a mitigation
+assessment, not a declaration of non-exploitability; the current graph replaces
+them. Preserve isolated time-bounded CI, `contents: read` and no production
+credentials. Never accept tenant-controlled lint glob patterns.
 
-Locally, **35 alert records are addressed; 1 remains** (#31). GitHub still
-reports the original 36 until reviewed changes are pushed and re-scanned;
-no live remediation is claimed. Full per-alert metadata, registry constraints
-and installed/production trees are retained in the session's
-`files/dependency-triage/` artifacts, not in application configuration.
-
-Fresh validation at **2026-11-11 01:40 UTC**: package/API build, 34
-HTTP/auth/reference/deployment-boundary tests, 64 frontend unit tests and targeted
-ESLint passed. The earlier frontend typecheck also passed. No further dependency
-install or manifest change was required for this recheck. Before release, run
-canonical `pnpm verify`, full Studio unit tests, both frontend builds/typechecks
-and existing CI parity/browser jobs. The enterprise-access/security umbrella
-remains open: fine-grained RBAC, service identities and credential rotation
-are separate unfinished gates.
+The current composed increment passes canonical `pnpm verify` (383 Vitest and
+16 Runtime archive/recovery tests), Studio's 337 unit tests, Studio typecheck and
+targeted changed-file lint. The broader ad hoc Studio lint scan also exposes
+pre-existing errors outside the canonical lint target; it is not reported clean.
+Full database/browser/release qualification remains separate from dependency
+resolution. No exploit review, independent assurance, MFA enforcement, privileged
+access review, legal certification or live remediation is claimed.

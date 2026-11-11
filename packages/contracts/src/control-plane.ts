@@ -76,6 +76,12 @@ export interface StudioApplication {
   version_availability?: Record<string, AvailabilityRecord>;
   environment?: ApplicationEnvironment;
   source_application_id?: string;
+  offboarding?: {
+    requested_at: number;
+    requested_by: string;
+    reason: string;
+    credentials_revoked_at: number | null;
+  };
 }
 export type ApplicationEnvironment = "sandbox" | "production";
 export function applicationEnvironment(
@@ -140,6 +146,11 @@ export interface ConnectIntegration {
   execution_enabled: false;
 }
 export interface ChannelBinding {
+  sandbox_http?: {
+    integration_id: string;
+    fingerprint: string;
+    consented_by: string;
+  };
   sandbox_test_routing?: SandboxTestRouting;
   website_chat?: {
     revision: number;
@@ -224,7 +235,7 @@ export interface Page<T> {
 export interface SimulationResponse {
   id: string;
   view: string;
-  mode: "mock" | "production";
+  mode: "mock" | "production" | "sandbox_http";
 }
 export interface StudioTemplate extends ExperienceDocument {
   name: string;
