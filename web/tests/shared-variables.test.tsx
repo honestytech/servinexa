@@ -87,9 +87,63 @@ it("keeps modern flow settings global, separates navigation from searchable vari
   expect(screen.getByText("No matching variables.")).toBeVisible();
 });
 
+it("removes built-in demo actions from API integrations without rewriting existing sample flows", () => {
+  const source = JSON.parse(
+    readFileSync("../demos/service-request.mock.json", "utf8"),
+  );
+  const initial: ExperienceDocument = {
+    definition: canonicalJson(parseExperience(source.experience)),
+    capabilities: canonicalJson(source.capabilities, false),
+    canvas: { positions: {}, names: {} },
+  };
+  const onChange = vi.fn(),
+    request = vi.fn(),
+    sandboxHttpPolicy = vi.fn();
+  const client = {
+    templates: vi.fn(async () => ({ items: [] })),
+    request,
+    sandboxHttpPolicy,
+  } as unknown as ControlClient;
+  render(
+    <FlowSettings
+      document={initial}
+      editable
+      onChange={onChange}
+      onValidity={() => {}}
+      client={client}
+      appId="owned-app"
+      environment="sandbox"
+    />,
+  );
+  fireEvent.click(screen.getByRole("tab", { name: "Integrations" }));
+  expect(
+    screen.queryByRole("combobox", { name: "API action" }),
+  ).not.toBeInTheDocument();
+  expect(screen.getByText("No endpoints yet.")).toBeVisible();
+  expect(screen.getByLabelText("OpenAPI file")).toBeInTheDocument();
+  expect(screen.queryByText("Built-in action")).not.toBeInTheDocument();
+  expect(screen.queryByText("Mock response")).not.toBeInTheDocument();
+  expect(screen.queryByLabelText("Capabilities JSON")).not.toBeInTheDocument();
+  expect(screen.queryByText("Import requirements")).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole("button", { name: "Add capability" }),
+  ).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole("button", { name: "Enable manual API setup" }),
+  ).not.toBeInTheDocument();
+  expect(screen.queryByText("Connection")).not.toBeInTheDocument();
+  expect(request).not.toHaveBeenCalled();
+  expect(sandboxHttpPolicy).not.toHaveBeenCalled();
+  expect(onChange).not.toHaveBeenCalled();
+});
+
 it("keeps mock settings usable while a canvas draft has disconnected steps", async () => {
   const api = JSON.parse(
     readFileSync("../demos/api-directed-process.mock.json", "utf8"),
+  );
+  api.capabilities.push(
+    JSON.parse(readFileSync("../demos/service-request.mock.json", "utf8"))
+      .capabilities[0],
   );
   const document = addCanvasStep(
     {
@@ -108,16 +162,46 @@ it("keeps mock settings usable while a canvas draft has disconnected steps", asy
       editable
       onChange={() => {}}
       onValidity={() => {}}
-      client={{ templates } as unknown as ControlClient}
+      client={
+        {
+          templates,
+          request: vi.fn(async () => ({
+            environment: "production",
+            items: [],
+          })),
+          sandboxHttpPolicy: vi.fn(async () => ({
+            enabled: false,
+            origins: [],
+            egress: [],
+          })),
+        } as unknown as ControlClient
+      }
       appId="test-app"
     />,
   );
   fireEvent.click(screen.getByRole("tab", { name: "Integrations" }));
-  fireEvent.click(screen.getByText("Mock capabilities"));
+  fireEvent.click(screen.getByText("Mock response", { exact: true }));
   expect(
-    screen.getByRole("button", { name: "Configure mock capabilities" }),
+    screen.getByRole("button", { name: "Save mock response" }),
   ).toBeVisible();
   await waitFor(() => expect(templates).toHaveBeenCalledOnce());
+  expect(
+    within(screen.getByRole("combobox", { name: "API action" })).getAllByRole(
+      "option",
+    ),
+  ).toHaveLength(1);
+  expect(
+    screen.queryByLabelText("Mock output demo.submit: reference"),
+  ).not.toBeInTheDocument();
+  fireEvent.change(
+    screen.getByLabelText("Mock output demo.process-decision: message"),
+    { target: { value: "DRAFT-001" } },
+  );
+  fireEvent.click(screen.getByRole("tab", { name: "General" }));
+  fireEvent.click(screen.getByRole("tab", { name: "Integrations" }));
+  expect(
+    screen.getByLabelText("Mock output demo.process-decision: message"),
+  ).toHaveValue("DRAFT-001");
   expect(() => parseExperience(parseJson(document.definition))).toThrow();
 });
 

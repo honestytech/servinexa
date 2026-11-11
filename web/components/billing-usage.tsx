@@ -5,6 +5,7 @@ import type {
   BillingUsage,
   CommercialPlan,
   InvoiceAdjustment,
+  InvoiceSnapshot,
   WorkspaceInvoice,
 } from "@servinexa/contracts";
 import { useLocale } from "../lib/i18n";
@@ -15,6 +16,8 @@ import {
 } from "../lib/use-billing-records";
 import { Badge, Button, Card, Label, Select } from "./ui";
 import styles from "./commercial.module.css";
+import RuntimeAllowance from "./runtime-allowance";
+import InvoiceSnapshotDetails from "./invoice-snapshot-details";
 
 export default function BillingUsageView({
   api,
@@ -185,6 +188,9 @@ export default function BillingUsageView({
               )}
             </p>
           )}
+          {value.status?.metering_enabled && value.status.allowance && value.plan && (
+            <RuntimeAllowance allowance={value.status.allowance} plan={value.plan} />
+          )}
           <Label htmlFor="commercial-record-kind">
             {t("Commercial record type")}
           </Label>
@@ -196,6 +202,7 @@ export default function BillingUsageView({
             }
           >
             <option value="invoice">{t("Draft invoices")}</option>
+            <option value="invoice_snapshot">{t("Assessed draft snapshots")}</option>
             <option value="usage">{t("Conversation usage")}</option>
             <option value="adjustment">{t("Invoice adjustments")}</option>
           </Select>
@@ -213,6 +220,7 @@ export default function BillingUsageView({
               return (
                 <li key={record.id}>
                   <p>{date(record.created_at)}</p>
+                  {kind === "invoice_snapshot" && <InvoiceSnapshotDetails snapshot={record.data as InvoiceSnapshot} recordedBy={record.actor_id} recordedAt={record.created_at} />}
                   {kind === "invoice" && (
                     <>
                       <Badge>{t("Draft · not collected")}</Badge>

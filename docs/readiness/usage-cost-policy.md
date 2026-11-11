@@ -1,27 +1,35 @@
 # Production billing and usage policy
 
-**Status: source foundation implemented; commercial activation and remaining delivery gates open.**
+**Status: managed metering and workspace commercial onboarding implemented in local source; rollout and remaining billing lifecycle gates open.**
 
 DR Congo is the initial market; the product must expand across Africa and
 internationally. The launch offer below is not a worldwide tariff or tax rule.
 
 Existing per-user AI credit accounting remains separate. Tenant conversation/
-channel allowances and provider invoice reconciliation are new work, not current
-`ai_credit_wallets` behavior.
+channel allowances have their own ledger and admission path; provider invoice
+reconciliation remains separate work, not `ai_credit_wallets` behavior.
 
 ## Production commercial account
 
 Billing belongs to the customer/workspace, not an author's AI wallet or a
-separate KYC case per app/channel. The local source foundation has versioned
-plans/periods, append-only entitlement and manually ingested usage records,
-draft invoice calculations/adjustments and an opt-in local entitlement gate.
-Included allowances, explicit capped opt-in overage and source claims are enforced
-within that ledger. EN/FR customer usage/invoice inspection and read-only operator
-inspection use the typed APIs; operator commercial writes remain API-only.
-These are not deployed or a complete subscription/payment system. Trusted Runtime
-allowance reservation/automatic metering, payment settlement, statutory invoicing
-and provider reconciliation remain gates. Operator ingestion is not proof of
-automatic Runtime metering; operational counters alone are not invoice evidence.
+separate verification case per app/channel. Local source has versioned
+plans/periods, append-only entitlement and usage records, draft invoice
+calculations/adjustments and opt-in Production admission.
+`SERVINEXA_BILLING_METERING=managed` meters first durable managed conversations
+atomically with their sessions and period counters. Replays, admitted
+continuations, Sandbox and author previews do not create another platform charge.
+Included allowances, explicit capped opt-in overage and exact cumulative rounding
+are enforced before admitting another managed conversation.
+
+`SERVINEXA_COMMERCIAL_ONBOARDING=workspace` enables operator workspace profiles,
+immutable offers, exact-version Developer acceptance and auditable activation.
+EN/FR customer/operator surfaces use typed APIs; disabled configurations remain
+explicitly unavailable, without invented prices or payment forms.
+These changes are not deployed or a complete subscription/payment system.
+Payment settlement, statutory invoicing, provider reconciliation, full renewal/
+amendment/proration automation and remote Runtime usage evidence remain gates.
+Operational counters alone are not invoice evidence; provider charging has its
+own contractual units and reconciliation requirements.
 
 Money and quantities remain exact strings/BigInt. New plans use the pinned
 `ISO4217-SIX-2026-09-17` currency/minor-unit policy, not mutable ICU display defaults;
@@ -37,6 +45,102 @@ Read-only status/admission does not take the finance write lock; publication
 admission reuses the guarded database client. Period/invoice accounting uses
 scoped queries and additive indexes rather than scanning all-time tenant history.
 
+## Assessed invoice snapshots (local source, not issued invoices)
+
+The existing `/control/api/billing/tenants/:tenant/invoices` operation remains a
+plan-currency draft calculation with `tax_calculation: not_performed`. It must not
+be presented as a tax-assessed or issued invoice. Do not duplicate its usage
+claims, period allowance or cumulative usage-rounding ledger.
+
+The dedicated billing HTTP adapter additionally exposes operator-only
+`POST .../invoice-bases` and `POST .../invoice-snapshots`. Existing scoped,
+authenticated `GET .../records/invoice_basis` and
+`GET .../records/invoice_snapshot` expose their immutable history/details.
+The source implementation records supplied approvals; it neither grants legal
+approval nor establishes the truth of an identity or tax decision.
+
+The existing Operator commercial panel now includes explicit identity/basis
+configuration and a separate assessed-snapshot action through the typed billing
+client. It requires Operator access and enabled billing configuration; opening
+the disclosure loads its independent configuration, even for an older workspace
+without commercial onboarding enabled. A closed disclosure makes no billing
+configuration or private-record requests.
+All identity, currency/exponent, FX and tax decisions are supplied, not guessed
+from a profile, country or browser locale; zero tax still requires the unchecked
+external-assessment acknowledgement and supplied decision reference. The form
+supports one optional supplied tax identifier per party; retained records can
+display all identifiers supported by the contract. Draft/basis selectors are
+bounded and paginated, with full references in copyable technical details.
+Unchanged uncertain retries retain their request ID; snapshot creation is never
+triggered by editing or saving a basis.
+
+The shared billing record panel distinguishes original unassessed drafts from
+assessed **draft** snapshots. Both Operator and customer read-only views retain
+accepted currency/exponent arithmetic exactly, expose reviewed seller/buyer,
+tax/FX/rounding and as-of adjustment evidence, and offer the full immutable JSON
+under technical disclosure. EN/FR presentation translates labels, not authored
+identities, terms, references, ratios or currency codes. Language changes preserve
+unsaved configuration. No customer role gains finance writes.
+
+An immutable basis ID versions the seller and payer/buyer identities together
+with their external identity-version references, legal names, billing addresses,
+jurisdictions and explicitly supplied tax identifiers (an empty list makes no
+registration claim). It also pins the billing period, customer/sponsor payer,
+external finance approval reference, payment terms, invoice currency/exponent,
+FX source/reference/effective time and explicit tax assessment/reference/time.
+No current workspace profile or current FX lookup is consulted during replay.
+The basis applies to the specified period/payer only and cannot be changed in
+place. A changed identity, assessment or FX decision requires a new basis ID.
+Identity versions are also retained as tenant-scoped `invoice_identity` records
+under their `version_ref`, readable through the same records API. Reusing an
+identity version with different identity content fails with
+`BILLING_IDENTITY_VERSION_CONFLICT`; a failed basis transaction does not leave
+partial identity versions behind. Seller/buyer roles may reference the same
+unchanged entity, but do not grant any workspace or provider access.
+
+FX is an exact positive integer ratio of **invoice-currency major units per
+plan-currency major unit**, never a floating-point rate. Same-currency FX must
+be explicitly `1/1`. New invoice currencies use the pinned ISO policy; the
+accepted source plan's exponent and an accepted basis's exponent remain
+authoritative for their respective amounts, including older accepted plans.
+`invoice_subtotal_then_tax_half_up` converts the source draft's subtotal plus
+its as-of signed plan-currency adjustment balance, rounds once to invoice minor
+units, then calculates and half-up rounds the explicit tax ratio on that
+converted subtotal. The bounded nonnegative subtotal, tax and total remain
+exact integer strings. Original usage lines/rates stay in source currency;
+they are embedded unchanged, not mislabelled as converted per-line amounts.
+
+The supported tax calculation is deliberately narrow: one externally assessed,
+tax-exclusive, invoice-wide ratio on the complete adjusted subtotal. A zero
+ratio still requires `status: assessed`, a treatment description and decision
+reference. Missing/pending assessment fails closed; the service supplies no
+VAT rate, exemption, reverse-charge decision, registration or jurisdictional
+rule. Mixed taxable lines, tax-inclusive pricing, compound/withholding taxes
+and other arrangements require a separately qualified calculation boundary,
+not an invented generic tax result.
+
+A snapshot embeds the exact original draft record, full approved basis record
+(including operator/time provenance), as-of adjustment balance and calculated
+invoice-currency totals. Later profiles, basis versions, rates or appended
+adjustments cannot rewrite it; an explicitly requested new snapshot ID can
+capture later reviewed state. Existing adjustments remain plan-currency draft
+corrections, not legal credit notes, converted adjustments or payment events.
+These records remain `status: draft`, `legal_number: null` and
+`collection: not_enabled`; they do not issue statutory numbers, collect money,
+settle balances, schedule payment or authorize Production.
+
+Schema qualification requires the **new additive**
+`billing/0004_invoice_snapshots.sql`, registered and source-hash checked by
+the existing explicit billing provisioner. Accepted migrations are unchanged.
+Startup verification refuses a missing or mismatched fourth migration; no
+request applies DDL. Existing isolated fixture bootstraps that manually list
+billing migrations must include this migration and its digest before calling
+`verifyBillingSchema`. Deployment/provisioning still requires separate approval.
+Frontend presentation and finance operations must distinguish unassessed drafts
+from assessed draft snapshots; statutory issuance, qualified seller/customer/tax
+approval, actual FX policy/source approval and payment integration remain
+external operational/lifecycle gates.
+
 ## Onboarding-to-renewal model
 
 Recommended commercial structure: one workspace subscription with included
@@ -46,7 +150,7 @@ charges separate. These are product rules being implemented, not approved prices
 | Stage                  | Required behavior                                                                                                                                                              |
 | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Sandbox signup         | No business documents, payment method or production invoice; enforce shared free-resource limits                                                                               |
-| Production preparation | Reuse the workspace KYC case; record billing entity/contact, plan version, currency, tax treatment, payment terms and Runtime placement                                        |
+| Production preparation | Record the workspace approval and external verification reference; agree billing entity, plan version, currency, tax treatment, payment terms and Runtime placement            |
 | Commercial activation  | Authorized agreement/entitlement plus independent technical/release approval; a card is not required for an agreed invoice-first contract                                      |
 | Runtime admission      | Check locally available entitlement and reserve allowance before admitting new billable conversations; no synchronous payment-provider calls                                   |
 | Runtime accounting     | Record one durable event per unique admitted production conversation; retries, internal steps, Sandbox and author previews do not create new platform charges                  |

@@ -1,4 +1,6 @@
-import { Pool } from "pg";
+import type { Pool } from "pg";
+import { BoundedPostgresPool } from "../infrastructure/database-pool.js";
+import { databaseCapacity } from "../config/database-capacity.js";
 import { digest } from "@servinexa/contracts";
 import { deploymentConfig, deploymentKeyDigest } from "../config/deployment.js";
 import { protectedMetaConfiguration } from "../config/meta-pilot.js";
@@ -27,11 +29,13 @@ try {
   );
   if (!meta.enabled || process.env.SERVINEXA_META_PILOT_APPROVED !== meta.id)
     throw new Error("Explicit restricted pilot startup approval required");
-  pool = new Pool({
+  const capacity = databaseCapacity(process.env);
+  pool = new BoundedPostgresPool({
     ...config.database,
-    max: 8,
+    max: capacity.connections,
     connectionTimeoutMillis: 3000,
-  });
+  }, capacity.waiting);
+  pool.on("error", () => console.error(JSON.stringify({ event: "servinexa.database_connection_error" })));
   await verifyDeploymentSchema(
     pool,
     config.deployment,

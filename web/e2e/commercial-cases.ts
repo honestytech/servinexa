@@ -18,7 +18,7 @@ export function commercialCases(connect: (page: Page) => Promise<void>) {
       (response) =>
         new URL(response.url()).pathname === `${api}/studio/sandbox-usage`,
     );
-    await page.goto("/");
+    await page.goto("/login");
     await connect(page);
     await openCommercial(page);
     const response = await authoritative;
@@ -41,7 +41,7 @@ export function commercialCases(connect: (page: Page) => Promise<void>) {
   test("commercial billing disabled keeps AI credits separate without fictional prices or payment inputs", async ({
     page,
   }) => {
-    await page.goto("/");
+    await page.goto("/login");
     await connect(page);
     const billing = await openCommercial(page);
     await expect(
@@ -124,7 +124,7 @@ export function commercialCases(connect: (page: Page) => Promise<void>) {
               };
       await route.fulfill({ json: data });
     });
-    await page.goto("/");
+    await page.goto("/login");
     await connect(page);
     const billing = await openCommercial(page);
     await expect(
@@ -193,7 +193,7 @@ export function commercialCases(connect: (page: Page) => Promise<void>) {
         json: { error: "SANDBOX_APPLICATION_LIMIT" },
       });
     });
-    await page.goto("/");
+    await page.goto("/login");
     await connect(page);
     await openCommercial(page);
     const sandbox = page.getByRole("region", {

@@ -52,7 +52,7 @@ export default function DeliveryOutbox({
       </p>
       <p className="muted small">
         {ui(
-          "Failed deliveries retry automatically. After five failed attempts, they are marked dead. Only admins can explicitly request a retry.",
+          "Failed deliveries retry automatically. After five failed attempts, they are marked dead. An explicit retry requires this workspace’s developer account.",
         )}
       </p>
       {dataState}

@@ -19,7 +19,11 @@ test.beforeEach(async ({ page }, info) => {
   if (info.title.startsWith("automatic localhost sign-in")) return;
   await page.addInitScript(() => {
     const url = new URL(window.location.href);
-    if (["/", "/studio", "/portal", "/admin"].includes(url.pathname)) {
+    if (
+      ["/", "/login", "/signup", "/studio", "/portal", "/admin"].includes(
+        url.pathname,
+      )
+    ) {
       url.searchParams.set("local_auth", "manual");
       window.history.replaceState(null, "", url);
     }
@@ -231,7 +235,7 @@ test("document-free Sandbox authoring promotes an immutable version to a separat
   });
   await expect(environment).toHaveValue("sandbox");
   await expect(
-    page.getByText("No business documents required for sandbox testing", {
+    page.getByText("Build and test your apps in Sandbox", {
       exact: true,
     }),
   ).toBeVisible();
@@ -1641,7 +1645,7 @@ test("localhost verification uploads and authenticated downloads use the private
   await connect(page);
   await selectEnvironment(page, "production");
   await page
-    .getByRole("button", { name: "Business verification", exact: true })
+    .getByRole("button", { name: "Production access", exact: true })
     .click();
   await expect(
     page.getByRole("heading", { name: "Private documents", exact: true }),
@@ -1712,7 +1716,7 @@ test("action toasts do not resize the canvas and dismiss automatically", async (
   });
   await validate.click();
   const toast = page.getByRole("listitem", {
-    name: "The canonical experience is valid.",
+    name: "The flow and its contracts are valid. Simulator mocks and live integrations are checked separately.",
     exact: true,
   });
   await expect(toast).toBeVisible();
@@ -1782,7 +1786,7 @@ test("visual experience, validation, draft, mock result, publication and canonic
     .click();
   await expect(
     page.getByRole("listitem", {
-      name: "The canonical experience is valid.",
+      name: "The flow and its contracts are valid. Simulator mocks and live integrations are checked separately.",
       exact: true,
     }),
   ).toBeVisible();
@@ -1796,16 +1800,16 @@ test("visual experience, validation, draft, mock result, publication and canonic
     .getByRole("button", { name: "Validate experience", exact: true })
     .click();
   const validNotice = page.getByRole("listitem", {
-    name: "The canonical experience is valid.",
+    name: "The flow and its contracts are valid. Simulator mocks and live integrations are checked separately.",
     exact: true,
   });
   await expect(validNotice).toHaveCount(1);
   await expect(validNotice).toBeVisible();
   await inspect(page);
   await page.getByRole("tab", { name: "Integrations", exact: true }).click();
-  await page.getByText("Mock capabilities", { exact: true }).click();
+  await page.getByText("Mock response", { exact: true }).click();
   await page
-    .getByRole("button", { name: "Configure mock capabilities", exact: true })
+    .getByRole("button", { name: "Save mock response", exact: true })
     .click();
   await closeSettings(page);
   await expect(
@@ -1826,9 +1830,6 @@ test("visual experience, validation, draft, mock result, publication and canonic
   await page.getByLabel("Simulation input", { exact: true }).fill("synthetic");
   await page
     .getByRole("button", { name: "Continue simulation", exact: true })
-    .click();
-  await page
-    .getByRole("button", { name: "Execute mock operation", exact: true })
     .click();
   await expect(
     page.getByLabel("Execution result", { exact: true }),
@@ -1901,12 +1902,42 @@ test("confirmation, French UI and separate operator authorization", async ({
   await page.goto("/studio");
   await connect(page);
   await create(page, "Synthetic write browser " + crypto.randomUUID(), "1");
+  const headers = { Authorization: `Bearer ${adminToken}` };
+  const api = "/servinexa-api/control/api";
+  const templatesResponse = await page.request.get(`${api}/studio/templates`, {
+    headers,
+  });
+  expect(templatesResponse.ok()).toBe(true);
+  const template = (
+    (await templatesResponse.json()).items as StudioTemplate[]
+  ).find((item) => JSON.parse(item.definition).id === "demo.service-request")!;
+  const capability = JSON.parse(template.capabilities)[0];
+  const appId = await page
+    .getByLabel("Switch app", { exact: true })
+    .inputValue();
+  const mock = await page.request.post(
+    `${api}/connect/apps/${appId}/integrations`,
+    {
+      headers,
+      data: {
+        name: "Owned sample fixture",
+        mode: "mock",
+        capability: JSON.stringify(capability),
+        response:
+          template.responses[`${capability.id}:${capability.contract_version}`],
+        configuration: "{}",
+      },
+    },
+  );
+  expect(mock.status(), await mock.text()).toBe(201);
   await inspect(page);
   await page.getByRole("tab", { name: "Integrations", exact: true }).click();
-  await page.getByText("Mock capabilities", { exact: true }).click();
-  await page
-    .getByRole("button", { name: "Configure mock capabilities", exact: true })
-    .click();
+  await expect(
+    page.getByText("No endpoints yet.", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("combobox", { name: "API action", exact: true }),
+  ).toHaveCount(0);
   await closeSettings(page);
   await page.getByRole("button", { name: "Simulator", exact: true }).click();
   await page
@@ -1930,11 +1961,18 @@ test("confirmation, French UI and separate operator authorization", async ({
   await expect(
     page.getByRole("button", { name: "Execute mock operation", exact: true }),
   ).toHaveCount(0);
+  await expect(
+    page.getByLabel("Submission summary", { exact: true }),
+  ).toContainText("Synthetic browser request");
+  await expect(
+    simulation.getByText("Confirm submission", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    simulation.getByText("Cancel submission", { exact: true }),
+  ).toBeVisible();
+  await page.getByLabel("Simulation input", { exact: true }).fill("1");
   await page
-    .getByRole("button", { name: "Confirm mock operation", exact: true })
-    .click();
-  await page
-    .getByRole("button", { name: "Execute mock operation", exact: true })
+    .getByRole("button", { name: "Continue simulation", exact: true })
     .click();
   await expect(
     page.getByLabel("Execution result", { exact: true }),
@@ -1971,6 +2009,11 @@ test("generic process follows the configured API result rather than a hard-coded
     label: "API-directed process (mock)",
   });
   await editStep(page, "decide");
+  await page.getByRole("tab", { name: "Behaviour", exact: true }).click();
+  await page
+    .locator("summary")
+    .filter({ hasText: /^API-selected next step$/ })
+    .click();
   await expect(page.getByLabel("Routing output", { exact: true })).toHaveValue(
     "next_node",
   );
@@ -1980,17 +2023,17 @@ test("generic process follows the configured API result rather than a hard-coded
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
   await inspect(page);
   await page.getByRole("tab", { name: "Integrations", exact: true }).click();
-  await page.getByText("Mock capabilities", { exact: true }).click();
-  await page.getByLabel("Mock responses by capability", { exact: true }).fill(
+  await page.getByText("Mock response", { exact: true }).click();
+  await page.getByText("Response example", { exact: true }).click();
+  await page.getByLabel("JSON example", { exact: true }).fill(
     JSON.stringify({
-      "demo.process-decision:1.0": JSON.stringify({
-        next_node: "review",
-        message: "Selected by the configured API result.",
-      }),
+      next_node: "review",
+      message: "Selected by the configured API result.",
     }),
   );
+  await page.getByRole("button", { name: "Use example", exact: true }).click();
   await page
-    .getByRole("button", { name: "Configure mock capabilities", exact: true })
+    .getByRole("button", { name: "Save mock response", exact: true })
     .click();
   await closeSettings(page);
   await expect(
@@ -2009,9 +2052,6 @@ test("generic process follows the configured API result rather than a hard-coded
   await page
     .getByRole("button", { name: "Continue simulation", exact: true })
     .click();
-  await page
-    .getByRole("button", { name: "Execute mock operation", exact: true })
-    .click();
   await expect(
     page.getByRole("region", { name: "Simulated USSD response", exact: true }),
   ).toContainText(
@@ -2027,6 +2067,10 @@ test("single-origin portal, Studio and base-path administration survive navigati
   page,
 }) => {
   await page.goto("/");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(
+    "Build your next service. Start in Sandbox.",
+  );
+  await page.getByRole("link", { name: "Log in", exact: true }).first().click();
   await expect(
     page.getByLabel("Customer-service bearer token", { exact: true }),
   ).toBeVisible();

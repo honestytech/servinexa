@@ -125,7 +125,7 @@ export default function AiAssistant({
         {!editable && (
           <div className="read-only">
             {ui(
-              "Viewer access: explanations are available when AI is configured; generating and applying proposals requires editor or admin access.",
+              "Read-only access: explanations are available when AI is configured; generating and applying proposals requires write permission.",
             )}
           </div>
         )}
@@ -336,7 +336,7 @@ export default function AiAssistant({
           [
             "04",
             ui("Save & publish"),
-            ui("Save a draft. An admin explicitly confirms publication."),
+            ui("Save a draft. Publication requires explicit confirmation from the workspace’s developer account."),
           ],
         ].map(([number, title, detail]) => (
           <div className="guide-step" key={number}>

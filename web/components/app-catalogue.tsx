@@ -537,7 +537,7 @@ export default function AppCatalogue({
         <div className="topbar-right">
           {languageControl}
           <Badge className="role-badge" color="brand">
-            {ui(identity.role)}
+            {ui(identity.role === "admin" ? "Developer" : identity.role)}
           </Badge>
           <Button
             className="icon-button"
@@ -621,10 +621,10 @@ export default function AppCatalogue({
         {onOnboarding && (!canonical || production) && (
           <div className="catalogue-note">
             <p>
-              {ui("Business verification: ")}
+              {ui(canonical ? "Production access: " : "Business verification: ")}
               {canonical
                 ? ui(
-                    "Current evidence and explicit Servinexa approval are required before production execution.",
+                    "Contact Servinexa when you are ready to go live.",
                   )
                 : identity.production_allowed === false
                   ? ui(
@@ -640,7 +640,7 @@ export default function AppCatalogue({
               className="secondary"
               onClick={onOnboarding}
             >
-              {ui("Business verification")}
+              {ui(canonical ? "Production access" : "Business verification")}
             </Button>
           </div>
         )}
@@ -680,7 +680,7 @@ export default function AppCatalogue({
                       "Create a draft app using your approved content or a menu cloned from one of your own apps.",
                     )
                   : ui(
-                      "Your customer has no apps yet. An admin can create the first app.",
+                      "This workspace has no apps yet. Create the first app with its developer account.",
                     )}
             </p>
             <DialogButton

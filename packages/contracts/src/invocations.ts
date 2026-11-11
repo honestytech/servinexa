@@ -33,6 +33,13 @@ export function unsignedResult(
   delete data.signature;
   return data as Omit<InvocationResult, "signature">;
 }
+export function keyedDigest(value: unknown, key: Uint8Array): string {
+  requireCondition(
+    key.length >= 32,
+    "Identity key must contain at least 32 bytes",
+  );
+  return bytesToHex(hmac(sha256, key, new TextEncoder().encode(digest(value))));
+}
 export function signResult(data: unknown, key: Uint8Array): InvocationResult {
   requireCondition(
     key.length >= 32,

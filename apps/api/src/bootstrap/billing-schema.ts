@@ -11,29 +11,31 @@ const source = () =>
     "utf8",
   );
 const digest = () => createHash("sha256").update(source()).digest("hex");
-const updateVersion = "0002_period_indexes";
-const updateSource = () =>
+const updateVersions = ["0002_period_indexes", "0003_runtime_usage", "0004_invoice_snapshots"] as const;
+const updateSource = (version: typeof updateVersions[number]) =>
   readFileSync(
     new URL(
-      "../../migrations/billing/0002_period_indexes.sql",
+      `../../migrations/billing/${version}.sql`,
       import.meta.url,
     ),
     "utf8",
   );
-const updateDigest = () =>
-  createHash("sha256").update(updateSource()).digest("hex");
+const updateDigest = (version: typeof updateVersions[number]) =>
+  createHash("sha256").update(updateSource(version)).digest("hex");
 export async function verifyBillingSchema(pool: Pool) {
   const result = await pool.query(
     "SELECT digest FROM servinexa_billing_metadata WHERE singleton=true",
   );
   if (result.rows.length !== 1 || result.rows[0].digest !== digest())
     throw new Error("Explicit billing schema provisioning required");
-  const update = await pool.query(
+  for (const version of updateVersions) {
+    const update = await pool.query(
     "SELECT digest FROM servinexa_billing_migrations WHERE version=$1",
-    [updateVersion],
+    [version],
   );
-  if (update.rows.length !== 1 || update.rows[0].digest !== updateDigest())
-    throw new Error("Explicit billing index migration provisioning required");
+    if (update.rows.length !== 1 || update.rows[0].digest !== updateDigest(version))
+      throw new Error("Explicit billing additive migration provisioning required");
+  }
 }
 export async function provisionBillingSchema(pool: Pool) {
   const client = await pool.connect();
@@ -87,19 +89,21 @@ export async function provisionBillingSchema(pool: Pool) {
       await client.query(`CREATE TRIGGER servinexa_billing_migrations_immutable BEFORE UPDATE OR DELETE ON servinexa_billing_migrations
         FOR EACH ROW EXECUTE FUNCTION studio_immutable_record()`);
     }
-    const update = await client.query(
+    for (const version of updateVersions) {
+      const update = await client.query(
       "SELECT digest FROM servinexa_billing_migrations WHERE version=$1",
-      [updateVersion],
+      [version],
     );
     if (update.rows.length) {
-      if (update.rows.length !== 1 || update.rows[0].digest !== updateDigest())
-        throw new Error("Billing index migration mismatch");
+      if (update.rows.length !== 1 || update.rows[0].digest !== updateDigest(version))
+        throw new Error("Billing additive migration mismatch");
     } else {
-      await client.query(updateSource());
+      await client.query(updateSource(version));
       await client.query(
         "INSERT INTO servinexa_billing_migrations(version,digest) VALUES($1,$2)",
-        [updateVersion, updateDigest()],
+        [version, updateDigest(version)],
       );
+    }
     }
     await client.query("COMMIT");
   } catch (error) {

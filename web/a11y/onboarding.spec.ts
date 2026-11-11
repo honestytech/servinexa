@@ -77,7 +77,7 @@ test("French customer verification localizes forms and history without changing 
           } : {};
     return route.fulfill({ json: response });
   });
-  await page.goto("/");
+  await page.goto("/login");
   await page.getByRole("button", { name: "Français — Passer l’interface en français" }).click();
   await page.getByLabel("Jeton bearer du service client").fill("mock-only-customer-token");
   await page.getByRole("button", { name: "Connecter l’espace" }).click();
@@ -117,7 +117,7 @@ test("separate portals onboard, review and meter an individual user's AI usage",
 
   const customer = await context.newPage();
   await forward(customer, 8085);
-  await customer.goto("/");
+  await customer.goto("/login");
   await customer.getByLabel("Customer-service bearer token").fill(credential);
   await customer.getByRole("button", { name: "Connect workspace" }).click();
   await expect(customer.getByRole("heading", { name: "My apps." })).toBeVisible();

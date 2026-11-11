@@ -3,22 +3,30 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "files": ["dist", "migrations"],
+  "files": [
+    "dist",
+    "migrations"
+  ],
   "scripts": {
     "typecheck": "tsc --noEmit",
     "build": "tsc",
     "start": "node dist/bootstrap/server.js",
     "migrate": "node dist/bootstrap/provision.js",
-    "migrate:production": "node dist/bootstrap/provision-production.js"
+    "migrate:production": "node dist/bootstrap/provision-production.js",
+    "migrate:runtime-indexes": "node dist/bootstrap/provision-runtime-indexes.js",
+    "migrate:commercial": "node dist/bootstrap/provision-commercial.js",
+    "migrate:sandbox-http": "node dist/bootstrap/sandbox-http-provision.js"
   },
   "dependencies": {
     "@servinexa/contracts": "workspace:*",
     "@servinexa/runtime": "workspace:*",
     "drizzle-orm": "0.45.4",
     "pg": "8.23.1",
-    "fastify": "5.6.2",
+    "fastify": "5.12.5",
     "jose": "^6.1.0",
     "fast-xml-parser": "^5.3.0"
   },
-  "devDependencies": { "@types/pg": "8.23.1" }
+  "devDependencies": {
+    "@types/pg": "8.23.1"
+  }
 }

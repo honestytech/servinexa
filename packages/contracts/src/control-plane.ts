@@ -12,7 +12,36 @@ export interface ProductionGrant {
   version_id: string;
   fingerprint: string;
 }
+export interface WorkspaceApproval {
+  revision: number;
+  state: "approved" | "revoked";
+  reference: string;
+  approved_by: string;
+  approved_at: number;
+  expires_at: number;
+  changed_by: string;
+  changed_at: number;
+  reason: string;
+}
+export interface WorkspaceApprovalEvent {
+  id: string;
+  actor: string;
+  reason: string;
+  created_at: number;
+  approval: WorkspaceApproval;
+}
+export interface WorkspaceApprovalChange {
+  revision: number;
+  state: "approved" | "revoked";
+  reason: string;
+  reference?: string;
+  expires_at?: number;
+}
 export interface ProductionStatus {
+  approval_mode?: "external";
+  workspace_approval?: WorkspaceApproval | null;
+  workspace_approval_current?: boolean;
+  workspace_approval_events?: WorkspaceApprovalEvent[];
   configured: boolean;
   production_allowed: boolean;
   state: "inactive" | "active" | "suspended" | "blocked";
@@ -111,6 +140,7 @@ export interface ConnectIntegration {
   execution_enabled: false;
 }
 export interface ChannelBinding {
+  sandbox_test_routing?: SandboxTestRouting;
   website_chat?: {
     revision: number;
     enabled: boolean;
@@ -131,12 +161,46 @@ export interface ChannelBinding {
   account_id?: string;
   account_mode?: import("./channels.js").WhatsAppAccountMode;
 }
+export interface SandboxTestRouting {
+  revision: number;
+  enabled: boolean;
+  application_id: string;
+  version_id: string;
+  fingerprint: string;
+  expires_at: number;
+  testers: { id: string; label: string }[];
+}
+export interface SandboxTestRoutingChange {
+  revision: number;
+  enabled: boolean;
+  application_id: string;
+  version_id: string;
+  expires_at: number;
+  add_user_ids: string[];
+  remove_tester_ids: string[];
+}
+export interface SandboxTestRoutingSettings {
+  available: boolean;
+  application_id: string | null;
+  versions: Pick<StudioVersion, "id" | "version">[];
+  bindings: ChannelBinding[];
+}
 export interface StudioSimulation extends ExperienceDocument {
+  context?: import("./models.js").ChannelContext;
   id: string;
   actor_id: string;
   responses: Record<string, string>;
 }
 export interface StudioAudit {
+  tester_routing?: {
+    binding_id: string;
+    revision: number;
+    enabled: boolean;
+    application_id: string;
+    version_id: string;
+    tester_count: number;
+    expires_at: number;
+  };
   id: string;
   action: string;
   actor_id: string;

@@ -152,6 +152,7 @@ export class PlatformService {
   #snapshot(record: OnboardingCase) {
     return {
       ...record,
+      approval_mode: "external" as const,
       requirements:
         this.requirements[record.profile.country] ?? this.requirements.default,
       production_allowed: false as const,
@@ -200,7 +201,13 @@ export class PlatformService {
     );
     if (!this.production) return snapshot;
     const production = await this.production.status(actor, tenant);
-    return { ...snapshot, production_allowed: production.production_allowed };
+    return {
+      ...snapshot,
+      production_allowed: production.production_allowed,
+      workspace_approval: production.workspace_approval ?? null,
+      workspace_approval_current:
+        production.workspace_approval_current === true,
+    };
   }
   async save(actor: ControlIdentity, source: unknown, revision: number) {
     const tenant = requireRole(actor, true, true),

@@ -12,6 +12,7 @@ import WebChat, { type WebChatTransport } from "./web-chat";
 import { Button, Card, Label, MessageBar, Select } from "./ui";
 import { useLocale } from "../lib/i18n";
 import WebsiteChatSettings from "./website-chat-settings";
+import ChannelTesters from "./channel-testers";
 
 export default function CanonicalChannelsPanel({
   client,
@@ -69,6 +70,7 @@ export default function CanonicalChannelsPanel({
   }, [client, appId]);
   return (
     <>
+      <ChannelTesters client={client} appId={appId} publisher={publisher} />
       <Card as="section" className="card">
         <h2>
           {t(

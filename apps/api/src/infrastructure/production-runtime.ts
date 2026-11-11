@@ -85,7 +85,12 @@ export class ProductionRuntime implements StudioRuntime {
     });
     let view =
       operation === "create"
-        ? await service.create(credential, simulation.id, definition)
+        ? await service.create(
+            credential,
+            simulation.id,
+            definition,
+            simulation.context,
+          )
         : await service.get(credential, simulation.id);
     if (operation === "input")
       view = await service.advance(

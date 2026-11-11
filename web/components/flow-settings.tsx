@@ -4,7 +4,6 @@ import { useId, useState } from "react";
 import { Braces, SlidersHorizontal, Webhook } from "lucide-react";
 import {
   canonicalJson,
-  parseCapability,
   parseExperienceDraft,
   parseJson,
   type ExperienceDocument,
@@ -12,17 +11,16 @@ import {
 import type { ControlClient } from "@servinexa/api-client";
 import { Button, Input, Label, MessageBar } from "./ui";
 import SharedVariables from "./shared-variables";
-import RuntimePhone from "./runtime-phone";
-import JsonEditor from "./json-editor";
+import ApiIntegrations from "./api-integrations";
 import { useLocale } from "../lib/i18n";
 
 export default function FlowSettings({
   document,
   editable,
   onChange,
-  onValidity,
   client,
   appId,
+  environment,
 }: {
   document: ExperienceDocument;
   editable: boolean;
@@ -30,6 +28,7 @@ export default function FlowSettings({
   onValidity: (field: string, valid: boolean) => void;
   client?: ControlClient;
   appId?: string;
+  environment?: "sandbox" | "production";
 }) {
   const { t } = useLocale();
   const id = useId();
@@ -109,12 +108,30 @@ export default function FlowSettings({
           aria-labelledby={`${id}-${key}-tab`}
           hidden={tab !== key}
         >
-          {tab === key && (
+          {key === "integrations" && (
+            <ApiIntegrations
+              document={document}
+              editable={editable}
+              onChange={onChange}
+              client={client}
+              appId={appId}
+              environment={environment}
+              active={tab === key}
+            />
+          )}
+          {tab === key && key !== "integrations" && (
             <>
               {error && <MessageBar role="alert">{t(error)}</MessageBar>}
               {key === "general" && (
                 <>
-                  <fieldset disabled={!editable}>
+                  <fieldset
+                    className="flow-settings-identity"
+                    disabled={!editable}
+                  >
+                    <div className="flow-settings-card-heading">
+                      <h3>{t("Flow identity")}</h3>
+                      <p>{t("Give this flow a clear, recognizable name.")}</p>
+                    </div>
                     <Label>
                       {t("Flow name")}
                       <Input
@@ -146,73 +163,6 @@ export default function FlowSettings({
                   appId={appId}
                   section="variables"
                 />
-              )}
-              {key === "integrations" && (
-                <>
-                  <h3>{t("API capabilities")}</h3>
-                  <p className="muted small">
-                    {t(
-                      "Configure reusable API capabilities here. Set each step's routes and mappings on the canvas.",
-                    )}
-                  </p>
-                  <fieldset disabled={!editable}>
-                    <details>
-                      <summary>{t("Capability configuration")}</summary>
-                      <JsonEditor
-                        label={t("Capabilities JSON")}
-                        value={parseJson(document.capabilities)}
-                        kind="array"
-                        onValidityChange={(valid) =>
-                          onValidity("experience-capabilities", valid)
-                        }
-                        onChange={(value) => {
-                          if (!Array.isArray(value))
-                            throw new Error("INVALID_CAPABILITIES");
-                          value.forEach((item) => parseCapability(item));
-                          onChange({
-                            ...document,
-                            capabilities: canonicalJson(value, false),
-                          });
-                        }}
-                      />
-                      <JsonEditor
-                        label={t("Capability references")}
-                        value={definition.capability_refs}
-                        onValidityChange={(valid) =>
-                          onValidity("experience-capability-refs", valid)
-                        }
-                        onChange={(value) => {
-                          const next = parseExperienceDraft(
-                            parseJson(document.definition),
-                          );
-                          next.capability_refs =
-                            value as typeof next.capability_refs;
-                          onChange({
-                            ...document,
-                            definition: canonicalJson(
-                              parseExperienceDraft(next),
-                            ),
-                          });
-                        }}
-                      />
-                    </details>
-                  </fieldset>
-                  {client &&
-                  appId &&
-                  Object.keys(definition.capability_refs).length > 0 ? (
-                    <RuntimePhone
-                      client={client}
-                      appId={appId}
-                      document={document}
-                      editable={editable}
-                      variant="settings"
-                    />
-                  ) : (
-                    <p className="muted small">
-                      {t("No API capabilities are configured for this flow.")}
-                    </p>
-                  )}
-                </>
               )}
             </>
           )}

@@ -21,7 +21,7 @@ customer's premises. The guide distinguishes implemented scope from that target.
 
 | Layer                            | Prove or add                                                                                                                                                                                         |
 | -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Enterprise trust                 | Tested tenant isolation; tenant enterprise SSO; granular roles; approval/environment separation; auditable changes; controlled retention and data access                                             |
+| Enterprise trust                 | Tested tenant isolation; tenant enterprise SSO; scoped permissions within the minimal role model; approval/environment separation; auditable changes; controlled retention and data access           |
 | Reliable operations              | Separate development/staging/production; demonstrated recovery objectives; monitoring and incident response; capacity evidence; appropriate availability architecture and measurable service targets |
 | Governed integrations            | Stable versioned APIs; managed secret lifecycle; connector contracts/certification; safe retries and reconciliation of uncertain effects; provider onboarding                                        |
 | Unified channels                 | Production-qualified USSD, WhatsApp and Web Chat adapters sharing governed workflows; provider-specific consent, verification and operational requirements                                           |
@@ -38,20 +38,20 @@ This is a planning checklist against current source foundations, **not an
 enterprise certification or a claim these controls are deployed**. Assign a
 named owner and attach acceptance evidence before closing a gap.
 
-| Area                      | Foundation / remaining gate                                                                                                                                                                                       | Accountable function            |
-| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------- |
-| Customer trust            | Workspace verification exists; use one customer case, approved renewal policy and documented provider responsibility, not per-channel KYC                                                                         | Product / compliance            |
-| Commercial model          | Versioned plans/periods, entitlements and draft invoices/adjustments exist in source; approved prices/terms, complete subscription lifecycle, legal invoices and settlement remain gates                          | Product / finance / legal       |
-| Metering and spending     | Operator-ingested usage, source claims, included-allowance/capped-overage calculations and exact cumulative rounding exist; trusted Runtime reservations/metering, reconciliation and disputes remain gates       | Engineering / finance           |
-| Sandbox protection        | Source atomically limits workspace apps, daily previews, minute requests, drafts and metadata with visible usage; IP/global throttling, concurrency leases, journal retention and reviewed increases remain gates | Engineering / operations        |
-| Enterprise access         | Tenant-scoped Google identity and coarse roles exist; qualify enterprise SSO/MFA needs, granular roles, service identities, privileged access and joiner/leaver controls                                          | Engineering / security          |
-| Releases and integrations | Immutable versions and scoped approval exist; qualify provider compatibility, deprecation and safe rollback, including rotation of credentials                                                                    | Engineering / integration owner |
-| Hybrid Runtime            | Managed composition exists; customer Runtime packaging, signed delivery, enrollment, offline/revocation policy and upgrades remain gates                                                                          | Engineering / customer IT       |
-| Reliability               | Recovery foundations exist; prove agreed capacity, backup/PITR restoration, recovery objectives, failover and monitoring before offering service guarantees                                                       | Operations / engineering        |
-| Incident and support      | Define on-call ownership, severity/escalation, customer status/notifications, support hours and achievable contractual targets                                                                                    | Operations / customer support   |
-| Privacy and contracts     | Private-document controls exist; approve data maps/residency, subprocessors, retention/deletion, consent and customer/provider agreements                                                                         | Legal / compliance / security   |
-| Security assurance        | Existing isolation and audit tests are foundations; require risk review, abuse testing, vulnerability/dependency process, secret rotation and independent testing for the agreed scope                            | Security / engineering          |
-| Customer lifecycle        | Prove onboarding, suspension, billing grace, export, offboarding and deletion without losing pending operations or legally retained evidence                                                                      | Product / operations / legal    |
+| Area                      | Foundation / remaining gate                                                                                                                                                                                                                                 | Accountable function            |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------- |
+| Customer trust            | Use a workspace operator approval backed by external verification, not a built-in mandatory KYC/document journey or per-channel case. The agreed simplification is being implemented; provider approval remains independent.                                | Product / compliance            |
+| Commercial model          | Versioned workspace offers, exact Developer acceptance, activation, plans/periods, entitlements and draft invoices/adjustments exist locally; approved live terms, complete subscription lifecycle, legal invoices and settlement remain gates              | Product / finance / legal       |
+| Metering and spending     | First-durable-session managed metering, atomic period counters, replay protection, allowance/capped-overage enforcement and exact rounding exist locally; provider reconciliation, remote Runtime usage and disputes remain gates                           | Engineering / finance           |
+| Sandbox protection        | Source atomically limits workspace apps, daily previews, minute requests, drafts and metadata with visible usage; IP/global throttling, concurrency leases, journal retention and reviewed increases remain gates                                           | Engineering / operations        |
+| Enterprise access         | One customer Developer account uses internal admin permissions; Servinexa Operator remains separate. Preserve restricted legacy memberships while qualifying SSO/MFA, scoped permissions, service identities and access lifecycle controls                  | Engineering / security          |
+| Releases and integrations | Immutable versions and scoped approval exist; qualify provider compatibility, deprecation and safe rollback, including rotation of credentials                                                                                                              | Engineering / integration owner |
+| Hybrid Runtime            | Managed composition exists; customer Runtime packaging, signed delivery, enrollment, offline/revocation policy and upgrades remain gates                                                                                                                    | Engineering / customer IT       |
+| Reliability               | Shared authorization guards, indexed hot paths, bounded database admission and isolated two-instance HTTP evidence exist; qualify target capacity, backup/PITR restoration, recovery objectives, failover and monitoring before offering service guarantees | Operations / engineering        |
+| Incident and support      | Define on-call ownership, severity/escalation, customer status/notifications, support hours and achievable contractual targets                                                                                                                              | Operations / customer support   |
+| Privacy and contracts     | Private-document controls exist; approve data maps/residency, subprocessors, retention/deletion, consent and customer/provider agreements                                                                                                                   | Legal / compliance / security   |
+| Security assurance        | Existing isolation and audit tests are foundations; require risk review, abuse testing, vulnerability/dependency process, secret rotation and independent testing for the agreed scope                                                                      | Security / engineering          |
+| Customer lifecycle        | Prove onboarding, suspension, billing grace, export, offboarding and deletion without losing pending operations or legally retained evidence                                                                                                                | Product / operations / legal    |
 
 Use the existing [commercial and usage policy](readiness/usage-cost-policy.md),
 [identity model](readiness/security-identity-model.md),
@@ -60,10 +60,12 @@ Use the existing [commercial and usage policy](readiness/usage-cost-policy.md),
 controls. Customer needs and applicable jurisdictions may add gates; these
 documents do not establish legal compliance or guarantee completeness.
 
-Priority: agree the commercial plan and provider billing owner, implement
-trusted automatic metering and remaining abuse controls, then qualify a bounded paid pilot.
+Priority: approve live commercial terms and provider billing ownership, qualify
+the managed meters and remaining abuse controls, then qualify a bounded paid pilot.
 Enterprise contracts and on-premises commitments require their own operational,
 security and support evidence; do not sell them merely because authoring works.
+See [enterprise scale and persistence](architecture/enterprise-scale-and-persistence.md)
+for current storage choices, local measurement limits and the remaining capacity gates.
 
 ## Delivery order and acceptance
 

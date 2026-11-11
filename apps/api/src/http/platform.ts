@@ -208,6 +208,40 @@ export async function registerPlatform(
       ),
   );
   app.post(
+    root + "/tenants/:tenantId/workspace-approval",
+    {
+      schema: {
+        params,
+        body: object(
+          {
+            revision: { ...revision, minimum: 0 },
+            state: { enum: ["approved", "revoked"] },
+            reason: text(2000, 1),
+            reference: {
+              type: "string",
+              pattern: "^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,199}$",
+            },
+            expires_at: { type: "number", exclusiveMinimum: 0 },
+          },
+          ["revision", "state", "reason"],
+        ),
+      },
+    },
+    (request) => {
+      if (actor(request).role !== "operator")
+        throw new ControlRejected(403, "OPERATOR_REQUIRED");
+      if (!service.production)
+        throw new ControlRejected(409, "PRODUCTION_NOT_CONFIGURED");
+      return service.production.changeWorkspaceApproval(
+        actor(request),
+        (request.params as { tenantId: string }).tenantId,
+        request.body as Parameters<
+          NonNullable<PlatformService["production"]>["changeWorkspaceApproval"]
+        >[2],
+      );
+    },
+  );
+  app.post(
     root + "/tenants/:tenantId/production",
     {
       schema: {

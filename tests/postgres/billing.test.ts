@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { Pool } from "pg";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { CommercialPlan, ControlIdentity } from "@servinexa/contracts";
 import { BillingService } from "../../apps/api/src/application/billing.js";
 import { PostgresBillingRepository } from "../../apps/api/src/infrastructure/billing-repository.js";
@@ -11,6 +11,7 @@ import {
 } from "../../apps/api/src/bootstrap/billing-schema.js";
 import { PostgresProductionRepository } from "../../apps/api/src/infrastructure/production-repository.js";
 import { poolFor, prepare, fixtureUrl } from "./support.js";
+import { invoiceBasisFixture } from "../http/billing-invoice-fixture.js";
 
 describe("persistent invoice-first billing on owned PostgreSQL", () => {
   let pool: ReturnType<typeof poolFor>, billing: BillingService;
@@ -68,6 +69,13 @@ describe("persistent invoice-first billing on owned PostgreSQL", () => {
     );
     await pool.query(
       readFileSync(
+        "apps/api/migrations/billing/0003_runtime_usage.sql",
+        "utf8",
+      ),
+    );
+    await pool.query(readFileSync("apps/api/migrations/billing/0004_invoice_snapshots.sql", "utf8"));
+    await pool.query(
+      readFileSync(
         "apps/api/migrations/production/0001_activation.sql",
         "utf8",
       ),
@@ -94,6 +102,51 @@ describe("persistent invoice-first billing on owned PostgreSQL", () => {
     await expect(provisionBillingSchema(pool)).rejects.toThrow(
       "Existing dedicated Servinexa database and role required",
     );
+  });
+  it("persists immutable assessed snapshots across reconstruction, later identity/FX versions and corrections", async () => {
+    const tenant = "snapshot-fixture";
+    await pool.query("INSERT INTO customers(id,name) VALUES($1,$2)", [tenant, "Synthetic snapshot workspace"]);
+    await billing.plan(operator, tenant, { ...plan, subscription_minor: "100" });
+    await billing.entitlement(operator, tenant, {
+      id: "grant", revision: 0,
+      period: { id: "period", plan_id: plan.id, starts_at: 100, ends_at: 200 },
+      state: "active", reason: "Synthetic approval",
+    });
+    const invoice = await billing.invoice(operator, tenant, {
+      id: "source", period_id: "period", payer: "customer", include_subscription: true,
+      usage_ids: [], reason: "Synthetic draft",
+    });
+    const request = { id: "snapshot-v1", invoice_id: invoice.id, basis_id: "basis-v1" };
+    await expect(billing.invoiceSnapshot(operator, tenant, request)).rejects.toThrow("BILLING_INVOICE_BASIS_REQUIRED");
+    const basis = invoiceBasisFixture("period");
+    await billing.invoiceBasis(operator, tenant, basis);
+    const snapshots = await Promise.all(Array.from({ length: 5 }, () =>
+      billing.invoiceSnapshot(operator, tenant, request)));
+    expect(snapshots.every((snapshot) => JSON.stringify(snapshot) === JSON.stringify(snapshots[0]))).toBe(true);
+    expect(snapshots[0]!.data).toMatchObject({ subtotal_minor: "2", tax_minor: "0", total_minor: "2", currency: "JPY" });
+    const revised = invoiceBasisFixture("period");
+    revised.id = "basis-v2";
+    revised.buyer.legal_name = "Synthetic changed buyer";
+    revised.buyer.version_ref = "synthetic-buyer-v2";
+    revised.fx.numerator = "7";
+    await billing.invoiceBasis(operator, tenant, revised);
+    await expect(billing.invoiceBasis(operator, tenant, {
+      ...revised, id: "conflicting-identity",
+      buyer: { ...revised.buyer, legal_name: "Unversioned change" },
+    })).rejects.toThrow("BILLING_IDENTITY_VERSION_CONFLICT");
+    await billing.adjustment(operator, tenant, { id: "credit", invoice_id: invoice.id, amount_minor: "-50", reason: "Synthetic credit" });
+    const fresh = new BillingService(new PostgresBillingRepository(pool), () => 150, async () => {}, () => false);
+    expect(await fresh.invoiceSnapshot(operator, tenant, request)).toEqual(snapshots[0]);
+    const next = await fresh.invoiceSnapshot(operator, tenant, { ...request, id: "snapshot-v2", basis_id: revised.id });
+    expect(next.data).toMatchObject({ adjustments_minor: "-50", subtotal_minor: "2" });
+    expect(next.data.basis.data.buyer.legal_name).toBe("Synthetic changed buyer");
+    await expect(pool.query("UPDATE servinexa_billing_records SET document=document WHERE customer_id=$1 AND kind IN ('invoice_identity','invoice_basis','invoice_snapshot')", [tenant]))
+      .rejects.toThrow("immutable");
+    await expect(fresh.get({ ...viewer, tenant_id: "default" }, tenant, "invoice_snapshot", request.id))
+      .rejects.toThrow("FORBIDDEN");
+    const missingTax = { ...basis, id: "unassessed", tax: undefined };
+    expect(() => fresh.invoiceBasis(operator, tenant, missingTax as never)).toThrow();
+    expect((await fresh.list(operator, tenant, "invoice_basis")).items).toHaveLength(2);
   });
   it("serializes concurrent usage retries and invoice claims and survives repository reconstruction", async () => {
     const usage = {
@@ -166,7 +219,7 @@ describe("persistent invoice-first billing on owned PostgreSQL", () => {
     expect(
       (
         await pool.query(
-          "SELECT count(*)::text AS count FROM servinexa_billing_charges",
+          "SELECT count(*)::text AS count FROM servinexa_billing_charges WHERE customer_id='default'",
         )
       ).rows[0].count,
     ).toBe("2");
@@ -556,6 +609,84 @@ describe("persistent invoice-first billing on owned PostgreSQL", () => {
       await small.end();
     }
   });
+  it("revalidates finance writes on the held client with a one-connection pool", async () => {
+    const small = new Pool({
+      connectionString: fixtureUrl(),
+      ssl: false,
+      options: "-csearch_path=" + schema,
+      max: 1,
+      connectionTimeoutMillis: 1000,
+    });
+    const scoped = vi.fn(
+      async (_actor: ControlIdentity, client: import("pg").PoolClient) => {
+        await client.query("SELECT 1");
+      },
+    );
+    const fallback = vi.fn(async () => {
+      throw new Error("Unexpected nested identity checkout");
+    });
+    try {
+      const service = new BillingService(
+        new PostgresBillingRepository(small, scoped),
+        () => 150,
+        fallback,
+        () => false,
+      );
+      await service.plan(operator, "default", {
+        ...plan,
+        id: "single-client-plan",
+      });
+      expect(scoped).toHaveBeenCalledOnce();
+      expect(fallback).not.toHaveBeenCalled();
+      expect(small.totalCount).toBe(1);
+    } finally {
+      await small.end();
+    }
+  });
+  it("permits concurrent workspace guards while keeping verification changes fenced", async () => {
+    const repository = new PostgresProductionRepository(
+      pool,
+      () => 150,
+      () => "synthetic",
+    );
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let entered = 0;
+    const guards = Promise.all(
+      Array.from({ length: 2 }, () =>
+        repository.guard("default", async () => {
+          entered++;
+          await gate;
+        }),
+      ),
+    );
+    const writer = await pool.connect();
+    try {
+      await vi.waitFor(() => expect(entered).toBe(2), {
+        timeout: 1000,
+        interval: 10,
+      });
+      await writer.query("BEGIN");
+      await writer.query("SET LOCAL lock_timeout='50ms'");
+      await expect(
+        writer.query(
+          "UPDATE customer_onboarding SET updated_at=updated_at WHERE customer_id='default'",
+        ),
+      ).rejects.toMatchObject({ code: "55P03" });
+    } finally {
+      await writer.query("ROLLBACK");
+      writer.release();
+      release();
+      await guards;
+    }
+    await expect(
+      pool.query(
+        "UPDATE customer_onboarding SET updated_at=updated_at WHERE customer_id='default'",
+      ),
+    ).resolves.toMatchObject({ rowCount: 1 });
+  });
   it("requires the separately hashed additive migration and preserves immutable base metadata", async () => {
     const digest = (file: string) =>
       createHash("sha256")
@@ -576,11 +707,25 @@ describe("persistent invoice-first billing on owned PostgreSQL", () => {
     await pool.query(`CREATE TRIGGER billing_fixture_updates_immutable BEFORE UPDATE OR DELETE ON servinexa_billing_migrations
       FOR EACH ROW EXECUTE FUNCTION studio_immutable_record()`);
     await expect(verifyBillingSchema(pool)).rejects.toThrow(
-      "Explicit billing index migration provisioning required",
+      "Explicit billing additive migration provisioning required",
     );
     await pool.query(
       "INSERT INTO servinexa_billing_migrations VALUES('0002_period_indexes',$1)",
       [digest("0002_period_indexes.sql")],
+    );
+    await expect(verifyBillingSchema(pool)).rejects.toThrow(
+      "Explicit billing additive migration provisioning required",
+    );
+    await pool.query(
+      "INSERT INTO servinexa_billing_migrations VALUES('0003_runtime_usage',$1)",
+      [digest("0003_runtime_usage.sql")],
+    );
+    await expect(verifyBillingSchema(pool)).rejects.toThrow(
+      "Explicit billing additive migration provisioning required",
+    );
+    await pool.query(
+      "INSERT INTO servinexa_billing_migrations VALUES('0004_invoice_snapshots',$1)",
+      [digest("0004_invoice_snapshots.sql")],
     );
     await expect(verifyBillingSchema(pool)).resolves.toBeUndefined();
     expect(

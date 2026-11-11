@@ -16,6 +16,7 @@ import { PostgresPlatformRepository } from "../infrastructure/platform-repositor
 import { PostgresProductionRepository } from "../infrastructure/production-repository.js";
 import { PostgresInvocationJournal } from "../infrastructure/postgres-journal.js";
 import { ProductionRuntime } from "../infrastructure/production-runtime.js";
+import { ChannelSandboxRuntime } from "../infrastructure/studio-runtime.js";
 import { PostgresChannelStore } from "../infrastructure/channel-store.js";
 import { DisabledHttpConfiguration } from "../infrastructure/control-integrations.js";
 import {
@@ -33,8 +34,24 @@ import { PostgresWebsiteChatStore } from "../infrastructure/website-chat-store.j
 import { BillingService } from "../application/billing.js";
 import { PostgresBillingRepository } from "../infrastructure/billing-repository.js";
 import { verifyBillingSchema } from "./billing-schema.js";
+import { managedConversationMeter } from "../infrastructure/runtime-meter.js";
+import { createCommercialOnboarding } from "../application/commercial-onboarding.js";
+import { PostgresCommercialOnboardingRepository } from "../infrastructure/commercial-onboarding-repository.js";
+import { verifyCommercialOnboardingSchema } from "../infrastructure/commercial-onboarding-schema.js";
+import { SandboxHttp } from "../infrastructure/sandbox-http.js";
+import { PostgresSandboxHttpStore } from "../infrastructure/sandbox-http-store.js";
+import { verifySandboxHttpSchema } from "./sandbox-http-schema.js";
+import { ProviderOnboarding } from "../infrastructure/provider-onboarding.js";
+import { verifyProviderSchema } from "./provider-schema.js";
 
 export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
+  if (
+    config.sandboxHttp &&
+    [config.executionKey, config.whatsappKey].some((key) =>
+      Buffer.from(key).equals(Buffer.from(config.sandboxHttp!.key)),
+    )
+  )
+    throw new Error("Independent Sandbox-only key required");
   const clock = epochClock,
     newId = randomIdentifier;
   const authStore = new PostgresGoogleAuthStore(pool);
@@ -45,13 +62,24 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
     clock,
     config.customerSignup ?? false,
   );
+  const billingRepository = new PostgresBillingRepository(
+    pool,
+    (actor, client) =>
+      identity.revalidate(actor, {
+        session: (hash, now) => authStore.session(hash, now, client),
+      }),
+  );
   const billing = config.billing
     ? new BillingService(
-        new PostgresBillingRepository(pool),
+        billingRepository,
         clock,
         (actor) => identity.revalidate(actor),
         (value) => identity.isCredential(value),
+        config.billing.meterManagedConversations ?? false,
       )
+    : undefined;
+  const meter = config.billing?.meterManagedConversations
+    ? managedConversationMeter(billingRepository, clock)
     : undefined;
   const control = new ControlPlane({
     repository: new PostgresControlRepository(pool, {
@@ -65,8 +93,6 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
     validationKey: config.executionKey,
     publicationValidator: validateChannelPresentation,
     productionEligibility: async (actor) => {
-      if (!config.documents)
-        throw new ControlRejected(503, "PRODUCTION_DOCUMENTS_UNAVAILABLE");
       await production.assertVerified(actor);
     },
     integrations: new DisabledHttpConfiguration(config.executionKey),
@@ -100,6 +126,7 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
     config.billing?.enforceProductionAdmission
       ? (tenant, scoped) => billing!.assertEntitled(tenant, scoped)
       : undefined,
+    (value) => identity.isCredential(value),
   );
   const documents = config.documents
     ? new PostgresPrivateDocuments(
@@ -111,10 +138,25 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
         (actor) => identity.revalidate(actor),
       )
     : undefined;
-  if (config.websiteChat && !documents)
+  if (
+    config.commercialOnboarding &&
+    (!billing || !config.billing?.enforceProductionAdmission)
+  )
     throw new Error(
-      "Anonymous website chat requires private verification documents",
+      "Commercial onboarding requires enforced invoice-first billing",
     );
+  const commercialOnboarding = config.commercialOnboarding
+    ? createCommercialOnboarding({
+        repository: new PostgresCommercialOnboardingRepository(pool),
+        billing: billing!,
+        clock,
+        validateActor: (actor) => identity.revalidate(actor),
+        isCredential: (value) => identity.isCredential(value),
+        assertWorkspaceEligible: async (tenant) => {
+          await production.assertWorkspaceVerified(tenant);
+        },
+      })
+    : undefined;
   const platform = new PlatformService(
     new PostgresPlatformRepository(pool, clock, newId, !!documents),
     clock,
@@ -125,7 +167,7 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
   );
   const channels = new CanonicalChannels({
     control,
-    store: new PostgresChannelStore(pool, "production"),
+    store: new PostgresChannelStore(pool, "production", meter),
     clock,
     identify: (purpose, value) =>
       createHmac("sha256", config.executionKey)
@@ -142,6 +184,11 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
     },
     production: {
       service: production,
+      sandboxRuntime: new ChannelSandboxRuntime(
+        new PostgresInvocationJournal(pool),
+        config.executionKey,
+        clock,
+      ),
       runtime: new ProductionRuntime(
         new PostgresInvocationJournal(pool),
         config.executionKey,
@@ -149,7 +196,11 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
       ),
     },
   });
-  const websiteStore = new PostgresWebsiteChatStore(pool, config.executionKey);
+  const websiteStore = new PostgresWebsiteChatStore(
+    pool,
+    config.executionKey,
+    meter,
+  );
   const websiteChat = config.websiteChat
     ? new WebsiteChat(
         control,
@@ -161,13 +212,57 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
       )
     : undefined;
   const app = createApp(control, {
+    ...(config.providerOnboarding
+      ? {
+          providerOnboarding: new ProviderOnboarding(
+            pool,
+            config.executionKey,
+            clock,
+            (actor, client) =>
+              identity.revalidate(actor, {
+                session: (hash, now) => authStore.session(hash, now, client),
+              }),
+            (value) => identity.isCredential(value),
+          ),
+        }
+      : {}),
+    ...(config.sandboxHttp
+      ? {
+          sandboxHttp: new SandboxHttp({
+            store: new PostgresSandboxHttpStore(
+              pool,
+              config.sandboxHttp.key,
+              clock,
+              (actor, client) =>
+                identity.revalidate(actor, {
+                  session: (hash, now) => authStore.session(hash, now, client),
+                }),
+            ),
+            journal: new PostgresInvocationJournal(pool),
+            key: config.sandboxHttp.key,
+            clock,
+            origins: config.sandboxHttp.origins,
+          }),
+        }
+      : {}),
     platform,
     channels,
     chatIdentity: identity,
     ...(websiteChat ? { websiteChat } : {}),
     ...(billing ? { billing } : {}),
+    ...(commercialOnboarding ? { commercialOnboarding } : {}),
   });
+  if (config.sandboxHttp)
+    app.addHook("onReady", () =>
+      verifySandboxHttpSchema(pool, config.sandboxHttp!.key),
+    );
+  if (config.providerOnboarding)
+    app.addHook("onReady", () =>
+      verifyProviderSchema(pool, config.executionKey),
+    );
   if (billing) app.addHook("onReady", () => verifyBillingSchema(pool));
+  if (commercialOnboarding)
+    app.addHook("onReady", () => verifyCommercialOnboardingSchema(pool));
   {
     let timer: ReturnType<typeof setInterval> | undefined;
     app.addHook("onReady", async () => {
@@ -205,5 +300,6 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
     production,
     websiteChat,
     billing,
+    commercialOnboarding,
   };
 }

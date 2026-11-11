@@ -220,7 +220,7 @@ export default function WorkspaceSidebar({
         </div>
         <div className="sidebar-bottom">
           <div className="role-avatar" aria-hidden="true">
-            {identity.role.slice(0, 1).toUpperCase()}
+            {identity.role === "admin" ? "D" : identity.role.slice(0, 1).toUpperCase()}
           </div>
           <div>
             <strong title={identity.customer.name}>

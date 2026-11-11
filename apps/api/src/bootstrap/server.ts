@@ -1,4 +1,5 @@
-import { Pool } from "pg";
+import { BoundedPostgresPool } from "../infrastructure/database-pool.js";
+import { databaseCapacity } from "../config/database-capacity.js";
 import { deploymentConfig, deploymentKeyDigest } from "../config/deployment.js";
 import { createPlatform } from "./platform.js";
 import { verifyDeploymentSchema } from "./schema.js";
@@ -10,6 +11,10 @@ import { verifyDocumentSchema } from "./document-schema.js";
 import { verifyWebsiteSchema } from "./website-schema.js";
 import { verifyBillingSchema } from "./billing-schema.js";
 import { verifySandboxSchema } from "./sandbox-schema.js";
+import { verifyRuntimeIndexSchema } from "./runtime-index-schema.js";
+import { verifyCommercialOnboardingSchema } from "../infrastructure/commercial-onboarding-schema.js";
+import { verifySandboxHttpSchema } from "./sandbox-http-schema.js";
+import { verifyProviderSchema } from "./provider-schema.js";
 
 async function main() {
   const selected =
@@ -24,11 +29,20 @@ async function main() {
     selected.mode === "production"
       ? productionKeyDigest(selected.config)
       : deploymentKeyDigest(selected.config);
-  const pool = new Pool({
-    ...config.database,
-    max: 8,
-    connectionTimeoutMillis: 3000,
-  });
+  const capacity = databaseCapacity(process.env);
+  const pool = new BoundedPostgresPool(
+    {
+      ...config.database,
+      max: capacity.connections,
+      connectionTimeoutMillis: 3000,
+    },
+    capacity.waiting,
+  );
+  pool.on("error", () =>
+    console.error(
+      JSON.stringify({ event: "servinexa.database_connection_error" }),
+    ),
+  );
   let app: ReturnType<typeof createPlatform>["app"] | undefined;
   try {
     await verifyDeploymentSchema(pool, config.deployment, keyDigest);
@@ -36,6 +50,7 @@ async function main() {
     if (selected.mode === "production") {
       await verifyProductionSchema(pool);
       await verifySandboxSchema(pool);
+      await verifyRuntimeIndexSchema(pool);
     }
     if (selected.mode === "production" && selected.config.documents)
       await verifyDocumentSchema(pool);
@@ -43,6 +58,12 @@ async function main() {
       await verifyWebsiteSchema(pool);
     if (selected.mode === "production" && selected.config.billing)
       await verifyBillingSchema(pool);
+    if (selected.mode === "production" && selected.config.commercialOnboarding)
+      await verifyCommercialOnboardingSchema(pool);
+    if (selected.mode === "production" && selected.config.sandboxHttp)
+      await verifySandboxHttpSchema(pool, selected.config.sandboxHttp.key);
+    if (selected.mode === "production" && selected.config.providerOnboarding)
+      await verifyProviderSchema(pool, selected.config.executionKey);
     app =
       selected.mode === "production"
         ? createProductionPlatform(pool, selected.config).app
@@ -57,6 +78,8 @@ async function main() {
           route: request.routeOptions.url ?? "unmatched",
           status: reply.statusCode,
           elapsed_ms: Math.round(reply.elapsedTime),
+          database_connections: pool.totalCount,
+          database_waiting: pool.waitingCount,
         }),
       );
       done();
@@ -68,6 +91,7 @@ async function main() {
         if (selected.mode === "production") {
           await verifyProductionSchema(pool);
           await verifySandboxSchema(pool);
+          await verifyRuntimeIndexSchema(pool);
         }
         if (selected.mode === "production" && selected.config.documents)
           await verifyDocumentSchema(pool);
@@ -75,6 +99,18 @@ async function main() {
           await verifyWebsiteSchema(pool);
         if (selected.mode === "production" && selected.config.billing)
           await verifyBillingSchema(pool);
+        if (
+          selected.mode === "production" &&
+          selected.config.commercialOnboarding
+        )
+          await verifyCommercialOnboardingSchema(pool);
+        if (selected.mode === "production" && selected.config.sandboxHttp)
+          await verifySandboxHttpSchema(pool, selected.config.sandboxHttp.key);
+        if (
+          selected.mode === "production" &&
+          selected.config.providerOnboarding
+        )
+          await verifyProviderSchema(pool, selected.config.executionKey);
         return {
           status: "ok",
           mode: selected.mode,

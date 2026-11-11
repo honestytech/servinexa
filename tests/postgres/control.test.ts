@@ -597,6 +597,8 @@ describe("authorized canonical control plane on actual PostgreSQL", () => {
         (parseJson(document().capabilities) as unknown[])[0],
       );
     const configuration = {
+      openapi: openApiEvidence(cap),
+      success_statuses: [200],
       connector: { base_url: "https://example.com", auth_type: "none" },
       egress: { origin: "https://example.com", addresses: ["93.184.216.34"] },
       success_contract: "Synthetic provider contract",
@@ -664,6 +666,7 @@ describe("authorized canonical control plane on actual PostgreSQL", () => {
         configuration: canonicalJson(
           {
             ...configuration,
+            openapi: openApiEvidence(cap, { auth_type: "bearer" }),
             connector: {
               ...configuration.connector,
               auth_type: "bearer",
@@ -727,3 +730,4 @@ describe("authorized canonical control plane on actual PostgreSQL", () => {
     expect((await request("/studio/apps?sort=unsafe")).statusCode).toBe(422);
   });
 });
+import { openApiEvidence } from "../fixtures/openapi.js";

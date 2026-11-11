@@ -7,6 +7,7 @@ import type {
 } from "@servinexa/contracts";
 import type { ApplicationApi, DocumentApi } from "../lib/api";
 import ProductionActivation from "../../admin-web/components/production-activation";
+import WorkspaceApproval from "../../admin-web/components/workspace-approval";
 import CanonicalChannelsPanel from "../components/canonical-channels";
 import type { ControlClient } from "@servinexa/api-client";
 import { render } from "./render";
@@ -34,6 +35,297 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 describe("production activation controls", () => {
+  it("explains independent commercial admission blockers in English and French", async () => {
+    const request = vi.fn(async () => ({
+      ...inactive,
+      blockers: ["BILLING_ENTITLEMENT_REQUIRED"],
+    }));
+    render(
+      <>
+        <LanguageSwitcher />
+        <ProductionActivation
+          api={{ request } as unknown as DocumentApi}
+          tenant="workspace"
+          revision={1}
+          busy={false}
+          run={async (operation) => operation()}
+          refresh={async () => {}}
+        />
+      </>,
+    );
+    await screen.findByText(
+      /Separate commercial admission is required for Production/,
+    );
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Français — Passer l’interface en français",
+      }),
+    );
+    expect(
+      screen.getByText(
+        /Une admission commerciale distincte est requise pour la Production/,
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText("BILLING_ENTITLEMENT_REQUIRED"),
+    ).not.toBeInTheDocument();
+  });
+  it("refreshes a stale workspace decision without discarding pending operator edits", async () => {
+    let updated = false;
+    const request = vi.fn(async () => ({
+      ...inactive,
+      approval_mode: "external",
+      workspace_approval_current: updated,
+      workspace_approval: updated
+        ? {
+            revision: 4,
+            state: "approved",
+            reference: "competing-external-reference",
+            approved_by: "trusted-operator",
+            approved_at: 1700000000,
+            expires_at: 4102444800,
+            changed_by: "trusted-operator",
+            changed_at: 1700000000,
+            reason: "Other operator decision",
+          }
+        : null,
+    }));
+    render(
+      <WorkspaceApproval
+        api={{ request } as unknown as DocumentApi}
+        tenant="workspace"
+        busy={false}
+        run={async (operation) => operation()}
+        refresh={async () => {}}
+      />,
+    );
+    await screen.findByText("Workspace approval required");
+    fireEvent.change(screen.getByLabelText("External verification reference"), {
+      target: { value: "my-pending-reference" },
+    });
+    fireEvent.change(screen.getByLabelText("Decision reason"), {
+      target: { value: "My pending reason" },
+    });
+    updated = true;
+    fireEvent.click(screen.getByRole("button", { name: "Refresh approval" }));
+    await screen.findByText("competing-external-reference");
+    expect(
+      screen.getByLabelText("External verification reference"),
+    ).toHaveValue("my-pending-reference");
+    expect(screen.getByLabelText("Decision reason")).toHaveValue(
+      "My pending reason",
+    );
+    expect(request).toHaveBeenLastCalledWith("/customers/workspace/production");
+  });
+  it("reloads exact technical release candidates without changing activation", async () => {
+    let updated = false;
+    const request = vi.fn(async () => ({
+      ...inactive,
+      candidates: updated ? inactive.candidates : [],
+    }));
+    render(
+      <ProductionActivation
+        api={{ request } as unknown as DocumentApi}
+        tenant="workspace"
+        revision={1}
+        busy={false}
+        run={async (operation) => operation()}
+        refresh={async () => {}}
+      />,
+    );
+    await screen.findByText("No eligible production publication");
+    updated = true;
+    fireEvent.click(
+      screen.getByRole("button", { name: "Refresh production status" }),
+    );
+    await screen.findByRole("option", {
+      name: /Synthetic approved publication/,
+    });
+    expect(request).toHaveBeenLastCalledWith("/customers/workspace/production");
+  });
+  it("records and revokes an external workspace decision independently of technical grants and preserves edits when switching language", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const now = Math.floor(Date.now() / 1000);
+    let status: ProductionStatus = {
+      ...inactive,
+      approval_mode: "external",
+      workspace_approval: null,
+      workspace_approval_current: false,
+      blockers: ["WORKSPACE_APPROVAL_REQUIRED"],
+    };
+    const request = vi.fn(async (_path: string, body?: unknown) => {
+      if (body) {
+        const source = body as {
+          revision: number;
+          state: "approved" | "revoked";
+          reference?: string;
+          expires_at?: number;
+          reason: string;
+        };
+        expect(source.revision).toBe(status.workspace_approval?.revision ?? 0);
+        const approval = {
+          revision: source.revision + 1,
+          state: source.state,
+          reference: source.reference ?? status.workspace_approval!.reference,
+          expires_at:
+            source.expires_at ?? status.workspace_approval!.expires_at,
+          approved_by: "trusted-operator",
+          approved_at: now,
+          changed_by: "trusted-operator",
+          changed_at: now,
+          reason: source.reason,
+        };
+        status = {
+          ...status,
+          workspace_approval: approval,
+          workspace_approval_current: source.state === "approved",
+          workspace_approval_events: [
+            {
+              id: String(approval.revision),
+              actor: "trusted-operator",
+              reason: source.reason,
+              created_at: now,
+              approval,
+            },
+          ],
+        };
+      }
+      return status;
+    });
+    const refresh = vi.fn(async () => {});
+    render(
+      <>
+        <LanguageSwitcher />
+        <WorkspaceApproval
+          api={{ request } as unknown as DocumentApi}
+          tenant="workspace"
+          busy={false}
+          run={async (operation) => operation()}
+          refresh={refresh}
+        />
+      </>,
+    );
+    await screen.findByText("Workspace approval required");
+    fireEvent.change(screen.getByLabelText("External verification reference"), {
+      target: { value: "external-case-27" },
+    });
+    fireEvent.change(screen.getByLabelText("Approval expiry"), {
+      target: { value: "2030-01-02T03:04" },
+    });
+    fireEvent.change(screen.getByLabelText("Decision reason"), {
+      target: { value: "Reviewed outside Servinexa" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Français — Passer l’interface en français",
+      }),
+    );
+    expect(screen.getByLabelText("Motif de la décision")).toHaveValue(
+      "Reviewed outside Servinexa",
+    );
+    fireEvent.submit(
+      screen
+        .getByRole("button", { name: "Approuver l’espace" })
+        .closest("form")!,
+    );
+    await screen.findByText("Espace approuvé");
+    expect(request).toHaveBeenLastCalledWith(
+      "/customers/workspace/workspace-approval",
+      expect.objectContaining({
+        revision: 0,
+        state: "approved",
+        reference: "external-case-27",
+      }),
+    );
+    expect(status.grants).toEqual([]);
+    expect(status.production_allowed).toBe(false);
+    fireEvent.change(screen.getByLabelText("Motif de la décision"), {
+      target: { value: "External approval withdrawn" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Révoquer l’approbation de l’espace",
+      }),
+    );
+    await screen.findByText("Approbation de l’espace révoquée");
+    expect(request).toHaveBeenLastCalledWith(
+      "/customers/workspace/workspace-approval",
+      {
+        revision: 1,
+        state: "revoked",
+        reason: "External approval withdrawn",
+      },
+    );
+    expect(refresh).toHaveBeenCalledTimes(2);
+  });
+  it("does not claim a website is live when its current exact-settings fingerprint differs from the grant", async () => {
+    const binding = {
+      id: grant.binding_id,
+      version_id: grant.version_id,
+      enabled: true,
+      name: "Synthetic website",
+      website_chat: {
+        revision: 2,
+        title: "Synthetic",
+        enabled: true,
+        origins: ["https://changed.example.test"],
+        privacy_url: "https://changed.example.test/privacy",
+      },
+    };
+    const request = vi.fn(async (path: string) =>
+      path === "/platform/production"
+        ? {
+            ...inactive,
+            production_allowed: true,
+            state: "active",
+            grants: [grant],
+            candidates: [
+              { ...grant, fingerprint: "b".repeat(64), name: binding.name },
+            ],
+          }
+        : { configured: true, bindings: [binding] },
+    );
+    render(
+      <>
+        <LanguageSwitcher />
+        <WebsiteChatSettings
+          client={{ request } as unknown as ControlClient}
+          appId="synthetic"
+          versions={[{ id: grant.version_id, version: 1 } as StudioVersion]}
+          publisher={false}
+        />
+      </>,
+    );
+    fireEvent.change(await screen.findByLabelText("Website connection"), {
+      target: { value: binding.id },
+    });
+    expect(
+      screen.getByText("Awaiting production approval"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText("Live for approved websites"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Save website connection" }),
+    ).toBeDisabled();
+    expect(
+      (screen.getByLabelText("Website embed code") as HTMLTextAreaElement)
+        .value,
+    ).toContain(`data-binding="${binding.id}"`);
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Français — Passer l’interface en français",
+      }),
+    );
+    expect(
+      screen.getByText(
+        "La modification des connexions Web nécessite le compte développeur de cet espace.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Enregistrer la connexion Web" }),
+    ).toBeDisabled();
+  });
   it("does not display active or mock access when approval refresh fails after a website change", async () => {
     const binding = {
       id: grant.binding_id,
@@ -145,7 +437,7 @@ describe("production activation controls", () => {
       screen.getByRole("button", { name: "Save website connection" }),
     );
     await screen.findByText(
-      "Connection saved. Admin must approve this exact website publication before visitors can chat.",
+      "Connection saved. A platform operator must independently approve this exact website publication before visitors can chat.",
     );
     expect(request).toHaveBeenCalledWith(
       "/connect/apps/synthetic/website-chat",
@@ -246,7 +538,7 @@ describe("production activation controls", () => {
         "sandbox",
       );
       expect(
-        screen.getByText("No business documents required for sandbox testing"),
+        screen.getByText("Build and test your apps in Sandbox"),
       ).toBeInTheDocument();
       expect(
         screen.queryByRole("button", { name: "Business verification" }),
@@ -264,9 +556,7 @@ describe("production activation controls", () => {
       fireEvent.click(screen.getByRole("button", { name: "Create app" }));
       const dialog = await screen.findByRole("dialog");
       expect(
-        within(dialog).getByText(
-          /No business documents required for sandbox testing/,
-        ),
+        within(dialog).getByText(/Build and test your apps in Sandbox/),
       ).toBeInTheDocument();
       fireEvent.click(
         within(dialog).getByRole("button", { name: "Close create app" }),
@@ -279,7 +569,7 @@ describe("production activation controls", () => {
       });
       expect(screen.getByRole("button", { name: "Create app" })).toBeDisabled();
       expect(
-        screen.getByRole("button", { name: "Business verification" }),
+        screen.getByRole("button", { name: "Production access" }),
       ).toBeEnabled();
       expect(
         screen.getByRole("button", {
@@ -293,7 +583,7 @@ describe("production activation controls", () => {
       ).not.toBeInTheDocument();
       expect(
         screen.getByText(
-          /Verify once per workspace, not per app, version or channel/,
+          "Only a Servinexa operator can make an app live in Production.",
         ),
       ).toBeInTheDocument();
       expect(
@@ -311,7 +601,7 @@ describe("production activation controls", () => {
       );
       expect(
         screen.getByText(
-          /La vérification est unique par espace client, et non par application, version ou canal/,
+          "Seul un opérateur Servinexa peut mettre une application en production.",
         ),
       ).toBeInTheDocument();
       expect(
@@ -365,7 +655,7 @@ describe("production activation controls", () => {
       />,
     );
     await screen.findByText("Production inactive");
-    fireEvent.change(screen.getByLabelText("External verification reference"), {
+    fireEvent.change(screen.getByLabelText("Release review reference"), {
       target: { value: "synthetic-case-01" },
     });
     fireEvent.change(screen.getByLabelText("Activation expiry"), {
@@ -445,6 +735,12 @@ describe("production activation controls", () => {
   });
   it("does not expose production chat for an ungranted publication or switch to mock bindings", async () => {
     const client = {
+      sandboxTestRouting: vi.fn(async () => ({
+        available: false,
+        bindings: [],
+        versions: [],
+        application_id: null,
+      })),
       bindings: vi.fn(async () => ({
         items: [
           {

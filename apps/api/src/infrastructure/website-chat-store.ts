@@ -14,6 +14,7 @@ import type {
   WebsiteSession,
   WebsiteChatStore,
 } from "../application/website-chat.js";
+import type { MeterConversation } from "./runtime-meter.js";
 
 export class PostgresWebsiteChatStore implements WebsiteChatStore {
   private readonly key: Buffer;
@@ -21,6 +22,7 @@ export class PostgresWebsiteChatStore implements WebsiteChatStore {
   constructor(
     private readonly pool: Pool,
     key: Uint8Array,
+    private readonly meter?: MeterConversation,
   ) {
     if (key.length !== 32)
       throw new Error("Website chat encryption key required");
@@ -123,8 +125,10 @@ export class PostgresWebsiteChatStore implements WebsiteChatStore {
           [id],
         )
       ).rows[0];
+      let admitted = !!current;
       const result = await work(current, async (row) => {
-        if (!current) {
+        if (row.id !== id) throw new ControlRejected(403, "FORBIDDEN");
+        if (!admitted) {
           await client.query("SELECT pg_advisory_xact_lock(770617)");
           const limits = (
             await client.query(
@@ -141,6 +145,22 @@ export class PostgresWebsiteChatStore implements WebsiteChatStore {
             Number(limits.recent) >= 20
           )
             throw new ControlRejected(429, "WEBSITE_CHAT_QUOTA");
+          if (this.meter) {
+            const publication = (await client.query<{
+              tenant_id: string; application_id: string; version_id: string;
+            }>(
+              `SELECT a.tenant_id,a.id AS application_id,b.version_id
+               FROM connect_bindings b JOIN studio_applications a ON a.id=b.application_id
+               WHERE b.id=$1 AND coalesce(a.document::jsonb->>'environment','production')='production'
+                 AND b.document::jsonb->>'execution_mode'='production'`,
+              [row.binding_id],
+            )).rows[0];
+            if (!publication) throw new ControlRejected(409, "PRODUCTION_EXECUTION_DENIED");
+            await this.meter(client, {
+              ...publication, binding_id: row.binding_id,
+              conversation_id: id, channel: "web_chat", surface: "website",
+            });
+          }
         }
         await client.query(
           `INSERT INTO servinexa_website_sessions(id,binding_id,origin,fingerprint,locale,created_at,expires_at,payload)
@@ -156,6 +176,7 @@ export class PostgresWebsiteChatStore implements WebsiteChatStore {
             row.payload,
           ],
         );
+        admitted = true;
       });
       await client.query("COMMIT");
       return result;

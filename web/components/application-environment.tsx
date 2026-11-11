@@ -52,11 +52,10 @@ export function EnvironmentSelect({
   );
 }
 
-export const sandboxGuidance =
-  "No business documents required for sandbox testing";
+export const sandboxGuidance = "Build and test your apps in Sandbox";
 export const sandboxScope =
-  "Create, save and publish sandbox versions, then run mock Studio preview. No public channels, real providers or external API calls.";
+  "Create, save and publish Sandbox versions. Preview workflows with mock data. When configured, explicitly test provider APIs using isolated credentials and bounded usage. Channels and Production need separate approval.";
 export const productionGuidance =
-  "Workspace business verification and separate Servinexa approval are required for production. Verify once per workspace, not per app, version or channel; current status is rechecked. Publication does not authorize execution.";
+  "Only a Servinexa operator can make an app live in Production.";
 export const providerGuidance =
   "Complete provider onboarding and contracts directly with your channel provider. Servinexa validates technical connections and production authorization.";

@@ -57,6 +57,19 @@ documents record historical scope, not today's deployment status.
 
 - Enforce tenant/app scope and role permissions server-side. Never trust a
   frontend-supplied tenant or use customer credentials for operator actions.
+- Expose one customer Developer account, not a customer role catalogue or required
+  team setup. It uses existing internal `admin` permissions; do not rename stored
+  roles or elevate legacy `editor`/`viewer` memberships. Servinexa `operator`
+  access and independent platform approvals remain separate. Business personas
+  and external parties do not require extra accounts; channel end users do not
+  need Studio roles.
+- Servinexa is a workflow orchestration platform, not a CRM or ERP. Keep personas as
+  business responsibilities; commercial features concern workspace terms,
+  acceptance, activation and billing/usage, not leads, opportunities, pipelines,
+  contact management, campaigns, sales forecasting or commissions.
+  Do not expand platform billing into general accounting, procurement,
+  inventory, HR or other ERP modules. Integrate with customer business systems
+  through approved generic capabilities instead of rebuilding them.
 - Keep working edits, saved drafts and immutable publications distinct.
   Preview, restore, AI proposals and saving never automatically publish.
   Draft deletion is audited and never deletes publication/audit history.

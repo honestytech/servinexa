@@ -121,3 +121,52 @@ dependency/secret/static scanning; targeted security review; signed-webhook test
 session/CSRF/origin protection; generic resource authorization/replay tests; retention
 verification and documented incident response. No exploitable findings or legal
 certification are asserted by this planning document.
+
+## Dependency advisory gate — 2026-11-10
+
+GitHub advisory metadata re-fetched with `gh api` at **2026-11-11 01:39 UTC**
+(2026-11-10 19:39 UTC−6) contained **36 open Dependabot alert records**
+(6 critical, 12 high, 16 moderate,
+2 low), including duplicate advisories across manifests/locks. These are not
+36 verified exploitable findings; no exploit testing or alert dismissal occurred.
+Local fixes were rechecked on source `9c1e544` plus the uncommitted remediation,
+not inferred from GitHub's still-open alert state.
+
+| Boundary | Alert records | Source remediation / remaining gate |
+| --- | --- | --- |
+| Shipped Node production | #1–10, #13–18, #20, #23–27 | Fastify **5.12.5** and AJV **8.20.0**, including Fastify's transitive AJV paths, replace affected versions in the canonical pnpm lock. |
+| Development/build-only | #11–12, #19, #21–22, #28–30 | Vitest and `@vitest/mocker` **4.1.12**; tinypool removed from the canonical tree. Advisory fixes require the bounded Vitest 3→4 upgrade; its worker `execArgv` configuration was migrated without changing browser-storage behavior. |
+| Development/build-only, blocked | #31 | Minimatch **10.2.6** remains through ESLint, `@eslint/config-array` and typescript-eslint. Advisory GHSA-g3hv-75wg-m249 fixes **11.0.1+**; published 10.x remains 10.2.6. Latest ESLint 10.14.0, config-array 0.23.5 and typescript-estree 8.72.2 all require `^10` ranges. No compatible fixed resolution, arbitrary override or suppression. Await supported upstream ranges or separately qualify a bounded parent upgrade. |
+| Obsolete npm source, removed | #32–36 | Removed exactly `web/package-lock.json`. Canonical CI/image builds use root `pnpm-lock.yaml`; Python oracles never install frontend dependencies, and frozen deployment-wrapper tests simulate Docker. Only historical, already unqualified npm Docker/Compose recipes referenced this stale lock. Their unsupported rebuild boundary is explicit in the [retirement guide](../legacy-retirement.md); no deployment image, recipe or Python reference was deleted. |
+| Frozen Python reference | No alerts in this snapshot | Requirements and oracles unchanged. Canonical production stages contain Node, not Python; CI installs Python only for differential/reference coverage. Absence of alerts does not establish safety. |
+
+The canonical API image uses `pnpm deploy --prod`; frontends copy Next standalone
+output. Production dependency-tree inspection excludes Vitest, mocker, tinypool
+and minimatch. Development/CI risks still count. Deployment images and legacy
+reference recipes were not changed or rebuilt.
+
+Minimatch source review at **19:10 UTC** found ESLint/config-array matchers passing
+`{ dot: true }`, and typescript-estree's optional `allowDefaultProject` matcher
+doing the same. Installed minimatch defaults `optimizationLevel` to **1**; the
+advisory's amplification path is enabled at **≥2**. No inspected callsite enables
+it, and repository lint patterns come from checked-in scripts/configuration, not
+tenant-authored Runtime input. This bounds observed exposure, not a declaration
+of non-exploitability or a substitute for patching. Preserve isolated,
+time-bounded CI (currently 30 minutes, `contents: read`, no production credentials);
+do not accept tenant-supplied glob patterns or enable aggressive optimization in
+lint tooling. Recheck upstream patch ranges before dependency updates.
+
+Locally, **35 alert records are addressed; 1 remains** (#31). GitHub still
+reports the original 36 until reviewed changes are pushed and re-scanned;
+no live remediation is claimed. Full per-alert metadata, registry constraints
+and installed/production trees are retained in the session's
+`files/dependency-triage/` artifacts, not in application configuration.
+
+Fresh validation at **2026-11-11 01:40 UTC**: package/API build, 34
+HTTP/auth/reference/deployment-boundary tests, 64 frontend unit tests and targeted
+ESLint passed. The earlier frontend typecheck also passed. No further dependency
+install or manifest change was required for this recheck. Before release, run
+canonical `pnpm verify`, full Studio unit tests, both frontend builds/typechecks
+and existing CI parity/browser jobs. The enterprise-access/security umbrella
+remains open: fine-grained RBAC, service identities and credential rotation
+are separate unfinished gates.

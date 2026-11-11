@@ -1,7 +1,7 @@
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { ApiError, type JsonApi } from "@servinexa/api-client";
-import type { CommercialPlan, SandboxUsage } from "@servinexa/contracts";
+import type { BillingStatus, CommercialPlan, SandboxUsage } from "@servinexa/contracts";
 import BillingUsageView from "../components/billing-usage";
 import SandboxUsageView from "../components/sandbox-usage";
 import LanguageSwitcher from "../components/language-switcher";
@@ -55,7 +55,8 @@ const invoice = {
 function commercialTransport({
   configured = true,
   count = 1,
-}: { configured?: boolean; count?: number } = {}) {
+  status = {},
+}: { configured?: boolean; count?: number; status?: Partial<BillingStatus> } = {}) {
   const request = vi.fn(async (path: string) => {
     if (path === "/billing/config")
       return { configured, collection_enabled: false };
@@ -75,6 +76,7 @@ function commercialTransport({
       entitlement: { state: "active", period },
       production_allowed: true,
       blocker: null,
+      ...status,
     };
   });
   return { request, api: { request } as JsonApi };
@@ -96,6 +98,23 @@ const usage: SandboxUsage = {
 };
 
 describe("workspace commercial read-only view", () => {
+  it("shows authoritative period totals and budget without deriving them from a page of invoices", async () => {
+    const { api } = commercialTransport({ status: {
+      metering_enabled: true, production_allowed: false, blocker: "BILLING_ALLOWANCE_EXHAUSTED",
+      allowance: { quantity: "1000", managed_quantity: "999", positive_adjustments_minor: "0",
+        included_remaining: "0", overage_quantity: "0", estimated_overage_minor: "0",
+        remaining_spend_minor: "0", blocker: "BILLING_ALLOWANCE_EXHAUSTED" },
+    } });
+    render(<><LanguageSwitcher /><BillingUsageView api={api} tenant="tenant-alpha" /></>);
+    const region = await screen.findByRole("region", { name: "Current period Runtime usage" });
+    expect(region).toHaveTextContent("Recorded conversations this period1,000");
+    expect(region).toHaveTextContent("Automatically metered conversations999");
+    expect(region).toHaveTextContent("Included conversations remaining0");
+    expect(region).toHaveTextContent("Included conversations exhausted.");
+    fireEvent.click(screen.getByRole("button", { name: /^Français/ }));
+    expect(await screen.findByRole("region", { name: "Consommation du Runtime pour la période" }))
+      .toHaveTextContent("Conversations incluses épuisées.");
+  });
   it("uses accepted currency/scale losslessly and never offers payment or purchasing", async () => {
     const { api, request } = commercialTransport();
     render(<BillingUsageView api={api} tenant="tenant-alpha" />);
@@ -320,8 +339,8 @@ describe("Sandbox authoritative quota UX", () => {
   );
 });
 
-describe("operator read-only commercial transport", () => {
-  it("requires verified operator identity, preserves server authority and never forwards billing writes", async () => {
+describe("operator commercial transport", () => {
+  it("requires verified operator identity, preserves server authority and rejects arbitrary billing writes", async () => {
     const fetcher = vi.fn(
       async (url: string) =>
         new Response(

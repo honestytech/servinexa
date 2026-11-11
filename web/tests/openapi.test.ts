@@ -1,0 +1,273 @@
+import { readFileSync } from "node:fs";
+import { expect, it } from "vitest";
+import {
+  canonicalJson,
+  parseExperienceDraft,
+  parseJson,
+  type ExperienceDocument,
+  validatePayload,
+  type ObjectSchema,
+} from "@servinexa/contracts";
+import { apiTemplate } from "../lib/api-templates";
+import { randomMockResponse } from "../lib/mock-values";
+import {
+  compileOpenApi,
+  importOpenApiOperation,
+  readOpenApi,
+} from "../lib/openapi";
+import {
+  apiInputReadiness,
+  requireApiInputs,
+} from "../lib/api-input-readiness";
+
+const yaml = readFileSync("../demos/external-request.openapi.yaml", "utf8");
+const demo = JSON.parse(
+  readFileSync("../demos/api-directed-process.mock.json", "utf8"),
+);
+const document = (): ExperienceDocument => ({
+  definition: canonicalJson(parseExperienceDraft(demo.experience)),
+  capabilities: canonicalJson(demo.capabilities, false),
+  canvas: { positions: {}, names: {} },
+});
+
+it("validates request/response templates against their imported contract without changing it", () => {
+  const source = readOpenApi(yaml);
+  const { capability } = compileOpenApi(source, source.operations[0]!);
+  const before = canonicalJson(capability);
+  expect(apiTemplate('{"status":"accepted"}', capability.outputs)).toBe(
+    '{"status":"accepted"}',
+  );
+  expect(
+    apiTemplate('{"external_reference":"SYNTHETIC-001"}', capability.inputs),
+  ).toContain("SYNTHETIC-001");
+  expect(() =>
+    apiTemplate('{"status":"unsupported"}', capability.outputs),
+  ).toThrow();
+  expect(() =>
+    apiTemplate('{"unknown":"value"}', capability.outputs),
+  ).toThrow();
+  expect(() =>
+    apiTemplate('{"status":{"nested":true}}', capability.outputs),
+  ).toThrow();
+  expect(() => apiTemplate("{}", capability.inputs)).toThrow();
+  expect(canonicalJson(capability)).toBe(before);
+});
+
+it("generates valid mock outputs within enum, zero-length string, float and exact int64 constraints", () => {
+  const schema: ObjectSchema = {
+    type: "object",
+    additionalProperties: false,
+    required: ["status", "reference", "amount", "ratio", "enabled", "empty"],
+    properties: {
+      status: { type: "string", maxLength: 8, enum: ["accepted", "review"] },
+      reference: { type: "string", minLength: 20, maxLength: 20 },
+      empty: { type: "string", maxLength: 0 },
+      amount: {
+        type: "integer",
+        minimum: 9223372036854775805n,
+        maximum: 9223372036854775807n,
+      },
+      ratio: { type: "number", minimum: -0.5, maximum: 0.5 },
+      enabled: { type: "boolean" },
+    },
+  };
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const response = parseJson(randomMockResponse(schema));
+    expect(() =>
+      validatePayload(schema, response as Record<string, never>),
+    ).not.toThrow();
+    expect(response).toMatchObject({
+      reference: expect.stringMatching(/^[A-Z2-9]{20}$/),
+      empty: "",
+    });
+  }
+});
+
+it("imports an OpenAPI YAML operation, local response references, authentication and required variables without fabricated values", () => {
+  const source = readOpenApi(yaml);
+  const imported = compileOpenApi(source, source.operations[0]!);
+  expect(imported.capability).toMatchObject({
+    id: "getExternalRequest",
+    contract_version: "1.0",
+    inputs: {
+      required: ["external_reference"],
+      properties: { locale: { enum: ["en", "fr"] } },
+    },
+    outputs: {
+      required: ["status"],
+      properties: { status: { enum: ["accepted", "review"] } },
+    },
+    execution: {
+      method: "GET",
+      path: "/external-requests/{external_reference}",
+    },
+  });
+  expect(imported.connection).toMatchObject({
+    baseUrl: "https://provider.test/v1",
+    auth: "bearer",
+    locations: { external_reference: "path", locale: "query" },
+  });
+  const next = importOpenApiOperation(document(), imported.capability);
+  const definition = parseExperienceDraft(parseJson(next.definition));
+  expect(definition.variables.external_reference).toEqual({
+    type: "string",
+    sensitivity: "internal",
+    persistence: "conversation",
+    min_length: 1,
+    max_length: 64,
+  });
+  expect(definition.variables.external_reference).not.toHaveProperty("default");
+  expect(definition.capability_refs.getExternalRequest).toEqual({
+    id: "getExternalRequest",
+    version: "1.0",
+  });
+  expect(
+    JSON.parse(importOpenApiOperation(next, imported.capability).capabilities),
+  ).toHaveLength(2);
+});
+
+it("imports JSON request bodies with exact int64 limits and does not weaken safety on reimport", () => {
+  const source = readOpenApi(`{
+    "openapi":"3.1.0","info":{"title":"Payments","version":"2.1.4"},
+    "paths":{"/payments":{"post":{"operationId":"createPayment",
+      "requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","required":["amount"],
+        "properties":{"amount":{"type":"integer","format":"int64","minimum":1,"maximum":9223372036854775807}}}}}},
+      "responses":{"201":{"description":"Payment created","content":{"application/json":{"schema":{"type":"object",
+        "required":["reference"],"properties":{"reference":{"type":"string","maxLength":64}}}}}}}
+    }}}
+  }`);
+  const imported = compileOpenApi(source, source.operations[0]!);
+  expect(imported.capability.inputs.properties.amount!.maximum).toBe(
+    9223372036854775807n,
+  );
+  expect(imported.connection.locations).toEqual({ amount: "body" });
+  const strict = {
+    ...imported.capability,
+    policy: {
+      effect: "write" as const,
+      risk: "R3" as const,
+      confirmation_required: true,
+    },
+  };
+  const first = importOpenApiOperation(document(), strict);
+  const next = importOpenApiOperation(first, imported.capability);
+  expect(
+    (parseJson(next.capabilities) as (typeof strict)[]).find(
+      (item) => item.id === strict.id,
+    )!.policy,
+  ).toEqual(strict.policy);
+});
+
+it.each([
+  [
+    yaml.replace(
+      "#/components/schemas/RequestStatus",
+      "https://provider.test/schema.json",
+    ),
+    /references/,
+  ],
+  [
+    yaml.replace(
+      "type: string\n            minLength",
+      "type: array\n            minLength",
+    ),
+    /scalar/,
+  ],
+  [yaml.replace("scheme: bearer", "scheme: digest"), /authentication/],
+])(
+  "reports unsupported contracts rather than silently dropping constraints",
+  (text, error) => {
+    const source = readOpenApi(text);
+    expect(() => compileOpenApi(source, source.operations[0]!)).toThrow(error);
+  },
+);
+
+it("rejects a route bypassing required collection even when a collect step exists elsewhere", () => {
+  const value = document();
+  const definition = parseExperienceDraft(parseJson(value.definition));
+  definition.entry = "start";
+  definition.nodes.start = {
+    type: "menu",
+    message: "request",
+    choices: [
+      { id: "1", label: "Collect", target: "request" },
+      { id: "2", label: "Bypass", target: "decide" },
+    ],
+  };
+  value.definition = canonicalJson(definition);
+  expect(
+    apiInputReadiness(value).find(
+      (item) => item.node === "decide" && item.field === "reference",
+    )?.ready,
+  ).toBe(false);
+  expect(() => requireApiInputs(value)).toThrow(/every route/);
+  definition.nodes.start.choices.pop();
+  value.definition = canonicalJson(definition);
+  expect(apiInputReadiness(value).every((item) => item.ready)).toBe(true);
+  expect(() => requireApiInputs(value)).not.toThrow();
+});
+
+it("does not mistake declarations, optional mapped inputs or incompatible defaults for collected values", () => {
+  const value = document();
+  const definition = parseExperienceDraft(parseJson(value.definition));
+  definition.entry = "decide";
+  value.definition = canonicalJson(definition);
+  expect(() => requireApiInputs(value)).toThrow();
+  definition.variables.reference!.default = "EXPLICIT-123";
+  value.definition = canonicalJson(definition);
+  expect(() => requireApiInputs(value)).not.toThrow();
+  definition.variables.reference = {
+    type: "boolean",
+    sensitivity: "internal",
+    persistence: "conversation",
+    default: true,
+  };
+  value.definition = canonicalJson(definition);
+  expect(() => requireApiInputs(value)).toThrow();
+});
+
+it("does not treat a failed or optional API output as guaranteed input to the next API", () => {
+  const value = document();
+  const definition = parseExperienceDraft(parseJson(value.definition));
+  const next = definition.nodes.decide;
+  if (next?.type !== "action") throw new Error("Missing action fixture");
+  const capability = {
+    ...demo.capabilities[0],
+    id: "preload",
+    inputs: {
+      type: "object",
+      properties: {},
+      required: [],
+      additionalProperties: false,
+    },
+  };
+  definition.capability_refs.preload = {
+    id: "preload",
+    version: capability.contract_version,
+  };
+  definition.nodes.preload = {
+    ...next,
+    capability: "preload",
+    inputs: {},
+    outputs: { message: "reference" },
+    success: "decide",
+    failure: "decide",
+  };
+  delete definition.nodes.preload.routing;
+  definition.entry = "preload";
+  value.capabilities = canonicalJson([...demo.capabilities, capability], false);
+  value.definition = canonicalJson(definition);
+  expect(
+    apiInputReadiness(value).find((item) => item.node === "decide")?.ready,
+  ).toBe(false);
+  definition.nodes.preload.failure = "failed";
+  value.definition = canonicalJson(definition);
+  expect(
+    apiInputReadiness(value).find((item) => item.node === "decide")?.ready,
+  ).toBe(true);
+  capability.outputs = { ...capability.outputs, required: ["next_node"] };
+  value.capabilities = canonicalJson([...demo.capabilities, capability], false);
+  expect(
+    apiInputReadiness(value).find((item) => item.node === "decide")?.ready,
+  ).toBe(false);
+});

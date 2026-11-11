@@ -11,6 +11,7 @@ import {
   type ControlVerifier,
   type AuthExchange,
 } from "../application/control-plane.js";
+import { serviceTokenPattern } from "../application/service-access.js";
 import type {
   AuthPortal,
   GoogleAuthConfiguration,
@@ -326,6 +327,7 @@ export class GoogleControlIdentity implements ControlVerifier {
   isCredential(value: string) {
     return (
       opaque.test(value) ||
+      serviceTokenPattern.test(value) ||
       /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(value)
     );
   }

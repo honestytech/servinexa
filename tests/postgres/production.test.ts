@@ -32,6 +32,10 @@ import { PostgresChannelStore } from "../../apps/api/src/infrastructure/channel-
 import { ProductionRuntime } from "../../apps/api/src/infrastructure/production-runtime.js";
 import { PostgresInvocationJournal } from "../../apps/api/src/infrastructure/postgres-journal.js";
 import { PostgresPrivateDocuments } from "../../apps/api/src/infrastructure/private-documents.js";
+import {
+  contextCapability,
+  contextExperience,
+} from "../fixtures/channel-context.js";
 
 describe("scoped production Web Chat on owned PostgreSQL", () => {
   let fixture: Awaited<ReturnType<typeof controlSystem>>,
@@ -114,17 +118,81 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
       "operator",
       activation(changes),
     );
+  const workspaceApproval = (
+    changes: object = {},
+    role: keyof typeof tokens = "operator",
+  ) =>
+    request("/platform/tenants/default/workspace-approval", role, {
+      revision: 0,
+      state: "approved",
+      reference: "synthetic-external-workspace-001",
+      expires_at: now + 1200,
+      reason: "Synthetic decision reviewed outside Servinexa",
+      ...changes,
+    });
   const start = (id = "synthetic-conversation") =>
     request("/channels/web-chat/conversations", "admin", {
       binding_id: binding.id,
       client_id: id,
       locale: "en",
     });
-  const websiteSystem = async () => {
+  let commercialProvisioned = false;
+  const websiteSystem = async (commercial = false) => {
+    if (commercial && !commercialProvisioned) {
+      for (const migration of [
+        "billing/0001_invoice_ledger",
+        "billing/0002_period_indexes",
+        "billing/0003_runtime_usage",
+        "billing/0004_invoice_snapshots",
+        "commercial/0001_workspace_commercial",
+      ])
+        await fixture.pool.query(
+          readFileSync(`apps/api/migrations/${migration}.sql`, "utf8"),
+        );
+      const digest = (migration: string) =>
+        createHash("sha256")
+          .update(readFileSync(`apps/api/migrations/${migration}.sql`, "utf8"))
+          .digest("hex");
+      await fixture.pool.query(
+        "CREATE TABLE servinexa_billing_metadata(singleton boolean PRIMARY KEY,digest text NOT NULL)",
+      );
+      await fixture.pool.query(
+        "INSERT INTO servinexa_billing_metadata VALUES(true,$1)",
+        [digest("billing/0001_invoice_ledger")],
+      );
+      await fixture.pool.query(
+        "CREATE TABLE servinexa_billing_migrations(version text PRIMARY KEY,digest text NOT NULL)",
+      );
+      for (const version of [
+        "0002_period_indexes",
+        "0003_runtime_usage",
+        "0004_invoice_snapshots",
+      ])
+        await fixture.pool.query(
+          "INSERT INTO servinexa_billing_migrations VALUES($1,$2)",
+          [version, digest("billing/" + version)],
+        );
+      await fixture.pool.query(
+        "CREATE TABLE servinexa_commercial_metadata(singleton boolean PRIMARY KEY,digest text NOT NULL)",
+      );
+      await fixture.pool.query(
+        "INSERT INTO servinexa_commercial_metadata VALUES(true,$1)",
+        [digest("commercial/0001_workspace_commercial")],
+      );
+      commercialProvisioned = true;
+    }
     const enhanced = createProductionPlatform(fixture.pool, {
       ...config,
-      documents: { retentionDays: 365 },
       websiteChat: true,
+      ...(commercial
+        ? {
+            billing: {
+              enforceProductionAdmission: true,
+              meterManagedConversations: true,
+            },
+            commercialOnboarding: true,
+          }
+        : {}),
     });
     const auth = (
       path: string,
@@ -144,60 +212,6 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
     await fixture.pool.query(
       "UPDATE customer_onboarding SET status='draft',revision=1,review_due_at=NULL WHERE customer_id='default'",
     );
-    await enhanced.app.inject({
-      method: "PUT",
-      url: "/control/api/platform/onboarding",
-      headers: { authorization: "Bearer " + tokens.admin },
-      payload: { revision: 1, profile },
-    });
-    for (const [index, category] of [
-      "business_registration",
-      "representative_authorization",
-    ].entries()) {
-      expect(
-        (
-          await enhanced.app.inject({
-            method: "POST",
-            url: `/control/api/platform/onboarding/documents?category=${category}&revision=${index + 2}`,
-            headers: {
-              authorization: "Bearer " + tokens.admin,
-              "content-type": "application/pdf",
-            },
-            payload: Buffer.from("%PDF-1.7\nsynthetic website original\n%%EOF"),
-          })
-        ).statusCode,
-      ).toBe(200);
-    }
-    expect(
-      (await auth("/platform/onboarding/submit", { revision: 4 })).statusCode,
-    ).toBe(200);
-    expect(
-      (
-        await auth(
-          "/platform/tenants/default/review",
-          {
-            revision: 5,
-            status: "under_review",
-            reason: "Synthetic original review",
-          },
-          "operator",
-        )
-      ).statusCode,
-    ).toBe(200);
-    expect(
-      (
-        await auth(
-          "/platform/tenants/default/review",
-          {
-            revision: 6,
-            status: "approved",
-            reason: "Synthetic original review complete",
-            review_due_at: now + 1200,
-          },
-          "operator",
-        )
-      ).statusCode,
-    ).toBe(200);
     const settings = {
       enabled: true,
       title: "Synthetic company",
@@ -412,6 +426,7 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
       "UPDATE customer_members SET role='viewer' WHERE id=$1",
       ["3".repeat(32)],
     );
+    expect((await workspaceApproval()).statusCode).toBe(200);
   });
   afterAll(async () => {
     vi.unstubAllEnvs();
@@ -419,7 +434,461 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
     await fixture?.app.close();
     await fixture?.pool.end();
   });
-  it("allows document-free sandbox testing but requires original approved KYC and separate production publication approval", async () => {
+  it("routes allowlisted channel users to a pinned mock-only Sandbox without changing approved Production or trusting caller context", async () => {
+    const admin = await system.control.options.identity.verify(tokens.admin);
+    const source = await fixture.control.workspace(
+      seedActor,
+      appId,
+      (workspace) =>
+        workspace.versions.find((version) => version.id === versionId)!,
+    );
+    const sandbox = await system.control.createApplication(
+      admin,
+      "Channel testers",
+      "",
+      "sandbox",
+    );
+    const initial = await system.control.saveDraft(admin, sandbox.id, {
+      ...system.control.document(source),
+      title: "Production source",
+      base_version: 0,
+    });
+    const original = await system.control.publish(
+      admin,
+      sandbox.id,
+      initial.id,
+      initial.revision,
+    );
+    const promotion = await system.control.environments.promote(
+      admin,
+      sandbox.id,
+      {
+        version_id: original.id,
+        reason: "Synthetic tester routing fixture",
+      },
+    );
+    const live = await system.control.publish(
+      admin,
+      promotion.application.id,
+      promotion.draft.id,
+      promotion.draft.revision,
+    );
+    const physical = await system.channels.bind(
+      admin,
+      promotion.application.id,
+      {
+        channel: "web_chat",
+        version_id: live.id,
+        name: "Tester fixture",
+      },
+    );
+    expect(
+      (
+        await activate({
+          grants: [{ binding_id: physical.id, version_id: live.id }],
+        })
+      ).statusCode,
+    ).toBe(200);
+    await system.control.integration(admin, sandbox.id, {
+      name: "Context HTTP mock",
+      mode: "mock",
+      capability: canonicalJson(contextCapability),
+      response: canonicalJson({ reference: "sandbox-only" }),
+      configuration: "{}",
+    });
+    const candidate = await system.control.saveDraft(admin, sandbox.id, {
+      definition: canonicalJson(contextExperience),
+      capabilities: canonicalJson([contextCapability]),
+      canvas: { positions: {}, names: {} },
+      title: "Sandbox candidate",
+      base_version: 1,
+    });
+    const target = await system.control.publish(
+      admin,
+      sandbox.id,
+      candidate.id,
+      candidate.revision,
+    );
+    const path = `/connect/apps/${promotion.application.id}/bindings/${physical.id}/sandbox-test-routing`;
+    const change = {
+      revision: 0,
+      enabled: true,
+      application_id: sandbox.id,
+      version_id: target.id,
+      expires_at: now + 600,
+      add_user_ids: [admin.actor_id],
+      remove_tester_ids: [] as string[],
+    };
+    const configure = (payload: object, role: keyof typeof tokens = "admin") =>
+      system.app.inject({
+        method: "PUT",
+        url: "/control/api" + path,
+        headers: { authorization: "Bearer " + tokens[role] },
+        payload,
+      });
+    const begin = (
+      clientId: string,
+      role: keyof typeof tokens = "admin",
+      extra = {},
+    ) =>
+      request("/channels/web-chat/conversations", role, {
+        binding_id: physical.id,
+        client_id: clientId,
+        locale: "en",
+        ...extra,
+      });
+    expect((await configure(change, "colleague")).statusCode).toBe(403);
+    expect((await configure(change, "outsider")).statusCode).toBe(404);
+    expect(
+      (await configure({ ...change, application_id: appId })).statusCode,
+    ).toBe(422);
+    const configured = await configure(change);
+    expect(configured.statusCode).toBe(200);
+    const rule = configured.json<ChannelBinding>().sandbox_test_routing!;
+    expect(canonicalJson(rule)).not.toContain(admin.actor_id);
+    expect(rule.testers[0]!.id).toMatch(/^usr_[a-f0-9]{64}$/);
+    expect((await configure(change)).json()).toEqual({
+      error: "TEST_ROUTING_CONFLICT",
+    });
+    expect(
+      (
+        await begin("spoofed-context", "admin", {
+          context: { channel: "ussd", user_id: "spoofed" },
+        })
+      ).statusCode,
+    ).toBe(422);
+
+    const sandboxStart = await begin("listed");
+    expect(sandboxStart.statusCode).toBe(200);
+    const tester = sandboxStart.json<ChannelConversation>();
+    expect(tester).toMatchObject({
+      version_id: target.id,
+      mode: "mock",
+      interaction: { message: "Sandbox menu." },
+      context: {
+        channel: "web_chat",
+        user_id: rule.testers[0]!.id,
+        conversation_id: tester.id,
+      },
+    });
+    const otherConversation = (
+      await begin("listed-again")
+    ).json<ChannelConversation>();
+    expect(otherConversation.context?.user_id).toBe(tester.context?.user_id);
+    expect(otherConversation.context?.conversation_id).not.toBe(
+      tester.context?.conversation_id,
+    );
+    const production = await begin("unlisted", "colleague");
+    expect(production.statusCode).toBe(200);
+    expect(production.json<ChannelConversation>()).toMatchObject({
+      version_id: live.id,
+      mode: "production",
+      interaction: { message: "Choose an option." },
+    });
+    expect(
+      (
+        await request(
+          `/channels/web-chat/conversations/${tester.id}`,
+          "colleague",
+        )
+      ).statusCode,
+    ).toBe(404);
+
+    expect(
+      (
+        await configure({
+          ...change,
+          revision: 1,
+          enabled: false,
+          add_user_ids: [],
+          remove_tester_ids: [rule.testers[0]!.id],
+        })
+      ).statusCode,
+    ).toBe(200);
+    expect((await begin("removed")).json<ChannelConversation>()).toMatchObject({
+      version_id: live.id,
+      mode: "production",
+    });
+    const completed = await request(
+      `/channels/web-chat/conversations/${tester.id}/messages`,
+      "admin",
+      {
+        message_id: "tester-continue",
+        sequence: 1,
+        input: { type: "selection", choice_id: "1" },
+      },
+    );
+    expect(completed.statusCode).toBe(200);
+    expect(completed.json<ChannelConversation>()).toMatchObject({
+      version_id: target.id,
+      mode: "mock",
+      context: tester.context,
+      interaction: {
+        type: "end",
+        message: "Sandbox response.",
+        data: { reference: "sandbox-only" },
+      },
+    });
+    expect(
+      (
+        await configure({
+          ...change,
+          revision: 2,
+          add_user_ids: [tester.context!.user_id],
+        })
+      ).statusCode,
+    ).toBe(200);
+    await system.control.workspace(
+      admin,
+      promotion.application.id,
+      (workspace) => {
+        workspace.bindings.find(
+          (item) => item.id === physical.id,
+        )!.sandbox_test_routing!.expires_at = now - 1;
+      },
+      true,
+      true,
+    );
+    expect(
+      (await begin("expired-rule")).json<ChannelConversation>(),
+    ).toMatchObject({ version_id: live.id, mode: "production" });
+    expect(
+      (await configure({ ...change, revision: 3, add_user_ids: [] }))
+        .statusCode,
+    ).toBe(200);
+    await system.control.lifecycle.change(admin, sandbox.id, {
+      state: "paused",
+      revision: 0,
+      version_id: target.id,
+      reason: "Synthetic paused target",
+    });
+    expect((await begin("paused-target")).json()).toEqual({
+      error: "APP_PAUSED",
+    });
+    expect(
+      (
+        await begin("paused-target-unlisted", "colleague")
+      ).json<ChannelConversation>().mode,
+    ).toBe("production");
+    expect(
+      (
+        await request(
+          `/channels/web-chat/conversations/${otherConversation.id}`,
+        )
+      ).json<ChannelConversation>().version_id,
+    ).toBe(target.id);
+    expect(
+      (
+        await configure({
+          ...change,
+          revision: 4,
+          enabled: false,
+          add_user_ids: [],
+        })
+      ).statusCode,
+    ).toBe(200);
+    expect(
+      (await begin("disabled-paused")).json<ChannelConversation>().mode,
+    ).toBe("production");
+    const audit = await system.control.workspace(
+      admin,
+      promotion.application.id,
+      (workspace) => workspace.audit,
+    );
+    expect(
+      canonicalJson(
+        audit.flatMap((item) =>
+          item.tester_routing ? [item.tester_routing] : [],
+        ),
+      ),
+    ).not.toContain(admin.actor_id);
+    await system.control.workspace(
+      admin,
+      sandbox.id,
+      (workspace) => {
+        workspace.app.status = "archived";
+      },
+      true,
+      true,
+    );
+    expect(
+      await system.control.testerRouting.settings(
+        admin,
+        promotion.application.id,
+      ),
+    ).toMatchObject({
+      available: true,
+      versions: [],
+    });
+    expect(
+      (
+        await configure({
+          ...change,
+          revision: 5,
+          enabled: false,
+          add_user_ids: [],
+        })
+      ).statusCode,
+    ).toBe(200);
+  });
+  it("persists scoped external approval with CAS and immutable audit, without modifying historical evidence or granting technical access", async () => {
+    const history = (
+      await fixture.pool.query(
+        "SELECT profile,status,revision,review_due_at FROM customer_onboarding WHERE customer_id='default'",
+      )
+    ).rows;
+    const documents = (
+      await fixture.pool.query(
+        "SELECT * FROM customer_documents WHERE customer_id='default' ORDER BY id",
+      )
+    ).rows;
+    expect((await workspaceApproval({ revision: 1 }, "admin")).statusCode).toBe(
+      403,
+    );
+    expect(
+      (await workspaceApproval({ revision: 1 }, "outsider")).statusCode,
+    ).toBe(403);
+    expect(
+      (
+        await workspaceApproval({
+          revision: 1,
+          reference: "https://user:secret@example.test/",
+        })
+      ).statusCode,
+    ).toBe(422);
+    expect(
+      (await workspaceApproval({ revision: 1, expires_at: now - 1 }))
+        .statusCode,
+    ).toBe(422);
+    const changes = { revision: 1, reference: "external-reviewed-case-002" };
+    const concurrent = await Promise.all([
+      workspaceApproval(changes),
+      workspaceApproval(changes),
+    ]);
+    expect(concurrent.map((item) => item.statusCode).sort()).toEqual([
+      200, 409,
+    ]);
+    const status = concurrent
+      .find((item) => item.statusCode === 200)!
+      .json<ProductionStatus>();
+    expect(status).toMatchObject({
+      approval_mode: "external",
+      workspace_approval_current: true,
+      production_allowed: false,
+      state: "inactive",
+      revision: 0,
+      grants: [],
+      workspace_approval: { revision: 2, reference: changes.reference },
+    });
+    const operator = await system.control.options.identity.verify(
+      tokens.operator,
+    );
+    expect(status.workspace_approval!.approved_by).toBe(operator.actor_id);
+    expect(status.workspace_approval!.approved_at).toBeGreaterThanOrEqual(now);
+    expect(
+      status.workspace_approval_events?.some(
+        (event) =>
+          event.approval.revision === 2 && event.actor === operator.actor_id,
+      ),
+    ).toBe(true);
+    expect(
+      (
+        await fixture.pool.query(
+          "SELECT profile,status,revision,review_due_at FROM customer_onboarding WHERE customer_id='default'",
+        )
+      ).rows,
+    ).toEqual(history);
+    expect(
+      (
+        await fixture.pool.query(
+          "SELECT * FROM customer_documents WHERE customer_id='default' ORDER BY id",
+        )
+      ).rows,
+    ).toEqual(documents);
+    const replacement = createProductionPlatform(fixture.pool, config);
+    try {
+      const restoredActor = await replacement.control.options.identity.verify(
+        tokens.operator,
+      );
+      const restored = await replacement.production.status(
+        restoredActor,
+        "default",
+      );
+      expect(restored.workspace_approval).toEqual(status.workspace_approval);
+      expect(restored.grants).toEqual([]);
+    } finally {
+      await replacement.app.close();
+    }
+  });
+  it("fails closed for missing or expired external approval even with legacy approved evidence", async () => {
+    await fixture.pool.query(
+      "DELETE FROM servinexa_production_activations WHERE customer_id='default'",
+    );
+    expect((await request("/platform/production")).json()).toMatchObject({
+      workspace_approval: null,
+      workspace_approval_current: false,
+      blockers: ["WORKSPACE_APPROVAL_REQUIRED"],
+    });
+    expect((await activate()).statusCode).toBe(409);
+    expect((await workspaceApproval()).statusCode).toBe(200);
+    await fixture.pool.query(
+      "UPDATE servinexa_production_activations SET document=jsonb_set(document::jsonb,'{workspace_approval,expires_at}','1')::text WHERE customer_id='default'",
+    );
+    expect((await activate()).statusCode).toBe(409);
+  });
+  it("preserves legacy technical records without treating their old verification as external approval", async () => {
+    const legacy = {
+      revision: 4,
+      state: "active",
+      onboarding_revision: 7,
+      verification_digest: "original-legacy-verification-digest",
+      evidence_ref: "original-legacy-evidence-ref",
+      expires_at: now + 600,
+      grants: [
+        {
+          binding_id: binding.id,
+          version_id: versionId,
+          fingerprint: "legacy-fingerprint",
+        },
+      ],
+    };
+    const bytes = JSON.stringify(legacy);
+    await fixture.pool.query(
+      "UPDATE servinexa_production_activations SET document=$1 WHERE customer_id='default'",
+      [bytes],
+    );
+    expect((await request("/platform/production")).json()).toMatchObject({
+      workspace_approval: null,
+      production_allowed: false,
+      revision: 4,
+    });
+    expect(
+      (
+        await fixture.pool.query(
+          "SELECT document FROM servinexa_production_activations WHERE customer_id='default'",
+        )
+      ).rows[0].document,
+    ).toBe(bytes);
+    expect((await workspaceApproval()).statusCode).toBe(200);
+    const stored = JSON.parse(
+      (
+        await fixture.pool.query(
+          "SELECT document FROM servinexa_production_activations WHERE customer_id='default'",
+        )
+      ).rows[0].document,
+    );
+    const { workspace_approval: approved, ...original } = stored;
+    expect(original).toEqual(legacy);
+    expect(approved.reference).toBe("synthetic-external-workspace-001");
+    expect(
+      (await request("/platform/production")).json().production_allowed,
+    ).toBe(false);
+    expect((await activate({ revision: 4 })).json()).toMatchObject({
+      production_allowed: true,
+      revision: 5,
+    });
+  });
+  it("allows document-free sandbox testing but requires current workspace and separate publication approval", async () => {
     const { enhanced, approve } = await websiteSystem();
     const call = (path: string, payload?: object) =>
       enhanced.app.inject({
@@ -430,9 +899,9 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
       });
     try {
       expect((await approve()).statusCode).toBe(200);
-      await fixture.pool.query(
-        "UPDATE customer_onboarding SET status='draft' WHERE customer_id='default'",
-      );
+      expect(
+        (await workspaceApproval({ revision: 1, state: "revoked" })).statusCode,
+      ).toBe(200);
       const created = await call("/studio/apps", {
         name: "Unverified sandbox customer",
         description: "",
@@ -498,9 +967,7 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
           })
         ).json(),
       ).toEqual({ error: "PRODUCTION_VERIFICATION_REQUIRED" });
-      await fixture.pool.query(
-        "UPDATE customer_onboarding SET status='approved' WHERE customer_id='default'",
-      );
+      expect((await workspaceApproval({ revision: 2 })).statusCode).toBe(200);
       const verification = (
         await fixture.pool.query(
           "SELECT revision,status,review_due_at FROM customer_onboarding WHERE customer_id='default'",
@@ -563,14 +1030,20 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
       expect(
         (await call("/platform/production")).json<ProductionStatus>()
           .production_allowed,
-      ).toBe(true);
+      ).toBe(false);
       await fixture.pool.query(
         "UPDATE customer_documents SET expires_at=$1 WHERE customer_id='default'",
         [now - 1],
       );
       expect(
-        (await call(`/studio/apps/${sandbox.id}/promotions`, promotion)).json(),
-      ).toEqual({ error: "PRODUCTION_VERIFICATION_REQUIRED" });
+        (
+          await call("/studio/apps", {
+            name: "Production with expired historical documents",
+            description: "",
+            environment: "production",
+          })
+        ).statusCode,
+      ).toBe(201);
       expect(
         (await call(`/studio/apps/${sandbox.id}/simulations`, document)).json()
           .mode,
@@ -579,7 +1052,7 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
       await enhanced.app.close();
     }
   });
-  it("does not accept metadata-only verification when private production documents are unavailable", async () => {
+  it("does not accept legacy metadata-only verification as external workspace approval", async () => {
     const outsider = await system.control.options.identity.verify(
       tokens.outsider,
     );
@@ -629,6 +1102,9 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
       "Metadata-only production denial",
       "",
     );
+    expect(
+      (await workspaceApproval({ revision: 1, state: "revoked" })).statusCode,
+    ).toBe(200);
     const result = await system.app.inject({
       method: "POST",
       url: `/control/api/studio/apps/${sandbox.id}/promotions`,
@@ -638,9 +1114,9 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
         reason: "Metadata cannot authorize production",
       },
     });
-    expect(result.statusCode).toBe(503);
+    expect(result.statusCode).toBe(403);
     expect(result.json()).toEqual({
-      error: "PRODUCTION_DOCUMENTS_UNAVAILABLE",
+      error: "PRODUCTION_VERIFICATION_REQUIRED",
     });
   });
   it("isolates app availability from other production grants and cannot resume suspended production", async () => {
@@ -1343,7 +1819,7 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
       await enhanced.app.close();
     }
   });
-  it("completes real private-document onboarding and review before activation, without accepting metadata-only evidence", async () => {
+  it("preserves historical private-document lifecycle without making it a Production prerequisite", async () => {
     const enhanced = createProductionPlatform(fixture.pool, {
       ...config,
       documents: { retentionDays: 365 },
@@ -1365,9 +1841,7 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
         ...(payload ? { payload } : {}),
       });
     try {
-      expect((await send("/production")).json().blockers).toContain(
-        "DOCUMENTS_REQUIRED",
-      );
+      expect((await send("/production")).json().blockers).toEqual([]);
       await fixture.pool.query(
         "DELETE FROM customer_documents WHERE customer_id='default'",
       );
@@ -1529,7 +2003,7 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
           )
         ).statusCode,
       ).toBe(200);
-      expect((await send("/production")).json().production_allowed).toBe(false);
+      expect((await send("/production")).json().production_allowed).toBe(true);
       expect(
         (
           await fixture.pool.query(
@@ -1631,14 +2105,12 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
       error: "PRODUCTION_NOT_ALLOWED",
     });
   });
-  it("requires approved verification, valid documents, a bound administrator and bounded attested grants", async () => {
-    await fixture.pool.query(
-      "UPDATE customer_onboarding SET status='under_review' WHERE customer_id='default'",
-    );
+  it("requires external workspace approval, a bound developer and bounded attested grants, not documents", async () => {
+    expect(
+      (await workspaceApproval({ revision: 1, state: "revoked" })).statusCode,
+    ).toBe(200);
     expect((await activate()).statusCode).toBe(409);
-    await fixture.pool.query(
-      "UPDATE customer_onboarding SET status='approved' WHERE customer_id='default'",
-    );
+    expect((await workspaceApproval({ revision: 2 })).statusCode).toBe(200);
     await fixture.pool.query(
       "UPDATE customer_members SET identity=NULL WHERE id=$1",
       ["1".repeat(32)],
@@ -1661,7 +2133,7 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
       "UPDATE customer_documents SET expires_at=$1 WHERE customer_id='default'",
       [now - 1],
     );
-    expect((await activate()).statusCode).toBe(409);
+    expect((await activate()).statusCode).toBe(200);
   });
   it("runs real, durable canonical turns without mock invocations and survives application replacement", async () => {
     expect((await activate()).json<ProductionStatus>().production_allowed).toBe(
@@ -1849,27 +2321,27 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
     });
     expect((await activate({ revision: 2 })).json().revision).toBe(3);
   });
-  it("rechecks expiry, document hashes, verification changes, bound membership and publication configuration", async () => {
+  it("rechecks external approval expiry, reference, revision, bound membership and publication configuration", async () => {
     await activate();
     const conversation = (
       await start("revalidation-production")
     ).json<ChannelConversation>();
     for (const [mutation, restore] of [
       [
-        `UPDATE customer_onboarding SET review_due_at=1 WHERE customer_id='default'`,
-        `UPDATE customer_onboarding SET review_due_at=${now + 1200} WHERE customer_id='default'`,
+        `UPDATE servinexa_production_activations SET document=jsonb_set(document::jsonb,'{workspace_approval,expires_at}','1')::text WHERE customer_id='default'`,
+        `UPDATE servinexa_production_activations SET document=jsonb_set(document::jsonb,'{workspace_approval,expires_at}','${now + 1200}')::text WHERE customer_id='default'`,
       ],
       [
-        `UPDATE customer_documents SET sha256='${"b".repeat(64)}' WHERE customer_id='default'`,
-        `UPDATE customer_documents SET sha256='${"a".repeat(64)}' WHERE customer_id='default'`,
+        `UPDATE servinexa_production_activations SET document=jsonb_set(document::jsonb,'{workspace_approval,reference}','"changed-reference"')::text WHERE customer_id='default'`,
+        `UPDATE servinexa_production_activations SET document=jsonb_set(document::jsonb,'{workspace_approval,reference}','"synthetic-external-workspace-001"')::text WHERE customer_id='default'`,
       ],
       [
-        `UPDATE customer_documents SET retention_until=1 WHERE customer_id='default'`,
-        `UPDATE customer_documents SET retention_until=${now + 2000} WHERE customer_id='default'`,
+        `UPDATE servinexa_production_activations SET document=jsonb_set(document::jsonb,'{workspace_approval,state}','"revoked"')::text WHERE customer_id='default'`,
+        `UPDATE servinexa_production_activations SET document=jsonb_set(document::jsonb,'{workspace_approval,state}','"approved"')::text WHERE customer_id='default'`,
       ],
       [
-        "UPDATE customer_onboarding SET revision=8 WHERE customer_id='default'",
-        "UPDATE customer_onboarding SET revision=7 WHERE customer_id='default'",
+        "UPDATE servinexa_production_activations SET document=jsonb_set(document::jsonb,'{workspace_approval,revision}','2')::text WHERE customer_id='default'",
+        "UPDATE servinexa_production_activations SET document=jsonb_set(document::jsonb,'{workspace_approval,revision}','1')::text WHERE customer_id='default'",
       ],
       [
         `UPDATE customer_members SET role='viewer' WHERE id='${"1".repeat(32)}'`,
@@ -1905,58 +2377,242 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
         .statusCode,
     ).toBe(403);
   });
-  it("orders suspension behind an already authorized turn and denies every subsequent turn", async () => {
-    await activate();
-    const publication = (await new PostgresChannelStore(
-      fixture.pool,
-      "production",
-    ).publication(binding.id))!;
-    const actor = await system.control.options.identity.verify(tokens.admin);
-    let enter!: () => void, release!: () => void;
-    const entered = new Promise<void>((resolve) => {
-      enter = resolve;
-    });
-    const held = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const order: string[] = [];
-    const turn = system.production.execute(publication, actor, async () => {
-      enter();
-      await held;
-      order.push("turn");
-    });
-    await entered;
-    const suspension = request(
-      "/platform/tenants/default/production",
-      "operator",
-      {
-        revision: 1,
-        state: "suspended",
-        reason: "Synthetic concurrent suspension",
-      },
-    ).then((result) => {
-      order.push("suspension");
-      return result;
-    });
-    try {
-      await vi.waitFor(async () => {
-        const locks = await fixture.pool.query(
-          "SELECT count(*)::int AS count FROM pg_stat_activity WHERE application_name=$1 AND wait_event_type='Lock'",
-          ["servinexa_phase2_" + process.pid],
-        );
-        expect(locks.rows[0].count).toBeGreaterThan(0);
+  it.each(["suspension", "workspace revocation"] as const)(
+    "orders %s behind an authorized turn and denies subsequent work",
+    async (fence) => {
+      await activate();
+      const publication = (await new PostgresChannelStore(
+        fixture.pool,
+        "production",
+      ).publication(binding.id))!;
+      const actor = await system.control.options.identity.verify(tokens.admin);
+      let enter!: () => void, release!: () => void;
+      const entered = new Promise<void>((resolve) => {
+        enter = resolve;
       });
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const order: string[] = [];
+      const turn = system.production.execute(publication, actor, async () => {
+        enter();
+        await held;
+        order.push("turn");
+      });
+      await entered;
+      const suspension = request(
+        fence === "suspension"
+          ? "/platform/tenants/default/production"
+          : "/platform/tenants/default/workspace-approval",
+        "operator",
+        {
+          revision: 1,
+          state: fence === "suspension" ? "suspended" : "revoked",
+          reason: "Synthetic concurrent suspension",
+        },
+      ).then((result) => {
+        order.push("suspension");
+        return result;
+      });
+      try {
+        await vi.waitFor(async () => {
+          const locks = await fixture.pool.query(
+            "SELECT count(*)::int AS count FROM pg_stat_activity WHERE application_name=$1 AND wait_event_type='Lock'",
+            ["servinexa_phase2_" + process.pid],
+          );
+          expect(locks.rows[0].count).toBeGreaterThan(0);
+        });
+      } finally {
+        release();
+      }
+      await turn;
+      expect((await suspension).statusCode).toBe(200);
+      expect(order).toEqual(["turn", "suspension"]);
+      const denied = vi.fn(async () => undefined);
+      await expect(
+        system.production.execute(publication, actor, denied),
+      ).rejects.toThrow("PRODUCTION_NOT_ALLOWED");
+      expect(denied).not.toHaveBeenCalled();
+    },
+  );
+  it("composes workspace offers, customer acceptance and metered website admission without granting technical approval", async () => {
+    expect((await request("/commercial/config")).json()).toEqual({
+      configured: false,
+      collection_enabled: false,
+    });
+    const { enhanced, auth, approve, call } = await websiteSystem(true);
+    try {
+      expect((await auth("/commercial/config")).json()).toEqual({
+        configured: true,
+        collection_enabled: false,
+      });
+      const root = "/commercial/tenants/default";
+      const terms = {
+        revision: 0,
+        legal_name: "Synthetic company",
+        billing_address: "Synthetic address",
+        jurisdiction: "CD",
+        currency: "CDF",
+        minor_unit_exponent: 2,
+        tax_treatment: "Synthetic agreed treatment",
+        payment_terms: "Synthetic invoice-first terms",
+        runtime_placement: "managed_gcp",
+        contract_refs: ["synthetic-agreement"],
+      };
+      expect((await auth(root + "/profile", terms)).statusCode).toBe(403);
+      expect(
+        (await auth(root + "/profile", terms, "operator")).statusCode,
+      ).toBe(200);
+      const offer = {
+        id: "owned-commercial-offer",
+        revision: 1,
+        profile_revision: 1,
+        plan: {
+          id: "owned-commercial-plan",
+          version: "1",
+          currency: "CDF",
+          minor_unit_exponent: 2,
+          subscription_minor: "20",
+          included_usage_quantity: "1",
+          usage_unit_minor: "1",
+          usage_metric: "conversation",
+          overage_enabled: false,
+          overage_spend_cap_minor: "0",
+          subscription_owner: "customer",
+          usage_owner: "customer",
+          terms: "Synthetic agreement only; not a product price",
+          tax_terms: terms.tax_treatment,
+        },
+      };
+      expect((await auth(root + "/offers", offer, "operator")).statusCode).toBe(
+        200,
+      );
+      const activation = {
+        id: "owned-commercial-activation",
+        revision: 3,
+        offer_id: offer.id,
+        state: "active",
+        starts_at: now - 60,
+        ends_at: now + 600,
+        reason: "Synthetic finance approval",
+      };
+      expect(
+        (
+          await auth(
+            root + "/activations",
+            { ...activation, revision: 2 },
+            "operator",
+          )
+        ).json(),
+      ).toEqual({ error: "COMMERCIAL_ACCEPTANCE_REQUIRED" });
+      expect(
+        (
+          await auth(
+            root + "/acceptances",
+            { revision: 2, offer_id: offer.id },
+            "operator",
+          )
+        ).statusCode,
+      ).toBe(403);
+      expect(
+        (
+          await auth(
+            root + "/acceptances",
+            { revision: 2, offer_id: offer.id },
+            "outsider",
+          )
+        ).statusCode,
+      ).toBe(403);
+      expect(
+        (await auth(root + "/acceptances", { revision: 2, offer_id: offer.id }))
+          .statusCode,
+      ).toBe(200);
+      const activated = await auth(
+        root + "/activations",
+        activation,
+        "operator",
+      );
+      expect(activated.statusCode, activated.body).toBe(200);
+      expect(activated.json()).toMatchObject({
+        phase: "completed",
+        state: "active",
+      });
+      expect(
+        (await auth(root + "/activations", activation, "operator")).json(),
+      ).toEqual(activated.json());
+      const opening = { client_nonce: "c".repeat(64), locale: "en" };
+      expect((await call("", opening)).statusCode).toBe(403);
+      expect((await approve()).statusCode).toBe(200);
+      const opened = await call("", opening);
+      expect(opened.statusCode, opened.body).toBe(200);
+      const { token, view } = opened.json<{
+        token: string;
+        view: ChannelConversation;
+      }>();
+      expect((await call("", opening)).json()).toEqual(opened.json());
+      expect(
+        (await call("", { ...opening, client_nonce: "d".repeat(64) })).json(),
+      ).toEqual({ error: "BILLING_ALLOWANCE_EXHAUSTED" });
+      expect(
+        (
+          await call(
+            `/${view.id}/messages`,
+            {
+              message_id: "b".repeat(32),
+              sequence: 1,
+              input: { type: "selection", choice_id: "1" },
+            },
+            token,
+          )
+        ).statusCode,
+      ).toBe(200);
+      const sandbox = (
+        await auth("/studio/apps", {
+          name: "Synthetic meter-excluded preview",
+          description: "",
+          environment: "sandbox",
+        })
+      ).json<StudioApplication>();
+      const version = JSON.parse(
+        (
+          await fixture.pool.query(
+            "SELECT document FROM studio_versions WHERE id=$1",
+            [versionId],
+          )
+        ).rows[0].document,
+      ) as StudioVersion;
+      expect(
+        (
+          await auth(`/studio/apps/${sandbox.id}/simulations`, {
+            definition: version.definition,
+            capabilities: version.capabilities,
+            canvas: version.canvas,
+          })
+        ).statusCode,
+      ).toBe(201);
+      expect((await auth("/billing/tenants/default")).json()).toMatchObject({
+        metering_enabled: true,
+        production_allowed: false,
+        allowance: {
+          quantity: "1",
+          managed_quantity: "1",
+          included_remaining: "0",
+        },
+      });
+      expect(
+        (
+          await fixture.pool.query(
+            "SELECT kind,count(*)::int AS count FROM servinexa_billing_records WHERE customer_id='default' AND kind IN ('entitlement','period','usage') GROUP BY kind ORDER BY kind",
+          )
+        ).rows,
+      ).toEqual([
+        { kind: "entitlement", count: 1 },
+        { kind: "period", count: 1 },
+        { kind: "usage", count: 1 },
+      ]);
     } finally {
-      release();
+      await enhanced.app.close();
     }
-    await turn;
-    expect((await suspension).statusCode).toBe(200);
-    expect(order).toEqual(["turn", "suspension"]);
-    const denied = vi.fn(async () => undefined);
-    await expect(
-      system.production.execute(publication, actor, denied),
-    ).rejects.toThrow("PRODUCTION_NOT_ALLOWED");
-    expect(denied).not.toHaveBeenCalled();
   });
   it("rejects synthetic sandbox authority, capability execution and expired internal principals", async () => {
     const actor = {

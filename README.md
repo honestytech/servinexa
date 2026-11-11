@@ -27,6 +27,8 @@ Use Node 26 and the pnpm version pinned in `package.json`. PostgreSQL tools
 (`initdb`, `pg_ctl`, `psql`) must be available for database/browser fixtures.
 Python reference tests additionally require the project's `.venv`; it is not
 part of the deployed application.
+The root `pnpm-lock.yaml` is authoritative for every Node workspace; run installs
+from the repository root, not with npm or a frontend-local lockfile.
 
 ```bash
 pnpm install --frozen-lockfile

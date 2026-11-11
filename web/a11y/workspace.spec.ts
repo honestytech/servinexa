@@ -58,7 +58,7 @@ async function mockApi(page: Page, role = "admin") {
 
 async function login(page: Page, role = "admin") {
   await mockApi(page, role);
-  await page.goto("/");
+  await page.goto("/login");
   await page.getByLabel("Customer-service bearer token").fill("a11y-test-token");
   await page.getByRole("button", { name: "Connect workspace" }).click();
   await expect(page.getByRole("heading", { name: "My apps." })).toBeVisible();
@@ -93,7 +93,7 @@ async function audit(page: Page, name: string) {
 
 test("flag-only language controls retain tooltips, keyboard access and responsive targets", async ({ page }) => {
   await mockApi(page);
-  await page.goto("/");
+  await page.goto("/login");
   const english = page.getByRole("button", { name: "English — Switch interface to English", exact: true });
   const french = page.getByRole("button", { name: "Français — Passer l’interface en français", exact: true });
   for (const button of [english, french]) {
@@ -133,7 +133,7 @@ test("Fluent badges distinguish status, keep unknown states neutral and wrap lon
     { id: "failed", status: "dead", attempts: 5, next_attempt_at: null, last_error: "Test failure" },
     { id: "unknown", status: "future_state", attempts: 0, next_attempt_at: null, last_error: null },
   ] } }));
-  await page.goto("/");
+  await page.goto("/login");
   await page.getByLabel("Customer-service bearer token").fill("a11y-test-token");
   await page.getByRole("button", { name: "Connect workspace" }).click();
   await expect(page.getByRole("button", { name: "Open workspace for Accessibility test app" })).toBeEnabled();
@@ -236,7 +236,7 @@ test("record tables support server pagination and sorting on desktop and mobile"
 
 test("all workspace screens pass automated accessibility checks", async ({ page }) => {
   await mockApi(page);
-  await page.goto("/");
+  await page.goto("/login");
   await audit(page, "login");
   await page.getByLabel("Customer-service bearer token").fill("a11y-test-token");
   await page.getByRole("button", { name: "Connect workspace" }).click();
@@ -255,7 +255,7 @@ test("all workspace screens pass automated accessibility checks", async ({ page 
 
 test("all customer screens localize in French and preserve menu edits and preference", async ({ page }) => {
   await mockApi(page);
-  await page.goto("/");
+  await page.goto("/login");
   await page.getByRole("button", { name: "Français — Passer l’interface en français" }).click();
   await expect(page.locator("html")).toHaveAttribute("lang", "fr");
   await audit(page, "french-login");
@@ -1457,7 +1457,7 @@ test("viewer screens pass accessibility checks", async ({ page }) => {
 
 test("keyboard skip link, dialog return focus and inspector tabs work", async ({ page }) => {
   await mockApi(page);
-  await page.goto("/");
+  await page.goto("/login");
   await page.keyboard.press("Tab");
   await expect(page.getByRole("link", { name: "Skip to main content" })).toBeFocused();
   await page.keyboard.press("Enter");
@@ -1584,7 +1584,7 @@ test("reduced motion is respected", async ({ page }) => {
 
 test("readable text scales to 200% without clipping controls or overflowing pages", async ({ page }) => {
   await mockApi(page);
-  await page.goto("/");
+  await page.goto("/login");
   const token = page.getByLabel("Customer-service bearer token");
   const normalSize = await token.evaluate(element => parseFloat(getComputedStyle(element).fontSize));
   expect(normalSize).toBeGreaterThanOrEqual(16);

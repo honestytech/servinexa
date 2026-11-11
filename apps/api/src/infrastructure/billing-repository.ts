@@ -1,5 +1,5 @@
 import type { Pool, PoolClient } from "pg";
-import type { BillingRecord, WorkspaceEntitlement } from "@servinexa/contracts";
+import type { BillingRecord, BillingUsageTotals, ControlIdentity, WorkspaceEntitlement } from "@servinexa/contracts";
 import type {
   BillingEntitlementReader,
   BillingReader,
@@ -46,6 +46,14 @@ function billingReader(client: PoolClient, tenant: string): BillingReader {
     },
     latestEntitlement: scopedBillingEntitlementReader(client, tenant)
       .latestEntitlement,
+    usageTotals: async (period) => {
+      const row = (await client.query<BillingUsageTotals>(
+        `SELECT quantity::text,managed_quantity::text,positive_adjustments_minor::text
+         FROM servinexa_billing_usage_totals WHERE customer_id=$1 AND period_id=$2`,
+        [tenant, period],
+      )).rows[0];
+      return row ?? { quantity: "0", managed_quantity: "0", positive_adjustments_minor: "0" };
+    },
     list: async (kind, offset, limit) =>
       (
         await client.query(
@@ -56,7 +64,10 @@ function billingReader(client: PoolClient, tenant: string): BillingReader {
   };
 }
 export class PostgresBillingRepository implements BillingRepository {
-  constructor(private readonly pool: Pool) {}
+  constructor(
+    private readonly pool: Pool,
+    private readonly validateActor?: (actor: ControlIdentity, client: PoolClient) => Promise<void>,
+  ) {}
   async read<T>(
     tenant: string,
     work: (reader: BillingReader) => Promise<T>,
@@ -88,6 +99,22 @@ export class PostgresBillingRepository implements BillingRepository {
     try {
       await client.query("BEGIN");
       await client.query("SET LOCAL lock_timeout='3s'");
+      const result = await this.withClient(client, tenant, work);
+      await client.query("COMMIT");
+      return result;
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+  // The caller owns the transaction; session admission shares its atomic commit.
+  async withClient<T>(
+    client: PoolClient,
+    tenant: string,
+    work: (tx: BillingTransaction) => Promise<T>,
+  ): Promise<T> {
       // Separate from onboarding row locks: production admission may already hold those.
       await client.query(
         "SELECT pg_advisory_xact_lock(hashtextextended($1,770618))",
@@ -100,6 +127,8 @@ export class PostgresBillingRepository implements BillingRepository {
         throw new ControlRejected(404, "CUSTOMER_NOT_FOUND");
       const tx: BillingTransaction = {
         ...billingReader(client, tenant),
+        ...(this.validateActor ? { revalidateActor: (actor: ControlIdentity) =>
+          this.validateActor!(actor, client) } : {}),
         append: async (record) => {
           if (record.tenant_id !== tenant)
             throw new ControlRejected(403, "FORBIDDEN");
@@ -153,14 +182,6 @@ export class PostgresBillingRepository implements BillingRepository {
           };
         },
       };
-      const result = await work(tx);
-      await client.query("COMMIT");
-      return result;
-    } catch (error) {
-      await client.query("ROLLBACK");
-      throw error;
-    } finally {
-      client.release();
-    }
+      return work(tx);
   }
 }

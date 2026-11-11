@@ -18,9 +18,15 @@ import {
 import { registerPublicWebsiteChat } from "./http/website-chat.js";
 import type { WebsiteChat } from "./application/website-chat.js";
 import type { BillingService } from "./application/billing.js";
+import type { CommercialOnboardingService } from "./application/commercial-onboarding.js";
+import type { SandboxHttp } from "./infrastructure/sandbox-http.js";
+import type { ProviderOnboarding } from "./infrastructure/provider-onboarding.js";
 
 export interface LocalPlatformOptions {
+  providerOnboarding?: ProviderOnboarding;
+  sandboxHttp?: SandboxHttp;
   billing?: BillingService;
+  commercialOnboarding?: CommercialOnboardingService;
   websiteChat?: WebsiteChat;
   ussd?: CanonicalUssd;
   carrier?: DevelopmentCarrierIdentity;
@@ -82,6 +88,8 @@ export function createApp(
       statusCode?: number;
       code?: string;
     };
+    if (failure.code === "DATABASE_BUSY")
+      return reply.header("Retry-After", "1").code(503).send({ error: "DATABASE_BUSY" });
     if (failure.validation)
       return reply.code(422).send({ error: "INVALID_REQUEST" });
     if (

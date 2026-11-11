@@ -8,7 +8,7 @@ import type {
   CommercialPlan,
 } from "@servinexa/contracts";
 
-export type CommercialRecordKind = "usage" | "invoice" | "adjustment";
+export type CommercialRecordKind = "usage" | "invoice" | "adjustment" | "invoice_snapshot";
 interface Snapshot {
   configured: boolean;
   status?: BillingStatus;

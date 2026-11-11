@@ -95,13 +95,21 @@ export default function WebsiteChatSettings({
       <MessageBar className="alert error">{t(loadError)}</MessageBar>
     ) : null;
   const binding = bindings.find((item) => item.id === selected);
+  const candidate = production?.candidates.find(
+    (item) =>
+      item.binding_id === binding?.id &&
+      item.version_id === binding?.version_id,
+  );
   const live =
+    binding?.enabled &&
     binding?.website_chat?.enabled &&
     production?.production_allowed &&
+    candidate &&
     production.grants.some(
       (grant) =>
         grant.binding_id === binding.id &&
-        grant.version_id === binding.version_id,
+        grant.version_id === binding.version_id &&
+        grant.fingerprint === candidate.fingerprint,
     );
   const snippet =
     binding && typeof window !== "undefined"
@@ -134,6 +142,16 @@ export default function WebsiteChatSettings({
           "Only listed HTTPS origins are allowed. Sessions expire after 30 minutes, with encrypted storage and bounded traffic.",
         )}
       </p>
+      <p className="muted">
+        {t(
+          "Saving a connection never grants production access. A platform operator must independently approve its exact origins and publication.",
+        )}
+      </p>
+      {!publisher && (
+        <p className="muted">
+          {t("Changing website connections requires this workspace’s developer account.")}
+        </p>
+      )}
       <Label htmlFor={"website-connection-" + appId}>
         {t("Website connection")}
       </Label>
@@ -191,7 +209,7 @@ export default function WebsiteChatSettings({
               onStatus?.(status);
               setNotice(
                 next.website_chat?.enabled
-                  ? "Connection saved. Admin must approve this exact website publication before visitors can chat."
+                  ? "Connection saved. A platform operator must independently approve this exact website publication before visitors can chat."
                   : "Connection paused. Existing visitors are blocked.",
               );
             })

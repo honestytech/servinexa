@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Check, Play, RotateCcw, Settings } from "lucide-react";
+import { RotateCcw, Settings } from "lucide-react";
 import {
   canonicalJson,
   isNavigationChoice,
@@ -28,6 +28,8 @@ import {
   PhoneSessionActions,
 } from "./phone-simulator";
 import { useLocale } from "../lib/i18n";
+import MockResponseFields from "./mock-response-fields";
+import { requireApiInputs } from "../lib/api-input-readiness";
 
 export default function RuntimePhone({
   client,
@@ -35,12 +37,18 @@ export default function RuntimePhone({
   document,
   editable,
   variant = "all",
+  mockResponses,
+  allowRandomMocks = false,
+  mockCapabilities,
 }: {
   client: ControlClient;
   appId: string;
   document: ExperienceDocument;
   editable: boolean;
   variant?: "all" | "phone" | "settings";
+  mockResponses?: Record<string, string>;
+  allowRandomMocks?: boolean;
+  mockCapabilities?: string;
 }) {
   const { t } = useLocale();
   const [simulation, setSimulation] = useState<SimulationResponse | null>(null);
@@ -49,8 +57,27 @@ export default function RuntimePhone({
     [calling, setCalling] = useState(false),
     [error, setError] = useState("");
   const [mock, setMock] = useState("{}");
+  const [mockValid, setMockValid] = useState(false);
   const setNotice = useNotification();
   const generation = useRef(0);
+  const providedMocks = useRef(mockResponses);
+  providedMocks.current = mockResponses;
+  useEffect(() => {
+    if (mockResponses)
+      setMock((current) => {
+        try {
+          return canonicalJson(
+            {
+              ...(parseJson(current) as Record<string, string>),
+              ...mockResponses,
+            },
+            false,
+          );
+        } catch {
+          return current;
+        }
+      });
+  }, [mockResponses]);
   const view = simulation
     ? (parseJson(simulation.view) as { revision: number; outcome: unknown })
     : null;
@@ -69,8 +96,21 @@ export default function RuntimePhone({
   }, [client, document.definition, document.capabilities, appId]);
   async function adopt(response: Promise<SimulationResponse>) {
     const current = generation.current;
-    const result = await response;
-    if (generation.current === current) setSimulation(result);
+    let result = await response;
+    for (let count = 0; count < 128; count++) {
+      if (generation.current !== current) return;
+      setSimulation(result);
+      const next = parseJson(result.view) as {
+        invocation_status?: string;
+        outcome?: { state?: { expected_input?: string } };
+      };
+      if (
+        next.invocation_status !== "ready" ||
+        next.outcome?.state?.expected_input !== "pending"
+      )
+        return;
+      result = await client.execute(appId, result.id);
+    }
   }
   useEffect(() => {
     let active = true;
@@ -84,10 +124,16 @@ export default function RuntimePhone({
           (item) =>
             parseExperience(parseJson(item.definition)).id === definition.id,
         );
-        if (active) setMock(canonicalJson(template?.responses ?? {}, false));
+        if (active)
+          setMock(
+            canonicalJson(
+              { ...template?.responses, ...providedMocks.current },
+              false,
+            ),
+          );
       })
       .catch(() => {
-        if (active) setMock("{}");
+        if (active) setMock(canonicalJson(providedMocks.current ?? {}, false));
       });
     return () => {
       active = false;
@@ -115,7 +161,26 @@ export default function RuntimePhone({
     if (!simulation || !outcome?.interaction || !view) return;
     const current = generation.current;
     const interaction = outcome.interaction;
-    if (interaction.type === "collect") {
+    if (interaction.type === "confirmation") {
+      if (input === "1" && outcome.state?.pending?.request) {
+        await adopt(
+          client.confirm(
+            appId,
+            simulation.id,
+            outcome.state.pending.request.input_digest,
+          ),
+        );
+      } else if (input === "2") {
+        await adopt(
+          client.input(appId, simulation, view.revision, {
+            type: "confirmation",
+            confirmed: false,
+          }),
+        );
+      } else {
+        setError("Enter 1 to confirm or 2 to cancel.");
+      }
+    } else if (interaction.type === "collect") {
       const definition = parseExperience(parseJson(document.definition));
       const navigation = navigationFor(definition, interaction.node_id);
       const value =
@@ -164,6 +229,7 @@ export default function RuntimePhone({
   };
   const start = () =>
     void run(async () => {
+      requireApiInputs(document);
       setCalling(true);
       setInput("");
       await adopt(client.simulate(appId, document));
@@ -173,6 +239,9 @@ export default function RuntimePhone({
       {error && (
         <MessageBar className="alert error" role="alert">
           {t(error)}
+          {error === controlMessage("CONFIGURE_EXACT_MOCK_CAPABILITY") && (
+            <p>{t("Save a mock response in Flow settings > Integrations.")}</p>
+          )}
         </MessageBar>
       )}
       {outcome?.error && (
@@ -232,51 +301,38 @@ export default function RuntimePhone({
                 )}
                 {outcome?.state?.expected_input === "confirmation" && (
                   <>
-                    <p>
-                      {t(
-                        "Review these inputs before confirming the mock write.",
-                      )}
-                    </p>
-                    <pre>
-                      {canonicalJson(
-                        outcome.state.pending?.request.inputs ?? {},
-                        false,
-                      )}
-                    </pre>
-                    <Button
-                      icon={<Check />}
-                      disabled={busy}
-                      onClick={() =>
-                        void run(async () => {
-                          const request = outcome.state?.pending?.request;
-                          if (request && simulation)
-                            await adopt(
-                              client.confirm(
-                                appId,
-                                simulation.id,
-                                request.input_digest,
-                              ),
-                            );
-                        })
-                      }
+                    <p>{t("Review your submission")}</p>
+                    <dl
+                      className="phone-submission-summary"
+                      aria-label={t("Submission summary")}
                     >
-                      {t("Confirm mock operation")}
-                    </Button>
+                      {Object.entries(
+                        outcome.state.pending?.request.inputs ?? {},
+                      ).map(([name, value]) => (
+                        <div key={name}>
+                          <dt>{name}</dt>
+                          <dd>
+                            {typeof value === "string"
+                              ? value
+                              : canonicalJson(value, false)}
+                          </dd>
+                        </div>
+                      ))}
+                    </dl>
+                    <div className="phone-choices">
+                      <div className="phone-choice">
+                        <span>1</span>
+                        <span>{t("Confirm submission")}</span>
+                      </div>
+                      <div className="phone-choice">
+                        <span>2</span>
+                        <span>{t("Cancel submission")}</span>
+                      </div>
+                    </div>
                   </>
                 )}
                 {outcome?.state?.expected_input === "pending" && (
-                  <Button
-                    icon={<Play />}
-                    disabled={busy}
-                    onClick={() =>
-                      void run(async () => {
-                        if (simulation)
-                          await adopt(client.execute(appId, simulation.id));
-                      })
-                    }
-                  >
-                    {t("Execute mock operation")}
-                  </Button>
+                  <p role="status">{t("Processing your request...")}</p>
                 )}
                 {outcome?.interaction?.type === "end" && (
                   <>
@@ -299,7 +355,9 @@ export default function RuntimePhone({
               busy ||
               !editable ||
               (!!simulation &&
-                !["collect", "menu"].includes(outcome?.interaction?.type ?? ""))
+                !["collect", "menu", "confirmation"].includes(
+                  outcome?.interaction?.type ?? "",
+                ))
             }
             onChange={setInput}
             onSend={simulation ? () => void run(send) : start}
@@ -315,7 +373,9 @@ export default function RuntimePhone({
               busy ||
               !editable ||
               (!!simulation &&
-                !["menu", "collect"].includes(outcome?.interaction?.type ?? ""))
+                !["menu", "collect", "confirmation"].includes(
+                  outcome?.interaction?.type ?? "",
+                ))
             }
             onKey={(key) => setInput((value) => value + key)}
           />
@@ -333,28 +393,47 @@ export default function RuntimePhone({
           ).capability_refs,
         ).length > 0 && (
           <details>
-            <summary>{t("Mock capabilities")}</summary>
-            <Label>
-              {t("Mock responses by capability")}
-              <Textarea
-                aria-label={t("Mock responses by capability")}
-                value={mock}
-                disabled={!editable || busy}
-                onChange={(event) => setMock(event.target.value)}
-              />
-            </Label>
+            <summary>
+              {t(
+                variant === "settings" ? "Mock response" : "Mock capabilities",
+              )}
+            </summary>
+            <MockResponseFields
+              randomizable={allowRandomMocks}
+              capabilities={mockCapabilities ?? document.capabilities}
+              value={mock}
+              editable={editable && !busy}
+              onChange={setMock}
+              onValidity={setMockValid}
+            />
+            {variant !== "settings" && (
+              <details className="canvas-options-section">
+                <summary>{t("Advanced mock JSON")}</summary>
+                <Label>
+                  {t("Mock responses by capability")}
+                  <Textarea
+                    aria-label={t("Mock responses by capability")}
+                    value={mock}
+                    disabled={!editable || busy}
+                    onChange={(event) => setMock(event.target.value)}
+                  />
+                </Label>
+              </details>
+            )}
             <Button
               icon={<Settings />}
-              disabled={!editable || busy}
+              disabled={!editable || busy || !mockValid}
               onClick={() =>
                 void run(async () => {
                   const responses = parseJson(mock) as Record<string, string>,
-                    raw = parseJson(document.capabilities);
+                    raw = parseJson(mockCapabilities ?? document.capabilities);
                   if (!Array.isArray(raw))
                     throw new Error("INVALID_CAPABILITIES");
                   for (const value of raw) {
                     const cap = parseCapability(value),
-                      response = responses[cap.id + ":" + cap.contract_version];
+                      response =
+                        responses[cap.id + ":" + cap.contract_version] ??
+                        (cap.outputs.required.length === 0 ? "{}" : undefined);
                     if (typeof response !== "string")
                       throw new Error("INVALID_MOCK_OUTPUT");
                     await client.configureMock(
@@ -368,7 +447,11 @@ export default function RuntimePhone({
                 })
               }
             >
-              {t("Configure mock capabilities")}
+              {t(
+                variant === "settings"
+                  ? "Save mock response"
+                  : "Configure mock capabilities",
+              )}
             </Button>
           </details>
         )}

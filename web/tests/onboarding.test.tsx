@@ -40,48 +40,21 @@ const record: VerificationCase = {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("customer verification", () => {
-  it("saves, uploads original bytes and submits through the canonical backend without selecting an app", async () => {
-    let saved = {
+  it("shows external approval and next steps through the canonical backend without a KYC form or uploads", async () => {
+    const saved = {
       ...record,
-      documents_configured: true,
+      approval_mode: "external",
+      workspace_approval: null,
+      workspace_approval_current: false,
+      documents_configured: false,
       requirements: ["business_registration", "representative_authorization"],
     };
-    vi.stubGlobal("confirm", vi.fn().mockReturnValue(true));
     const fetcher = vi.fn(async (url: string, init: RequestInit) => {
-      expect(url.startsWith("/servinexa-api/control/api/platform/")).toBe(true);
+      expect(init.method ?? "GET").toBe("GET");
       if (url.endsWith("/me"))
         return Response.json({ role: "admin", tenant_id: record.customer_id });
-      if (init.method === "PUT") {
-        const body = JSON.parse(String(init.body));
-        expect(body).toEqual({
-          revision: 1,
-          profile: { ...record.profile, name: "Canonical business" },
-        });
-        saved = { ...saved, profile: body.profile, revision: 2 };
-      } else if (url.includes("/onboarding/documents?")) {
-        expect(init.body).toBeInstanceOf(File);
-        expect(init.headers).toMatchObject({
-          "Content-Type": "application/pdf",
-        });
-        expect(url).toContain("category=business_registration&revision=2");
-        saved = {
-          ...saved,
-          revision: 3,
-          documents: [
-            {
-              id: "a".repeat(32),
-              category: "business_registration",
-              content_type: "application/pdf",
-              size: 20,
-              created_at: 1700000000,
-              expires_at: null,
-            },
-          ],
-        };
-      } else if (url.endsWith("/onboarding/submit")) {
-        expect(JSON.parse(String(init.body))).toEqual({ revision: 3 });
-        saved = { ...saved, status: "submitted", revision: 4 };
-      }
+      if (url.endsWith("/commercial/config"))
+        return Response.json({ configured: false });
       return Response.json(saved);
     });
     vi.stubGlobal("fetch", fetcher);
@@ -92,36 +65,31 @@ describe("customer verification", () => {
         onBack={vi.fn()}
       />,
     );
-    await screen.findByLabelText("Business name");
-    fireEvent.change(screen.getByLabelText("Business name"), {
-      target: { value: "Canonical business" },
-    });
+    await screen.findByText("Workspace approval required");
+    expect(screen.queryByLabelText("Business name")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Document file")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Submit for review" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("Workspace commercial offers"),
+    ).not.toBeInTheDocument();
+    expect(
+      fetcher.mock.calls.some(([url]) => url.includes("/commercial/")),
+    ).toBe(false);
+    expect(
+      screen.getByText(
+        /Build and test in Sandbox. Contact Servinexa when you are ready to go live/,
+      ),
+    ).toBeInTheDocument();
     fireEvent.click(
-      screen.getByRole("button", { name: "Save business profile" }),
+      screen.getByRole("button", {
+        name: "Français — Passer l’interface en français",
+      }),
     );
-    await screen.findByText(
-      "Profile saved. Submit it for review after uploading documents.",
-    );
-    fireEvent.change(screen.getByLabelText("Document file"), {
-      target: {
-        files: [
-          new File(["%PDF-1.7\nsynthetic"], "original.pdf", {
-            type: "application/pdf",
-          }),
-        ],
-      },
-    });
-    fireEvent.submit(
-      screen
-        .getByRole("button", { name: "Upload private document" })
-        .closest("form")!,
-    );
-    await screen.findByRole("listitem", { name: "Private document uploaded." });
-    fireEvent.click(screen.getByRole("button", { name: "Submit for review" }));
-    await screen.findByRole("listitem", {
-      name: "Submitted for operator review.",
-    });
-    expect(screen.getByLabelText("Document file")).toBeDisabled();
+    expect(
+      screen.getByText("Approbation de l’espace requise"),
+    ).toBeInTheDocument();
     expect(
       fetcher.mock.calls.every(
         ([url]) => !url.includes("/admin/api") && !url.includes("/studio/apps"),

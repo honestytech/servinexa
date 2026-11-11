@@ -1,0 +1,509 @@
+"use client";
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { ControlClient } from "@servinexa/api-client";
+import { controlMessage, errorMessage } from "@servinexa/api-client";
+import {
+  canonicalJson,
+  compileOpenApi,
+  parseCapability,
+  parseJson,
+  readOpenApi,
+  type ConnectIntegration,
+  type ExperienceDocument,
+  type OpenApiConnection,
+  type Page,
+  type SandboxHttpPolicy,
+  type SandboxHttpTestResult,
+} from "@servinexa/contracts";
+import { Button, Input, Label, MessageBar, Select } from "./ui";
+import MockResponseFields from "./mock-response-fields";
+import { useLocale } from "../lib/i18n";
+
+type SavedConfiguration = {
+  connector: {
+    base_url: string;
+    auth_type: string;
+    auth_secret?: string;
+    auth_username_secret?: string;
+  };
+  openapi?: { document: string; operation: string };
+};
+
+export default function ApiConnectionSettings({
+  client,
+  appId,
+  document,
+  editable,
+  imported,
+  selectedCapability,
+  environment,
+}: {
+  client: ControlClient;
+  appId: string;
+  document: ExperienceDocument;
+  editable: boolean;
+  imported?: OpenApiConnection;
+  selectedCapability?: string;
+  environment?: "sandbox" | "production";
+}) {
+  const { t } = useLocale();
+  const raw = parseJson(document.capabilities);
+  const capabilities = Array.isArray(raw)
+    ? raw.map(parseCapability).filter((cap) => cap.execution.kind === "http")
+    : [];
+  const cap =
+    capabilities.find(
+      (item) => `${item.id}:${item.contract_version}` === selectedCapability,
+    ) ?? capabilities[0];
+  const key = cap ? `${cap.id}:${cap.contract_version}` : "";
+  const [policy, setPolicy] = useState<SandboxHttpPolicy>();
+  const [integrations, setIntegrations] = useState<ConnectIntegration[]>([]);
+  const matching = cap
+    ? integrations.filter((item) => item.capability === canonicalJson(cap))
+    : [];
+  const [selected, setSelected] = useState("");
+  const saved = matching.find((item) => item.id === selected);
+  const savedConfig = saved
+    ? (parseJson(saved.configuration) as SavedConfiguration)
+    : undefined;
+  const contract = useMemo(() => {
+    if (imported?.capabilityKey === key) return imported;
+    for (const integration of integrations) {
+      if (!cap || integration.capability !== canonicalJson(cap)) continue;
+      try {
+        const evidence = (
+          parseJson(integration.configuration) as SavedConfiguration
+        ).openapi;
+        if (!evidence) continue;
+        const source = readOpenApi(evidence.document);
+        const operation = source.operations.find(
+          (item) => item.key === evidence.operation,
+        );
+        if (operation) return compileOpenApi(source, operation).connection;
+      } catch {
+        continue;
+      }
+    }
+    return undefined;
+  }, [imported, key, integrations, document.capabilities]);
+  const [baseUrl, setBaseUrl] = useState("");
+  const [name, setName] = useState("");
+  const [timeout, setTimeout] = useState("5");
+  const [secret, setSecret] = useState("");
+  const [username, setUsername] = useState("");
+  const [inputs, setInputs] = useState("{}");
+  const [inputsValid, setInputsValid] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState("");
+  const [testId, setTestId] = useState("");
+  const [result, setResult] = useState<SandboxHttpTestResult>();
+  const running = useRef(false),
+    generation = useRef(0);
+  useEffect(() => {
+    let active = true;
+    void Promise.all([
+      client.sandboxHttpPolicy(),
+      client.request<Page<ConnectIntegration>>(
+        `/connect/apps/${appId}/integrations`,
+      ),
+    ])
+      .then(([configured, list]) => {
+        if (!active) return;
+        setPolicy(configured);
+        setIntegrations(list.items.filter((item) => item.mode === "http"));
+      })
+      .catch(() => {
+        if (active) setNotice("Connection unavailable.");
+      });
+    return () => {
+      active = false;
+      generation.current++;
+    };
+  }, [client, appId]);
+  useEffect(() => {
+    generation.current++;
+    setSelected(
+      imported
+        ? ""
+        : (integrations.find(
+            (item) => cap && item.capability === canonicalJson(cap),
+          )?.id ?? ""),
+    );
+    setBaseUrl(contract?.baseUrl ?? "");
+    setName(cap?.description || cap?.id || "");
+    setSecret("");
+    setUsername("");
+    setInputs("{}");
+    setTestId("");
+    setResult(undefined);
+    setNotice("");
+  }, [key, document.capabilities, contract]);
+  const available = !!policy?.enabled && environment === "sandbox";
+  const unresolved =
+    !!testId && !["succeeded", "failed"].includes(result?.status ?? "");
+  const auth = savedConfig?.connector.auth_type ?? contract?.auth ?? "none";
+  async function run(work: (active: () => boolean) => Promise<void>) {
+    if (running.current) return;
+    const current = generation.current;
+    const active = () => current === generation.current;
+    running.current = true;
+    setBusy(true);
+    setNotice("");
+    try {
+      await work(active);
+    } catch (error) {
+      if (active()) setNotice(controlMessage(errorMessage(error)));
+    } finally {
+      running.current = false;
+      setBusy(false);
+    }
+  }
+  return (
+    <details className="canvas-options-section api-connection-settings">
+      <summary>{t("Connection")}</summary>
+      {policy && !available && (
+        <p className="muted small">{t("Real API tests are unavailable.")}</p>
+      )}
+      {notice && <MessageBar role="status">{t(notice)}</MessageBar>}
+      <fieldset disabled={!editable || !available || busy}>
+        {matching.length > 0 && (
+          <Label>
+            {t("Saved endpoint connection")}
+            <Select
+              aria-label={t("Saved endpoint connection")}
+              value={saved?.id ?? ""}
+              onChange={(event) => {
+                setSelected(event.target.value);
+                setSecret("");
+                setUsername("");
+                setInputs("{}");
+                setTestId("");
+                setResult(undefined);
+              }}
+            >
+              <option value="">{t("Configure a new connection")}</option>
+              {matching.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.name}
+                </option>
+              ))}
+            </Select>
+          </Label>
+        )}
+        {!saved && !contract && (
+          <p className="muted small">
+            {t("Import this endpoint’s OpenAPI file to configure it.")}
+          </p>
+        )}
+        {(saved || contract) && (
+          <>
+            <Label>
+              {t("API base URL")}
+              <Input
+                aria-label={t("API base URL")}
+                value={savedConfig?.connector.base_url ?? baseUrl}
+                readOnly={!!saved}
+                maxLength={2048}
+                onChange={(event) => setBaseUrl(event.target.value)}
+              />
+            </Label>
+            <Label>
+              {t("Authentication")}
+              <Input aria-label={t("Authentication")} readOnly value={auth} />
+            </Label>
+            {!saved && contract && (
+              <>
+                <details className="canvas-options-section">
+                  <summary>{t("Options")}</summary>
+                  <Label>
+                    {t("Integration name")}
+                    <Input
+                      aria-label={t("Integration name")}
+                      value={name}
+                      maxLength={120}
+                      onChange={(event) => setName(event.target.value)}
+                    />
+                  </Label>
+                  <Label>
+                    {t("Timeout in seconds")}
+                    <Input
+                      aria-label={t("Timeout in seconds")}
+                      type="number"
+                      min={0.1}
+                      max={10}
+                      step={0.1}
+                      value={timeout}
+                      onChange={(event) => setTimeout(event.target.value)}
+                    />
+                  </Label>
+                </details>
+                <Button
+                  type="button"
+                  disabled={!baseUrl.trim() || !name.trim()}
+                  onClick={() =>
+                    void run(async (active) => {
+                      if (!cap) return;
+                      const origin = new URL(baseUrl).origin;
+                      const egress = policy!.egress.find(
+                        (item) => item.origin === origin,
+                      );
+                      if (
+                        !egress ||
+                        !Number.isFinite(Number(timeout)) ||
+                        Number(timeout) <= 0 ||
+                        Number(timeout) > 10
+                      )
+                        throw new Error("INVALID_HTTP_CONFIGURATION");
+                      const mapping = (location: string) =>
+                        Object.fromEntries(
+                          Object.entries(contract.locations)
+                            .filter(([, value]) => value === location)
+                            .map(([field]) => [field, field]),
+                        );
+                      const configuration = {
+                        openapi: contract.openapi,
+                        connector: {
+                          name: name.trim(),
+                          base_url: baseUrl,
+                          auth_type: auth,
+                          auth_location: "header",
+                          auth_secret:
+                            auth === "none" ? null : "CONNECTOR_API_KEY",
+                          auth_username_secret:
+                            auth === "basic" ? "CONNECTOR_API_USERNAME" : null,
+                          auth_header:
+                            auth === "api_key"
+                              ? contract.header
+                              : "Authorization",
+                          timeout_seconds: Number(timeout),
+                        },
+                        egress,
+                        success_contract: contract.success,
+                        success_statuses: contract.successStatuses,
+                        path_parameters: mapping("path"),
+                        query_parameters: mapping("query"),
+                        body_parameters: mapping("body"),
+                        output_parameters: Object.fromEntries(
+                          Object.keys(cap.outputs.properties).map((field) => [
+                            field,
+                            "/" +
+                              field.replaceAll("~", "~0").replaceAll("/", "~1"),
+                          ]),
+                        ),
+                      };
+                      const payload = canonicalJson(configuration, false);
+                      if (payload.length > 262144) {
+                        if (active())
+                          setNotice(
+                            "Use a smaller OpenAPI file for this connection.",
+                          );
+                        return;
+                      }
+                      const response = await client.configureHttp(
+                        appId,
+                        name.trim(),
+                        canonicalJson(cap),
+                        payload,
+                      );
+                      if (active()) {
+                        setIntegrations((current) => [response, ...current]);
+                        setSelected(response.id);
+                        setNotice("Connection saved.");
+                      }
+                    })
+                  }
+                >
+                  {t("Save API connection")}
+                </Button>
+              </>
+            )}
+            {saved && (
+              <>
+                {auth !== "none" && (
+                  <>
+                    {auth === "basic" && (
+                      <Label>
+                        {t("Test username")}
+                        <Input
+                          aria-label={t("Test username")}
+                          type="password"
+                          autoComplete="new-password"
+                          value={username}
+                          maxLength={4096}
+                          onChange={(event) => setUsername(event.target.value)}
+                        />
+                      </Label>
+                    )}
+                    <Label>
+                      {t(
+                        auth === "basic"
+                          ? "Test password"
+                          : "Test API credential",
+                      )}
+                      <Input
+                        aria-label={t(
+                          auth === "basic"
+                            ? "Test password"
+                            : "Test API credential",
+                        )}
+                        type="password"
+                        autoComplete="new-password"
+                        value={secret}
+                        maxLength={4096}
+                        onChange={(event) => setSecret(event.target.value)}
+                      />
+                    </Label>
+                    <Button
+                      type="button"
+                      disabled={
+                        secret.length < 8 ||
+                        (auth === "basic" && username.length < 8)
+                      }
+                      onClick={() =>
+                        void run(async (active) => {
+                          try {
+                            if (auth === "basic")
+                              await client.sandboxCredential(
+                                appId,
+                                saved.id,
+                                savedConfig!.connector.auth_username_secret!,
+                                username,
+                              );
+                            await client.sandboxCredential(
+                              appId,
+                              saved.id,
+                              savedConfig!.connector.auth_secret!,
+                              secret,
+                            );
+                            if (active()) setNotice("Credentials saved.");
+                          } finally {
+                            if (active()) {
+                              setSecret("");
+                              setUsername("");
+                            }
+                          }
+                        })
+                      }
+                    >
+                      {t("Store test credentials")}
+                    </Button>
+                    <Button
+                      type="button"
+                      onClick={() =>
+                        void run(async (active) => {
+                          await client.sandboxCredential(
+                            appId,
+                            saved.id,
+                            savedConfig!.connector.auth_secret!,
+                            null,
+                          );
+                          if (auth === "basic")
+                            await client.sandboxCredential(
+                              appId,
+                              saved.id,
+                              savedConfig!.connector.auth_username_secret!,
+                              null,
+                            );
+                          if (active()) {
+                            setSecret("");
+                            setUsername("");
+                            setNotice("Credentials removed.");
+                          }
+                        })
+                      }
+                    >
+                      {t("Remove test credentials")}
+                    </Button>
+                  </>
+                )}
+                <details className="canvas-options-section">
+                  <summary>{t("Test this endpoint")}</summary>
+                  <MockResponseFields
+                    direction="inputs"
+                    capabilities={canonicalJson([cap], false)}
+                    value={canonicalJson({ [key]: inputs }, false)}
+                    editable={editable && !busy}
+                    onChange={(text) =>
+                      setInputs(
+                        (parseJson(text) as Record<string, string>)[key] ??
+                          "{}",
+                      )
+                    }
+                    onValidity={setInputsValid}
+                  />
+                  <Button
+                    type="button"
+                    disabled={!inputsValid || unresolved}
+                    onClick={() => {
+                      if (
+                        running.current ||
+                        unresolved ||
+                        !window.confirm(
+                          t(
+                            "Send one real request to this provider’s test API? It may change external test data. No Production grant is created.",
+                          ),
+                        )
+                      )
+                        return;
+                      const id = crypto.randomUUID().replaceAll("-", "");
+                      setTestId(id);
+                      setResult(undefined);
+                      void run(async (active) => {
+                        try {
+                          const response = await client.sandboxHttpTest(
+                            appId,
+                            saved.id,
+                            { test_id: id, confirmed: true, inputs },
+                          );
+                          if (active()) {
+                            setResult(response);
+                            setNotice("Test recorded.");
+                          }
+                        } catch {
+                          if (active())
+                            setNotice(
+                              "Test outcome unknown. Check the same test ID.",
+                            );
+                        }
+                      });
+                    }}
+                  >
+                    {t("Send real Sandbox test")}
+                  </Button>
+                  {testId && (
+                    <>
+                      <p className="small">
+                        {t("Test ID")}: <code>{testId}</code>
+                      </p>
+                      <Button
+                        type="button"
+                        onClick={() =>
+                          void run(async (active) => {
+                            const response = await client.sandboxHttpTestResult(
+                              appId,
+                              saved.id,
+                              testId,
+                            );
+                            if (active()) setResult(response);
+                          })
+                        }
+                      >
+                        {t("Check this test without sending again")}
+                      </Button>
+                    </>
+                  )}
+                  {result && (
+                    <p role="status">
+                      {t("Test status")}: {result.status}
+                    </p>
+                  )}
+                </details>
+              </>
+            )}
+          </>
+        )}
+      </fieldset>
+    </details>
+  );
+}

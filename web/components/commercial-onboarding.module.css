@@ -1,0 +1,47 @@
+.panel {
+  display: grid;
+  gap: 1rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.form {
+  display: grid;
+  gap: 0.75rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+.field {
+  display: grid;
+  gap: 0.35rem;
+  min-width: 0;
+}
+.wide {
+  grid-column: 1 / -1;
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+.facts {
+  display: grid;
+  gap: 0.65rem;
+  margin: 0;
+}
+.facts > div {
+  display: grid;
+  grid-template-columns: minmax(8rem, 1fr) minmax(0, 2fr);
+  gap: 0.75rem;
+}
+.facts dd {
+  margin: 0;
+  white-space: pre-wrap;
+}
+@media (max-width: 40rem) {
+  .facts > div {
+    grid-template-columns: 1fr;
+    gap: 0.25rem;
+  }
+}

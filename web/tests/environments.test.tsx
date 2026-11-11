@@ -253,7 +253,7 @@ describe("canonical sandbox and production workspace", () => {
       "sandbox",
     );
     expect(
-      screen.getByText("No business documents required for sandbox testing"),
+      screen.getByText("Build and test your apps in Sandbox"),
     ).toBeVisible();
     expect(
       screen.queryByRole("button", { name: "Business verification" }),
@@ -316,7 +316,7 @@ describe("canonical sandbox and production workspace", () => {
     ).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Create app" })).toBeDisabled();
     expect(
-      screen.getByRole("button", { name: "Business verification" }),
+      screen.getByRole("button", { name: "Production access" }),
     ).toBeEnabled();
     expect(
       screen.queryByText("production access enabled"),
@@ -425,7 +425,7 @@ describe("canonical sandbox and production workspace", () => {
     ).toBeDisabled();
     expect(
       screen.getByText(
-        "Only tenant admins can promote versions to production.",
+        "Production promotion requires this workspace’s developer account.",
       ),
     ).toBeVisible();
     expect(
@@ -433,7 +433,7 @@ describe("canonical sandbox and production workspace", () => {
     ).toHaveLength(0);
   });
 
-  it("offers mock author preview instead of public channel setup in Sandbox Applications & Actions", async () => {
+  it("offers author preview and scoped integration settings without public channel setup in Sandbox", async () => {
     const fetcher = backend();
     await login();
     await openSandbox();
@@ -452,7 +452,9 @@ describe("canonical sandbox and production workspace", () => {
       within(preview).getByRole("button", { name: "Start preview" }),
     ).toBeEnabled();
     expect(
-      fetcher.mock.calls.some(([url]) => /\/(connect|channels)\//.test(url)),
+      fetcher.mock.calls.some(([url]) =>
+        /\/channels\/|\/bindings(?:\?|$)/.test(url),
+      ),
     ).toBe(false);
   });
 
@@ -501,7 +503,7 @@ describe("canonical sandbox and production workspace", () => {
       expect(error).toHaveTextContent(message);
       if (code === "PRODUCTION_VERIFICATION_REQUIRED")
         expect(
-          within(error).getByRole("button", { name: "Business verification" }),
+          within(error).getByRole("button", { name: "Production access" }),
         ).toBeEnabled();
       expect(
         screen.getByRole("combobox", { name: "Switch app", hidden: true }),
@@ -513,10 +515,10 @@ describe("canonical sandbox and production workspace", () => {
       ).toEqual([`/servinexa-api/control/api/studio/apps/${appId}/promotions`]);
       if (code === "PRODUCTION_VERIFICATION_REQUIRED") {
         fireEvent.click(
-          within(error).getByRole("button", { name: "Business verification" }),
+          within(error).getByRole("button", { name: "Production access" }),
         );
         await screen.findByRole("heading", {
-          name: "Business verification",
+          name: "Production access",
           level: 1,
         });
         fireEvent.click(

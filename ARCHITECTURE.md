@@ -70,6 +70,13 @@ require separate authorization/readiness work. Database/deployment identity and
 signing-key digests are immutable; cosmetic infrastructure renaming must retain
 their exact existing values.
 
+Sandbox has a separate, disabled-by-default
+[bounded HTTPS integration-test path](docs/sandbox-http-integrations.md), not a
+Production executor or channel adapter. It reuses trusted claims and pinned
+transport with isolated encrypted credentials and pre-dispatch durable quotas.
+The phone simulator remains mock-only; provider API fixture evidence does not
+qualify real carrier or messaging channels.
+
 Studio remains hosted on GCP. Only Runtime may eventually run on customer
 premises; the on-premises delivery/package is not implemented. Managed placement
 and environment selection do not bypass production authorization.
@@ -82,6 +89,7 @@ and environment selection do not bypass production authorization.
 - [TypeScript implementation phase records](docs/README.md)
 - [ADRs and decision status](docs/architecture/adr/README.md)
 - [Legacy retirement gates](docs/legacy-retirement.md)
+- [Enterprise scale and persistence](docs/architecture/enterprise-scale-and-persistence.md)
 
 The dated target/GCP architecture documents describe proposals and tradeoffs,
 not the current Debian single-host deployment.

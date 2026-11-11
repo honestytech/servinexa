@@ -9,6 +9,8 @@ import {
   parseInvocationResult,
   parseJson,
   parseState,
+  parseChannelContext,
+  type ChannelContext,
   PythonFloat,
   signResult,
   unsignedResult,
@@ -317,11 +319,16 @@ export class TrustedExecutionService {
     token: unknown,
     conversationId: unknown,
     source: unknown,
+    channelContext?: ChannelContext,
   ): Promise<ConversationView> {
     return this.#boundary(async () => {
       const principal = this.#principal(token),
         cid = identifier(conversationId),
         definition = parseExperience(source);
+      const context =
+        channelContext === undefined
+          ? undefined
+          : parseChannelContext(channelContext);
       this.#clean(definition);
       this.#clean(
         Object.fromEntries(
@@ -346,15 +353,22 @@ export class TrustedExecutionService {
       return this.#journal.transaction("canonical:" + cid, async (tx) => {
         if (await tx.conversationExists(cid)) {
           const row = await this.#load(tx, principal, cid);
-          if (row.definition !== canonicalJson(definition))
+          if (
+            row.definition !== canonicalJson(definition) ||
+            canonicalJson(parseState(parseJson(row.state)).context ?? null) !==
+              canonicalJson(context ?? null)
+          )
             throw new ExecutionRejected("IDEMPOTENCY_CONFLICT");
           return this.#view(tx, row, this.#engine(row));
         }
         const eid = this.#newId();
         const outcome = this.#valid(
-          engine.initialize(
-            definition.schema_version !== "1.0" ? { execution_id: eid } : {},
-          ),
+          engine.initialize({
+            ...(definition.schema_version !== "1.0"
+              ? { execution_id: eid }
+              : {}),
+            ...(context ? { context } : {}),
+          }),
         );
         const now = this.#clock();
         let row: ConversationRow = {

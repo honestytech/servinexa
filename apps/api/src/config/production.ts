@@ -4,6 +4,7 @@ import {
   type SandboxLimits,
 } from "@servinexa/contracts";
 import { validateSandboxLimits } from "../application/sandbox-limits.js";
+import { sandboxHttpConfiguration, type SandboxHttpConfiguration } from "./sandbox-http.js";
 import {
   googleAuthentication,
   studioSignup,
@@ -11,11 +12,18 @@ import {
 } from "./google-auth.js";
 
 export interface ProductionConfig {
+  providerOnboarding?: boolean;
+  sandboxHttp?: SandboxHttpConfiguration;
   google: GoogleAuthConfiguration;
   customerSignup?: boolean;
   documents?: { retentionDays: number };
   websiteChat?: boolean;
-  billing?: { enforceProductionAdmission: boolean };
+  commercialOnboarding?: boolean;
+  runtimeIndexesRequired?: true;
+  billing?: {
+    enforceProductionAdmission: boolean;
+    meterManagedConversations?: boolean;
+  };
   sandboxLimits?: SandboxLimits;
   executionKey: Uint8Array;
   whatsappKey: Uint8Array;
@@ -46,6 +54,7 @@ export function productionConfig(env: NodeJS.ProcessEnv): ProductionConfig {
     );
   const google = googleAuthentication(env);
   if (!google) throw new Error("Google authentication required");
+  const sandboxHttp = sandboxHttpConfiguration(env);
   const keys = ["SERVINEXA_EXECUTION_KEY", "SERVINEXA_WHATSAPP_KEY"].map(
     (name) => {
       if (!/^[a-f0-9]{64}$/.test(env[name] ?? ""))
@@ -59,6 +68,9 @@ export function productionConfig(env: NodeJS.ProcessEnv): ProductionConfig {
   const websiteMode = env.SERVINEXA_WEBSITE_CHAT ?? "disabled";
   const billingMode = env.SERVINEXA_BILLING ?? "disabled";
   const billingAdmission = env.SERVINEXA_BILLING_ADMISSION ?? "disabled";
+  const billingMetering = env.SERVINEXA_BILLING_METERING ?? "disabled";
+  const commercialMode = env.SERVINEXA_COMMERCIAL_ONBOARDING ?? "disabled";
+  const providerMode = env.SERVINEXA_PROVIDER_ONBOARDING ?? "disabled";
   const retentionDays = Number(env.DOCUMENT_RETENTION_DAYS ?? "365");
   const sandboxLimits = validateSandboxLimits({
     applications: Number(
@@ -86,23 +98,34 @@ export function productionConfig(env: NodeJS.ProcessEnv): ProductionConfig {
     !["disabled", "public"].includes(websiteMode) ||
     !["disabled", "invoice_first"].includes(billingMode) ||
     !["disabled", "enforced"].includes(billingAdmission) ||
+    !["disabled", "managed"].includes(billingMetering) ||
+    !["disabled", "workspace"].includes(commercialMode) ||
+    !["disabled", "workspace"].includes(providerMode) ||
     (billingAdmission === "enforced" && billingMode !== "invoice_first") ||
-    (websiteMode === "public" && documentMode !== "private_postgres") ||
+    (billingMetering === "managed" && billingAdmission !== "enforced") ||
+    (commercialMode === "workspace" && billingAdmission !== "enforced") ||
     !Number.isInteger(retentionDays) ||
     retentionDays < 1 ||
     retentionDays > 3650
   )
     throw new Error(
-      "Explicit private document storage and bounded retention required",
+      "Invalid production feature configuration or document retention",
     );
   return {
     google,
+    ...(providerMode === "workspace" ? { providerOnboarding: true } : {}),
+    ...(sandboxHttp ? { sandboxHttp } : {}),
     customerSignup: studioSignup(env),
     sandboxLimits,
+    runtimeIndexesRequired: true,
+    ...(commercialMode === "workspace" ? { commercialOnboarding: true } : {}),
     ...(billingMode === "invoice_first"
       ? {
           billing: {
             enforceProductionAdmission: billingAdmission === "enforced",
+            ...(billingMetering === "managed"
+              ? { meterManagedConversations: true }
+              : {}),
           },
         }
       : {}),

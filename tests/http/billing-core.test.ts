@@ -22,6 +22,7 @@ import {
 import type { ChannelPublication } from "../../apps/api/src/application/channels.js";
 import { createApp } from "../../apps/api/src/app.js";
 import { registerBilling } from "../../apps/api/src/http/billing.js";
+import { invoiceBasisFixture } from "./billing-invoice-fixture.js";
 
 const operator: ControlIdentity = {
   actor_id: "operator",
@@ -181,6 +182,119 @@ describe("invoice-first workspace commercial billing", () => {
       revalidate,
       (value) => value === "synthetic-opaque-secret",
     );
+  });
+  it("freezes approved identities, exact FX, assessed tax and the as-of adjustment balance independently of later versions", async () => {
+    await setup({ ...plan, subscription_minor: "9007199254740993" });
+    const invoice = await billing.invoice(operator, "workspace", {
+      id: "snapshot-source", period_id: grant.period.id, payer: "customer",
+      include_subscription: true, usage_ids: [], reason: "Synthetic draft",
+    });
+    const basis = await billing.invoiceBasis(operator, "workspace", invoiceBasisFixture());
+    const request = { id: "snapshot-v1", invoice_id: invoice.id, basis_id: basis.id };
+    const snapshot = await billing.invoiceSnapshot(operator, "workspace", request);
+    // 9007199254740993 USD cents * 3/2 JPY/USD, then invoice tax at 1/10.
+    expect(snapshot.data).toMatchObject({
+      source_subtotal_minor: "9007199254740993",
+      subtotal_minor: "135107988821115",
+      tax_minor: "13510798882112",
+      total_minor: "148618787703227",
+      currency: "JPY", minor_unit_exponent: 0, tax_calculation: "operator_assessed",
+      status: "draft", legal_number: null, collection: "not_enabled",
+      invoice, basis,
+    });
+    const changed = invoiceBasisFixture();
+    changed.id = "basis-v2";
+    changed.seller = { ...changed.seller, version_ref: "seller-v2", legal_name: "Changed seller" };
+    changed.buyer = { ...changed.buyer, version_ref: "buyer-v2", legal_name: "Changed buyer" };
+    changed.fx.numerator = "7";
+    await billing.invoiceBasis(operator, "workspace", changed);
+    await billing.adjustment(operator, "workspace", {
+      id: "later-credit", invoice_id: invoice.id, amount_minor: "-100", reason: "Synthetic later credit",
+    });
+    expect(await billing.invoiceSnapshot(operator, "workspace", request)).toEqual(snapshot);
+    const revised = await billing.invoiceSnapshot(operator, "workspace", {
+      ...request, id: "snapshot-v2", basis_id: changed.id,
+    });
+    expect(revised.data.basis.data.buyer.legal_name).toBe("Changed buyer");
+    expect(revised.data.adjustments_minor).toBe("-100");
+    expect(revised.data.total_minor).not.toBe(snapshot.data.total_minor);
+    await expect(billing.invoiceBasis(operator, "workspace", { ...changed, payment_terms: "changed" }))
+      .rejects.toThrow("BILLING_IDEMPOTENCY_CONFLICT");
+    await expect(billing.invoiceBasis(operator, "workspace", {
+      ...changed, id: "basis-conflict",
+      seller: { ...changed.seller, legal_name: "Cannot rewrite an approved identity version" },
+    })).rejects.toThrow("BILLING_IDENTITY_VERSION_CONFLICT");
+    expect((await billing.get(viewer, "workspace", "invoice_identity", "synthetic-seller-v1")).data)
+      .toEqual(basis.data.seller);
+    await expect(billing.invoiceSnapshot(operator, "workspace", { ...request, basis_id: changed.id }))
+      .rejects.toThrow("BILLING_IDEMPOTENCY_CONFLICT");
+  });
+  it("requires an explicit tax assessment including zero, pins currency/FX boundaries and rejects unauthorised or secret identities", async () => {
+    await setup();
+    for (const tax of [undefined, null, { status: "pending" }]) {
+      const basis = { ...invoiceBasisFixture(), tax };
+      expect(() => billing.invoiceBasis(operator, "workspace", basis as never)).toThrow();
+    }
+    for (const patch of [
+      { currency: "JPY", minor_unit_exponent: 2 },
+      { currency: "ZZZ", minor_unit_exponent: 2 },
+      { fx: { ...invoiceBasisFixture().fx, denominator: "0" } },
+      { fx: { ...invoiceBasisFixture().fx, numerator: "1e2" } },
+      { fx: { ...invoiceBasisFixture().fx, effective_at: 151 } },
+      { tax: { ...invoiceBasisFixture().tax, decision_ref: "" } },
+      { rounding_policy: "bankers" },
+    ]) await expect(async () => billing.invoiceBasis(operator, "workspace", { ...invoiceBasisFixture(), ...patch } as never))
+      .rejects.toThrow("INVALID_BILLING_INPUT");
+    await expect(billing.invoiceBasis(operator, "workspace", {
+      ...invoiceBasisFixture(), currency: "USD", minor_unit_exponent: 2,
+    })).rejects.toThrow("INVALID_BILLING_INPUT");
+    const zero = invoiceBasisFixture();
+    zero.tax.numerator = "0";
+    await expect(billing.invoiceBasis(operator, "workspace", zero)).resolves.toMatchObject({
+      data: { tax: { status: "assessed", numerator: "0", decision_ref: "synthetic-tax-review" } },
+    });
+    expect(() => billing.invoiceBasis(viewer, "workspace", zero)).toThrow("FORBIDDEN");
+    expect(() => billing.invoiceSnapshot(viewer, "workspace", { id: "x", invoice_id: "x", basis_id: zero.id }))
+      .toThrow("FORBIDDEN");
+    expect(() => billing.invoiceBasis(operator, "workspace", {
+      ...zero, seller: { ...zero.seller, legal_name: "synthetic-opaque-secret" },
+    })).toThrow("SECRET_PAYLOAD");
+    await expect(billing.invoiceSnapshot(operator, "workspace", {
+      id: "missing", invoice_id: "missing", basis_id: zero.id,
+    })).rejects.toThrow("BILLING_INVOICE_NOT_FOUND");
+    expect((await billing.list(viewer, "workspace", "invoice_basis")).items).toHaveLength(1);
+  });
+  it("fails closed for missing, cross-tenant, period and payer bases and applies explicit half-up conversion followed by tax", async () => {
+    await setup({ ...plan, subscription_minor: "100" });
+    const invoice = await billing.invoice(operator, "workspace", {
+      id: "snapshot-source", period_id: grant.period.id, payer: "customer",
+      include_subscription: true, usage_ids: [], reason: "Synthetic draft",
+    });
+    const request = { id: "snapshot", invoice_id: invoice.id, basis_id: "basis-v1" };
+    await expect(billing.invoiceSnapshot(operator, "workspace", request)).rejects.toThrow("BILLING_INVOICE_BASIS_REQUIRED");
+    await billing.plan(operator, "other", { ...plan, subscription_minor: "100" });
+    await billing.entitlement(operator, "other", grant);
+    await billing.invoiceBasis(operator, "other", invoiceBasisFixture());
+    await expect(billing.invoiceSnapshot(operator, "workspace", request)).rejects.toThrow("BILLING_INVOICE_BASIS_REQUIRED");
+    const basis = invoiceBasisFixture();
+    basis.payer = "sponsor";
+    await billing.invoiceBasis(operator, "workspace", basis);
+    await expect(billing.invoiceSnapshot(operator, "workspace", request)).rejects.toThrow("BILLING_INVOICE_BASIS_SCOPE_MISMATCH");
+    const correct = { ...basis, id: "correct", payer: "customer" as const };
+    correct.tax.numerator = "1";
+    correct.tax.denominator = "4";
+    await billing.invoiceBasis(operator, "workspace", correct);
+    const snapshot = await billing.invoiceSnapshot(operator, "workspace", { ...request, basis_id: correct.id });
+    // 1 USD at 3/2 JPY/USD -> 2 JPY; 2/4 tax -> 1 JPY.
+    expect(snapshot.data).toMatchObject({ subtotal_minor: "2", tax_minor: "1", total_minor: "3" });
+    now = 200;
+    await billing.entitlement(operator, "workspace", {
+      ...grant, id: "next", revision: 1,
+      period: { ...grant.period, id: "next-period", starts_at: 200, ends_at: 300 },
+    });
+    await billing.invoiceBasis(operator, "workspace", { ...correct, id: "next-basis", period_id: "next-period" });
+    await expect(billing.invoiceSnapshot(operator, "workspace", { ...request, id: "wrong-period", basis_id: "next-basis" }))
+      .rejects.toThrow("BILLING_INVOICE_BASIS_SCOPE_MISMATCH");
   });
   it("uses exact bounded decimal/minor-unit strings and rejects ambiguous financial inputs", () => {
     expect(decimalToMinor("90071992547409.93", 2)).toBe("9007199254740993");
@@ -969,6 +1083,17 @@ describe("invoice-first workspace commercial billing", () => {
       },
     };
     const record: ProductionRecord = {
+      workspace_approval: {
+        revision: 1,
+        state: "approved",
+        reference: "synthetic-external",
+        approved_by: "operator",
+        approved_at: now - 1,
+        expires_at: 300,
+        changed_by: "operator",
+        changed_at: now - 1,
+        reason: "Synthetic decision",
+      },
       onboarding: {
         status: "approved",
         review_due_at: 300,
@@ -1084,7 +1209,7 @@ describe("invoice-first workspace commercial billing", () => {
     await expect(
       legacy.executeApprovedPublication(publication, work),
     ).resolves.toBe("local-runtime");
-    record.onboarding.status = "draft";
+    record.workspace_approval!.state = "revoked";
     await expect(enforced.assertVerified(admin)).rejects.toMatchObject({
       code: "PRODUCTION_VERIFICATION_REQUIRED",
     });
@@ -1189,6 +1314,29 @@ describe("invoice-first workspace commercial billing", () => {
       expect(result.json()).toMatchObject({
         data: { total_minor: "9007199254740993", collection: "not_enabled" },
       });
+      expect((await request("/invoice-snapshots", {
+        id: "api-snapshot", invoice_id: invoice.id, basis_id: "basis-v1",
+      })).json()).toEqual({ error: "BILLING_INVOICE_BASIS_REQUIRED" });
+      expect((await request("/invoice-bases", { ...invoiceBasisFixture(), tax: { status: "pending" } })).statusCode)
+        .toBe(422);
+      expect((await request("/invoice-bases", {
+        ...invoiceBasisFixture(), minor_unit_exponent: 2,
+      })).statusCode).toBe(422);
+      expect((await request("/invoice-bases", invoiceBasisFixture())).statusCode).toBe(200);
+      const snapshot = (await request("/invoice-snapshots", {
+        id: "api-snapshot", invoice_id: invoice.id, basis_id: "basis-v1",
+      })).json();
+      expect(snapshot.data.tax_calculation).toBe("operator_assessed");
+      expect((await request("/records/invoice_snapshot/api-snapshot", undefined, "synthetic-viewer")).json())
+        .toEqual(snapshot);
+      expect((await request("/records/invoice_basis?limit=1", undefined, "synthetic-viewer")).json().items)
+        .toHaveLength(1);
+      expect((await request("/records/invoice_identity?limit=10", undefined, "synthetic-viewer")).json().items)
+        .toHaveLength(2);
+      expect((await app.inject({
+        url: "/control/api/billing/tenants/other/records/invoice_snapshot/api-snapshot",
+        headers: { authorization: "Bearer synthetic-viewer" },
+      })).statusCode).toBe(403);
       expect(
         (await request("/invoices", { ...invoice, id: "api-duplicate" }))
           .statusCode,
@@ -1198,6 +1346,8 @@ describe("invoice-first workspace commercial billing", () => {
         "invoices",
         "adjustments",
         "entitlements",
+        "invoice-bases",
+        "invoice-snapshots",
       ]) {
         expect(
           (await request("/" + endpoint, {}, "synthetic-viewer")).statusCode,

@@ -20,7 +20,9 @@ import {
 } from "../../web/lib/onboarding";
 import type { OperatorCase } from "../lib/operator-api";
 import ProductionActivation from "./production-activation";
+import CommercialSetup from "./commercial-setup";
 import BillingUsageView from "../../web/components/billing-usage";
+import WorkspaceApproval from "./workspace-approval";
 
 export default function CustomerReview({
   api,
@@ -79,8 +81,99 @@ export default function CustomerReview({
       selected.review_due_at !== null &&
       selected.review_due_at > Date.now() / 1000
     : selected.production_allowed;
+  if (canonical)
+    return (
+      <div className="onboarding-grid">
+        <WorkspaceApproval
+          key={"approval-" + selected.customer_id}
+          api={api}
+          tenant={selected.customer_id}
+          busy={busy}
+          run={run}
+          refresh={async () => {
+            adopt(await api.request(`/customers/${selected.customer_id}`));
+            await refresh();
+          }}
+        />
+        <CommercialSetup
+          key={"commercial-" + selected.customer_id}
+          api={api}
+          tenant={selected.customer_id}
+          role="operator"
+        />
+        <BillingUsageView
+          key={"billing-" + selected.customer_id}
+          api={api}
+          tenant={selected.customer_id}
+        />
+        <ProductionActivation
+          key={`release-${selected.customer_id}-${selected.workspace_approval?.revision ?? 0}`}
+          api={api}
+          tenant={selected.customer_id}
+          revision={selected.revision}
+          busy={busy}
+          run={run}
+          refresh={refresh}
+          onStatus={(status) =>
+            adopt({
+              ...selected,
+              production_allowed: status.production_allowed,
+            })
+          }
+        />
+        <Card as="section" className="card">
+          <details>
+            <summary>{ui("Historical verification details")}</summary>
+            <p>
+              {ui(
+                "Historical profiles and documents are retained. They do not constitute external approval and are not Production prerequisites.",
+              )}
+            </p>
+            {profileFields.map((field) => (
+              <p key={field.key}>
+                <strong>{ui(field.label)}:</strong>{" "}
+                {selected.profile[field.key] || ui("Not supplied")}
+              </p>
+            ))}
+            {selected.documents.map((doc, index) => (
+              <p key={doc.id ?? index}>
+                {doc.category} · {doc.id} · {uiDate(doc.expires_at)}
+                <Button
+                  disabled={busy || !doc.id || !selected.documents_configured}
+                  onClick={() =>
+                    void run(() =>
+                      api.download(
+                        `/customers/${selected.customer_id}/documents/${doc.id}`,
+                        doc.id!,
+                      ),
+                    )
+                  }
+                >
+                  {ui("Download verification document")}
+                </Button>
+              </p>
+            ))}
+          </details>
+          <h3>{ui("Customer members")}</h3>
+          {selected.members.map((member) => (
+            <p key={member.id}>
+              {member.email} ·{" "}
+              {ui(member.role === "admin" ? "Developer" : member.role)}
+            </p>
+          ))}
+        </Card>
+      </div>
+    );
   return (
     <div className="onboarding-grid">
+      {canonical && (
+        <CommercialSetup
+          key={selected.customer_id}
+          api={api}
+          tenant={selected.customer_id}
+          role="operator"
+        />
+      )}
       {canonical && (
         <BillingUsageView
           key={selected.customer_id}

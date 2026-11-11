@@ -6,15 +6,19 @@ import {
   type ControlIdentity,
   type ProductionGrant,
   type ProductionStatus,
+  type WorkspaceApproval,
+  type WorkspaceApprovalEvent,
+  type WorkspaceApprovalChange,
 } from "@servinexa/contracts";
 import { ControlRejected, requireRole } from "./control-plane.js";
 import type { ChannelPublication } from "./channels.js";
-import { businessProfile, type OnboardingCase } from "./platform.js";
+import type { OnboardingCase } from "./platform.js";
 import type { BillingEntitlementReader } from "./billing.js";
 
 export interface ProductionActivation {
   revision: number;
   state: "active" | "suspended";
+  // Retained JSON key; new releases bind this to the external approval revision.
   onboarding_revision: number;
   verification_digest: string;
   evidence_ref: string;
@@ -22,6 +26,9 @@ export interface ProductionActivation {
   grants: ProductionGrant[];
 }
 export interface ProductionRecord {
+  workspace_approval?: WorkspaceApproval;
+  workspace_approval_events?: WorkspaceApprovalEvent[];
+  loadApprovalEvents?: () => Promise<WorkspaceApprovalEvent[]>;
   onboarding: OnboardingCase;
   bound_admin: boolean;
   publications: ChannelPublication[];
@@ -30,12 +37,21 @@ export interface ProductionRecord {
   revalidateActor?: (actor: ControlIdentity) => Promise<void>;
 }
 export interface ProductionRepository {
+  guard?<T>(
+    tenant: string,
+    work: (record: ProductionRecord) => Promise<T>,
+  ): Promise<T>;
   transaction<T>(
     tenant: string,
     work: (
       record: ProductionRecord,
       save: (
         activation: ProductionActivation,
+        actor: string,
+        reason: string,
+      ) => Promise<void>,
+      saveApproval?: (
+        approval: WorkspaceApproval,
         actor: string,
         reason: string,
       ) => Promise<void>,
@@ -59,21 +75,21 @@ export function productionPublication(publication: ChannelPublication) {
   )
     throw new ControlRejected(409, "PRODUCTION_PUBLICATION_UNSUPPORTED");
 }
-const grantFor = (publication: ChannelPublication): ProductionGrant => ({
-  binding_id: publication.binding.id,
-  version_id: publication.version.id,
-  fingerprint: digest({
-    binding: publication.binding,
-    version: publication.version,
-  }),
-});
+const grantFor = (publication: ChannelPublication): ProductionGrant => {
+  // Tester admission policy cannot alter the approved Production content.
+  const binding = { ...publication.binding };
+  delete binding.sandbox_test_routing;
+  return {
+    binding_id: publication.binding.id,
+    version_id: publication.version.id,
+    fingerprint: digest({
+      binding,
+      version: publication.version,
+    }),
+  };
+};
 const verificationDigest = (record: ProductionRecord) =>
-  digest({
-    profile: record.onboarding.profile,
-    documents: record.onboarding.documents
-      .map((document) => canonicalJson(document))
-      .sort(),
-  });
+  digest({ mode: "external", approval: record.workspace_approval ?? null });
 export class ProductionService {
   constructor(
     readonly repository: ProductionRepository,
@@ -87,48 +103,26 @@ export class ProductionService {
       tenant: string,
       scoped?: BillingEntitlementReader,
     ) => Promise<void>,
-  ) {
-    if (!requirements.default?.length)
-      throw new Error("Production evidence requirements required");
-  }
+    readonly isCredential: (value: string) => boolean = () => false,
+  ) {}
   #blockers(record: ProductionRecord): string[] {
-    const { onboarding } = record,
-      now = this.clock(),
+    const now = this.clock(),
       blockers: string[] = [];
+    const approval = record.workspace_approval;
     if (
-      onboarding.status !== "approved" ||
-      !onboarding.review_due_at ||
-      onboarding.review_due_at <= now
+      !approval ||
+      approval.state !== "approved" ||
+      !Number.isSafeInteger(approval.revision) ||
+      approval.revision < 1 ||
+      typeof approval.reference !== "string" ||
+      !/^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,199}$/.test(approval.reference) ||
+      !approval.approved_by ||
+      !Number.isFinite(approval.approved_at) ||
+      approval.approved_at > now ||
+      !Number.isFinite(approval.expires_at) ||
+      approval.expires_at <= now
     )
-      blockers.push("VERIFICATION_REQUIRED");
-    try {
-      businessProfile(onboarding.profile);
-      if (Object.values(onboarding.profile).some((value) => !value.trim()))
-        throw new Error("Incomplete profile");
-    } catch {
-      blockers.push("INCOMPLETE_PROFILE");
-    }
-    const required =
-      this.requirements[onboarding.profile.country] ??
-      this.requirements.default!;
-    if (
-      required.some(
-        (category) =>
-          !onboarding.documents.some(
-            (doc) =>
-              doc.category === category &&
-              doc.stored !== false &&
-              (doc.expires_at === null || doc.expires_at > now) &&
-              doc.retention_until > now,
-          ),
-      ) ||
-      onboarding.documents.some(
-        (doc) =>
-          (doc.expires_at !== null && doc.expires_at <= now) ||
-          doc.retention_until <= now,
-      )
-    )
-      blockers.push("DOCUMENTS_REQUIRED");
+      blockers.push("WORKSPACE_APPROVAL_REQUIRED");
     if (!record.bound_admin) blockers.push("BOUND_ADMIN_REQUIRED");
     return blockers;
   }
@@ -159,7 +153,8 @@ export class ProductionService {
       if (activation.expires_at <= this.clock())
         blockers.push("ACTIVATION_EXPIRED");
       if (
-        activation.onboarding_revision !== record.onboarding.revision ||
+        activation.onboarding_revision !==
+          record.workspace_approval?.revision ||
         activation.verification_digest !== verificationDigest(record)
       )
         blockers.push("VERIFICATION_CHANGED");
@@ -182,6 +177,12 @@ export class ProductionService {
     }
     const allowed = activation?.state === "active" && !blockers.length;
     return {
+      approval_mode: "external",
+      workspace_approval: record.workspace_approval ?? null,
+      workspace_approval_current: !blockers.includes(
+        "WORKSPACE_APPROVAL_REQUIRED",
+      ),
+      workspace_approval_events: record.workspace_approval_events ?? [],
       configured: true,
       production_allowed: allowed,
       state:
@@ -206,10 +207,17 @@ export class ProductionService {
     )
       throw new ControlRejected(403, "FORBIDDEN");
   }
+  #read<T>(tenant: string, work: (record: ProductionRecord) => Promise<T>) {
+    return this.repository.guard
+      ? this.repository.guard(tenant, work)
+      : this.repository.transaction(tenant, work);
+  }
   async status(actor: ControlIdentity, tenant: string) {
     this.#authorize(actor, tenant, false);
-    return this.repository.transaction(tenant, async (record) => {
+    return this.#read(tenant, async (record) => {
       await this.validateActor(actor, record);
+      if (actor.role === "operator" && record.loadApprovalEvents)
+        record.workspace_approval_events = await record.loadApprovalEvents();
       return this.#admissionStatus(record, tenant);
     });
   }
@@ -229,11 +237,88 @@ export class ProductionService {
   async assertVerified(actor: ControlIdentity) {
     const tenant = requireRole(actor, false, true);
     this.#authorize(actor, tenant, false);
-    return this.repository.transaction(tenant, async (record) => {
+    return this.#read(tenant, async (record) => {
       await this.validateActor(actor, record);
       if (this.#blockers(record).length)
         throw new ControlRejected(403, "PRODUCTION_VERIFICATION_REQUIRED");
     });
+  }
+  async assertWorkspaceVerified(tenant: string) {
+    return this.#read(tenant, async (record) => {
+      if (this.#blockers(record).length)
+        throw new ControlRejected(403, "PRODUCTION_VERIFICATION_REQUIRED");
+    });
+  }
+  async changeWorkspaceApproval(
+    actor: ControlIdentity,
+    tenant: string,
+    source: WorkspaceApprovalChange,
+  ) {
+    this.#authorize(actor, tenant, true);
+    if (
+      !Number.isSafeInteger(source.revision) ||
+      source.revision < 0 ||
+      !["approved", "revoked"].includes(source.state) ||
+      typeof source.reason !== "string" ||
+      !source.reason.trim() ||
+      source.reason.length > 2000 ||
+      !source.reason.isWellFormed() ||
+      /\p{Cc}/u.test(source.reason) ||
+      this.isCredential(source.reason)
+    )
+      throw new ControlRejected(422, "INVALID_WORKSPACE_APPROVAL");
+    return this.repository.transaction(
+      tenant,
+      async (record, _save, saveApproval) => {
+        await this.validateActor(actor, record);
+        if ((record.workspace_approval?.revision ?? 0) !== source.revision)
+          throw new ControlRejected(409, "WORKSPACE_APPROVAL_CONFLICT");
+        if (!saveApproval)
+          throw new ControlRejected(503, "WORKSPACE_APPROVAL_UNAVAILABLE");
+        const now = this.clock();
+        let approval: WorkspaceApproval;
+        if (source.state === "approved") {
+          if (
+            typeof source.reference !== "string" ||
+            !/^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,199}$/.test(source.reference) ||
+            /^svx_session_/.test(source.reference) ||
+            this.isCredential(source.reference) ||
+            !Number.isFinite(source.expires_at) ||
+            source.expires_at! <= now ||
+            source.expires_at! > now + 365 * 86400
+          )
+            throw new ControlRejected(422, "INVALID_WORKSPACE_APPROVAL");
+          approval = {
+            revision: source.revision + 1,
+            state: "approved",
+            reference: source.reference,
+            approved_by: actor.actor_id,
+            approved_at: now,
+            expires_at: source.expires_at!,
+            changed_by: actor.actor_id,
+            changed_at: now,
+            reason: source.reason.trim(),
+          };
+        } else {
+          if (!record.workspace_approval)
+            throw new ControlRejected(409, "WORKSPACE_APPROVAL_REQUIRED");
+          approval = {
+            ...record.workspace_approval,
+            revision: source.revision + 1,
+            state: "revoked",
+            changed_by: actor.actor_id,
+            changed_at: now,
+            reason: source.reason.trim(),
+          };
+        }
+        if (record.loadApprovalEvents)
+          record.workspace_approval_events = await record.loadApprovalEvents();
+        await saveApproval(approval, actor.actor_id, approval.reason);
+        record.workspace_approval = approval;
+        // Workspace approval neither grants a publication nor evaluates paid admission.
+        return this.#status(record);
+      },
+    );
   }
   async change(
     actor: ControlIdentity,
@@ -273,12 +358,7 @@ export class ProductionService {
           !Number.isFinite(source.expires_at) ||
           source.expires_at! <= now ||
           source.expires_at! > now + 30 * 86400 ||
-          source.expires_at! > record.onboarding.review_due_at! ||
-          record.onboarding.documents.some(
-            (doc) =>
-              source.expires_at! >
-              Math.min(doc.expires_at ?? Infinity, doc.retention_until),
-          ) ||
+          source.expires_at! > record.workspace_approval!.expires_at ||
           !Array.isArray(source.grants) ||
           !source.grants.length ||
           source.grants.length > 20 ||
@@ -306,7 +386,7 @@ export class ProductionService {
         activation = {
           revision: source.revision + 1,
           state: "active",
-          onboarding_revision: record.onboarding.revision,
+          onboarding_revision: record.workspace_approval!.revision,
           verification_digest: verificationDigest(record),
           evidence_ref: source.evidence_ref,
           expires_at: source.expires_at!,
@@ -348,24 +428,21 @@ export class ProductionService {
     validate?: (record: ProductionRecord) => Promise<void>,
     admission: ProductionAdmission = "new_conversation",
   ): Promise<T> {
-    return this.repository.transaction(
-      publication.tenant_id,
-      async (record) => {
-        await validate?.(record);
-        const status = this.#status(record);
-        if (
-          !status.production_allowed ||
-          !status.grants.some(
-            (grant) =>
-              canonicalJson(grant) === canonicalJson(grantFor(publication)),
-          )
+    return this.#read(publication.tenant_id, async (record) => {
+      await validate?.(record);
+      const status = this.#status(record);
+      if (
+        !status.production_allowed ||
+        !status.grants.some(
+          (grant) =>
+            canonicalJson(grant) === canonicalJson(grantFor(publication)),
         )
-          throw new ControlRejected(403, "PRODUCTION_NOT_ALLOWED");
-        productionPublication(publication);
-        if (admission === "new_conversation")
-          await this.billingAdmission?.(publication.tenant_id, record.billing);
-        return work();
-      },
-    );
+      )
+        throw new ControlRejected(403, "PRODUCTION_NOT_ALLOWED");
+      productionPublication(publication);
+      if (admission === "new_conversation")
+        await this.billingAdmission?.(publication.tenant_id, record.billing);
+      return work();
+    });
   }
 }

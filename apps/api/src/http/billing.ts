@@ -7,6 +7,8 @@ import type {
   EntitlementChange,
   InvoiceAdjustment,
   InvoiceRequest,
+  InvoiceBasis,
+  InvoiceSnapshotRequest,
 } from "@servinexa/contracts";
 import type { BillingService } from "../application/billing.js";
 import { ControlRejected } from "../application/control-plane.js";
@@ -75,6 +77,20 @@ export async function registerBilling(
       actor(request),
       params(request).tenant,
       request.body as InvoiceAdjustment,
+    ),
+  );
+  app.post(root + "/invoice-bases", options, (request) =>
+    billing.invoiceBasis(
+      actor(request),
+      params(request).tenant,
+      request.body as InvoiceBasis,
+    ),
+  );
+  app.post(root + "/invoice-snapshots", options, (request) =>
+    billing.invoiceSnapshot(
+      actor(request),
+      params(request).tenant,
+      request.body as InvoiceSnapshotRequest,
     ),
   );
 }

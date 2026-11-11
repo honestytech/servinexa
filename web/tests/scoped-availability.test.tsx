@@ -310,7 +310,7 @@ describe("scoped serving availability", () => {
       ).toBeDisabled();
       expect(screen.getByRole("button", { name: "Unpublish" })).toBeDisabled();
       expect(
-        screen.getByText(/Only tenant admins can change availability/),
+        screen.getByText(/Changing availability requires this workspace’s developer account/),
       ).toBeInTheDocument();
       expect(screen.getByText(active.reason)).toBeInTheDocument();
       expect(api.changeAvailability).not.toHaveBeenCalled();

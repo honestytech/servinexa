@@ -1,7 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { FolderOpen, X } from "lucide-react";
+import { FolderOpen, SlidersHorizontal, X } from "lucide-react";
 import { useLocale } from "../lib/i18n";
 import { Button, Modal } from "./ui";
 
@@ -32,17 +32,29 @@ export function StudioInspector({
     <Modal
       busy={false}
       dismissOnOutside
-      className="flow-settings-drawer"
+      className="flow-settings-drawer studio-properties"
       aria-label={t("Flow settings")}
       onClose={onClose}
     >
       <div className="flow-settings-heading">
-        <h2>{t("Flow settings")}</h2>
+        <div className="flow-settings-title">
+          <span className="flow-settings-title-icon" aria-hidden="true">
+            <SlidersHorizontal size={22} />
+          </span>
+          <div>
+            <h2>{t("Flow settings")}</h2>
+            <p>{t("One place for your flow-wide defaults.")}</p>
+          </div>
+        </div>
         <Button type="button" iconOnly icon={<X />} onClick={onClose}>
           {t("Close flow settings")}
         </Button>
       </div>
       {children}
+      <div className="flow-settings-footer">
+        <span className="flow-settings-draft-dot" aria-hidden="true" />
+        {t("Edits stay local until you save a draft.")}
+      </div>
     </Modal>
   );
 }

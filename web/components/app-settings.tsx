@@ -101,8 +101,8 @@ export default function AppSettings({
           <div className="read-only">
             {ui(
               canonical
-                ? "Only admins can change app metadata."
-                : "Only admins can change app metadata or activation status.",
+                ? "Changing app metadata requires this workspace’s developer account."
+                : "Changing app metadata or activation status requires this workspace’s developer account.",
             )}
           </div>
         )}

@@ -58,7 +58,7 @@ describe("explicit production composition configuration", () => {
         productionConfig({ ...env, SERVINEXA_STUDIO_SIGNUP: mode }),
       ).toThrow("isolated Studio signup");
   });
-  it("requires explicit private document storage and bounds the retention policy", () => {
+  it("keeps historical private document storage optional and bounds its retention policy", () => {
     expect(productionConfig(env).documents).toBeUndefined();
     expect(
       productionConfig({
@@ -74,7 +74,7 @@ describe("explicit production composition configuration", () => {
       { DOCUMENT_RETENTION_DAYS: "3651" },
     ])
       expect(() => productionConfig({ ...env, ...change })).toThrow(
-        "document storage",
+        "production feature configuration",
       );
   });
   it("rejects demo/development selection, missing or unsafe Google configuration, foreign resources and implicit key fallback", () => {
@@ -98,11 +98,12 @@ describe("explicit production composition configuration", () => {
       chmodSync(path, 0o600);
     }
   });
-  it("keeps anonymous chat opt-in and requires real private-document verification storage", () => {
+  it("keeps anonymous chat opt-in without requiring historical private-document storage", () => {
     expect(productionConfig(env).websiteChat).toBeUndefined();
-    expect(() =>
-      productionConfig({ ...env, SERVINEXA_WEBSITE_CHAT: "public" }),
-    ).toThrow();
+    expect(
+      productionConfig({ ...env, SERVINEXA_WEBSITE_CHAT: "public" })
+        .websiteChat,
+    ).toBe(true);
     expect(() =>
       productionConfig({
         ...env,
@@ -148,5 +149,55 @@ describe("explicit production composition configuration", () => {
       },
     ])
       expect(() => productionConfig({ ...env, ...change })).toThrow();
+  });
+  it("requires invoice-first enforced admission before trusted Runtime metering can be selected", () => {
+    for (const change of [
+      { SERVINEXA_BILLING_METERING: "managed" },
+      {
+        SERVINEXA_BILLING: "invoice_first",
+        SERVINEXA_BILLING_METERING: "managed",
+      },
+      {
+        SERVINEXA_BILLING: "invoice_first",
+        SERVINEXA_BILLING_ADMISSION: "enforced",
+        SERVINEXA_BILLING_METERING: "true",
+      },
+    ])
+      expect(() => productionConfig({ ...env, ...change })).toThrow();
+    expect(
+      productionConfig({
+        ...env,
+        SERVINEXA_BILLING: "invoice_first",
+        SERVINEXA_BILLING_ADMISSION: "enforced",
+        SERVINEXA_BILLING_METERING: "managed",
+      }).billing,
+    ).toEqual({
+      enforceProductionAdmission: true,
+      meterManagedConversations: true,
+    });
+  });
+  it("enables workspace commercial onboarding only with enforced invoice-first admission", () => {
+    expect(productionConfig(env).commercialOnboarding).toBeUndefined();
+    for (const change of [
+      { SERVINEXA_COMMERCIAL_ONBOARDING: "workspace" },
+      {
+        SERVINEXA_BILLING: "invoice_first",
+        SERVINEXA_COMMERCIAL_ONBOARDING: "workspace",
+      },
+      {
+        SERVINEXA_BILLING: "invoice_first",
+        SERVINEXA_BILLING_ADMISSION: "enforced",
+        SERVINEXA_COMMERCIAL_ONBOARDING: "true",
+      },
+    ])
+      expect(() => productionConfig({ ...env, ...change })).toThrow();
+    expect(
+      productionConfig({
+        ...env,
+        SERVINEXA_BILLING: "invoice_first",
+        SERVINEXA_BILLING_ADMISSION: "enforced",
+        SERVINEXA_COMMERCIAL_ONBOARDING: "workspace",
+      }).commercialOnboarding,
+    ).toBe(true);
   });
 });

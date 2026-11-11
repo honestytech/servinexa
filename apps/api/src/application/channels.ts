@@ -47,6 +47,12 @@ export interface ChannelPublication {
   version: StudioVersion;
 }
 export interface ChannelSession {
+  sandbox?: {
+    application_id: string;
+    version_id: string;
+    fingerprint: string;
+    revision: number;
+  };
   id: string;
   tenant_id: string;
   application_id: string;
@@ -111,7 +117,11 @@ export interface ChannelsOptions {
   isCredential: (value: string) => boolean;
   accounts: ReadonlyMap<string, ChannelAccount>;
   provider: WhatsAppProvider;
-  production?: { service: ProductionService; runtime: StudioRuntime };
+  production?: {
+    service: ProductionService;
+    runtime: StudioRuntime;
+    sandboxRuntime?: StudioRuntime;
+  };
 }
 const reject = (status: number, code: string): never => {
   throw new ControlRejected(status, code);
@@ -169,8 +179,9 @@ function project(
   interaction: Interaction,
   session: ChannelSession,
 ): ConversationInteraction {
-  const translation =
-    session.binding.translations?.[session.locale]?.[interaction.node_id];
+  const translation = session.sandbox
+    ? undefined
+    : session.binding.translations?.[session.locale]?.[interaction.node_id];
   const result: ConversationInteraction = {
     type: interaction.type,
     message: translation?.message ?? interaction.message,
@@ -309,7 +320,15 @@ export class CanonicalChannels {
   #webChat() {
     if (!this.options.production) this.#local();
   }
-  #runtime() {
+  #runtime(session?: ChannelSession) {
+    if (session?.sandbox) {
+      if (this.options.production && !this.options.production.sandboxRuntime)
+        reject(503, "SANDBOX_TEST_TARGET_UNAVAILABLE");
+      return (
+        this.options.production?.sandboxRuntime ??
+        this.options.control.options.runtime
+      );
+    }
     return (
       this.options.production?.runtime ?? this.options.control.options.runtime
     );
@@ -327,6 +346,14 @@ export class CanonicalChannels {
       !!session,
       this.options.production ? "production" : undefined,
     );
+    if (session?.sandbox)
+      await this.options.control.lifecycle.assertServing(
+        session.tenant_id,
+        session.sandbox.application_id,
+        session.sandbox.version_id,
+        true,
+        "sandbox",
+      );
     if (!this.options.production) return work();
     if (!actor) reject(401, "AUTH_REQUIRED");
     return this.options.production.service.execute(
@@ -479,7 +506,7 @@ export class CanonicalChannels {
       tenant_id: session.tenant_id,
       role: "editor",
       development: !this.options.production,
-      production_allowed: !!this.options.production,
+      production_allowed: !!this.options.production && !session.sandbox,
       session_expires_at: session.expires_at,
     };
   }
@@ -497,13 +524,16 @@ export class CanonicalChannels {
     return {
       id: session.id,
       binding_id: session.binding.id,
-      version_id: session.version.id,
-      fingerprint: session.version.fingerprint,
+      version_id: session.sandbox?.version_id ?? session.version.id,
+      fingerprint: session.sandbox?.fingerprint ?? session.version.fingerprint,
       sequence: session.last_sequence,
       interaction: project(interaction, session),
       invalid,
       expires_at: session.expires_at,
-      mode: this.options.production ? "production" : "mock",
+      mode: this.options.production && !session.sandbox ? "production" : "mock",
+      ...(session.simulation.context
+        ? { context: session.simulation.context }
+        : {}),
     };
   }
   async startChat(
@@ -565,7 +595,7 @@ export class CanonicalChannels {
             session,
             async () => {
               const view = await openChannelView(
-                this.#runtime(),
+                this.#runtime(session),
                 this.#actor(session),
                 session.simulation,
               );
@@ -609,6 +639,7 @@ export class CanonicalChannels {
     existingId?: string,
     replyTo?: string,
     eventId?: string,
+    nativeUser?: string,
   ) {
     if (
       !this.#identifier(externalId) ||
@@ -688,12 +719,30 @@ export class CanonicalChannels {
           (current?.last_sequence ?? -1) + 1;
         if (sequence > 255) reject(409, "CHANNEL_TURN_LIMIT");
         const now = this.options.clock();
+        const selected = current
+          ? undefined
+          : await this.options.control.testerRouting.select(
+              publication.tenant_id,
+              publication.application_id,
+              publication.binding,
+              principal?.actor_id ?? nativeUser ?? owner,
+            );
         const session: ChannelSession = current ?? {
           id,
           tenant_id: publication.tenant_id,
           application_id: publication.application_id,
           binding: publication.binding,
           version: publication.version,
+          ...(selected
+            ? {
+                sandbox: {
+                  application_id: selected.application_id,
+                  version_id: selected.version.id,
+                  fingerprint: selected.version.fingerprint,
+                  revision: selected.revision,
+                },
+              }
+            : {}),
           channel,
           owner,
           locale,
@@ -703,12 +752,28 @@ export class CanonicalChannels {
           last_inbound_at: inboundAt ?? now,
           outbound: {},
           simulation: {
-            ...publication.version,
+            ...(selected?.version ?? publication.version),
             id,
-            actor_id: channel + "." + owner,
-            responses: publication.binding.responses ?? {},
+            actor_id: (selected ? "channel.test." : "") + channel + "." + owner,
+            responses:
+              selected?.responses ?? publication.binding.responses ?? {},
+            context: this.options.control.testerRouting.context(
+              publication.tenant_id,
+              publication.application_id,
+              publication.binding,
+              principal?.actor_id ?? nativeUser ?? owner,
+              id,
+            ),
           },
         };
+        if (selected)
+          await this.options.control.lifecycle.assertServing(
+            publication.tenant_id,
+            selected.application_id,
+            selected.version.id,
+            false,
+            "sandbox",
+          );
         if (now >= session.expires_at) reject(410, "CONVERSATION_EXPIRED");
         if (sequence !== session.last_sequence + 1)
           reject(409, "CHANNEL_SEQUENCE_CONFLICT");
@@ -739,8 +804,9 @@ export class CanonicalChannels {
             )
         )
           reject(409, "STALE_INTERACTION");
+        if (!current) await save(session);
         const view = await openChannelView(
-          this.#runtime(),
+          this.#runtime(session),
           actor,
           session.simulation,
         );
@@ -802,7 +868,7 @@ export class CanonicalChannels {
           await save(session);
         }
         const result = await executeChannelTurn(
-          this.#runtime(),
+          this.#runtime(session),
           actor,
           session.simulation,
           session.prepared,
@@ -870,6 +936,7 @@ export class CanonicalChannels {
       undefined,
       event.reply_to,
       event.event_id,
+      event.sender,
     );
     return {
       accepted: true as const,

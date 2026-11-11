@@ -106,6 +106,17 @@
 .phone-closing {
   margin-top: 15px;
 }
+.phone-submission-summary {
+  margin: 12px 0;
+  overflow-wrap: anywhere;
+}
+.phone-submission-summary dt {
+  font-weight: 600;
+}
+.phone-submission-summary dd {
+  margin: 0 0 8px;
+  white-space: pre-wrap;
+}
 .phone-invalid {
   padding: 8px;
   margin-top: 15px;

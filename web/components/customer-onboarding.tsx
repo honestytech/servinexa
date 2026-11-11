@@ -35,6 +35,8 @@ import {
 import type { Identity } from "../lib/menu";
 import LanguageSwitcher from "./language-switcher";
 import { providerGuidance } from "./application-environment";
+import CommercialReview from "./commercial-review";
+import WorkspaceApprovalStatus from "./workspace-approval-status";
 
 export default function CustomerOnboarding({
   api,
@@ -148,6 +150,91 @@ export default function CustomerOnboarding({
       !dirty || window.confirm(ui("Discard unsaved business profile changes?"))
     );
   }
+  if (canonical || record?.approval_mode === "external") {
+    return (
+      <main id="main-content" tabIndex={-1} className="catalogue-page">
+        <div className="catalogue-content">
+          <header className="section-heading">
+            <Button icon={<ArrowLeft />} onClick={onBack}>
+              {ui(" Back to My apps")}
+            </Button>
+            <h1 id="page-title" tabIndex={-1}>
+              {ui("Production access")}
+            </h1>
+            <LanguageSwitcher />
+            <Button
+              icon={<RefreshCw />}
+              disabled={busy}
+              onClick={() =>
+                void operation(async () =>
+                  adopt(await api.request("/onboarding")),
+                )
+              }
+            >
+              {ui("Refresh approval")}
+            </Button>
+          </header>
+          {error && <MessageBar intent="error">{ui(error)}</MessageBar>}
+          {!record ? (
+            <p>{ui("Loading...")}</p>
+          ) : (
+            <>
+              <Card as="section" className="card">
+                <WorkspaceApprovalStatus
+                  approval={record.workspace_approval}
+                  current={record.workspace_approval_current === true}
+                />
+                {(record.documents.length > 0 || record.events.length > 0) && (
+                  <details>
+                    <summary>{ui("Historical verification details")}</summary>
+                    <p>
+                      {ui(
+                        "Historical profiles and documents are retained. They do not constitute external approval and are not Production prerequisites.",
+                      )}
+                    </p>
+                    {profileFields.map((field) => (
+                      <p key={field.key}>
+                        <strong>{ui(field.label)}:</strong>{" "}
+                        {record.profile[field.key] || ui("Not supplied")}
+                      </p>
+                    ))}
+                    {record.documents.map((doc) => (
+                      <p key={doc.id}>
+                        {doc.category} · {doc.id}
+                        <Button
+                          disabled={
+                            busy ||
+                            !record.documents_configured ||
+                            doc.stored === false
+                          }
+                          onClick={() =>
+                            void operation(() =>
+                              api.download(
+                                `/onboarding/documents/${doc.id}`,
+                                doc.id,
+                              ),
+                            )
+                          }
+                        >
+                          {ui("Download verification document")}
+                        </Button>
+                      </p>
+                    ))}
+                    {record.events.map((event) => (
+                      <p key={event.id}>
+                        {uiDate(event.created_at)} · {event.action} ·{" "}
+                        {event.actor} · {event.reason}
+                      </p>
+                    ))}
+                  </details>
+                )}
+              </Card>
+            </>
+          )}
+        </div>
+      </main>
+    );
+  }
   return (
     <main id="main-content" tabIndex={-1} className="catalogue-page">
       <div className="catalogue-content">
@@ -188,6 +275,14 @@ export default function CustomerOnboarding({
           )}
         </p>
         {canonical && <p className="muted small">{ui(providerGuidance)}</p>}
+        {canonical && (
+          <CommercialReview
+            api={api}
+            tenant={identity.customer.id}
+            actorTenant={identity.customer.id}
+            role={identity.role}
+          />
+        )}
         {error && (
           <MessageBar className="alert error" role="alert">
             {ui(error)}

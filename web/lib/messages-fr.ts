@@ -1,9 +1,49 @@
 import { commercialFrench } from "./commercial-messages-fr";
+import { workspaceApprovalFrench } from "./workspace-approval-messages-fr";
 import { publicFrench } from "./public-messages-fr";
+import { sandboxHttpFrench } from "./sandbox-http-messages-fr";
+import { providerFrench } from "./provider-messages-fr";
+import { flowSettingsFrench } from "./flow-settings-messages-fr";
 
 export const frenchMessages: Record<string, string> = {
   ...publicFrench,
   ...commercialFrench,
+  ...sandboxHttpFrench,
+  ...providerFrench,
+  ...flowSettingsFrench,
+  "Build and test your apps in Sandbox":
+    "Créez et testez vos applications dans le bac à sable",
+  "Only a Servinexa operator can make an app live in Production.":
+    "Seul un opérateur Servinexa peut mettre une application en production.",
+  "Production access: ": "Accès à la production : ",
+  "Contact Servinexa when you are ready to go live.":
+    "Contactez Servinexa lorsque vous êtes prêt à passer en production.",
+  "Build and test in Sandbox. Contact Servinexa when you are ready to go live.":
+    "Créez et testez dans le bac à sable. Contactez Servinexa lorsque vous êtes prêt à passer en production.",
+  ...workspaceApprovalFrench,
+  Developer: "Développeur",
+  "This workspace has no apps yet. Create the first app with its developer account.":
+    "Cet espace n’a pas encore d’application. Créez la première avec son compte développeur.",
+  "Publishing requires this workspace’s developer account and publication permission.":
+    "La publication nécessite le compte développeur de cet espace et l’autorisation de publier.",
+  "Production promotion requires this workspace’s developer account.":
+    "La promotion en production nécessite le compte développeur de cet espace.",
+  "Changing availability requires this workspace’s developer account. You can inspect the status and history.":
+    "La modification de la disponibilité nécessite le compte développeur de cet espace. Vous pouvez consulter l’état et l’historique.",
+  "Changing website connections requires this workspace’s developer account.":
+    "La modification des connexions Web nécessite le compte développeur de cet espace.",
+  "Changing app metadata requires this workspace’s developer account.":
+    "La modification des métadonnées de l’application nécessite le compte développeur de cet espace.",
+  "Changing app metadata or activation status requires this workspace’s developer account.":
+    "La modification des métadonnées ou de l’état d’activation de l’application nécessite le compte développeur de cet espace.",
+  "Failed deliveries retry automatically. After five failed attempts, they are marked dead. An explicit retry requires this workspace’s developer account.":
+    "Les livraisons échouées sont réessayées automatiquement. Après cinq échecs, elles sont arrêtées. Une nouvelle tentative explicite nécessite le compte développeur de cet espace.",
+  "Read-only access: explanations are available when AI is configured; generating and applying proposals requires write permission.":
+    "Accès en lecture seule : les explications sont disponibles lorsque l’IA est configurée ; générer et appliquer des propositions nécessite une autorisation d’écriture.",
+  "Save a draft. Publication requires explicit confirmation from the workspace’s developer account.":
+    "Enregistrez un brouillon. La publication nécessite une confirmation explicite du compte développeur de l’espace.",
+  "Read-only access. Connector and workflow changes require write permission.":
+    "Accès en lecture seule. La modification des connecteurs et workflows nécessite une autorisation d’écriture.",
   Environment: "Environnement",
   Sandbox: "Bac à sable",
   Preview: "Aperçu",
@@ -11,6 +51,8 @@ export const frenchMessages: Record<string, string> = {
     "Aucun document d’entreprise requis pour les essais en bac à sable",
   "Create, save and publish sandbox versions, then run mock Studio preview. No public channels, real providers or external API calls.":
     "Créez, enregistrez et publiez des versions en bac à sable, puis testez l’aperçu simulé du Studio. Aucun canal public, fournisseur réel ou appel d’API externe.",
+  "Create, save and publish Sandbox versions. Preview workflows with mock data. When configured, explicitly test provider APIs using isolated credentials and bounded usage. Channels and Production need separate approval.":
+    "Créez, enregistrez et publiez des versions en bac à sable. Testez les workflows avec des données simulées. Lorsque cette fonction est configurée, testez explicitement les API de fournisseurs avec des identifiants isolés et un usage limité. Les canaux et la production nécessitent une approbation distincte.",
   "Workspace business verification and separate Servinexa approval are required for production. Verify once per workspace, not per app, version or channel; current status is rechecked. Publication does not authorize execution.":
     "La production exige la vérification d’entreprise de l’espace client et une approbation Servinexa distincte. La vérification est unique par espace client, et non par application, version ou canal ; son statut actuel est contrôlé. La publication n’autorise pas l’exécution.",
   "Complete provider onboarding and contracts directly with your channel provider. Servinexa validates technical connections and production authorization.":
@@ -359,8 +401,12 @@ export const frenchMessages: Record<string, string> = {
   "Changing or pausing this connection invalidates its current approval and existing visitor sessions.":
     "Modifier ou suspendre cette connexion invalide son autorisation et les sessions des visiteurs en cours.",
   "Save website connection": "Enregistrer la connexion Web",
-  "Connection saved. Admin must approve this exact website publication before visitors can chat.":
-    "Connexion enregistrée. L’administrateur doit autoriser cette publication Web exacte avant l’accueil des visiteurs.",
+  "Saving a connection never grants production access. A platform operator must independently approve its exact origins and publication.":
+    "Enregistrer une connexion n’autorise jamais l’accès à la production. Un opérateur de la plateforme doit approuver indépendamment ses origines exactes et sa publication.",
+  "Only workspace administrators can change website connections.":
+    "Seuls les administrateurs de l’espace client peuvent modifier les connexions Web.",
+  "Connection saved. A platform operator must independently approve this exact website publication before visitors can chat.":
+    "Connexion enregistrée. Un opérateur de la plateforme doit approuver indépendamment cette publication Web exacte avant l’accueil des visiteurs.",
   "Website connection settings are unavailable.":
     "Les paramètres de connexion Web sont indisponibles.",
   "Add to your website": "Ajouter à votre site Web",

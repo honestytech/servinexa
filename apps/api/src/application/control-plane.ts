@@ -22,6 +22,7 @@ import {
 } from "@servinexa/contracts";
 import { ApplicationLifecycle } from "./application-lifecycle.js";
 import { ApplicationEnvironments } from "./application-environments.js";
+import { ChannelTesterRouting } from "./channel-tester-routing.js";
 import { ControlRejected, requireRole } from "./control-policy.js";
 import { normalizeExperienceDocument } from "./experience-document.js";
 import { assertPublicContent } from "./public-content.js";
@@ -121,12 +122,14 @@ export class ControlPlane {
   readonly #validationKey: Uint8Array;
   readonly lifecycle: ApplicationLifecycle;
   readonly environments: ApplicationEnvironments;
+  readonly testerRouting: ChannelTesterRouting;
   constructor(readonly options: ControlOptions) {
     if (options.validationKey.length < 32)
       throw new Error("Explicit sandbox validation key required");
     this.#validationKey = options.validationKey.slice();
     this.lifecycle = new ApplicationLifecycle(options);
     this.environments = new ApplicationEnvironments(this);
+    this.testerRouting = new ChannelTesterRouting(this);
   }
   #public(value: unknown, configuration = false): void {
     assertPublicContent(
@@ -375,10 +378,16 @@ export class ControlPlane {
           responses[capability.id + ":" + capability.contract_version] =
             configured.response;
         }
+        const id = this.options.newId();
         const record: StudioSimulation = {
           ...document,
-          id: this.options.newId(),
+          id,
           actor_id: actor.actor_id,
+          context: {
+            channel: "simulator",
+            user_id: "preview_" + digest([actor.tenant_id, actor.actor_id]),
+            conversation_id: id,
+          },
           responses,
         };
         workspace.simulations.unshift(record);

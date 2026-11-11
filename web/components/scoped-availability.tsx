@@ -535,7 +535,7 @@ export default function ScopedAvailability({
       {!admin && (
         <MessageBar intent="info">
           {t(
-            "Only tenant admins can change availability. You can inspect the status and history.",
+            "Changing availability requires this workspace’s developer account. You can inspect the status and history.",
           )}
         </MessageBar>
       )}

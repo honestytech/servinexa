@@ -337,6 +337,15 @@ describe("durable Google authentication on owned PostgreSQL", () => {
       () => now,
       true,
     );
+    expect(await signup.configuration("customer")).toMatchObject({
+      signup_enabled: true,
+    });
+    expect(await signup.configuration("operator")).toMatchObject({
+      signup_enabled: false,
+    });
+    expect(await identity.configuration("customer")).toMatchObject({
+      signup_enabled: false,
+    });
     const actorIdentity = system.control.options.identity;
     system.control.options.identity = signup;
     try {

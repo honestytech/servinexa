@@ -1,5 +1,8 @@
 import {
   canonicalJson,
+  channelContextFields,
+  channelContextValue,
+  isChannelContextField,
   cloneJson,
   collectScalar,
   codePointLength,
@@ -28,7 +31,10 @@ import {
   type InvocationResult,
   type Scalar,
   type ScalarSchema,
+  type ChannelContext,
 } from "@servinexa/contracts";
+
+export * from "./hybrid.js";
 
 export const MAX_AUTOMATIC_TRANSITIONS = 128;
 export const MAX_TRANSITIONS = 1024;
@@ -179,7 +185,9 @@ export class TransitionEngine {
       }
       for (const [name, variable] of Object.entries(node.inputs))
         validateMapping(
-          this.#schemas.get(variable)!,
+          isChannelContextField(variable)
+            ? channelContextFields[variable]
+            : this.#schemas.get(variable)!,
           cap.inputs.properties[name]!,
         );
       for (const [name, variable] of Object.entries(node.outputs))
@@ -191,7 +199,9 @@ export class TransitionEngine {
     }
   }
 
-  initialize(options: { execution_id?: string } = {}): TransitionOutcome {
+  initialize(
+    options: { execution_id?: string; context?: ChannelContext } = {},
+  ): TransitionOutcome {
     const definition = this.#definition,
       node = definition.nodes[definition.entry]!;
     const state: ExecutionState = {
@@ -215,6 +225,7 @@ export class TransitionEngine {
       state.receipts = {};
     }
     if (definition.schema_version === "1.2") state.history = [];
+    if (options.context) state.context = cloneJson(options.context);
     for (const [name, variable] of Object.entries(definition.variables))
       if (variable.default !== undefined) state.values[name] = variable.default;
     return this.#settle(parseState(state));
@@ -576,8 +587,17 @@ export class TransitionEngine {
       Scalar
     >;
     for (const [name, variable] of Object.entries(node.inputs)) {
-      requireCondition(has(state.values, variable));
-      inputs[name] = state.values[variable]!;
+      if (isChannelContextField(variable)) {
+        const value = channelContextValue(state.context, variable);
+        requireCondition(
+          value !== undefined,
+          "Trusted channel context is unavailable",
+        );
+        inputs[name] = value;
+      } else {
+        requireCondition(has(state.values, variable));
+        inputs[name] = state.values[variable]!;
+      }
     }
     validatePayload(cap.inputs, inputs);
     const inputHash = digest(inputs),

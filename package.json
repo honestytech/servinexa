@@ -8,9 +8,13 @@
   },
   "scripts": {
     "typecheck": "pnpm build && pnpm --filter './packages/*' --filter @servinexa/api -r typecheck && tsc --noEmit",
-    "lint": "eslint apps/api packages tests/equivalence tests/postgres tests/http tests/control scripts/*.ts --max-warnings 0",
-    "test": "pnpm build && vitest run",
+    "lint": "eslint apps/api packages tests/equivalence tests/postgres tests/http tests/control tests/scale scripts/*.ts --max-warnings 0",
+    "test": "pnpm build && vitest run && node --test tests/hybrid/*.test.ts",
     "test:postgres": "pnpm build && node tests/postgres/run.ts",
+    "test:scale": "pnpm build && node --test tests/scale/fixture.test.ts && node tests/postgres/run.ts --scale",
+    "test:hybrid": "pnpm build && node --test tests/hybrid/*.test.ts",
+    "runtime:package": "pnpm build && node scripts/hybrid/package.ts",
+    "test:storage": "pnpm build && node tests/postgres/run.ts --storage",
     "test:control": "pnpm build && node tests/postgres/run.ts --control",
     "test:platform": "pnpm build && node tests/postgres/run.ts --platform",
     "test:channels": "pnpm build && node tests/postgres/run.ts --channels",
@@ -36,6 +40,6 @@
     "prettier": "^3.9.10",
     "typescript": "5.9.3",
     "typescript-eslint": "8.70.0",
-    "vitest": "3.2.4"
+    "vitest": "4.1.12"
   }
 }

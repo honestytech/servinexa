@@ -168,6 +168,7 @@ export default function SharedVariables({
   return (
     <section
       className="shared-variables"
+      data-section={section}
       aria-label={t(
         section === "navigation" ? "Shared navigation" : "Shared variables",
       )}
@@ -177,7 +178,10 @@ export default function SharedVariables({
           t("Navigation defaults")
         ) : (
           <>
-            {t("Shared variables")} · {Object.keys(definition.variables).length}
+            {t("Shared variables")}
+            <span className="shared-variable-count">
+              {Object.keys(definition.variables).length}
+            </span>
           </>
         )}
       </h3>

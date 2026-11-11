@@ -9,6 +9,6 @@ export default defineConfig({
     setupFiles: ["./tests/setup.ts"],
     clearMocks: true,
     // Use browser storage from jsdom, not Node's host-level Web Storage.
-    poolOptions: { forks: { execArgv: ["--no-experimental-webstorage"] } },
+    execArgv: ["--no-experimental-webstorage"],
   },
 });

@@ -419,7 +419,7 @@ describe("canonical operator uses the legacy screen", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("keeps the existing directory/review layout, disables unavailable controls and shows real members", async () => {
+  it("keeps the directory but replaces canonical KYC and team forms with workspace approval and historical evidence", async () => {
     vi.stubEnv("NEXT_PUBLIC_SERVINEXA_SINGLE_HOST", "true");
     vi.stubEnv("NEXT_PUBLIC_SERVINEXA_OPERATOR_BASE_PATH", "/admin");
     const fetcher = transport();
@@ -440,10 +440,10 @@ describe("canonical operator uses the legacy screen", () => {
     fireEvent.click(
       screen.getByRole("button", { name: "Review Reviewed business" }),
     );
-    await screen.findByRole("heading", { name: "Submitted business details" });
+    await screen.findByText("Historical verification details");
     expect(
       screen.getByRole("button", {
-        name: "Download verification document: registration (registration)",
+        name: "Download verification document",
       }),
     ).toBeDisabled();
     expect(
@@ -455,7 +455,7 @@ describe("canonical operator uses the legacy screen", () => {
       screen.getByRole("button", { name: "View user credit ledger" }),
     ).toBeDisabled();
     expect(
-      screen.getByText("admin@example.test · admin", { selector: "p" }),
+      screen.getByText("admin@example.test · Developer", { selector: "p" }),
     ).toBeInTheDocument();
     expect(screen.getByText("Production blocked")).toBeInTheDocument();
     expect(
@@ -463,10 +463,12 @@ describe("canonical operator uses the legacy screen", () => {
     ).not.toBeInTheDocument();
     expect(screen.queryByText(/Available balance:/)).not.toBeInTheDocument();
     expect(
-      screen
-        .getByRole("button", { name: "Record user invitation" })
-        .closest("fieldset"),
-    ).not.toBeDisabled();
+      screen.queryByRole("button", { name: "Record user invitation" }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Decision")).not.toBeInTheDocument();
+    expect(
+      await screen.findByRole("button", { name: "Approve workspace" }),
+    ).toBeDisabled();
     expect(
       fetcher.mock.calls.every(([url]) =>
         url.startsWith("/admin/servinexa-api/control/api/"),
@@ -499,7 +501,7 @@ describe("canonical operator uses the legacy screen", () => {
       screen.getByRole("button", { name: "Create tenant" }).closest("form")!,
     );
     await screen.findByText(
-      "Tenant created. Customer profile submission is required; production remains blocked.",
+      "Tenant created without Developer credentials. Production requires separate operator approval.",
     );
     expect(
       screen.queryByRole("heading", { name: "Invitation recorded" }),

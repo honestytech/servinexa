@@ -15,6 +15,15 @@ Use [OS deployment](deployment.md) for running services and recovery.
 - Old Python proxy prefixes remain denied. Canonical Studio and Admin never
   silently call the reference service.
 
+The root `pnpm-lock.yaml` is the authoritative Node dependency graph. The obsolete
+`web/package-lock.json` was removed after verifying that canonical CI/image builds
+and Python oracles do not consume it. The historical `web/Dockerfile` and
+`compose.yml`/legacy `compose.gcp.yml` npm build recipes are retained as reference,
+not supported rebuild paths; their npm lock is no longer supplied. Use root pnpm
+installs and the `studio` target in `Dockerfile.typescript` for qualified Studio
+builds. Frozen wrapper tests simulate Docker and do not install frontend packages.
+Retained production images, Python dependencies and reference behavior are unchanged.
+
 ## What must not be deleted yet
 
 | Code or identity                                     | Current dependency                                                          | Removal gate                                                                                                                                                              |

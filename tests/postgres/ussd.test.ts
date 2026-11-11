@@ -637,6 +637,11 @@ describe("canonical USSD on actual PostgreSQL", () => {
         USSD_BODY: "Fixture description",
       });
       expect(waiting.response.USSD_BODY).toContain("1. Confirm");
+      expect(waiting.response.USSD_BODY).toContain("2. Cancel");
+      expect(waiting.response.USSD_BODY).toContain("category: synthetic");
+      expect(waiting.response.USSD_BODY).toContain(
+        "description: Fixture description",
+      );
       const next = { ...write, SEQUENCE: "3", USSD_BODY: confirmation },
         result = await s.ussd.process("default", next);
       expect(result.response.END_OF_SESSION).toBe("TRUE");

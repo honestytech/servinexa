@@ -85,6 +85,17 @@ it("commercial suspension denies new authenticated/public conversations but pres
     },
   };
   const record: ProductionRecord = {
+    workspace_approval: {
+      revision: 1,
+      state: "approved",
+      reference: "synthetic-external",
+      approved_by: "operator",
+      approved_at: now - 1,
+      expires_at: 300,
+      changed_by: "operator",
+      changed_at: now - 1,
+      reason: "Synthetic decision",
+    },
     onboarding: {
       status: "approved",
       review_due_at: 300,
@@ -361,7 +372,7 @@ it("commercial suspension denies new authenticated/public conversations but pres
     "FORBIDDEN",
   );
   revoked = false;
-  record.onboarding.status = "draft";
+  record.workspace_approval!.state = "revoked";
   await expect(channels.chat(actor, authenticated.id)).rejects.toThrow(
     "PRODUCTION_NOT_ALLOWED",
   );

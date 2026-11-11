@@ -16,6 +16,7 @@ import {
 } from "./json.js";
 import {
   CapabilitySchema,
+  ChannelContextSchema,
   ExperienceSchema,
   InputSchema,
   InvocationRequestSchema,
@@ -36,7 +37,9 @@ import {
   type VariableDefinition,
   type Interaction,
   type ContractOutcome,
+  type ChannelContext,
 } from "./models.js";
+import { isChannelContextField } from "./context.js";
 
 const validator = new Ajv2020({
   strict: true,
@@ -45,6 +48,7 @@ const validator = new Ajv2020({
   removeAdditional: false,
 });
 const schemas = [
+  ChannelContextSchema,
   CapabilitySchema,
   ExperienceSchema,
   InputSchema,
@@ -411,6 +415,12 @@ function readExperience(
       experience.nodes[experience.navigation.goodbye_target]?.type === "end",
       "Goodbye must target a terminal step",
     );
+  requireCondition(
+    Object.keys(experience.variables).every(
+      (name) => !isChannelContextField(name),
+    ),
+    "Channel context is read-only and cannot be declared as a variable",
+  );
   for (const variable of Object.values(experience.variables)) {
     const schema = variableScalar(variable);
     validateScalarSchema(schema);
@@ -530,9 +540,13 @@ function readExperience(
           has(experience.capability_refs, node.capability),
       );
       requireCondition(
-        [...Object.values(node.inputs), ...Object.values(node.outputs)].every(
-          (key) => has(experience.variables, key),
-        ) && unique(Object.values(node.outputs)),
+        Object.values(node.inputs).every(
+          (key) => has(experience.variables, key) || isChannelContextField(key),
+        ) &&
+          Object.values(node.outputs).every((key) =>
+            has(experience.variables, key),
+          ) &&
+          unique(Object.values(node.outputs)),
       );
       if (node.routing) {
         requireCondition(
@@ -631,6 +645,9 @@ export function parseInvocationResult(value: unknown): InvocationResult {
   );
   canonicalJson(result);
   return result;
+}
+export function parseChannelContext(value: unknown): ChannelContext {
+  return copied<ChannelContext>(ChannelContextSchema, value);
 }
 export function parseState(value: unknown): ExecutionState {
   const state = copied<ExecutionState>(StateSchema, value);

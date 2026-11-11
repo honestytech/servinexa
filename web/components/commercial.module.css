@@ -31,3 +31,17 @@
 .disclosure {
   margin-block: 1rem;
 }
+.snapshot {
+  display: grid;
+  gap: 0.75rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.snapshot p,
+.snapshot dd {
+  white-space: pre-wrap;
+}
+.exact {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

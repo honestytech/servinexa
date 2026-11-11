@@ -1,0 +1,442 @@
+.studio-properties {
+  --text-base: 0.75rem;
+  --text-sm: 0.75rem;
+  font-size: 0.75rem;
+  line-height: 1.5;
+}
+.fui-FluentProvider .studio-properties .fui-Label {
+  min-width: 0;
+  gap: 0.25rem;
+  margin: 0;
+  font-size: 0.75rem;
+  line-height: 1.5;
+}
+.fui-FluentProvider .studio-properties :is(.fui-Input, .fui-Select) {
+  width: 100%;
+  min-width: 0;
+  min-height: 1.75rem;
+  height: 1.75rem;
+  border-radius: 0.375rem;
+}
+.fui-FluentProvider
+  .studio-properties
+  :is(.fui-Input__input, .fui-Select__select) {
+  min-width: 0;
+  min-height: 1.625rem;
+  height: 1.625rem;
+  font-size: 0.75rem;
+  line-height: 1.5;
+}
+.fui-FluentProvider .studio-properties .fui-Select__select {
+  padding-inline: 0.5rem 1.75rem;
+}
+.fui-FluentProvider .studio-properties .fui-Textarea__textarea {
+  min-height: 3.5rem;
+  padding: 0.375rem 0.5rem;
+  font-size: 0.75rem;
+  line-height: 1.5;
+}
+.fui-FluentProvider .studio-properties .fui-Checkbox {
+  min-width: 1.75rem;
+  min-height: 1.75rem;
+  margin: 0;
+}
+.fui-FluentProvider .studio-properties .fui-Button {
+  min-width: 1.75rem;
+  min-height: 1.75rem;
+  gap: 0.375rem;
+  padding: 0.25rem 0.5rem;
+  border-radius: 0.375rem;
+  font-size: 0.75rem;
+  line-height: 1.5;
+}
+.fui-FluentProvider .studio-properties button.action-button--icon {
+  inline-size: 1.75rem;
+  block-size: 1.75rem;
+  min-inline-size: 1.75rem;
+  max-inline-size: 1.75rem;
+  min-block-size: 1.75rem;
+  flex-basis: 1.75rem;
+  padding: 0;
+}
+.studio-properties .action-button-icon svg {
+  width: 0.875rem;
+  height: 0.875rem;
+}
+.studio-properties :is(.small, small) {
+  font-size: 0.6875rem;
+  line-height: 1.5;
+}
+.studio-properties .shared-variables fieldset {
+  gap: 0.5rem;
+}
+.studio-properties .shared-variable-controls {
+  gap: 0.375rem;
+}
+.fui-FluentProvider .studio-properties .shared-variable-label {
+  gap: 0.5rem;
+}
+.studio-properties .studio-badge {
+  padding: 0.125rem 0.375rem;
+  font-size: 0.6875rem;
+}
+.studio-properties-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  flex-shrink: 0;
+  gap: 0.25rem;
+  padding: 0.375rem 0.5rem;
+  border-bottom: 1px solid var(--colorNeutralStroke2);
+}
+.fui-FluentProvider .studio-properties-tabs [role="tab"] {
+  min-width: 0;
+  border: 1px solid transparent;
+  color: var(--colorNeutralForeground2);
+  background: transparent;
+  padding-inline: 0.25rem;
+}
+.studio-properties-tabs .action-button-label {
+  white-space: nowrap;
+  overflow-wrap: normal;
+}
+.fui-FluentProvider .studio-properties-tabs [aria-selected="true"] {
+  border-color: var(--colorBrandStroke2);
+  color: var(--colorBrandForeground1);
+  background: var(--colorBrandBackground2);
+}
+.fui-FluentProvider .canvas-editor-panel {
+  width: min(24rem, calc(100% - 1.5rem));
+}
+.canvas-step-editor.studio-properties {
+  border-color: var(--colorNeutralStroke2);
+  background: var(--colorNeutralBackground1);
+}
+.canvas-step-editor.studio-properties header {
+  padding: 0.5rem 0.75rem;
+}
+.canvas-step-editor.studio-properties h3 {
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+.canvas-step-editor.studio-properties h4 {
+  margin: 0.25rem 0;
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+.canvas-step-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+.canvas-step-editor.studio-properties .canvas-step-fields {
+  flex: 1;
+  min-width: 0;
+  padding: 0.75rem;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+.canvas-step-tab {
+  display: grid;
+  min-width: 0;
+  gap: 0.625rem;
+}
+.canvas-step-tab[hidden] {
+  display: none;
+}
+.canvas-step-editor.studio-properties .canvas-choice-fields {
+  grid-template-columns: 4.5rem minmax(0, 1fr);
+  min-width: 0;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0 0.625rem 0.625rem;
+  border: 0;
+}
+.canvas-step-editor.studio-properties
+  .canvas-choice-fields
+  > :nth-child(n + 4) {
+  grid-column: 1 / -1;
+}
+.canvas-choice-editor {
+  min-width: 0;
+  border: 1px solid var(--colorNeutralStroke2);
+  border-radius: 0.5rem;
+}
+.canvas-choice-editor > summary {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 2.25rem;
+  padding: 0.375rem 0.625rem;
+  list-style: none;
+  cursor: pointer;
+}
+.canvas-choice-editor > summary::-webkit-details-marker {
+  display: none;
+}
+.canvas-choice-editor > summary::after {
+  content: "+";
+  margin-inline-start: auto;
+  font-size: 1rem;
+  color: var(--colorNeutralForeground2);
+}
+.canvas-choice-editor[open] > summary::after {
+  content: "-";
+}
+.canvas-choice-key {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  min-width: 1.5rem;
+  height: 1.5rem;
+  padding-inline: 0.25rem;
+  border-radius: 0.25rem;
+  color: var(--colorBrandForeground1);
+  background: var(--colorBrandBackground2);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.canvas-choice-caption {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-weight: 500;
+}
+.canvas-choice-destination {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 0.375rem;
+}
+.canvas-options-section,
+.studio-properties .choice-variable-bindings {
+  min-width: 0;
+  border-top: 1px solid var(--colorNeutralStroke2);
+}
+.canvas-options-section > summary,
+.studio-properties .choice-variable-bindings > summary {
+  min-height: 2rem;
+  padding-block: 0.375rem;
+  color: var(--colorNeutralForeground2);
+  font-size: 0.75rem;
+  cursor: pointer;
+}
+.canvas-options-section[open],
+.studio-properties .choice-variable-bindings[open],
+.node-options-section {
+  display: grid;
+  min-width: 0;
+  gap: 0.5rem;
+}
+.node-options-section > p {
+  margin: 0;
+}
+.node-options-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  min-width: 0;
+  gap: 0.5rem;
+}
+.node-field-error {
+  color: var(--colorPaletteRedForeground1);
+  font-size: 0.6875rem;
+}
+.capability-configuration,
+.capability-form,
+.capability-field-list,
+.capability-field-body {
+  display: grid;
+  min-width: 0;
+  gap: 0.625rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.mock-response-fields,
+.mock-response-capability,
+.mock-response-field {
+  display: grid;
+  min-width: 0;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.api-connection-settings > fieldset,
+.api-connection-settings > fieldset > details[open] {
+  display: grid;
+  min-width: 0;
+  gap: 0.625rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.api-connection-settings > p {
+  margin: 0 0 0.625rem;
+}
+.api-connection-settings > fieldset > details > summary {
+  padding-block: 0.375rem;
+}
+.mock-response-capability {
+  padding: 0.625rem;
+  border: 1px solid var(--colorNeutralStroke2);
+  border-radius: 0.5rem;
+  background: var(--colorNeutralBackground1);
+}
+.mock-response-capability h4 {
+  display: flex;
+  gap: 0.5rem;
+  margin: 0;
+}
+.mock-response-capability h4 code {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.mock-response-capability > p,
+.mock-response-fields > p {
+  margin: 0;
+}
+.capability-configuration {
+  margin-bottom: 0.75rem;
+}
+.capability-card,
+.capability-field {
+  min-width: 0;
+  border: 1px solid var(--colorNeutralStroke2);
+  border-radius: 0.5rem;
+  background: var(--colorNeutralBackground1);
+}
+.capability-card {
+  padding: 0.625rem;
+}
+.capability-card p {
+  margin: 0.25rem 0 0.5rem;
+}
+.capability-card-title,
+.capability-card-actions,
+.capability-field-actions,
+.capability-field > summary {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+}
+.capability-card-title code,
+.capability-field > summary code {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.capability-card-title > span,
+.capability-field > summary > span,
+.capability-field-actions > .action-tooltip-target {
+  margin-inline-start: auto;
+}
+.capability-card-actions > span:first-child {
+  flex: 1;
+}
+.capability-field > summary {
+  min-height: 2rem;
+  padding: 0.5rem 0.625rem;
+  cursor: pointer;
+  list-style: none;
+}
+.capability-field > summary::before {
+  content: "+";
+  color: var(--colorNeutralForeground2);
+}
+.capability-field[open] > summary::before {
+  content: "-";
+}
+.capability-field > summary::-webkit-details-marker {
+  display: none;
+}
+.capability-field-body {
+  padding: 0 0.625rem 0.625rem;
+}
+.capability-enum-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 0.375rem;
+}
+.capability-form-actions {
+  position: sticky;
+  bottom: -0.75rem;
+  z-index: 1;
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.375rem;
+  padding: 0.625rem 0;
+  border-top: 1px solid var(--colorNeutralStroke2);
+  background: var(--colorNeutralBackground2);
+}
+.studio-properties .api-routing {
+  margin: 0;
+  padding: 0;
+}
+.studio-properties .api-routing > h3 {
+  display: none;
+}
+.studio-properties .api-routing > p {
+  margin-top: 0;
+}
+.canvas-step-editor.studio-properties footer {
+  padding: 0.5rem 0.75rem;
+  background: var(--colorNeutralBackground1);
+}
+@media (pointer: coarse), (max-width: 600px) {
+  .fui-FluentProvider
+    .studio-properties
+    :is(.fui-Input, .fui-Select, .fui-Checkbox, .fui-Button) {
+    min-height: 2.75rem;
+    height: auto;
+  }
+  .fui-FluentProvider
+    .studio-properties
+    :is(.fui-Input__input, .fui-Select__select) {
+    min-height: 2.625rem;
+    height: auto;
+    font-size: 1rem;
+  }
+  .fui-FluentProvider .studio-properties .fui-Textarea__textarea {
+    font-size: 1rem;
+  }
+  .fui-FluentProvider .studio-properties button.action-button--icon {
+    inline-size: 2.75rem;
+    block-size: 2.75rem;
+    min-inline-size: 2.75rem;
+    max-inline-size: 2.75rem;
+    min-block-size: 2.75rem;
+    flex-basis: 2.75rem;
+  }
+  .canvas-choice-editor > summary,
+  .canvas-options-section > summary,
+  .studio-properties .choice-variable-bindings > summary,
+  .studio-properties .shared-variable-create > summary {
+    min-height: 2.75rem;
+    align-content: center;
+  }
+}
+@media (forced-colors: active) {
+  .studio-properties [role="tab"][aria-selected="true"] {
+    outline: 1px solid Highlight;
+  }
+}
+.api-integrations {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.api-endpoint-caption {
+  margin: -4px 0 0;
+  overflow-wrap: anywhere;
+}
+.api-input-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 0;
+}
+.api-input-row code {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}

@@ -60,6 +60,17 @@ function navigate(name: string) {
 }
 
 describe("customer-owned application workspace", () => {
+  it("presents the owning account as Developer across the catalogue, workspace and languages", async () => {
+    backend(); render(<Dashboard />); await login();
+    expect(document.querySelector(".role-badge")).toHaveTextContent("Developer");
+    await openApp();
+    expect(document.querySelector(".role-badge")).toHaveTextContent("Developer");
+    navigate("Menu Studio");
+    expect(screen.getByRole("button", { name: "Publish" })).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: /^Français/ }));
+    expect(document.querySelector(".role-badge")).toHaveTextContent("Développeur");
+    expect(screen.getByRole("button", { name: "Publier" })).toBeEnabled();
+  });
   it("lands on the live customer catalogue without fetching any default menu", async () => {
     const fetchMock = backend(); render(<Dashboard />); await login();
     expect(screen.getByRole("button", { name: "Open workspace for App first" })).toBeInTheDocument();
@@ -78,6 +89,7 @@ describe("customer-owned application workspace", () => {
   });
   it("does not show fabricated apps on empty or failed responses and prevents viewer creation", async () => {
     backend({ role: "viewer", items: [] }); const { unmount } = render(<Dashboard />); await login();
+    expect(document.querySelector(".role-badge")).not.toHaveTextContent("Developer");
     expect(screen.getByRole("heading", { name: "No apps yet" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Create app" })).toBeDisabled();
     unmount(); backend({ failApps: true }); render(<Dashboard />); await login();
@@ -173,6 +185,7 @@ describe("customer-owned application workspace", () => {
   });
   it("allows editor menu work but disables app management actions", async () => {
     backend({ role: "editor" }); render(<Dashboard />); await login();
+    expect(document.querySelector(".role-badge")).not.toHaveTextContent("Developer");
     expect(screen.getByRole("button", { name: "Create app" })).toBeDisabled();
     await openApp(); navigate("App settings");
     expect(screen.getByLabelText("App name")).toBeDisabled();

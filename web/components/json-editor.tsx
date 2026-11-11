@@ -2,6 +2,7 @@
 
 import { useLocale } from "../lib/i18n";
 import { Label, Textarea } from "./ui";
+import { canonicalJson, parseJson } from "@servinexa/contracts";
 
 import { useEffect, useId, useRef, useState } from "react";
 
@@ -9,17 +10,21 @@ export default function JsonEditor({
   label,
   value,
   kind = "object",
+  canonical = false,
   onChange,
   onValidityChange,
 }: {
   label: string;
   value: unknown;
   kind?: "object" | "array" | "value";
+  canonical?: boolean;
   onChange: (value: unknown) => void;
   onValidityChange?: (valid: boolean) => void;
 }) {
   const { t: ui } = useLocale();
-  const serialized = JSON.stringify(value, null, 2);
+  const serialized = canonical
+    ? canonicalJson(value)
+    : JSON.stringify(value, null, 2);
   const [text, setText] = useState(serialized);
   const [error, setError] = useState("");
   const helpId = useId();
@@ -44,7 +49,9 @@ export default function JsonEditor({
         onChange={(event) => {
           setText(event.target.value);
           try {
-            const parsed: unknown = JSON.parse(event.target.value);
+            const parsed: unknown = canonical
+              ? parseJson(event.target.value)
+              : JSON.parse(event.target.value);
             if (
               kind === "array"
                 ? !Array.isArray(parsed)
@@ -54,11 +61,13 @@ export default function JsonEditor({
                     Array.isArray(parsed))
             )
               throw new Error(`Expected a JSON ${kind}.`);
-            JSON.stringify(parsed, (_, value) => {
-              if (typeof value === "number" && !Number.isFinite(value))
-                throw new Error("JSON numbers must be finite.");
-              return value;
-            });
+            if (canonical) canonicalJson(parsed);
+            else
+              JSON.stringify(parsed, (_, value) => {
+                if (typeof value === "number" && !Number.isFinite(value))
+                  throw new Error("JSON numbers must be finite.");
+                return value;
+              });
             setError("");
             onValidityChange?.(true);
             onChange(parsed);

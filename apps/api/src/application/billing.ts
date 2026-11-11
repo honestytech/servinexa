@@ -4,6 +4,7 @@ import {
   type BillingKind,
   type BillingRecord,
   type BillingStatus,
+  type BillingUsageTotals,
   type BillingPeriod,
   type BillingPeriodConsumption,
   type BillingUsage,
@@ -12,13 +13,24 @@ import {
   type EntitlementChange,
   type InvoiceAdjustment,
   type InvoiceRequest,
+  type InvoiceBasis,
+  type InvoiceIdentity,
+  type InvoiceSnapshot,
+  type InvoiceSnapshotRequest,
   type WorkspaceEntitlement,
   type WorkspaceInvoice,
 } from "@servinexa/contracts";
 import { ControlRejected, requireRole } from "./control-policy.js";
 import { assertPublicContent } from "./public-content.js";
+import { billingAllowance, roundedUsageMinor } from "./billing-allowance.js";
+import {
+  assertInvoiceBasisCurrency,
+  calculateInvoiceSnapshot,
+  validateInvoiceBasis,
+} from "./billing-invoice-snapshot.js";
 
 export interface BillingReader {
+  usageTotals?(period: string): Promise<BillingUsageTotals>;
   get<T>(kind: BillingKind, id: string): Promise<BillingRecord<T> | undefined>;
   latestEntitlement(): Promise<WorkspaceEntitlement | null>;
   list(
@@ -32,6 +44,7 @@ export interface BillingEntitlementReader {
   latestEntitlement(): Promise<WorkspaceEntitlement | null>;
 }
 export interface BillingTransaction extends BillingReader {
+  revalidateActor?(actor: ControlIdentity): Promise<void>;
   append(record: BillingRecord): Promise<void>;
   claim(source: string, invoice: string): Promise<void>;
   adjustmentTotal(invoice: string): Promise<string>;
@@ -205,10 +218,6 @@ function normalizedPlan(source: CommercialPlan): CommercialPlan {
     rounding_policy: "period_half_up",
   };
 }
-function roundedUsageMinor(rate: string, quantity: bigint, divisor: string) {
-  const denominator = BigInt(divisor);
-  return (2n * BigInt(rate) * quantity + denominator) / (2n * denominator);
-}
 
 export class BillingService {
   constructor(
@@ -216,6 +225,7 @@ export class BillingService {
     readonly clock: () => number,
     readonly validateActor: (actor: ControlIdentity) => Promise<void>,
     readonly isCredential: (value: string) => boolean,
+    readonly meteringEnabled = false,
   ) {}
   #safe(value: unknown): void {
     assertPublicContent(
@@ -245,7 +255,7 @@ export class BillingService {
   ) {
     this.#authorize(actor, tenant, write);
     return this.repository.transaction(tenant, async (tx) => {
-      await this.validateActor(actor);
+      await (tx.revalidateActor ? tx.revalidateActor(actor) : this.validateActor(actor));
       return work(tx);
     });
   }
@@ -302,9 +312,16 @@ export class BillingService {
     return { entitlement, production_allowed: blocker === null, blocker };
   }
   status(actor: ControlIdentity, tenant: string) {
-    return this.#read(actor, tenant, async (tx) =>
-      this.#status(await tx.latestEntitlement()),
-    );
+    return this.#read(actor, tenant, async (tx) => {
+      const status = this.#status(await tx.latestEntitlement());
+      if (!this.meteringEnabled || !status.entitlement) return status;
+      const plan = (await tx.get<CommercialPlan>("plan", status.entitlement.period.plan_id))?.data;
+      if (!plan || !tx.usageTotals)
+        throw new ControlRejected(503, "BILLING_CONFIGURATION_INVALID");
+      const allowance = billingAllowance(plan, await tx.usageTotals(status.entitlement.period.id));
+      const blocker = status.blocker ?? allowance.blocker;
+      return { ...status, metering_enabled: true, allowance, blocker, production_allowed: blocker === null };
+    });
   }
   // Local persistent admission only. There are deliberately no payment/provider effects.
   async assertEntitled(tenant: string, scoped?: BillingEntitlementReader) {
@@ -332,6 +349,9 @@ export class BillingService {
         "usage",
         "invoice",
         "adjustment",
+        "invoice_identity",
+        "invoice_basis",
+        "invoice_snapshot",
       ].includes(kind) ||
       !Number.isSafeInteger(offset) ||
       offset < 0 ||
@@ -357,6 +377,9 @@ export class BillingService {
         "usage",
         "invoice",
         "adjustment",
+        "invoice_identity",
+        "invoice_basis",
+        "invoice_snapshot",
       ].includes(kind)
     )
       invalid();
@@ -468,6 +491,7 @@ export class BillingService {
     id(source.id);
     id(source.period_id);
     id(source.metric);
+    if (source.id.startsWith("runtime.")) invalid();
     unsigned(source.quantity, 12);
     epoch(source.occurred_at);
     if (source.quantity === "0") invalid();
@@ -653,6 +677,59 @@ export class BillingService {
       return record;
     });
   }
+  invoiceBasis(actor: ControlIdentity, tenant: string, source: InvoiceBasis) {
+    this.#authorize(actor, tenant, true);
+    this.#safe(source);
+    validateInvoiceBasis(source, this.clock());
+    return this.#run(actor, tenant, true, async (tx) => {
+      const existing = await this.#existing<InvoiceBasis>(tx, "invoice_basis", source.id, source);
+      if (existing) return existing;
+      if (billingCurrencyExponent(source.currency) !== source.minor_unit_exponent)
+        invalid();
+      const period = (await tx.get<BillingPeriod>("period", source.period_id))?.data;
+      if (!period) throw new ControlRejected(404, "BILLING_PERIOD_NOT_FOUND");
+      const plan = (await tx.get<CommercialPlan>("plan", period.plan_id))!.data;
+      assertInvoiceBasisCurrency(source, plan);
+      for (const identity of [source.seller, source.buyer]) {
+        const stored = await tx.get<InvoiceIdentity>("invoice_identity", identity.version_ref);
+        if (stored) {
+          if (canonicalJson(stored.data) !== canonicalJson(identity))
+            throw new ControlRejected(409, "BILLING_IDENTITY_VERSION_CONFLICT");
+        } else {
+          await tx.append(this.#record(actor, tenant, "invoice_identity", identity.version_ref,
+            { identity, approval_ref: source.approval_ref }, identity));
+        }
+      }
+      const record = this.#record(actor, tenant, "invoice_basis", source.id, source, source);
+      await tx.append(record);
+      return record;
+    });
+  }
+  invoiceSnapshot(actor: ControlIdentity, tenant: string, source: InvoiceSnapshotRequest) {
+    this.#authorize(actor, tenant, true);
+    fields(source, ["id", "invoice_id", "basis_id"]);
+    id(source.id);
+    id(source.invoice_id);
+    id(source.basis_id);
+    this.#safe(source);
+    return this.#run(actor, tenant, true, async (tx) => {
+      const existing = await this.#existing<InvoiceSnapshot>(tx, "invoice_snapshot", source.id, source);
+      if (existing) return existing;
+      const invoice = await tx.get<WorkspaceInvoice>("invoice", source.invoice_id);
+      if (!invoice) throw new ControlRejected(404, "BILLING_INVOICE_NOT_FOUND");
+      const basis = await tx.get<InvoiceBasis>("invoice_basis", source.basis_id);
+      if (!basis) throw new ControlRejected(409, "BILLING_INVOICE_BASIS_REQUIRED");
+      if (basis.data.period_id !== invoice.data.period.id || basis.data.payer !== invoice.data.payer)
+        throw new ControlRejected(409, "BILLING_INVOICE_BASIS_SCOPE_MISMATCH");
+      if (basis.data.tax?.status !== "assessed")
+        throw new ControlRejected(409, "BILLING_TAX_ASSESSMENT_REQUIRED");
+      assertInvoiceBasisCurrency(basis.data, invoice.data.plan);
+      const data = calculateInvoiceSnapshot(source.id, invoice, basis, await tx.adjustmentTotal(invoice.id));
+      const record = this.#record(actor, tenant, "invoice_snapshot", source.id, source, data);
+      await tx.append(record);
+      return record;
+    });
+  }
   adjustment(
     actor: ControlIdentity,
     tenant: string,
@@ -686,8 +763,15 @@ export class BillingService {
         if (!invoice.plan.overage_enabled)
           throw new ControlRejected(409, "BILLING_OVERAGE_NOT_APPROVED");
         const consumption = await tx.periodConsumption(invoice.period.id);
+        const totals = await tx.usageTotals?.(invoice.period.id);
+        const recorded = totals
+          ? BigInt(billingAllowance(invoice.plan, totals).estimated_overage_minor) +
+            BigInt(totals.positive_adjustments_minor)
+          : 0n;
+        const spent = BigInt(consumption.overage_minor) > recorded
+          ? BigInt(consumption.overage_minor) : recorded;
         if (
-          BigInt(consumption.overage_minor) + BigInt(source.amount_minor) >
+          spent + BigInt(source.amount_minor) >
           BigInt(invoice.plan.overage_spend_cap_minor)
         )
           throw new ControlRejected(409, "BILLING_SPEND_CAP_EXCEEDED");

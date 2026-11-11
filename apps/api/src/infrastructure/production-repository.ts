@@ -1,5 +1,9 @@
 import type { Pool, PoolClient } from "pg";
-import type { ControlIdentity } from "@servinexa/contracts";
+import type {
+  ControlIdentity,
+  WorkspaceApproval,
+  WorkspaceApprovalEvent,
+} from "@servinexa/contracts";
 import type {
   ProductionActivation,
   ProductionRepository,
@@ -25,20 +29,33 @@ export class PostgresProductionRepository implements ProductionRepository {
     tenant: string,
     work: Parameters<ProductionRepository["transaction"]>[1],
   ): Promise<T> {
+    return this.run(tenant, work, false);
+  }
+  async guard<T>(
+    tenant: string,
+    work: (record: ProductionRecord) => Promise<T>,
+  ): Promise<T> {
+    return this.run(tenant, work, true);
+  }
+  private async run<T>(
+    tenant: string,
+    work: Parameters<ProductionRepository["transaction"]>[1],
+    shared: boolean,
+  ): Promise<T> {
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
       await client.query("SET LOCAL lock_timeout='3s'");
       const row = (
         await client.query(
-          "SELECT profile,status,revision,review_due_at FROM customer_onboarding WHERE customer_id=$1 FOR UPDATE",
+          `SELECT profile,status,revision,review_due_at FROM customer_onboarding WHERE customer_id=$1 FOR ${shared ? "SHARE" : "UPDATE"}`,
           [tenant],
         )
       ).rows[0];
       if (!row) throw new ControlRejected(404, "ONBOARDING_NOT_FOUND");
       const members = (
         await client.query(
-          "SELECT id,email,role,identity FROM customer_members WHERE customer_id=$1 ORDER BY id FOR UPDATE",
+          `SELECT id,email,role,identity FROM customer_members WHERE customer_id=$1 ORDER BY id FOR ${shared ? "SHARE" : "UPDATE"}`,
           [tenant],
         )
       ).rows;
@@ -75,7 +92,33 @@ export class PostgresProductionRepository implements ProductionRepository {
           [tenant],
         )
       ).rows[0];
+      let document = current
+        ? (JSON.parse(
+            current.document as string,
+          ) as Partial<ProductionActivation> & {
+            workspace_approval?: WorkspaceApproval;
+          })
+        : {};
+      const approvalEvents = async () =>
+        (
+          await client.query(
+            `SELECT id,actor,reason,created_at,document FROM servinexa_production_events
+           WHERE customer_id=$1 AND document::jsonb ? 'workspace_approval'
+           ORDER BY created_at DESC,id DESC LIMIT 20`,
+            [tenant],
+          )
+        ).rows.map((event) => ({
+          id: event.id,
+          actor: event.actor,
+          reason: event.reason,
+          created_at: event.created_at,
+          approval: JSON.parse(event.document as string).workspace_approval,
+        })) as WorkspaceApprovalEvent[];
       const record: ProductionRecord = {
+        ...(document.workspace_approval
+          ? { workspace_approval: document.workspace_approval }
+          : {}),
+        loadApprovalEvents: approvalEvents,
         billing: scopedBillingEntitlementReader(client, tenant),
         ...(this.validateActor
           ? {
@@ -98,31 +141,56 @@ export class PostgresProductionRepository implements ProductionRepository {
             ),
         ),
         publications,
-        ...(current
+        ...(document.revision !== undefined
           ? {
-              activation: JSON.parse(
-                current.document as string,
-              ) as ProductionActivation,
+              activation: Object.fromEntries(
+                Object.entries(document).filter(
+                  ([key]) => key !== "workspace_approval",
+                ),
+              ) as unknown as ProductionActivation,
             }
           : {}),
       };
-      const result = await work(record, async (activation, actor, reason) => {
+      const persist = async (
+        actor: string,
+        reason: string,
+        evidence: object,
+      ) => {
+        const event = { id: this.newId(), created_at: this.clock() };
         await client.query(
           "INSERT INTO servinexa_production_activations(customer_id,document) VALUES($1,$2) ON CONFLICT(customer_id) DO UPDATE SET document=EXCLUDED.document",
-          [tenant, JSON.stringify(activation)],
+          [tenant, JSON.stringify(document)],
         );
         await client.query(
           "INSERT INTO servinexa_production_events(id,customer_id,actor,reason,document,created_at) VALUES($1,$2,$3,$4,$5,$6)",
           [
-            this.newId(),
+            event.id,
             tenant,
             actor,
             reason,
-            JSON.stringify(activation),
-            this.clock(),
+            JSON.stringify(evidence),
+            event.created_at,
           ],
         );
-      });
+        return event;
+      };
+      const result = await work(
+        record,
+        async (activation, actor, reason) => {
+          document = { ...document, ...activation };
+          await persist(actor, reason, activation);
+        },
+        async (approval, actor, reason) => {
+          document = { ...document, workspace_approval: approval };
+          const event = await persist(actor, reason, {
+            workspace_approval: approval,
+          });
+          record.workspace_approval_events = [
+            { ...event, actor, reason, approval },
+            ...(record.workspace_approval_events ?? []),
+          ].slice(0, 20);
+        },
+      );
       await client.query("COMMIT");
       return result as T;
     } catch (error) {

@@ -1,28 +1,62 @@
 .fui-DialogSurface.flow-settings-drawer {
   position: fixed;
-  inset: 1rem 1rem 1rem auto;
+  inset: 0.75rem 0.75rem 0.75rem auto;
   margin: 0;
-  width: min(30rem, calc(100vw - 2rem));
+  width: min(23.5rem, calc(100vw - 1.5rem));
   max-width: none;
-  height: calc(100dvh - 2rem);
+  height: calc(100dvh - 1.5rem);
   max-height: none;
   padding: 0;
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  border: 1px solid var(--colorNeutralStroke2);
+  border-radius: 0.75rem;
+  background: var(--colorNeutralBackground2);
+  box-shadow: var(--shadow64);
 }
 .flow-settings-heading {
   display: flex;
   flex-shrink: 0;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-2);
-  padding: var(--space-3) var(--space-4);
-  border-bottom: 1px solid var(--border);
+  gap: 0.5rem;
+  padding: 0.875rem;
+  border-bottom: 1px solid var(--colorNeutralStroke2);
+  background: var(--colorNeutralBackground1);
+}
+.flow-settings-title {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 0.625rem;
+}
+.flow-settings-title-icon {
+  display: grid;
+  place-items: center;
+  flex: 0 0 2rem;
+  width: 2rem;
+  height: 2rem;
+  border: 1px solid var(--colorBrandStroke2);
+  border-radius: 0.5rem;
+  color: var(--colorBrandForeground1);
+  background: var(--colorBrandBackground2);
 }
 .flow-settings-heading h2 {
   margin: 0;
-  font-size: var(--text-lg);
+  font-size: 0.875rem;
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: -0.02em;
+}
+.flow-settings-heading p {
+  margin: 0.25rem 0 0;
+  color: var(--colorNeutralForeground2);
+  font-size: 0.75rem;
+  line-height: 1.5;
+}
+.flow-settings-heading > button {
+  flex-shrink: 0;
 }
 .flow-settings-drawer > .editor-panel {
   flex: 1;
@@ -44,48 +78,209 @@
   min-width: 0;
 }
 .flow-settings-tabs {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   flex-shrink: 0;
-  gap: var(--space-1);
-  padding: var(--space-2);
-  border-bottom: 1px solid var(--border);
+  gap: 0.25rem;
+  margin: 0.75rem 0.75rem 0;
+  padding: 0.1875rem;
+  border: 1px solid var(--colorNeutralStroke2);
+  border-radius: 0.5rem;
+  background: var(--colorNeutralBackground3);
 }
-.flow-settings-tabs .action-button {
-  flex: 1;
-  flex-direction: column;
-  gap: var(--space-1);
+.fui-FluentProvider .flow-settings-tabs [role="tab"] {
+  justify-content: center;
+  flex-direction: row;
   min-width: 0;
-  padding: var(--space-2) var(--space-1);
-  font-size: var(--text-sm);
+  min-height: 2rem;
+  gap: 0.375rem;
+  padding: 0.375rem;
+  border: 1px solid transparent;
+  border-radius: 0.375rem;
+  background: transparent;
+  box-shadow: none;
+  color: var(--colorNeutralForeground2);
+  font-size: 0.75rem;
+  font-weight: 600;
 }
-.flow-settings-tabs [aria-selected="true"] {
-  background: #ece8f9;
-  border-color: var(--primary-dark);
-  color: var(--primary-dark);
+.fui-FluentProvider .flow-settings-tabs [role="tab"] svg {
+  flex-shrink: 0;
+  width: 0.875rem;
+  height: 0.875rem;
+}
+.fui-FluentProvider .flow-settings-tabs [aria-selected="true"] {
+  border-color: var(--colorNeutralStroke2);
+  color: var(--colorBrandForeground1);
+  background: var(--colorNeutralBackground1);
+  box-shadow: var(--shadow2);
 }
 .flow-settings-section {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
   overflow: auto;
-  padding: var(--space-4);
+  padding: 0.75rem;
   overscroll-behavior: contain;
+  scrollbar-gutter: stable;
 }
 .flow-settings-section[hidden] {
   display: none;
 }
 .flow-settings-section > fieldset,
 .flow-settings-section .shared-variables {
+  min-width: 0;
   margin: 0;
   padding: 0;
   border: 0;
 }
-.flow-settings-section .shared-variables {
-  margin-top: var(--space-4);
+.flow-settings-section .flow-settings-identity,
+.flow-settings-section .shared-variables[data-section="navigation"] {
+  padding: 0.75rem;
+  border: 1px solid var(--colorNeutralStroke2);
+  border-radius: 0.5rem;
+  background: var(--colorNeutralBackground1);
+}
+.flow-settings-section .shared-variables[data-section="navigation"] {
+  margin-top: 0.75rem;
 }
 .flow-settings-section h3 {
-  margin: 0 0 var(--space-2);
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0 0 0.5rem;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  line-height: 1.5;
+  letter-spacing: -0.01em;
 }
-.flow-settings-section .shared-variable-create {
-  margin-top: var(--space-3);
+.flow-settings-card-heading p,
+.flow-settings-section .shared-variables > p {
+  margin: 0 0 0.75rem;
+  color: var(--colorNeutralForeground2);
+  font-size: 0.75rem;
+  line-height: 1.5;
+}
+.flow-settings-section label {
+  gap: 0.25rem;
+  margin: 0;
+  color: var(--colorNeutralForeground1);
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+.flow-settings-section .checkbox-label {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 0.375rem;
+  min-height: 2rem;
+  padding: 0.25rem 0.375rem;
+  border: 1px solid var(--colorNeutralStroke2);
+  border-radius: 0.375rem;
+  background: var(--colorNeutralBackground2);
+  line-height: 1.5;
+}
+.flow-settings-section .shared-variable-count {
+  display: inline-grid;
+  place-items: center;
+  min-width: 1.25rem;
+  height: 1.25rem;
+  padding-inline: 0.375rem;
+  border-radius: 0.5rem;
+  color: var(--colorBrandForeground1);
+  background: var(--colorBrandBackground2);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+.flow-settings-section .shared-variable-row {
+  gap: 0.5rem;
+  padding: 0.625rem;
+  border-color: var(--colorNeutralStroke2);
+  border-radius: 0.5rem;
+  background: var(--colorNeutralBackground1);
+}
+.flow-settings-section .shared-variable-label code {
+  color: var(--colorNeutralForeground1);
+  font-size: 0.75rem;
+}
+.flow-settings-section .shared-variable-create,
+.flow-settings-advanced {
+  margin-top: 0.75rem;
+  border: 1px solid var(--colorNeutralStroke2);
+  border-radius: 0.5rem;
+  background: var(--colorNeutralBackground1);
+}
+.flow-settings-section .shared-variable-create > summary,
+.flow-settings-advanced > summary {
+  min-height: 2rem;
+  padding: 0.5rem 0.625rem;
+  color: var(--colorBrandForeground1);
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.flow-settings-section .shared-variable-add {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+  align-items: start;
+  gap: 0.625rem;
+  padding: 0.25rem 0.625rem 0.625rem;
+}
+.flow-settings-section .shared-variable-add > label:nth-child(3),
+.flow-settings-section .shared-variable-add > button {
+  grid-column: 1 / -1;
+}
+.flow-settings-section .shared-variable-add > button {
+  justify-self: start;
+}
+.flow-settings-advanced .json-editor {
+  margin: 0 0.625rem 0.625rem;
+}
+.flow-settings-footer {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.625rem 0.875rem;
+  border-top: 1px solid var(--colorNeutralStroke2);
+  color: var(--colorNeutralForeground2);
+  background: var(--colorNeutralBackground1);
+  font-size: 0.6875rem;
+  line-height: 1.5;
+}
+.flow-settings-draft-dot {
+  flex: 0 0 0.375rem;
+  width: 0.375rem;
+  height: 0.375rem;
+  border-radius: 50%;
+  background: var(--colorBrandForeground1);
 }
 .canvas-choice-bindings {
   grid-column: 1 / -1;
+}
+@media (max-width: 480px) {
+  .fui-DialogSurface.flow-settings-drawer {
+    inset: 0.5rem;
+    width: calc(100vw - 1rem);
+    height: calc(100dvh - 1rem);
+    border-radius: 1rem;
+  }
+  .flow-settings-heading,
+  .flow-settings-section {
+    padding: 0.75rem;
+  }
+  .flow-settings-tabs {
+    margin: 0.75rem 0.75rem 0;
+  }
+  .flow-settings-title-icon {
+    display: none;
+  }
+  .fui-FluentProvider .flow-settings-tabs [role="tab"] {
+    gap: 0.375rem;
+    padding-inline: 0.375rem;
+    font-size: 0.75rem;
+  }
+  .flow-settings-footer {
+    padding: 0.625rem 0.75rem;
+  }
 }

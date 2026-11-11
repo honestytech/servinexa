@@ -26,11 +26,41 @@ import {
   type ApplicationEnvironment,
   type ApplicationPromotion,
   type SandboxUsage,
+  type SandboxHttpPolicy,
+  type SandboxHttpTestRequest,
+  type SandboxHttpTestResult,
+  type SandboxTestRoutingSettings,
+  type SandboxTestRoutingChange,
 } from "@servinexa/contracts";
 import { ApiError } from "./api.js";
 
 export function controlMessage(code: string): string {
   const messages: Record<string, string> = {
+    OPENAPI_REQUIRED:
+      "Import an OpenAPI contract before configuring this endpoint.",
+    INVALID_OPENAPI_CONTRACT:
+      "The connection must match its imported OpenAPI operation.",
+    INVALID_TEST_USER_ID: "Enter a valid user ID for this channel.",
+    INVALID_TEST_ROUTING:
+      "Choose a version, at least one tester and an expiry within 30 days.",
+    INVALID_SANDBOX_TEST_TARGET:
+      "Choose a published version from this application's Sandbox.",
+    SANDBOX_TEST_TARGET_UNAVAILABLE:
+      "The selected Sandbox version is unavailable. No Production fallback was used.",
+    TEST_ROUTING_CONFLICT:
+      "Tester routing changed. Reload the settings before saving.",
+    SANDBOX_HTTP_DISABLED:
+      "Real Sandbox HTTPS tests are not configured on this server. The phone simulator remains mock-only.",
+    SANDBOX_HTTP_LIMIT:
+      "The workspace Sandbox API test allowance or retained storage limit is reached. Inspect the existing test before starting another attempt.",
+    SANDBOX_TEST_CONFLICT:
+      "This test ID already belongs to different inputs or integration scope. It cannot be reused for another request.",
+    SANDBOX_TEST_ORIGIN_DENIED:
+      "Choose an operator-configured provider test origin and its exact public IPv4 pins.",
+    SANDBOX_CREDENTIAL_LIMIT:
+      "The workspace Sandbox credential limit is reached. Remove an unused test credential.",
+    SANDBOX_ONLY:
+      "This operation requires an active Sandbox app and a verified Developer session.",
     SANDBOX_APPLICATION_LIMIT:
       "The workspace Sandbox app limit is reached, including archived apps. Reuse an existing app or request a reviewed increase.",
     SANDBOX_PREVIEW_LIMIT:
@@ -42,7 +72,7 @@ export function controlMessage(code: string): string {
     SANDBOX_STORAGE_LIMIT:
       "The workspace Sandbox authoring storage limit is reached. Remove unused drafts or request a reviewed increase.",
     PRODUCTION_VERIFICATION_REQUIRED:
-      "Complete business verification and obtain approval before creating a production release. Sandbox testing needs no business documents.",
+      "Obtain current operator workspace approval before creating a production release. Sandbox testing needs no documents or payment.",
     PRODUCTION_DOCUMENTS_UNAVAILABLE:
       "Production verification documents are not enabled by the platform operator. Sandbox testing remains available.",
     ENVIRONMENT_MISMATCH:
@@ -114,6 +144,21 @@ export function controlMessage(code: string): string {
       "Check the verification reference, publication and expiry. Activation cannot exceed 30 days or evidence validity.",
     SANDBOX_COMPOSITION_REQUIRED:
       "Author simulation is available only in the separate sandbox composition.",
+    WORKSPACE_APPROVAL_REQUIRED:
+      "Current operator workspace approval is required.",
+    WORKSPACE_APPROVAL_CONFLICT:
+      "Workspace approval changed. Refresh before retrying.",
+    INVALID_WORKSPACE_APPROVAL:
+      "Provide a non-secret external reference, reason and a future expiry within one year.",
+    WORKSPACE_APPROVAL_UNAVAILABLE:
+      "Workspace approval storage is unavailable.",
+    BILLING_ENTITLEMENT_REQUIRED:
+      "Separate commercial admission is required for Production.",
+    BILLING_SUSPENDED: "Commercial admission is suspended.",
+    BILLING_PERIOD_INACTIVE: "The commercial period is not active.",
+    BILLING_ALLOWANCE_EXHAUSTED:
+      "The Production conversation allowance is exhausted.",
+    BILLING_SPEND_CAP_REACHED: "The Production spend cap has been reached.",
     VERIFICATION_REQUIRED: "Current business verification is required.",
     INCOMPLETE_PROFILE: "Complete the business profile.",
     DOCUMENTS_REQUIRED:
@@ -390,6 +435,53 @@ export class ControlClient {
       { name, mode: "mock", capability, response, configuration: "{}" },
     );
   }
+  sandboxHttpPolicy() {
+    return this.request<SandboxHttpPolicy>("/connect/sandbox-http");
+  }
+  configureHttp(
+    app: string,
+    name: string,
+    capability: string,
+    configuration: string,
+  ) {
+    return this.request<ConnectIntegration>(
+      `/connect/apps/${app}/integrations`,
+      {
+        name,
+        mode: "http",
+        capability,
+        response: "{}",
+        configuration,
+      },
+    );
+  }
+  sandboxCredential(
+    app: string,
+    integration: string,
+    reference: string,
+    value: string | null,
+  ) {
+    return this.request<{ configured: boolean }>(
+      `/connect/apps/${app}/integrations/${integration}/sandbox-credential`,
+      { reference, value },
+      "PUT",
+    );
+  }
+  sandboxHttpTest(
+    app: string,
+    integration: string,
+    request: SandboxHttpTestRequest,
+  ) {
+    return this.request<SandboxHttpTestResult>(
+      `/connect/apps/${app}/integrations/${integration}/sandbox-test`,
+      request,
+    );
+  }
+  sandboxHttpTestResult(app: string, integration: string, test: string) {
+    return this.request<SandboxHttpTestResult>(
+      `/connect/apps/${app}/integrations/${integration}/sandbox-tests/${test}`,
+    );
+  }
   simulate(app: string, document: ExperienceDocument) {
     return this.request<SimulationResponse>(
       `/studio/apps/${app}/simulations`,
@@ -448,5 +540,21 @@ export class ControlClient {
   }
   bindings(app: string) {
     return this.request<Page<ChannelBinding>>(`/connect/apps/${app}/bindings`);
+  }
+  sandboxTestRouting(app: string) {
+    return this.request<SandboxTestRoutingSettings>(
+      `/connect/apps/${app}/sandbox-test-routing`,
+    );
+  }
+  saveSandboxTestRouting(
+    app: string,
+    binding: string,
+    change: SandboxTestRoutingChange,
+  ) {
+    return this.request<ChannelBinding>(
+      `/connect/apps/${app}/bindings/${binding}/sandbox-test-routing`,
+      change,
+      "PUT",
+    );
   }
 }

@@ -152,11 +152,13 @@ describe("platform lifecycle on actual PostgreSQL", () => {
     });
     expect(approved.statusCode).toBe(200);
     expect(approved.json()).toMatchObject({
+      approval_mode: "external",
       status: "approved",
       revision: 5,
       review_due_at: now + 1000,
       production_allowed: false,
     });
+    expect(approved.json().workspace_approval).toBeUndefined();
     expect(
       (await request("/tenants/default/onboarding", "outsider")).statusCode,
     ).toBe(403);

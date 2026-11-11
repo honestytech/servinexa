@@ -21,6 +21,10 @@ export type OperatorCase = Omit<VerificationCase, "documents" | "events"> & {
   events?: VerificationCase["events"];
 };
 interface Snapshot {
+  events?: VerificationCase["events"];
+  approval_mode?: "external";
+  workspace_approval?: import("@servinexa/contracts").WorkspaceApproval | null;
+  workspace_approval_current?: boolean;
   profile: Partial<BusinessProfile>;
   status: VerificationCase["status"];
   revision: number;
@@ -102,6 +106,9 @@ export class OperatorApi implements DocumentApi {
     if (typeof source.production_allowed !== "boolean")
       throw new ApiError(502, "Invalid canonical production gate.");
     return {
+      approval_mode: source.approval_mode,
+      workspace_approval: source.workspace_approval,
+      workspace_approval_current: source.workspace_approval_current === true,
       customer_id: tenant,
       profile: { ...emptyProfile, ...source.profile },
       status: source.status,
@@ -116,6 +123,7 @@ export class OperatorApi implements DocumentApi {
       })),
       documents: source.documents,
       members: source.members,
+      ...(source.events ? { events: source.events } : {}),
     };
   }
 
@@ -135,10 +143,33 @@ export class OperatorApi implements DocumentApi {
     if (!this.verified)
       throw new ApiError(403, controlMessage("OPERATOR_REQUIRED"));
     if (
+      (path === "/commercial/config" &&
+        method === "GET" &&
+        body === undefined) ||
+      (/^\/commercial\/tenants\/[^/?]+(?:\?offset=\d+|\/offers\/[^/?]+)?$/.test(
+        path,
+      ) &&
+        method === "GET" &&
+        body === undefined) ||
+      (/^\/commercial\/tenants\/[^/?]+\/(?:profile|offers|activations|activations\/[^/?]+\/reconcile)$/.test(
+        path,
+      ) &&
+        method === "POST")
+    ) {
+      if (!this.active) throw new ApiError(401, "AUTH_REQUIRED");
+      const result = await new ControlClient(this.token, this.base).request<T>(
+        path,
+        body,
+        method,
+      );
+      if (!this.active) throw new ApiError(401, "AUTH_REQUIRED");
+      return result;
+    }
+    if (
       method === "GET" &&
       body === undefined &&
       (path === "/billing/config" ||
-        /^\/billing\/tenants\/[^/?]+(?:\/records\/(?:plan|usage|invoice|adjustment)(?:\/[^/?]+|\?offset=\d+&limit=10))?$/.test(
+        /^\/billing\/tenants\/[^/?]+(?:\/records\/(?:plan|usage|invoice|adjustment|invoice_identity|invoice_basis|invoice_snapshot)(?:\/[^/?]+|\?offset=\d+&limit=10))?$/.test(
           path,
         ))
     ) {
@@ -146,6 +177,13 @@ export class OperatorApi implements DocumentApi {
       const result = await new ControlClient(this.token, this.base).request<T>(
         path,
       );
+      if (!this.active) throw new ApiError(401, "AUTH_REQUIRED");
+      return result;
+    }
+    if (method === "POST" && body !== undefined &&
+      /^\/billing\/tenants\/[^/?]+\/(?:invoice-bases|invoice-snapshots)$/.test(path)) {
+      if (!this.active) throw new ApiError(401, "AUTH_REQUIRED");
+      const result = await new ControlClient(this.token, this.base).request<T>(path, body, method);
       if (!this.active) throw new ApiError(401, "AUTH_REQUIRED");
       return result;
     }
@@ -213,7 +251,7 @@ export class OperatorApi implements DocumentApi {
       } as T;
     }
     const match =
-      /^\/customers\/([A-Za-z0-9_.-]{1,64})(?:\/(review|members|production))?$/.exec(
+      /^\/customers\/([A-Za-z0-9_.-]{1,64})(?:\/(review|members|production|workspace-approval))?$/.exec(
         path,
       );
     if (match) {
@@ -222,6 +260,8 @@ export class OperatorApi implements DocumentApi {
         root = tenantPath(tenant);
       if (action === "production" && (method === "GET" || method === "POST"))
         return this.canonical<T>(root + "/production", body, method);
+      if (action === "workspace-approval" && method === "POST")
+        return this.canonical<T>(root + "/workspace-approval", body, method);
       if (!action && method === "GET")
         return this.snapshot(
           tenant,

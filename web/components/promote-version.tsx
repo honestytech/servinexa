@@ -93,7 +93,7 @@ export default function PromoteVersion({
         disabled={!admin || disabled || busy}
         title={
           !admin
-            ? t("Only tenant admins can promote versions to production.")
+            ? t("Production promotion requires this workspace’s developer account.")
             : undefined
         }
         aria-label={t("Promote to production: version {0}", {
@@ -159,7 +159,7 @@ export default function PromoteVersion({
                       onVerification();
                     }}
                   >
-                    {t("Business verification")}
+                    {t("Production access")}
                   </Button>
                 )}
               </MessageBar>

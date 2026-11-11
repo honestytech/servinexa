@@ -1,4 +1,11 @@
-import { digest, parseCapability, type JsonObject } from "@servinexa/contracts";
+import {
+  canonicalJson,
+  compileOpenApi,
+  digest,
+  parseCapability,
+  readOpenApi,
+  type JsonObject,
+} from "@servinexa/contracts";
 import {
   ControlRejected,
   type IntegrationValidator,
@@ -20,6 +27,95 @@ export class DisabledHttpConfiguration implements IntegrationValidator {
     )
       throw new ControlRejected(422, "INVALID_HTTP_CONFIGURATION");
     const value = configuration as JsonObject;
+    const evidence = value.openapi as JsonObject | undefined;
+    if (
+      !evidence ||
+      typeof evidence.document !== "string" ||
+      typeof evidence.operation !== "string"
+    )
+      throw new ControlRejected(422, "OPENAPI_REQUIRED");
+    try {
+      const source = readOpenApi(evidence.document);
+      const operation = source.operations.find(
+        (item) => item.key === evidence.operation,
+      );
+      if (
+        !operation ||
+        Object.keys(evidence).some(
+          (key) => !["document", "operation"].includes(key),
+        )
+      )
+        throw new Error("Invalid operation");
+      const imported = compileOpenApi(source, operation);
+      const expected = imported.capability;
+      if (
+        capability.execution.kind !== "http" ||
+        expected.execution.kind !== "http" ||
+        capability.id !== expected.id ||
+        capability.contract_version !== expected.contract_version ||
+        capability.execution.method !== expected.execution.method ||
+        capability.execution.path !== expected.execution.path ||
+        canonicalJson(capability.inputs, false) !==
+          canonicalJson(expected.inputs, false) ||
+        canonicalJson(capability.outputs, false) !==
+          canonicalJson(expected.outputs, false) ||
+        (expected.policy.effect === "write" &&
+          capability.policy.effect !== "write") ||
+        capability.policy.risk < expected.policy.risk ||
+        (expected.policy.confirmation_required &&
+          !capability.policy.confirmation_required)
+      )
+        throw new Error("Contract mismatch");
+      const connector = value.connector as JsonObject | undefined;
+      if (
+        !connector ||
+        (connector.auth_type ?? "none") !== imported.connection.auth ||
+        (imported.connection.auth === "api_key" &&
+          connector.auth_header !== imported.connection.header)
+      )
+        throw new Error("Authentication mismatch");
+      for (const location of ["path", "query", "body"]) {
+        const fields = (value[`${location}_parameters`] ?? {}) as JsonObject;
+        if (
+          typeof fields !== "object" ||
+          Array.isArray(fields) ||
+          Object.entries(fields).some(
+            ([field, target]) =>
+              !Object.hasOwn(imported.connection.locations, field) ||
+              imported.connection.locations[field] !== location ||
+              target !== field,
+          ) ||
+          capability.inputs.required.some(
+            (field) =>
+              imported.connection.locations[field] === location &&
+              !Object.hasOwn(fields, field),
+          )
+        )
+          throw new Error("Request mapping mismatch");
+      }
+      const outputs = (value.output_parameters ?? {}) as JsonObject;
+      if (
+        !outputs ||
+        typeof outputs !== "object" ||
+        Array.isArray(outputs) ||
+        Object.entries(outputs).some(
+          ([field, pointer]) =>
+            !Object.hasOwn(capability.outputs.properties, field) ||
+            pointer !== "/" + field.replaceAll("~", "~0").replaceAll("/", "~1"),
+        ) ||
+        capability.outputs.required.some(
+          (field) => !Object.hasOwn(outputs, field),
+        )
+      )
+        throw new Error("Response mapping mismatch");
+      if (
+        canonicalJson(value.success_statuses, false) !==
+        canonicalJson(imported.connection.successStatuses, false)
+      )
+        throw new Error("Response status mismatch");
+    } catch {
+      throw new ControlRejected(422, "INVALID_OPENAPI_CONTRACT");
+    }
     const allowed = new Set([
       "connector",
       "egress",
@@ -35,6 +131,7 @@ export class DisabledHttpConfiguration implements IntegrationValidator {
       "idempotency_contract",
       "request_limit",
       "response_limit",
+      "openapi",
     ]);
     if (Object.keys(value).some((key) => !allowed.has(key)))
       throw new ControlRejected(422, "TRUSTED_CONFIGURATION_FIELD");

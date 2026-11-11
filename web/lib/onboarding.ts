@@ -16,6 +16,9 @@ export type VerificationStatus =
   | "rejected"
   | "suspended";
 export interface VerificationCase {
+  approval_mode?: "external";
+  workspace_approval?: import("@servinexa/contracts").WorkspaceApproval | null;
+  workspace_approval_current?: boolean;
   legacy?: boolean;
   customer_id: string;
   profile: BusinessProfile;

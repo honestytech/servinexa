@@ -58,6 +58,105 @@ business authorization. The separately deployed scoped production composition
 still requires verification and explicit publication grants; see
 [production activation](production-activation.md).
 
+## Bounded noninteractive service access (source implementation, not deployed)
+
+The opt-in service-access module is a separate authentication boundary, **not**
+a Google account, a customer persona or a `ControlIdentity`. The customer still
+has one Developer account backed by existing `admin` permissions. Legacy
+`editor`/`viewer` permissions and separate internal Operator access are unchanged.
+
+`SERVINEXA_SERVICE_ACCESS=read_only_metadata` is the only enabled selection;
+unset/`disabled` registers no service-access routes. Google authentication is
+required. Startup/readiness must verify the independently provisioned schema via
+`verifyServiceAccessSchema`; API startup never applies migrations. The guarded
+`dist/bootstrap/provision-service-access.js` requires
+`SERVINEXA_SERVICE_ACCESS_SCHEMA_APPROVED` to equal the existing deployment ID,
+verifies deployment/signing-key and Google-schema ownership, and adds only
+`migrations/service-access/0001_service_credentials.sql` plus its own immutable
+digest metadata. Existing accepted migration bytes/metadata are not rewritten.
+No live schema approval, provisioning, configuration change or deployment has
+been performed for this module.
+
+The HTTP surface is deliberately narrow:
+
+| Caller | Endpoint | Authority |
+| --- | --- | --- |
+| Current Google Developer (`admin`) | `POST /control/api/service-access/apps/:appId/credentials` | Body: exact `environment`, `audience: "application.metadata.read"`, integer `ttl_seconds` from 300 to 86400. Returns the random bearer **once**, alongside non-secret metadata. |
+| Same current issuing Developer | `GET /control/api/service-access/apps/:appId/credentials?environment=...` | Own app/environment-scoped metadata only, at most 100 records; never token/hash/subject. |
+| Same current issuing Developer | `POST /control/api/service-access/apps/:appId/credentials/:id/revoke` | Body: exact `environment`. Idempotent, one immutable revocation audit event. |
+| Scoped service bearer only | `GET /control/service-api/apps/:appId/metadata?environment=...` | Only application ID, environment, active/archived status and version. No names, authored documents, integrations, secrets or business/customer records. |
+
+The explicit environment is mandatory; legacy apps without environment metadata
+retain their Production default. A credential authorizes exactly one tenant,
+app, environment and the single audience above. Service identity has explicit
+`kind: "service"` and a credential-based actor ID internally; it is never passed
+to ordinary human-control or Runtime APIs. All ordinary control verifiers reject
+the bearer format. There is no service grant for writes, publication, credential
+reads, members, billing, approval, provider calls or Runtime business execution.
+Do not install this verifier as a fallback for human/Runtime authentication.
+
+Tokens contain 256 random bits; only SHA-256 hashes persist. Issuance rechecks the
+live Google session while holding the current membership lock in the same SQL
+transaction. Each read joins current owner membership, role, bound-identity hash,
+tenant and app/environment and checks expiry/revocation. Removal deletes that
+owner's credentials through a foreign key; immutable issuance evidence remains.
+Role downgrade or subject rebinding denies existing credentials while the change
+is present. Upstream Google account revocation is **not** continuously polled.
+Human logout blocks new lifecycle operations but does not revoke a separately
+issued service grant: revoke explicitly or remove the owner membership.
+
+Issuance is serialized per tenant: at most 10 unexpired/unrevoked credentials per
+app and 100 stored credential records per tenant, including expired/revoked
+records. A 200-event lifetime audit ceiling reserves space for outstanding
+revocations; issuance fails closed if either bound is reached. Membership
+deletion does not free audit capacity. There is no automatic history pruning or
+per-read durable log growth. Repeated revocation creates no extra event. Rotate
+by explicitly issuing a replacement, distributing it out of band and revoking
+the prior credential; no automatic renewal or background provider traffic.
+Capacity reclamation/retention changes require separately reviewed operational
+work, not deletion of audit evidence.
+
+Lifecycle audit contains only scope/credential/member IDs, fixed action and
+timestamp, never the token, token hash, Google subject or request body. List/read
+DTOs never return credentials; the issuance response is the sole one-time secret
+delivery. Responses are `no-store`; the canonical API logger is disabled.
+Preserve proxy/monitoring authorization-header and response-body suppression.
+The Google credential-content detector also rejects service-token-shaped values
+from authored public content. No browser storage or UI secret display is added.
+
+Focused local checks use synthetic sessions and an owned loopback PostgreSQL
+cluster, without Google/provider traffic:
+
+```bash
+pnpm exec vitest run apps/api/src/service-access.test.ts
+node tests/postgres/service-access-run.ts
+```
+
+Local qualification on 2026-11-10 passed all **4 service-policy tests**, the
+**2 existing Google-identity unit tests**, and **9 owned PostgreSQL/HTTP tests**,
+including concurrent issuance and historical storage/audit limits. Targeted
+ESLint, API/root TypeScript checks and the shared package/API build also passed.
+This validates the bounded source module, not live registration, IdP acceptance
+or deployment. The owned PostgreSQL fixture was stopped and removed.
+
+### Real IdP and MFA gates remain open
+
+The existing Google flow supplies one OIDC provider and portal separation, not
+generic enterprise federation, SAML, SCIM, enterprise-domain onboarding or
+tenant-configured IdP discovery. Operator subject/domain allowlists do not
+establish MFA. No `acr`/`amr` step-up assurance or per-operation MFA enrollment is
+enforced. Real Google/Workspace MFA enrollment, recovery and organization policy,
+real external-customer sign-in acceptance and any future application-level
+step-up require separately approved IdP/account actions and evidence. Service
+tokens are noninteractive and must not be described as MFA sessions.
+
+The enterprise-access umbrella is **not complete**. Fine-grained delegated
+permissions, comprehensive enterprise federation/MFA and credential rotation
+automation are not supplied by this narrow module. The development-tooling
+minimatch advisory also remains an upstream dependency gate; see the exact
+supported-range and exposure limits in the
+[security identity guide](security-identity-model.md#dependency-advisory-gate--2026-11-10).
+
 ## HonestyTech portal policy
 
 - **Admin (`/admin`):** configure `operatorDomains` as exactly

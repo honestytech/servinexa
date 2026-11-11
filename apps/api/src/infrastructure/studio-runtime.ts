@@ -66,7 +66,7 @@ class MockStudioRuntime implements StudioRuntime {
           risks: [cap.policy.risk],
         });
       }
-    // These grants exist only inside an authenticated author's mock sandbox. They cannot reach HTTP execution.
+    // Mock-only grants never authorize real HTTP execution.
     const customer = Object.freeze({}),
       worker = Object.freeze({});
     const principal: TrustedPrincipal = {
@@ -115,7 +115,12 @@ class MockStudioRuntime implements StudioRuntime {
     const conversation = this.namespace + simulation.id;
     let view =
       operation === "create"
-        ? await service.create(customer, conversation, definition)
+        ? await service.create(
+            customer,
+            conversation,
+            definition,
+            simulation.context,
+          )
         : await service.get(customer, conversation);
     if (operation === "input")
       view = await service.advance(
@@ -219,6 +224,38 @@ export class AuthorPreviewRuntime extends MockStudioRuntime {
         await validateActor(actor);
       },
       "preview.",
+    );
+  }
+}
+
+export class ChannelSandboxRuntime extends MockStudioRuntime {
+  constructor(
+    journal: InvocationJournal,
+    key: Uint8Array,
+    clock: () => number,
+  ) {
+    super(
+      journal,
+      Buffer.from(
+        hkdfSync(
+          "sha256",
+          key,
+          Buffer.alloc(0),
+          "servinexa.channel-sandbox.v1",
+          32,
+        ),
+      ),
+      clock,
+      async (actor) => {
+        if (
+          actor.development ||
+          actor.production_allowed ||
+          !actor.actor_id.startsWith("channel.test.") ||
+          (actor.session_expires_at ?? 0) <= clock()
+        )
+          throw new ControlRejected(403, "SANDBOX_ONLY");
+      },
+      "channel-sandbox.",
     );
   }
 }

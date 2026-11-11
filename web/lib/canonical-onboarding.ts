@@ -5,6 +5,9 @@ import {
 } from "./onboarding";
 
 export interface CanonicalOnboarding {
+  approval_mode?: "external";
+  workspace_approval?: VerificationCase["workspace_approval"];
+  workspace_approval_current?: boolean;
   profile: Partial<BusinessProfile>;
   status: VerificationCase["status"];
   revision: number;
@@ -27,6 +30,9 @@ export function canonicalOnboarding(
     representative_authorization: "Representative authorization",
   };
   return {
+    approval_mode: source.approval_mode,
+    workspace_approval: source.workspace_approval,
+    workspace_approval_current: source.workspace_approval_current === true,
     customer_id: tenant,
     profile: { ...emptyProfile, ...source.profile },
     status: source.status,

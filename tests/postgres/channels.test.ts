@@ -26,6 +26,10 @@ import {
   CHAT_CUSTOMER_TOKEN,
 } from "../control/fixture-data.js";
 import { poolFor } from "./support.js";
+import {
+  contextCapability,
+  contextExperience,
+} from "../fixtures/channel-context.js";
 
 describe("canonical omnichannel on actual PostgreSQL", () => {
   let s: Awaited<ReturnType<typeof controlSystem>>;
@@ -95,6 +99,191 @@ describe("canonical omnichannel on actual PostgreSQL", () => {
     await s?.pool.end();
   });
   const actor = () => s.identity.verify(CONTROL_TOKENS.admin);
+  it("pins native USSD tester routing and exposes stable, scoped user context across real adapters", async () => {
+    const identity = await actor();
+    const sandbox = await s.control.createApplication(
+      identity,
+      "Native tester routing",
+      "",
+      "sandbox",
+    );
+    const source = {
+      ...contextExperience,
+      variables: {},
+      capability_refs: {},
+      messages: { start: "Production menu.", end: "Production end." },
+      nodes: {
+        start: {
+          type: "menu",
+          message: "start",
+          choices: [{ id: "1", label: "Finish", target: "end" }],
+        },
+        end: { type: "end", message: "end" },
+      },
+    };
+    const draft = await s.control.saveDraft(identity, sandbox.id, {
+      definition: canonicalJson(source),
+      capabilities: "[]",
+      canvas: { positions: {}, names: {} },
+      title: "Native source",
+      base_version: 0,
+    });
+    const published = await s.control.publish(
+      identity,
+      sandbox.id,
+      draft.id,
+      draft.revision,
+    );
+    const promotion = await s.control.environments.promote(
+      identity,
+      sandbox.id,
+      {
+        version_id: published.id,
+        reason: "Synthetic native routing",
+      },
+    );
+    const live = await s.control.publish(
+      identity,
+      promotion.application.id,
+      promotion.draft.id,
+      promotion.draft.revision,
+    );
+    const physical = await s.ussd.bind(identity, promotion.application.id, {
+      name: "Tester USSD",
+      service_key: "777602",
+      version_id: live.id,
+    });
+    await s.control.integration(identity, sandbox.id, {
+      name: "Native mock",
+      mode: "mock",
+      capability: canonicalJson(contextCapability),
+      response: canonicalJson({ reference: "native-sandbox-only" }),
+      configuration: "{}",
+    });
+    const candidate = await s.control.saveDraft(identity, sandbox.id, {
+      definition: canonicalJson(contextExperience),
+      capabilities: canonicalJson([contextCapability]),
+      canvas: { positions: {}, names: {} },
+      title: "Native candidate",
+      base_version: 1,
+    });
+    const target = await s.control.publish(
+      identity,
+      sandbox.id,
+      candidate.id,
+      candidate.revision,
+    );
+    const change = {
+      revision: 0,
+      enabled: true,
+      application_id: sandbox.id,
+      version_id: target.id,
+      expires_at: Math.floor(s.control.options.clock()) + 600,
+      add_user_ids: ["+24399903040"],
+      remove_tester_ids: [] as string[],
+    };
+    await s.control.testerRouting.configure(
+      identity,
+      promotion.application.id,
+      physical.id,
+      change,
+    );
+    const run = (session: string, phone: string, sequence = 0, input = "") =>
+      s.ussd.process("default", {
+        SEQUENCE: String(sequence),
+        END_OF_SESSION: "FALSE",
+        LANGUAGE: "ENG",
+        SESSION_ID: session,
+        SERVICE_KEY: physical.service_key!,
+        MOBILE_NUMBER: phone,
+        USSD_BODY: input,
+      });
+    const first = await run("native-listed", "24399903040");
+    expect(first.response.USSD_BODY).toContain("Sandbox menu.");
+    expect(
+      (await run("native-other", "24399903041")).response.USSD_BODY,
+    ).toContain("Production menu.");
+    const inspector = await s.ussd.inspect(
+      identity,
+      promotion.application.id,
+      first.id,
+    );
+    const state = (
+      parseJson(inspector.view) as unknown as {
+        outcome: {
+          state: {
+            context: {
+              channel: string;
+              user_id: string;
+              conversation_id: string;
+            };
+          };
+        };
+      }
+    ).outcome.state;
+    expect(state.context).toMatchObject({
+      channel: "ussd",
+      conversation_id: first.id,
+    });
+    expect(state.context.user_id).toMatch(/^usr_[a-f0-9]{64}$/);
+    expect(inspector.version_id).toBe(target.id);
+    await s.control.testerRouting.configure(
+      identity,
+      promotion.application.id,
+      physical.id,
+      {
+        ...change,
+        revision: 1,
+        enabled: false,
+        add_user_ids: [],
+      },
+    );
+    expect(
+      (await run("native-after-disable", "24399903040")).response.USSD_BODY,
+    ).toContain("Production menu.");
+    expect(
+      (await run("native-listed", "24399903040", 1, "1")).response.USSD_BODY,
+    ).toContain("native-sandbox-only");
+    const same = s.control.testerRouting.context(
+      "default",
+      promotion.application.id,
+      physical,
+      "+24399903040",
+      "another",
+    );
+    expect(same.user_id).toBe(state.context.user_id);
+    const chatContext = s.control.testerRouting.context(
+      "default",
+      promotion.application.id,
+      { ...physical, channel: "web_chat" },
+      "24399903040",
+      "another",
+    );
+    const otherBinding = s.control.testerRouting.context(
+      "default",
+      promotion.application.id,
+      { ...physical, id: "f".repeat(32) },
+      "24399903040",
+      "another",
+    );
+    expect(chatContext.user_id).not.toBe(same.user_id);
+    expect(otherBinding.user_id).not.toBe(same.user_id);
+    const accountOne = s.control.testerRouting.context(
+      "default",
+      appId,
+      wa,
+      "24399903040",
+      "one",
+    );
+    const accountTwo = s.control.testerRouting.context(
+      "default",
+      appId,
+      { ...wa, account_id: "another-account" },
+      "24399903040",
+      "two",
+    );
+    expect(accountTwo.user_id).not.toBe(accountOne.user_id);
+  });
   it("keeps shared CDF/USD sessions equivalent through Web Chat and USSD, including 0 and 00", async () => {
     const identity = await actor();
     const app = await s.control.createApplication(
@@ -179,7 +368,11 @@ describe("canonical omnichannel on actual PostgreSQL", () => {
     });
     expect(
       usd.interaction.choices!.slice(0, 3).map((choice) => choice.label),
-    ).toEqual(["Journalier (Tarif à configurer USD)", "Hebdomadaire (2.0 USD)", "Mensuel (6.0 USD)"]);
+    ).toEqual([
+      "Journalier (Tarif à configurer USD)",
+      "Hebdomadaire (2.0 USD)",
+      "Mensuel (6.0 USD)",
+    ]);
     expect(
       usd.interaction.choices!.slice(0, 3).every((choice) => choice.enabled),
     ).toBe(true);
@@ -195,7 +388,9 @@ describe("canonical omnichannel on actual PostgreSQL", () => {
     expect(browser.interaction.choices!.map((choice) => choice.id)).toEqual([
       "1",
       "2",
-      "0", "00", "99",
+      "0",
+      "00",
+      "99",
     ]);
     browser = await s.channels.chat(identity, cdf.id, "currency-payment", 4, {
       type: "selection",

@@ -30,8 +30,151 @@ accepts an optional `version_id`. PUT requires `state` (`active`, `paused` or
 without credentials. Conflicting revisions return HTTP 409. Metadata is persisted
 transactionally with a scoped audit entry; no database migration is required.
 
-Workspace KYC is reused across apps and channels; provider onboarding belongs to
+External workspace approval is reused across apps and channels; provider onboarding belongs to
 the customer and its provider. See the [environment and responsibility policy](../environments-and-runtime-placement.md).
+
+## External workspace approval (source, not deployed)
+
+An authenticated, server-revalidated Operator records the externally completed
+workspace decision at
+`POST /control/api/platform/tenants/:tenantId/workspace-approval`. Approval needs
+the current `revision`, `state: "approved"`, a bounded non-secret `reference`,
+a `reason` and a future numeric `expires_at` within one year. Revocation needs
+the current revision, `state: "revoked"` and a reason. Conflicting revisions
+fail rather than overwrite another operator's decision. Actor and time come
+from the server, not the request.
+
+Missing, expired or revoked approval blocks Production, including cached Runtime
+retries. Sandbox authoring and mock preview remain document-free. Reapproval
+does not revive an old technical grant: approve the exact publication fingerprint
+again. Commercial entitlement and provider qualification are separate gates;
+workspace approval never activates either.
+
+This uses existing activation JSON and immutable production audit events; it
+adds no DDL or edits to historical migrations. Historical profiles/documents
+remain available but are optional and cannot establish external approval.
+Before rollout, inventory any active grants and arrange explicit operator
+decisions; never synthesize approvals or document metadata to preserve access.
+Rollback is not an approval migration: qualify the older binary against retained
+records with fail-closed expectations, without backfilling historical evidence.
+
+## Configurable workspace commercial onboarding (source)
+
+This is a generic workspace workflow, not a tariff or implementation tied to one
+customer. Sandbox remains free, bounded and document-free. The
+[commercial-team requirements and use cases](commercial-team-requirements.md)
+define the operational responsibilities and remaining requirements; that document
+does not imply a sales CRM, granular commercial-team RBAC or payment collection
+has been implemented.
+
+The focused commercial service persists versioned billing identity/address,
+jurisdiction, ISO currency/exponent, explicitly agreed tax treatment, invoice
+payment terms, Runtime placement and opaque contract references. It assumes no
+country, currency, tariff, tax percentage or provider approval. Source references
+and private business notes remain in server-only profile history, not response
+DTOs or audit-event payloads. References are identifiers, not signed URLs.
+Secret-bearing input is rejected with the shared public-content policy.
+
+An authenticated operator publishes an immutable offer containing the exact
+profile snapshot and an existing/new immutable `CommercialPlan`, validated through
+the existing billing service. Only that workspace's authenticated **Developer**
+account, backed by the existing internal `admin` permission, can accept its exact
+offer ID. Editors, viewers, operators acting as
+customers, development identities and cross-workspace identities cannot accept.
+Configuration changes do not rewrite offered or accepted versions. New terms or
+prices require a new offer and customer acceptance.
+
+Developer review/acceptance lives in the existing **Billing & usage** panel,
+accessible from the workspace catalogue and app navigation. It is not another
+customer-facing approval chain on the simplified Production-access status page.
+The separate internal Operator surface configures the workspace and offers;
+it cannot accept them on the Developer's behalf.
+
+Commercial activation requires that acceptance and an injected current
+workspace-verification eligibility check (the current external workspace approval
+in the production composition); suspension is operator-only. Historical private
+document storage is not a commercial-activation prerequisite. Neither
+commercial activation nor Runtime placement grants provider readiness or exact
+publication/release authorization. Workspace business verification is reused
+across apps/channels, never a new provider-specific KYC case. Invoices remain
+drafts with no legal number, no automatic tax calculation and no collection.
+
+### Composition and recovery
+
+- Construct `PostgresCommercialOnboardingRepository(pool)`, then
+  `createCommercialOnboarding({ repository, billing, clock, validateActor,
+isCredential, assertWorkspaceEligible })`. `billing` is the existing
+  `BillingService` public `plan`, `status` and `entitlement` port.
+- Register `registerCommercialOnboarding(app, service, actor)` behind explicit
+  installation configuration and the existing trusted control-identity resolver.
+  The root is `/control/api/commercial/tenants/:tenant`, with bounded offer pages,
+  profile, immutable offers, customer acceptances, activations and
+  `POST /activations/:id/reconcile`. There is no anonymous commercial-write API.
+  The production composition now wires this service when
+  `SERVINEXA_COMMERCIAL_ONBOARDING=workspace`, requiring
+  `SERVINEXA_BILLING=invoice_first` and `SERVINEXA_BILLING_ADMISSION=enforced`.
+  The default is disabled. Authenticated `GET /control/api/commercial/config`
+  reports configuration with `collection_enabled:false`. Both interfaces check
+  this before reading workspace records; disabled or malformed configuration
+  cannot expose active commercial forms or trigger those record requests.
+- Explicitly provision
+  `apps/api/migrations/commercial/0001_workspace_commercial.sql` after the existing
+  control/customer schema. The separate
+  `provisionCommercialOnboardingSchema` helper enforces the retained dedicated
+  database/role identity and records an immutable SHA-256 schema marker;
+  `verifyCommercialOnboardingSchema` verifies it without applying DDL.
+  Startup verifies rather than provisions it. The separate guarded
+  `dist/bootstrap/provision-commercial.js` command requires
+  `SERVINEXA_COMMERCIAL_SCHEMA_APPROVED` to equal the retained deployment ID,
+  verifies the existing deployment/auth/billing schemas, then provisions the
+  extension. Billing independently requires its own migrations 0001–0003.
+  No live provisioning or configuration change is implied by source qualification.
+- Writes use serialized tenant-scoped CAS revisions and append-only history.
+  Activation first commits an audited pending claim, releases its commercial
+  connection/lock, calls finance with immutable stable entitlement/period IDs,
+  then commits audited completion. Concurrent retries reconcile that same claim.
+  Suspension/resume retain the same period for the same accepted offer/interval,
+  preserving subscription deduplication.
+- These are **independent commits**, not a transaction spanning commercial and
+  finance repositories. A crash can leave finance active while commercial
+  completion is pending. Inspect authoritative status and reconcile the same ID;
+  never create a replacement to evade a pending claim. Recovery rechecks current
+  workspace verification before an active finance operation. A finance revision
+  conflict or revoked verification remains a visible operator reconciliation
+  issue, not permission to silently rebase/reprice the request. Separate
+  Production verification/release gates remain enforced throughout.
+- Offer preparation also commits its immutable plan independently before the
+  offer CAS. A concurrent configuration change can leave an unused immutable plan;
+  it does not create an entitlement, invoice, charge or payment.
+
+Focused source tests cover trust boundaries, exact immutable acceptance, CAS,
+private-data redaction, and failure before finance, after its commit/lost response,
+and before commercial completion. The owned PostgreSQL test is
+`tests/postgres/commercial-onboarding.test.ts`, including a one-connection pool
+to detect nested pool-client acquisition. Fluent customer review and operator
+setup have English/French, role, error, busy and tenant-switch regressions in
+`web/tests/commercial-onboarding.test.tsx`. These are source/owned-fixture proof,
+not actual Google, live provider, live SSH or statutory invoicing acceptance.
+
+The owned browser journey is `web/e2e/commercial-approval.spec.ts`, run through
+`tests/control/workspace-approval-qualification.ts` against a fresh loopback
+production-composed API and PostgreSQL. Portal assets come from an explicitly
+selected local preview; business API mutations never reach that preview's
+backend. Login uses synthetic sessions issued in the actual server-side store;
+the explicit auth-configuration presentation stub is not Google acceptance.
+The fixture checks persisted offer/acceptance/activation counts, one retained
+billing period across suspension, and private-note retention versus public/audit
+redaction. The browser cases also check English/French, read-only roles,
+immutable-version rejection and feature-scoped accessibility/reflow. A passing
+run qualifies only this bounded source increment, not a live commercial launch.
+
+Actual selling-entity approval, agreed prices, currency/tax/payment terms,
+agreement references and independent workspace/provider/release decisions are
+prerequisites for each real commercial activation. Their absence for a particular
+customer is not an engineering blocker to implementing and testing this generic
+workflow. Automatic renewals, statutory invoicing/payment collection, granular
+commercial-team permissions and customer-premises delivery remain outside this
+increment; no CRM/ERP roles or modules are introduced.
 
 ## Production authorization and historical qualification
 
@@ -114,11 +257,13 @@ This includes actual desktop/mobile connection setup, strict-CSP widget turns,
 private-document review/downloads, suspension and original anonymous-proof
 recovery after a full database backup restoration. Google token/JWKS endpoints
 were stubbed; no real user, business, carrier or WhatsApp number was activated.
-The live release remains `20261109T212500Z-production-guidance`.
+At that qualification, the live release was `20261109T212500Z-production-guidance`.
+The [OS guide](../deployment.md) records the current accepted live release.
 
 The website adapter is separate from signed-in member Web Chat and is opt-in
-with `SERVINEXA_WEBSITE_CHAT=public`. Private verification-document storage must
-also be configured. Merely publishing, enabling the adapter or saving a
+with `SERVINEXA_WEBSITE_CHAT=public`. The historical candidate required private
+verification-document storage; current source instead uses external workspace
+approval and keeps historical document storage optional. Merely publishing, enabling the adapter or saving a
 connection never grants production access.
 
 In **Applications & Actions → Website chat**, a tenant administrator selects an
@@ -150,7 +295,7 @@ The browser uses an ephemeral 256-bit start nonce and a separate, signed
 origin/binding/fingerprint/expiry-scoped proof, never a forged Google identity.
 No visitor cookies or browser storage are used. Exact request receipts make
 retries idempotent and reject changed replays or out-of-sequence turns.
-Every new turn and cached response rechecks current verification, evidence,
+Every new turn and cached response in current source rechecks external workspace approval,
 publication fingerprint, activation expiry and suspension.
 
 The canonical `TransitionEngine` executes the same immutable capability-free
@@ -182,7 +327,7 @@ does not enable the anonymous production adapter in the local demo.
 The guarded deployment wrapper requires both `--production-web-chat` and
 `--public-website-chat`, ignores inherited feature/approval variables and
 preserves an already-enabled adapter during application replacement. After
-the protected backup and document extension, explicitly provision
+the protected backup, explicitly provision
 `dist/bootstrap/provision-website-chat.js` with
 `SERVINEXA_WEBSITE_SCHEMA_APPROVED` equal to the existing deployment ID.
 This adds only `servinexa_website_sessions` and its immutable schema marker;
@@ -194,6 +339,27 @@ still require their own Google credentials.
 This implementation has not been installed on the production VM. Real USSD
 and WhatsApp remain outstanding pending the approved carrier contract,
 assigned shortcode and Meta/BSP business assets.
+
+Current source qualification can be repeated after the normal API/package build
+with `node tests/control/website-qualification.ts`. This bounded runner owns its
+own PostgreSQL cluster, API and loopback TLS proxy; it does not reuse or restart
+existing previews. Chromium maps synthetic website names only inside the browser
+and trusts only the fixture certificate's SPKI. No production origin/TLS policy
+is relaxed and no third-party traffic is allowed. Ephemeral certificates, keys
+and database files are removed; completion screenshots remain under
+`web/test-results/website-production/`.
+
+The desktop/English and mobile/French journeys use server-store-issued synthetic
+nondevelopment customer/operator sessions, not real Google login. They perform
+external workspace approval, publication, independent exact-origin approval,
+embedded widget turns, durable replay after a deliberately corrupted upstream
+success response, changed-replay and cross-origin proof rejection, expiry
+recovery, changed-setting invalidation, pause and suspension against the actual
+API/PostgreSQL. Only the owned API process clock advances for expiry testing.
+Keyboard focus and automated WCAG A/AA checks cover the welcome and completion
+states; these are not legal accessibility certification or public rollout proof.
+The customer connection badge requires the current candidate fingerprint to
+match its grant; customer administrators cannot self-approve production.
 
 ## Author phone preview repair (implemented, not deployed)
 

@@ -8,8 +8,6 @@ import {
   Input,
   Label,
   MessageBar,
-  Select,
-  Textarea,
   LogIn,
   RefreshCw,
   LogOut,
@@ -36,7 +34,6 @@ import {
   operatorSsoConfiguration,
 } from "../lib/operator-auth";
 import {
-  dateLabel,
   emptyProfile,
   profileFields,
   type BusinessProfile,
@@ -333,7 +330,7 @@ export default function OperatorPortal() {
         <p>
           {ui(
             canonical
-              ? "This portal reviews customer verification, manages tenant members and controls scoped production activation when configured. Paid credit operations remain unavailable."
+              ? "This portal records external workspace approval, configures commercial terms and controls scoped Production releases when configured. Sandbox signup is self-service."
               : "This portal reviews customer verification and manages individual AI credits. USSD apps and menu editing live in the separate customer deployment.",
           )}
         </p>
@@ -407,7 +404,7 @@ export default function OperatorPortal() {
             {canonical && (
               <p>
                 {ui(
-                  "Only the tenant name is created here. The customer must complete and submit their own business profile. No invitation or customer credential is issued.",
+                  "Only the tenant name is created here. Developer access and Production approval are separate. No invitation or customer credential is issued.",
                 )}
               </p>
             )}
@@ -427,7 +424,7 @@ export default function OperatorPortal() {
                   await refresh(0);
                   setNotice(
                     canonical
-                      ? "Tenant created. Customer profile submission is required; production remains blocked."
+                      ? "Tenant created without Developer credentials. Production requires separate operator approval."
                       : "Customer created with a generated UID. Production access is blocked until approval.",
                   );
                 });

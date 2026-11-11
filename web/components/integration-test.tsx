@@ -7,6 +7,7 @@ import { useLocale } from "../lib/i18n";
 import type { Action, Connector } from "../lib/menu";
 import { Button, Input, Label, MessageBar } from "./ui";
 import JsonEditor from "./json-editor";
+import { sandboxHttpFrench } from "../lib/sandbox-http-messages-fr";
 
 interface TestResult {
   success: boolean;
@@ -34,7 +35,7 @@ export default function IntegrationTest({
   editable: boolean;
   valid: boolean;
 }) {
-  const { t: ui, number: uiNumber } = useLocale();
+  const { t: ui, number: uiNumber, language } = useLocale();
   const defaults = JSON.stringify(variables);
   const [samples, setSamples] = useState<unknown>({
     ...variables,
@@ -111,6 +112,10 @@ export default function IntegrationTest({
       setBusy(false);
     }
   }
+  if (api && "canonical" in api && api.canonical === true)
+    return <p className="muted small">{language === "fr"
+      ? sandboxHttpFrench["Existing connector tests in canonical Studio use the Sandbox API integrations panel. Unsaved legacy settings are not sent."]
+      : "Existing connector tests in canonical Studio use the Sandbox API integrations panel. Unsaved legacy settings are not sent."}</p>;
   return (
     <details className="request-section integration-test">
       <summary>{ui(action ? "Test action" : "Test connector")}</summary>

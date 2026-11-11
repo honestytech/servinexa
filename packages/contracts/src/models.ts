@@ -398,6 +398,21 @@ export type PendingInvocation = {
   request: InvocationRequest;
   uncertain: boolean;
 };
+export const ChannelContextSchema = Type.Object(
+  {
+    channel: Type.Union([
+      Type.Literal("ussd"),
+      Type.Literal("whatsapp"),
+      Type.Literal("web_chat"),
+      Type.Literal("simulator"),
+    ]),
+    user_id: Type.String({ minLength: 1, maxLength: 128 }),
+    conversation_id: IdentifierSchema,
+  },
+  options,
+);
+export type ChannelContext = Static<typeof ChannelContextSchema>;
+
 export const StateSchema = Type.Object(
   {
     state_version: Type.Optional(
@@ -411,6 +426,7 @@ export const StateSchema = Type.Object(
     ]),
     definition_digest: DigestSchema,
     current_node: IdentifierSchema,
+    context: Type.Optional(ChannelContextSchema),
     history: Type.Optional(Type.Array(IdentifierSchema, { maxItems: 128 })),
     values: Type.Optional(
       Type.Record(IdentifierSchema, ScalarValueSchema, {

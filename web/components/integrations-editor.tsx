@@ -28,6 +28,9 @@ import RequestFields from "./request-fields";
 import TechnicalDetails from "./technical-details";
 import IntegrationTest from "./integration-test";
 import type { JsonApi } from "../lib/api";
+import { ControlWorkspace } from "../lib/control-workspace";
+import SandboxHttpIntegrations from "./sandbox-http-integrations";
+import ProviderConnections from "./provider-connections";
 
 export default function IntegrationsEditor({
   menu,
@@ -76,6 +79,22 @@ export default function IntegrationsEditor({
     });
   return (
     <div className="integration-stack">
+      {api instanceof ControlWorkspace && api.application && (
+        <ProviderConnections
+          key={"providers." + api.application}
+          client={api.control}
+          application={api.application}
+          editable={editable}
+        />
+      )}
+      {api instanceof ControlWorkspace && api.application && (
+        <SandboxHttpIntegrations
+          key={api.application}
+          client={api.control}
+          application={api.application}
+          editable={editable}
+        />
+      )}
       <MessageBar className="alert warning">
         {ui(
           "Connector hosts must be deployment-allowlisted; secrets are backend environment references only. External calls happen only after you explicitly confirm a test request. Editing and saving never execute integrations.",
@@ -84,7 +103,7 @@ export default function IntegrationsEditor({
       {!editable && (
         <div className="read-only">
           {ui(
-            "Read-only access. Connector and workflow changes require editor or admin permission.",
+            "Read-only access. Connector and workflow changes require write permission.",
           )}
         </div>
       )}

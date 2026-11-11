@@ -237,6 +237,15 @@ export class ControlWorkspace extends Api {
   ): Promise<unknown> {
     const url = new URL(path, "https://workspace.invalid"),
       route = url.pathname;
+    if (
+      (path === "/commercial/config" && method === "GET" && raw === undefined) ||
+      (/^\/commercial\/tenants\/[^/?]+(?:\/offers\/[^/?]+)?$/.test(route) &&
+        method === "GET" && raw === undefined &&
+        [...url.searchParams.keys()].every(key => key === "offset")) ||
+      (/^\/commercial\/tenants\/[^/?]+\/acceptances$/.test(route) && method === "POST" && !url.search)
+    ) {
+      return this.control.request(path, raw, method);
+    }
     const body = raw as
       | {
           name?: string;

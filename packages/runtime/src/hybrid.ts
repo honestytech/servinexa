@@ -1,0 +1,425 @@
+import {
+  canonicalJson,
+  cloneJson,
+  digest,
+  parseExperience,
+  parseJson,
+  requireCondition,
+  type ExperienceDocument,
+  type ExperienceDefinition,
+} from "@servinexa/contracts";
+
+export const HYBRID_ABI = "servinexa-runtime/1";
+export type HybridScope = {
+  tenantId: string;
+  environment: "sandbox" | "production";
+  runtimeId: string;
+  applicationId: string;
+};
+export type HybridEnvelope<T> = {
+  keyId: string;
+  signature: string;
+  payload: T;
+};
+type Lease = { issuedAt: number; expiresAt: number };
+export type HybridEnrollment = Lease & {
+  kind: "servinexa.enrollment/1";
+  scope: HybridScope;
+  enrollmentId: string;
+  releaseKeyId: string;
+  runtimeDigest: string;
+  maxOfflineSeconds: number;
+};
+export type HybridAuthority = Lease & {
+  kind: "servinexa.authority/1";
+  scope: HybridScope;
+  enrollmentId: string;
+  sequence: number;
+  revokedEnrollmentIds: string[];
+  revokedReleaseIds: string[];
+  revokedKeyIds: string[];
+};
+export type HybridRelease = Lease & {
+  kind: "servinexa.release/1";
+  scope: HybridScope;
+  enrollmentId: string;
+  releaseId: string;
+  sequence: number;
+  publicationSequence: number;
+  publicationId: string;
+  provenanceDigest: string;
+  runtimeDigest: string;
+  abi: typeof HYBRID_ABI;
+  payloadDigest: string;
+  mode: "advance" | "rollback";
+  rollbackFrom: string | null;
+};
+export type HybridPayload = {
+  experience: ExperienceDefinition;
+  capabilities: [];
+};
+export type HybridState = {
+  version: 1;
+  enrollmentDigest: string;
+  lastNow: number;
+  authority: HybridEnvelope<HybridAuthority>;
+  revokedEnrollmentIds: string[];
+  revokedReleaseIds: string[];
+  revokedKeyIds: string[];
+  active: HybridEnvelope<HybridRelease> | null;
+};
+export type HybridTrust = {
+  scope: HybridScope;
+  rootKeyId: string;
+  runtimeDigest: string;
+  verify: (keyId: string, message: string, signature: string) => boolean;
+};
+export type HybridDeliveryRequest = {
+  kind: "servinexa.delivery-request/1";
+  scope: HybridScope;
+  enrollmentId: string;
+  sequence: number;
+  issuedAt: number;
+  expiresAt: number;
+};
+export type HybridDelivery = {
+  enrollment: HybridEnvelope<HybridEnrollment>;
+  authority: HybridEnvelope<HybridAuthority>;
+  release: HybridEnvelope<HybridRelease> | null;
+  payload: HybridPayload | null;
+};
+
+const hash = (value: unknown) =>
+  typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
+const identifier = (value: unknown) =>
+  typeof value === "string" && /^[A-Za-z0-9_.:-]{1,128}$/.test(value);
+const integer = (value: unknown): value is number =>
+  typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+function exact(
+  value: unknown,
+  keys: string,
+): asserts value is Record<string, unknown> {
+  requireCondition(
+    value !== null && typeof value === "object" && !Array.isArray(value),
+    "Invalid hybrid record",
+  );
+  requireCondition(
+    Object.keys(value).sort().join(",") === keys.split(",").sort().join(","),
+    "Unexpected hybrid fields",
+  );
+}
+function scope(value: unknown, expected: HybridScope) {
+  exact(value, "tenantId,environment,runtimeId,applicationId");
+  requireCondition(
+    identifier(value.tenantId) &&
+      identifier(value.runtimeId) &&
+      identifier(value.applicationId) &&
+      (value.environment === "sandbox" || value.environment === "production") &&
+      canonicalJson(value) === canonicalJson(expected),
+    "Hybrid scope mismatch",
+  );
+}
+function lease(value: Lease, now: number, maximum: number) {
+  requireCondition(
+    integer(now) &&
+      integer(value.issuedAt) &&
+      integer(value.expiresAt) &&
+      value.issuedAt <= now &&
+      now < value.expiresAt &&
+      value.expiresAt > value.issuedAt &&
+      value.expiresAt - value.issuedAt <= maximum,
+    "Hybrid lease expired, future or excessive",
+  );
+}
+function signed<T>(
+  envelope: HybridEnvelope<T>,
+  keyId: string,
+  trust: HybridTrust,
+): T {
+  exact(envelope, "keyId,signature,payload");
+  requireCondition(
+    hash(keyId) &&
+      envelope.keyId === keyId &&
+      typeof envelope.signature === "string" &&
+      /^[A-Za-z0-9_-]{85}[AQgw]$/.test(envelope.signature) &&
+      trust.verify(keyId, canonicalJson(envelope.payload), envelope.signature),
+    "Invalid hybrid signature",
+  );
+  return envelope.payload;
+}
+function ids(value: unknown, hashes = false): asserts value is string[] {
+  requireCondition(
+    Array.isArray(value) &&
+      value.length <= 1024 &&
+      value.every(hashes ? hash : identifier) &&
+      new Set(value).size === value.length,
+    "Invalid hybrid revocations",
+  );
+}
+function enrollment(
+  envelope: HybridEnvelope<HybridEnrollment>,
+  trust: HybridTrust,
+  now: number,
+): HybridEnrollment {
+  const value = signed(envelope, trust.rootKeyId, trust);
+  exact(
+    value,
+    "kind,scope,enrollmentId,releaseKeyId,runtimeDigest,maxOfflineSeconds,issuedAt,expiresAt",
+  );
+  scope(value.scope, trust.scope);
+  lease(value, now, 30 * 86400);
+  requireCondition(
+    value.kind === "servinexa.enrollment/1" &&
+      identifier(value.enrollmentId) &&
+      hash(value.releaseKeyId) &&
+      hash(value.runtimeDigest) &&
+      value.runtimeDigest === trust.runtimeDigest &&
+      integer(value.maxOfflineSeconds) &&
+      value.maxOfflineSeconds > 0 &&
+      value.maxOfflineSeconds <= 86400,
+    "Invalid hybrid enrollment",
+  );
+  return value;
+}
+function authority(
+  envelope: HybridEnvelope<HybridAuthority>,
+  enrolled: HybridEnrollment,
+  trust: HybridTrust,
+  now: number,
+): HybridAuthority {
+  const value = signed(envelope, trust.rootKeyId, trust);
+  exact(
+    value,
+    "kind,scope,enrollmentId,sequence,revokedEnrollmentIds,revokedReleaseIds,revokedKeyIds,issuedAt,expiresAt",
+  );
+  scope(value.scope, trust.scope);
+  lease(value, now, enrolled.maxOfflineSeconds);
+  ids(value.revokedEnrollmentIds);
+  ids(value.revokedReleaseIds);
+  ids(value.revokedKeyIds, true);
+  requireCondition(
+    value.kind === "servinexa.authority/1" &&
+      value.enrollmentId === enrolled.enrollmentId &&
+      integer(value.sequence) &&
+      value.sequence > 0,
+    "Invalid hybrid authority",
+  );
+  return value;
+}
+function release(
+  envelope: HybridEnvelope<HybridRelease>,
+  enrolled: HybridEnrollment,
+  trust: HybridTrust,
+  now: number,
+): HybridRelease {
+  const value = signed(envelope, enrolled.releaseKeyId, trust);
+  exact(
+    value,
+    "kind,scope,enrollmentId,releaseId,sequence,publicationSequence,publicationId,provenanceDigest,runtimeDigest,abi,payloadDigest,mode,rollbackFrom,issuedAt,expiresAt",
+  );
+  scope(value.scope, trust.scope);
+  lease(value, now, 7 * 86400);
+  requireCondition(
+    value.kind === "servinexa.release/1" &&
+      value.enrollmentId === enrolled.enrollmentId &&
+      identifier(value.releaseId) &&
+      integer(value.sequence) &&
+      value.sequence > 0 &&
+      integer(value.publicationSequence) &&
+      value.publicationSequence > 0 &&
+      identifier(value.publicationId) &&
+      hash(value.provenanceDigest) &&
+      value.abi === HYBRID_ABI &&
+      value.runtimeDigest === trust.runtimeDigest &&
+      hash(value.payloadDigest) &&
+      ((value.mode === "advance" && value.rollbackFrom === null) ||
+        (value.mode === "rollback" && hash(value.rollbackFrom))),
+    "Invalid hybrid release",
+  );
+  return value;
+}
+function stateShape(state: HybridState) {
+  exact(
+    state,
+    "version,enrollmentDigest,lastNow,authority,revokedEnrollmentIds,revokedReleaseIds,revokedKeyIds,active",
+  );
+  requireCondition(
+    state.version === 1 &&
+      hash(state.enrollmentDigest) &&
+      integer(state.lastNow),
+    "Invalid hybrid state",
+  );
+  ids(state.revokedEnrollmentIds);
+  ids(state.revokedReleaseIds);
+  ids(state.revokedKeyIds, true);
+}
+function unrevoked(
+  state: HybridState,
+  enrolled: HybridEnrollment,
+  trust: HybridTrust,
+  active?: HybridRelease,
+) {
+  requireCondition(
+    !state.revokedEnrollmentIds.includes(enrolled.enrollmentId) &&
+      !state.revokedKeyIds.includes(trust.rootKeyId) &&
+      !state.revokedKeyIds.includes(enrolled.releaseKeyId) &&
+      (!active || !state.revokedReleaseIds.includes(active.releaseId)),
+    "Hybrid authority revoked",
+  );
+}
+function union(a: string[], b: string[]) {
+  const values = [...new Set([...a, ...b])].sort();
+  return values.length <= 1024 ? values : null;
+}
+
+/** Pure policy; callers must serialize and durably commit state before execution. */
+export function updateHybridAuthority(
+  enrolledEnvelope: HybridEnvelope<HybridEnrollment>,
+  authorityEnvelope: HybridEnvelope<HybridAuthority>,
+  previous: HybridState | null,
+  trust: HybridTrust,
+  now: number,
+): HybridState {
+  const enrolled = enrollment(enrolledEnvelope, trust, now);
+  const next = authority(authorityEnvelope, enrolled, trust, now);
+  if (previous) {
+    stateShape(previous);
+    requireCondition(
+      previous.enrollmentDigest === digest(enrolledEnvelope) &&
+        now >= previous.lastNow,
+      "Hybrid enrollment changed or clock regressed",
+    );
+    // The old authority may be expired; refreshing it must still be possible.
+    const old = signed(previous.authority, trust.rootKeyId, trust);
+    requireCondition(
+      next.sequence > old.sequence ||
+        (next.sequence === old.sequence &&
+          digest(authorityEnvelope) === digest(previous.authority)),
+      "Stale or conflicting hybrid authority",
+    );
+  }
+  const revokedEnrollmentIds = union(
+    previous?.revokedEnrollmentIds ?? [],
+    next.revokedEnrollmentIds,
+  );
+  const revokedReleaseIds = union(
+    previous?.revokedReleaseIds ?? [],
+    next.revokedReleaseIds,
+  );
+  const revokedKeyIds = union(
+    previous?.revokedKeyIds ?? [],
+    next.revokedKeyIds,
+  );
+  const exhausted =
+    !revokedEnrollmentIds || !revokedReleaseIds || !revokedKeyIds;
+  return cloneJson({
+    version: 1,
+    enrollmentDigest: digest(enrolledEnvelope),
+    lastNow: now,
+    authority: authorityEnvelope,
+    // Exhaustion disables this enrollment rather than retaining usable stale authority.
+    revokedEnrollmentIds: exhausted
+      ? [enrolled.enrollmentId]
+      : (revokedEnrollmentIds ?? []),
+    revokedReleaseIds: exhausted ? [] : (revokedReleaseIds ?? []),
+    revokedKeyIds: exhausted ? [] : (revokedKeyIds ?? []),
+    active: previous?.active ?? null,
+  });
+}
+
+export function admitHybridRelease(
+  enrolledEnvelope: HybridEnvelope<HybridEnrollment>,
+  state: HybridState,
+  envelope: HybridEnvelope<HybridRelease>,
+  payload: HybridPayload,
+  trust: HybridTrust,
+  now: number,
+): HybridState {
+  const current = updateHybridAuthority(
+    enrolledEnvelope,
+    state.authority,
+    state,
+    trust,
+    now,
+  );
+  const enrolled = enrollment(enrolledEnvelope, trust, now);
+  const next = release(envelope, enrolled, trust, now);
+  unrevoked(current, enrolled, trust, next);
+  if (current.active) {
+    const old = signed(current.active, enrolled.releaseKeyId, trust);
+    requireCondition(
+      next.sequence > old.sequence && next.releaseId !== old.releaseId,
+      "Replayed hybrid release",
+    );
+    requireCondition(
+      next.mode === "rollback"
+        ? next.rollbackFrom === digest(current.active)
+        : next.publicationSequence > old.publicationSequence,
+      "Hybrid rollback requires exact signed authorization",
+    );
+  } else {
+    requireCondition(next.mode === "advance", "Cannot rollback empty runtime");
+  }
+  validateHybridPayload(payload, next.payloadDigest);
+  return cloneJson({ ...current, active: envelope });
+}
+
+export function validateHybridPayload(
+  payload: HybridPayload,
+  expectedDigest: string,
+): ExperienceDefinition {
+  exact(payload, "experience,capabilities");
+  requireCondition(
+    Array.isArray(payload.capabilities) &&
+      payload.capabilities.length === 0 &&
+      digest(payload) === expectedDigest,
+    "Hybrid payload hash or dependencies mismatch",
+  );
+  const experience = parseExperience(payload.experience);
+  requireCondition(
+    Object.keys(experience.capability_refs ?? {}).length === 0 &&
+      Object.values(experience.nodes).every((node) => node.type !== "action"),
+    "This bounded Runtime package does not execute capabilities",
+  );
+  return experience;
+}
+
+/** Project an existing immutable Studio document; approval remains the issuer's job. */
+export function hybridPayloadFromDocument(
+  document: Pick<ExperienceDocument, "definition" | "capabilities">,
+): HybridPayload {
+  const capabilities = parseJson(document.capabilities);
+  requireCondition(
+    Array.isArray(capabilities) && capabilities.length === 0,
+    "This bounded Runtime package does not execute capabilities",
+  );
+  const payload: HybridPayload = {
+    experience: parseExperience(parseJson(document.definition)),
+    capabilities: [],
+  };
+  validateHybridPayload(payload, digest(payload));
+  return payload;
+}
+
+/** Must be called for every start/transition, including offline execution. */
+export function authorizeHybridExecution(
+  enrolledEnvelope: HybridEnvelope<HybridEnrollment>,
+  state: HybridState,
+  payload: HybridPayload,
+  trust: HybridTrust,
+  now: number,
+): HybridState {
+  const current = updateHybridAuthority(
+    enrolledEnvelope,
+    state.authority,
+    state,
+    trust,
+    now,
+  );
+  const enrolled = enrollment(enrolledEnvelope, trust, now);
+  requireCondition(current.active, "No active hybrid release");
+  const active = release(current.active, enrolled, trust, now);
+  unrevoked(current, enrolled, trust, active);
+  validateHybridPayload(payload, active.payloadDigest);
+  return current;
+}

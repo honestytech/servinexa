@@ -8,6 +8,9 @@ import type {
   EntitlementChange,
   InvoiceAdjustment,
   InvoiceRequest,
+  InvoiceBasis,
+  InvoiceSnapshot,
+  InvoiceSnapshotRequest,
   WorkspaceEntitlement,
   WorkspaceInvoice,
 } from "@servinexa/contracts";
@@ -17,7 +20,7 @@ import type { JsonApi } from "./api.js";
 export class BillingApi {
   constructor(private readonly api: JsonApi) {}
   configuration() {
-    return this.api.request<{ configured: boolean; collection_enabled: false }>(
+    return this.api.request<{ configured: boolean; collection_enabled: false; metering_enabled: boolean }>(
       "/billing/config",
     );
   }
@@ -64,6 +67,18 @@ export class BillingApi {
   adjustment(tenant: string, source: InvoiceAdjustment) {
     return this.api.request<BillingRecord<InvoiceAdjustment>>(
       this.#root(tenant) + "/adjustments",
+      source,
+    );
+  }
+  invoiceBasis(tenant: string, source: InvoiceBasis) {
+    return this.api.request<BillingRecord<InvoiceBasis>>(
+      this.#root(tenant) + "/invoice-bases",
+      source,
+    );
+  }
+  invoiceSnapshot(tenant: string, source: InvoiceSnapshotRequest) {
+    return this.api.request<BillingRecord<InvoiceSnapshot>>(
+      this.#root(tenant) + "/invoice-snapshots",
       source,
     );
   }

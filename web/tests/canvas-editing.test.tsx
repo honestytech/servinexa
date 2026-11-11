@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { fireEvent, screen, within } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   canonicalJson,
   parseExperience,
@@ -19,6 +19,16 @@ import {
 import { useEditHistory } from "../lib/use-edit-history";
 import CanvasStepEditor from "../components/canvas-step-editor";
 import { render } from "./render";
+
+beforeEach(() => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+});
 
 function fixture(name = "job-alert-shared.mock"): ExperienceDocument {
   const value = JSON.parse(readFileSync(`../demos/${name}.json`, "utf8"));
@@ -268,6 +278,7 @@ it("edits choice variables and navigation on the canvas without applying before 
     target: { value: "USD" },
   });
   fireEvent.click(choice.getByRole("button", { name: "Set variable" }));
+  fireEvent.click(screen.getByRole("tab", { name: "Behaviour" }));
   fireEvent.click(screen.getByText("Navigation for this step"));
   fireEvent.click(
     screen.getByRole("checkbox", { name: "0 · Return to the previous screen" }),
@@ -284,5 +295,224 @@ it("edits choice variables and navigation on the canvas without applying before 
   });
   expect(canvasDefinition(original).nodes.currency).toMatchObject({
     choices: [{ assign: { currency: "CDF" } }, {}],
+  });
+});
+
+it("keeps menu choices compact and stages typed visibility conditions", () => {
+  const original = fixture();
+  const apply = vi.fn();
+  render(
+    <CanvasStepEditor
+      document={original}
+      id="currency"
+      onApply={apply}
+      onClose={() => {}}
+    />,
+  );
+  expect(screen.getAllByLabelText("Choice label")[1]).not.toBeVisible();
+  const choice = within(screen.getByRole("group", { name: "Choice 1" }));
+  fireEvent.click(choice.getByText("Choice visibility"));
+  fireEvent.change(choice.getByRole("combobox", { name: "Show only when" }), {
+    target: { value: "currency" },
+  });
+  fireEvent.change(choice.getByRole("textbox", { name: "Equals" }), {
+    target: { value: "USD" },
+  });
+  expect(apply).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Apply step" }));
+  expect(
+    canvasDefinition(apply.mock.calls[0]![0]).nodes.currency,
+  ).toMatchObject({
+    choices: [
+      {
+        when: { variable: "currency", equals: "USD" },
+        assign: { currency: "CDF" },
+      },
+      {},
+    ],
+  });
+  expect(canvasDefinition(original).nodes.currency).not.toMatchObject({
+    choices: [{ when: expect.anything() }, {}],
+  });
+});
+
+it("edits collect bounds and prevents Enter from submitting an invalid field even after another field changes", () => {
+  const apply = vi.fn();
+  const view = render(
+    <CanvasStepEditor
+      document={fixture("api-directed-process.mock")}
+      id="request"
+      onApply={apply}
+      onClose={() => {}}
+    />,
+  );
+  fireEvent.keyDown(screen.getByRole("tab", { name: "Content" }), {
+    key: "ArrowRight",
+  });
+  expect(screen.getByRole("tab", { name: "Behaviour" })).toHaveFocus();
+  fireEvent.change(screen.getByLabelText("Minimum length"), {
+    target: { value: "-" },
+  });
+  fireEvent.change(screen.getByLabelText("Maximum length"), {
+    target: { value: "12" },
+  });
+  fireEvent.click(screen.getByRole("tab", { name: "Content" }));
+  expect(screen.getByRole("button", { name: "Apply step" })).toBeDisabled();
+  fireEvent.submit(view.container.querySelector("form")!);
+  expect(apply).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("tab", { name: "Behaviour" }));
+  expect(screen.getByLabelText("Minimum length")).toHaveValue("-");
+  fireEvent.change(screen.getByLabelText("Minimum length"), {
+    target: { value: "3" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Apply step" }));
+  expect(canvasDefinition(apply.mock.calls[0]![0]).nodes.request).toMatchObject(
+    {
+      validation: { min_length: 3, max_length: 12 },
+    },
+  );
+});
+
+it("edits API mappings, permission and confirmation without losing routing or changing its contract", () => {
+  const original = editCanvas(
+    fixture("api-directed-process.mock"),
+    (definition) => {
+      definition.variables.request_id = { ...definition.variables.reference! };
+      definition.variables.result = { ...definition.variables.message! };
+    },
+  );
+  const apply = vi.fn();
+  render(
+    <CanvasStepEditor
+      document={original}
+      id="decide"
+      onApply={apply}
+      onClose={() => {}}
+    />,
+  );
+  fireEvent.click(screen.getByRole("tab", { name: "Behaviour" }));
+  fireEvent.click(screen.getByText("Input mappings"));
+  fireEvent.change(
+    screen.getByRole("combobox", { name: "API input reference" }),
+    {
+      target: { value: "request_id" },
+    },
+  );
+  fireEvent.click(screen.getByText("Output mappings"));
+  fireEvent.change(
+    screen.getByRole("combobox", { name: "API output message" }),
+    {
+      target: { value: "result" },
+    },
+  );
+  fireEvent.change(screen.getByLabelText("Required permission"), {
+    target: { value: "process.review" },
+  });
+  fireEvent.click(
+    screen.getByRole("checkbox", { name: "Require confirmation" }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Apply step" }));
+  const updated = apply.mock.calls[0]![0] as ExperienceDocument;
+  expect(canvasDefinition(updated).nodes.decide).toMatchObject({
+    inputs: { reference: "request_id" },
+    outputs: { message: "result" },
+    authorization: { permission: "process.review" },
+    confirmation_required: true,
+    failure: "failed",
+    routing: {
+      output: "next_node",
+      targets: { accepted: "accepted", review: "review" },
+    },
+  });
+  expect(updated.capabilities).toBe(original.capabilities);
+});
+
+it("does not allow visual controls to weaken mandatory capability confirmation", () => {
+  const original = fixture("api-directed-process.mock");
+  const capabilities = parseJson(original.capabilities) as {
+    policy: { confirmation_required: boolean };
+  }[];
+  capabilities[0]!.policy.confirmation_required = true;
+  const guarded = editCanvas(
+    { ...original, capabilities: canonicalJson(capabilities, false) },
+    (definition) => {
+      const node = definition.nodes.decide!;
+      if (node.type === "action") node.confirmation_required = true;
+    },
+  );
+  render(
+    <CanvasStepEditor
+      document={guarded}
+      id="decide"
+      onApply={() => {}}
+      onClose={() => {}}
+    />,
+  );
+  fireEvent.click(screen.getByRole("tab", { name: "Behaviour" }));
+  expect(
+    screen.getByRole("checkbox", { name: "Require confirmation" }),
+  ).toBeChecked();
+  expect(
+    screen.getByRole("checkbox", { name: "Require confirmation" }),
+  ).toBeDisabled();
+});
+
+it("selects end-screen variables and preserves exact integer decision values", () => {
+  const original = editCanvas(
+    fixture("api-directed-process.mock"),
+    (definition) => {
+      definition.variables.counter = {
+        type: "integer",
+        minimum: 0,
+        maximum: 9223372036854775807n,
+        sensitivity: "internal",
+        persistence: "conversation",
+      };
+      definition.nodes.check = {
+        type: "decision",
+        cases: [
+          {
+            variable: "counter",
+            operator: "equals",
+            value: 0,
+            target: "accepted",
+          },
+        ],
+        default: "failed",
+      };
+    },
+  );
+  const apply = vi.fn();
+  const view = render(
+    <CanvasStepEditor
+      document={original}
+      id="check"
+      onApply={apply}
+      onClose={() => {}}
+    />,
+  );
+  fireEvent.change(screen.getByLabelText("Equals"), {
+    target: { value: "9007199254740993" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Apply step" }));
+  expect(canvasDefinition(apply.mock.calls[0]![0]).nodes.check).toMatchObject({
+    cases: [{ value: 9007199254740993n }],
+  });
+  view.unmount();
+  render(
+    <CanvasStepEditor
+      document={original}
+      id="accepted"
+      onApply={apply}
+      onClose={() => {}}
+    />,
+  );
+  fireEvent.click(screen.getByRole("tab", { name: "Behaviour" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "message" }));
+  fireEvent.click(screen.getByRole("button", { name: "Apply step" }));
+  expect(
+    canvasDefinition(apply.mock.calls[1]![0]).nodes.accepted,
+  ).toMatchObject({
+    display: ["message"],
   });
 });

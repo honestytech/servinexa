@@ -7,12 +7,17 @@ import type {
 } from "../application/channels.js";
 import { ControlRejected } from "../application/control-plane.js";
 import { advisoryLockId } from "./postgres-journal.js";
+import type { MeterConversation } from "./runtime-meter.js";
 
 export class PostgresChannelStore implements ChannelStore {
   constructor(
     private readonly pool: Pool,
     private readonly mode: "mock" | "production" = "mock",
-  ) {}
+    private readonly meter?: MeterConversation,
+  ) {
+    if (meter && mode !== "production")
+      throw new Error("Managed metering requires production channel storage");
+  }
   async #publication(
     predicate: string,
     value: string,
@@ -74,6 +79,13 @@ export class PostgresChannelStore implements ChannelStore {
     const client = await this.pool.connect();
     const lock = advisoryLockId("channel:" + id).toString();
     let locked = false;
+    let transaction = false;
+    const begin = async () => {
+      if (!transaction) {
+        await client.query("BEGIN");
+        transaction = true;
+      }
+    };
     try {
       await client.query("SET lock_timeout='2s'");
       await client.query("SELECT pg_advisory_lock($1::bigint)", [lock]);
@@ -84,13 +96,24 @@ export class PostgresChannelStore implements ChannelStore {
           [id],
         )
       ).rows[0];
+      let admitted = !!row;
       return (await work(
         row
           ? (JSON.parse(row.document as string) as ChannelSession)
           : undefined,
         async (session, receipt) => {
-          await client.query("BEGIN");
+          await begin();
           try {
+            if (!admitted && this.meter && !session.sandbox)
+              await this.meter(client, {
+                tenant_id: session.tenant_id,
+                application_id: session.application_id,
+                binding_id: session.binding.id,
+                version_id: session.version.id,
+                conversation_id: id,
+                channel: session.channel,
+                surface: "channel",
+              });
             await client.query(
               `INSERT INTO connect_channel_sessions(id,binding_id,application_id,tenant_id,document)
               VALUES($1,$2,$3,$4,$5) ON CONFLICT(id) DO UPDATE SET document=EXCLUDED.document`,
@@ -130,12 +153,16 @@ export class PostgresChannelStore implements ChannelStore {
                 ],
               );
             await client.query("COMMIT");
+            transaction = false;
+            admitted = true;
           } catch (error) {
             await client.query("ROLLBACK");
+            transaction = false;
             throw error;
           }
         },
         async (receipt: ChannelReceipt) => {
+          if (!admitted) await begin();
           const bounded = (
             await client.query(
               `SELECT count(*) < 4096 OR EXISTS(
@@ -182,6 +209,7 @@ export class PostgresChannelStore implements ChannelStore {
     } finally {
       let reusable = false;
       try {
+        if (transaction) await client.query("ROLLBACK");
         if (locked)
           await client.query("SELECT pg_advisory_unlock($1::bigint)", [lock]);
         await client.query("RESET lock_timeout");

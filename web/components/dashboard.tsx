@@ -13,7 +13,6 @@ import {
   Select,
   StatusBadge,
   TableRow,
-  Textarea,
   useNotification,
 } from "./ui";
 
@@ -42,7 +41,6 @@ import {
   Trash2,
   PanelLeftClose,
   PanelLeftOpen,
-  Languages,
   LogIn,
   Undo2,
   Redo2,
@@ -66,6 +64,7 @@ import {
 } from "@servinexa/contracts";
 import { ServinexaMark } from "./brand-mark";
 import FlowSettings from "./flow-settings";
+import { requireApiInputs } from "../lib/api-input-readiness";
 import ExperienceCanvas from "./experience-canvas";
 import RuntimePhone from "./runtime-phone";
 import CanonicalUssdPanel from "./canonical-ussd";
@@ -99,6 +98,8 @@ import MenuGraph from "./menu-graph";
 import MenuEditor from "./menu-editor";
 import PhoneSimulator from "./phone-simulator";
 import IntegrationsEditor from "./integrations-editor";
+import ProviderConnections from "./provider-connections";
+import SandboxHttpIntegrations from "./sandbox-http-integrations";
 import TrustedPreview from "./trusted-preview";
 import AppCatalogue from "./app-catalogue";
 import AppSettings from "./app-settings";
@@ -157,9 +158,6 @@ const copy = {
       "Manage app identity and availability, independently of menu publication.",
   },
 };
-const printable = (value: unknown) =>
-  value === undefined ? "(not present)" : JSON.stringify(value, null, 2);
-
 export default function Dashboard({
   canonical = canonicalWorkspace,
   signup = false,
@@ -235,8 +233,9 @@ export default function Dashboard({
   const [audit, setAudit] = useState<Audit[] | null>(null);
   const [outbox, setOutbox] = useState<Delivery[] | null>(null);
   const [jsonErrors, setJsonErrors] = useState<Record<string, boolean>>({});
-  const hasJsonErrors =
-    canvasEditing || Object.values(jsonErrors).some(Boolean);
+  const hasUnparsedJson = Object.entries(jsonErrors).some(([field, invalid]) => field !== "capability-form" && invalid);
+  const hasPendingCapability = !!jsonErrors["capability-form"];
+  const hasJsonErrors = canvasEditing || hasUnparsedJson || hasPendingCapability;
   const [dataErrors, setDataErrors] = useState<Record<string, string>>({});
   const [dataLoading, setDataLoading] = useState(false);
   const [draftId, setDraftId] = useState("");
@@ -826,6 +825,7 @@ export default function Dashboard({
   async function publish() {
     if (!api || !menu || !publishable || issues.length || hasJsonErrors) return;
     await action("publish", async () => {
+      if (canonical && experience) requireApiInputs(experience);
       const result =
         currentDraft && !dirty
           ? await api.request<Publication>(
@@ -1224,6 +1224,8 @@ export default function Dashboard({
             <WorkspaceCommercial
               client={api.control}
               tenant={identity.customer.id}
+              role={identity.role}
+              actorTenant={identity.customer.id}
               disclosure
             />
           ) : undefined
@@ -1341,7 +1343,7 @@ export default function Dashboard({
               </StatusBadge>
               {languageControl}
               <Badge className="role-badge" color="brand">
-                {ui(identity.role)}
+                {ui(identity.role === "admin" ? "Developer" : identity.role)}
               </Badge>
             </div>
           </div>
@@ -1384,7 +1386,7 @@ export default function Dashboard({
                 disabled={!!busy}
                 onClick={() => setOnboardingOpen(true)}
               >
-                {ui("Business verification")}
+                {ui("Production access")}
               </Button>
             )}
           </div>
@@ -1468,11 +1470,16 @@ export default function Dashboard({
               </Button>
             </MessageBar>
           )}
-          {hasJsonErrors && (
+          {hasUnparsedJson && (
             <MessageBar className="alert error" role="alert">
               {ui(
                 "A JSON editor contains unparsed changes. Correct it before saving, publishing or requesting a proposal. Unparsed text is not part of the working menu.",
               )}
+            </MessageBar>
+          )}
+          {hasPendingCapability && (
+            <MessageBar role="status">
+              {ui("Apply or cancel the capability changes in Flow settings before saving or publishing.")}
             </MessageBar>
           )}
 
@@ -1746,11 +1753,14 @@ export default function Dashboard({
                       disabled={!!busy || hasJsonErrors}
                       onClick={() =>
                         void action("validate", async () => {
+                          requireApiInputs(experience);
                           await api.control.validate(
                             application.id,
                             experience,
                           );
-                          setNotice("The canonical experience is valid.");
+                          setNotice(
+                            "The flow and its contracts are valid. Simulator mocks and live integrations are checked separately.",
+                          );
                         })
                       }
                     >
@@ -1765,7 +1775,7 @@ export default function Dashboard({
                     title={
                       !publishable
                         ? ui(
-                            "Only an admin with publication permission can publish.",
+                            "Publishing requires this workspace’s developer account and publication permission.",
                           )
                         : issues.length
                           ? ui("Resolve validation issues before publishing.")
@@ -1877,10 +1887,14 @@ export default function Dashboard({
                 <StudioInspector
                   modern={modernStudio}
                   open={modernStudio ? flowSettingsOpen : inspectorVisible}
-                  onClose={() => setFlowSettingsOpen(false)}
+                  onClose={() => {
+                    if (hasPendingCapability && !window.confirm(ui("Discard unapplied capability changes?"))) return;
+                    setFlowSettingsOpen(false);
+                  }}
                 >
                   {experience ? (
                     <FlowSettings
+                      key={application.id}
                       document={experience}
                       editable={editable && !busy}
                       onValidity={jsonValidity}
@@ -1890,6 +1904,7 @@ export default function Dashboard({
                           : undefined
                       }
                       appId={application.id}
+                      environment={application.environment}
                       onChange={updateExperience}
                     />
                   ) : (
@@ -2195,21 +2210,37 @@ export default function Dashboard({
                   </ul>
                 </details>
               )}
+              {api instanceof ControlWorkspace && (
+                <ProviderConnections
+                  key={"providers." + application.id}
+                  client={api.control}
+                  application={application.id}
+                  editable={publishable && !busy}
+                />
+              )}
               {api instanceof ControlWorkspace && environment === "sandbox" ? (
-                <Card as="section" className="card">
-                  <h2>{ui("Mock Studio preview only")}</h2>
-                  <p>{ui(sandboxScope)}</p>
-                  <Button
-                    icon={<Smartphone />}
-                    disabled={!!busy}
-                    onClick={() => {
-                      setPage("studio");
-                      setSimulatorOpen(true);
-                    }}
-                  >
-                    {ui("Open mock Studio preview")}
-                  </Button>
-                </Card>
+                <>
+                  <SandboxHttpIntegrations
+                    key={"sandbox.http." + application.id}
+                    client={api.control}
+                    application={application.id}
+                    editable={editable && !busy}
+                  />
+                  <Card as="section" className="card">
+                    <h2>{ui("Mock Studio preview only")}</h2>
+                    <p>{ui(sandboxScope)}</p>
+                    <Button
+                      icon={<Smartphone />}
+                      disabled={!!busy}
+                      onClick={() => {
+                        setPage("studio");
+                        setSimulatorOpen(true);
+                      }}
+                    >
+                      {ui("Open mock Studio preview")}
+                    </Button>
+                  </Card>
+                </>
               ) : api instanceof ControlWorkspace ? (
                 <>
                   {!production && (
@@ -2263,6 +2294,8 @@ export default function Dashboard({
             <WorkspaceCommercial
               client={api.control}
               tenant={identity.customer.id}
+              role={identity.role}
+              actorTenant={identity.customer.id}
             />
           )}
           {page === "settings" && (
@@ -2319,7 +2352,7 @@ export default function Dashboard({
                   identity.role !== "admin" && (
                     <p className="muted small">
                       {ui(
-                        "Only tenant admins can promote versions to production.",
+                        "Production promotion requires this workspace’s developer account.",
                       )}
                     </p>
                   )}

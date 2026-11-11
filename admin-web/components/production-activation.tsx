@@ -66,7 +66,7 @@ export default function ProductionActivation({
         !window.confirm(
           t(
             state === "active"
-              ? "Confirm production activation for this publication? You attest that the original evidence was verified outside this portal."
+              ? "Confirm technical release for this exact publication? Workspace approval and commercial admission remain separate."
               : "Suspend production? New and existing conversations will be blocked.",
           ),
         )
@@ -121,6 +121,18 @@ export default function ProductionActivation({
         </p>
       ) : (
         <>
+          <Button
+            type="button"
+            className="secondary"
+            disabled={busy}
+            onClick={() =>
+              void run(async () =>
+                setStatus(await api.request<ProductionStatus>(path)),
+              )
+            }
+          >
+            {t("Refresh production status")}
+          </Button>
           <p>
             <strong>{t("Production status")}:</strong>{" "}
             {t("Production " + status.state)}
@@ -188,7 +200,7 @@ export default function ProductionActivation({
                 </Select>
               </Label>
               <Label>
-                {t("External verification reference")}
+                {t("Release review reference")}
                 <Input
                   value={evidence}
                   onChange={(event) => setEvidence(event.target.value)}
@@ -199,7 +211,7 @@ export default function ProductionActivation({
               </Label>
               <p>
                 {t(
-                  "Reference the reviewed original evidence. This portal does not verify uploaded document bytes.",
+                  "Record a non-secret technical release review ID. This does not replace workspace approval or paid entitlement.",
                 )}
               </p>
               <Label>
@@ -227,6 +239,7 @@ export default function ProductionActivation({
                   status.blockers.some((item) =>
                     [
                       "VERIFICATION_REQUIRED",
+                      "WORKSPACE_APPROVAL_REQUIRED",
                       "DOCUMENTS_REQUIRED",
                       "BOUND_ADMIN_REQUIRED",
                       "INCOMPLETE_PROFILE",

@@ -4,6 +4,7 @@ import type {
   ControlIdentity,
   ExperienceDocument,
   ApplicationEnvironment,
+  SandboxTestRoutingChange,
 } from "@servinexa/contracts";
 import {
   applicationEnvironment,
@@ -23,7 +24,10 @@ import { registerPlatform } from "./platform.js";
 import { registerChannels } from "./channels.js";
 import { registerWebsiteSettings } from "./website-chat.js";
 import { registerBilling } from "./billing.js";
+import { registerCommercialOnboarding } from "./commercial-onboarding.js";
 import type { AvailabilityChange } from "../application/application-lifecycle.js";
+import { registerSandboxHttp } from "./sandbox-http.js";
+import { registerProviderOnboarding } from "./provider-onboarding.js";
 
 const root = "/control/api";
 const text = (maxLength: number, minLength = 1) => ({
@@ -178,12 +182,25 @@ export async function registerControlPlane(
       );
     });
     const actor = (request: FastifyRequest) => identities.get(request)!;
+    registerSandboxHttp(scoped, actor, local.sandboxHttp);
+    registerProviderOnboarding(scoped, actor, local.providerOnboarding);
     if (local.platform) await registerPlatform(scoped, local.platform, actor);
     if (local.channels) await registerChannels(scoped, local.channels, actor);
     if (local.billing) await registerBilling(scoped, local.billing, actor);
+    if (local.commercialOnboarding)
+      await registerCommercialOnboarding(
+        scoped,
+        local.commercialOnboarding,
+        actor,
+      );
+    scoped.get(root + "/commercial/config", async () => ({
+      configured: !!local.commercialOnboarding,
+      collection_enabled: false,
+    }));
     scoped.get(root + "/billing/config", async () => ({
       configured: !!local.billing,
       collection_enabled: false,
+      metering_enabled: local.billing?.meteringEnabled ?? false,
     }));
     await registerWebsiteSettings(scoped, local.websiteChat, actor);
     if (local.ussd) {
@@ -440,6 +457,41 @@ export async function registerControlPlane(
           actor(request),
           ids(request).appId,
           read<AvailabilityChange>(request),
+        ),
+    );
+    scoped.get(
+      root + "/connect/apps/:appId/sandbox-test-routing",
+      { schema: { params: params() } },
+      (request) =>
+        control.testerRouting.settings(actor(request), ids(request).appId),
+    );
+    scoped.put(
+      root + "/connect/apps/:appId/bindings/:id/sandbox-test-routing",
+      {
+        bodyLimit: 32768,
+        schema: {
+          params: params(true),
+          body: body({
+            revision: integer,
+            enabled: { type: "boolean" },
+            application_id: identifier,
+            version_id: identifier,
+            expires_at: integer,
+            add_user_ids: { type: "array", maxItems: 100, items: text(128) },
+            remove_tester_ids: {
+              type: "array",
+              maxItems: 100,
+              items: { type: "string", pattern: "^usr_[a-f0-9]{64}$" },
+            },
+          }),
+        },
+      },
+      (request) =>
+        control.testerRouting.configure(
+          actor(request),
+          ids(request).appId,
+          ids(request).id,
+          read<SandboxTestRoutingChange>(request),
         ),
     );
     for (const kind of [

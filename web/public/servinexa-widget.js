@@ -104,6 +104,8 @@
     "launcher",
   );
   const panel = element("section", undefined, "panel");
+  panel.id = "servinexa-chat-" + binding;
+  launcher.setAttribute("aria-controls", panel.id);
   panel.hidden = true;
   panel.setAttribute("role", "dialog");
   panel.setAttribute("aria-modal", "false");
@@ -176,7 +178,7 @@
       footer.append(link);
     } else footer.append(element("span", t.powered));
   }
-  function welcome() {
+  function welcome(focus = false) {
     chrome();
     content.replaceChildren();
     status.replaceChildren();
@@ -203,15 +205,26 @@
     select.onchange = () => {
       language = select.value;
       welcome();
+      content.querySelector("select").focus();
     };
     label.append(select);
-    intro.append(
-      label,
-      button(t.start, () =>
-        request({ body: { client_nonce: nonce, locale: language } }),
-      ),
+    const start = button(t.start, () =>
+      request({ body: { client_nonce: nonce, locale: language } }),
     );
+    intro.append(label, start);
     content.append(intro);
+    if (focus) start.focus();
+  }
+  function restart() {
+    token = undefined;
+    view = undefined;
+    pending = undefined;
+    history = [];
+    privacy = undefined;
+    title.textContent = "Servinexa";
+    nonce = random(32);
+    input.value = "";
+    welcome(true);
   }
   function draw() {
     chrome();
@@ -249,15 +262,7 @@
     if (view.interaction.type === "end") {
       content.append(
         element("p", "✓ " + t.complete, "complete"),
-        button(t.again, () => {
-          token = undefined;
-          view = undefined;
-          pending = undefined;
-          history = [];
-          nonce = random(32);
-          input.value = "";
-          welcome();
-        }),
+        button(t.again, restart),
       );
     }
     input.disabled = busy;
@@ -279,6 +284,7 @@
   async function request(operation) {
     if (busy) return;
     busy = true;
+    content.setAttribute("aria-busy", "true");
     pending = operation;
     status.replaceChildren(element("p", words[language].pending, "muted"));
     shadow.querySelectorAll("button,select,textarea").forEach((node) => {
@@ -326,6 +332,7 @@
       busy = false;
       draw();
       if (view.interaction.type === "collect") input.focus();
+      else (content.querySelector("button:not(:disabled)") || close).focus();
     } catch (error) {
       busy = false;
       const t = words[language],
@@ -345,20 +352,12 @@
       );
       if (!terminal)
         box.append(button(t.retry, () => request(pending), "primary retry"));
-      else
-        box.append(
-          button(t.again, () => {
-            token = undefined;
-            view = undefined;
-            history = [];
-            pending = undefined;
-            nonce = random(32);
-            welcome();
-          }),
-        );
+      else box.append(button(t.again, restart));
       status.replaceChildren(box);
+      box.querySelector("button")?.focus();
       body.scrollTop = body.scrollHeight;
     } finally {
+      content.removeAttribute("aria-busy");
       clearTimeout(timeout);
     }
   }

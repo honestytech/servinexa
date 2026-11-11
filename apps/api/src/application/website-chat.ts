@@ -242,6 +242,7 @@ export class WebsiteChat {
       sequence,
       expires_at: expires,
       mode: "production",
+      ...(outcome.state.context ? { context: outcome.state.context } : {}),
       invalid,
       interaction: {
         type: value.type,
@@ -313,7 +314,16 @@ export class WebsiteChat {
             const engine = new TransitionEngine(
               parseExperience(parseJson(publication.version.definition)),
             );
-            const outcome = engine.initialize({ execution_id: id });
+            const outcome = engine.initialize({
+              execution_id: id,
+              context: {
+                channel: "web_chat",
+                user_id:
+                  "anon_" +
+                  this.store.identify("visitor", [binding, origin, nonce]),
+                conversation_id: id,
+              },
+            });
             if (outcome.status === "error" || outcome.status === "pending")
               return fail(409, "PRODUCTION_EXECUTION_DENIED");
             const now = this.clock();

@@ -7,6 +7,7 @@ import {
   type ControlIdentity,
   type StudioSimulation,
   type StudioVersion,
+  type Scalar,
 } from "@servinexa/contracts";
 import type { Interaction } from "@servinexa/runtime";
 import {
@@ -80,6 +81,7 @@ export interface UssdPublication {
   version: StudioVersion;
 }
 export interface UssdSession {
+  sandbox?: { application_id: string; version_id: string; revision: number };
   id: string;
   tenant_id: string;
   application_id: string;
@@ -134,6 +136,7 @@ export interface UssdOptions {
 export function renderUssd(
   interaction: Interaction,
   invalid = false,
+  confirmationInputs?: Record<string, Scalar>,
 ): UssdResponse {
   let body = interaction.message;
   if (interaction.type === "menu")
@@ -149,7 +152,18 @@ export function renderUssd(
             : `${index + 1}. ${choice.label}${choice.enabled ? "" : " (unavailable)"}`,
         )
         .join("\n");
-  if (interaction.type === "confirmation") body += "\n1. Confirm\n2. Decline";
+  if (interaction.type === "confirmation") {
+    const french = interaction.locale.toLowerCase().startsWith("fr");
+    body +=
+      "\n" +
+      Object.entries(confirmationInputs ?? {})
+        .map(
+          ([name, value]) =>
+            `${name}: ${typeof value === "string" ? value : canonicalJson(value, false)}`,
+        )
+        .join("\n");
+    body += french ? "\n1. Confirmer\n2. Annuler" : "\n1. Confirm\n2. Cancel";
+  }
   if (interaction.type === "pending")
     body +=
       "\nProcessing. An unknown outcome will not be retried automatically.";
@@ -247,7 +261,7 @@ export class CanonicalUssd {
         true,
       );
       return {
-        version_id: session.version_id,
+        version_id: session.sandbox?.version_id ?? session.version_id,
         last_sequence: session.last_sequence,
         ended: session.ended,
         ...(await this.options.runtime.run(
@@ -316,6 +330,12 @@ export class CanonicalUssd {
             409,
             "Start a new session with SEQUENCE=0 and empty USSD_BODY",
           );
+        const selected = await this.options.control.testerRouting.select(
+          tenant,
+          publication.application_id,
+          publication.binding,
+          fields.MOBILE_NUMBER,
+        );
         session = {
           id,
           tenant_id: tenant,
@@ -323,16 +343,33 @@ export class CanonicalUssd {
           binding_id: publication.binding.id,
           mobile_digest: mobile,
           version_id: publication.version.id,
+          ...(selected
+            ? {
+                sandbox: {
+                  application_id: selected.application_id,
+                  version_id: selected.version.id,
+                  revision: selected.revision,
+                },
+              }
+            : {}),
           started_at: this.options.clock(),
           last_sequence: -1,
           ended: false,
           receipts: {},
           simulation: {
-            ...publication.version,
+            ...(selected?.version ?? publication.version),
             id,
             actor_id:
               "ussd." + this.options.identify("actor", id + ":" + mobile),
-            responses: publication.binding.responses ?? {},
+            responses:
+              selected?.responses ?? publication.binding.responses ?? {},
+            context: this.options.control.testerRouting.context(
+              tenant,
+              publication.application_id,
+              publication.binding,
+              fields.MOBILE_NUMBER,
+              id,
+            ),
           },
         };
         await save(session);
@@ -341,6 +378,14 @@ export class CanonicalUssd {
         throw new UssdFault(
           409,
           "Session belongs to a different mobile number",
+        );
+      if (session.sandbox)
+        await this.options.control.lifecycle.assertServing(
+          tenant,
+          session.sandbox.application_id,
+          session.sandbox.version_id,
+          true,
+          "sandbox",
         );
       if (this.options.clock() - session.started_at >= this.options.ttlSeconds)
         throw new UssdFault(409, "Session expired; start a new session");
@@ -455,7 +500,11 @@ export class CanonicalUssd {
       const response: UssdResponse =
         fields.END_OF_SESSION === "TRUE"
           ? { USSD_BODY: "Session closed.", END_OF_SESSION: "TRUE" }
-          : renderUssd(view.outcome.interaction, invalid);
+          : renderUssd(
+              view.outcome.interaction,
+              invalid,
+              view.outcome.state.pending?.request.inputs,
+            );
       session.last_sequence = sequence;
       session.ended = response.END_OF_SESSION === "TRUE";
       session.receipts[String(sequence)] = { digest, response };

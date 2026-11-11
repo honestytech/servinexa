@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import net from "node:net";
@@ -12,7 +12,19 @@ if (
   throw new Error(
     "This runner always provisions its own disposable cluster; external URLs are refused",
   );
-const directory = mkdtempSync(path.join(tmpdir(), "servinexa-phase2-"));
+const scaleRun = process.argv.includes("--scale");
+const sandboxHttpRun = process.argv.includes("--sandbox-http");
+if (scaleRun && process.argv.length !== 3)
+  throw new Error(
+    "Scale proof cannot be combined with other selectors or arguments",
+  );
+const storage = scaleRun
+  ? path.resolve("test-results/postgres-scale")
+  : sandboxHttpRun
+    ? path.resolve("test-results/postgres-sandbox-http")
+  : tmpdir();
+if (scaleRun || sandboxHttpRun) mkdirSync(storage, { recursive: true });
+const directory = mkdtempSync(path.join(storage, "servinexa-phase2-"));
 const data = path.join(directory, "data"),
   log = path.join(directory, "postgres.log");
 const reservation = net.createServer();
@@ -51,7 +63,7 @@ try {
       "-l",
       log,
       "-o",
-      `-h 127.0.0.1 -p ${port} -k ${directory} -c unix_socket_permissions=0700`,
+      `-h 127.0.0.1 -p ${port} -k ${scaleRun || sandboxHttpRun ? "''" : directory} -c unix_socket_permissions=0700`,
       "-w",
       "-t",
       "30",
@@ -84,7 +96,17 @@ try {
   console.log(
     `Owned disposable PostgreSQL cluster on loopback port ${port}; no external database URL used.`,
   );
-  if (
+  if (process.argv.includes("--scale")) {
+    const scale = spawnSync(
+      process.execPath,
+      ["tests/scale/runtime-scale.ts"],
+      {
+        env: { ...env, NODE_ENV: "development" },
+        stdio: "inherit",
+      },
+    );
+    if (scale.status !== 0) throw new Error("Owned Runtime scale proof failed");
+  } else if (
     process.argv.includes("--studio") ||
     process.argv.includes("--browser") ||
     process.argv.includes("--omnichannel-demo")
@@ -105,45 +127,60 @@ try {
     );
     if (local.status !== 0) throw new Error("Owned Studio fixture failed");
   } else {
-    const selected = process.argv.includes("--sandbox")
-      ? ["tests/postgres/sandbox-limits.test.ts"]
-      : process.argv.includes("--billing")
-        ? ["tests/postgres/billing.test.ts"]
-        : process.argv.includes("--production")
+    const selected = process.argv.includes("--providers")
+      ? ["tests/postgres/provider-onboarding.test.ts"]
+      : process.argv.includes("--storage")
+      ? [
+          "tests/postgres/database-capacity.test.ts",
+          "tests/postgres/runtime-indexes.test.ts",
+          "tests/postgres/billing.test.ts",
+          "tests/postgres/runtime-metering.test.ts",
+        ]
+      : process.argv.includes("--sandbox-http")
+        ? ["tests/postgres/sandbox-http.test.ts", ...(process.argv.includes("--http-regressions") ? ["tests/postgres/http.test.ts"] : [])]
+      : process.argv.includes("--sandbox")
+        ? ["tests/postgres/sandbox-limits.test.ts"]
+        : process.argv.includes("--billing")
           ? [
-              "tests/postgres/production.test.ts",
-              "tests/postgres/platform.test.ts",
-              "tests/postgres/google-auth.test.ts",
-              "tests/postgres/channels.test.ts",
-              "tests/postgres/private-demo.test.ts",
+              "tests/postgres/billing.test.ts",
+              "tests/postgres/runtime-metering.test.ts",
+              "tests/postgres/commercial-onboarding.test.ts",
             ]
-          : process.argv.includes("--google")
+          : process.argv.includes("--production")
             ? [
+                "tests/postgres/production.test.ts",
+                "tests/postgres/platform.test.ts",
                 "tests/postgres/google-auth.test.ts",
+                "tests/postgres/channels.test.ts",
                 "tests/postgres/private-demo.test.ts",
               ]
-            : process.argv.includes("--private-demo")
-              ? ["tests/postgres/private-demo.test.ts"]
-              : process.argv.includes("--channels")
-                ? [
-                    "tests/postgres/channels.test.ts",
-                    "tests/postgres/ussd.test.ts",
-                    "tests/postgres/meta-whatsapp.test.ts",
-                  ]
-                : process.argv.includes("--platform")
+            : process.argv.includes("--google")
+              ? [
+                  "tests/postgres/google-auth.test.ts",
+                  "tests/postgres/private-demo.test.ts",
+                ]
+              : process.argv.includes("--private-demo")
+                ? ["tests/postgres/private-demo.test.ts"]
+                : process.argv.includes("--channels")
                   ? [
-                      "tests/postgres/control.test.ts",
+                      "tests/postgres/channels.test.ts",
                       "tests/postgres/ussd.test.ts",
-                      "tests/postgres/platform.test.ts",
+                      "tests/postgres/meta-whatsapp.test.ts",
                     ]
-                  : process.argv.includes("--control")
+                  : process.argv.includes("--platform")
                     ? [
                         "tests/postgres/control.test.ts",
-                        "tests/postgres/lifecycle.test.ts",
-                        "tests/postgres/environments.test.ts",
-                        "tests/postgres/sandbox-limits.test.ts",
+                        "tests/postgres/ussd.test.ts",
+                        "tests/postgres/platform.test.ts",
                       ]
-                    : [];
+                    : process.argv.includes("--control")
+                      ? [
+                          "tests/postgres/control.test.ts",
+                          "tests/postgres/lifecycle.test.ts",
+                          "tests/postgres/environments.test.ts",
+                          "tests/postgres/sandbox-limits.test.ts",
+                        ]
+                      : [];
     const tests = spawnSync(
       "pnpm",
       [

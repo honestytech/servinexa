@@ -2,7 +2,8 @@
 // A sponsor is an explicitly contracted third-party payer, not Servinexa or a carrier by implication.
 export type BillingParty = "customer" | "sponsor";
 export type BillingKind =
-  "plan" | "period" | "entitlement" | "usage" | "invoice" | "adjustment";
+  "plan" | "period" | "entitlement" | "usage" | "invoice" | "adjustment"
+  | "invoice_identity" | "invoice_basis" | "invoice_snapshot";
 export interface CommercialPlan {
   // Immutable workspace-scoped plan-version key; a new version uses a new id.
   id: string;
@@ -55,6 +56,28 @@ export interface BillingUsage {
   quantity: string;
   // Conversation admission time, not each retry, recovery or engine transition.
   occurred_at: number;
+  source?: ManagedConversation;
+}
+export interface ManagedConversation {
+  tenant_id: string;
+  application_id: string;
+  binding_id: string;
+  version_id: string;
+  conversation_id: string;
+  channel: "web_chat" | "whatsapp";
+  surface: "channel" | "website";
+}
+export interface BillingUsageTotals {
+  quantity: string;
+  managed_quantity: string;
+  positive_adjustments_minor: string;
+}
+export interface BillingAllowance extends BillingUsageTotals {
+  included_remaining: string;
+  overage_quantity: string;
+  estimated_overage_minor: string;
+  remaining_spend_minor: string;
+  blocker: "BILLING_ALLOWANCE_EXHAUSTED" | "BILLING_SPEND_CAP_REACHED" | null;
 }
 export interface InvoiceRequest {
   id: string;
@@ -105,6 +128,65 @@ export interface InvoiceAdjustment {
   amount_minor: string;
   reason: string;
 }
+export interface InvoiceIdentity {
+  // An externally approved identity version, not a mutable workspace profile.
+  version_ref: string;
+  legal_name: string;
+  billing_address: string;
+  jurisdiction: string;
+  tax_identifiers: { scheme: string; value: string }[];
+}
+export interface InvoiceBasis {
+  id: string;
+  period_id: string;
+  payer: BillingParty;
+  seller: InvoiceIdentity;
+  buyer: InvoiceIdentity;
+  approval_ref: string;
+  payment_terms: string;
+  currency: string;
+  minor_unit_exponent: number;
+  // Target major units per source major unit. Same-currency bases require 1/1.
+  fx: {
+    numerator: string;
+    denominator: string;
+    source_ref: string;
+    effective_at: number;
+  };
+  tax: {
+    status: "assessed";
+    treatment: string;
+    decision_ref: string;
+    assessed_at: number;
+    // Tax-exclusive, invoice-wide rate; zero requires the same explicit assessment.
+    numerator: string;
+    denominator: string;
+  };
+  rounding_policy: "invoice_subtotal_then_tax_half_up";
+}
+export interface InvoiceSnapshotRequest {
+  id: string;
+  invoice_id: string;
+  basis_id: string;
+}
+export interface InvoiceSnapshot {
+  id: string;
+  invoice: BillingRecord<WorkspaceInvoice>;
+  basis: BillingRecord<InvoiceBasis>;
+  // Plan-currency adjustments recorded at snapshot time, never an FX adjustment.
+  adjustments_minor: string;
+  source_subtotal_minor: string;
+  currency: string;
+  minor_unit_exponent: number;
+  subtotal_minor: string;
+  tax_minor: string;
+  total_minor: string;
+  tax_calculation: "operator_assessed";
+  rounding_policy: "invoice_subtotal_then_tax_half_up";
+  status: "draft";
+  legal_number: null;
+  collection: "not_enabled";
+}
 export interface BillingRecord<T = unknown> {
   kind: BillingKind;
   id: string;
@@ -116,11 +198,15 @@ export interface BillingRecord<T = unknown> {
 }
 export interface BillingStatus {
   entitlement: WorkspaceEntitlement | null;
+  metering_enabled?: boolean;
+  allowance?: BillingAllowance;
   production_allowed: boolean;
   blocker:
     | "BILLING_ENTITLEMENT_REQUIRED"
     | "BILLING_SUSPENDED"
     | "BILLING_PERIOD_INACTIVE"
+    | "BILLING_ALLOWANCE_EXHAUSTED"
+    | "BILLING_SPEND_CAP_REACHED"
     | null;
 }
 export interface BillingPage {
