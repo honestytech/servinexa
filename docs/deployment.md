@@ -2,8 +2,10 @@
 
 ## Unreleased controls and activation boundaries
 
-The following source controls do not change the accepted installation below.
-No new schema, protected configuration, listener or provider has been activated.
+The optional controls below remain disabled in the accepted installation.
+The latest release applied only the previously approved additive Sandbox usage
+schema and Runtime indexes. No optional schema, protected configuration,
+listener or provider has been activated.
 
 ### Optional bounded HTTP admission and private-state maintenance
 
@@ -113,7 +115,30 @@ The actual installation is **Debian 12 / Linux AMD64** on GCP VM `airtel-4308`,
 project `airtel-vas`, zone `africa-south1-b`. It is not the proposed Cloud Run
 architecture and is not a Git checkout.
 
-**Accepted release:** `20261111T005638Z-public-homepage` (2026-11-11 UTC).
+**Accepted release:** `20261112T160844Z-customer-runtime` (2026-11-12 UTC),
+from qualified source `0caedf4a64a85ebcfc7842baa12626212def8a72`.
+API, Studio and Operator were updated together; authenticated Sandbox authoring,
+validation, mock simulation and publication were qualified against the actual
+Linux AMD64 images on desktop and mobile. The required additive Sandbox usage
+schema and Runtime indexes were separately qualified, including idempotence,
+against an isolated restoration of a fresh protected production backup before
+being applied live. Existing records, database container/volume, deployment
+identity, keys, protected configuration, ingress and unrelated services were
+preserved. The prior release `20261111T005638Z-public-homepage` and its images
+remain available for application rollback.
+
+All three applications and the retained database are healthy. Actual public
+desktop/mobile English/French checks passed for homepage, signup, login and
+Google/PKCE handoff; unauthenticated private APIs remain rejected. No real
+Google account was authenticated during acceptance. Optional commercial,
+phone-verification, provider and hybrid features remain disabled; deploying
+their source does not activate them or provision their optional schemas.
+Production serving remains `web_chat_capability_free`.
+
+### Retained homepage release history
+
+The preceding `20261111T005638Z-public-homepage` release established the current
+public homepage and branding.
 The public homepage opens directly at `/`, with separate `/login`, `/signup`
 and `/studio` routes and no HTTP Basic dialog. This scoped release preserves
 the accepted private Studio behavior; only its decorative brand glyphs changed.
@@ -122,7 +147,7 @@ from `20261110T233448Z-public-homepage`; the existing `signup_enabled` metadata
 continues to expose the isolated-registration policy. No database migration
 or broader enterprise feature rollout was performed.
 
-The latest release adds the original routed-S logo, favicon/app icon, reusable
+That homepage release added the original routed-S logo, favicon/app icon, reusable
 light/dark SVG wordmarks, Servinexa Indigo palette, system-native typography
 hierarchy and consistent icons. Its responsive English/French light/dark layouts
 preserve the existing homepage features and availability disclosures.
@@ -252,10 +277,12 @@ their presence does not mean they are enabled live. The protected configuration
 shape is [`.env.servinexa.example`](../.env.servinexa.example).
 Do not copy example placeholders over the installed configuration.
 
-The release manifest, `source-plan.json` and `source-snapshot.tar.gz` retain the
-exact homepage build context: accepted source `c390709` plus the explicitly
-qualified public-page/authentication changes. The newer billing, approval,
-Sandbox and provider changes in the working tree are not part of this release.
+The current release manifest, `source-snapshot.tar.gz`, `qualification.json` and
+`deployment-acceptance.json` retain the pristine `0caedf4` build context, actual
+image qualification and rollout evidence. `public-acceptance.json` records the
+live browser checks. Historical homepage manifests retain their original
+narrow build contexts. New billing, phone, provider and hybrid source is shipped
+but its optional activation gates remain disabled.
 
 The **database and role `servinexa_demo`, existing volume, immutable deployment
 ID and signing-key bytes remain unchanged**. Their names are persistent
@@ -275,8 +302,10 @@ signup are enabled; operator access requires the approved subject and domain.
 Static development tokens and direct JWTs are rejected.
 
 Private documents, anonymous website chat and external providers remain disabled.
-No tenant activation, customer publication or database migration was performed
-by the homepage rollout. Its phone is a local demonstration, not provider traffic.
+The latest rollout applied only the approved additive Sandbox usage schema and
+Runtime indexes, not optional feature schemas. It performed no tenant activation
+or customer publication. The homepage phone remains a local demonstration,
+not provider traffic.
 Public browser acceptance verifies the Google/PKCE
 handoff before real authentication, not a successful real Google account login.
 
@@ -307,14 +336,16 @@ and `--backup-confirmed`; the latter is an attestation, not a backup operation.
 Use approved Docker privileges on the VM. The deployer does not migrate,
 provision storage, build images, change Nginx or automatically roll back.
 
-New source releases enforce persistent Sandbox quotas and therefore require the
-additive Sandbox extension before application rollout. Qualify it against the
+The accepted release enforces persistent Sandbox quotas and has the approved
+additive Sandbox extension and Runtime indexes installed. New installations
+require these extensions before application rollout. Qualify them against an
 isolated restored database first. After separate migration approval, run the
 qualified API image's `dist/bootstrap/provision-sandbox.js` with
 `SERVINEXA_SANDBOX_SCHEMA_APPROVED` equal to the existing deployment ID.
 The provisioner verifies database/deployment/key identity and existing schema;
-startup and the deployer only verify, never migrate. This extension has not been
-applied to the accepted live release.
+startup and the deployer only verify, never migrate. Runtime indexes use
+`dist/bootstrap/provision-runtime-indexes.js` with
+`SERVINEXA_RUNTIME_INDEX_SCHEMA_APPROVED` equal to the retained deployment ID.
 
 Invoice-first billing is disabled by default. Enabling
 `SERVINEXA_BILLING=invoice_first` additionally requires separately approved
