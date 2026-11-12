@@ -3,9 +3,9 @@
 ## Unreleased controls and activation boundaries
 
 The optional controls below remain disabled in the accepted installation.
-The latest release applied only the previously approved additive Sandbox usage
-schema and Runtime indexes. No optional schema, protected configuration,
-listener or provider has been activated.
+The latest template refinement preserves the previously approved Sandbox usage,
+HTTP-test schemas and Runtime indexes. It activates no additional schema,
+protected configuration, listener or provider.
 
 ### Optional bounded HTTP admission and private-state maintenance
 
@@ -115,35 +115,42 @@ The actual installation is **Debian 12 / Linux AMD64** on GCP VM `airtel-4308`,
 project `airtel-vas`, zone `africa-south1-b`. It is not the proposed Cloud Run
 architecture and is not a Git checkout.
 
-**Accepted release:** `20261112T185000Z-customer-templates` (2026-11-12 UTC),
-from qualified source `100e41c356ffdd4584ce1d769e593f1273638713`.
-All three CI gates passed in run `43286918273`; API, Studio and Operator were
+**Accepted release:** `20261112T194000Z-simple-starters` (2026-11-12 UTC),
+from qualified source `64c2b9376cea23555b73ca81620cec1e4af248bf`.
+All three CI gates passed in run `43292429239`; API, Studio and Operator were
 updated together from qualified Linux AMD64 images. Desktop/mobile qualification
 covered readable starter names, numeric menu ordering, session-expiry working-copy
 recovery, saved drafts, publication and all 12 English/French customer templates.
-The public website now presents six starter journeys and two genuine Studio
-captures; deployed English/French desktop/mobile checks passed.
+Subscriptions now use one editable item list, not Offer/Bundle/Service categories.
+The revised starters add straightforward review/edit paths and keep unconnected
+outcomes honest without repeating technical setup instructions throughout.
+Sandbox workspace labels no longer imply that real API testing is unavailable.
+The public website presents six starter journeys and two genuine Studio captures;
+deployed English/French desktop/mobile homepage and login checks passed.
 
 Self-service Sandbox API testing is enabled through `bounded_public_https`.
-The only composition change forwards its three explicit environment settings.
-An independent protected key and only `sandbox/0002_http_tests.sql` were
-provisioned after idempotent qualification against an isolated restoration of
-a fresh protected production backup. Actual pinned public HTTPS execution and
+The earlier `20261112T185000Z-customer-templates` release forwarded its three
+explicit environment settings and provisioned an independent protected key
+and `sandbox/0002_http_tests.sql`. This refinement preserves that composition
+and all protected configuration and keys byte-for-byte, with no provisioning.
+Existing schemas and key identities were verified against an isolated restoration
+of a fresh protected production backup. Actual pinned public HTTPS execution and
 a two-action output-dependent workflow were qualified against Servinexa's public
 metadata endpoint, not a customer's provider. Each real action still requires
-explicit consent; the ordinary phone simulator remains mock-only.
+explicit consent; the ordinary phone simulator remains simulation-only.
 
 Existing business records, database container/volume, deployment identity,
 existing keys and configuration values, ingress and unrelated services were
-preserved. The prior `20261112T160844Z-customer-runtime` release and its images
-remain available for application rollback. Rollback must first restore the
-protected pre-release environment; retain the new independent Sandbox key and
-additive schema for a subsequent forward deployment. Do not restore an older
-database over current customer records.
+preserved. The prior `20261112T185000Z-customer-templates` release and its loaded
+images remain available for application rollback using the unchanged protected
+environment. Do not restore a pre-Sandbox-HTTP environment or an older database
+over current customer configuration or records. Existing customer apps and drafts
+are not rewritten; the revised catalogue applies to newly created template copies.
 
 All three applications and the retained database are healthy. Actual public
-desktop/mobile English/French checks passed for homepage, signup, login and
-Google/PKCE handoff; unauthenticated private APIs remain rejected. No real
+desktop/mobile English/French checks passed for homepage and login;
+the accepted signup and Google/PKCE configuration is unchanged.
+Unauthenticated private APIs remain rejected. No real
 Google account was authenticated during acceptance. Optional commercial,
 phone-verification, provider and hybrid features remain disabled; deploying
 their source does not activate them or provision their optional schemas.
@@ -165,8 +172,11 @@ That homepage release added the original routed-S logo, favicon/app icon, reusab
 light/dark SVG wordmarks, Servinexa Indigo palette, system-native typography
 hierarchy and consistent icons. Its responsive English/French light/dark layouts
 preserve the existing homepage features and availability disclosures.
-The prior accepted release `20261110T233448Z-public-homepage` remains available
-for rollback.
+The historical `20261110T233448Z-public-homepage` and
+`20261111T005638Z-public-homepage` image archives are retained locally.
+Their unused Studio image tags and duplicate remote transport archives were
+retired to preserve the deployment disk floor; neither the active nor immediate
+rollback images were removed.
 
 That homepage release used illustrative service journeys, an actual local mock
 workflow capture, an illustrative conversation and a separate Production-planning
@@ -291,7 +301,7 @@ shape is [`.env.servinexa.example`](../.env.servinexa.example).
 Do not copy example placeholders over the installed configuration.
 
 The current release manifest, `source-snapshot.tar.gz`, `qualification.json` and
-`deployment-acceptance.json` retain the pristine `100e41c` build context, actual
+`deployment-acceptance.json` retain the pristine `64c2b93` build context, actual
 image qualification and rollout evidence. `public-acceptance.json` records the
 live browser checks. Historical homepage manifests retain their original
 narrow build contexts. New billing, phone, provider and hybrid source is shipped
@@ -314,10 +324,10 @@ Readiness reports `mode: production`, `production_enabled: true` and
 signup are enabled; operator access requires the approved subject and domain.
 Static development tokens and direct JWTs are rejected.
 
-Private documents, anonymous website chat and external providers remain disabled.
-The latest rollout added only the approved Sandbox HTTP schema to the existing
-Sandbox usage schema and Runtime indexes. No billing, phone, provider or hybrid
-schema was activated. It performed no tenant activation or customer publication.
+Private documents, anonymous website chat and external channel providers remain disabled.
+The latest rollout preserves the approved Sandbox HTTP and usage schemas and
+Runtime indexes without provisioning. No billing, phone, provider or hybrid schema
+was activated. It performed no tenant activation or customer publication.
 The homepage phone remains a local demonstration,
 not provider traffic.
 Public browser acceptance verifies the Google/PKCE
