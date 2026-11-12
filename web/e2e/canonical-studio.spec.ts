@@ -906,6 +906,131 @@ test("Studio actions keep contextual icons, readable names and comfortable touch
   }
 });
 
+test("canvas node types use accessible icons instead of text badges", async ({
+  page,
+}, info) => {
+  await page.goto("/studio");
+  await connect(page);
+  await create(page, `Node type icons ${info.project.name}`);
+  const header = page.locator(".workspace-header");
+  await expect(
+    header.getByRole("combobox", { name: "Environment", exact: true }),
+  ).toHaveCount(1);
+  await expect(
+    header.locator(".workspace-environment .studio-badge"),
+  ).toHaveCount(0);
+  await expect(header.locator(".workspace-app-meta .app-status")).toHaveText(
+    "Draft",
+  );
+  await expect(header.locator(".workspace-session")).toContainText("Developer");
+  await expect(
+    header
+      .getByRole("combobox", { name: "Switch app", exact: true })
+      .locator("option:checked"),
+  ).not.toHaveText(/·\s*$/);
+  const canvas = page.getByRole("region", {
+    name: "Experience canvas",
+    exact: true,
+  });
+  for (const kind of ["Menu", "Decision"]) {
+    await canvas.getByRole("button", { name: "Add step", exact: true }).click();
+    await page
+      .getByRole("dialog", { name: "Add step", exact: true })
+      .getByRole("button", { name: kind, exact: true })
+      .click();
+    await page
+      .getByRole("dialog", { name: "Edit step", exact: true })
+      .getByRole("button", { name: "Cancel", exact: true })
+      .click();
+  }
+  for (const label of [
+    "Menu",
+    "Collect an answer",
+    "Decision",
+    "API action",
+    "End session",
+  ]) {
+    const icon = canvas.getByRole("img", { name: label, exact: true }).first();
+    await expect(icon).toBeVisible();
+    await expect(icon).toHaveAttribute("title", label);
+    await expect(icon).toHaveText("");
+    await expect(icon.locator("svg")).toHaveCount(1);
+    expect(
+      await icon.evaluate((element) =>
+        element.nextElementSibling?.classList.contains("flow-name"),
+      ),
+    ).toBe(true);
+  }
+  if (info.project.name === "mobile") {
+    await page
+      .getByRole("button", {
+        name: "Français — Passer l’interface en français",
+        exact: true,
+      })
+      .click();
+    await expect(
+      page
+        .locator(".canonical-canvas")
+        .getByRole("img", { name: "Terminer la session", exact: true })
+        .first(),
+    ).toHaveAttribute("title", "Terminer la session");
+  }
+  await page.screenshot({
+    path: info.outputPath("polished-workspace.png"),
+    fullPage: true,
+  });
+});
+
+test("canvas view modes follow selection and preserve manual framing through edits", async ({
+  page,
+}, info) => {
+  await page.goto("/studio");
+  await connect(page);
+  await create(page, `Canvas view state ${info.project.name}`);
+  const canvas = page.getByRole("region", {
+    name: "Experience canvas",
+    exact: true,
+  });
+  const fit = canvas.getByRole("button", { name: "Fit view", exact: true });
+  const routes = canvas.getByRole("button", {
+    name: "Focus selected routes",
+    exact: true,
+  });
+  const viewport = canvas.locator(".react-flow__viewport");
+  await fit.click();
+  await expect(fit).toHaveAttribute("aria-pressed", "true");
+  await expect(routes).toHaveAttribute("aria-pressed", "false");
+  const initial = await viewport.getAttribute("style");
+  await canvas
+    .locator('.react-flow__node[data-id="lookup"] .flow-name')
+    .click();
+  await expect(viewport).toHaveAttribute("style", initial!);
+  await routes.click();
+  await expect(routes).toHaveAttribute("aria-pressed", "true");
+  const focused = await viewport.getAttribute("style");
+  await canvas
+    .locator('.react-flow__node[data-id="identifier"] .flow-name')
+    .click();
+  await expect.poll(() => viewport.getAttribute("style")).not.toBe(focused);
+  await canvas.getByRole("button", { name: "Zoom in", exact: true }).click();
+  await expect(routes).toHaveAttribute("aria-pressed", "false");
+  await expect(fit).toHaveAttribute("aria-pressed", "false");
+  const manual = await viewport.getAttribute("style");
+  await canvas
+    .locator('.react-flow__node[data-id="identifier"]')
+    .getByRole("button", { name: "Edit step", exact: true })
+    .click();
+  const editor = page.getByRole("dialog", { name: "Edit step", exact: true });
+  await editor
+    .getByRole("textbox", { name: "Step message", exact: true })
+    .fill("Updated input prompt.");
+  await editor.getByRole("button", { name: "Apply step", exact: true }).click();
+  await expect(viewport).toHaveAttribute("style", manual!);
+  await expect(routes).toHaveAttribute("aria-pressed", "false");
+  await fit.click();
+  await expect(fit).toHaveAttribute("aria-pressed", "true");
+});
+
 test("customer subscription starter opens its own draft and simulates one editable offer list", async ({
   page,
 }, info) => {

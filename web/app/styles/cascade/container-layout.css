@@ -51,8 +51,11 @@
   }
   .workspace-header .topbar-right {
     grid-column: 1 / -1;
-    justify-self: start;
+    justify-self: stretch;
+    justify-content: space-between;
     flex-wrap: wrap;
+    padding-top: var(--space-2);
+    border-top: 1px solid var(--border);
   }
 }
 @container workspace-header (max-width: 26rem) {
@@ -74,6 +77,8 @@
   }
   .workspace-header .topbar-right {
     grid-column: 1 / -1;
+    justify-self: stretch;
+    justify-content: space-between;
   }
 }
 @container workspace (max-width: 42rem) {

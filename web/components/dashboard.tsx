@@ -79,7 +79,6 @@ import PhoneVerificationSettingsPanel from "./phone-verification-settings";
 import PromoteVersion, { PromotionAuditDetails } from "./promote-version";
 import {
   appEnvironment,
-  EnvironmentBadge,
   EnvironmentSelect,
   sandboxGuidance,
   sandboxScope,
@@ -1383,24 +1382,19 @@ export default function Dashboard({
               className="selected-app-bar"
               aria-label={ui("Selected app workspace")}
             >
-              <Label htmlFor="workspace-app-switcher">{ui("App")}</Label>
+              <Label className="sr-only" htmlFor="workspace-app-switcher">
+                {ui("App")}
+              </Label>
               <div className="header-app-title">
-                {canonical && (
-                  <div className="workspace-environment">
-                    <EnvironmentSelect
-                      value={environment}
-                      disabled={!!busy}
-                      onChange={switchEnvironment}
-                    />
-                    <EnvironmentBadge
-                      environment={appEnvironment(application)}
-                    />
-                  </div>
-                )}
                 <Select
                   id="workspace-app-switcher"
+                  className="workspace-app-select"
                   aria-label={ui("Switch app")}
-                  title={`${application.name} · ${application.short_code}`}
+                  title={
+                    application.short_code
+                      ? `${application.name} · ${application.short_code}`
+                      : application.name
+                  }
                   value={application.id}
                   disabled={!!busy}
                   onChange={(event) => {
@@ -1418,28 +1412,44 @@ export default function Dashboard({
                     )
                     .map((item) => (
                       <option key={item.id} value={item.id}>
-                        {item.name} · {item.short_code}
+                        {item.name}
+                        {item.short_code ? ` · ${item.short_code}` : ""}
                       </option>
                     ))}
                 </Select>
-                <StatusBadge
-                  className="app-status"
-                  status={application.status}
-                />
+              </div>
+              <div className="workspace-app-meta">
+                {canonical && (
+                  <div className="workspace-environment">
+                    <EnvironmentSelect
+                      compact
+                      value={environment}
+                      disabled={!!busy}
+                      onChange={switchEnvironment}
+                    />
+                  </div>
+                )}
+                <StatusBadge className="app-status" status={application.status}>
+                  {application.status === "draft"
+                    ? ui("Draft")
+                    : ui(application.status.replace(/_/g, " "))}
+                </StatusBadge>
               </div>
             </section>
             <div className="topbar-right">
-              <StatusBadge
-                className="api-badge"
-                status="connected"
-                title={ui("API authenticated")}
-              >
-                {ui("Connected")}
-              </StatusBadge>
+              <div className="workspace-session">
+                <span className="role-badge">
+                  {ui(identity.role === "admin" ? "Developer" : identity.role)}
+                </span>
+                <StatusBadge
+                  className="api-badge"
+                  status="connected"
+                  title={ui("API authenticated")}
+                >
+                  {ui("Connected")}
+                </StatusBadge>
+              </div>
               {languageControl}
-              <Badge className="role-badge" color="brand">
-                {ui(identity.role === "admin" ? "Developer" : identity.role)}
-              </Badge>
             </div>
           </div>
         </header>

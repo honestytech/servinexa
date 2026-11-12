@@ -29,7 +29,7 @@ import {
   type ExperienceDocument,
   type ExperienceNode as FlowStep,
 } from "@servinexa/contracts";
-import { Badge, Button, Input, MessageBar, Modal } from "./ui";
+import { Button, Input, MessageBar, Modal } from "./ui";
 import CanvasStepEditor from "./canvas-step-editor";
 import {
   addCanvasStep,
@@ -49,7 +49,6 @@ import {
   ChevronDown,
   ChevronUp,
   Focus,
-  GripVertical,
   RotateCcw,
   Plus,
   Pencil,
@@ -81,11 +80,19 @@ import {
   SquareEqual,
 } from "lucide-react";
 
+const stepTypes = [
+  ["menu", "Menu", ListTree],
+  ["collect", "Collect an answer", TextCursorInput],
+  ["decision", "Decision", GitBranch],
+  ["action", "API action", Webhook],
+  ["end", "End session", CircleStop],
+] as const;
+
 type ExperienceCard = Node<
   {
     name: string;
     message: string;
-    kind: string;
+    kind: FlowStep["type"];
     entry: boolean;
     choices: Extract<
       ExperienceDefinition["nodes"][string],
@@ -100,6 +107,9 @@ type ExperienceCard = Node<
 >;
 function ExperienceNode({ data, selected }: NodeProps<ExperienceCard>) {
   const { t } = useLocale();
+  const [, kindLabel, KindIcon] = stepTypes.find(
+    ([kind]) => kind === data.kind,
+  )!;
   const [expanded, setExpanded] = useState(false);
   const choicesId = useId();
   const choices = expanded ? data.choices : data.choices.slice(0, 3);
@@ -117,11 +127,17 @@ function ExperienceNode({ data, selected }: NodeProps<ExperienceCard>) {
         aria-label={t("Connect to {0}", { 0: data.name })}
       />
       <div className="flow-meta">
-        <GripVertical size={16} aria-hidden="true" />
+        <span
+          className="flow-kind"
+          role="img"
+          aria-label={t(kindLabel)}
+          title={t(kindLabel)}
+        >
+          <KindIcon size={16} aria-hidden="true" />
+        </span>
         <strong className="flow-name" title={data.name}>
           {data.name}
         </strong>
-        <Badge>{t(data.kind)}</Badge>
       </div>
       {data.entry && <span className="muted small">{t("Entry step")}</span>}
       <p className="flow-title">{data.message}</p>
@@ -208,22 +224,28 @@ function ExperienceNode({ data, selected }: NodeProps<ExperienceCard>) {
   );
 }
 const nodeTypes = { experience: ExperienceNode };
+type CanvasView = "all" | "routes" | "manual";
 function CanvasTools({
   revision,
   selected,
   onReset,
   obscured,
+  view,
+  onViewChange,
 }: {
   revision: number;
   selected: string;
   onReset: () => void;
   obscured: boolean;
+  view: CanvasView;
+  onViewChange: (view: CanvasView) => void;
 }) {
   const { t } = useLocale();
   const initialized = useNodesInitialized();
   const { fitView, getEdges, zoomIn, zoomOut, zoomTo } = useReactFlow();
   const { zoom } = useViewport();
-  const [view, setView] = useState<"all" | "routes" | "selection">("selection");
+  const fitted = useRef(false);
+  const previousRevision = useRef(revision);
   const selection = useRef(selected);
   selection.current = selected;
   const show = useCallback(
@@ -246,9 +268,19 @@ function CanvasTools({
   );
   useEffect(() => {
     if (!initialized) return;
-    const frame = requestAnimationFrame(() => show(view, selection.current));
+    if (fitted.current && previousRevision.current === revision) return;
+    const frame = requestAnimationFrame(() => {
+      fitted.current = true;
+      previousRevision.current = revision;
+      show(view === "manual" ? "selection" : view, selection.current);
+    });
     return () => cancelAnimationFrame(frame);
   }, [initialized, revision, show, view]);
+  useEffect(() => {
+    if (!initialized || view !== "routes") return;
+    const frame = requestAnimationFrame(() => show("routes", selected));
+    return () => cancelAnimationFrame(frame);
+  }, [initialized, selected, show, view]);
   return (
     <Panel
       position="bottom-center"
@@ -261,7 +293,10 @@ function CanvasTools({
           iconOnly
           icon={<Minus />}
           disabled={zoom <= 0.1}
-          onClick={() => void zoomOut()}
+          onClick={() => {
+            onViewChange("manual");
+            void zoomOut();
+          }}
         >
           {t("Zoom out")}
         </Button>
@@ -270,7 +305,10 @@ function CanvasTools({
           iconOnly
           icon={<Plus />}
           disabled={zoom >= 2}
-          onClick={() => void zoomIn()}
+          onClick={() => {
+            onViewChange("manual");
+            void zoomIn();
+          }}
         >
           {t("Zoom in")}
         </Button>
@@ -280,7 +318,7 @@ function CanvasTools({
           icon={<Scan />}
           aria-pressed={view === "all"}
           onClick={() => {
-            setView("all");
+            onViewChange("all");
             show("all", "");
           }}
         >
@@ -290,9 +328,9 @@ function CanvasTools({
           iconOnly
           type="button"
           icon={<Route />}
-          aria-pressed={view !== "all"}
+          aria-pressed={view === "routes"}
           onClick={() => {
-            setView("routes");
+            onViewChange("routes");
             show("routes", selected);
           }}
         >
@@ -302,7 +340,10 @@ function CanvasTools({
           type="button"
           iconOnly
           icon={<SquareEqual />}
-          onClick={() => void zoomTo(1)}
+          onClick={() => {
+            onViewChange("manual");
+            void zoomTo(1);
+          }}
         >
           {t("Zoom to 100 percent")}
         </Button>
@@ -311,7 +352,7 @@ function CanvasTools({
           type="button"
           icon={<RotateCcw />}
           onClick={() => {
-            setView("all");
+            onViewChange("all");
             onReset();
           }}
         >
@@ -374,6 +415,7 @@ function CanvasDesigner({
     return () => onEditingChange(false);
   }, [editing, onEditingChange]);
   const [selection, setSelection] = useState<string[]>([selected]);
+  const [view, setView] = useState<CanvasView>("manual");
   const pendingSelection = useRef<string[] | null>(null);
   const [selectedEdges, setSelectedEdges] = useState<string[]>([]);
   const [shortcuts, setShortcuts] = useState(false);
@@ -465,12 +507,14 @@ function CanvasDesigner({
       setPalette(false);
       setContext(null);
     });
-  const focus = (ids: string[]) =>
+  const focus = (ids: string[]) => {
+    setView("manual");
     void fitView({
       nodes: ids.map((id) => ({ id })),
       padding: 0.3,
       maxZoom: 1,
     });
+  };
   const edit = (id: string) => {
     if (!editable) return;
     onSelect(id);
@@ -478,7 +522,6 @@ function CanvasDesigner({
     setPalette(false);
     setSearch(false);
     setTools(false);
-    focus([id]);
   };
   const duplicate = () =>
     run(() => {
@@ -669,7 +712,6 @@ function CanvasDesigner({
       }));
       return repair ? separateOverlappingNodes(updated) : updated;
     });
-    if (repair) setLayoutRevision((value) => value + 1);
   }, [documentValue, selected, editable, t, setNodes]);
   const edges: Edge[] = [];
   for (const { id } of orderedNodes) {
@@ -819,9 +861,11 @@ function CanvasDesigner({
         else if (key === "v") setHand(false);
         else if (key === "0") {
           event.preventDefault();
+          setView("all");
           void fitView({ padding: 0.2 });
         } else if (key === "1") {
           event.preventDefault();
+          setView("manual");
           void zoomTo(1);
         } else if (event.key === "Escape") {
           setPalette(false);
@@ -1075,6 +1119,8 @@ function CanvasDesigner({
       <CanvasTools
         revision={layoutRevision}
         selected={selected}
+        view={view}
+        onViewChange={setView}
         obscured={!!editing || overlayOpen}
         onReset={() => {
           const levels = new Map(
@@ -1107,6 +1153,9 @@ function CanvasDesigner({
         nodes={nodes}
         edges={edges}
         nodeTypes={nodeTypes}
+        onMoveStart={(event) => {
+          if (event) setView("manual");
+        }}
         onNodesChange={move}
         onNodeDragStart={(_, node) => {
           if (selection.length <= 1) onSelect(node.id);
@@ -1251,7 +1300,6 @@ function CanvasDesigner({
         zoomOnPinch
         zoomActivationKeyCode={["Meta", "Control"]}
         multiSelectionKeyCode={["Meta", "Control", "Shift"]}
-        fitView
         minZoom={0.1}
         maxZoom={2}
         ariaLabelConfig={{
@@ -1290,15 +1338,7 @@ function CanvasDesigner({
                 {t("Close step palette")}
               </Button>
             </header>
-            {(
-              [
-                ["menu", "Menu", ListTree],
-                ["collect", "Collect an answer", TextCursorInput],
-                ["decision", "Decision", GitBranch],
-                ["action", "API action", Webhook],
-                ["end", "End session", CircleStop],
-              ] as const
-            ).map(([kind, label, Icon]) => (
+            {stepTypes.map(([kind, label, Icon]) => (
               <Button
                 key={kind}
                 type="button"
@@ -1413,6 +1453,7 @@ function CanvasDesigner({
                   type="button"
                   icon={<Focus />}
                   onClick={() => {
+                    setView("all");
                     void fitView({ padding: 0.2 });
                     setContext(null);
                   }}

@@ -29,9 +29,8 @@ import {
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import {
-  Flag,
-  Check,
-  CircleDot,
+  ListTree,
+  CircleStop,
   ChevronDown,
   ChevronUp,
   Network,
@@ -42,9 +41,8 @@ import {
   ZoomIn,
   ZoomOut,
   Scan,
-  GripVertical,
 } from "lucide-react";
-import { Badge, Button } from "./ui";
+import { Button } from "./ui";
 import { resolveText, type MenuConfig } from "../lib/menu";
 import {
   buildMenuGraph,
@@ -56,6 +54,8 @@ import { separateOverlappingNodes } from "../lib/canvas-layout";
 
 function MenuCard({ data, selected }: NodeProps<GraphNode>) {
   const { t: ui } = useLocale();
+  const KindIcon = data.terminal ? CircleStop : ListTree;
+  const kindLabel = ui(data.terminal ? "End session" : "Menu");
   const [expanded, setExpanded] = useState(false);
   const choicesId = useId();
   const visibleChoices = expanded ? data.choices : data.choices.slice(0, 3);
@@ -84,35 +84,19 @@ function MenuCard({ data, selected }: NodeProps<GraphNode>) {
       <Handle id="in" type="target" position={Position.Left} />
       <Handle id="return-in" type="target" position={Position.Left} />
       <div className="flow-meta">
-        <GripVertical size={16} aria-hidden="true" />
+        <span
+          className="flow-kind"
+          role="img"
+          aria-label={kindLabel}
+          title={kindLabel}
+        >
+          <KindIcon size={16} aria-hidden="true" />
+        </span>
         <strong className="flow-name" title={data.name}>
           {data.name}
         </strong>
-        <Badge
-          className="flow-kind"
-          aria-label={
-            data.entry
-              ? ui("Entry menu")
-              : data.terminal
-                ? ui("Terminal menu")
-                : ui("Menu")
-          }
-          title={data.entry ? ui("ENTRY") : undefined}
-          icon={
-            <span aria-hidden="true">
-              {data.entry ? (
-                <Flag size={13} />
-              ) : data.terminal ? (
-                <Check size={13} />
-              ) : (
-                <CircleDot size={13} />
-              )}
-            </span>
-          }
-        >
-          {data.terminal ? ui("TERMINAL") : ui("MENU")}
-        </Badge>
       </div>
+      {data.entry && <span className="muted small">{ui("Entry step")}</span>}
       {data.unreachable && (
         <span className="muted small">{ui(" · UNREACHABLE")}</span>
       )}

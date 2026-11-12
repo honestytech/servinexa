@@ -24,15 +24,19 @@ export function EnvironmentSelect({
   value,
   disabled,
   onChange,
+  compact = false,
 }: {
   value: ApplicationEnvironment;
   disabled?: boolean;
   onChange: (value: ApplicationEnvironment) => void;
+  compact?: boolean;
 }) {
   const { t } = useLocale();
   return (
     <Label>
-      {t("Environment")}
+      <span className={compact ? "sr-only" : undefined}>
+        {t("Environment")}
+      </span>
       <Select
         aria-label={t("Environment")}
         value={value}
