@@ -381,7 +381,7 @@ test("service examples, real Studio capture and Production planning work in both
       })
       .click();
     await expect(page).toHaveURL(/#use-cases$/);
-    await expect(page.locator("#use-cases article")).toHaveCount(3);
+    await expect(page.locator("#use-cases article")).toHaveCount(6);
     await page.locator('footer a[href="#channels"]').click();
     const channels = page.locator("#channels");
     await expect(channels.getByRole("article")).toHaveCount(3);
@@ -403,18 +403,21 @@ test("service examples, real Studio capture and Production planning work in both
       "open",
       "",
     );
-    const image = page.locator("#platform img");
-    await image.scrollIntoViewIfNeeded();
-    await expect
-      .poll(() =>
-        image.evaluate(
-          (element) =>
-            element instanceof HTMLImageElement &&
-            element.complete &&
-            element.naturalWidth > 0,
-        ),
-      )
-      .toBe(true);
+    const images = page.locator("#platform img");
+    await expect(images).toHaveCount(2);
+    for (const image of await images.all()) {
+      await image.scrollIntoViewIfNeeded();
+      await expect
+        .poll(() =>
+          image.evaluate(
+            (element) =>
+              element instanceof HTMLImageElement &&
+              element.complete &&
+              element.naturalWidth > 0,
+          ),
+        )
+        .toBe(true);
+    }
     await page
       .getByRole("link", {
         name:

@@ -929,6 +929,9 @@ test("Menu Studio opens explicit real API testing without dispatching a provider
   });
   await expect(dialog).toBeVisible();
   await expect(
+    dialog.getByRole("button", { name: "Close", exact: true }),
+  ).toBeFocused();
+  await expect(
     dialog.getByText(/Each real action requires your confirmation/),
   ).toBeVisible();
   await expect(
@@ -938,6 +941,8 @@ test("Menu Studio opens explicit real API testing without dispatching a provider
     }),
   ).toBeVisible();
   expect(dispatches).toEqual([]);
+  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(dialog).toBeHidden();
 });
 
 test("canvas-first editing opens settings on demand, edits steps, supports history and persists the resulting flow", async ({

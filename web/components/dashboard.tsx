@@ -2249,6 +2249,12 @@ export default function Dashboard({
                         application={application.id}
                         editable={editable && !busy}
                       />
+                      <Button
+                        type="button"
+                        onClick={() => setRealApiOpen(false)}
+                      >
+                        {ui("Close")}
+                      </Button>
                     </Modal>
                   )}
                   {simulatorOpen && (
