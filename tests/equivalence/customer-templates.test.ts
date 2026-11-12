@@ -7,6 +7,8 @@ import {
 import { TransitionEngine, type TransitionOutcome } from "@servinexa/runtime";
 import { customerExperienceTemplates } from "../../apps/api/src/application/experience-templates.js";
 import { normalizeExperienceDocument } from "../../apps/api/src/application/experience-document.js";
+import { validateChannelPresentation } from "../../apps/api/src/application/channels.js";
+import { GoogleControlIdentity } from "../../apps/api/src/infrastructure/google-identity.js";
 
 function state(outcome: TransitionOutcome): ExecutionState {
   if (outcome.status === "error") throw new Error(outcome.error.message);
@@ -19,8 +21,11 @@ describe("customer-owned experience starters", () => {
     "validates %s as a publishable capability-free document with readable step names",
     (_name, template) => {
       expect(() =>
-        normalizeExperienceDocument(template, new Uint8Array(32), () => false),
+        normalizeExperienceDocument(template, new Uint8Array(32), (value) =>
+          GoogleControlIdentity.prototype.isCredential(value),
+        ),
       ).not.toThrow();
+      expect(() => validateChannelPresentation(template)).not.toThrow();
       const definition = parseExperience(parseJson(template.definition));
       expect(
         Object.keys(definition.nodes).every(
@@ -47,7 +52,7 @@ describe("customer-owned experience starters", () => {
         const template = templates.find(
           (item) =>
             parseExperience(parseJson(item.definition)).id ===
-            `starter.${kind}.${locale}`,
+            `starter-${kind}-${locale}`,
         )!;
         const definition = parseExperience(parseJson(template.definition));
         const engine = new TransitionEngine(definition);

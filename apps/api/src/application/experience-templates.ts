@@ -60,7 +60,7 @@ export function customerExperienceTemplates(): StudioTemplate[] {
       const name = title + (locale === "fr" ? " (FR)" : " (EN)");
       const definition: ExperienceDefinition = parseExperience({
         schema_version: "1.2",
-        id: `starter.${kind}.${locale}`,
+        id: `starter-${kind}-${locale}`,
         name,
         default_locale: locale,
         entry: "start",
