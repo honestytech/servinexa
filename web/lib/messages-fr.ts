@@ -1948,6 +1948,8 @@ export const frenchMessages: Record<string, string> = {
   "SSO sign-in was rejected.": "La connexion SSO a été refusée.",
   "Welcome step": "Accueil",
   "Goodbye step": "Fin de session",
+  "Templates create independent editable drafts. Configure your content, prices and API integrations before use. No real request or payment is sent when creating an app.":
+    "Les modèles créent des brouillons indépendants et modifiables. Configurez vos textes, tarifs et intégrations API avant utilisation. Créer une application n'envoie aucune requête ni aucun paiement réel.",
   "Your working copy was restored. Save a draft to keep it permanently.":
     "Votre travail a été restauré. Enregistrez un brouillon pour le conserver durablement.",
   "Workspace reopened. Your saved apps and drafts are unchanged.":

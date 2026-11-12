@@ -58,6 +58,7 @@ import { verifyHybridSettlementSchema } from "./hybrid-settlement-schema.js";
 import { HybridWebChatBroker } from "../infrastructure/hybrid-web-chat.js";
 import { verifyHybridWebChatSchema } from "./hybrid-web-chat-schema.js";
 import { verifyHybridUsageSchema } from "./hybrid-usage-schema.js";
+import { customerExperienceTemplates } from "../application/experience-templates.js";
 
 export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
   if (
@@ -103,7 +104,7 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
       clock,
     }),
     identity,
-    templates: [],
+    templates: customerExperienceTemplates(),
     clock,
     newId,
     validationKey: config.executionKey,

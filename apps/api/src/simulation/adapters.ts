@@ -9,6 +9,7 @@ import {
   type StudioTemplate,
 } from "@servinexa/contracts";
 import { DevelopmentControlIdentity } from "../infrastructure/control-identity.js";
+import { customerExperienceTemplates } from "../application/experience-templates.js";
 import type { SimulationCredentials } from "./config.js";
 import type { WhatsAppProvider } from "../application/channels.js";
 import {
@@ -57,6 +58,7 @@ export function simulationTemplates(): StudioTemplate[] {
     legacy4308Template(),
     sharedJobAlertTemplate(),
     apiDirectedProcessTemplate(),
+    ...customerExperienceTemplates(),
   ];
 }
 

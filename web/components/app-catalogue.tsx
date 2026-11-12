@@ -314,22 +314,31 @@ function CreateAppDialog({
               </p>
             </>
           ) : mode === "experience" ? (
-            <Label>
-              {ui("Experience template")}
-              <Select
-                aria-label={ui("Experience template")}
-                value={experienceIndex}
-                required
-                onChange={(event) => setExperienceIndex(event.target.value)}
-              >
-                <option value="">{ui("Choose an experience template")}</option>
-                {experiences.map((item, index) => (
-                  <option key={index} value={index}>
-                    {item.name}
+            <>
+              <Label>
+                {ui("Experience template")}
+                <Select
+                  aria-label={ui("Experience template")}
+                  value={experienceIndex}
+                  required
+                  onChange={(event) => setExperienceIndex(event.target.value)}
+                >
+                  <option value="">
+                    {ui("Choose an experience template")}
                   </option>
-                ))}
-              </Select>
-            </Label>
+                  {experiences.map((item, index) => (
+                    <option key={index} value={index}>
+                      {item.name}
+                    </option>
+                  ))}
+                </Select>
+              </Label>
+              <p className="muted small">
+                {ui(
+                  "Templates create independent editable drafts. Configure your content, prices and API integrations before use. No real request or payment is sent when creating an app.",
+                )}
+              </p>
+            </>
           ) : (
             <>
               <div className="starter-fields">
@@ -623,11 +632,11 @@ export default function AppCatalogue({
         {onOnboarding && (!canonical || production) && (
           <div className="catalogue-note">
             <p>
-              {ui(canonical ? "Production access: " : "Business verification: ")}
+              {ui(
+                canonical ? "Production access: " : "Business verification: ",
+              )}
               {canonical
-                ? ui(
-                    "Contact Servinexa when you are ready to go live.",
-                  )
+                ? ui("Contact Servinexa when you are ready to go live.")
                 : identity.production_allowed === false
                   ? ui(
                       canonical
