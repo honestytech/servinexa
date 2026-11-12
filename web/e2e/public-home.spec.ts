@@ -257,6 +257,7 @@ test("top navigation stays organized in English and French across desktop, table
     }
     for (const width of widths) {
       await page.setViewportSize({ width, height: 1000 });
+      await expect(page.locator("html")).toHaveAttribute("lang", language);
       const header = page.locator("header");
       const navigation = header.getByRole("navigation");
       const toggle = header.getByRole("button", {
@@ -624,7 +625,15 @@ test("service examples, real Studio capture and Production planning work in both
         { exact: true },
       ),
     ).toHaveCount(2);
-    await channels.getByRole("link").click();
+    await channels
+      .getByRole("link", {
+        name:
+          language === "en"
+            ? "Plan a provider connection"
+            : "Préparer une connexion fournisseur",
+        exact: true,
+      })
+      .click();
     await expect(page.locator("#support-and-rollout")).toHaveAttribute(
       "open",
       "",
@@ -918,9 +927,9 @@ test("back-to-top appears only after scrolling, stays fixed and restores keyboar
   await page.goto("/");
   const button = page.getByRole("button", { name: "Back to top", exact: true });
   await expect(button).toHaveCount(0);
-  await page
-    .locator("#billing")
-    .evaluate((element) => element.scrollIntoView({ behavior: "instant" }));
+  await page.evaluate(() =>
+    window.scrollTo({ top: innerHeight + 200, behavior: "instant" }),
+  );
   await expect(button).toBeVisible();
   expect(
     await button.evaluate((element) => getComputedStyle(element).position),
@@ -940,7 +949,7 @@ test("back-to-top appears only after scrolling, stays fixed and restores keyboar
   expect(await page.evaluate(() => scrollY)).toBe(0);
 });
 
-test("public homepage explains signup, Sandbox, Production and billing in both languages", async ({
+test("public website explains signup, Sandbox, Production and billing in both languages", async ({
   page,
 }) => {
   const privateRequests: string[] = [];
@@ -970,11 +979,13 @@ test("public homepage explains signup, Sandbox, Production and billing in both l
   }
   await page
     .getByRole("navigation", { name: "Platform navigation" })
-    .getByRole("link", { name: "Billing", exact: true })
+    .getByRole("link", { name: "Pricing", exact: true })
     .click();
   await expect(
     page.getByRole("heading", { name: "Know what you pay for." }),
   ).toBeVisible();
+  await expect(page).toHaveURL(/\/pricing$/);
+  await page.goto("/faq");
   await page.getByText("Can anyone create a Sandbox?", { exact: true }).click();
   await expect(
     page.getByText(/A company email or Servinexa invitation is not required/),
@@ -989,21 +1000,24 @@ test("public homepage explains signup, Sandbox, Production and billing in both l
     .withTags(["wcag2a", "wcag2aa", "wcag21aa", "best-practice"])
     .analyze();
   expect(results.violations).toEqual([]);
-  if (await menu.isVisible()) await menu.click();
+  await openMobileNavigation(page);
   await page
     .getByRole("button", { name: "Français — Passer l’interface en français" })
     .click();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText(
-    "Transformez les demandes du quotidien en services connectés.",
-  );
+  await page.goto("/pricing");
   await expect(
     page.getByRole("heading", { name: "Sachez ce que vous payez." }),
   ).toBeVisible();
+  await page.goto("/");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(
+    "Transformez les demandes du quotidien en services connectés.",
+  );
   expect(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= innerWidth + 1,
     ),
   ).toBe(true);
+  await openMobileNavigation(page);
   await page.getByRole("link", { name: "S’inscrire", exact: true }).click();
   await expect(page).toHaveURL(/\/signup$/);
   await expect(
