@@ -3,7 +3,7 @@
 ## Unreleased controls and activation boundaries
 
 The optional controls below remain disabled in the accepted installation.
-The latest usage-availability fix preserves the previously approved Sandbox usage,
+The latest website and Studio release preserves the approved Sandbox usage,
 HTTP-test schemas and Runtime indexes. It activates no additional schema,
 protected configuration, listener or provider.
 
@@ -115,12 +115,31 @@ The actual installation is **Debian 12 / Linux AMD64** on GCP VM `airtel-4308`,
 project `airtel-vas`, zone `africa-south1-b`. It is not the proposed Cloud Run
 architecture and is not a Git checkout.
 
-**Accepted release:** `20261112T214500Z-usage-availability` (2026-11-12 UTC),
-from qualified source `28dff0eeeaf3c8bb0f31797efadf1ac8d7b402f8`.
-All three CI gates passed in run `43313301113`. API and Studio were rebuilt from
-the qualified source for Linux AMD64; the unchanged Operator binary from
-`20261112T204500Z-studio-polish` was retained under the new release tag.
-The application usage route remains registered when USSD is disabled. Authorized
+**Accepted release:** `20261112T231500Z-public-studio-website` (2026-11-12 UTC),
+from qualified application source `d3b7ad7837e7820d91e1149d49c9cd3b207262da`.
+All three CI gates passed in run `43329918293`, against validation commit
+`e1b06d69e4f05d71588a1ddf2e9b206ca8ca0439`. That follow-up changes only the
+public browser tests; its exact patch is retained with the source snapshot.
+Studio was rebuilt for Linux AMD64; the unchanged API and Operator binaries
+from `20261112T214500Z-usage-availability` were retained under the new release tag.
+
+The public website now has dedicated use-cases, platform, channels, pricing,
+FAQ and credits pages. `/docs/menu-studio` provides a 13-chapter English/French
+guide with four genuine synthetic-data screenshots, copyable code, a downloadable
+OpenAPI example, shared site navigation and scroll-linked chapter highlighting.
+The Channels page distinguishes six current rollout entries from 15 future
+integrations: Telegram is planned; the other new entries are candidates, not
+activated services or guaranteed delivery dates. Brand-icon attribution lives
+on the discreet credits page.
+
+Existing Studio nodes can change type through an explicit confirmation.
+Identity, canvas position and incoming connections are preserved; incompatible
+settings are replaced for review before Apply. Canvas Undo/Redo restores the
+conversion, and saved converted drafts were verified against the exact image.
+Shared Goodbye and API-capability guards remain enforced.
+
+The earlier usage-availability fix remains: the application usage route stays
+registered when USSD is disabled. Authorized
 readers receive HTTP 200 with `{ "configured": false }`, not invented zero counters;
 the Overview retains the published version and labels USSD as not configured.
 Configured USSD counters remain unchanged. Exact-image desktop/mobile checks
@@ -139,8 +158,8 @@ Subscriptions now use one editable item list, not Offer/Bundle/Service categorie
 The revised starters add straightforward review/edit paths and keep unconnected
 outcomes honest without repeating technical setup instructions throughout.
 Sandbox workspace labels no longer imply that real API testing is unavailable.
-The public website presents six starter journeys and two genuine Studio captures;
-deployed English/French desktop/mobile homepage and login checks passed.
+The separate use-cases page presents six starter journeys. Real Studio captures
+use only synthetic demonstration data, not customer workspaces or live results.
 
 Self-service Sandbox API testing is enabled through `bounded_public_https`.
 The earlier `20261112T185000Z-customer-templates` release forwarded its three
@@ -155,7 +174,7 @@ explicit consent; the ordinary phone simulator remains simulation-only.
 
 Existing business records, database container/volume, deployment identity,
 existing keys and configuration values, ingress and unrelated services were
-preserved. The prior `20261112T204500Z-studio-polish` release and its loaded
+preserved. The prior `20261112T214500Z-usage-availability` release and its loaded
 images remain available for application rollback using the unchanged protected
 environment. Release checks allow only the normal Sandbox minute-window timestamp
 to advance; all usage totals, request counts and other business records remain
@@ -164,7 +183,9 @@ over current customer configuration or records. Existing customer apps and draft
 are not rewritten; the revised catalogue applies to newly created template copies.
 
 All three applications and the retained database are healthy. Actual public
-desktop/mobile English/French checks passed for homepage and login;
+desktop/mobile English/French checks passed for all eight public pages, guide
+images, copyable examples, contract download, chapter highlighting and accessibility;
+the Google sign-in boundary remains available and
 the accepted signup and Google/PKCE configuration is unchanged.
 Unauthenticated private APIs remain rejected. No real
 Google account was authenticated during acceptance. Optional commercial,
@@ -196,12 +217,12 @@ rollback images were removed.
 
 That homepage release used illustrative service journeys, an actual local mock
 workflow capture, an illustrative conversation and a separate Production-planning
-path. The latest release replaces the conversation with a genuine template-picker
-capture and refreshes the actual Job alerts canvas capture. Both contain synthetic
+path. The preceding starter-catalogue release replaced the conversation with a
+genuine template-picker capture and refreshed the Job alerts canvas. Both contain synthetic
 demonstration data, are explicitly labeled in both languages and show no real
 payment or provider execution.
 
-The visible Channels & Providers section distinguishes approved managed Web Chat
+The Channels & Providers page distinguishes approved managed Web Chat
 from USSD and WhatsApp routes that are not yet qualified for managed Production.
 Mobile operators, USSD gateways and Meta/WhatsApp Business providers describe
 connection routes, not activated integrations or partnership endorsements.
@@ -230,7 +251,7 @@ flowchart TB
     browser -->|"HTTPS"| nginx
     browser -.->|"Sign-in redirect"| google
     api -->|"HTTPS verification"| google
-    nginx -->|"/, /login, /signup<br/>/studio, /portal<br/>127.0.0.1:3120"| studio
+    nginx -->|"Public website + guide<br/>/login, /signup<br/>/studio, /portal<br/>127.0.0.1:3120"| studio
     nginx -->|"/admin<br/>127.0.0.1:3122"| operator
     nginx -->|"Scoped control API<br/>127.0.0.1:8120"| api
     api -->|"Internal database network"| database
