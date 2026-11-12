@@ -121,4 +121,84 @@ describe("customer-owned experience starters", () => {
       );
     }
   });
+  it.each(["en", "fr"])(
+    "runs %s yearly activation and a separate no-payment deactivation journey",
+    (locale) => {
+      const template = templates.find(
+        (item) =>
+          parseExperience(parseJson(item.definition)).id ===
+          `starter-subscriptions-${locale}`,
+      )!;
+      const definition = parseExperience(parseJson(template.definition));
+      definition.variables!.cdf_annual_price!.default = "TEST-CDF-YEAR";
+      definition.variables!.usd_annual_price!.default = "TEST-USD-YEAR";
+      const engine = new TransitionEngine(definition);
+      for (const currency of ["1", "2"]) {
+        let outcome = engine.initialize({
+          execution_id: "subscription-" + currency,
+        });
+        for (const choice_id of [currency, "1", "2", "4", "1", "1"])
+          outcome = engine.advance(state(outcome), {
+            type: "selection",
+            choice_id,
+          });
+        expect(outcome.status).toBe("completed");
+        expect(state(outcome).current_node).toBe("activation_result");
+        expect(state(outcome).values.amount).toBe(
+          currency === "1" ? "TEST-CDF-YEAR" : "TEST-USD-YEAR",
+        );
+        let deactivate = engine.initialize({
+          execution_id: "deactivate-" + currency,
+        });
+        for (const choice_id of [currency, "2", "2", "1"])
+          deactivate = engine.advance(state(deactivate), {
+            type: "selection",
+            choice_id,
+          });
+        expect(deactivate.status).toBe("completed");
+        expect(state(deactivate).current_node).toBe("deactivation_result");
+        expect(state(deactivate).values.amount).toBe("");
+        expect(state(deactivate).values.payment_method).toBe("");
+      }
+    },
+  );
+  it.each(["en", "fr"])(
+    "does not invent a %s bill and completes the configured payment-preview branches without an effect",
+    (locale) => {
+      const template = templates.find(
+        (item) =>
+          parseExperience(parseJson(item.definition)).id ===
+          `starter-bill-payment-${locale}`,
+      )!;
+      const definition = parseExperience(parseJson(template.definition));
+      for (const configured of [false, true]) {
+        definition.variables!.bill_status!.default = configured
+          ? "found"
+          : "not_connected";
+        const engine = new TransitionEngine(definition);
+        let outcome = engine.initialize({ execution_id: "bill-" + configured });
+        for (const choice_id of ["2", "1"])
+          outcome = engine.advance(state(outcome), {
+            type: "selection",
+            choice_id,
+          });
+        outcome = engine.advance(state(outcome), {
+          type: "value",
+          value: "SYNTHETIC-BILL",
+        });
+        if (configured)
+          for (const choice_id of ["1", "2", "1"])
+            outcome = engine.advance(state(outcome), {
+              type: "selection",
+              choice_id,
+            });
+        expect(outcome.status).toBe("completed");
+        expect(state(outcome).current_node).toBe(
+          configured ? "payment_result" : "unavailable",
+        );
+        if (outcome.status === "completed")
+          expect(outcome.interaction.message).not.toContain("SYNTHETIC-BILL");
+      }
+    },
+  );
 });

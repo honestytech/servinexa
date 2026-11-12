@@ -291,7 +291,9 @@ export async function registerControlPlane(
     }
     scoped.get(root + "/platform/me", async (request) => ({
       ...actor(request),
-      ...(local.ussd?.options.production ? { native_ussd_configured: true } : {}),
+      ...(local.ussd?.options.production
+        ? { native_ussd_configured: true }
+        : {}),
       ...(local.nativeWhatsApp ? { native_whatsapp_configured: true } : {}),
     }));
     scoped.get(root + "/platform/tenants", async (request) => {
@@ -647,25 +649,42 @@ export async function registerControlPlane(
       {
         schema: {
           params: params(),
-          body: body({
-            name: text(120),
-            mode: { enum: ["mock", "http"] },
-            capability: text(262144),
-            response: text(262144),
-            configuration: text(262144),
-          }),
+          body: body(
+            {
+              name: text(120),
+              mode: { enum: ["mock", "http"] },
+              capability: text(262144),
+              response: text(262144),
+              configuration: text(262144),
+              authorized: { const: true },
+            },
+            ["name", "mode", "capability", "response", "configuration"],
+          ),
         },
       },
       async (request, reply) => {
+        const { authorized, ...source } = read<
+          Omit<
+            ConnectIntegration,
+            "id" | "revision" | "approved" | "execution_enabled"
+          > & { authorized?: true }
+        >(request);
+        if (
+          source.mode === "http" &&
+          local.sandboxHttp?.policy().self_service
+        ) {
+          source.configuration = await local.sandboxHttp.prepareIntegration(
+            actor(request),
+            ids(request).appId,
+            source.capability,
+            source.configuration,
+            authorized,
+          );
+        }
         const result = await control.integration(
           actor(request),
           ids(request).appId,
-          read<
-            Omit<
-              ConnectIntegration,
-              "id" | "revision" | "approved" | "execution_enabled"
-            >
-          >(request),
+          source,
         );
         reply.code(201);
         return result;

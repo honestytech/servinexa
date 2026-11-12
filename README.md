@@ -39,6 +39,55 @@ The local runner prints the owned fixture's URLs and access information. Keep
 that process alive while working; stopping it removes its disposable database.
 Do not use production credentials or stop somebody else's local fixture.
 
+## Customer starter templates
+
+In **Create app > Menu source > Experience template**, choose an English `(EN)`
+or French `(FR)` starter. Six journeys are available in both languages
+(12 templates):
+
+| Starter                                            | Included flow                                                                                                                   |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| Job alerts / Alertes emploi                        | CDF/USD selection, five job domains, daily/weekly/monthly validity and a subscription summary                                   |
+| Customer support request / Demande d'assistance    | Issue category, private description and request review                                                                          |
+| Appointment request / Demande de rendez-vous       | Service selection, preferred time and request summary                                                                           |
+| Order status lookup / Suivi de commande            | Private order reference, status-routing branches and an explicit API-not-connected fallback                                     |
+| Offers and subscriptions / Offres et souscriptions | Currency, activate/deactivate/exit, offers/bundles/services, daily/weekly/monthly/yearly plans, payment method and confirmation |
+| Utility bill payment / Paiement de factures        | Electricity/water/internet, private billing reference, API lookup routing and payment review; no invented invoice               |
+
+Each creates an independent editable Sandbox draft, not an activated service.
+JobAlert prices are deliberately **unconfigured**: set `cdf_daily_price`,
+`cdf_weekly_price`, `cdf_monthly_price` and their `usd_…` counterparts in shared
+variables. No template creates a subscription, takes payment, submits a ticket,
+books an appointment or invents a live order result. Configure real integrations
+using the [bounded Sandbox HTTPS path](docs/sandbox-http-integrations.md).
+
+For Offers and subscriptions, configure each currency's four prices, including
+`cdf_annual_price` and `usd_annual_price`. Deactivation has its own confirmation
+and never visits the payment path. Utility bill payment defaults to
+`bill_status=not_connected`; connect your lookup and map `bill_status=found`
+and `amount` before using its payment-review branch.
+
+After creation, choose **Open workspace > Menu Studio > Saved drafts** and
+select the generated template draft. Customize the independent copy rather
+than the catalogue source.
+
+**Menu Studio > Real API testing** opens the separate real-workflow panel.
+On self-service installations, authorize your public HTTPS API when saving its
+connection; the server resolves and pins public IPv4 addresses without manual
+hostname approval. Save and publish the Sandbox workflow, configure isolated
+test credentials and explicitly confirm each real action. The ordinary phone
+simulator remains mock-only; private-network APIs need a separately qualified
+connection.
+
+Name your draft and use **Save draft** for permanent server storage. Applied
+working changes can recover across session expiry and Google reauthentication
+in the same browser tab for up to 24 hours, only after the same author and
+workspace are verified and the app is authorized again. This recovery excludes
+unapplied editor text, credentials and simulator state; explicit sign-out or
+confirmed workspace discard clears it. Tab recovery is not a permanent save.
+Choices are sorted numerically by their input keys when **Apply step** is used;
+labels, routes and variable assignments remain attached to their choices.
+
 ## Checks
 
 ```bash

@@ -1,4 +1,15 @@
 export const sandboxHttpFrench: Record<string, string> = {
+  "Use an authorized public HTTPS test API supported by this Sandbox configuration.":
+    "Utilisez une API de test HTTPS publique autorisée et prise en charge par cette configuration du bac à sable.",
+  "Confirm that you are authorized to connect this test API.":
+    "Confirmez que vous êtes autorisé à connecter cette API de test.",
+  "Real API testing": "Tests d’API réelles",
+  "Configure your API in Flow settings > Integrations, map its inputs and outputs to your menu steps, then save and publish a Sandbox version. Choose the saved integration and version below to walk through the entire menu. Each real action requires your confirmation.":
+    "Configurez votre API dans Paramètres du parcours > Intégrations, associez ses entrées et sorties aux étapes du menu, puis enregistrez et publiez une version dans le bac à sable. Choisissez ci-dessous l’intégration et la version enregistrées pour parcourir le menu complet. Chaque action réelle exige votre confirmation.",
+  "Connect a public HTTPS API you are authorized to test. No manual hostname approval is needed. Private network addresses, redirects and automatic retries are blocked; use test-only credentials and data.":
+    "Connectez une API HTTPS publique que vous êtes autorisé à tester. Aucune approbation manuelle du nom d’hôte n’est nécessaire. Les adresses de réseaux privés, redirections et nouvelles tentatives automatiques sont bloquées ; utilisez uniquement des identifiants et données de test.",
+  "I am authorized to use this API and will use test-only credentials and data. Save its public HTTPS connection? Saving sends no API request.":
+    "Je suis autorisé à utiliser cette API et n’utiliserai que des identifiants et données de test. Enregistrer sa connexion HTTPS publique ? L’enregistrement n’envoie aucune requête à l’API.",
   "Open real Sandbox Web Chat":
     "Ouvrir la discussion Web réelle en bac à sable",
   "Real Sandbox Web Chat": "Discussion Web réelle en bac à sable",

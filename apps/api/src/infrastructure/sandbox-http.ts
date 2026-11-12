@@ -1,4 +1,4 @@
-import { hkdfSync } from "node:crypto";
+import { createHmac, hkdfSync, timingSafeEqual } from "node:crypto";
 import {
   canonicalJson,
   digest,
@@ -37,6 +37,7 @@ import { SandboxWorkflow } from "./sandbox-workflow.js";
 import type { SandboxChannelHttp } from "../application/channels.js";
 import type { StudioRuntime } from "../application/control-plane.js";
 import type { ConversationView } from "../application/execution.js";
+import { resolveSandboxOrigin } from "./sandbox-origin.js";
 
 export interface SandboxHttpOptions {
   store: PostgresSandboxHttpStore;
@@ -44,6 +45,7 @@ export interface SandboxHttpOptions {
   key: Uint8Array;
   clock: () => number;
   origins: readonly EgressConfiguration[];
+  selfService?: boolean;
   fixtureCertificate?: string;
 }
 
@@ -165,7 +167,11 @@ export class SandboxHttp {
         throw new Error("Public Sandbox HTTPS pins required");
       return policy;
     });
-    if (!this.#policies.length || this.#policies.length > 32)
+    if (
+      (!this.#policies.length && !options.selfService) ||
+      this.#policies.length > 32 ||
+      (options.selfService && options.fixtureCertificate)
+    )
       throw new Error("Bounded Sandbox test-origin allowlist required");
     this.#key = Buffer.from(
       hkdfSync(
@@ -180,6 +186,7 @@ export class SandboxHttp {
   policy() {
     return {
       enabled: true,
+      self_service: this.options.selfService === true,
       origins: this.#policies.map((policy) => policy.origin),
       egress: this.#policies.map((policy) => ({
         origin: policy.origin,
@@ -187,6 +194,53 @@ export class SandboxHttp {
       })),
       limits: { ...this.options.store.limits },
     };
+  }
+  async prepareIntegration(
+    actor: ControlIdentity,
+    app: string,
+    capability: string,
+    configuration: string,
+    authorized?: true,
+  ) {
+    if (!this.options.selfService) return configuration;
+    requireRole(actor, true);
+    if (actor.development || authorized !== true)
+      throw new ControlRejected(403, "SANDBOX_API_AUTHORIZATION_REQUIRED");
+    const value = parseJson(configuration) as JsonObject;
+    if (!value || Array.isArray(value) || typeof value !== "object")
+      throw new ControlRejected(422, "INVALID_HTTP_CONFIGURATION");
+    const connector = parseConnector(value.connector);
+    await this.options.store.admitOrigin(actor, app);
+    const egress = await resolveSandboxOrigin(connector.base_url);
+    const approval = { actor_id: actor.actor_id, signature: "" };
+    approval.signature = this.originSignature(
+      actor,
+      app,
+      capability,
+      egress,
+      approval.actor_id,
+    );
+    return canonicalJson({ ...value, egress, sandbox_origin: approval }, false);
+  }
+  private originSignature(
+    actor: ControlIdentity,
+    app: string,
+    capability: string,
+    egress: EgressConfiguration,
+    author: string,
+  ) {
+    return createHmac("sha256", this.#key)
+      .update(
+        canonicalJson([
+          "servinexa.sandbox-origin.v1",
+          requireRole(actor, true),
+          app,
+          digest(parseCapability(parseJson(capability))),
+          egress,
+          author,
+        ]),
+      )
+      .digest("hex");
   }
   credential(scope: SandboxHttpScope, reference: string, value: string | null) {
     return this.options.store.credential(scope, reference, value);
@@ -283,7 +337,35 @@ export class SandboxHttp {
         canonicalJson(policy.addresses) === canonicalJson(egress.addresses) &&
         policy.local_fixture === egress.local_fixture,
     );
-    if (!allowed) throw new ControlRejected(403, "SANDBOX_TEST_ORIGIN_DENIED");
+    if (!allowed) {
+      const approval = configuration.sandbox_origin as JsonObject | undefined;
+      const signature = approval?.signature;
+      if (
+        !this.options.selfService ||
+        egress.local_fixture ||
+        new URL(egress.origin).port ||
+        typeof approval?.actor_id !== "string" ||
+        typeof signature !== "string" ||
+        !/^[a-f0-9]{64}$/.test(signature) ||
+        !timingSafeEqual(
+          Buffer.from(signature, "hex"),
+          Buffer.from(
+            this.originSignature(
+              scope.actor,
+              scope.app,
+              stored.capability,
+              {
+                origin: egress.origin,
+                addresses: [...egress.addresses],
+              },
+              approval.actor_id,
+            ),
+            "hex",
+          ),
+        )
+      )
+        throw new ControlRejected(403, "SANDBOX_TEST_ORIGIN_DENIED");
+    }
     const tenant = requireRole(scope.actor, true);
     const registry: HttpIntegration = {
       ...configuration,

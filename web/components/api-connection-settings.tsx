@@ -244,12 +244,21 @@ export default function ApiConnectionSettings({
                   onClick={() =>
                     void run(async (active) => {
                       if (!cap) return;
+                      if (
+                        policy?.self_service &&
+                        !window.confirm(
+                          t(
+                            "I am authorized to use this API and will use test-only credentials and data. Save its public HTTPS connection? Saving sends no API request.",
+                          ),
+                        )
+                      )
+                        return;
                       const origin = new URL(baseUrl).origin;
                       const egress = policy!.egress.find(
                         (item) => item.origin === origin,
                       );
                       if (
-                        !egress ||
+                        (!egress && !policy?.self_service) ||
                         !Number.isFinite(Number(timeout)) ||
                         Number(timeout) <= 0 ||
                         Number(timeout) > 10
@@ -278,7 +287,7 @@ export default function ApiConnectionSettings({
                               : "Authorization",
                           timeout_seconds: Number(timeout),
                         },
-                        egress,
+                        ...(egress ? { egress } : {}),
                         success_contract: contract.success,
                         success_statuses: contract.successStatuses,
                         path_parameters: mapping("path"),
@@ -305,6 +314,7 @@ export default function ApiConnectionSettings({
                         name.trim(),
                         canonicalJson(cap),
                         payload,
+                        policy?.self_service ? true : undefined,
                       );
                       if (active()) {
                         setIntegrations((current) => [response, ...current]);

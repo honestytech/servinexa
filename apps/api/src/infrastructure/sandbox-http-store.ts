@@ -56,13 +56,9 @@ export class PostgresSandboxHttpStore {
         throw new Error("Sandbox HTTP limits may only lower bounded defaults");
     }
   }
-  private async scoped<T>(
-    scope: SandboxHttpScope,
-    work: (
-      client: PoolClient,
-      tenant: string,
-      integration: ConnectIntegration,
-    ) => Promise<T>,
+  private async appScoped<T>(
+    scope: Pick<SandboxHttpScope, "actor" | "app">,
+    work: (client: PoolClient, tenant: string) => Promise<T>,
   ): Promise<T> {
     const tenant = requireRole(scope.actor, true);
     if (
@@ -91,6 +87,25 @@ export class PostgresSandboxHttpStore {
         application.status === "archived"
       )
         throw new ControlRejected(403, "SANDBOX_ONLY");
+      const value = await work(client, tenant);
+      await client.query("COMMIT");
+      return value;
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+  private scoped<T>(
+    scope: SandboxHttpScope,
+    work: (
+      client: PoolClient,
+      tenant: string,
+      integration: ConnectIntegration,
+    ) => Promise<T>,
+  ) {
+    return this.appScoped(scope, async (client, tenant) => {
       const result = await client.query(
         "SELECT document FROM connect_integrations WHERE application_id=$1 AND id=$2 FOR SHARE",
         [scope.app, scope.integration],
@@ -101,15 +116,34 @@ export class PostgresSandboxHttpStore {
       ) as ConnectIntegration;
       if (integration.mode !== "http")
         throw new ControlRejected(422, "HTTP_INTEGRATION_REQUIRED");
-      const value = await work(client, tenant, integration);
-      await client.query("COMMIT");
-      return value;
-    } catch (error) {
-      await client.query("ROLLBACK");
-      throw error;
-    } finally {
-      client.release();
-    }
+      return work(client, tenant, integration);
+    });
+  }
+  admitOrigin(actor: ControlIdentity, app: string) {
+    return this.appScoped({ actor, app }, async (client, tenant) => {
+      const now = this.clock(),
+        day = Math.floor(now / 86400),
+        minute = Math.floor(now / 60);
+      await client.query(
+        "INSERT INTO sandbox_http_usage VALUES($1,$2,0,$3,0,0,0) ON CONFLICT DO NOTHING",
+        [tenant, day, minute],
+      );
+      const result = await client.query(
+        `UPDATE sandbox_http_usage SET day=GREATEST(day,$2),daily=(CASE WHEN day>=$2 THEN daily ELSE 0 END)+1,
+           minute=GREATEST(minute,$3),minutely=(CASE WHEN minute>=$3 THEN minutely ELSE 0 END)+1
+           WHERE tenant_id=$1 AND (CASE WHEN day>=$2 THEN daily ELSE 0 END)<$4
+           AND (CASE WHEN minute>=$3 THEN minutely ELSE 0 END)<$5 RETURNING tenant_id`,
+        [
+          tenant,
+          day,
+          minute,
+          this.limits.tests_per_day,
+          this.limits.tests_per_minute,
+        ],
+      );
+      if (!result.rowCount)
+        throw new ControlRejected(429, "SANDBOX_HTTP_LIMIT");
+    });
   }
   integration(scope: SandboxHttpScope) {
     return this.scoped(

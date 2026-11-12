@@ -52,6 +52,7 @@ export interface SandboxWorkflowResult {
 
 export interface SandboxHttpPolicy {
   enabled: boolean;
+  self_service?: boolean;
   origins: string[];
   egress: { origin: string; addresses: string[] }[];
   limits: {

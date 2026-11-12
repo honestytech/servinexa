@@ -1,4 +1,5 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { Resolver } from "node:dns/promises";
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Pool } from "pg";
@@ -43,6 +44,7 @@ import {
 } from "../../apps/api/src/bootstrap/sandbox-http-schema.js";
 import { controlSystem } from "../control/support.js";
 import { fixture, SECRET } from "../http/fixtures.js";
+import { openApiEvidence } from "../fixtures/openapi.js";
 
 describe("bounded genuine Sandbox HTTP dispatch", () => {
   let base: Awaited<ReturnType<typeof controlSystem>>;
@@ -59,7 +61,7 @@ describe("bounded genuine Sandbox HTTP dispatch", () => {
   let revalidations: number;
   const encryptionKey = randomBytes(32);
   const id = () => randomUUID().replaceAll("-", "");
-  const service = (limits = { ...sandboxHttpLimits }) =>
+  const service = (limits = { ...sandboxHttpLimits }, selfService = false) =>
     new SandboxHttp({
       store: new PostgresSandboxHttpStore(
         base.pool,
@@ -76,14 +78,18 @@ describe("bounded genuine Sandbox HTTP dispatch", () => {
       journal: new PostgresInvocationJournal(base.pool),
       key: encryptionKey,
       clock: () => now,
-      origins: [
-        {
-          origin: provider.origin,
-          addresses: ["127.0.0.1"],
-          local_fixture: true,
-        },
-      ],
-      fixtureCertificate: provider.certificate!,
+      origins: selfService
+        ? []
+        : [
+            {
+              origin: provider.origin,
+              addresses: ["127.0.0.1"],
+              local_fixture: true,
+            },
+          ],
+      ...(selfService
+        ? { selfService: true }
+        : { fixtureCertificate: provider.certificate! }),
     });
   const scope = () => ({ actor, app: appId, integration: integration.id });
   const test = (test_id = id()) => ({
@@ -468,6 +474,7 @@ describe("bounded genuine Sandbox HTTP dispatch", () => {
     await service().credential(scope(), "CONNECTOR_TEST_KEY", SECRET);
   });
   afterEach(async () => {
+    vi.restoreAllMocks();
     await portal?.close();
     await provider?.close();
     await base?.app.close();
@@ -475,6 +482,133 @@ describe("bounded genuine Sandbox HTTP dispatch", () => {
       await base.pool.query(`DROP SCHEMA "${base.schema}" CASCADE`);
       await base.pool.end();
     }
+  });
+
+  it("admits an authorized customer's public API through the actual configuration route and fences tampered or cross-app pins", async () => {
+    const resolve = vi
+      .spyOn(Resolver.prototype, "resolve4")
+      .mockResolvedValue(["8.8.8.8"]);
+    await portal.close();
+    const real = service({ ...sandboxHttpLimits }, true);
+    portal = createApp(control, { sandboxHttp: real });
+    const config = parseJson(integration.configuration) as Record<
+      string,
+      unknown
+    >;
+    const connector = {
+      ...(config.connector as object),
+      base_url: "https://customer.example.test/v1",
+      auth_type: "bearer",
+    };
+    config.connector = connector;
+    config.openapi = openApiEvidence(
+      parseCapability(parseJson(integration.capability)),
+      connector,
+    );
+    config.output_parameters = { status: "/status" };
+    config.success_statuses = [200];
+    config.egress = {
+      origin: "https://customer.example.test",
+      addresses: ["127.0.0.1"],
+      local_fixture: true,
+    };
+    const payload = {
+      name: "Customer test API",
+      mode: "http",
+      capability: integration.capability,
+      response: "{}",
+      configuration: canonicalJson(config),
+    };
+    const save = (extra = {}, token = tokens.admin) =>
+      portal.inject({
+        method: "POST",
+        url: `/control/api/connect/apps/${appId}/integrations`,
+        headers: { authorization: "Bearer " + token },
+        payload: { ...payload, ...extra },
+      });
+    expect((await save()).statusCode).toBe(403);
+    expect((await save({ authorized: true }, tokens.viewer)).statusCode).toBe(
+      403,
+    );
+    expect((await save({ authorized: true }, tokens.outsider)).statusCode).toBe(
+      404,
+    );
+    expect(resolve).not.toHaveBeenCalled();
+    const response = await save({ authorized: true });
+    expect(response.statusCode).toBe(201);
+    integration = response.json();
+    const saved = parseJson(integration.configuration) as Record<
+      string,
+      unknown
+    >;
+    expect(saved.egress).toEqual({
+      origin: "https://customer.example.test",
+      addresses: ["8.8.8.8"],
+    });
+    expect(saved.sandbox_origin).toMatchObject({ actor_id: actor.actor_id });
+    expect(resolve).toHaveBeenCalledOnce();
+    expect(provider.requests).toHaveLength(0);
+    const other = await control.createApplication(actor, "Other Sandbox", "");
+    const copied = { ...integration, id: id() };
+    await control.workspace(
+      actor,
+      other.id,
+      (workspace) => {
+        workspace.integrations.push(copied);
+      },
+      true,
+    );
+    await expect(
+      real.test({ ...scope(), app: other.id, integration: copied.id }, test()),
+    ).rejects.toMatchObject({ code: "SANDBOX_TEST_ORIGIN_DENIED" });
+    (saved.egress as { addresses: string[] }).addresses = ["1.1.1.1"];
+    await control.workspace(
+      actor,
+      appId,
+      (workspace) => {
+        workspace.integrations.find(
+          (item) => item.id === integration.id,
+        )!.configuration = canonicalJson(saved);
+      },
+      true,
+    );
+    await expect(real.test(scope(), test())).rejects.toMatchObject({
+      code: "SANDBOX_TEST_ORIGIN_DENIED",
+    });
+    expect(provider.requests).toHaveLength(0);
+  });
+
+  it("charges self-service DNS admission against shared durable limits before resolving or dispatching", async () => {
+    const resolve = vi
+      .spyOn(Resolver.prototype, "resolve4")
+      .mockResolvedValue(["8.8.8.8"]);
+    const limits = { ...sandboxHttpLimits, tests_per_minute: 1 };
+    const config = parseJson(integration.configuration) as Record<
+      string,
+      unknown
+    >;
+    config.connector = {
+      ...(config.connector as object),
+      base_url: "https://customer.example.test",
+    };
+    await service(limits, true).prepareIntegration(
+      actor,
+      appId,
+      integration.capability,
+      canonicalJson(config),
+      true,
+    );
+    await expect(
+      service(limits, true).prepareIntegration(
+        actor,
+        appId,
+        integration.capability,
+        canonicalJson(config),
+        true,
+      ),
+    ).rejects.toMatchObject({ code: "SANDBOX_HTTP_LIMIT" });
+    expect(resolve).toHaveBeenCalledOnce();
+    expect(provider.requests).toHaveLength(0);
   });
 
   it("revokes only archived-app Sandbox credentials idempotently and retains quota, test and invocation evidence", async () => {

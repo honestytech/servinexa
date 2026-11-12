@@ -89,19 +89,35 @@ describe("public Developer experience", () => {
     );
   });
 
-  it("connects illustrative use cases to real product evidence and a separate Production planning path", () => {
+  it("connects bilingual starter templates to real product evidence and an explicit no-call versus real API path", () => {
     render(<PublicHome />);
     for (const name of [
-      "Service requests",
-      "Registration journeys",
-      "Status enquiries",
+      "Job alerts",
+      "Customer support",
+      "Appointment requests",
+      "Order status lookup",
     ])
       expect(screen.getByRole("article", { name })).toBeVisible();
     expect(
       screen.getByRole("img", { name: /^Actual Servinexa Studio canvas/ }),
-    ).toHaveAttribute("src", "/images/studio-service-request.png");
+    ).toHaveAttribute("src", "/images/studio-job-alerts.png");
     expect(
-      screen.getByText(/Illustrative conversation. Nothing is submitted/),
+      screen.getByRole("img", { name: /^Actual Studio Create app dialog/ }),
+    ).toHaveAttribute("src", "/images/studio-template-picker.png");
+    expect(
+      screen.getByText(/Templates do not send job alerts, take payments/),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("heading", {
+        name: "Your first template, step by step",
+      }),
+    ).toBeVisible();
+    expect(screen.getByText(/Create app > Experience template/)).toBeVisible();
+    expect(
+      screen.getByText(/phone simulator never calls your API/),
+    ).toBeVisible();
+    expect(
+      screen.getByText(/mapped API outputs drive the following branches/),
     ).toBeVisible();
     expect(
       screen.getByRole("link", { name: "See what you can build" }),
@@ -132,15 +148,15 @@ describe("public Developer experience", () => {
       }),
     );
     expect(
-      screen.getByRole("article", { name: "Demandes de service" }),
+      screen.getByRole("article", { name: "Alertes emploi" }),
     ).toBeVisible();
     expect(
-      screen.getByRole("list", {
-        name: "Exemple de conversation pour une demande de service",
+      screen.getByRole("heading", {
+        name: "Votre premier modèle, étape par étape",
       }),
     ).toBeVisible();
     expect(
-      screen.getByText(/Capture réelle du Studio.*présentée en anglais/),
+      screen.getByText(/Capture réelle du Studio.*présenté en anglais/),
     ).toBeVisible();
     expect(
       screen.getByRole("link", { name: "Préparer votre mise en production" }),

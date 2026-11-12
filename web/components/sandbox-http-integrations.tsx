@@ -193,6 +193,13 @@ export default function SandboxHttpIntegrations({
           "Test provider APIs over HTTPS with isolated test credentials and bounded usage. These tests do not activate channels or Production.",
         )}
       </p>
+      {policy?.self_service && (
+        <p>
+          {ui(
+            "Connect a public HTTPS API you are authorized to test. No manual hostname approval is needed. Private network addresses, redirects and automatic retries are blocked; use test-only credentials and data.",
+          )}
+        </p>
+      )}
       {!policy?.enabled ? (
         <MessageBar>
           {ui(

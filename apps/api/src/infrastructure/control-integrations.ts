@@ -132,6 +132,7 @@ export class DisabledHttpConfiguration implements IntegrationValidator {
       "request_limit",
       "response_limit",
       "openapi",
+      "sandbox_origin",
     ]);
     if (Object.keys(value).some((key) => !allowed.has(key)))
       throw new ControlRejected(422, "TRUSTED_CONFIGURATION_FIELD");

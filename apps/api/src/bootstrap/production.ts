@@ -211,6 +211,7 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
         key: config.sandboxHttp.key,
         clock,
         origins: config.sandboxHttp.origins,
+        ...(config.sandboxHttp.selfService ? { selfService: true } : {}),
       })
     : undefined;
   const nativeWhatsApp = config.nativeWhatsApp

@@ -1,4 +1,71 @@
 export const publicFrench: Record<string, string> = {
+  "Start with a useful template.": "Commencez avec un modèle utile.",
+  "Six editable starters, each in English and French. Create your own Sandbox draft, then adapt it to your service.":
+    "Six modèles modifiables, chacun en français et en anglais. Créez votre propre brouillon dans le bac à sable, puis adaptez-le à votre service.",
+  "Offers and subscriptions": "Offres et souscriptions",
+  "Currency, activation or deactivation, offers or bundles, daily to yearly plans and a payment review. Configure prices and connect your own APIs.":
+    "Devise, activation ou désactivation, offres ou forfaits, périodes du jour à l’année et vérification du paiement. Configurez vos tarifs et connectez vos propres API.",
+  "Choose an offer or service": "Choisir une offre ou un service",
+  "Activate or deactivate": "Activer ou désactiver",
+  "Review before payment": "Vérifier avant le paiement",
+  "Utility bill payment": "Paiement de factures",
+  "Collect a billing reference, connect your bill lookup and route the result to payment review. Without an API, no bill or successful payment is invented.":
+    "Recueillez une référence de facturation, connectez votre API de consultation et orientez le résultat vers la vérification du paiement. Sans API, aucune facture ni aucun paiement réussi n’est inventé.",
+  "Enter a billing reference": "Saisir une référence de facturation",
+  "Look up the bill with your API": "Consulter la facture via votre API",
+  "Review the payment method": "Vérifier le mode de paiement",
+  "Job alerts": "Alertes emploi",
+  "Build a subscription journey with currency, job domain and validity choices. Configure your own CDF and USD prices.":
+    "Créez un parcours de souscription avec choix de devise, domaine d’emploi et validité. Configurez vos propres tarifs en CDF et en USD.",
+  "Choose CDF or USD": "Choisir CDF ou USD",
+  "Choose a domain and validity": "Choisir un domaine et une validité",
+  "Review the subscription summary":
+    "Vérifier le récapitulatif de souscription",
+  "Customer support": "Assistance client",
+  "Collect a support category and issue description, then let the customer review the request before you connect a ticketing API.":
+    "Recueillez la catégorie et la description du problème, puis laissez le client vérifier sa demande avant de connecter votre API de gestion des tickets.",
+  "Choose a support category": "Choisir une catégorie d’assistance",
+  "Appointment requests": "Demandes de rendez-vous",
+  "Guide customers through a service and preferred time. Connect your booking API before accepting real appointments.":
+    "Guidez les clients dans le choix d’un service et d’un créneau souhaité. Connectez votre API de réservation avant d’accepter de vrais rendez-vous.",
+  "Choose a preferred time": "Choisir un créneau souhaité",
+  "Review the appointment request": "Vérifier la demande de rendez-vous",
+  "Order status lookup": "Suivi de commande",
+  "Start with a reference-number journey and status branches. Until your API is connected, the flow explains that status is unavailable.":
+    "Partez d’un parcours avec référence et branches de suivi. Tant que votre API n’est pas connectée, le parcours indique que le statut est indisponible.",
+  "Connect your order API": "Connecter votre API de commandes",
+  "Route the returned status": "Orienter selon le statut reçu",
+  "Templates do not send job alerts, take payments, create tickets, book appointments or fetch orders. Connect and test your own APIs separately. Channels and integrations depend on qualified connections.":
+    "Les modèles n’envoient pas d’alertes emploi, n’exécutent aucun paiement, ne créent aucun ticket, ne réservent aucun rendez-vous et ne récupèrent aucune commande. Connectez et testez vos propres API séparément. Les canaux et intégrations dépendent de connexions qualifiées.",
+  "Your first template, step by step": "Votre premier modèle, étape par étape",
+  "In Studio, choose Create app > Experience template.":
+    "Dans le Studio, choisissez Créer une application > Modèle d’expérience.",
+  "Choose your language and starter, create the draft app, then Open workspace.":
+    "Choisissez votre langue et votre modèle, créez l’application en brouillon, puis ouvrez son espace de travail.",
+  "In Menu Studio > Saved drafts, select your template draft. Customize the steps and variables, apply each edit, then Save draft.":
+    "Dans Menu Studio > Brouillons enregistrés, sélectionnez le brouillon du modèle. Personnalisez les étapes et variables, appliquez chaque modification, puis enregistrez le brouillon.",
+  "Open the phone simulator and walk through every branch with mock data.":
+    "Ouvrez le simulateur téléphonique et parcourez chaque branche avec des données simulées.",
+  "For Job alerts, replace the CDF and USD price placeholders before testing the subscription summary. No payment is executed.":
+    "Pour Alertes emploi, remplacez les tarifs à configurer en CDF et en USD avant de tester le récapitulatif de souscription. Aucun paiement n’est exécuté.",
+  "Start with a template": "Commencer avec un modèle",
+  "Actual Servinexa Studio canvas showing the Job alerts template with readable currency, domain and validity steps.":
+    "Canevas réel de Servinexa Studio montrant le modèle Alertes emploi, avec des étapes lisibles pour la devise, le domaine et la validité.",
+  "Actual Studio capture. Job alerts starter, shown in English. No payment or provider request is executed.":
+    "Capture réelle du Studio. Modèle Alertes emploi, présenté en anglais. Aucun paiement ni appel fournisseur n’est exécuté.",
+  "Choose your starting point": "Choisissez votre point de départ",
+  "Actual Studio Create app dialog with the English Job alerts experience template selected.":
+    "Fenêtre réelle de création d’application dans le Studio, avec le modèle Alertes emploi en anglais sélectionné.",
+  "Actual template picker, shown in English. Each template creates an independent editable draft.":
+    "Sélecteur réel de modèles, présenté en anglais. Chaque modèle crée un brouillon indépendant et modifiable.",
+  "No-call simulation": "Simulation sans appel réel",
+  "Test menu choices, collected inputs and branches with mock data. The phone simulator never calls your API.":
+    "Testez les choix de menu, les saisies et les branches avec des données simulées. Le simulateur téléphonique n’appelle jamais votre API.",
+  "Real API workflow testing": "Test de parcours avec API réelles",
+  "When Sandbox HTTPS testing is enabled, connect a public API you are authorized to use without manual hostname approval. Run a published workflow with isolated test credentials. Confirm each real action; mapped API outputs drive the following branches.":
+    "Lorsque les tests HTTPS du bac à sable sont activés, connectez une API publique que vous êtes autorisé à utiliser, sans approbation manuelle du nom d’hôte. Exécutez un parcours publié avec des identifiants de test isolés. Confirmez chaque action réelle ; les sorties d’API associées aux variables déterminent les branches suivantes.",
+  "Private-network APIs need a separately qualified connection. Sandbox API tests do not activate channels or Production.":
+    "Les API de réseaux privés nécessitent une connexion qualifiée séparément. Les tests d’API du bac à sable n’activent ni les canaux ni la production.",
   Channels: "Canaux",
   "Servinexa-managed Runtime": "Runtime géré par Servinexa",
   "Channels & providers": "Canaux et fournisseurs",

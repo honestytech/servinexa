@@ -40,6 +40,38 @@ export function customerExperienceTemplates(): StudioTemplate[] {
       shipped: text("Shipped", "Expédiée"),
       unavailable: text("API setup required", "API à configurer"),
       summary: text("Summary", "Récapitulatif"),
+      offers: text(
+        "Offers, bundles and services",
+        "Offres, forfaits et services",
+      ),
+      request_route: text(
+        "Activation or deactivation",
+        "Activation ou désactivation",
+      ),
+      periods: text("Billing period", "Période de souscription"),
+      payment_method: text("Payment method", "Mode de paiement"),
+      activation_review: text("Review activation", "Vérifier l'activation"),
+      activation_result: text(
+        "Activation API required",
+        "API d'activation requise",
+      ),
+      deactivation_review: text(
+        "Review deactivation",
+        "Vérifier la désactivation",
+      ),
+      deactivation_result: text(
+        "Deactivation API required",
+        "API de désactivation requise",
+      ),
+      bill_type: text("Bill type", "Type de facture"),
+      bill_reference: text("Billing reference", "Référence de facturation"),
+      bill_lookup: text(
+        "Route billing API result",
+        "Orienter selon la facture",
+      ),
+      bill_review: text("Review bill", "Vérifier la facture"),
+      payment_review: text("Review payment", "Vérifier le paiement"),
+      payment_result: text("Payment API required", "API de paiement requise"),
       goodbye: text("Goodbye", "Fin de session"),
     };
     const menu = (message: string, choices: MenuNode["choices"]): MenuNode => ({
@@ -352,6 +384,314 @@ export function customerExperienceTemplates(): StudioTemplate[] {
           processing: { type: "end", message: "processing" },
           shipped: { type: "end", message: "shipped" },
           unavailable: { type: "end", message: "unavailable" },
+        },
+      ),
+      add(
+        "subscriptions",
+        text("Offers and subscriptions", "Offres et souscriptions"),
+        {
+          start: text("Choose your currency", "Choisissez votre devise"),
+          welcome: text(
+            "Welcome. Activate or deactivate a subscription? ({currency})",
+            "Bienvenue. Activer ou désactiver une souscription ? ({currency})",
+          ),
+          offers: text(
+            "Choose an offer, bundle or service",
+            "Choisissez une offre, un forfait ou un service",
+          ),
+          periods: text(
+            "Choose a billing period ({currency})",
+            "Choisissez une période de souscription ({currency})",
+          ),
+          payment_method: text(
+            "Choose a payment method to configure. No payment is sent.",
+            "Choisissez un mode de paiement à configurer. Aucun paiement n'est envoyé.",
+          ),
+          activation_review: text(
+            "Review: {offer_type}, {period}, {amount} {currency}, {payment_method}. Confirm this preview?",
+            "Récapitulatif : {offer_type}, {period}, {amount} {currency}, {payment_method}. Confirmer cet aperçu ?",
+          ),
+          activation_result: text(
+            "Connect your payment and activation APIs. No payment was executed and no subscription was activated.",
+            "Connectez vos API de paiement et d'activation. Aucun paiement n'a été exécuté et aucune souscription n'a été activée.",
+          ),
+          deactivation_review: text(
+            "Deactivate {offer_type}? This path has no payment step.",
+            "Désactiver {offer_type} ? Ce parcours ne comporte aucun paiement.",
+          ),
+          deactivation_result: text(
+            "Connect your subscription API to deactivate a service. Nothing was changed and no payment was requested.",
+            "Connectez votre API de souscription pour désactiver un service. Rien n'a été modifié et aucun paiement n'a été demandé.",
+          ),
+        },
+        {
+          currency: variable("CDF"),
+          request_kind: variable(),
+          offer_type: variable(),
+          period: variable(),
+          amount: variable(),
+          payment_method: variable(),
+          ...Object.fromEntries(
+            ["daily", "weekly", "monthly", "annual"].map((period) => [
+              `${period}_price`,
+              variable(price),
+            ]),
+          ),
+          ...Object.fromEntries(
+            ["cdf", "usd"].flatMap((currency) =>
+              ["daily", "weekly", "monthly", "annual"].map((period) => [
+                `${currency}_${period}_price`,
+                variable(price),
+              ]),
+            ),
+          ),
+        },
+        {
+          start: menu(
+            "start",
+            ["CDF", "USD"].map((currency, index) => ({
+              id: String(index + 1),
+              label: currency,
+              target: "welcome",
+              assign: {
+                currency,
+                request_kind: "",
+                offer_type: "",
+                period: "",
+                amount: "",
+                payment_method: "",
+              },
+              assign_from: Object.fromEntries(
+                ["daily", "weekly", "monthly", "annual"].map((period) => [
+                  `${period}_price`,
+                  `${currency.toLowerCase()}_${period}_price`,
+                ]),
+              ),
+            })),
+          ),
+          welcome: menu("welcome", [
+            {
+              id: "1",
+              label: text("Activate", "Activer"),
+              target: "offers",
+              assign: { request_kind: "activate" },
+            },
+            {
+              id: "2",
+              label: text("Deactivate", "Désactiver"),
+              target: "offers",
+              assign: { request_kind: "deactivate" },
+            },
+          ]),
+          offers: menu(
+            "offers",
+            [
+              text("Offers", "Offres"),
+              text("Bundles", "Forfaits"),
+              text("Services", "Services"),
+            ].map((offer_type, index) => ({
+              id: String(index + 1),
+              label: offer_type,
+              target: "request_route",
+              assign: { offer_type },
+            })),
+          ),
+          request_route: {
+            type: "decision",
+            cases: [
+              {
+                variable: "request_kind",
+                operator: "equals",
+                value: "deactivate",
+                target: "deactivation_review",
+              },
+            ],
+            default: "periods",
+          },
+          periods: menu(
+            "periods",
+            [...periods, text("Yearly", "Annuel")].map((period, index) => ({
+              id: String(index + 1),
+              label: `${period} ({${["daily", "weekly", "monthly", "annual"][index]}_price} {currency})`,
+              target: "payment_method",
+              assign: { period },
+              assign_from: {
+                amount: `${["daily", "weekly", "monthly", "annual"][index]}_price`,
+              },
+            })),
+          ),
+          payment_method: menu(
+            "payment_method",
+            [
+              text("Mobile money", "Mobile money"),
+              text("Payment link", "Lien de paiement"),
+            ].map((payment_method, index) => ({
+              id: String(index + 1),
+              label: payment_method,
+              target: "activation_review",
+              assign: { payment_method },
+            })),
+          ),
+          activation_review: menu("activation_review", [
+            {
+              id: "1",
+              label: text(
+                "Confirm activation preview",
+                "Confirmer l'aperçu d'activation",
+              ),
+              target: "activation_result",
+            },
+            {
+              id: "2",
+              label: text("Change selection", "Modifier le choix"),
+              target: "welcome",
+            },
+          ]),
+          activation_result: { type: "end", message: "activation_result" },
+          deactivation_review: menu("deactivation_review", [
+            {
+              id: "1",
+              label: text(
+                "Confirm deactivation preview",
+                "Confirmer l'aperçu de désactivation",
+              ),
+              target: "deactivation_result",
+            },
+            {
+              id: "2",
+              label: text("Keep subscription", "Conserver la souscription"),
+              target: "welcome",
+            },
+          ]),
+          deactivation_result: { type: "end", message: "deactivation_result" },
+        },
+      ),
+      add(
+        "bill-payment",
+        text("Utility bill payment", "Paiement de factures"),
+        {
+          start: text("Choose your currency", "Choisissez votre devise"),
+          bill_type: text(
+            "Choose a bill type",
+            "Choisissez un type de facture",
+          ),
+          bill_reference: text(
+            "Enter a billing reference, not a password, PIN or card number.",
+            "Saisissez une référence de facturation, sans mot de passe, code PIN ni numéro de carte.",
+          ),
+          unavailable: text(
+            "No billing API is connected. Add a lookup action and map its outputs to bill_status and amount before the decision. No bill was retrieved and no payment was made.",
+            "Aucune API de facturation n'est connectée. Ajoutez une action de consultation et associez ses sorties à bill_status et amount avant la décision. Aucune facture n'a été récupérée et aucun paiement n'a été exécuté.",
+          ),
+          bill_review: text(
+            "{bill_type}: {amount} {currency}. Review the bill before choosing a payment method.",
+            "{bill_type} : {amount} {currency}. Vérifiez la facture avant de choisir un mode de paiement.",
+          ),
+          payment_method: text(
+            "Choose a payment method to configure. No payment is sent.",
+            "Choisissez un mode de paiement à configurer. Aucun paiement n'est envoyé.",
+          ),
+          payment_review: text(
+            "Review: {bill_type}, {amount} {currency}, {payment_method}. Confirm this preview?",
+            "Récapitulatif : {bill_type}, {amount} {currency}, {payment_method}. Confirmer cet aperçu ?",
+          ),
+          payment_result: text(
+            "Connect your payment API and handle its success, failure and pending outcomes. No payment was executed.",
+            "Connectez votre API de paiement et gérez ses résultats : succès, échec et attente. Aucun paiement n'a été exécuté.",
+          ),
+        },
+        {
+          currency: variable("CDF"),
+          bill_type: variable(),
+          billing_reference: variable("", "internal"),
+          bill_status: variable("not_connected"),
+          amount: variable(price),
+          payment_method: variable(),
+        },
+        {
+          start: menu(
+            "start",
+            ["CDF", "USD"].map((currency, index) => ({
+              id: String(index + 1),
+              label: currency,
+              target: "bill_type",
+              assign: { currency },
+            })),
+          ),
+          bill_type: menu(
+            "bill_type",
+            [
+              text("Electricity", "Électricité"),
+              text("Water", "Eau"),
+              text("Internet", "Internet"),
+            ].map((bill_type, index) => ({
+              id: String(index + 1),
+              label: bill_type,
+              target: "bill_reference",
+              assign: { bill_type },
+            })),
+          ),
+          bill_reference: {
+            type: "collect",
+            message: "bill_reference",
+            variable: "billing_reference",
+            next: "bill_lookup",
+            validation: { min_length: 1, max_length: 64 },
+          },
+          bill_lookup: {
+            type: "decision",
+            cases: [
+              {
+                variable: "bill_status",
+                operator: "equals",
+                value: "found",
+                target: "bill_review",
+              },
+            ],
+            default: "unavailable",
+          },
+          unavailable: { type: "end", message: "unavailable" },
+          bill_review: menu("bill_review", [
+            {
+              id: "1",
+              label: text(
+                "Choose payment method",
+                "Choisir le mode de paiement",
+              ),
+              target: "payment_method",
+            },
+          ]),
+          payment_method: menu(
+            "payment_method",
+            [
+              text("Mobile money", "Mobile money"),
+              text("Payment link", "Lien de paiement"),
+            ].map((payment_method, index) => ({
+              id: String(index + 1),
+              label: payment_method,
+              target: "payment_review",
+              assign: { payment_method },
+            })),
+          ),
+          payment_review: menu("payment_review", [
+            {
+              id: "1",
+              label: text(
+                "Confirm payment preview",
+                "Confirmer l'aperçu de paiement",
+              ),
+              target: "payment_result",
+            },
+            {
+              id: "2",
+              label: text(
+                "Change payment method",
+                "Modifier le mode de paiement",
+              ),
+              target: "payment_method",
+            },
+          ]),
+          payment_result: { type: "end", message: "payment_result" },
         },
       ),
     ];

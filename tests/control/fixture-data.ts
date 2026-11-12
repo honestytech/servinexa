@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { sharedJobAlertTemplate, apiDirectedProcessTemplate } from "../../apps/api/dist/infrastructure/legacy-studio.js";
+import { customerExperienceTemplates } from "../../apps/api/dist/application/experience-templates.js";
 import { createHmac } from "node:crypto";
 import { canonicalJson, parseExperience, parseJson, type ControlIdentity, type JsonObject, type StudioTemplate } from "@servinexa/contracts";
 
@@ -53,5 +54,5 @@ export function studioTemplates(): StudioTemplate[] {
       canvas: { positions: Object.fromEntries(Object.keys(definition.nodes).map((id, index) => [id, { x: index * 290, y: id === "failed" ? 250 : 40 }])),
         names: Object.fromEntries(Object.keys(definition.nodes).map(id => [id, id === "identifier" ? "Identifier" : id === "lookup" ? "Status lookup" : id === "done" ? "Result" : id === "failed" ? "Failure" : id === "category" ? "Category" : id === "description" ? "Description" : "Mock submission"])) },
       responses };
-  }), { ...imported, name: parseExperience(parseJson(imported.definition)).name + " (4308)", responses: {} }, sharedJobAlertTemplate(), apiDirectedProcessTemplate()];
+  }), { ...imported, name: parseExperience(parseJson(imported.definition)).name + " (4308)", responses: {} }, sharedJobAlertTemplate(), apiDirectedProcessTemplate(), ...customerExperienceTemplates()];
 }

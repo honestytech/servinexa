@@ -3,7 +3,7 @@
 Source implementation, not a deployed provider qualification. The authenticated
 phone simulator remains **mock-only**. Separately, a Developer can save a generic
 HTTP integration, store app/integration-scoped test credentials and explicitly
-exercise an allowlisted provider test API over real pinned HTTPS, either as a
+exercise an authorized public test API over real pinned HTTPS, either as a
 single action or an immutable published multi-step Sandbox workflow. No documents,
 Production grant, subscription or AI credit is required for this bounded path.
 Saving settings or credentials never sends a provider request.
@@ -11,11 +11,12 @@ Saving settings or credentials never sends a provider request.
 The live installation was checked on 2026-11-12: real Sandbox HTTPS tests are
 disabled, no origins are approved and no independent Sandbox HTTP key is
 configured. Source support is not live activation. Enable the bounded path only
-after qualifying the developer's actual HTTPS test origin and public IPv4 pins,
-preserving a dedicated Sandbox key, and approving its additive schema below.
+after qualifying the selected admission mode, preserving a dedicated Sandbox
+key, and approving its additive schema below.
 Developers then configure their real endpoint in **Flow settings > Integrations**,
 store restricted test credentials in **Connections > Sandbox API integrations**
-and explicitly choose a real API test or published real workflow. Ordinary phone
+and explicitly choose a real API test or published real workflow from
+**Menu Studio > Real API testing**. Ordinary phone
 simulation must not silently start sending real requests.
 
 ## Supported scope
@@ -39,12 +40,24 @@ fixtures. Public website chat and Production remain separately governed.
 
 ## Explicit configuration and preflight
 
-Disabled by default, including existing installations. Before any separately
-approved deployment, the operator must qualify a provider's **test** endpoint
-and test credential restrictions, verify public IPv4 addresses out of band and
-configure:
+Disabled by default, including existing installations. A separately approved
+deployment must select and qualify one admission mode:
 
-- `SERVINEXA_SANDBOX_HTTP=bounded_https`
+- `SERVINEXA_SANDBOX_HTTP=bounded_public_https`: self-service admission.
+  Developers explicitly confirm authorization when saving their public HTTPS
+  API connection. No manual per-host approval is required. The server resolves
+  IPv4 addresses and replaces client-supplied pins, rejects the entire result
+  if any address is private/reserved, and signs the admitted origin, pins,
+  capability and tenant/app scope. Admission consumes the existing durable
+  minute/day allowance before DNS resolution; failed resolution is not free.
+  `SERVINEXA_SANDBOX_HTTP_ORIGINS` may be omitted or `[]`.
+- `SERVINEXA_SANDBOX_HTTP=bounded_https`: existing operator-reviewed mode.
+  Qualify the provider's **test** endpoint and credential restrictions and
+  verify its public IPv4 addresses out of band. A nonempty
+  `SERVINEXA_SANDBOX_HTTP_ORIGINS` list is mandatory.
+
+Both modes require:
+
 - `SERVINEXA_SANDBOX_HTTP_KEY`: independent random 32-byte lowercase hex key;
   never reuse the existing execution/WhatsApp signing keys. Preserve this key
   across restarts/backups. Key rotation requires a separately designed migration.
@@ -53,11 +66,16 @@ configure:
   Replace placeholders with qualified values. No paths, wildcards, non-default
   ports, local-fixture flag or private/reserved/metadata IPs are accepted.
 
-The saved integration's `configuration.egress` must exactly match a configured
-origin and its pin set; the authenticated policy endpoint supplies those
-non-secret approved configurations. DNS is not consulted during dispatch:
-connections use the configured public IPv4 pin and verify TLS against the
-original hostname. Updating provider DNS requires a reviewed pin update; no
+In operator-reviewed mode, saved `configuration.egress` must exactly match a
+configured origin and pin set; the authenticated policy endpoint supplies
+those non-secret configurations. In self-service mode, the configuration-save
+request includes `authorized: true`; server-signed admission metadata binds the
+resolved pins to that app and capability. The flag is not persisted as a
+credential or a Production approval.
+
+DNS is not consulted during dispatch: connections use immutable saved public
+IPv4 pins and verify TLS against the original hostname. Updating provider DNS
+requires saving a newly admitted configuration (or reviewing static pins); no
 fallback resolver, redirect, TLS bypass or automatic retry is used.
 `assertPrivateTransport` remains mandatory; diagnostic HTTP instrumentation
 causes fail-closed rejection.

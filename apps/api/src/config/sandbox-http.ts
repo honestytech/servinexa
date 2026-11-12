@@ -6,6 +6,7 @@ import {
 export interface SandboxHttpConfiguration {
   key: Uint8Array;
   origins: EgressConfiguration[];
+  selfService?: boolean;
 }
 
 export function sandboxHttpConfiguration(
@@ -14,7 +15,7 @@ export function sandboxHttpConfiguration(
   const mode = env.SERVINEXA_SANDBOX_HTTP ?? "disabled";
   if (mode === "disabled") return undefined;
   if (
-    mode !== "bounded_https" ||
+    !["bounded_https", "bounded_public_https"].includes(mode) ||
     !/^[a-f0-9]{64}$/.test(env.SERVINEXA_SANDBOX_HTTP_KEY ?? "")
   )
     throw new Error("Explicit bounded Sandbox HTTPS configuration required");
@@ -28,9 +29,14 @@ export function sandboxHttpConfiguration(
   let origins: EgressConfiguration[];
   try {
     const raw: unknown = JSON.parse(
-      env.SERVINEXA_SANDBOX_HTTP_ORIGINS ?? "null",
+      env.SERVINEXA_SANDBOX_HTTP_ORIGINS ??
+        (mode === "bounded_public_https" ? "[]" : "null"),
     );
-    if (!Array.isArray(raw) || !raw.length || raw.length > 32)
+    if (
+      !Array.isArray(raw) ||
+      (mode === "bounded_https" && !raw.length) ||
+      raw.length > 32
+    )
       throw new Error();
     origins = raw.map((source: EgressConfiguration) => {
       if (
@@ -52,5 +58,9 @@ export function sandboxHttpConfiguration(
       "Exact public HTTPS Sandbox test origins and IPv4 pins required",
     );
   }
-  return { key, origins };
+  return {
+    key,
+    origins,
+    ...(mode === "bounded_public_https" ? { selfService: true } : {}),
+  };
 }

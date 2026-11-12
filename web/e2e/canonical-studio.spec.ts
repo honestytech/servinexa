@@ -37,6 +37,34 @@ async function connect(page: Page) {
   await page
     .getByRole("button", { name: "Connect workspace", exact: true })
     .click();
+  await expect(
+    page.getByRole("button", {
+      name: "Sign out",
+      exact: true,
+      includeHidden: true,
+    }),
+  ).toBeEnabled();
+  if (
+    await page
+      .getByRole("region", { name: "Selected app workspace", exact: true })
+      .isVisible()
+  ) {
+    const navigation = page.getByRole("button", {
+      name: "Open navigation",
+      exact: true,
+    });
+    if (await navigation.isVisible()) await navigation.click();
+    const discard = (dialog: import("@playwright/test").Dialog) =>
+      dialog.accept();
+    page.once("dialog", discard);
+    try {
+      await page
+        .getByRole("button", { name: "Back to My apps", exact: true })
+        .click();
+    } finally {
+      page.off("dialog", discard);
+    }
+  }
   await expect(page.getByRole("heading", { name: /^My apps/ })).toBeVisible();
 }
 commercialCases(connect);
@@ -876,6 +904,40 @@ test("Studio actions keep contextual icons, readable names and comfortable touch
       await closeSettings(page);
     }
   }
+});
+
+test("Menu Studio opens explicit real API testing without dispatching a provider request", async ({
+  page,
+}, info) => {
+  await page.goto("/studio");
+  await connect(page);
+  await create(page, `Real API testing ${info.project.name}`);
+  const dispatches: string[] = [];
+  page.on("request", (request) => {
+    if (
+      request.method() === "POST" &&
+      /\/sandbox-(?:test|workflows)(?:\/|$)/.test(request.url())
+    )
+      dispatches.push(request.url());
+  });
+  await page
+    .getByRole("button", { name: "Real API testing", exact: true })
+    .click();
+  const dialog = page.getByRole("dialog", {
+    name: "Real API testing",
+    exact: true,
+  });
+  await expect(dialog).toBeVisible();
+  await expect(
+    dialog.getByText(/Each real action requires your confirmation/),
+  ).toBeVisible();
+  await expect(
+    dialog.getByRole("heading", {
+      name: "Sandbox API integrations",
+      exact: true,
+    }),
+  ).toBeVisible();
+  expect(dispatches).toEqual([]);
 });
 
 test("canvas-first editing opens settings on demand, edits steps, supports history and persists the resulting flow", async ({
@@ -1765,7 +1827,9 @@ test("external approval preserves authenticated historical document downloads th
       exact: true,
     }),
   ).toBeVisible();
-  await expect(page.getByLabel("Document file", { exact: true })).toHaveCount(0);
+  await expect(page.getByLabel("Document file", { exact: true })).toHaveCount(
+    0,
+  );
   const endpoint = "/servinexa-api/control/api/platform/onboarding";
   const headers = { Authorization: `Bearer ${adminToken}` };
   const onboarding = await page.request.get(endpoint, { headers });
@@ -1791,10 +1855,16 @@ test("external approval preserves authenticated historical document downloads th
   const document = updated.documents.at(-1);
   expect(document.stored).toBe(true);
   expect(updated.production_allowed).toBe(false);
-  const anonymous = await page.request.get(endpoint + "/documents/" + document.id);
+  const anonymous = await page.request.get(
+    endpoint + "/documents/" + document.id,
+  );
   expect(anonymous.status()).toBe(401);
-  await page.getByRole("button", { name: "Refresh approval", exact: true }).click();
-  await page.getByText("Historical verification details", { exact: true }).click();
+  await page
+    .getByRole("button", { name: "Refresh approval", exact: true })
+    .click();
+  await page
+    .getByText("Historical verification details", { exact: true })
+    .click();
   await expect(
     page.getByText(
       "Historical profiles and documents are retained. They do not constitute external approval and are not Production prerequisites.",
@@ -1804,7 +1874,10 @@ test("external approval preserves authenticated historical document downloads th
   const [download] = await Promise.all([
     page.waitForEvent("download"),
     page
-      .getByRole("button", { name: "Download verification document", exact: true })
+      .getByRole("button", {
+        name: "Download verification document",
+        exact: true,
+      })
       .last()
       .click(),
   ]);

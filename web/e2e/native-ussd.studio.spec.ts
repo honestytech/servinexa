@@ -169,6 +169,34 @@ test("native USSD capability authors a persisted release candidate without expos
       await page
         .getByRole("button", { name: "Connect workspace", exact: true })
         .click();
+      await expect(
+        page.getByRole("button", {
+          name: "Sign out",
+          exact: true,
+          includeHidden: true,
+        }),
+      ).toBeEnabled();
+      if (
+        await page
+          .getByRole("region", { name: "Selected app workspace", exact: true })
+          .isVisible()
+      ) {
+        const navigation = page.getByRole("button", {
+          name: "Open navigation",
+          exact: true,
+        });
+        if (await navigation.isVisible()) await navigation.click();
+        const discard = (dialog: import("@playwright/test").Dialog) =>
+          dialog.accept();
+        page.once("dialog", discard);
+        try {
+          await page
+            .getByRole("button", { name: "Back to My apps", exact: true })
+            .click();
+        } finally {
+          page.off("dialog", discard);
+        }
+      }
       await page
         .getByRole("combobox", { name: "Environment", exact: true })
         .selectOption("production");

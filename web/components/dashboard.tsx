@@ -191,6 +191,7 @@ export default function Dashboard({
   const [developmentLogin, setDevelopmentLogin] = useState(!canonical);
   const [inspectorTab, setInspectorTab] = useState<"node" | "settings">("node");
   const [simulatorOpen, setSimulatorOpen] = useState(false);
+  const [realApiOpen, setRealApiOpen] = useState(false);
   const [inspectorVisible, setInspectorVisible] = useState(true);
   const [flowSettingsOpen, setFlowSettingsOpen] = useState(false);
   const [canvasEditing, setCanvasEditing] = useState(false);
@@ -198,6 +199,7 @@ export default function Dashboard({
   const [application, setApplication] = useState<Application | null>(null);
   useEffect(() => {
     setFlowSettingsOpen(false);
+    setRealApiOpen(false);
   }, [application?.id]);
   const [settingsDirty, setSettingsDirty] = useState(false);
   const editHistory = useEditHistory<{
@@ -1870,6 +1872,18 @@ export default function Dashboard({
                       {ui("Validate experience")}
                     </Button>
                   )}
+                  {api instanceof ControlWorkspace &&
+                    environment === "sandbox" && (
+                      <Button
+                        type="button"
+                        iconOnly={modernStudio}
+                        icon={<Network size={17} />}
+                        disabled={canvasEditing}
+                        onClick={() => setRealApiOpen(true)}
+                      >
+                        {ui("Real API testing")}
+                      </Button>
+                    )}
                   <DialogButton
                     lang={language}
                     className={modernStudio ? "secondary" : "primary"}
@@ -2204,7 +2218,9 @@ export default function Dashboard({
                           editHistory.canRedo
                         }
                         onEditingChange={setCanvasEditing}
-                        overlayOpen={flowSettingsOpen || simulatorOpen}
+                        overlayOpen={
+                          flowSettingsOpen || simulatorOpen || realApiOpen
+                        }
                       />
                     ) : (
                       <MenuGraph
@@ -2216,6 +2232,25 @@ export default function Dashboard({
                       />
                     )}
                   </section>
+                  {realApiOpen && api instanceof ControlWorkspace && (
+                    <Modal
+                      busy={false}
+                      aria-label={ui("Real API testing")}
+                      onClose={() => setRealApiOpen(false)}
+                    >
+                      <h2>{ui("Real API testing")}</h2>
+                      <p>
+                        {ui(
+                          "Configure your API in Flow settings > Integrations, map its inputs and outputs to your menu steps, then save and publish a Sandbox version. Choose the saved integration and version below to walk through the entire menu. Each real action requires your confirmation.",
+                        )}
+                      </p>
+                      <SandboxHttpIntegrations
+                        client={api.control}
+                        application={application.id}
+                        editable={editable && !busy}
+                      />
+                    </Modal>
+                  )}
                   {simulatorOpen && (
                     <Modal
                       busy={false}

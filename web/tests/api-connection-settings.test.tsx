@@ -33,7 +33,7 @@ const imported = compileOpenApi(
   specification.operations[0]!,
 ).connection;
 
-function fixture(enabled = true) {
+function fixture(enabled = true, selfService = false) {
   const client = {
     request: vi.fn(async (path: string) =>
       path.endsWith("/integrations")
@@ -42,6 +42,7 @@ function fixture(enabled = true) {
     ),
     sandboxHttpPolicy: vi.fn(async () => ({
       enabled,
+      self_service: selfService,
       origins: ["https://provider.test"],
       egress: [{ origin: "https://provider.test", addresses: ["8.8.8.8"] }],
     })),
@@ -51,6 +52,7 @@ function fixture(enabled = true) {
         name: string,
         capability: string,
         configuration: string,
+        _authorized?: true,
       ) =>
         ({
           id: "a".repeat(32),
@@ -175,6 +177,47 @@ it("saves a no-code base URL, authentication and field mapping without dispatchi
     expect(client.sandboxHttpTestResult).toHaveBeenCalledOnce(),
   );
   expect(client.sandboxHttpTest).toHaveBeenCalledOnce();
+  confirm.mockRestore();
+});
+
+it("allows a customer-owned HTTPS host without a manual allowlist only after authorization consent", async () => {
+  const { client, api } = fixture(true, true);
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  render(
+    <ApiConnectionSettings
+      client={api}
+      appId="owned-app"
+      document={document}
+      editable
+      imported={imported}
+      environment="sandbox"
+    />,
+  );
+  fireEvent.click(screen.getByText("Connection", { exact: true }));
+  await waitFor(() =>
+    expect(screen.getByLabelText("API base URL")).toBeEnabled(),
+  );
+  fireEvent.change(screen.getByLabelText("API base URL"), {
+    target: { value: "https://customer.example.test/v1" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Save API connection" }));
+  expect(client.configureHttp).not.toHaveBeenCalled();
+  await waitFor(() =>
+    expect(
+      screen.getByRole("button", { name: "Save API connection" }),
+    ).toBeEnabled(),
+  );
+  confirm.mockReturnValue(true);
+  fireEvent.click(screen.getByRole("button", { name: "Save API connection" }));
+  await waitFor(() => expect(client.configureHttp).toHaveBeenCalledOnce());
+  expect(client.configureHttp.mock.calls[0]?.[4]).toBe(true);
+  const saved = parseJson(client.configureHttp.mock.calls[0]![3]) as {
+    connector: { base_url: string };
+    egress?: unknown;
+  };
+  expect(saved.connector.base_url).toBe("https://customer.example.test/v1");
+  expect(saved.egress).toBeUndefined();
+  expect(client.sandboxHttpTest).not.toHaveBeenCalled();
   confirm.mockRestore();
 });
 

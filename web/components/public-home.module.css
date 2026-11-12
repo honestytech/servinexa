@@ -636,6 +636,28 @@
   );
 }
 
+.templateGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1.5rem;
+  margin-bottom: 1.5rem;
+}
+
+.quickStart {
+  margin-top: 2rem;
+  padding: clamp(1.25rem, 3vw, 2rem);
+  border: 1px solid var(--colorNeutralStroke2);
+  border-radius: var(--sx-radius-lg);
+}
+
+.quickStart > h3 {
+  margin: 0;
+}
+
+.quickStart > a {
+  margin-top: 1.5rem;
+}
+
 .useCase > .iconTile,
 .channelCard > .iconTile,
 .feature > .iconTile,
@@ -1318,6 +1340,7 @@
   }
 
   .grid,
+  .templateGrid,
   .billingGrid,
   .deploymentGrid,
   .assuranceGrid {

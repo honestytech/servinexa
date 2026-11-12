@@ -56,7 +56,9 @@ export function controlMessage(code: string): string {
     SANDBOX_TEST_CONFLICT:
       "This test ID already belongs to different inputs or integration scope. It cannot be reused for another request.",
     SANDBOX_TEST_ORIGIN_DENIED:
-      "Choose an operator-configured provider test origin and its exact public IPv4 pins.",
+      "Use an authorized public HTTPS test API supported by this Sandbox configuration.",
+    SANDBOX_API_AUTHORIZATION_REQUIRED:
+      "Confirm that you are authorized to connect this test API.",
     SANDBOX_CREDENTIAL_LIMIT:
       "The workspace Sandbox credential limit is reached. Remove an unused test credential.",
     SANDBOX_ONLY:
@@ -455,6 +457,7 @@ export class ControlClient {
     name: string,
     capability: string,
     configuration: string,
+    authorized?: true,
   ) {
     return this.request<ConnectIntegration>(
       `/connect/apps/${app}/integrations`,
@@ -464,6 +467,7 @@ export class ControlClient {
         capability,
         response: "{}",
         configuration,
+        ...(authorized === true ? { authorized: true } : {}),
       },
     );
   }

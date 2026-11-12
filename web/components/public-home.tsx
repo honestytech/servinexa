@@ -25,7 +25,6 @@ import {
   Search,
   Smartphone,
   Sun,
-  UserRound,
   X,
 } from "lucide-react";
 import { useLocale } from "../lib/i18n";
@@ -433,45 +432,78 @@ export default function PublicHome() {
           aria-labelledby="use-cases-title"
         >
           <p className={styles.eyebrow}>{t("BUILT AROUND EVERYDAY NEEDS")}</p>
-          <h2 id="use-cases-title">{t("What will you make easier?")}</h2>
+          <h2 id="use-cases-title">{t("Start with a useful template.")}</h2>
           <p className={styles.sectionIntro}>
             {t(
-              "Give people a clear path to request a service, share information or find an answer.",
+              "Six editable starters, each in English and French. Create your own Sandbox draft, then adapt it to your service.",
             )}
           </p>
-          <div className={styles.grid}>
+          <div className={styles.templateGrid}>
             {[
               {
-                icon: FileText,
-                title: "Service requests",
+                icon: MessagesSquare,
+                title: "Job alerts",
                 description:
-                  "Guide people through the details you need, with a clear next step instead of a confusing process.",
+                  "Build a subscription journey with currency, job domain and validity choices. Configure your own CDF and USD prices.",
                 steps: [
-                  "Choose a service",
+                  "Choose CDF or USD",
+                  "Choose a domain and validity",
+                  "Review the subscription summary",
+                ],
+              },
+              {
+                icon: FileText,
+                title: "Customer support",
+                description:
+                  "Collect a support category and issue description, then let the customer review the request before you connect a ticketing API.",
+                steps: [
+                  "Choose a support category",
                   "Describe the request",
                   "Review the details",
                 ],
               },
               {
-                icon: UserRound,
-                title: "Registration journeys",
+                icon: Layers,
+                title: "Appointment requests",
                 description:
-                  "Collect information one question at a time and help people understand what comes next.",
+                  "Guide customers through a service and preferred time. Connect your booking API before accepting real appointments.",
                 steps: [
-                  "Get started",
-                  "Share information",
-                  "See the next step",
+                  "Choose a service",
+                  "Choose a preferred time",
+                  "Review the appointment request",
                 ],
               },
               {
                 icon: Search,
-                title: "Status enquiries",
+                title: "Order status lookup",
                 description:
-                  "Design a reference-number journey with clear answers and a helpful fallback when information is unavailable.",
+                  "Start with a reference-number journey and status branches. Until your API is connected, the flow explains that status is unavailable.",
                 steps: [
                   "Enter a reference",
-                  "Follow your workflow",
-                  "Receive a response",
+                  "Connect your order API",
+                  "Route the returned status",
+                ],
+              },
+              {
+                icon: Layers,
+                title: "Offers and subscriptions",
+                description:
+                  "Currency, activation or deactivation, offers or bundles, daily to yearly plans and a payment review. Configure prices and connect your own APIs.",
+                steps: [
+                  "Choose an offer or service",
+                  "Activate or deactivate",
+                  "Review before payment",
+                ],
+              },
+              {
+                icon: FileText,
+                title: "Utility bill payment",
+                description:
+                  "Collect a billing reference, connect your bill lookup and route the result to payment review. Without an API, no bill or successful payment is invented.",
+                steps: [
+                  "Enter a billing reference",
+                  "Look up the bill with your API",
+                  "Review the payment method",
                 ],
               },
             ].map(({ icon: Icon, title, description, steps }) => (
@@ -495,12 +527,43 @@ export default function PublicHome() {
           </div>
           <p className={styles.exampleNote}>
             {t(
-              "Illustrative journeys, not preconfigured services. Channels and integrations depend on qualified connections.",
+              "Templates do not send job alerts, take payments, create tickets, book appointments or fetch orders. Connect and test your own APIs separately. Channels and integrations depend on qualified connections.",
             )}{" "}
             <a href="#channel-availability">
               {t("Check channel availability")}
             </a>
           </p>
+          <div className={styles.quickStart}>
+            <h3>{t("Your first template, step by step")}</h3>
+            <ol className={styles.useCaseSteps}>
+              <li>
+                {t("In Studio, choose Create app > Experience template.")}
+              </li>
+              <li>
+                {t(
+                  "Choose your language and starter, create the draft app, then Open workspace.",
+                )}
+              </li>
+              <li>
+                {t(
+                  "In Menu Studio > Saved drafts, select your template draft. Customize the steps and variables, apply each edit, then Save draft.",
+                )}
+              </li>
+              <li>
+                {t(
+                  "Open the phone simulator and walk through every branch with mock data.",
+                )}
+              </li>
+            </ol>
+            <p className={styles.exampleNote}>
+              {t(
+                "For Job alerts, replace the CDF and USD price placeholders before testing the subscription summary. No payment is executed.",
+              )}
+            </p>
+            <Button as="a" href="/signup" appearance="primary">
+              {t("Start with a template")}
+            </Button>
+          </div>
         </section>
 
         <section
@@ -522,44 +585,69 @@ export default function PublicHome() {
                 <h3>{t("Design in Studio")}</h3>
               </div>
               <Image
-                src="/images/studio-service-request.png"
+                src="/images/studio-job-alerts.png"
                 width={1134}
-                height={400}
+                height={710}
                 unoptimized
                 alt={t(
-                  "Actual Servinexa Studio canvas showing category, description, mock submission and result branches.",
+                  "Actual Servinexa Studio canvas showing the Job alerts template with readable currency, domain and validity steps.",
                 )}
               />
               <figcaption>
                 {t(
-                  "Actual Studio capture. Mock service request, shown in English.",
+                  "Actual Studio capture. Job alerts starter, shown in English. No payment or provider request is executed.",
                 )}{" "}
-                <a href="/images/studio-service-request.png">
+                <a href="/images/studio-job-alerts.png">
                   {t("View full-size capture")}
                 </a>
               </figcaption>
             </figure>
-            <div className={styles.productConversation}>
+            <figure className={styles.productCanvas}>
               <div className={styles.productBar}>
-                <MessageCircle size={20} aria-hidden="true" />
-                <h3>{t("Make each step clear")}</h3>
+                <Layers size={20} aria-hidden="true" />
+                <h3>{t("Choose your starting point")}</h3>
               </div>
-              <ol
-                className={styles.transcript}
-                aria-label={t("Illustrative service request conversation")}
-              >
-                <li>{t("What type of help do you need?")}</li>
-                <li className={styles.customerReply}>
-                  {t("Connection support")}
-                </li>
-                <li>{t("Describe your request.")}</li>
-                <li className={styles.customerReply}>
-                  {t("My connection is not working.")}
-                </li>
-                <li>{t("Review your details before continuing.")}</li>
-              </ol>
-              <p>{t("Illustrative conversation. Nothing is submitted.")}</p>
-            </div>
+              <Image
+                src="/images/studio-template-picker.png"
+                width={600}
+                height={828}
+                unoptimized
+                alt={t(
+                  "Actual Studio Create app dialog with the English Job alerts experience template selected.",
+                )}
+              />
+              <figcaption>
+                {t(
+                  "Actual template picker, shown in English. Each template creates an independent editable draft.",
+                )}{" "}
+                <a href="/images/studio-template-picker.png">
+                  {t("View full-size capture")}
+                </a>
+              </figcaption>
+            </figure>
+          </div>
+          <div className={styles.templateGrid}>
+            <article className={styles.useCase}>
+              <h3>{t("No-call simulation")}</h3>
+              <p>
+                {t(
+                  "Test menu choices, collected inputs and branches with mock data. The phone simulator never calls your API.",
+                )}
+              </p>
+            </article>
+            <article className={styles.useCase}>
+              <h3>{t("Real API workflow testing")}</h3>
+              <p>
+                {t(
+                  "When Sandbox HTTPS testing is enabled, connect a public API you are authorized to use without manual hostname approval. Run a published workflow with isolated test credentials. Confirm each real action; mapped API outputs drive the following branches.",
+                )}
+              </p>
+              <p>
+                {t(
+                  "Private-network APIs need a separately qualified connection. Sandbox API tests do not activate channels or Production.",
+                )}
+              </p>
+            </article>
           </div>
           <div className={styles.grid}>
             <Card className={styles.feature}>
