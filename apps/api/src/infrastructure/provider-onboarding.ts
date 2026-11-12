@@ -16,6 +16,13 @@ export const providerSlots: Record<ChannelProvider, string[]> = {
   meta_cloud: ["app_secret", "verify_token", "access_token"],
   whatsapp_bsp: ["api_key", "webhook_secret"],
 };
+export const requiredProviderSlots = (
+  connection: Pick<ProviderConnection, "provider" | "assets">,
+) =>
+  connection.provider === "whatsapp_bsp" &&
+  connection.assets.provider_id === "twilio"
+    ? ["webhook_secret"]
+    : providerSlots[connection.provider];
 const assetPatterns: Record<ChannelProvider, Record<string, RegExp>> = {
   ussd_xmlrpc: { service_key: /^[0-9]{1,16}$/ },
   meta_cloud: {
@@ -120,7 +127,7 @@ export class ProviderOnboarding {
             [tenant, application, id],
           )
         ).rows.map((row) => row.slot);
-        const missing = providerSlots[document!.provider].filter(
+        const missing = requiredProviderSlots(document!).filter(
           (slot) => !slots.includes(slot),
         );
         const issues = [

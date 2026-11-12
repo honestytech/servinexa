@@ -7,6 +7,7 @@ import {
   digest,
   parseExperience,
   type ExperienceDocument,
+  type InvocationRequest,
 } from "@servinexa/contracts";
 import {
   admitHybridRelease,
@@ -17,9 +18,250 @@ import {
   type HybridRelease,
   type HybridScope,
   type HybridRenewal,
+  type HybridPayload,
+  type HybridWebChatPermission,
+  verifyHybridWebChatPermission,
 } from "@servinexa/runtime";
 import { signHybrid } from "../../scripts/hybrid/crypto.ts";
 import { fixture } from "./fixtures.ts";
+
+test("per-action permission requires an actual root signature and exact machine, business, conversation and confirmed request until expiry", () => {
+  const f = fixture();
+  const scope = { ...f.scope, environment: "production" as const };
+  const trust = { ...f.trust, scope };
+  const payload: HybridPayload = {
+    ...f.payload,
+    business: {
+      kind: "servinexa.business-publication/1",
+      scope,
+      approvedAt: f.now - 1,
+      expiresAt: f.now + 50,
+      bindingId: "binding",
+      publicationId: f.release.publicationId,
+      fingerprint: f.release.provenanceDigest,
+      definitionDigest: digest(f.payload.experience),
+      capabilitiesDigest: digest([]),
+      enrollmentId: f.enrolled.enrollmentId,
+      releaseId: f.release.releaseId,
+      runtimeDigest: f.release.runtimeDigest,
+      machineKeyId: "a".repeat(64),
+      approvalRef: "approval",
+      marketProfileId: "market",
+      marketApprovalRef: "market-approval",
+      marketScopeDigest: digest({ runtime_placement: "hybrid" }),
+      workspaceApprovalRevision: 1,
+      activationRevision: 1,
+      authority: "managed-business-publication",
+      phonePolicy: "twilio-verify-per-action",
+      actionPolicyDigest: "b".repeat(64),
+    },
+  };
+  const request: InvocationRequest = {
+    invocation_id: "c".repeat(64),
+    execution_id: "execution",
+    definition_digest: digest(f.payload.experience),
+    node_id: "call",
+    ordinal: 1,
+    capability: { id: "owned.action", version: "1.0" },
+    capability_digest: "d".repeat(64),
+    inputs: { value: "confirmed input" },
+    input_digest: digest({ value: "confirmed input" }),
+    permission: "owned.action",
+    policy: { effect: "write", risk: "R1", confirmation_required: true },
+    confirmed: true,
+    max_attempts: 1,
+  };
+  const permission: HybridWebChatPermission = {
+    kind: "servinexa.hybrid-web-chat-permission/1",
+    scope,
+    enrollmentId: f.enrolled.enrollmentId,
+    releaseId: f.release.releaseId,
+    runtimeDigest: trust.runtimeDigest,
+    machineKeyId: payload.business!.machineKeyId,
+    businessDigest: digest(payload.business),
+    actionPolicyDigest: payload.business!.actionPolicyDigest!,
+    conversationId: "private-customer",
+    invocationId: request.invocation_id,
+    requestDigest: digest(request),
+    inputDigest: request.input_digest,
+    phoneDigest: "e".repeat(64),
+    verificationRevision: 1,
+    issuedAt: f.now,
+    expiresAt: f.now + 30,
+  };
+  const verify = (grant: unknown, pending = request, at = f.now) =>
+    verifyHybridWebChatPermission(
+      grant,
+      trust,
+      payload,
+      f.enrolled.enrollmentId,
+      f.release.releaseId,
+      "private-customer",
+      pending,
+      at,
+    );
+  const valid = signHybrid(permission, f.root.privateKey);
+  assert.doesNotThrow(() => verify(valid));
+  assert.throws(() => verify(valid, { ...request, confirmed: false }));
+  assert.throws(() =>
+    verify(valid, { ...request, inputs: { value: "changed" } }),
+  );
+  assert.throws(() => verify(valid, request, f.now + 30));
+  assert.throws(() =>
+    verify(signHybrid(permission, generateKeyPairSync("ed25519").privateKey)),
+  );
+  for (const change of [
+    { conversationId: "other-customer" },
+    { invocationId: "f".repeat(64) },
+    { inputDigest: "f".repeat(64) },
+    { machineKeyId: "f".repeat(64) },
+    { businessDigest: "f".repeat(64) },
+    { actionPolicyDigest: "f".repeat(64) },
+    { scope: { ...scope, tenantId: "other-tenant" } },
+    { releaseId: "other-release" },
+    { enrollmentId: "other-enrollment" },
+    { runtimeDigest: "f".repeat(64) },
+    { issuedAt: f.now + 1 },
+    { expiresAt: f.now + 31 },
+    { phoneDigest: permission.phoneDigest + "\n" },
+  ])
+    assert.throws(() =>
+      verify(signHybrid({ ...permission, ...change }, f.root.privateKey)),
+    );
+});
+
+test("business provenance requires exact signed definition/capability/release scope, current expiry and authenticated enrolled machine context", () => {
+  const f = fixture();
+  const scope = { ...f.scope, environment: "production" as const };
+  const trust = { ...f.trust, scope };
+  const enrolled = signHybrid({ ...f.enrolled, scope }, f.root.privateKey);
+  const authority = signHybrid({ ...f.auth, scope }, f.root.privateKey);
+  const initial = updateHybridAuthority(
+    enrolled,
+    authority,
+    null,
+    trust,
+    f.now,
+  );
+  const payload: HybridPayload = {
+    ...f.payload,
+    business: {
+      kind: "servinexa.business-publication/1",
+      scope,
+      approvedAt: f.now - 1,
+      expiresAt: f.now + 50,
+      bindingId: "synthetic-binding",
+      publicationId: f.release.publicationId,
+      fingerprint: f.release.provenanceDigest,
+      definitionDigest: digest(f.payload.experience),
+      capabilitiesDigest: digest([]),
+      enrollmentId: f.enrolled.enrollmentId,
+      releaseId: f.release.releaseId,
+      runtimeDigest: f.release.runtimeDigest,
+      machineKeyId: "a".repeat(64),
+      approvalRef: "synthetic-business",
+      marketProfileId: "synthetic-market",
+      marketApprovalRef: "synthetic-market-approval",
+      marketScopeDigest: digest({ runtime_placement: "hybrid" }),
+      workspaceApprovalRevision: 1,
+      activationRevision: 1,
+      authority: "managed-business-publication",
+      phonePolicy: "no-end-user-authority",
+    },
+  };
+  const release = (source: HybridPayload) =>
+    signHybrid(
+      {
+        ...f.release,
+        scope,
+        expiresAt: f.now + 50,
+        payloadDigest: digest(source),
+      },
+      f.releaseKey.privateKey,
+    );
+  const state = admitHybridRelease(
+    enrolled,
+    initial,
+    release(payload),
+    payload,
+    trust,
+    f.now,
+  );
+  assert.throws(() =>
+    authorizeHybridExecution(enrolled, state, payload, trust, f.now),
+  );
+  assert.throws(() =>
+    authorizeHybridExecution(
+      enrolled,
+      state,
+      payload,
+      trust,
+      f.now,
+      "b".repeat(64),
+    ),
+  );
+  assert.equal(
+    authorizeHybridExecution(
+      enrolled,
+      state,
+      payload,
+      trust,
+      f.now,
+      "a".repeat(64),
+    ).active!.payload.releaseId,
+    f.release.releaseId,
+  );
+  assert.throws(() =>
+    authorizeHybridExecution(
+      enrolled,
+      state,
+      payload,
+      trust,
+      f.now + 50,
+      "a".repeat(64),
+    ),
+  );
+  for (const change of [
+    { definitionDigest: "b".repeat(64) },
+    { capabilitiesDigest: "c".repeat(64) },
+    { fingerprint: "d".repeat(64) },
+    { releaseId: "other-release" },
+    { publicationId: "other-version" },
+    { enrollmentId: "other-enrollment" },
+    { runtimeDigest: "e".repeat(64) },
+    { scope: { ...scope, tenantId: "other-tenant" } },
+    { phonePolicy: "verified-phone" as never },
+  ]) {
+    const changed = {
+      ...payload,
+      business: { ...payload.business!, ...change },
+    };
+    assert.throws(() =>
+      admitHybridRelease(
+        enrolled,
+        initial,
+        release(changed),
+        changed,
+        trust,
+        f.now,
+      ),
+    );
+  }
+  const changedDefinition = {
+    ...payload,
+    experience: { ...payload.experience, name: "Unapproved replacement" },
+  };
+  assert.throws(() =>
+    admitHybridRelease(
+      enrolled,
+      initial,
+      release(changedDefinition),
+      changedDefinition,
+      trust,
+      f.now,
+    ),
+  );
+});
 
 test("admits exact release, verifies every execution, rejects tampering and replay", () => {
   const f = fixture();

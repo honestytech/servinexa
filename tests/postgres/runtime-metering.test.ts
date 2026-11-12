@@ -44,7 +44,7 @@ describe("atomic managed conversation admission on owned PostgreSQL", () => {
   });
   async function fixture(
     changes: Partial<CommercialPlan> = {},
-    channel: "web_chat" | "ussd" = "web_chat",
+    channel: "web_chat" | "ussd" | "whatsapp" = "web_chat",
   ) {
     const tenant = identifier(),
       application = identifier(),
@@ -122,7 +122,7 @@ describe("atomic managed conversation admission on owned PostgreSQL", () => {
         application_id: application,
         binding: bindingDocument,
         version: { id: version },
-        channel: "web_chat",
+        channel: channel === "whatsapp" ? "whatsapp" : "web_chat",
         owner: "synthetic-owner",
         locale: "en",
         started_at: clock.now,
@@ -169,35 +169,38 @@ describe("atomic managed conversation admission on owned PostgreSQL", () => {
       websiteRow,
     };
   }
-  it("admits exactly the last included conversation across competing sessions", async () => {
-    const f = await fixture();
-    const results = await Promise.allSettled(
-      Array.from({ length: 6 }, () => f.save(f.session())),
-    );
-    expect(
-      results.filter((entry) => entry.status === "fulfilled"),
-    ).toHaveLength(1);
-    expect(
-      results.filter((entry) => entry.status === "rejected"),
-    ).toMatchObject(
-      Array.from({ length: 5 }, () => ({
-        reason: { code: "BILLING_ALLOWANCE_EXHAUSTED" },
-      })),
-    );
-    expect(await f.totals()).toMatchObject({
-      quantity: "1",
-      managed_quantity: "1",
-    });
-    expect((await f.usage()).items).toHaveLength(1);
-    expect(
-      (
-        await pool.query(
-          "SELECT id FROM connect_channel_sessions WHERE tenant_id=$1",
-          [f.tenant],
-        )
-      ).rows,
-    ).toHaveLength(1);
-  });
+  it.each(["web_chat", "whatsapp"] as const)(
+    "admits exactly the last included %s conversation across competing sessions",
+    async (channel) => {
+      const f = await fixture({}, channel);
+      const results = await Promise.allSettled(
+        Array.from({ length: 6 }, () => f.save(f.session())),
+      );
+      expect(
+        results.filter((entry) => entry.status === "fulfilled"),
+      ).toHaveLength(1);
+      expect(
+        results.filter((entry) => entry.status === "rejected"),
+      ).toMatchObject(
+        Array.from({ length: 5 }, () => ({
+          reason: { code: "BILLING_ALLOWANCE_EXHAUSTED" },
+        })),
+      );
+      expect(await f.totals()).toMatchObject({
+        quantity: "1",
+        managed_quantity: "1",
+      });
+      expect((await f.usage()).items).toHaveLength(1);
+      expect(
+        (
+          await pool.query(
+            "SELECT id FROM connect_channel_sessions WHERE tenant_id=$1",
+            [f.tenant],
+          )
+        ).rows,
+      ).toHaveLength(1);
+    },
+  );
   it("meters one native USSD session atomically, not its turns or retries, and fences purged-session replay", async () => {
     const f = await fixture({}, "ussd");
     const store = new PostgresUssdStore(pool, () => f.clock.now, f.meter);

@@ -63,23 +63,24 @@ export type ProductionAdmission = "new_conversation" | "admitted_conversation";
 export function productionPublication(publication: ChannelPublication) {
   const { binding, version } = publication;
   const definition = parseExperience(parseJson(version.definition));
-  const nativeUssd = binding.channel === "ussd";
+  const nativeChannel = ["ussd", "whatsapp"].includes(binding.channel);
+  const hybridHttp = binding.channel === "web_chat" && binding.runtime_placement === "hybrid";
   const capabilities = parseJson(version.capabilities);
   const nativeCapabilities =
-    nativeUssd &&
+    (nativeChannel || hybridHttp) &&
     Array.isArray(capabilities) &&
     capabilities.length <= 64 &&
     capabilities.every(
       (item) => parseCapability(item).execution.kind === "http",
     );
   if (
-    (!nativeUssd && binding.channel !== "web_chat") ||
+    (!nativeChannel && binding.channel !== "web_chat") ||
     binding.execution_mode !== "production" ||
     !binding.enabled ||
     binding.local_active ||
     binding.version_id !== version.id ||
     Object.keys(binding.responses ?? {}).length ||
-    (nativeUssd
+    (nativeChannel || hybridHttp
       ? !nativeCapabilities ||
         Object.values(definition.nodes).some(
           (node) =>
@@ -88,6 +89,7 @@ export function productionPublication(publication: ChannelPublication) {
       : canonicalJson(capabilities) !== "[]" ||
         Object.keys(definition.capability_refs).length ||
         Object.values(definition.nodes).some((node) => node.type === "action"))
+    || (binding.runtime_placement !== undefined && !hybridHttp)
   )
     throw new ControlRejected(409, "PRODUCTION_PUBLICATION_UNSUPPORTED");
 }

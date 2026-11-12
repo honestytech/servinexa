@@ -49,6 +49,7 @@ export async function registerChannels(
             version_id: identifier,
             name: { type: "string", minLength: 1, maxLength: 120 },
             account_id: providerId,
+            runtime_placement: { const: "hybrid" },
             sandbox_http: object({
               confirmed: { const: true },
               integration_id: identifier,
@@ -97,6 +98,7 @@ export async function registerChannels(
           translations?: ChannelTranslations;
           account_id?: string;
           sandbox_http?: { confirmed: true; integration_id: string };
+          runtime_placement?: "hybrid";
         },
       ),
   );

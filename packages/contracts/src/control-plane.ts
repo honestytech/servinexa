@@ -7,6 +7,7 @@ export interface ControlIdentity {
   production_allowed: boolean;
   session_expires_at?: number;
   native_ussd_configured?: true;
+  native_whatsapp_configured?: true;
 }
 export interface ProductionGrant {
   binding_id: string;
@@ -147,6 +148,7 @@ export interface ConnectIntegration {
   execution_enabled: false;
 }
 export interface ChannelBinding {
+  runtime_placement?: "hybrid";
   sandbox_http?: {
     integration_id: string;
     fingerprint: string;

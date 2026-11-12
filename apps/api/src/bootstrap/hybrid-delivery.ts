@@ -17,6 +17,8 @@ import { FileHybridDeliveryRepository } from "../infrastructure/hybrid-repositor
 import { ControlHybridPublications } from "../infrastructure/hybrid-publications.js";
 import { Ed25519HybridSigning } from "../infrastructure/hybrid-signing.js";
 import { registerHybridDelivery } from "../http/hybrid-delivery.js";
+import { ConfiguredHybridBusinessPolicy } from "../application/hybrid-business.js";
+import type { CommercialMarketPolicyCatalog } from "../application/commercial-market-catalog.js";
 
 function protectedFile(path: string, maximum: number, secret: boolean) {
   const stat = lstatSync(path);
@@ -49,6 +51,7 @@ export type HybridDeliveryDependencies = Pick<
   commercial?: HybridDeliveryPorts["commercial"] | undefined;
   control: Pick<ControlRepository, "workspace">;
   identity: Pick<ControlVerifier, "verify">;
+  marketCatalog?: CommercialMarketPolicyCatalog;
 };
 
 /** Separate TLS socket; construction never opens a listener or provisions keys. */
@@ -65,6 +68,10 @@ export function createHybridDelivery(
     throw new Error("Bounded hybrid concurrency required");
   if (!dependencies.commercial)
     throw new Error("Hybrid delivery requires existing commercial admission");
+  if (config.business && !dependencies.marketCatalog)
+    throw new Error(
+      "Hybrid business delivery requires current market eligibility",
+    );
   const directory = lstatSync(config.storeDirectory);
   if (
     !directory.isDirectory() ||
@@ -81,6 +88,15 @@ export function createHybridDelivery(
     },
   );
   const service = new HybridDeliveryService({
+    ...(config.business
+      ? {
+          business: new ConfiguredHybridBusinessPolicy(
+            config.business,
+            dependencies.marketCatalog!,
+            dependencies.clock,
+          ),
+        }
+      : {}),
     production: dependencies.production,
     commercial: dependencies.commercial,
     clock: dependencies.clock,

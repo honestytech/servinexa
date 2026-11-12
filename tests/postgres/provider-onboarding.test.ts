@@ -284,6 +284,50 @@ describe("owned PostgreSQL provider onboarding", () => {
     ).toBe(false);
   });
   it.each([
+    { vendor: "twilio", missing: [] },
+    { vendor: "owned-provider", missing: ["api_key"] },
+  ])(
+    "requires the actual $vendor transport credentials",
+    async ({ vendor, missing }) => {
+      const connection = id();
+      const assets = { provider_id: vendor, account_id: "AC" + "1".repeat(32) };
+      await service.save(actor, app, connection, {
+        ...change(),
+        provider: "whatsapp_bsp",
+        assets,
+      });
+      const saved = await service.credential(
+        actor,
+        app,
+        connection,
+        1,
+        "webhook_secret",
+        "owned-synthetic-auth-token",
+      );
+      expect(await service.readiness(actor, app, connection)).toMatchObject({
+        configuration_ready: missing.length === 0,
+        missing_credentials: missing,
+        execution_enabled: false,
+      });
+      const result = new PostgresProviderSecrets(pool, key, clock).resolve(
+        {
+          tenant,
+          application: app,
+          connection,
+          revision: saved.revision,
+          environment: "sandbox",
+        },
+        "webhook_secret",
+        { provider: "whatsapp_bsp", assets },
+      );
+      if (missing.length)
+        await expect(result).rejects.toMatchObject({
+          code: "PROVIDER_RUNTIME_SCOPE_DENIED",
+        });
+      else await expect(result).resolves.toBe("owned-synthetic-auth-token");
+    },
+  );
+  it.each([
     {
       provider: "meta_cloud" as const,
       assets: {

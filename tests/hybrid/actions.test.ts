@@ -423,6 +423,53 @@ test("packaged governed operation: confirmation, exact machine authority, pinned
       2,
     );
     assert.notDeepEqual(readState().checkpoint.outcome.state, firstId);
+    const acknowledgement = {
+      kind: "servinexa.hybrid-usage-ack/1",
+      scope: f.scope,
+      enrollmentId: f.enrollment.payload.enrollmentId,
+      exportDigest: digest(firstUsage),
+      receiptId: "synthetic-central-receipt",
+      acceptedAt: Math.floor(Date.now() / 1000),
+      purpose: "nonbillable-telemetry",
+      acceptedEventIds: firstUsage.payload.events.map(
+        (event: { eventId: string }) => event.eventId,
+      ),
+    };
+    const exportedPath = join(output, "usage-export.json");
+    for (const refused of [
+      signHybrid(acknowledgement, machine.privateKey),
+      signHybrid(
+        { ...acknowledgement, exportDigest: "0".repeat(64) },
+        f.root.privateKey,
+      ),
+      signHybrid(
+        { ...acknowledgement, acceptedEventIds: [] },
+        f.root.privateKey,
+      ),
+    ]) {
+      await assert.rejects(
+        invoke("usage-ack", exportedPath, file("refused-ack.json", refused)),
+      );
+      assert.equal(readState().conversationUsage.length, 2);
+    }
+    const ackPath = file(
+      "accepted-ack.json",
+      signHybrid(acknowledgement, f.root.privateKey),
+    );
+    assert.equal(
+      (await invoke("usage-ack", exportedPath, ackPath)).removedEvents,
+      1,
+    );
+    assert.equal(readState().conversationUsage.length, 1);
+    assert.equal(
+      (await invoke("usage-ack", exportedPath, ackPath)).removedEvents,
+      0,
+    );
+    assert.equal(
+      (await invoke("usage", configuration, machineFile)).report.payload.events
+        .length,
+      1,
+    );
     // Use a separate owned installation for an actual process death after the remote mutation.
     const crashState = join(output, "crash-state.json");
     execFileSync(process.execPath, [

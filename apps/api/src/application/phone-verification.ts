@@ -59,6 +59,18 @@ export class PhoneVerification {
     private readonly provider: PhoneVerificationProvider,
     private readonly clock: () => number,
   ) {}
+  async verified(
+    scope: PhoneVerificationScope, request: InvocationRequest, state: PhoneVerificationState | undefined,
+  ) {
+    if (scope.mock || !state || state.step !== "approved" || state.request !== digest(request) ||
+      state.expires_at <= this.clock() || !state.sealed)
+      throw new ControlRejected(403, "PHONE_VERIFICATION_REQUIRED");
+    const credentials = await this.store.configuration(scope);
+    const proof = this.store.open<Proof>(scope, state.request, state.sealed);
+    if (credentials.revision !== state.revision || !proof.approved || !internationalPhone(proof.phone))
+      throw new ControlRejected(403, "PHONE_VERIFICATION_REQUIRED");
+    return { ...proof, revision: state.revision, expires_at: state.expires_at };
+  }
 
   async require(
     scope: PhoneVerificationScope,

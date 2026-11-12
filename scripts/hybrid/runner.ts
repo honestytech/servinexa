@@ -11,7 +11,12 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { createPrivateKey, randomUUID } from "node:crypto";
+import {
+  createPrivateKey,
+  createPublicKey,
+  randomBytes,
+  randomUUID,
+} from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { canonicalJson, digest, parseJson } from "@servinexa/contracts";
 import {
@@ -22,6 +27,10 @@ import {
   TransitionEngine,
   updateHybridAuthority,
   renewHybridEnrollment,
+  isHybridEnvelope,
+  type HybridWebChatRequest,
+  type HybridWebChatPermission,
+  type HybridWebChatUsageReceipt,
   type HybridAuthority,
   type HybridDeliveryRequest,
   type HybridRenewalBundle,
@@ -50,8 +59,15 @@ import {
 } from "./crypto.ts";
 import { fileInventory, hashBytes } from "./package.ts";
 import { retrieveHybrid } from "./retrieve.ts";
+import {
+  acknowledgeSettlement,
+  settlementAuthority,
+  type PendingHybridConversation,
+} from "./settlement.ts";
+import { sendHybridWebChat } from "./web-chat.ts";
+import type { LocalJournalState } from "./local-journal.ts";
 
-type Installation = {
+export type Installation = {
   version: 1;
   enrollment: HybridEnvelope<HybridEnrollment>;
   state: HybridState;
@@ -69,6 +85,22 @@ type Installation = {
     releaseId: string;
     startedAt: number;
   }[];
+  billableConversations?: PendingHybridConversation[];
+  webChat?: {
+    conversationId: string;
+    sessionSecret: string;
+    sequence: number;
+    view?: {
+      revision: number;
+      invocation_status: string | null;
+      outcome: Exclude<TransitionOutcome, { status: "error" }>;
+    };
+    permission?: HybridEnvelope<HybridWebChatPermission> | null;
+    journal?: LocalJournalState;
+    expiresAt?: number;
+    localConsumed?: Record<string, string>;
+    acknowledgements?: Record<string, string>;
+  };
 };
 const MAX_FILE = 1024 * 1024;
 function read<T>(path: string): T {
@@ -76,6 +108,202 @@ function read<T>(path: string): T {
   if (!stat.isFile() || stat.size > MAX_FILE)
     throw new Error("Invalid or oversized local input");
   return parseJson(readFileSync(path, "utf8")) as T;
+}
+/** Canonical workflow and HTTP execution live in this extracted customer process. */
+export async function runHybridWebChat(
+  args: string[],
+  packageRoot: string,
+  fixture?: { certificate: string },
+) {
+  const [
+    trustPath,
+    statePath,
+    policyPath,
+    machinePath,
+    operationPath,
+    localPath,
+    caPath,
+  ] = args;
+  if (
+    !trustPath ||
+    !statePath ||
+    !policyPath ||
+    !machinePath ||
+    !operationPath ||
+    !localPath ||
+    args.length > 7 ||
+    (fixture && process.env.NODE_ENV !== "test")
+  )
+    throw new Error(
+      "WebChat requires trust, state, approved policy, enrolled key, private user operation and local configuration",
+    );
+  const { trust, stateFile, lock } = context(trustPath, statePath, packageRoot);
+  mkdirSync(lock, { mode: 0o700 });
+  try {
+    const installation = installed(stateFile),
+      now = Math.floor(Date.now() / 1000);
+    if (
+      !installation.payload ||
+      !installation.state.active ||
+      installation.payload.business?.phonePolicy !== "twilio-verify-per-action"
+    )
+      throw new Error("Approved hybrid WebChat publication required");
+    const key = createPrivateKey(
+      privateActionFile(machinePath, packageRoot, 8192),
+    );
+    const machineKeyId = publicKeyId(
+      createPublicKey(key.export({ type: "pkcs8", format: "pem" })),
+    );
+    installation.state = authorizeHybridExecution(
+      installation.enrollment,
+      installation.state,
+      installation.payload,
+      trust,
+      now,
+      machineKeyId,
+    );
+    const policy = parseJson(
+      privateActionFile(policyPath, packageRoot),
+    ) as unknown as Record<string, unknown>;
+    if (
+      !policy ||
+      typeof policy !== "object" ||
+      Array.isArray(policy) ||
+      digest(policy) !== installation.payload.business.actionPolicyDigest ||
+      typeof policy.brokerOrigin !== "string"
+    )
+      throw new Error("Exact signed private WebChat broker policy required");
+    const operation = parseJson(
+      privateActionFile(operationPath, packageRoot),
+    ) as unknown as Record<string, unknown>;
+    if (
+      !operation ||
+      typeof operation !== "object" ||
+      Array.isArray(operation) ||
+      Object.keys(operation).sort().join(",") !== "input,operation" ||
+      ![
+        "open",
+        "input",
+        "confirm",
+        "phone",
+        "execute",
+        "status",
+        "recover",
+      ].includes(String(operation.operation))
+    )
+      throw new Error("Invalid private user operation");
+    if (!installation.webChat) {
+      if (operation.operation !== "open")
+        throw new Error("Open a private WebChat session first");
+      installation.webChat = {
+        conversationId: randomUUID(),
+        sessionSecret: randomBytes(32).toString("base64url"),
+        sequence: 0,
+      };
+    }
+    const session = installation.webChat;
+    const send = async (
+      controlOperation: HybridWebChatRequest["operation"],
+      input: unknown,
+    ) => {
+      const at = Math.floor(Date.now() / 1000),
+        sequence = session.sequence + 1;
+      if (!Number.isSafeInteger(sequence))
+        throw new Error("Private WebChat sequence exhausted");
+      const envelope = signHybrid<HybridWebChatRequest>(
+        {
+          kind: "servinexa.hybrid-web-chat-request/1",
+          scope: trust.scope,
+          enrollmentId: installation.enrollment.payload.enrollmentId,
+          releaseId: installation.state.active!.payload.releaseId,
+          runtimeDigest: trust.runtimeDigest,
+          conversationId: session.conversationId,
+          sessionSecret: session.sessionSecret,
+          sequence,
+          issuedAt: at,
+          expiresAt: at + 30,
+          operation: controlOperation,
+          input,
+        },
+        key,
+      );
+      session.sequence = sequence;
+      persist(stateFile, installation);
+      const response = await sendHybridWebChat(
+        String(policy.brokerOrigin),
+        envelope,
+        caPath ? privateActionFile(caPath, packageRoot, 65536) : undefined,
+      );
+      if (
+        !isHybridEnvelope(response) ||
+        response.keyId !== trust.rootKeyId ||
+        !trust.verify(
+          trust.rootKeyId,
+          canonicalJson(response.payload),
+          response.signature,
+        )
+      )
+        throw new Error("Trusted private WebChat reply required");
+      const reply = response.payload as {
+        kind: string;
+        scope: unknown;
+        conversationId: string;
+        sequence: number;
+        requestDigest: string;
+        result: {
+          lifecycle: "live" | "terminal" | "unresolved";
+          permission: NonNullable<Installation["webChat"]>["permission"];
+          usage: HybridWebChatUsageReceipt;
+          expiresAt: number;
+          consumption: {
+            permissionDigest: string;
+            requestDigest: string;
+            invocationId: string;
+            expiresAt: number;
+          } | null;
+          phone: unknown;
+        };
+      };
+      if (
+        reply.kind !== "servinexa.hybrid-web-chat-response/1" ||
+        canonicalJson(reply.scope) !== canonicalJson(trust.scope) ||
+        reply.conversationId !== session.conversationId ||
+        reply.sequence !== sequence ||
+        reply.requestDigest !== digest(envelope) ||
+        !reply.result
+      )
+        throw new Error("Private WebChat reply scope mismatch");
+      if (
+        reply.result.usage?.kind !==
+          "servinexa.hybrid-online-conversation-receipt/1" ||
+        reply.result.usage.metric !== "conversation" ||
+        reply.result.usage.quantity !== "1" ||
+        typeof reply.result.usage.usageId !== "string" ||
+        typeof reply.result.usage.sourceDigest !== "string"
+      )
+        throw new Error(
+          "Signed durable online conversation usage receipt required",
+        );
+      session.expiresAt = reply.result.expiresAt;
+      persist(stateFile, installation);
+      return reply.result;
+    };
+    const { executeLocalHybridWebChat } = await import("./local-web-chat.ts");
+    return await executeLocalHybridWebChat({
+      installation,
+      packageRoot,
+      localPath,
+      policy,
+      trust,
+      machineKeyId,
+      operation,
+      send,
+      persist: () => persist(stateFile, installation),
+      ...(fixture ? { fixture } : {}),
+    });
+  } finally {
+    rmdirSync(lock);
+  }
 }
 function persist(path: string, installation: Installation) {
   const text = canonicalJson(installation, false);
@@ -122,6 +350,99 @@ function hasSession(installation: Installation) {
     installation.checkpoint &&
     installation.checkpoint.outcome.status !== "completed"
   );
+}
+function acknowledgeUsage(
+  installation: Installation,
+  exported: unknown,
+  acknowledgement: unknown,
+  trust: ReturnType<typeof loadHybridTrust>,
+  now: number,
+) {
+  const exact = (
+    value: unknown,
+    fields: string,
+  ): value is Record<string, unknown> =>
+    !!value &&
+    typeof value === "object" &&
+    !Array.isArray(value) &&
+    Object.keys(value).sort().join(",") === fields.split(",").sort().join(",");
+  if (
+    !exact(exported, "keyId,signature,payload") ||
+    !exact(exported.payload, "kind,scope,enrollmentId,metric,purpose,events") ||
+    !exact(acknowledgement, "keyId,signature,payload") ||
+    !exact(
+      acknowledgement.payload,
+      "kind,scope,enrollmentId,exportDigest,receiptId,acceptedAt,purpose,acceptedEventIds",
+    )
+  )
+    throw new Error("Invalid hybrid usage acknowledgement");
+  const report = exported.payload;
+  const ack = acknowledgement.payload;
+  if (
+    acknowledgement.keyId !== trust.rootKeyId ||
+    typeof acknowledgement.signature !== "string" ||
+    !/^[A-Za-z0-9_-]{86}$(?![\s\S])/.test(acknowledgement.signature) ||
+    !trust.verify(
+      trust.rootKeyId,
+      canonicalJson(ack),
+      acknowledgement.signature,
+    ) ||
+    ack.kind !== "servinexa.hybrid-usage-ack/1" ||
+    report.kind !== "servinexa.hybrid-usage/1" ||
+    report.metric !== "conversation" ||
+    report.purpose !== "nonbillable-telemetry" ||
+    ack.purpose !== "nonbillable-telemetry" ||
+    canonicalJson(ack.scope) !== canonicalJson(trust.scope) ||
+    canonicalJson(report.scope) !== canonicalJson(trust.scope) ||
+    ack.enrollmentId !== installation.enrollment.payload.enrollmentId ||
+    report.enrollmentId !== ack.enrollmentId ||
+    ack.exportDigest !== digest(exported) ||
+    typeof ack.receiptId !== "string" ||
+    !/^[A-Za-z0-9_.:-]{1,128}$(?![\s\S])/.test(ack.receiptId) ||
+    typeof ack.acceptedAt !== "number" ||
+    !Number.isSafeInteger(ack.acceptedAt) ||
+    ack.acceptedAt < 0 ||
+    ack.acceptedAt > now ||
+    !Array.isArray(report.events) ||
+    report.events.length > 256 ||
+    !Array.isArray(ack.acceptedEventIds)
+  )
+    throw new Error("Untrusted hybrid usage acknowledgement");
+  const events = new Map<string, unknown>();
+  for (const event of report.events) {
+    if (
+      !exact(event, "eventId,executionId,releaseId,startedAt") ||
+      typeof event.eventId !== "string" ||
+      events.has(event.eventId)
+    )
+      throw new Error("Invalid acknowledged hybrid usage export");
+    events.set(event.eventId, event);
+  }
+  if (canonicalJson(ack.acceptedEventIds) !== canonicalJson([...events.keys()]))
+    throw new Error("Incomplete hybrid usage acknowledgement");
+  const current = installation.conversationUsage ?? [];
+  if (
+    !Array.isArray(current) ||
+    current.length > 256 ||
+    new Set(current.map((event) => event.eventId)).size !== current.length ||
+    current.some(
+      (event) =>
+        events.has(event.eventId) &&
+        canonicalJson(events.get(event.eventId)) !== canonicalJson(event),
+    )
+  )
+    throw new Error("Conflicting local hybrid usage ledger");
+  const remaining = current.filter((event) => !events.has(event.eventId));
+  installation.conversationUsage = remaining;
+  return {
+    command: "usage-ack",
+    status: "acknowledged",
+    releaseId: installation.state.active?.payload.releaseId ?? null,
+    authoritySequence: installation.state.authority.payload.sequence,
+    removedEvents: current.length - remaining.length,
+    remainingEvents: remaining.length,
+    receiptId: ack.receiptId,
+  };
 }
 function renew(
   installation: Installation,
@@ -236,6 +557,13 @@ export async function synchronizeHybrid(
       "no-release";
     if (delivery.release !== null) {
       if (!delivery.payload) throw new Error("Missing delivered payload");
+      if (
+        delivery.payload.business &&
+        delivery.payload.business.machineKeyId !== envelope.keyId
+      )
+        throw new Error(
+          "Business delivery belongs to another enrolled machine",
+        );
       if (digest(delivery.release) === digest(installation.state.active)) {
         authorizeHybridExecution(
           installation.enrollment,
@@ -243,6 +571,7 @@ export async function synchronizeHybrid(
           delivery.payload,
           trust,
           admittedAt,
+          envelope.keyId,
         );
         releaseStatus = "unchanged";
       } else {
@@ -432,7 +761,7 @@ export function runHybrid(args: string[], packageRoot: string) {
   const [command, trustPath, statePath, ...inputs] = args;
   if (!command || !trustPath || !statePath)
     throw new Error(
-      "Usage: runner.ts enroll|renew|refresh|install|start|step|status|authorize|execute|usage <public-trust.json> <state.json> [input files]",
+      "Usage: runner.ts enroll|renew|refresh|install|start|start-billable|step|status|authorize|execute|usage|usage-ack|usage-billable|usage-billable-ack <public-trust.json> <state.json> [input files]",
     );
   const { trust, stateFile, lock } = context(trustPath, statePath, packageRoot);
   mkdirSync(lock, { mode: 0o700 });
@@ -483,6 +812,81 @@ export function runHybrid(args: string[], packageRoot: string) {
         );
         installation.payload = payload;
         installation.checkpoint = null;
+      } else if (command === "usage-billable-ack" && inputs.length === 2) {
+        const queue = installation.billableConversations ?? [];
+        const remaining = acknowledgeSettlement(
+          queue,
+          read<unknown>(inputs[0]!),
+          read<unknown>(inputs[1]!),
+          trust,
+          installation.enrollment.payload.enrollmentId,
+          now,
+        );
+        installation.billableConversations = remaining;
+        persist(stateFile, installation);
+        return {
+          command,
+          status: "acknowledged",
+          releaseId: installation.state.active?.payload.releaseId ?? null,
+          authoritySequence: installation.state.authority.payload.sequence,
+          removedEvents: queue.length - remaining.length,
+          remainingEvents: remaining.length,
+        };
+      } else if (command === "usage-billable" && inputs.length === 2) {
+        if (!installation.payload || !installation.state.active)
+          throw new Error("No business publication");
+        const key = createPrivateKey(
+          privateActionFile(inputs[1]!, packageRoot, 8192),
+        );
+        const machineKeyId = publicKeyId(
+          createPublicKey(key.export({ type: "pkcs8", format: "pem" })),
+        );
+        const authority = settlementAuthority(
+          read<unknown>(inputs[0]!),
+          trust,
+          installation.payload,
+          installation.enrollment.payload.enrollmentId,
+          installation.state.active.payload.releaseId,
+          machineKeyId,
+          now,
+        );
+        const queue = installation.billableConversations ?? [];
+        if (!Array.isArray(queue) || queue.length > 256)
+          throw new Error("Invalid billable queue");
+        const events = queue
+          .filter((p) => digest(p.authority) === digest(authority))
+          .map((p) => p.event);
+        if (!events.length)
+          throw new Error("No explicitly billable conversations pending");
+        const report = signHybrid(
+          {
+            kind: "servinexa.hybrid-usage/2",
+            purpose: "billable-managed-conversation",
+            metric: "conversation",
+            authority,
+            issuedAt: now,
+            expiresAt: Math.min(now + 300, authority.payload.expiresAt),
+            events,
+          },
+          key,
+        );
+        return {
+          command,
+          status: "pending-central-acceptance",
+          report,
+          releaseId: installation.state.active.payload.releaseId,
+          authoritySequence: installation.state.authority.payload.sequence,
+        };
+      } else if (command === "usage-ack" && inputs.length === 2) {
+        const summary = acknowledgeUsage(
+          installation,
+          read<unknown>(inputs[0]!),
+          read<unknown>(inputs[1]!),
+          trust,
+          now,
+        );
+        persist(stateFile, installation);
+        return summary;
       } else if (command === "usage" && inputs.length === 2) {
         if (!installation.payload) throw new Error("No installed usage scope");
         const local = actionConfiguration(
@@ -581,14 +985,40 @@ export function runHybrid(args: string[], packageRoot: string) {
           status: "pending",
           proof,
         };
-      } else if (["start", "step", "status"].includes(command)) {
+      } else if (
+        ["start", "start-billable", "step", "status"].includes(command)
+      ) {
         if (!installation.payload) throw new Error("No installed payload");
+        if (
+          installation.payload.business?.phonePolicy ===
+          "twilio-verify-per-action"
+        )
+          throw new Error(
+            "Use the private online WebChat SDK for this publication",
+          );
+        let machineKeyId: string | undefined;
+        if (installation.payload.business) {
+          const path = inputs.pop();
+          if (!path)
+            throw new Error(
+              "Business execution requires the enrolled private machine key",
+            );
+          const key = createPrivateKey(
+            privateActionFile(path, packageRoot, 8192),
+          );
+          if (key.asymmetricKeyType !== "ed25519")
+            throw new Error("Enrolled Ed25519 machine required");
+          machineKeyId = publicKeyId(
+            createPublicKey(key.export({ type: "pkcs8", format: "pem" })),
+          );
+        }
         installation.state = authorizeHybridExecution(
           installation.enrollment,
           installation.state,
           installation.payload,
           trust,
           now,
+          machineKeyId,
         );
         const releaseDigest = digest(installation.state.active);
         const hasActions = installation.payload.capabilities.length > 0;
@@ -605,12 +1035,31 @@ export function runHybrid(args: string[], packageRoot: string) {
           installation.payload.experience,
           local ? actionEngineOptions(local, installation.payload) : {},
         );
-        if (command === "start" && inputs.length === 0) {
+        const billable = command === "start-billable";
+        const settlement =
+          billable && inputs.length === 1 && machineKeyId
+            ? settlementAuthority(
+                read<unknown>(inputs[0]!),
+                trust,
+                installation.payload,
+                installation.enrollment.payload.enrollmentId,
+                installation.state.active!.payload.releaseId,
+                machineKeyId,
+                now,
+              )
+            : null;
+        if (
+          (command === "start" && inputs.length === 0) ||
+          (billable && settlement)
+        ) {
           if (hasSession(installation))
             throw new Error("Session already started");
           const events = installation.conversationUsage ?? [];
-          if (!Array.isArray(events) || events.length >= 256)
+          if (!billable && (!Array.isArray(events) || events.length >= 256))
             throw new Error("Hybrid conversation usage capacity reached");
+          const pending = installation.billableConversations ?? [];
+          if (billable && (!Array.isArray(pending) || pending.length >= 256))
+            throw new Error("Pending billable conversation capacity reached");
           const executionId = `local-${randomUUID()}`;
           installation.checkpoint = {
             releaseDigest,
@@ -620,19 +1069,22 @@ export function runHybrid(args: string[], packageRoot: string) {
           };
           if (installation.checkpoint.outcome.status === "error")
             throw new Error("Session initialization refused");
-          installation.conversationUsage = [
-            ...events,
-            {
-              eventId: digest({
-                scope: trust.scope,
-                enrollmentId: installation.enrollment.payload.enrollmentId,
-                executionId,
-              }),
+          const event = {
+            eventId: digest({
+              scope: trust.scope,
+              enrollmentId: installation.enrollment.payload.enrollmentId,
               executionId,
-              releaseId: installation.state.active!.payload.releaseId,
-              startedAt: now,
-            },
-          ];
+            }),
+            executionId,
+            releaseId: installation.state.active!.payload.releaseId,
+            startedAt: now,
+          };
+          if (settlement)
+            installation.billableConversations = [
+              ...pending,
+              { event, authority: settlement },
+            ];
+          else installation.conversationUsage = [...events, event];
         } else if (command === "step" && inputs.length === 1) {
           const checkpoint = installation.checkpoint;
           if (
@@ -660,6 +1112,14 @@ export function runHybrid(args: string[], packageRoot: string) {
       releaseId: installation.state.active?.payload.releaseId ?? null,
       authoritySequence: installation.state.authority.payload.sequence,
       status: outcome?.status ?? "idle",
+      businessProvenance: installation.payload?.business
+        ? {
+            approvalRef: installation.payload.business.approvalRef,
+            publicationId: installation.payload.business.publicationId,
+            expiresAt: installation.payload.business.expiresAt,
+            phonePolicy: installation.payload.business.phonePolicy,
+          }
+        : null,
       ...(outcome?.state ? { state: safeStateSummary(outcome.state) } : {}),
     };
   } finally {
@@ -676,7 +1136,9 @@ if (
     const result =
       process.argv[2] === "execute"
         ? await executeHybrid(process.argv.slice(3), root)
-        : runHybrid(process.argv.slice(2), root);
+        : process.argv[2] === "web-chat"
+          ? await runHybridWebChat(process.argv.slice(3), root)
+          : runHybrid(process.argv.slice(2), root);
     console.log(canonicalJson(result, false));
   } catch {
     // Inputs and validation messages can contain authored or entered content.

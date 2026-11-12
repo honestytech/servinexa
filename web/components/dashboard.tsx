@@ -69,6 +69,7 @@ import ExperienceCanvas from "./experience-canvas";
 import RuntimePhone from "./runtime-phone";
 import CanonicalUssdPanel from "./canonical-ussd";
 import CanonicalChannelsPanel from "./canonical-channels";
+import NativeWhatsAppCandidate from "./native-whatsapp-candidate";
 import PhoneVerificationSettingsPanel from "./phone-verification-settings";
 import PromoteVersion, { PromotionAuditDetails } from "./promote-version";
 import {
@@ -1432,7 +1433,7 @@ export default function Dashboard({
                 {page === "overview"
                   ? ui(
                       production
-                        ? "Only explicitly approved Web Chat publications can run in production."
+                        ? "Only explicitly approved channel publications can run in production."
                         : canonical
                           ? environment === "sandbox"
                             ? sandboxScope
@@ -2288,6 +2289,15 @@ export default function Dashboard({
                     versions={controlVersions}
                     publisher={publishable}
                   />
+                  {production && identity.native_whatsapp_configured === true && (
+                    <NativeWhatsAppCandidate
+                      key={"whatsapp." + application.id}
+                      client={api.control}
+                      appId={application.id}
+                      versions={controlVersions}
+                      publisher={publishable}
+                    />
+                  )}
                 </>
               ) : (
                 <IntegrationsEditor

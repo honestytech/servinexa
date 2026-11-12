@@ -5,25 +5,41 @@ Use [architecture](../ARCHITECTURE.md) and [OS deployment](deployment.md) for
 what actually exists. Enterprise readiness requires operational evidence,
 customer adoption and agreements, not just more features.
 
-The current source increment passes canonical verification (398 Vitest and
-17 Runtime archive/action/recovery tests), all 324 owned PostgreSQL cases, 202
-frozen reference tests, 341 Studio unit tests, both shipping frontend builds,
-and the complete 82-case owned desktop/mobile browser matrix.
+The current increment passes canonical verification (406 Vitest and
+19 Runtime archive/action/recovery tests), all 345 owned PostgreSQL cases,
+202 frozen reference tests, 343 Studio unit tests, both shipping
+frontend builds, the complete 82-case owned desktop/mobile browser matrix and
+14 additional actual Production API/PostgreSQL-backed approval browser journeys.
 These browser fixtures use synthetic server-issued sessions and isolated data,
 not real Google/provider/customer acceptance. Earlier layout/legacy browser
 failures were corrected rather than waived. Canonical and changed-file lint
 checks do not waive unrelated findings from an ad hoc whole-tree frontend scan.
 
-This source increment adds explicitly scoped native USSD Production HTTPS actions,
+Current source adds explicitly scoped native USSD and
+[Twilio WhatsApp](native-whatsapp-production.md) Production HTTPS actions,
 market-profile selection, conservative terminal-preview journal retention and
-packaged machine-authorized hybrid actions. Native USSD reuses the canonical
-engine, independent publication approval and encrypted carrier credentials;
-its first durable session uses the existing atomic conversation meter.
-Hybrid conversation exports remain nonbillable telemetry, not central invoices.
+packaged machine-authorized hybrid actions. Native channels reuse the canonical
+engine, independent publication approval and encrypted provider credentials;
+their first durable session uses the existing atomic conversation meter.
+Hybrid `/1` conversation exports remain nonbillable telemetry. Separately
+approved `/2` capability-free business-publication starts have atomic central
+usage settlement, not provider tariffs or payment settlement. Online customer
+WebChat HTTP workflows now execute the canonical engine, invocation journal and
+HTTPS executor inside the extracted customer Runtime package; business
+registrations and credentials stay there. Central services provide actual
+customer-owned Twilio Verify, short-lived invocation/input/phone-bound execution
+permission and atomic one-conversation admission/billing, not business HTTP.
+Completed and expired sessions retain audit without permanently exhausting the
+live-session limit; unresolved effects remain fenced for reconciliation.
+The owned integration exercises the extracted subprocess, actual HTTPS effects,
+quota competition, replay/restart and fresh phone verification.
 
-Remaining source scope includes exact vendor-specific BSP execution, managed
-hybrid business-publication/end-user phone authority and central remote usage
-ingestion/settlement. Channel and unattributed journal histories remain protected,
+The supported hybrid path is online, private-SDK integration and approved public
+HTTPS only. A public multi-user gateway/UI, customer-private network targets,
+offline HTTP allowance reservation and completeness/late reconciliation are not
+implemented or advertised. The implemented Twilio protocol does not imply support
+for arbitrary BSPs.
+Channel and unattributed journal histories remain protected,
 not silently purged by the preview-retention policy. Optional
 activation/schema approval, real commercial/tax/privacy policies, Workspace MFA,
 customer-network acceptance and staffed operational ownership remain distinct
@@ -67,11 +83,11 @@ named owner and attach acceptance evidence before closing a gap.
 | ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------- |
 | Customer trust            | Use a workspace operator approval backed by external verification, not a built-in mandatory KYC/document journey or per-channel case. The agreed simplification is being implemented; provider approval remains independent.                                | Product / compliance            |
 | Commercial model          | Versioned workspace offers, exact Developer acceptance, activation, plans/periods, entitlements and draft invoices/adjustments exist locally; approved live terms, complete subscription lifecycle, legal invoices and settlement remain gates              | Product / finance / legal       |
-| Metering and spending     | First-durable-session managed metering, atomic period counters, replay protection, allowance/capped-overage enforcement and exact rounding exist locally; provider reconciliation, remote Runtime usage and disputes remain gates                           | Engineering / finance           |
+| Metering and spending     | First-durable-session managed metering and explicit approved hybrid conversation admissions, atomic counters, replay protection, allowance/capped-overage enforcement and exact rounding exist locally; provider reconciliation, offline completeness and disputes remain gates | Engineering / finance |
 | Sandbox protection        | Durable workspace quotas and real pinned HTTPS workflow/Web Chat tests exist, with customer-owned real Twilio required before real actions. Optional bounded socket-IP/global HTTP budgets and handler concurrency are implemented; edge limits, general journal retention and reviewed quota increases remain gates | Engineering / operations |
 | Enterprise access         | One Developer retains admin authority and separate Operator access; bounded read-only service identities, optional exact signed Workspace-domain policy and existing session revalidation are implemented. Actual MFA enforcement, privileged-access reviews and independent assurance remain external gates | Engineering / security |
 | Releases and integrations | Immutable versions and scoped approval exist; qualify provider compatibility, deprecation and safe rollback, including rotation of credentials                                                                                                              | Engineering / integration owner |
-| Hybrid Runtime            | Runtime-only package, scoped signed enrollment/renewal, optional protected-key TLS factory, staged signing-key rotation and offline/revocation/rollback/recovery tests exist; approved deployment and customer-network operational acceptance remain gates  | Engineering / customer IT       |
+| Hybrid Runtime            | Runtime-only package, signed enrollment/renewal, protected-key TLS delivery, key rotation and customer-local canonical public HTTPS workflows with fresh Verify and atomic central usage exist; private-network/offline HTTP support, approved deployment and customer-host acceptance remain gates | Engineering / customer IT |
 | Reliability               | Shared authorization guards, indexed hot paths, bounded database admission and isolated two-instance HTTP evidence exist; qualify target capacity, backup/PITR restoration, recovery objectives, failover and monitoring before offering service guarantees | Operations / engineering        |
 | Incident and support      | Define on-call ownership, severity/escalation, customer status/notifications, support hours and achievable contractual targets                                                                                                                              | Operations / customer support   |
 | Privacy and contracts     | Private-document controls exist; approve data maps/residency, subprocessors, retention/deletion, consent and customer/provider agreements                                                                                                                   | Legal / compliance / security   |

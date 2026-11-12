@@ -99,9 +99,20 @@ export function packageHybrid(output: string, repository = process.cwd()) {
     "retrieve.ts",
     "sync.ts",
     "actions.ts",
+    "settlement.ts",
+    "web-chat.ts",
+    "local-journal.ts",
+    "local-web-chat.ts",
   ])
     cpSync(join(repository, "scripts/hybrid", file), join(output, file));
-  for (const file of ["application/connectors", "infrastructure/http-egress"]) {
+  for (const file of [
+    "application/connectors",
+    "application/execution",
+    "application/authorization",
+    "infrastructure/http-egress",
+    "infrastructure/http-capabilities",
+    "infrastructure/development-auth",
+  ]) {
     const target = join(output, "adapters", `${file}.js`);
     mkdirSync(dirname(target), { recursive: true });
     const compiler: typeof import("typescript") = createRequire(
@@ -125,6 +136,9 @@ export function packageHybrid(output: string, repository = process.cwd()) {
     [
       'export { ConnectorClient, parseConnector } from "./adapters/application/connectors.js";',
       'export { EgressPolicy, PinnedTransport } from "./adapters/infrastructure/http-egress.js";',
+      'export { TrustedExecutionService } from "./adapters/application/execution.js";',
+      'export { HttpCapabilityExecutor } from "./adapters/infrastructure/http-capabilities.js";',
+      'export { claimProofs } from "./adapters/infrastructure/development-auth.js";',
     ].join("\n"),
   );
   writeFileSync(

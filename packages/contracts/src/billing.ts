@@ -65,7 +65,18 @@ export interface ManagedConversation {
   version_id: string;
   conversation_id: string;
   channel: "web_chat" | "whatsapp" | "ussd";
-  surface: "channel" | "website";
+  surface: "channel" | "website" | "hybrid";
+  hybrid_authority?: {
+    kind: "servinexa.hybrid-online-conversation-usage/1";
+    runtime_id: string;
+    enrollment_id: string;
+    release_id: string;
+    runtime_digest: string;
+    machine_key_id: string;
+    business_digest: string;
+    policy_digest: string;
+    approval_ref: string;
+  };
 }
 export interface BillingUsageTotals {
   quantity: string;

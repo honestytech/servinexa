@@ -46,6 +46,23 @@ export class PostgresProductionRepository implements ProductionRepository {
     try {
       await client.query("BEGIN");
       await client.query("SET LOCAL lock_timeout='3s'");
+      const result = await this.withClient<T>(client, tenant, work, shared);
+      await client.query("COMMIT");
+      return result;
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+  // The caller owns commit; source admission and its billing record share this guard.
+  async withClient<T>(
+    client: PoolClient,
+    tenant: string,
+    work: Parameters<ProductionRepository["transaction"]>[1],
+    shared = true,
+  ): Promise<T> {
       const row = (
         await client.query(
           `SELECT profile,status,revision,review_due_at FROM customer_onboarding WHERE customer_id=$1 FOR ${shared ? "SHARE" : "UPDATE"}`,
@@ -191,13 +208,6 @@ export class PostgresProductionRepository implements ProductionRepository {
           ].slice(0, 20);
         },
       );
-      await client.query("COMMIT");
       return result as T;
-    } catch (error) {
-      await client.query("ROLLBACK");
-      throw error;
-    } finally {
-      client.release();
-    }
   }
 }

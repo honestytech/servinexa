@@ -3,8 +3,213 @@ import AxeBuilder from "@axe-core/playwright";
 import { apiRequest, login } from "./approval-support";
 import type {
   ProviderConnection,
+  ProductionStatus,
   StudioApplication,
+  StudioDraft,
+  StudioVersion,
 } from "@servinexa/contracts";
+
+test("native Twilio candidate saves through the actual Production API and survives reload without execution", async ({
+  page,
+  request,
+}, info) => {
+  const french = info.project.name === "mobile";
+  const l = (english: string, translated: string) =>
+    french ? translated : english;
+  const before = await apiRequest(
+    info,
+    request,
+    "/platform/tenants/default/production",
+    { actor: "operator" },
+  );
+  const status = (await before.json()) as ProductionStatus;
+  if (!status.workspace_approval_current) {
+    const approved = await apiRequest(
+      info,
+      request,
+      "/platform/tenants/default/workspace-approval",
+      {
+        actor: "operator",
+        data: {
+          revision: status.workspace_approval?.revision ?? 0,
+          state: "approved",
+          reference: "owned-twilio-browser",
+          reason: "Synthetic external workspace approval",
+          expires_at: Math.floor(Date.now() / 1000) + 3600,
+        },
+      },
+    );
+    expect(approved.ok(), await approved.text()).toBe(true);
+  }
+  const created = await apiRequest(info, request, "/studio/apps", {
+    data: {
+      name: "Owned Twilio candidate",
+      description: "",
+      environment: "production",
+    },
+  });
+  expect(created.status(), await created.text()).toBe(201);
+  const application = (await created.json()) as StudioApplication;
+  const saved = await apiRequest(
+    info,
+    request,
+    `/studio/apps/${application.id}/drafts`,
+    {
+      data: {
+        title: "Owned Twilio publication",
+        base_version: 0,
+        definition: JSON.stringify({
+          schema_version: "1.1",
+          id: "synthetic.twilio",
+          name: "Owned Twilio",
+          entry: "end",
+          default_locale: "en",
+          messages: { end: "Synthetic only" },
+          variables: {},
+          capability_refs: {},
+          nodes: { end: { type: "end", message: "end" } },
+        }),
+        capabilities: "[]",
+        canvas: { positions: {}, names: {} },
+      },
+    },
+  );
+  expect(saved.ok(), await saved.text()).toBe(true);
+  const draft = (await saved.json()) as StudioDraft;
+  const published = await apiRequest(
+    info,
+    request,
+    `/studio/apps/${application.id}/drafts/${draft.id}/publish`,
+    {
+      data: { revision: draft.revision },
+    },
+  );
+  expect(published.ok(), await published.text()).toBe(true);
+  const version = (await published.json()) as StudioVersion;
+  const connection = crypto.randomUUID().replaceAll("-", "");
+  const provider = await apiRequest(
+    info,
+    request,
+    `/connect/apps/${application.id}/providers/${connection}`,
+    {
+      method: "PUT",
+      data: {
+        revision: 0,
+        name: "Owned Twilio",
+        provider: "whatsapp_bsp",
+        assets: { provider_id: "twilio", account_id: "AC" + "5".repeat(32) },
+        provider_reference: "owned-twilio-browser",
+        provider_approved: true,
+        expires_at: Math.floor(Date.now() / 1000) + 3600,
+      },
+    },
+  );
+  expect(provider.ok(), await provider.text()).toBe(true);
+  const me = await apiRequest(info, request, "/platform/me");
+  expect(await me.json()).toMatchObject({
+    development: false,
+    native_whatsapp_configured: true,
+  });
+  const onboarding = await apiRequest(info, request, "/platform/onboarding");
+  expect(await onboarding.json()).toMatchObject({
+    production_configured: true,
+  });
+  async function open() {
+    await login(page, info);
+    await page
+      .getByRole("combobox", {
+        name: /^(Environment|Environnement)$/,
+        exact: true,
+      })
+      .selectOption("production");
+    await page
+      .getByRole("button", { name: /Owned Twilio candidate$/, exact: false })
+      .click();
+    if (french)
+      await page
+        .getByRole("button", {
+          name: "Français — Passer l’interface en français",
+          exact: true,
+        })
+        .click();
+    const navigation = page.getByRole("button", {
+      name: l("Open navigation", "Ouvrir la navigation"),
+      exact: true,
+    });
+    if (info.project.name === "mobile") {
+      await expect(navigation).toBeVisible();
+      await navigation.click();
+    }
+    await page
+      .getByRole("button", {
+        name: l("Applications & Actions", "Applications et actions"),
+        exact: true,
+      })
+      .click();
+  }
+  await open();
+  const panel = page.getByRole("region", {
+    name: l("Production WhatsApp · Twilio", "WhatsApp en production · Twilio"),
+    exact: true,
+  });
+  await expect(panel).toBeVisible();
+  await expect(
+    panel.getByRole("combobox", {
+      name: l("Twilio provider connection", "Connexion fournisseur Twilio"),
+      exact: true,
+    }),
+  ).toHaveValue(connection);
+  const response = page.waitForResponse(
+    (item) =>
+      item.request().method() === "POST" &&
+      item.url().endsWith("/channel-bindings"),
+  );
+  await panel
+    .getByRole("button", {
+      name: l("Save WhatsApp candidate", "Enregistrer le candidat WhatsApp"),
+      exact: true,
+    })
+    .click();
+  const bound = await response;
+  expect(bound.status(), await bound.text()).toBe(200);
+  const binding = await bound.json();
+  expect(binding).toMatchObject({
+    execution_mode: "production",
+    channel: "whatsapp",
+    account_id: connection,
+    version_id: version.id,
+  });
+  const stored = await apiRequest(
+    info,
+    request,
+    `/connect/apps/${application.id}/bindings`,
+  );
+  expect((await stored.json()).items).toContainEqual(binding);
+  await expect(
+    panel.getByRole("button", {
+      name: l("WhatsApp candidate saved", "Candidat WhatsApp enregistré"),
+      exact: true,
+    }),
+  ).toBeDisabled();
+  await open();
+  await expect(
+    panel.getByRole("button", {
+      name: l("WhatsApp candidate saved", "Candidat WhatsApp enregistré"),
+      exact: true,
+    }),
+  ).toBeDisabled();
+  expect(await panel.getByRole("button").count()).toBe(1);
+  const accessibility = await new AxeBuilder({ page })
+    .include('[aria-labelledby="native-whatsapp-title-' + application.id + '"]')
+    .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
+    .analyze();
+  expect(accessibility.violations).toEqual([]);
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
+});
 
 test("scoped provider assets and write-only rotation remain configuration-only", async ({
   page,

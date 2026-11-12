@@ -1,0 +1,162 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import type { ControlClient } from "@servinexa/api-client";
+import type {
+  ChannelBinding,
+  ProviderConnection,
+  StudioVersion,
+} from "@servinexa/contracts";
+import { useLocale } from "../lib/i18n";
+import { Button, Card, Label, MessageBar, Select } from "./ui";
+
+export default function NativeWhatsAppCandidate({
+  client,
+  appId,
+  versions,
+  publisher,
+}: {
+  client: ControlClient;
+  appId: string;
+  versions: StudioVersion[];
+  publisher: boolean;
+}) {
+  const { t } = useLocale();
+  const [connections, setConnections] = useState<ProviderConnection[]>([]);
+  const [bindings, setBindings] = useState<ChannelBinding[]>([]);
+  const [provider, setProvider] = useState("");
+  const [version, setVersion] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(false);
+  useEffect(() => {
+    let active = true;
+    setConnections([]);
+    setBindings([]);
+    setProvider("");
+    setVersion("");
+    setError(false);
+    void Promise.all([
+      client.request<{ items: ProviderConnection[] }>(
+        `/connect/apps/${appId}/providers`,
+      ),
+      client.bindings(appId),
+    ])
+      .then(([providers, saved]) => {
+        if (!active) return;
+        setConnections(
+          providers.items.filter(
+            (item) =>
+              item.provider === "whatsapp_bsp" &&
+              item.assets.provider_id === "twilio" &&
+              item.environment === "production",
+          ),
+        );
+        setBindings(
+          saved.items.filter(
+            (item) =>
+              item.channel === "whatsapp" &&
+              item.execution_mode === "production",
+          ),
+        );
+      })
+      .catch(() => {
+        if (active) setError(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [client, appId]);
+  const selected = provider || connections[0]?.id || "";
+  const selectedVersion = version || versions[0]?.id || "";
+  const existing = bindings.find(
+    (item) =>
+      item.account_id === selected && item.version_id === selectedVersion,
+  );
+  return (
+    <Card
+      as="section"
+      className="card"
+      aria-labelledby={"native-whatsapp-title-" + appId}
+    >
+      <h2 id={"native-whatsapp-title-" + appId}>
+        {t("Production WhatsApp · Twilio")}
+      </h2>
+      <p>
+        {t(
+          "Save a candidate for an immutable published version. Market policy, protected Twilio configuration, workspace approval and separate Operator activation are still required. Saving never sends a message or activates a provider.",
+        )}
+      </p>
+      {error && (
+        <MessageBar>{t("The control plane is unavailable.")}</MessageBar>
+      )}
+      <Label htmlFor={"native-whatsapp-provider-" + appId}>
+        {t("Twilio provider connection")}
+      </Label>
+      <Select
+        id={"native-whatsapp-provider-" + appId}
+        value={selected}
+        disabled={busy || !publisher}
+        onChange={(event) => setProvider(event.target.value)}
+      >
+        {!connections.length && (
+          <option value="">
+            {t("Configure a Production Twilio provider first")}
+          </option>
+        )}
+        {connections.map((item) => (
+          <option key={item.id} value={item.id}>
+            {item.name}
+          </option>
+        ))}
+      </Select>
+      <Label htmlFor={"native-whatsapp-version-" + appId}>
+        {t("WhatsApp published version")}
+      </Label>
+      <Select
+        id={"native-whatsapp-version-" + appId}
+        value={selectedVersion}
+        disabled={busy || !publisher}
+        onChange={(event) => setVersion(event.target.value)}
+      >
+        {!versions.length && (
+          <option value="">{t("Publish a version first")}</option>
+        )}
+        {versions.map((item) => (
+          <option key={item.id} value={item.id}>
+            {t("Version {0}", { 0: String(item.version) })}
+          </option>
+        ))}
+      </Select>
+      <Button
+        disabled={
+          busy || !publisher || !selected || !versions.length || !!existing
+        }
+        onClick={() => {
+          setBusy(true);
+          setError(false);
+          void client
+            .bindChannel(
+              appId,
+              "whatsapp",
+              version || versions[0]!.id,
+              {},
+              selected,
+              "Production WhatsApp Twilio",
+            )
+            .then((saved) => setBindings((current) => [saved, ...current]))
+            .catch(() => setError(true))
+            .finally(() => setBusy(false));
+        }}
+      >
+        {t(existing ? "WhatsApp candidate saved" : "Save WhatsApp candidate")}
+      </Button>
+      {existing && (
+        <p>
+          {t(
+            "The saved candidate does not grant execution. Use the approved Twilio webhook; Production simulation and manual sends are not available.",
+          )}
+        </p>
+      )}
+    </Card>
+  );
+}

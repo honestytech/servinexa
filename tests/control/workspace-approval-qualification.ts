@@ -5,6 +5,7 @@ import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import { Pool } from "pg";
+import { DEFAULT_SANDBOX_LIMITS } from "@servinexa/contracts";
 import {
   assertCommercialBrowserEvidence,
   provisionCommercialBrowser,
@@ -99,6 +100,8 @@ try {
   }
   const { createProductionPlatform } =
     await import("../../apps/api/dist/bootstrap/production.js");
+  const { provisionNativeWhatsAppSchema } =
+    await import("../../apps/api/dist/infrastructure/native-whatsapp-store.js");
   const { PostgresGoogleAuthStore, googleIssuer } =
     await import("../../apps/api/dist/infrastructure/google-auth-store.js");
   const persistence = spawnSync(
@@ -221,9 +224,16 @@ try {
           .digest("hex"),
       ],
     );
+    await provisionNativeWhatsAppSchema(
+      pool,
+      "native-twilio-whatsapp-additive-v1",
+    );
     const system = createProductionPlatform(pool, {
       ...commercial,
+      // Independent journeys share one fixture tenant, not one Sandbox quota.
+      sandboxLimits: { ...DEFAULT_SANDBOX_LIMITS, applications: 10 },
       providerOnboarding: true,
+      nativeWhatsApp: { schema_version: 1, connections: [] },
       google: {
         clientId: "synthetic-approval.apps.googleusercontent.com",
         clientSecret: "synthetic-unused-secret",

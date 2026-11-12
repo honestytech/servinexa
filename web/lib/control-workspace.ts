@@ -279,6 +279,9 @@ export class ControlWorkspace extends Api {
         ...(identity.native_ussd_configured === true
           ? { native_ussd_configured: true }
           : {}),
+        ...(identity.native_whatsapp_configured === true
+          ? { native_whatsapp_configured: true }
+          : {}),
         ...(identity.session_expires_at !== undefined
           ? { session_expires_at: identity.session_expires_at }
           : {}),

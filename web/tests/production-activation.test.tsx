@@ -14,6 +14,7 @@ import { render } from "./render";
 import AppCatalogue from "../components/app-catalogue";
 import LanguageSwitcher from "../components/language-switcher";
 import WebsiteChatSettings from "../components/website-chat-settings";
+import NativeWhatsAppCandidate from "../components/native-whatsapp-candidate";
 import type { StudioVersion } from "@servinexa/contracts";
 
 const grant = {
@@ -31,6 +32,105 @@ const inactive: ProductionStatus = {
   grants: [],
   candidates: [{ ...grant, name: "Synthetic approved publication" }],
 };
+describe("native Twilio candidate authoring", () => {
+  const provider = {
+    id: "5".repeat(32),
+    name: "Owned Twilio",
+    provider: "whatsapp_bsp",
+    assets: { provider_id: "twilio" },
+    environment: "production",
+  };
+  const versions = [{ id: "6".repeat(32), version: 1 }] as StudioVersion[];
+  it("persists and reloads a candidate without claiming activation, including French", async () => {
+    const items: unknown[] = [];
+    const bindChannel = vi.fn(async () => {
+      const saved = {
+        id: "7".repeat(32),
+        channel: "whatsapp",
+        execution_mode: "production",
+        account_id: provider.id,
+        version_id: versions[0]!.id,
+      };
+      items.push(saved);
+      return saved;
+    });
+    const client = {
+      request: vi.fn(async () => ({ items: [provider] })),
+      bindings: vi.fn(async () => ({ items })),
+      bindChannel,
+    } as unknown as ControlClient;
+    const view = render(
+      <NativeWhatsAppCandidate
+        client={client}
+        appId="owned"
+        versions={versions}
+        publisher
+      />,
+    );
+    const save = await screen.findByRole("button", {
+      name: "Save WhatsApp candidate",
+    });
+    await waitFor(() => expect(save).toBeEnabled());
+    fireEvent.click(save);
+    await screen.findByRole("button", { name: "WhatsApp candidate saved" });
+    expect(bindChannel).toHaveBeenCalledWith(
+      "owned",
+      "whatsapp",
+      versions[0]!.id,
+      {},
+      provider.id,
+      "Production WhatsApp Twilio",
+    );
+    expect(screen.getByText(/does not grant execution/)).toBeVisible();
+    view.unmount();
+    render(
+      <>
+        <LanguageSwitcher />
+        <NativeWhatsAppCandidate
+          client={client}
+          appId="owned"
+          versions={versions}
+          publisher
+        />
+      </>,
+    );
+    expect(
+      await screen.findByRole("button", { name: "WhatsApp candidate saved" }),
+    ).toBeDisabled();
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Français — Passer l’interface en français",
+      }),
+    );
+    expect(
+      screen.getByRole("heading", { name: "WhatsApp en production · Twilio" }),
+    ).toBeVisible();
+    expect(bindChannel).toHaveBeenCalledTimes(1);
+  });
+  it("does not allow read-only users or missing provider configuration to save", async () => {
+    const bindChannel = vi.fn();
+    const client = {
+      request: vi.fn(async () => ({ items: [] })),
+      bindings: vi.fn(async () => ({ items: [] })),
+      bindChannel,
+    } as unknown as ControlClient;
+    render(
+      <NativeWhatsAppCandidate
+        client={client}
+        appId="owned"
+        versions={versions}
+        publisher={false}
+      />,
+    );
+    expect(
+      await screen.findByRole("button", { name: "Save WhatsApp candidate" }),
+    ).toBeDisabled();
+    expect(
+      screen.getByRole("combobox", { name: "Twilio provider connection" }),
+    ).toBeDisabled();
+    expect(bindChannel).not.toHaveBeenCalled();
+  });
+});
 afterEach(() => {
   vi.restoreAllMocks();
 });

@@ -55,6 +55,19 @@ directory requires 0700. Never reuse that single-host store among replica writer
 Retained signing-key arrays contain at most four `{path,keyId}` entries per role;
 IDs pin SHA-256 SPKI DER. Preserve state, locks and recovery markers across releases.
 
+The base Compose file also forwards disabled-default hybrid telemetry, settlement
+and online WebChat settings. Enabling `SERVINEXA_HYBRID_USAGE=nonbillable-telemetry`,
+`SERVINEXA_HYBRID_SETTLEMENT=managed-web-chat` or
+`SERVINEXA_HYBRID_WEB_CHAT=twilio-verify-broker` requires its matching
+`_APPROVED` value to equal `DEPLOY_ID`, its protected `_CONFIG_FILE` mount and
+separately approved optional schema provisioning. Business publication additionally
+requires explicit overlay entries for `SERVINEXA_HYBRID_BUSINESS_CONFIG_FILE`
+and `SERVINEXA_HYBRID_BUSINESS_APPROVED`; omit the configuration variable when
+unused rather than forwarding an empty path. Online customer-Runtime HTTP also
+requires actual managed conversation billing and customer-owned Verify. These
+switches neither perform startup DDL nor activate publications or provider assets.
+Use the placement guide for exact provisioning and lifecycle migration steps.
+
 Production constructs the optional delivery service after configuration validation,
 starts it only after schema and retention startup checks, and closes it before
 shutdown. Disabled remains the default. Signed renewal/rotation, offline leases,

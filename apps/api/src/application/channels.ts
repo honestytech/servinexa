@@ -165,6 +165,19 @@ export interface ChannelsOptions {
     service: ProductionService;
     runtime: StudioRuntime;
     sandboxRuntime?: StudioRuntime;
+    nativeWhatsApp?: {
+      validateCandidate(
+        tenant: string,
+        application: string,
+        connection: string,
+      ): Promise<void>;
+      runtime(binding: string): StudioRuntime;
+      authorize<T>(
+        publication: ChannelPublication,
+        work: () => Promise<T>,
+        admitted: boolean,
+      ): Promise<T>;
+    };
   };
 }
 const reject = (status: number, code: string): never => {
@@ -407,6 +420,11 @@ export class CanonicalChannels {
         this.options.control.options.runtime
       );
     }
+    if (
+      session?.channel === "whatsapp" &&
+      this.options.production?.nativeWhatsApp
+    )
+      return this.options.production.nativeWhatsApp.runtime(session.binding.id);
     return (
       this.options.production?.runtime ?? this.options.control.options.runtime
     );
@@ -417,6 +435,8 @@ export class CanonicalChannels {
     session: ChannelSession | undefined,
     work: () => Promise<T>,
   ) {
+    if (publication.binding.runtime_placement === "hybrid")
+      reject(403, "HYBRID_PRIVATE_SDK_REQUIRED");
     const real =
       !!publication.binding.sandbox_http ||
       session?.sandbox?.execution === "http";
@@ -465,6 +485,16 @@ export class CanonicalChannels {
         "sandbox",
       );
     if (!this.options.production) return work();
+    if (
+      !actor &&
+      publication.binding.channel === "whatsapp" &&
+      this.options.production.nativeWhatsApp
+    )
+      return this.options.production.nativeWhatsApp.authorize(
+        publication,
+        work,
+        !!session,
+      );
     if (!actor) reject(401, "AUTH_REQUIRED");
     return this.options.production.service.execute(
       publication,
@@ -497,10 +527,20 @@ export class CanonicalChannels {
       translations?: ChannelTranslations;
       account_id?: string;
       sandbox_http?: { confirmed: true; integration_id: string };
+      runtime_placement?: "hybrid";
     },
   ) {
+    if (source.runtime_placement !== undefined &&
+      (source.runtime_placement !== "hybrid" || source.channel !== "web_chat" || source.sandbox_http || !this.options.production))
+      reject(422, "INVALID_BINDING");
     if (this.options.production) {
-      if (source.channel !== "web_chat")
+      if (
+        source.channel !== "web_chat" &&
+        !(
+          source.channel === "whatsapp" &&
+          this.options.production.nativeWhatsApp
+        )
+      )
         reject(403, "PRODUCTION_CHANNEL_UNSUPPORTED");
     } else this.#local();
     const real = source.sandbox_http;
@@ -530,7 +570,9 @@ export class CanonicalChannels {
       : undefined;
     if (
       source.channel === "whatsapp" &&
-      (!account || account.tenant_id !== actor.tenant_id)
+      (this.options.production?.nativeWhatsApp
+        ? !source.account_id || !/^[a-f0-9]{32}$/.test(source.account_id)
+        : !account || account.tenant_id !== actor.tenant_id)
     )
       reject(403, "CHANNEL_ACCOUNT_DENIED");
     if (source.channel === "web_chat" && source.account_id)
@@ -538,7 +580,7 @@ export class CanonicalChannels {
     return this.options.control.workspace(
       actor,
       appId,
-      (workspace) => {
+      async (workspace) => {
         if (
           (this.options.production || real) &&
           applicationEnvironment(workspace.app) !==
@@ -550,8 +592,22 @@ export class CanonicalChannels {
         );
         if (!version) return reject(404, "NOT_FOUND");
         if (
-          account &&
-          workspace.bindings.some((item) => item.account_id === account.id)
+          source.channel === "whatsapp" &&
+          this.options.production?.nativeWhatsApp
+        )
+          await this.options.production.nativeWhatsApp.validateCandidate(
+            actor.tenant_id!,
+            appId,
+            source.account_id!,
+          );
+        if (
+          source.channel === "whatsapp" &&
+          workspace.bindings.some(
+            (item) =>
+              item.account_id === source.account_id &&
+              (!this.options.production?.nativeWhatsApp ||
+                item.version_id === version.id),
+          )
         )
           reject(409, "ACCOUNT_ALREADY_BOUND");
         const definition = parseExperience(parseJson(version.definition));
@@ -584,6 +640,7 @@ export class CanonicalChannels {
         }
         validateChannelPresentation(version, translations);
         const binding: ChannelBinding = {
+          ...(source.runtime_placement ? { runtime_placement: source.runtime_placement } : {}),
           id: this.options.control.options.newId(),
           name: source.name,
           channel: source.channel,
@@ -610,7 +667,13 @@ export class CanonicalChannels {
           ) as ChannelTranslations,
           ...(account
             ? { account_id: account.id, account_mode: account.mode }
-            : {}),
+            : source.channel === "whatsapp" &&
+                this.options.production?.nativeWhatsApp
+              ? {
+                  account_id: source.account_id!,
+                  account_mode: "business_owned" as const,
+                }
+              : {}),
         };
         if (this.options.production && !real)
           productionPublication({
@@ -900,6 +963,18 @@ export class CanonicalChannels {
             current.tenant_id !== publication.tenant_id)
         )
           reject(404, "NOT_FOUND");
+        if (
+          current &&
+          channel === "whatsapp" &&
+          this.options.production?.nativeWhatsApp &&
+          !current.sandbox &&
+          (current.application_id !== publication.application_id ||
+            current.binding.id !== publication.binding.id ||
+            current.version.id !== publication.version.id ||
+            canonicalJson(current.binding) !==
+              canonicalJson(publication.binding))
+        )
+          reject(409, "NATIVE_WHATSAPP_CONVERSATION_CHANGED");
         if (current && current.locale !== locale)
           reject(409, "CHANNEL_LOCALE_CONFLICT");
         const real =
@@ -1263,6 +1338,47 @@ export class CanonicalChannels {
       source.reply_to,
     );
   }
+  async publishedNativeTurn(
+    publication: ChannelPublication,
+    source: {
+      conversation: string;
+      owner: string;
+      message: string;
+      locale: ChannelLocale;
+      sequence: number;
+      sent_at: number;
+      phone: string;
+      input?: ChannelInput;
+      reply_to?: string;
+    },
+  ) {
+    if (
+      !this.options.production?.nativeWhatsApp ||
+      publication.binding.channel !== "whatsapp" ||
+      publication.binding.execution_mode !== "production" ||
+      !publication.binding.enabled ||
+      publication.binding.local_active ||
+      publication.binding.sandbox_test_routing ||
+      !publication.binding.account_id ||
+      !/^\+[1-9][0-9]{7,14}$/.test(source.phone)
+    )
+      reject(403, "NATIVE_EXECUTION_DENIED");
+    return this.#turn(
+      undefined,
+      publication,
+      source.conversation,
+      source.owner,
+      source.locale,
+      source.message,
+      source.sequence,
+      source.input,
+      source.sent_at,
+      undefined,
+      source.reply_to,
+      undefined,
+      source.phone.slice(1),
+    );
+  }
   async #authorized(actor: ControlIdentity, appId: string, sessionId: string) {
     await this.options.control.workspace(actor, appId, () => undefined, true);
     return this.options.store.session(sessionId, async (session) => {
@@ -1281,7 +1397,7 @@ export class CanonicalChannels {
     appId: string,
     sessionId: string,
   ) {
-    this.#local();
+    if (!this.options.production?.nativeWhatsApp) this.#local();
     const session = await this.#authorized(actor, appId, sessionId);
     return {
       conversation: session.last,

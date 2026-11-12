@@ -724,7 +724,7 @@ export default function AppCatalogue({
                   {canonical && environment === "sandbox"
                     ? ui("Mock Studio preview only")
                     : production
-                      ? ui("Web Chat only")
+                      ? ui("Approved channels only")
                       : app.short_code || ui("Not bound")}
                 </strong>
               </div>

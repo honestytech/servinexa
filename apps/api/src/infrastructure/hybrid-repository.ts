@@ -54,13 +54,31 @@ export class FileHybridDeliveryRepository implements HybridDeliveryRepository {
       save: (next: HybridEnrollmentRecord) => void,
     ) => Promise<T>,
   ): Promise<T> {
+    return this.run(scope, work, false);
+  }
+  async guard<T>(
+    scope: HybridScope,
+    work: (record: HybridEnrollmentRecord | null) => Promise<T>,
+  ): Promise<T> {
+    return this.run(scope, work, true);
+  }
+  private async run<T>(
+    scope: HybridScope,
+    work: Parameters<HybridDeliveryRepository["transaction"]>[1],
+    readonly: boolean,
+  ): Promise<T> {
     const path = this.#path(scope),
       lock = `${path}.lock`,
       next = `${path}.next`;
-    try {
-      mkdirSync(lock, { mode: 0o700 });
-    } catch {
-      throw new ControlRejected(503, "HYBRID_STORE_BUSY");
+    for (let attempt = 0; ; attempt++) {
+      try {
+        mkdirSync(lock, { mode: 0o700 });
+        break;
+      } catch {
+        if (!readonly || attempt >= 99)
+          throw new ControlRejected(503, "HYBRID_STORE_BUSY");
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
     }
     try {
       if (existsSync(next))
@@ -69,6 +87,7 @@ export class FileHybridDeliveryRepository implements HybridDeliveryRepository {
       const result = await work(await this.read(scope), (record) => {
         saved = cloneJson(record);
       });
+      if (readonly) return result as T;
       if (!saved) throw new Error("Hybrid transaction did not save");
       if (canonicalJson(saved.scope) !== canonicalJson(scope))
         throw new Error("Hybrid save scope mismatch");
@@ -89,7 +108,7 @@ export class FileHybridDeliveryRepository implements HybridDeliveryRepository {
       } finally {
         closeSync(directory);
       }
-      return result;
+      return result as T;
     } finally {
       rmdirSync(lock);
     }

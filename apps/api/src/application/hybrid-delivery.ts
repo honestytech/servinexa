@@ -2,11 +2,13 @@ import {
   canonicalJson,
   cloneJson,
   digest,
+  parseJson,
   type ControlIdentity,
 } from "@servinexa/contracts";
 import {
   admitHybridRelease,
   hybridPayloadFromDocument,
+  hybridHttpPayloadFromDocument,
   HYBRID_ABI,
   updateHybridAuthority,
   renewHybridEnrollment,
@@ -26,7 +28,8 @@ import {
 import { ControlRejected } from "./control-policy.js";
 import type { BillingEntitlementReader, BillingService } from "./billing.js";
 import type { ChannelPublication } from "./channels.js";
-import type { ProductionService } from "./production.js";
+import type { ProductionRecord, ProductionService } from "./production.js";
+import type { HybridBusinessPolicy } from "./hybrid-business.js";
 
 export interface HybridSigning {
   rootKeyId: string;
@@ -81,12 +84,14 @@ export type HybridEnrollmentInput = {
   reason: string;
 };
 export type HybridIssueInput = {
+  businessApprovalRef?: string;
   revision: number;
   reason: string;
   mode: "advance" | "rollback";
   rollbackFrom: string | null;
 };
 export interface HybridDeliveryPorts {
+  business?: HybridBusinessPolicy;
   repository: HybridDeliveryRepository;
   publications: HybridPublicationReader;
   production: Pick<
@@ -166,7 +171,11 @@ export class HybridDeliveryService {
     scope: HybridScope,
     bindingId: string,
     actor: ControlIdentity | undefined,
-    work: (publication: ChannelPublication, expiry: number) => Promise<T>,
+    work: (
+      publication: ChannelPublication,
+      expiry: number,
+      production: ProductionRecord,
+    ) => Promise<T>,
   ) {
     const publication = await this.ports.publications.publication(
       scope,
@@ -180,6 +189,7 @@ export class HybridDeliveryService {
       throw new ControlRejected(403, "HYBRID_SCOPE_MISMATCH");
     let expiry = 0;
     let billing: BillingEntitlementReader | undefined;
+    let productionRecord: ProductionRecord;
     return this.ports.production.executeApprovedPublication(
       publication,
       async () => {
@@ -194,9 +204,10 @@ export class HybridDeliveryService {
         expiry = Math.floor(Math.min(expiry, entitlement?.period.ends_at ?? 0));
         if (expiry <= this.#now())
           throw new ControlRejected(403, "HYBRID_APPROVAL_EXPIRED");
-        return work(publication, expiry);
+        return work(publication, expiry, productionRecord);
       },
       async (record) => {
+        productionRecord = record;
         if (actor) await this.ports.production.validateActor(actor, record);
         billing = record.billing;
         expiry = Math.floor(
@@ -338,11 +349,19 @@ export class HybridDeliveryService {
   ) {
     await this.#operator(actor);
     validateHybridScope(scope);
-    exact(source, "revision,reason,mode,rollbackFrom");
+    exact(
+      source,
+      "revision,reason,mode,rollbackFrom" +
+        (source.businessApprovalRef === undefined
+          ? ""
+          : ",businessApprovalRef"),
+    );
     reason(source.reason);
     if (
       !Number.isSafeInteger(source.revision) ||
       source.revision < 1 ||
+      (source.businessApprovalRef !== undefined &&
+        !identifier(source.businessApprovalRef)) ||
       !["advance", "rollback"].includes(source.mode) ||
       !(
         source.rollbackFrom === null ||
@@ -357,7 +376,7 @@ export class HybridDeliveryService {
       scope,
       enrolled.bindingId,
       actor,
-      async (publication, expiry) =>
+      async (publication, expiry, productionRecord) =>
         this.ports.repository.transaction(scope, async (record, save) => {
           if (!record || record.revoked)
             throw new ControlRejected(403, "HYBRID_REVOKED");
@@ -368,19 +387,44 @@ export class HybridDeliveryService {
             version: publication.version,
           });
           if (
+            source.businessApprovalRef !== undefined &&
+            (publication.binding.channel !== "web_chat" ||
+              (publication.binding.runtime_placement !== "hybrid" &&
+               canonicalJson(parseJson(publication.version.capabilities)) !== "[]"))
+          )
+            throw new ControlRejected(
+              409,
+              "HYBRID_BUSINESS_ACTIONS_UNSUPPORTED",
+            );
+          if (
             publication.version.fingerprint !==
-            digest(hybridPayloadFromDocument(publication.version).experience)
+            digest((publication.binding.runtime_placement === "hybrid" ? hybridHttpPayloadFromDocument : hybridPayloadFromDocument)(publication.version).experience)
           )
             throw new ControlRejected(409, "HYBRID_PUBLICATION_CORRUPT");
           this.#authority(record, expiry, false);
-          const payload = hybridPayloadFromDocument(publication.version);
+          if (publication.binding.runtime_placement === "hybrid" && !source.businessApprovalRef)
+            throw new ControlRejected(403, "HYBRID_BUSINESS_NOT_APPROVED");
+          const payload = (publication.binding.runtime_placement === "hybrid" ? hybridHttpPayloadFromDocument : hybridPayloadFromDocument)(publication.version);
+          if (source.businessApprovalRef !== undefined) {
+            if (!this.ports.business)
+              throw new ControlRejected(403, "HYBRID_BUSINESS_NOT_CONFIGURED");
+            payload.business = this.ports.business.approve(
+              record,
+              publication,
+              productionRecord,
+              source.businessApprovalRef,
+            );
+            expiry = Math.min(expiry, payload.business.expiresAt);
+          } else if (record.payload?.business) {
+            throw new ControlRejected(403, "HYBRID_BUSINESS_DOWNGRADE_REFUSED");
+          }
           const now = this.#now();
           const release = this.ports.signing.release<HybridRelease>(
             {
               kind: "servinexa.release/1",
               scope,
               enrollmentId: record.enrollment.payload.enrollmentId,
-              releaseId: this.ports.newId(),
+              releaseId: payload.business?.releaseId ?? this.ports.newId(),
               sequence: (record.guard.active?.payload.sequence ?? 0) + 1,
               publicationSequence: publication.version.version,
               publicationId: publication.version.id,
@@ -472,10 +516,27 @@ export class HybridDeliveryService {
       allowed: boolean,
       publication?: ChannelPublication,
       expiry = current!.enrollment.payload.expiresAt,
+      productionRecord?: ProductionRecord,
     ) =>
       this.ports.repository.transaction(scope, async (record, save) => {
         this.#request(record, envelope);
         const next = record!;
+        if (allowed && publication && next.payload?.business) {
+          if (!this.ports.business || !productionRecord)
+            throw new ControlRejected(403, "HYBRID_BUSINESS_NOT_CONFIGURED");
+          const approved = this.ports.business.approve(
+            next,
+            publication,
+            productionRecord,
+            next.payload.business.approvalRef,
+          );
+          if (
+            canonicalJson(approved) !== canonicalJson(next.payload.business) ||
+            approved.releaseId !== next.guard.active?.payload.releaseId
+          )
+            throw new ControlRejected(403, "HYBRID_BUSINESS_NOT_APPROVED");
+          expiry = Math.min(expiry, approved.expiresAt);
+        }
         if (
           !allowed ||
           (publication &&
@@ -498,7 +559,8 @@ export class HybridDeliveryService {
         scope,
         current!.bindingId,
         undefined,
-        (publication, expiry) => deliver(true, publication, expiry),
+        (publication, expiry, productionRecord) =>
+          deliver(true, publication, expiry, productionRecord),
       );
     } catch (error) {
       if (
@@ -545,13 +607,28 @@ export class HybridDeliveryService {
       scope,
       current.bindingId,
       actor,
-      async (publication, expiry) =>
+      async (publication, expiry, productionRecord) =>
         this.ports.repository.transaction(scope, async (record, save) => {
           if (!record || record.revoked)
             throw new ControlRejected(403, "HYBRID_REVOKED");
           if (record.revision !== source.revision)
             throw new ControlRejected(409, "HYBRID_REVISION_CONFLICT");
           const now = this.#now();
+          if (record.payload?.business) {
+            if (!this.ports.business)
+              throw new ControlRejected(403, "HYBRID_BUSINESS_NOT_CONFIGURED");
+            const approved = this.ports.business.approve(
+              record,
+              publication,
+              productionRecord,
+              record.payload.business.approvalRef,
+            );
+            if (
+              canonicalJson(approved) !== canonicalJson(record.payload.business)
+            )
+              throw new ControlRejected(403, "HYBRID_BUSINESS_NOT_APPROVED");
+            expiry = Math.min(expiry, approved.expiresAt);
+          }
           if (
             now >= record.enrollment.payload.expiresAt ||
             (record.renewals?.length ?? 0) >= 8 ||
@@ -648,6 +725,7 @@ export class HybridDeliveryService {
       expiresAt: record.enrollment.payload.expiresAt,
       revoked: record.revoked,
       releaseId: record.guard.active?.payload.releaseId ?? null,
+      businessProvenance: record.payload?.business ?? null,
       requestSequence: record.requestSequence,
       authoritySequence: record.guard.authority.payload.sequence,
     };

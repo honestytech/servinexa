@@ -18,6 +18,7 @@ export interface Identity {
   production_allowed?: boolean;
   production_configured?: boolean;
   native_ussd_configured?: true;
+  native_whatsapp_configured?: true;
   customer: { id: string; name: string };
 }
 export interface Application {

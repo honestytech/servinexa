@@ -30,6 +30,7 @@ import { registerSandboxHttp } from "./sandbox-http.js";
 import { registerProviderOnboarding } from "./provider-onboarding.js";
 import { registerPhoneVerification } from "./phone-verification.js";
 import { registerApplicationOffboarding } from "./application-offboarding.js";
+import { registerHybridUsage } from "./hybrid-usage.js";
 
 const root = "/control/api";
 const text = (maxLength: number, minLength = 1) => ({
@@ -184,6 +185,7 @@ export async function registerControlPlane(
       );
     });
     const actor = (request: FastifyRequest) => identities.get(request)!;
+    await registerHybridUsage(scoped, actor, local.hybridUsage);
     registerApplicationOffboarding(scoped, actor, local.applicationOffboarding);
     registerSandboxHttp(scoped, actor, local.sandboxHttp);
     registerProviderOnboarding(scoped, actor, local.providerOnboarding);
@@ -288,6 +290,7 @@ export async function registerControlPlane(
     scoped.get(root + "/platform/me", async (request) => ({
       ...actor(request),
       ...(local.ussd?.options.production ? { native_ussd_configured: true } : {}),
+      ...(local.nativeWhatsApp ? { native_whatsapp_configured: true } : {}),
     }));
     scoped.get(root + "/platform/tenants", async (request) => {
       if (actor(request).role !== "operator")

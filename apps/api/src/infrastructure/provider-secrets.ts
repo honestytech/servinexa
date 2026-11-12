@@ -13,7 +13,7 @@ import type {
   MetaConnection,
   MetaSecretResolver,
 } from "../application/meta-whatsapp.js";
-import { providerSlots } from "./provider-onboarding.js";
+import { providerSlots, requiredProviderSlots } from "./provider-onboarding.js";
 
 export interface ProviderSecretScope {
   tenant: string;
@@ -81,7 +81,7 @@ export class PostgresProviderSecrets {
       canonicalJson(document.assets) !== canonicalJson(expected.assets) ||
       !document.provider_approved ||
       document.expires_at <= this.clock() ||
-      !providerSlots[document.provider].every((name) =>
+      !requiredProviderSlots(document).every((name) =>
         document.credential_slots.includes(name),
       )
     )

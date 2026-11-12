@@ -103,9 +103,12 @@ The current native Meta pilot can explicitly resolve a pinned provider revision
 from this encrypted registry instead of protected-file secrets. It rechecks exact
 app/environment/assets, approval, expiry and actual credential rows, including at
 readiness. This does not relax its separately approved mock-only business scope.
-Native USSD Production bridging and vendor-specific BSP protocols are not
-implemented by configuration storage; keep them unactivated until their exact
-transport/runtime contracts are implemented and qualified.
+Configuration storage alone does not implement native execution.
+[Native USSD](native-ussd-production.md) and
+[Twilio WhatsApp BSP](native-whatsapp-production.md) now have separate,
+disabled-default Production adapters with exact market/publication approval,
+provider authentication and confirmed canonical HTTPS actions. Other BSP
+protocols remain unsupported; no adapter is activated by storing credentials.
 
 The authenticated Sandbox Web Chat path now offers explicitly selected real
 Sandbox HTTPS execution in addition to the unchanged mock preview. Real mode
@@ -336,7 +339,9 @@ project such an explicitly approved canonical document; its default still
 refuses capability documents.
 
 The current managed `HybridDeliveryService`/`ProductionService` deliberately
-remains capability-free. The local proof issues sandbox-only synthetic signed
+remains capability-free. The opt-in governed publication path below adds signed
+business provenance for that supported subset; it does not authorize business
+API/provider actions. The local proof issues sandbox-only synthetic signed
 operation releases using its own in-memory fixture authority; it does not create
 a managed Production approval or silently bypass that gate. No production
 composition change is required or authorized by this package feature.
@@ -407,12 +412,162 @@ discarding unacknowledged evidence.
 
 These reports are explicitly **nonbillable telemetry**. They do not feed the
 central invoice ledger, settle customer overage, or enforce a central remote
-spend cap. No billable HTTP-action metric is invented. A future admitted usage
-collector must authenticate the enrolled signer, atomically deduplicate stable
-event IDs within tenant/app/environment/runtime/enrollment, acknowledge durable
-ingestion and apply the accepted contract's metric/period/rates before any
-invoice mutation. Restoring an old disk image still requires high-water
+spend cap. No billable HTTP-action metric is invented. The optional central
+collector below authenticates exact approved collectors and pinned machine
+signatures, durably deduplicates events and returns signed acknowledgements.
+It does **not** apply any business/channel authority, accepted commercial
+metric/period/rate, entitlement, spend allowance or invoice mutation.
+Restoring an old disk image still requires high-water
 reconciliation; local files cannot prove remote usage completeness.
+
+### Optional central nonbillable telemetry collector
+
+Source includes the canonical API path `POST /control/api/hybrid/usage` and
+authenticated `GET /control/api/hybrid/usage/config`. The production factory
+wires them only when explicitly configured; the config endpoint reports
+`configured: false` by default. A configured endpoint is not a healthy/approved
+deployment claim. This path does not depend on or enable billing, providers,
+business publication, end-user authority, payment collection or hybrid delivery.
+No live activation, provisioning or customer-network acceptance is implied.
+
+Activation requires **all** of:
+
+- `SERVINEXA_HYBRID_USAGE=nonbillable-telemetry`;
+- `SERVINEXA_HYBRID_USAGE_APPROVED` exactly equal to existing `DEPLOY_ID`;
+- `SERVINEXA_HYBRID_USAGE_CONFIG_FILE`: absolute operator-owned regular file,
+  at most 64 KiB, mode `0600`/stricter, owned by root or the API effective user,
+  and not a symlink.
+
+The file is strict, duplicate-key-refusing JSON with exactly these fields
+(placeholders are not authority):
+
+```json
+{
+  "schemaVersion": 1,
+  "deployment": "<exact DEPLOY_ID>",
+  "acknowledgementKey": {
+    "path": "/protected/operator-owned/root-private.pem",
+    "keyId": "<SHA-256 of Ed25519 public SPKI DER>"
+  },
+  "pins": [{
+    "scope": {
+      "tenantId": "<exact tenant>",
+      "applicationId": "<exact application>",
+      "runtimeId": "<exact runtime>",
+      "environment": "production"
+    },
+    "enrollmentId": "<exact enrollment>",
+    "bindingId": "<existing binding in this application>",
+    "keyId": "<SHA-256 of approved machine public SPKI DER>",
+    "publicKey": "<approved machine Ed25519 public PEM>",
+    "releaseIds": ["<explicitly approved release>"],
+    "collectors": [{"actorId": "<existing exact server-issued actor ID>", "role": "admin"}],
+    "approval": {
+      "reference": "<external telemetry approval reference>",
+      "approvedBy": "<approving operator reference>",
+      "approvedAt": 100,
+      "expiresAt": 200
+    }
+  }]
+}
+```
+
+There are at most 32 distinct scope/enrollment pins, 256 release IDs per pin and
+16 exact collector actor/role pairs per pin. Environment must be exactly
+`sandbox` or `production`, and must match the persisted application's environment;
+the existing binding must belong to that tenant/application. Windows last at
+most 30 days, start inclusively and expire exclusively. Every event's integer
+`startedAt` must fall within that window and not in the future. The `/1` export
+has no signed issue/expiry timestamp, sequence, channel or deployment field:
+the operator-owned configuration supplies central deployment, enrollment,
+binding, allowed releases and acceptance/event-time limits. It does not derive
+trust from a public key supplied beside an export, infer an underlying business
+channel, or independently prove a conversation happened.
+
+Collectors use the existing Bearer Google session verifier and transactional
+session revalidation. A configured customer `admin` must belong to the exact
+tenant; a configured Servinexa `operator` must have no customer tenant. Both
+require an explicitly listed exact actor ID and non-development identity.
+Another Developer in the same workspace is **not** implicitly authorized.
+No unattended machine-collector authentication or new service-token permission
+is implemented. Never put a customer/operator session into the Runtime package.
+The package still performs no automatic telemetry upload or polling.
+
+Each POST accepts **one raw signed export envelope**, not the surrounding CLI
+output or a batch: body at most 64 KiB, at most 256 events, no duplicate JSON
+keys, unknown fields, duplicate event/execution IDs, ambiguous numbers or
+non-telemetry purposes. Signatures verify against the protected machine pin.
+Scope, enrollment, event data and release changes cannot be hidden behind a
+valid signature over another payload. Existing canonical HTTPS ingress protects
+collector Bearer credentials; do not expose the plaintext backend directly.
+
+Persistence is separate from billing: `hybrid-usage/0001_nonbillable_receipts.sql`
+adds immutable event fingerprints and exact signed receipt documents. There is
+no startup DDL. After separate explicit schema authorization, the existing
+deployment/database identity guards protect the additive provisioner:
+
+```sh
+# Requires the existing production environment and separately approved DEPLOY_ID.
+SERVINEXA_HYBRID_USAGE_SCHEMA_APPROVED="$DEPLOY_ID" \
+  node apps/api/dist/bootstrap/provision-hybrid-usage.js
+```
+
+Schema provisioning alone leaves telemetry disabled. When enabled, startup
+verifies the source digest. Transactions serialize one central
+deployment/tenant/application/runtime/environment scope, deduplicate event **and execution**
+IDs, and reject changed content, enrollment or binding for an existing event.
+Any conflict rolls back the entire export, including otherwise new events.
+The API acknowledges only after commit; lost replies, concurrent replay,
+overlapping exports and reconstructed API instances reuse durable receipts.
+Approval/session checks remain mandatory on retries; expired/revoked collector
+authority does not grant access merely because a receipt exists. Immutable
+receipt/event history is retained; no automatic deletion/retention policy or
+remote completeness guarantee is introduced.
+
+Acknowledgements are root-signed `servinexa.hybrid-usage-ack/1` envelopes over
+the exact export digest, scope, enrollment, receipt ID, acceptance time and all
+accepted event IDs, explicitly marked `nonbillable-telemetry`. The protected
+acknowledgement private-key file has the same owner/private/no-symlink bounds
+and an exact Ed25519 public-key pin, independent of every pinned machine signer.
+For the packaged consumer, this must be the
+root already pinned in `public-trust.json`; an arbitrary key included with a
+response is never trusted. Retain the old trusted root and accepted receipts
+when planning signing-key rotation; changing the Runtime's pinned root requires
+separately governed trust distribution.
+
+An authorized collector transfers `.report` from the `usage` output and saves
+the canonical API's complete signed response. Only then run:
+
+```sh
+node <package>/runner.ts usage-ack <public-trust.json> <state.json> \
+  <raw-usage-export.json> <signed-central-ack.json>
+```
+
+`usage-ack` checks the pinned root signature, exact report digest, complete
+accepted-ID list, scope/enrollment and local event contents before an atomic
+state-file replacement. It removes **only unchanged events from that accepted
+export**, preserving later/unaccepted conversations. Repeated consumption is
+safe; invalid, forged, partial or conflicting acknowledgements remove nothing.
+It never changes execution, release, commercial or end-user authority. Operators
+must retain exports until a valid receipt is consumed; a network failure is not
+an acknowledgement.
+
+Focused source verification (owned disposable PostgreSQL only):
+
+```sh
+pnpm exec vitest run tests/http/hybrid-usage.test.ts
+node tests/postgres/run.ts --hybrid-usage
+node --test tests/hybrid/actions.test.ts
+```
+
+This `/1` path still does not support billable ingestion or period/rate
+allocation. The independently approved `/2` subset below is separate.
+This collector does not confer business-action/end-user channel authorization;
+the separately governed online WebChat broker below supplies one bounded path.
+Completeness/reconciliation,
+autonomous collector credentials and customer-network operational qualification
+remain unsupported. Never relabel `/1` telemetry as billable or use an
+acknowledgement as production/business authority.
 
 To retain an actual extracted-package HTTPS action/restart/usage proof:
 
@@ -670,12 +825,539 @@ Root tooling should run `pnpm exec tsc -p tests/hybrid/tsconfig.json`, retain
 the owned hybrid application/HTTP/infrastructure/scripts/tests. No root package
 or shared configuration changes are required by the implementation itself.
 
+### Governed managed business publication
+
+The source now has a separately opt-in **managed business publication** approval
+path. Its baseline supports capability-free Production Web Chat definitions
+in a machine-operated packaged Runtime. The separately approved online HTTP
+broker below is a different, phone-authorized subset. The baseline does **not** make a local
+operator-machine operation into a customer/end-user business action, create a
+Google actor, verify a phone owner, authorize a provider or enable billing.
+Legacy unmarked deliveries and the sandbox operator-machine fixture retain
+their previous behavior and make no new business-authority claim.
+
+After the existing hybrid delivery configuration is independently approved,
+enable this additional policy only with:
+
+- `SERVINEXA_HYBRID_BUSINESS_CONFIG_FILE`: absolute operator-owned regular JSON
+  file, final symlink refused, root/API effective-user ownership, mode `0600`
+  or stricter, at most 64 KiB.
+- `SERVINEXA_HYBRID_BUSINESS_APPROVED`: exactly the existing `DEPLOY_ID`.
+
+The strict file is `{ "schemaVersion": 1, "deployment": "<exact DEPLOY_ID>",
+"pins": [...] }`; duplicate JSON keys/approval references/release IDs,
+unknown fields and more than 32 pins are refused. Each pin contains exactly:
+
+| Field | Required exact protected authority |
+| --- | --- |
+| `scope` | `{tenantId, applicationId, environment: "production", runtimeId}` |
+| `bindingId`, `versionId` | Existing tenant/application binding and its current immutable version |
+| `fingerprint` | SHA-256 canonical digest of `{binding, version}` returned from the current publication reader, including its full binding policy |
+| `definitionDigest`, `capabilitiesDigest` | Canonical parsed definition digest (also the immutable version fingerprint), and digest of the parsed capability array |
+| `enrollmentId`, `runtimeDigest`, `machineKeyId` | Exact issued enrollment, Runtime-package digest and enrolled machine public-SPKI SHA-256 pin |
+| `releaseId`, `approvalRef` | Explicit new release identity and distinct external business-publication approval reference |
+| `approvedAt`, `expiresAt` | Integer epoch window, inclusive/exclusive, at most 30 days |
+| `marketProfileId`, `eligibility` | Existing exact application/environment market assignment and `{country, sector, channel, provider, runtime_placement, processing_region}` |
+
+Currently `eligibility.channel` must be `web_chat`, `provider` must be `none`
+and `runtime_placement` must be `hybrid`. They are not inferred from a country,
+workspace policy, another app or a managed-GCP eligibility entry. The existing
+protected commercial-market catalog must independently approve that exact
+application assignment, profile and current hybrid placement window.
+
+The Operator first obtains the ordinary approved enrollment, prepares the exact
+protected business pin against that enrollment/publication/package/machine and
+reloads the explicitly configured delivery process. The existing release POST
+then accepts an additional `businessApprovalRef` field:
+
+```json
+{
+  "revision": 1,
+  "reason": "External approved business publication reference",
+  "mode": "advance",
+  "rollbackFrom": null,
+  "businessApprovalRef": "<exact protected approvalRef>"
+}
+```
+
+The reference does not supply or grant authority: it selects exactly one
+protected pin. The protected `releaseId`, rather than a caller-generated new
+identity, is used for that artifact. Missing policy, changed scope, binding,
+version, fingerprint, definition/capability digest, enrollment, Runtime digest,
+machine or market assignment refuses issuance. An ordinary release cannot
+silently downgrade an already business-marked enrollment. Existing monotonic
+release/publication and explicit rollback rules still apply; approving an old
+unmarked version does not retroactively convert a stored release.
+
+Issuance and every authenticated machine delivery enter the **actual**
+`ProductionService.executeApprovedPublication` guard. The existing bound
+Developer, external workspace approval, Operator activation/current grant,
+application lifecycle/current publication and scoped commercial-entitlement
+checks remain mandatory. No fake actor or alternative approval registry replaces
+them. The existing transactional validation context carries current approval
+and activation revisions; protected business/market approval is checked again
+inside the existing file-store transaction. The delegated release signature
+covers `payload.business`, including exact scope/content/capability/enrollment/
+release/Runtime/machine provenance, source approval/market references, the
+exact approved market-scope digest and
+workspace/activation revisions. Its expiry is bounded by all those approval
+windows and the enrollment. Ordinary lease renewal cannot replace/extend this
+provenance; a business authority extension requires a separately approved new
+release/enrollment under the existing monotonic publication/rollback rules.
+
+If publication/lifecycle/activation/workspace approval, policy or pin is
+withdrawn, expired, changed or absent, the next authenticated delivery returns
+durable signed stop authority with no release/payload. A reconstructed delivery
+process preserves that stop. It does not silently restart on reapproval.
+Offline clients cannot observe a new central revocation instantly: existing
+signed authority/offline leases still bound that interval. Operational
+revocation distribution/anti-rollback reconciliation remains mandatory.
+
+The Runtime verifies exact definition **and capability-array** digests,
+publication fingerprint, scope, enrollment/release/package identities,
+approval window and `phonePolicy: "no-end-user-authority"` before admission and
+every baseline start/transition. Business-marked capabilities/operations are refused
+by those baseline commands;
+existing local operator-machine grants cannot authorize a business action.
+The packaged commands additionally require possession of the actual enrolled
+private machine key in an external owner-private file:
+
+```sh
+node <package>/runner.ts start  <trust.json> <state.json> <enrolled-private-key.pem>
+node <package>/runner.ts step   <trust.json> <state.json> <input.json> <enrolled-private-key.pem>
+node <package>/runner.ts status <trust.json> <state.json> <enrolled-private-key.pem>
+```
+
+Installation alone is not execution permission. Missing/wrong machine keys,
+expired/revoked authority or a mismatched definition/capability/package cannot
+start business-marked content. A pure Runtime caller must supply a machine-key
+identity established by its trusted I/O/authentication boundary; merely knowing
+a public key is not proof of possession. One-shot `sync.ts` checks that the
+delivered business machine pin matches its actual signed request key.
+`businessProvenance` in status output records provenance/expiry, not a new
+end-user/phone permission or a continuously online health claim. Key custody
+and administrator/disk-copy resistance still require customer qualification.
+
+Focused owned verification:
+
+```sh
+pnpm exec vitest run tests/http/hybrid-business.test.ts
+node tests/postgres/run.ts --hybrid-business
+node --test tests/hybrid/release.test.ts
+```
+
+The PostgreSQL proof uses actual canonical Operator/customer session verification,
+workspace approval/activation, protected market policy, TLS machine delivery and
+an extracted Runtime archive. It demonstrates denial before approvals,
+definition/capability/machine/enrollment/version fences, revocation/reconstruction
+and zero remote billing usage without the separate settlement opt-in. The same
+proof additionally exercises the `/2` opt-in described below. It uses synthetic
+owned sessions/data, not real Google/provider/customer-network acceptance.
+
+**Still unsupported:** business capability/provider execution, human/channel
+session authority, phone verification, hardware attestation and operational
+customer-network qualification. `/1` remains explicitly nonbillable even for a
+business-marked publication.
+
+### Optional managed hybrid conversation settlement
+
+The separate `servinexa.hybrid-usage/2` protocol can settle one conversation
+quantity per **explicitly opted-in start of an approved capability-free Web Chat
+publication** on the enrolled packaged machine. This is not a verified human
+interaction, provider message, business HTTPS operation or proof of completeness.
+Its `ManagedConversation.source.surface` is `hybrid`, not a fabricated managed
+website/channel session. It records usage in the existing central billing ledger;
+it neither collects money nor issues a legal invoice.
+
+All existing delivery, business-publication and collector approvals remain
+mandatory. Additionally require:
+
+- Existing `SERVINEXA_BILLING_METERING=managed`.
+- `SERVINEXA_HYBRID_SETTLEMENT=managed-web-chat`.
+- `SERVINEXA_HYBRID_SETTLEMENT_APPROVED` exactly equal to `DEPLOY_ID`.
+- `SERVINEXA_HYBRID_SETTLEMENT_CONFIG_FILE`, an absolute protected regular
+  owner-private JSON file, at most 64 KiB, using the collector's bounded
+  no-final-symlink file reader.
+- The collector acknowledgement key must be the delivery/Runtime's already
+  pinned root. Missing actual Production, governed business delivery, billing
+  repository or application market catalog fails construction.
+
+The closed configuration root is `{schemaVersion: 1, deployment: "<DEPLOY_ID>",
+pins: [...]}`. At most 32 distinct reference/scope-enrollment pins are allowed.
+Each pin is exactly:
+
+```text
+kind: "servinexa.hybrid-conversation-authority/1"
+purpose: "billable-managed-conversation"
+deployment, reference, approvedBy
+scope: {tenantId, applicationId, runtimeId, environment: "production"}
+bindingId, enrollmentId, releaseId, runtimeDigest, businessDigest, machineKeyId
+businessApprovalRef, entitlementDigest, periodId, planId, planDigest
+approvedAt, expiresAt
+```
+
+Digest fields are canonical SHA-256 digests of the **complete actual** signed
+business payload provenance, current `WorkspaceEntitlement`, and immutable
+normalized stored `CommercialPlan`, respectively. They are not HTTP-supplied
+prices, market defaults, enrollment consent or estimates. The protected approval
+must separately authorize that exact commercial entitlement/period/pricing.
+`machineKeyId` is the actual enrolled public-SPKI pin. Collector scope, binding,
+enrollment, machine and allowed release pins must also match exactly.
+
+The integer inclusive/exclusive approval window lasts at most 30 days and must
+be contained in both the current billing period and signed business approval.
+Each authority request and export rechecks actual Production workspace approval,
+bound Developer, Operator activation/current grants, lifecycle/current publication,
+enrollment/release/package/machine, current business-provenance revisions and
+application-scoped hybrid market eligibility. Plan currency and precision must
+match that market. Expired, revoked, replaced or mismatched authority refuses
+even a previously accepted export; having an old receipt is not fresh permission.
+
+An authorized collector requests `POST /control/api/hybrid/usage/authority`
+with exactly `{reference: "<protected settlement reference>"}`. This returns the
+root-signed exact configured authority only after those guards pass. Transfer
+the signed file, not a control-plane session, to the enrolled machine:
+
+```sh
+node <package>/runner.ts start-billable <trust.json> <state.json> \
+  <signed-conversation-authority.json> <enrolled-private-key.pem>
+node <package>/runner.ts usage-billable <trust.json> <state.json> \
+  <signed-conversation-authority.json> <enrolled-private-key.pem>
+```
+
+`start-billable` validates root signature, exact installed business provenance,
+scope/release/package/machine and expiry before starting the canonical engine.
+The checkpoint and distinct pending billable queue are persisted together.
+Ordinary `start` and the existing operator-machine action fixture stay
+nonbillable. Old `conversationUsage` entries are never migrated or promoted.
+The queue holds at most 256 events and fails closed at capacity.
+
+`usage-billable` returns `.report`, a machine-signed `/2` envelope containing
+that complete signed authority, `metric: "conversation"`, explicit billable
+purpose, issued/expiry times (at most five minutes) and exact event/execution,
+release and admission-time fields. Exporting does not remove anything.
+An authorized collector POSTs that raw envelope to the existing canonical
+`/control/api/hybrid/usage` endpoint (64 KiB, 256 events, strict duplicate-key
+refusal). Events must be inside the exact approved period/window and not future.
+
+Actual Production row locks and the enrolled-file guard remain held while a
+**single PostgreSQL client/transaction** persists every immutable source event,
+its unique central `BillingUsage` record, period counters and root-signed receipt.
+The existing managed conversation meter enforces included allowance and approved
+overage/cumulative-rounded spend caps under the shared tenant finance lock.
+Any refused/conflicting event rolls back the complete export, including counters.
+Changed scoped event/execution replay conflicts; successful concurrent/restarted
+replay returns the original receipt without another charge. A stable billing
+source identity also prevents rebilling a copied execution under another central
+deployment. There is no retrospective period reassignment or automatic repricing.
+
+Only a root-signed `servinexa.hybrid-usage-ack/2` binds acceptance to the exact
+export/authority digests, scope/enrollment, receipt, time and complete accepted-ID
+list. Save that response before consuming:
+
+```sh
+node <package>/runner.ts usage-billable-ack <trust.json> <state.json> \
+  <raw-billable-export.json> <signed-central-ack.json>
+```
+
+The consumer removes only unchanged accepted events from the separate billable
+queue. Forged/conflicting receipts remove nothing; later/unaccepted events remain
+pending and repeated acknowledgement is safe. A previously obtained valid receipt
+can be consumed after expiry; an expired/revoked approval cannot recover a lost
+receipt through ingestion. Pending is not proof of acceptance or zero usage.
+Local starts do not reserve central allowance: an offline batch can exceed the
+remaining budget and be refused in full, remaining pending for reconciliation.
+
+No startup DDL occurs. After separate explicit authorization and existing billing
+schema provisioning, provision only the additive source/receipt tables:
+
+```sh
+SERVINEXA_HYBRID_SETTLEMENT_SCHEMA_APPROVED="$DEPLOY_ID" \
+  node apps/api/dist/bootstrap/provision-hybrid-settlement.js
+```
+
+The provisioner verifies deployment/database identity and the existing billing
+schema; provisioning alone enables nothing. Enabled startup verifies the migration
+source digest. Configuration, bounded-expiry failures, duplicate/conflicting
+replay, actual concurrent/reconstructed PostgreSQL/API billing, atomic
+allowance/overage refusal and extracted-package signed queue consumption are
+covered by `tests/http/hybrid-business.test.ts` and the owned
+`node tests/postgres/run.ts --hybrid-business` selector.
+
+Remaining gates: hardware/tamper attestation, completeness and late/lost-receipt
+reconciliation, reservation of offline allowance, authenticated end-user/channel
+transport, business/provider capabilities, legal invoicing/payment settlement,
+unattended collector authority and customer-network operational qualification.
+Neither machine enrollment nor `/1` telemetry authorizes this `/2` path.
+
+### Private hybrid WebChat: confirmed HTTP with customer-owned Verify
+
+A separate, disabled-default **online control broker** supports confirmed
+HTTP-only customer-owned WebChat workflows. The extracted customer Runtime
+executes the existing canonical `TrustedExecutionService` and
+`HttpCapabilityExecutor`, with a durable owner-private local invocation journal.
+Definitions, sessions, confirmation evidence, invocation claims/dispatch/results,
+endpoint registrations and endpoint credentials execute or remain on that host.
+Business HTTPS originates in that Runtime process, not the central API. Central
+holds publication governance, atomic conversation admission/billing, actual
+customer-owned Twilio Verify and exact signed permission consumption/ack control;
+it has no business HTTP executor, endpoint registrations or endpoint secrets.
+This is not offline execution: online current approval and fresh Verify are
+mandatory before each action. An enrolled machine authenticates the SDK; it is
+**not** an end user, consent, phone ownership or a provider assertion.
+
+The immutable Production binding must explicitly carry
+`runtime_placement: "hybrid"` and every HTTP action and referenced capability must
+require confirmation. Ordinary managed WebChat entry points refuse this binding.
+Create it through the existing authenticated
+`POST /control/api/connect/apps/:appId/channel-bindings` with
+`{channel:"web_chat",version_id:"<immutable version>",name:"<name>",runtime_placement:"hybrid"}`;
+the normal actual workspace review/Operator activation workflow still applies.
+The existing protected business pin additionally carries
+`actionPolicyDigest: digest(policy)`. Its signed business provenance uses
+`phonePolicy: "twilio-verify-per-action"` and the same policy digest. Definitions,
+capability catalogs, enrollment/release/runtime digest and actual machine key
+remain exactly pinned. Local `start`, `step`, `status` and operator-machine action
+grants cannot execute this publication.
+
+Independent broker configuration requires all of:
+
+```text
+SERVINEXA_HYBRID_WEB_CHAT=twilio-verify-broker
+SERVINEXA_HYBRID_WEB_CHAT_APPROVED=<exact DEPLOY_ID>
+SERVINEXA_HYBRID_WEB_CHAT_CONFIG_FILE=<absolute protected 0600 JSON file>
+SERVINEXA_BILLING=invoice_first
+SERVINEXA_BILLING_ADMISSION=enforced
+SERVINEXA_BILLING_METERING=managed
+```
+
+The protected file is a strict, duplicate-key-refusing, at-most-64-KiB document:
+
+```json
+{
+  "schemaVersion": 1,
+  "deployment": "<DEPLOY_ID>",
+  "pins": [{
+    "scope": {
+      "tenantId": "<tenant>", "applicationId": "<application>",
+      "environment": "production", "runtimeId": "<runtime>"
+    },
+    "bindingId": "<binding>",
+    "enrollmentId": "<enrollment>", "releaseId": "<release>",
+    "runtimeDigest": "<sha256>", "machineKeyId": "<sha256>",
+    "businessApprovalRef": "<protected business approval reference>",
+    "approvedAt": 100, "expiresAt": 200,
+    "policy": {
+      "brokerOrigin": "https://approved-central-origin.example",
+      "registrationDigest": "<sha256 of exact local registrations>",
+      "grants": [],
+      "phone": {
+        "revision": 1, "account_sid": "AC<32 hex>", "service_sid": "VA<32 hex>"
+      },
+      "commercial": {
+        "entitlementDigest": "<sha256>", "periodId": "<period>",
+        "planId": "<plan>", "planDigest": "<sha256>"
+      },
+      "usage": {
+        "kind": "servinexa.hybrid-online-conversation-usage/1",
+        "approvalRef": "<explicit online conversation billing approval>",
+        "approvedBy": "<commercial approver reference>",
+        "approvedAt": 100, "expiresAt": 200
+      }
+    }
+  }]
+}
+```
+
+This shape illustration is deliberately not an activatable policy. Local
+registrations must use existing exact `HttpIntegration` contracts, capability
+digests, pinned public HTTPS egress, result mappings and approved success contracts;
+central receives only their canonical digest. Grants are existing scoped
+`CapabilityGrant` records, not end-user roles. Real app-scoped customer-owned
+Twilio Verify credentials must already be
+configured through the existing phone-verification settings; mock proof and
+unmatched credentials/configuration revisions are refused. Entitlement/period
+and normalized plan digests come from actual approved central billing records.
+This HTTP path does **not** produce `/2` exports. Its independently approved
+`servinexa.hybrid-online-conversation-usage/1` policy is required; its exact
+approval window must lie within the machine/action pin. That policy is also
+covered by signed `actionPolicyDigest`. Missing/expired online usage approval
+or disabled actual managed-conversation billing refuses the broker; old
+unmetered sessions are not silently converted or grandfathered.
+
+On the first accepted `open`, the existing `managedConversationMeter` admits
+exactly one `BillingUsage(quantity:"1", metric:"conversation")`. The source
+contains exact application/binding/version/conversation plus enrolled runtime,
+release/runtime digest, machine key, signed business/policy digests and usage
+approval reference. The usage record, counters, sealed admission/session state
+and signed initial reply commit on the same PostgreSQL client/transaction.
+Quota/cap refusal or failed admission persistence rolls all of them back before
+an action or phone challenge. Replayed/reconstructed admitted conversations
+verify that exact durable usage receipt and cannot bill again. Full allowance
+blocks new conversations, not continuation/recovery of already admitted ones;
+current entitlement/lifecycle and per-action phone consent still apply.
+
+The root-signed broker result and SDK output include
+`usage:{kind:"servinexa.hybrid-online-conversation-receipt/1",usageId,periodId,metric:"conversation",quantity:"1",admittedAt,sourceDigest}`.
+The stable usage ID is `runtime.hybrid.web_chat.<internal conversation ID>`.
+This is conversation admission, not one charge per action, OTP, message, retry
+or provider delivery. A cancelled/abandoned/unknown-outcome admitted conversation
+still consumes its one unit. No offline tariff, HTTP-action pricing, payment
+collection or legal settlement claim is made; `/1` telemetry and capability-free
+`/2` settlement retain their distinct behavior.
+
+Explicit additive schema provisioning, before enabling the broker:
+
+```sh
+SERVINEXA_HYBRID_WEB_CHAT_SCHEMA_APPROVED="$DEPLOY_ID" \
+  node apps/api/dist/bootstrap/provision-hybrid-web-chat.js
+```
+
+The existing deployment/database guards and migration digest verification apply;
+startup performs no DDL. Existing approved hybrid delivery, billing and durable
+customer-owned phone configuration are required. No extra listener, public SDK
+server, browser CORS policy or activation is created.
+
+**Private SDK/UI integration hook.** With an actually enrolled/installed signed
+package, a customer-owned backend invokes the exported `runHybridWebChat` adapter
+or the equivalent CLI:
+
+```sh
+node <package>/runner.ts web-chat \
+  <absolute trust.json> <absolute state.json> \
+  <absolute action-policy.json> <absolute enrolled-private-key.pem> \
+  <absolute operation.json> <absolute local-configuration.json> \
+  [<absolute private CA.pem>]
+```
+
+Policy, machine key, operation, local configuration and optional CA files must be external,
+owner-private regular files; mutable installation state stays outside the package.
+The policy hash must match signed provenance, including the broker HTTPS origin.
+Keep machine credentials, state/session secrets, operation phone/OTP values and
+policy and local registrations on the customer backend, never in the browser or a shared log.
+The local configuration is
+`{registrations:{integrations:[<HttpIntegration>],credentialReferences:["CONNECTOR_<name>"]},credentials:{"CONNECTOR_<name>":"<absolute owner-private secret file>"},resultKey:"<64 hexadecimal characters>"}`.
+Only `digest(registrations)` enters protected central policy. Secret files and
+the local canonical-result HMAC key never enter the broker.
+Only pinned **public production HTTPS** egress is supported. Private/loopback
+production targets remain explicitly refused; customer placement alone does not
+approve a private target. The owned loopback proof injects a fixture certificate
+through a test-only adapter under `NODE_ENV=test`, not a production routing flag.
+Use one owner-private SDK state per customer conversation, initialized from the
+same signed enrollment/release files before `open`; never clone an already-open
+session. A session is pinned to its complete original signed payload and
+enrollment/release/machine identity. A changed publication/release requires a new
+conversation, not rebinding a pending canonical invocation.
+The SDK output exposes `conversationId`, `conversationExpiresAt`, interaction/revision, pending invocation/input digest,
+phone step/error/expiry and permission expiry, not a phone number, OTP or secret.
+The customer UI sends its own authenticated backend these operations:
+
+- `{"operation":"open","input":{}}`: create a random private customer session.
+- `{"operation":"input","input":{"event":<canonical event>,"revision":<last revision>,"turnId":"<unique turn>"}}`.
+- After displaying the current action/input for explicit user consent,
+  `{"operation":"confirm","input":{"invocationId":"<pending invocationId>","inputDigest":"<pending inputDigest>","confirmed":true}}`.
+- `{"operation":"phone","input":{"value":"+<real E.164 number>"}}`, then another
+  `phone` operation with the actual received verification code. `null` reads
+  the current phone step; existing `"resend"`/`"0"` resend/cancel behavior applies.
+- `{"operation":"execute","input":{}}`: SDK supplies its stored signed permission.
+- `{"operation":"status","input":{}}` and
+  `{"operation":"recover","input":{}}` never create another HTTP dispatch.
+
+The customer backend must bind its authenticated session/CSRF token to one
+server-selected private state file; no such public multi-user listener is
+implicitly provided. Browser messages must not choose file paths, machine keys,
+central envelopes or another peer's state. The central random `sessionSecret`
+stays in that private backend state, not in a browser token.
+
+Each action requires new explicit confirmation and a fresh real Twilio Verify
+proof bound to that exact canonical invocation/input. Central permission lasts
+at most 30 seconds and binds scope, business/policy, enrollment/release/runtime/
+machine, private conversation, request/input and a keyed verified-phone digest.
+Both Runtime and broker verify it. Actual current Production workspace approval,
+Operator activation, app lifecycle, hybrid market eligibility, commercial
+entitlement/period/pricing and credential revision are checked on requests and
+again before granting/consuming permission. The local executor obtains a fresh
+durable consumption acknowledgement immediately before dispatch. That final
+online check is not a distributed transaction with a remote socket: revocation
+after a valid acknowledgement cannot unsend an already authorized dispatch.
+No Google Developer/Operator identity is substituted for the customer.
+
+The optional canonical `POST /runtime/api/hybrid/web-chat` accepts only the
+machine-signed `servinexa.hybrid-web-chat-request/1` envelope described in
+`packages/runtime/src/hybrid-web-chat.ts`, with a separately generated private
+session secret, monotonic sequence and at-most-30-second request window. It does
+not accept Google sessions as execution permission. Its root-signed reply binds
+the exact request digest/sequence/private conversation. Body limit is 64 KiB;
+duplicate JSON keys, cross-peer secrets/keys and changed scoped replay are
+refused. Latest exact completed replay returns its durable signed reply.
+Sealed PostgreSQL session state uses an independent HKDF/AES-GCM key domain,
+at most 256 KiB plaintext. Admission caps **live plus unresolved** sessions at
+256 per pinned runtime, not retained audit rows. Explicit lifecycle/expiry
+columns retain terminal and expired rows without counting them against new
+admissions. A consumed effect with no conclusive canonical result stays
+`unresolved` even after expiry; it requires controlled reconciliation, never
+automatic deletion/recycling. Existing pre-locality rows migrate conservatively
+to `unresolved`, without converting their old execution placement. A live
+conversation expires at the earlier of 600 seconds after admission or its
+protected pin expiry. Expiry is enforced per request; new admission marks
+expired live rows without deleting their audit.
+
+Control inputs are `open:{}`, `confirm:{request:<locally derived canonical
+pending request>}`, `phone:{value:<number/code/null>}`,
+`execute:{permission:<root-signed permission>}`,
+`ack:{permissionDigest,result,currentNode,status,journalDigest}`, and
+`status:{}`/`recover:{}` (control-state reads only). Canonical workflow `input`
+turns never go to this endpoint. Replies are root-signed
+`{kind:"servinexa.hybrid-web-chat-response/1",scope,conversationId,sequence,requestDigest,result}`.
+The result carries `usage`, `expiresAt`, `lifecycle`, `phone`, `permission`,
+`consumption` and `acknowledgement`; there is no central canonical `view`.
+
+Central consumption and a local consumed marker persist before effect. Canonical
+claim/dispatch/result transactions use the runner's owner-private lock and
+fsync/rename checkpoint before network effects; they survive process reconstruction.
+Ambiguous writes stay `unknown` and are
+never automatically sent again. A crash between permission consumption and
+canonical claim can conservatively leave a ready invocation requiring operator
+reconciliation; do not clear the consumed marker. A signed `ack` contains the
+exact consumed permission digest, canonical invocation result, current
+definition node/status and local journal digest. Central validates the current
+scope, result/input/capability binding and output schema; only a conclusive
+canonical end-node result becomes terminal. This is an enrolled-machine software
+assertion, not hardware attestation or permission for an unauthenticated UI to
+assert success. Terminal/duplicate acknowledgements cannot dispatch or rebill.
+Retained audit archival and unresolved reconciliation,
+public multi-user customer backend/session UX, account-level authorization,
+offline/private-network HTTP, hybrid carriers/WhatsApp/proactive sends and
+customer host qualification remain separate work. This broker is not permission
+to activate any of them or to invent HTTP-action tariffs.
+
+The local canonical conversation is created only after the signed committed
+central usage/admission receipt. An interrupted local creation can resume that
+same admission without another bill; a consumed-before-claim interruption
+remains conservative operator work rather than a free restart or automatic resend.
+
+Actual owned verification is in
+`node tests/postgres/run.ts --hybrid-business`: signed extracted-package CLI →
+actual control API/PostgreSQL → actual Twilio Verify adapter against owned
+fake HTTPS provider → local canonical engine/executor → owned HTTPS action
+exactly once. The endpoint observes the extracted subprocess PID, distinct from
+the API/test process; its registration/credential exist only in local files.
+Missing/wrong/stale/
+cross-peer/revoked authority, reconstruction and unknown-outcome retries are
+covered. No external Twilio service, phone or production endpoint is contacted.
+The same fixture verifies per-start one-unit usage, atomic persistence rollback,
+concurrent competition for the final allowed overage unit, spend-cap refusal
+before effect and admitted execution/recovery without rebilling after the cap.
+Its independent synthetic commercial periods exercise metering, not customer
+period-transition onboarding. It also checks retained terminal/expired audit
+rows do not exhaust capacity and 256 live rows refuse admission before billing.
+
 ### External operational qualification
 
 Public trust distribution, operational Runtime key custody, counter recovery,
 rotation/renewal scheduling, operator revocation distribution and anti-rollback
 reconciliation require actual operator/customer acceptance. The implemented
-composition is deliberately single-host and single-checkpoint, not a multi-replica
+local operator-machine composition is deliberately single-host and single-checkpoint, not a multi-replica
 service or immutable audit archive. Signatures are not independent
 business verification or provider authorization. Outbound retrieval needs no
 public inbound access to the customer's Runtime. VPN/Interconnect and mTLS are
@@ -687,7 +1369,10 @@ custody/rotation, crash/power-loss and backup recovery, journal/concurrency
 capacity, local secret storage, approved carrier bindings and authenticated
 provider routing. This bounded single-checkpoint composition is **not**
 the existing PostgreSQL execution journal or a production substitute for its
-fencing/outbox/recovery semantics. Studio remains on GCP throughout.
+multi-replica operation. The online WebChat package above reuses the actual
+canonical engine/executor and journal transaction interface with its own local
+single-host durable adapter; central stores only control/admission audit.
+Studio remains on GCP throughout.
 
 No automatic provisioning, remote execution, real telco routing, production
 activation or infrastructure changes are authorized by an environment choice.

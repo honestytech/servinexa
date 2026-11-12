@@ -132,7 +132,11 @@ try {
     );
     if (local.status !== 0) throw new Error("Owned Studio fixture failed");
   } else {
-    const selected = process.argv.includes("--offboarding")
+    const selected = process.argv.includes("--hybrid-business")
+      ? ["tests/postgres/hybrid-business.test.ts"]
+      : process.argv.includes("--hybrid-usage")
+      ? ["tests/postgres/hybrid-usage.test.ts"]
+      : process.argv.includes("--offboarding")
       ? ["tests/postgres/offboarding.test.ts", "tests/postgres/lifecycle.test.ts", "tests/postgres/sandbox-limits.test.ts"]
       : process.argv.includes("--phone-verification")
       ? ["tests/postgres/phone-verification.test.ts", "tests/postgres/channels.test.ts", "tests/postgres/ussd.test.ts"]

@@ -51,7 +51,13 @@ import { verifyPhoneVerificationSchema } from "./phone-verification-schema.js";
 import { createHybridDelivery } from "./hybrid-delivery.js";
 import { ApplicationOffboarding } from "../infrastructure/application-offboarding.js";
 import { createNativeUssd } from "../infrastructure/native-ussd.js";
+import { createNativeWhatsApp } from "../infrastructure/native-whatsapp.js";
 import { createRuntimeRetention } from "./runtime-retention.js";
+import { createHybridUsage } from "./hybrid-usage.js";
+import { verifyHybridSettlementSchema } from "./hybrid-settlement-schema.js";
+import { HybridWebChatBroker } from "../infrastructure/hybrid-web-chat.js";
+import { verifyHybridWebChatSchema } from "./hybrid-web-chat-schema.js";
+import { verifyHybridUsageSchema } from "./hybrid-usage-schema.js";
 
 export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
   if (
@@ -206,6 +212,15 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
         origins: config.sandboxHttp.origins,
       })
     : undefined;
+  const nativeWhatsApp = config.nativeWhatsApp
+    ? createNativeWhatsApp({
+        pool, control, production, configuration: config.nativeWhatsApp,
+        key: config.executionKey, clock,
+        ...(config.commercialPolicies?.marketCatalog
+          ? { marketCatalog: config.commercialPolicies.marketCatalog }
+          : {}),
+      })
+    : undefined;
   const channels = new CanonicalChannels({
     control,
     ...(sandboxHttp ? { sandboxHttp: sandboxHttp.channel } : {}),
@@ -225,7 +240,8 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
         .update("production." + purpose + "\0" + value)
         .digest("hex")
         .slice(0, 32),
-    isCredential: (value) => identity.isCredential(value),
+    isCredential: (value) =>
+      identity.isCredential(value) || !!nativeWhatsApp?.isCredential(value),
     accounts: new Map(),
     provider: {
       localOnly: true,
@@ -235,6 +251,7 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
     },
     production: {
       service: production,
+      ...(nativeWhatsApp ? { nativeWhatsApp: nativeWhatsApp.port } : {}),
       sandboxRuntime: new ChannelSandboxRuntime(
         new PostgresInvocationJournal(pool),
         config.executionKey,
@@ -276,7 +293,32 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
           : {}),
       })
     : undefined;
+  const hybridDelivery = config.hybridDelivery
+    ? createHybridDelivery(config.hybridDelivery, {
+        ...(config.commercialPolicies?.marketCatalog ? { marketCatalog: config.commercialPolicies.marketCatalog } : {}),
+        production,
+        ...(billing ? { commercial: billing } : {}),
+        control: control.options.repository,
+        identity,
+        clock,
+        newId,
+      })
+    : undefined;
+  if (config.hybridWebChat && (!hybridDelivery || !billing || !phoneVerification))
+    throw new Error("Hybrid WebChat requires actual governed delivery, commercial admission and customer-owned Verify");
+  const hybridWebChat = config.hybridWebChat ? new HybridWebChatBroker({
+    pool, config: config.hybridWebChat, hybrid: hybridDelivery!.service, production,
+    billing: billing!, billingRepository, phoneStore: phoneVerification!,
+    key: config.executionKey, clock,
+  }) : undefined;
   const app = createApp(control, {
+    ...(hybridWebChat ? { hybridWebChat } : {}),
+    ...(nativeWhatsApp ? {
+      nativeWhatsApp: {
+        receive: (connection: string, signature: unknown, bytes: Buffer) =>
+          nativeWhatsApp.receive(channels, connection, signature, bytes),
+      },
+    } : {}),
     ...(nativeUssd
       ? { ussd: nativeUssd.ussd, carrier: nativeUssd.carrier }
       : {}),
@@ -316,23 +358,24 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
     chatIdentity: identity,
     ...(websiteChat ? { websiteChat } : {}),
     ...(billing ? { billing } : {}),
+    ...(config.hybridUsage ? { hybridUsage: createHybridUsage(pool, config.hybridUsage, {
+      clock, newId,
+      production,
+      ...(hybridDelivery ? { hybrid: hybridDelivery.service } : {}),
+      ...(billing ? { billing } : {}),
+      billingRepository,
+      ...(config.commercialPolicies?.marketCatalog ? { marketCatalog: config.commercialPolicies.marketCatalog } : {}),
+      validateActor: (actor, client) => identity.revalidate(actor, {
+        session: (hash, now) => authStore.session(hash, now, client),
+      }),
+    }) } : {}),
     ...(commercialOnboarding ? { commercialOnboarding } : {}),
   });
-  const hybridDelivery = config.hybridDelivery
-    ? createHybridDelivery(config.hybridDelivery, {
-        production,
-        ...(billing ? { commercial: billing } : {}),
-        control: control.options.repository,
-        identity,
-        clock,
-        newId,
-      })
-    : undefined;
   if (config.sandboxHttp)
     app.addHook("onReady", () =>
       verifySandboxHttpSchema(pool, config.sandboxHttp!.key),
     );
-  if (config.providerOnboarding || nativeUssd)
+  if (config.providerOnboarding || nativeUssd || nativeWhatsApp)
     app.addHook("onReady", () =>
       verifyProviderSchema(pool, config.executionKey),
     );
@@ -341,9 +384,13 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
       verifyPhoneVerificationSchema(pool, config.executionKey),
     );
   if (billing) app.addHook("onReady", () => verifyBillingSchema(pool));
+  if (config.hybridUsage) app.addHook("onReady", () => verifyHybridUsageSchema(pool));
+  if (config.hybridUsage?.settlement) app.addHook("onReady", () => verifyHybridSettlementSchema(pool));
+  if (hybridWebChat) app.addHook("onReady", () => verifyHybridWebChatSchema(pool));
   if (commercialOnboarding)
     app.addHook("onReady", () => verifyCommercialOnboardingSchema(pool));
   if (nativeUssd) app.addHook("onReady", () => nativeUssd.ready());
+  if (nativeWhatsApp) app.addHook("onReady", () => nativeWhatsApp.ready());
   {
     let timer: ReturnType<typeof setInterval> | undefined;
     let maintenance: Promise<unknown> | undefined;

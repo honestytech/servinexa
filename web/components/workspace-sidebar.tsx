@@ -169,7 +169,7 @@ export default function WorkspaceSidebar({
                 {canonical && environment === "sandbox"
                   ? ui("Mock Studio preview only")
                   : production
-                    ? ui("Web Chat only")
+                    ? ui("Approved channels only")
                     : application.short_code ||
                       (canonical ? ui("Not bound") : "")}
               </code>

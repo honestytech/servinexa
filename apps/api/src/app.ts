@@ -26,8 +26,15 @@ import type { PhoneVerificationTests } from "./application/phone-verification-te
 import type { HttpAdmissionLimits } from "./config/http-admission.js";
 import { registerHttpAdmission } from "./http/http-admission.js";
 import type { ApplicationOffboarding } from "./infrastructure/application-offboarding.js";
+import type { HybridUsageService } from "./application/hybrid-usage.js";
+import type { HybridWebChatBroker } from "./infrastructure/hybrid-web-chat.js";
+import { registerHybridWebChat } from "./http/hybrid-web-chat.js";
+import { registerNativeWhatsApp, type NativeWhatsAppIngress } from "./http/native-whatsapp.js";
 
 export interface LocalPlatformOptions {
+  hybridWebChat?: HybridWebChatBroker;
+  nativeWhatsApp?: NativeWhatsAppIngress;
+  hybridUsage?: HybridUsageService;
   httpAdmission?: HttpAdmissionLimits;
   applicationOffboarding?: ApplicationOffboarding;
   phoneVerification?: PostgresPhoneVerificationStore;
@@ -125,6 +132,8 @@ export function createApp(
     void registerUssd(app, local.ussd, local.carrier);
   if (local.channels && local.whatsapp)
     void registerWhatsAppWebhook(app, local.channels, local.whatsapp);
+  if (local.nativeWhatsApp) void registerNativeWhatsApp(app, local.nativeWhatsApp);
+  if (local.hybridWebChat) void registerHybridWebChat(app, local.hybridWebChat);
   if (local.websiteChat) void registerPublicWebsiteChat(app, local.websiteChat);
   return app;
 }

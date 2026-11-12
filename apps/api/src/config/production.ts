@@ -21,8 +21,11 @@ import {
   type HybridDeliveryConfiguration,
 } from "./hybrid-delivery.js";
 import { nativeUssd, type NativeUssdConfiguration } from "./native-ussd.js";
+import { nativeWhatsApp, type NativeWhatsAppConfiguration } from "./native-whatsapp.js";
 import { loadRuntimeRetentionCatalog } from "./runtime-retention.js";
 import type { RuntimeRetentionCatalog } from "../application/runtime-retention.js";
+import { hybridUsageConfiguration, type HybridUsageConfiguration } from "./hybrid-usage.js";
+import { hybridWebChatConfiguration, type HybridWebChatConfiguration } from "./hybrid-web-chat.js";
 import {
   googleAuthentication,
   studioSignup,
@@ -30,6 +33,9 @@ import {
 } from "./google-auth.js";
 
 export interface ProductionConfig {
+  hybridWebChat?: HybridWebChatConfiguration;
+  nativeWhatsApp?: NativeWhatsAppConfiguration;
+  hybridUsage?: HybridUsageConfiguration;
   nativeUssd?: NativeUssdConfiguration;
   runtimeRetention?: RuntimeRetentionCatalog;
   httpAdmission?: HttpAdmissionLimits;
@@ -82,7 +88,10 @@ export function productionConfig(env: NodeJS.ProcessEnv): ProductionConfig {
   const httpAdmission = httpAdmissionConfiguration(env);
   const policies = commercialPolicies(env);
   const hybridDelivery = hybridDeliveryConfiguration(env);
+  const hybridUsage = hybridUsageConfiguration(env);
+  const hybridWebChat = hybridWebChatConfiguration(env);
   const native = nativeUssd(env);
+  const nativeWhatsAppConfig = nativeWhatsApp(env);
   const runtimeRetention = loadRuntimeRetentionCatalog(
     env,
     Math.floor(Date.now() / 1000),
@@ -148,9 +157,12 @@ export function productionConfig(env: NodeJS.ProcessEnv): ProductionConfig {
   return {
     google,
     ...(native ? { nativeUssd: native } : {}),
+    ...(nativeWhatsAppConfig ? { nativeWhatsApp: nativeWhatsAppConfig } : {}),
     ...(runtimeRetention ? { runtimeRetention } : {}),
     ...(policies ? { commercialPolicies: policies } : {}),
     ...(hybridDelivery ? { hybridDelivery } : {}),
+    ...(hybridUsage ? { hybridUsage } : {}),
+    ...(hybridWebChat ? { hybridWebChat } : {}),
     ...(httpAdmission ? { httpAdmission } : {}),
     ...(phoneVerificationMode === "twilio_verify"
       ? { phoneVerification: true }

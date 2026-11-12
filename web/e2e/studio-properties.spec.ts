@@ -179,7 +179,10 @@ test("channel tester controls save masked Sandbox routing with accessible deskto
     name: l("Open navigation"),
     exact: true,
   });
-  if (await navigation.isVisible()) await navigation.click();
+  if (mobile) {
+    await expect(navigation).toBeVisible();
+    await navigation.click();
+  }
   await page
     .getByRole("navigation", { name: l("Main navigation"), exact: true })
     .getByRole("button", { name: l("Applications & Actions"), exact: true })
@@ -294,7 +297,10 @@ test("compact flow properties and step editing preserve draft semantics and exac
     name: l("Open navigation"),
     exact: true,
   });
-  if (await navigation.isVisible()) await navigation.click();
+  if (mobile) {
+    await expect(navigation).toBeVisible();
+    await navigation.click();
+  }
   await page
     .getByRole("navigation", { name: l("Main navigation"), exact: true })
     .getByRole("button", { name: l("Menu Studio"), exact: true })
@@ -623,7 +629,10 @@ test("submission confirmation is reviewed and answered only through the input", 
     name: l("Open navigation"),
     exact: true,
   });
-  if (await navigation.isVisible()) await navigation.click();
+  if (info.project.name === "mobile") {
+    await expect(navigation).toBeVisible();
+    await navigation.click();
+  }
   await page
     .getByRole("navigation", { name: l("Main navigation"), exact: true })
     .getByRole("button", { name: l("Menu Studio"), exact: true })

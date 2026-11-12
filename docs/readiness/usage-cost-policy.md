@@ -27,7 +27,7 @@ EN/FR customer/operator surfaces use typed APIs; disabled configurations remain
 explicitly unavailable, without invented prices or payment forms.
 These changes are not deployed or a complete subscription/payment system.
 Payment settlement, statutory invoicing, provider reconciliation, full renewal/
-amendment/proration automation and remote Runtime usage evidence remain gates.
+amendment/proration automation and general remote Runtime usage evidence remain gates.
 Operational counters alone are not invoice evidence; provider charging has its
 own contractual units and reconciliation requirements.
 
@@ -347,6 +347,31 @@ aggregate usage with deduplication and acknowledged delivery. Never treat missin
 telemetry as zero usage, transfer raw conversations for billing, or invent an
 on-premises usage total. A fixed licence/support arrangement is an option until
 usage evidence and offline terms are qualified.
+
+The optional [central hybrid collector](../environments-and-runtime-placement.md#optional-central-nonbillable-telemetry-collector)
+now durably deduplicates signed `servinexa.hybrid-usage/1` exports and returns
+root-signed acknowledgements consumable by the packaged Runtime. It is
+disabled by default, requires protected deployment/scope/enrollment/machine-key,
+release, collector-identity and approval-window pins, and stores immutable
+telemetry receipts **outside the billing ledger**. These exports remain
+`nonbillable-telemetry`: no exact approved remote business/channel authority,
+market commercial policy, contractual remote meter, period/rate allocation or
+invoice settlement is established by this path. Missing exports are not zero
+usage, and signed receipts do not prove remote completeness or authorize
+customer/end-user operations.
+
+An independently approved [managed hybrid conversation settlement](../environments-and-runtime-placement.md#optional-managed-hybrid-conversation-settlement)
+path now supports only explicit packaged starts of genuinely approved,
+capability-free hybrid Web Chat publications. `/2` requires a root-signed exact
+protected commercial authority, current actual Production/market/publication/
+enrollment checks and immutable entitlement/period/plan digest pins. Source events,
+central `BillingUsage`, period counters and signed receipts share one PostgreSQL
+commit; concurrent/restarted replay does not rebill and allowance/overage refusal
+rolls back the full export. Only signed accepted events leave its distinct
+packaged queue. `/1` is never converted. This is not human/channel authentication,
+business-action authority, hardware attestation, complete remote reconciliation,
+statutory invoicing or payment settlement. Offline starts do not reserve central
+allowance; unaccepted/expired exports remain pending, not automatically repriced.
 
 ## Draft launch offer
 

@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { Pool } from "pg";
 import {
   afterAll,
   beforeAll,
@@ -49,6 +50,19 @@ import {
   SECRET as HTTPS_SECRET,
 } from "../http/fixtures.js";
 import type { NativeUssdConfiguration } from "../../apps/api/src/config/native-ussd.js";
+import twilio from "twilio";
+import { createNativeWhatsApp } from "../../apps/api/src/infrastructure/native-whatsapp.js";
+import {
+  PostgresNativeWhatsAppStore,
+  provisionNativeWhatsAppSchema,
+  verifyNativeWhatsAppSchema,
+} from "../../apps/api/src/infrastructure/native-whatsapp-store.js";
+import type { NativeWhatsAppConfiguration } from "../../apps/api/src/config/native-whatsapp.js";
+import { CanonicalChannels } from "../../apps/api/src/application/channels.js";
+import { BillingService } from "../../apps/api/src/application/billing.js";
+import { PostgresBillingRepository } from "../../apps/api/src/infrastructure/billing-repository.js";
+import { managedConversationMeter } from "../../apps/api/src/infrastructure/runtime-meter.js";
+import { fixtureUrl } from "./support.js";
 
 describe("scoped production Web Chat on owned PostgreSQL", () => {
   let fixture: Awaited<ReturnType<typeof controlSystem>>,
@@ -908,6 +922,600 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
       await Promise.all(nativeApps.map((app) => app.close()));
       await http.pool.end();
       await server.close();
+    }
+  });
+  it("runs provider-authenticated Twilio WhatsApp only after exact approval and confirmation, with durable replay and revocation fences", async () => {
+    const server = await httpsFixture(true);
+    const http = httpSystem(fixture.schema, server.origin, "POST", "bearer", {
+      fixtureCertificate: server.certificate!,
+    });
+    const apps: ReturnType<typeof createApp>[] = [];
+    const previousSecret = process.env.CONNECTOR_WHATSAPP_OWNED_TEST;
+    const billingSchema = "test_phase2_" + randomBytes(16).toString("hex");
+    const billingPool = new Pool({
+      connectionString: fixtureUrl(),
+      ssl: false,
+      options: "-csearch_path=" + billingSchema + "," + fixture.schema,
+    });
+    let nativeNow = now + 0.125;
+    const nativeClock = () => nativeNow;
+    try {
+      const admin = await system.control.options.identity.verify(tokens.admin);
+      // Isolate this ledger from later commercial scenarios, retaining the actual publication.
+      await fixture.pool.query(`CREATE SCHEMA ${billingSchema}`);
+      for (const migration of [
+        "0001_invoice_ledger",
+        "0002_period_indexes",
+        "0003_runtime_usage",
+      ])
+        await billingPool.query(
+          readFileSync(`apps/api/migrations/billing/${migration}.sql`, "utf8"),
+        );
+      const billingRepository = new PostgresBillingRepository(billingPool);
+      const billing = new BillingService(
+        billingRepository,
+        nativeClock,
+        async (actor) => {
+          expect(actor.actor_id).toBe(
+            (await system.control.options.identity.verify(tokens.operator))
+              .actor_id,
+          );
+        },
+        () => false,
+        true,
+      );
+      const operator = await system.control.options.identity.verify(
+        tokens.operator,
+      );
+      await billing.plan(operator, "default", {
+        id: "owned-bsp",
+        version: "1",
+        currency: "CDF",
+        minor_unit_exponent: 2,
+        subscription_minor: "20",
+        included_usage_quantity: "2",
+        usage_unit_minor: "1",
+        usage_metric: "conversation",
+        overage_enabled: false,
+        overage_spend_cap_minor: "0",
+        subscription_owner: "customer",
+        usage_owner: "customer",
+        terms: "Synthetic only",
+        tax_terms: "Synthetic only",
+      });
+      await billing.entitlement(operator, "default", {
+        id: "owned-bsp",
+        revision: 0,
+        state: "active",
+        reason: "Synthetic only",
+        period: {
+          id: "owned-period",
+          plan_id: "owned-bsp",
+          starts_at: now - 60,
+          ends_at: now + 1000,
+        },
+      });
+      const meter = managedConversationMeter(billingRepository, nativeClock);
+      const definition = parseExperience(
+        http.bundles["service-request"]!.experience,
+      );
+      definition.name = "Owned WhatsApp HTTPS request";
+      definition.messages.submit = "Confirm owned WhatsApp HTTPS request.";
+      definition.messages.done = "Owned WhatsApp HTTPS reference.";
+      definition.messages.whatsapp_entry = "Choose a service.";
+      definition.messages.cancelled = "No request submitted.";
+      definition.nodes.whatsapp_entry = {
+        type: "menu",
+        message: "whatsapp_entry",
+        choices: [
+          { id: "2", label: "Submit request", target: definition.entry },
+          { id: "1", label: "Cancel", target: "cancelled" },
+        ],
+      };
+      definition.nodes.cancelled = {
+        type: "end",
+        message: "cancelled",
+        display: [],
+      };
+      definition.entry = "whatsapp_entry";
+      const base = await fixture.control.workspace(
+        seedActor,
+        appId,
+        (workspace) => workspace.app.version,
+      );
+      const draft = await fixture.control.saveDraft(seedActor, appId, {
+        definition: canonicalJson(definition),
+        capabilities: canonicalJson(http.capabilities),
+        title: "Native WhatsApp confirmed HTTPS",
+        base_version: base,
+        canvas: { positions: {}, names: {} },
+      });
+      const version = await fixture.control.publish(
+        seedActor,
+        appId,
+        draft.id,
+        draft.revision,
+      );
+      if (
+        !(
+          await fixture.pool.query(
+            "SELECT to_regclass('servinexa_provider_connections') present",
+          )
+        ).rows[0].present
+      )
+        await fixture.pool.query(
+          readFileSync(
+            "apps/api/migrations/providers/0001_onboarding.sql",
+            "utf8",
+          ),
+        );
+      await provisionNativeWhatsAppSchema(
+        fixture.pool,
+        "native-twilio-whatsapp-additive-v1",
+      );
+      const provider = new ProviderOnboarding(
+        fixture.pool,
+        executionKey,
+        () => now,
+        async (actor) => {
+          expect(actor.actor_id).toBe(admin.actor_id);
+        },
+        () => false,
+      );
+      const connection = randomBytes(16).toString("hex");
+      const sid = "AC" + "5".repeat(32);
+      const secret = randomBytes(16).toString("hex");
+      await provider.save(admin, appId, connection, {
+        revision: 0,
+        name: "Owned Twilio WhatsApp",
+        provider: "whatsapp_bsp",
+        assets: { provider_id: "twilio", account_id: sid },
+        provider_reference: "synthetic-twilio-contract",
+        provider_approved: true,
+        expires_at: now + 1000,
+      });
+      await provider.credential(
+        admin,
+        appId,
+        connection,
+        1,
+        "webhook_secret",
+        secret,
+      );
+      const empty = createNativeWhatsApp({
+        pool: fixture.pool,
+        control: system.control,
+        production: system.production,
+        configuration: { schema_version: 1, connections: [] },
+        key: executionKey,
+        clock: nativeClock,
+      });
+      const channelsFor = (native: ReturnType<typeof createNativeWhatsApp>) =>
+        new CanonicalChannels({
+          control: system.control,
+          store: new PostgresChannelStore(
+            fixture.pool,
+            "production",
+            async (client, source) => {
+              await client.query("SELECT set_config('search_path',$1,true)", [
+                billingSchema + "," + fixture.schema,
+              ]);
+              await meter(client, source);
+              await client.query("SELECT set_config('search_path',$1,true)", [
+                fixture.schema,
+              ]);
+            },
+          ),
+          clock: nativeClock,
+          identify: (purpose, value) =>
+            createHash("sha256")
+              .update(purpose + "\0" + value)
+              .digest("hex")
+              .slice(0, 32),
+          isCredential: native.isCredential,
+          accounts: new Map(),
+          provider: {
+            localOnly: true,
+            send: async () => {
+              throw new Error("No manual sends");
+            },
+          },
+          production: {
+            service: system.production,
+            runtime: new ProductionRuntime(
+              new PostgresInvocationJournal(fixture.pool),
+              executionKey,
+              () => now,
+            ),
+            nativeWhatsApp: native.port,
+          },
+        });
+      const candidate = await channelsFor(empty).bind(admin, appId, {
+        channel: "whatsapp",
+        account_id: connection,
+        version_id: version.id,
+        name: "Owned Twilio candidate",
+      });
+      await expect(
+        channelsFor(empty).bind(admin, appId, {
+          channel: "whatsapp",
+          account_id: randomBytes(16).toString("hex"),
+          version_id: version.id,
+          name: "Unregistered provider",
+        }),
+      ).rejects.toMatchObject({ code: "CHANNEL_ACCOUNT_DENIED" });
+      const eligibility = {
+        country: "CD",
+        sector: "service",
+        channel: "whatsapp" as const,
+        provider: "whatsapp_bsp" as const,
+        runtime_placement: "managed_gcp" as const,
+        processing_region: "owned-test-region",
+      };
+      const approval = {
+        status: "approved",
+        approval_ref: "synthetic-owned-test-only",
+        approved_at: now - 60,
+        expires_at: now + 500,
+      };
+      const marketCatalog = commercialPolicyConfiguration({
+        schema_version: 2,
+        assignments: [
+          {
+            tenant_id: "default",
+            application_id: appId,
+            environment: "production",
+            profile_id: "owned-bsp-CD",
+          },
+        ],
+        profiles: [
+          {
+            ...approval,
+            id: "owned-bsp-CD",
+            defaults: {
+              seller: null,
+              buyer_jurisdiction: "CD",
+              currency: "CDF",
+              minor_unit_exponent: 2,
+              fx: null,
+              tax: null,
+              payment_terms: "Owned fixture only",
+              eligibility: [eligibility],
+              retention_profile_ref: "owned-retention",
+            },
+            invoice: null,
+            commercial: {
+              ...approval,
+              version: "owned-bsp-v1",
+              markets: [{ ...approval, ...eligibility }],
+              qualifications: [],
+            },
+          },
+        ],
+      }).marketCatalog!;
+      const webhook =
+        "https://owned.example/channels/whatsapp/twilio/" +
+        connection +
+        "/webhook";
+      const configuration: NativeWhatsAppConfiguration = {
+        schema_version: 1,
+        connections: [
+          {
+            market_id: "owned-bsp-CD",
+            eligibility,
+            tenant_id: "default",
+            application_id: appId,
+            binding_id: candidate.id,
+            version_id: version.id,
+            fingerprint: digest({ binding: candidate, version }),
+            approval_ref: "owned-bsp-approval",
+            approved_at: now - 1,
+            expires_at: now + 500,
+            provider_connection_id: connection,
+            provider_revision: 2,
+            account_sid: sid,
+            whatsapp_number: "+243000000080",
+            webhook_url: webhook,
+            locale: "en",
+            integrations: http.integrations,
+            grants: [
+              {
+                capability_id: "demo.submit",
+                version: "1.0",
+                permission: "request.submit",
+                risks: ["R1"],
+              },
+            ],
+            secrets: ["fixture.lookup", "fixture.submit"].map((revision) => ({
+              revision,
+              reference: "CONNECTOR_FIXTURE_HTTP",
+              environment: "CONNECTOR_WHATSAPP_OWNED_TEST",
+            })),
+          },
+        ],
+      };
+      vi.stubEnv("NODE_ENV", "test");
+      vi.stubEnv("CONNECTOR_WHATSAPP_OWNED_TEST", HTTPS_SECRET);
+      const make = async () => {
+        const native = createNativeWhatsApp({
+          pool: fixture.pool,
+          control: system.control,
+          production: system.production,
+          configuration,
+          key: executionKey,
+          clock: nativeClock,
+          marketCatalog,
+          fixtureCertificate: server.certificate!,
+        });
+        const channels = channelsFor(native);
+        const app = createApp(system.control, {
+          channels,
+          nativeWhatsApp: {
+            receive: (id, signature, bytes) =>
+              native.receive(channels, id, signature, bytes),
+          },
+        });
+        apps.push(app);
+        await native.ready();
+        return app;
+      };
+      const app = await make();
+      const send = (
+        target: Awaited<ReturnType<typeof createApp>>,
+        number: number,
+        body: string,
+        changes: Record<string, string> = {},
+        badSignature = false,
+      ) => {
+        const fields = {
+          AccountSid: sid,
+          MessageSid: "SM" + number.toString(16).padStart(32, "0"),
+          From: "whatsapp:+243000000081",
+          To: "whatsapp:+243000000080",
+          Body: body,
+          NumMedia: "0",
+          ...changes,
+        };
+        return target.inject({
+          method: "POST",
+          url: "/channels/whatsapp/twilio/" + connection + "/webhook",
+          headers: {
+            "content-type": "application/x-www-form-urlencoded",
+            "x-twilio-signature": badSignature
+              ? "invalid"
+              : twilio.getExpectedTwilioSignature(secret, webhook, fields),
+          },
+          payload: new URLSearchParams(fields).toString(),
+        });
+      };
+      expect((await send(app, 0, "start", {}, true)).statusCode).toBe(401);
+      expect((await send(app, 0, "start")).statusCode).toBe(403);
+      expect(
+        (
+          await fixture.pool.query(
+            "SELECT count(*) count FROM native_whatsapp_events",
+          )
+        ).rows[0].count,
+      ).toBe("0");
+      expect(
+        (
+          await activate({
+            grants: [{ binding_id: candidate.id, version_id: version.id }],
+          })
+        ).statusCode,
+      ).toBe(200);
+      expect(
+        (await send(app, 0, "start", { To: "whatsapp:+243000000099" }))
+          .statusCode,
+      ).toBe(422);
+      expect((await send(app, 0, "start", { NumMedia: "1" })).statusCode).toBe(
+        422,
+      );
+      expect(
+        (
+          await app.inject({
+            method: "POST",
+            url: "/channels/whatsapp/twilio/" + connection + "/webhook",
+            headers: { "content-type": "application/x-www-form-urlencoded" },
+            payload: "Body=one&Body=two",
+          })
+        ).statusCode,
+      ).toBe(422);
+      expect((await send(app, 0, "start")).body).toContain("1. Submit request");
+      expect((await send(app, 1, "1")).body).toContain("category");
+      expect((await send(app, 2, "synthetic")).statusCode).toBe(200);
+      const challenge = await send(app, 3, "Owned WhatsApp request");
+      expect(challenge.body).toContain("CONFIRM ");
+      expect(server.requests).toHaveLength(0);
+      const invalid = await send(app, 4, "1");
+      expect(invalid.body).toContain("CONFIRM ");
+      expect(server.requests).toHaveLength(0);
+      const stale = await send(
+        app,
+        5,
+        challenge.body.match(/CONFIRM [a-f0-9]{24}/)![0],
+      );
+      expect(stale.body).toContain("CONFIRM ");
+      expect(server.requests).toHaveLength(0);
+      const confirmation = stale.body.match(/CONFIRM [a-f0-9]{24}/)![0];
+      const other = { From: "whatsapp:+243000000082" };
+      await send(app, 20, "start", other);
+      await send(app, 21, "1", other);
+      await send(app, 22, "synthetic", other);
+      await send(app, 23, "Another owned request", other);
+      expect((await send(app, 24, confirmation, other)).body).toContain(
+        "CONFIRM ",
+      );
+      expect(server.requests).toHaveLength(0);
+      const result = await send(app, 6, confirmation);
+      expect(result.statusCode).toBe(200);
+      expect(result.body).toContain("http-reference-001");
+      expect(server.requests).toHaveLength(1);
+      expect(await billing.list(operator, "default", "usage")).toMatchObject({
+        items: [
+          {
+            data: {
+              quantity: "1",
+              source: { channel: "whatsapp", binding_id: candidate.id },
+            },
+          },
+          {
+            data: {
+              quantity: "1",
+              source: { channel: "whatsapp", binding_id: candidate.id },
+            },
+          },
+        ],
+      });
+      expect(
+        (await send(app, 30, "start", { From: "whatsapp:+243000000084" }))
+          .statusCode,
+      ).toBe(429);
+      expect(
+        (await billing.list(operator, "default", "usage")).items,
+      ).toHaveLength(2);
+      expect((await send(await make(), 6, confirmation)).body).toBe(
+        result.body,
+      );
+      expect(
+        (await billing.list(operator, "default", "usage")).items,
+      ).toHaveLength(2);
+      expect(server.requests).toHaveLength(1);
+      expect((await send(app, 6, "different")).statusCode).toBe(409);
+      nativeNow = now + 501;
+      expect((await send(app, 6, confirmation)).statusCode).toBe(403);
+      nativeNow = now + 0.125;
+      await provider.save(admin, appId, connection, {
+        revision: 2,
+        name: "Revoked Twilio",
+        provider: "whatsapp_bsp",
+        assets: { provider_id: "twilio", account_id: sid },
+        provider_reference: "synthetic-twilio-contract",
+        provider_approved: false,
+        expires_at: now + 1000,
+      });
+      expect((await send(app, 6, confirmation)).statusCode).toBe(403);
+      expect(server.requests).toHaveLength(1);
+    } finally {
+      vi.stubEnv("NODE_ENV", "production");
+      vi.stubEnv("CONNECTOR_WHATSAPP_OWNED_TEST", previousSecret);
+      await Promise.all(apps.map((app) => app.close()));
+      await billingPool.end();
+      await http.pool.end();
+      await server.close();
+    }
+  });
+  it("recovers encrypted native WhatsApp preparation after a lease expires without replacing the original turn", async () => {
+    const schema = "test_phase2_" + randomBytes(16).toString("hex");
+    await fixture.pool.query(`CREATE SCHEMA ${schema}`);
+    const pool = new Pool({
+      connectionString: fixtureUrl(),
+      ssl: false,
+      options: "-csearch_path=" + schema,
+    });
+    try {
+      for (const migration of [
+        "tests/control/bootstrap.sql",
+        "apps/api/migrations/0001_control_plane.sql",
+        "apps/api/migrations/0002_canonical_ussd.sql",
+        "apps/api/migrations/0003_omnichannel.sql",
+      ])
+        await pool.query(readFileSync(migration, "utf8"));
+      await pool.query(
+        "CREATE TABLE native_whatsapp_schema(singleton boolean PRIMARY KEY,digest text)",
+      );
+      await expect(verifyNativeWhatsAppSchema(pool)).rejects.toMatchObject({
+        code: "NATIVE_WHATSAPP_SCHEMA_NOT_APPROVED",
+      });
+      await pool.query("DROP TABLE native_whatsapp_schema");
+      await provisionNativeWhatsAppSchema(
+        pool,
+        "native-twilio-whatsapp-additive-v1",
+      );
+      await verifyNativeWhatsAppSchema(pool);
+      await expect(
+        pool.query("UPDATE native_whatsapp_schema SET digest=$1", [
+          "f".repeat(64),
+        ]),
+      ).rejects.toBeDefined();
+      let time = now + 0.375;
+      const clock = () => time;
+      const store = new PostgresNativeWhatsAppStore(pool, executionKey, clock);
+      const message = "SM" + randomBytes(16).toString("hex");
+      const source = {
+        connection: randomBytes(16).toString("hex"),
+        peer: randomBytes(32).toString("hex"),
+        message,
+        scope: "a".repeat(64),
+        request: "b".repeat(64),
+        binding: randomBytes(16).toString("hex"),
+        version: randomBytes(16).toString("hex"),
+        identify: (purpose: string, value: string) =>
+          createHash("sha256")
+            .update(purpose + value)
+            .digest("hex")
+            .slice(0, 32),
+        prepare: () => ({
+          message,
+          phone: "+243000000083",
+          locale: "en" as const,
+          sequence: 0,
+          sent_at: time,
+        }),
+      };
+      const first = await store.claim(source);
+      if ("response" in first) throw new Error("Prepared turn expected");
+      await expect(store.claim(source)).rejects.toMatchObject({
+        code: "NATIVE_WHATSAPP_BUSY",
+      });
+      await expect(
+        store.claim({
+          ...source,
+          message: "SM" + randomBytes(16).toString("hex"),
+        }),
+      ).rejects.toMatchObject({ code: "NATIVE_WHATSAPP_BUSY" });
+      time += 121;
+      const rebuilt = new PostgresNativeWhatsAppStore(
+        pool,
+        executionKey,
+        clock,
+      );
+      const recovered = await rebuilt.claim({
+        ...source,
+        prepare: () => {
+          throw new Error("Original preparation must survive restart");
+        },
+      });
+      if ("response" in recovered) throw new Error("Recovered turn expected");
+      expect(recovered.payload).toEqual(first.payload);
+      await expect(
+        store.complete(source.connection, message, first.claim, "stale"),
+      ).rejects.toMatchObject({ code: "NATIVE_WHATSAPP_LEASE_LOST" });
+      await store.release(source.connection, message, first.claim);
+      await expect(rebuilt.claim(source)).rejects.toMatchObject({
+        code: "NATIVE_WHATSAPP_BUSY",
+      });
+      await rebuilt.complete(
+        source.connection,
+        message,
+        recovered.claim,
+        "<Response/>",
+      );
+      expect(await rebuilt.claim(source)).toEqual({ response: "<Response/>" });
+      const row = (
+        await pool.query(
+          "SELECT payload,response FROM native_whatsapp_events WHERE connection_id=$1 AND message_id=$2",
+          [source.connection, message],
+        )
+      ).rows[0];
+      expect(JSON.stringify(row)).not.toContain("+243000000083");
+      expect(JSON.stringify(row)).not.toContain("<Response/>");
+      await pool.query(
+        "ALTER TABLE native_whatsapp_events RENAME COLUMN payload TO unavailable",
+      );
+      await expect(verifyNativeWhatsAppSchema(pool)).rejects.toBeDefined();
+    } finally {
+      await pool.end();
     }
   });
   it("routes allowlisted channel users to a pinned mock-only Sandbox without changing approved Production or trusting caller context", async () => {

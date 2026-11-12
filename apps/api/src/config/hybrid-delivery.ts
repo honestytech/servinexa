@@ -1,7 +1,10 @@
 import { isAbsolute } from "node:path";
+import { hybridBusinessPins } from "./hybrid-business.js";
+import type { HybridBusinessPin } from "../application/hybrid-business.js";
 
 export type HybridKeyFile = { path: string; keyId: string };
 export type HybridDeliveryConfiguration = {
+  business?: HybridBusinessPin[];
   host: string;
   port: number;
   storeDirectory: string;
@@ -77,8 +80,10 @@ export function hybridDeliveryConfiguration(
   const keys = [root, release, ...retainedRoots, ...retainedReleases];
   if (new Set(keys.map((entry) => entry.keyId)).size !== keys.length)
     throw new Error("Separate unique hybrid signing keys required");
+  const business = hybridBusinessPins(env);
   return {
     host,
+    ...(business ? { business } : {}),
     port,
     maxConcurrentRequests,
     root,

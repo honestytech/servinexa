@@ -1,0 +1,252 @@
+import {
+  constants,
+  openSync,
+  fstatSync,
+  readSync,
+  closeSync,
+  realpathSync,
+} from "node:fs";
+import { isAbsolute } from "node:path";
+import { parseJson } from "@servinexa/contracts";
+import type { NativeUssdConnection } from "./native-ussd.js";
+import { commercialMarketScope } from "./commercial-policy.js";
+import { EgressPolicy } from "../infrastructure/http-egress.js";
+
+export interface NativeWhatsAppConnection extends Omit<
+  NativeUssdConnection,
+  "service_key"
+> {
+  account_sid: string;
+  whatsapp_number: string;
+  webhook_url: string;
+  locale: "en" | "fr";
+}
+export interface NativeWhatsAppConfiguration {
+  schema_version: 1;
+  connections: NativeWhatsAppConnection[];
+}
+const invalid = () =>
+  new Error("Invalid protected native WhatsApp configuration");
+export function nativeWhatsAppConfiguration(
+  source: unknown,
+): NativeWhatsAppConfiguration {
+  if (!source || typeof source !== "object" || Array.isArray(source))
+    throw invalid();
+  const root = source as Record<string, unknown>;
+  if (
+    Object.keys(root).length !== 2 ||
+    root.schema_version !== 1 ||
+    !Array.isArray(root.connections) ||
+    root.connections.length > 20
+  )
+    throw invalid();
+  const keys = [
+    "market_id",
+    "eligibility",
+    "tenant_id",
+    "application_id",
+    "binding_id",
+    "version_id",
+    "fingerprint",
+    "approval_ref",
+    "approved_at",
+    "expires_at",
+    "provider_connection_id",
+    "provider_revision",
+    "integrations",
+    "grants",
+    "secrets",
+    "account_sid",
+    "whatsapp_number",
+    "webhook_url",
+    "locale",
+  ];
+  const bindings = new Set<string>();
+  const accounts = new Set<string>();
+  const providers = new Set<string>();
+  for (const raw of root.connections) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw invalid();
+    const item = raw as NativeWhatsAppConnection;
+    if (
+      Object.keys(item).length !== keys.length ||
+      keys.some((key) => !Object.hasOwn(item, key)) ||
+      ![item.market_id, item.tenant_id].every(
+        (value) =>
+          typeof value === "string" &&
+          /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$(?![\s\S])/.test(value),
+      ) ||
+      ![
+        item.application_id,
+        item.binding_id,
+        item.version_id,
+        item.provider_connection_id,
+      ].every(
+        (value) =>
+          typeof value === "string" && /^[a-f0-9]{32}$(?![\s\S])/.test(value),
+      ) ||
+      !/^[a-f0-9]{64}$(?![\s\S])/.test(item.fingerprint) ||
+      !/^AC[a-f0-9]{32}$(?![\s\S])/.test(item.account_sid) ||
+      !/^\+[1-9][0-9]{7,14}$(?![\s\S])/.test(item.whatsapp_number) ||
+      !["en", "fr"].includes(item.locale) ||
+      typeof item.approval_ref !== "string" ||
+      !/^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,199}$(?![\s\S])/.test(
+        item.approval_ref,
+      ) ||
+      !Number.isFinite(item.approved_at) ||
+      item.approved_at < 0 ||
+      !Number.isFinite(item.expires_at) ||
+      item.expires_at <= item.approved_at ||
+      item.expires_at - item.approved_at > 30 * 86400 ||
+      !Number.isSafeInteger(item.provider_revision) ||
+      item.provider_revision < 1 ||
+      item.provider_revision >= 2147483647 ||
+      !Array.isArray(item.integrations) ||
+      item.integrations.length > 64 ||
+      !Array.isArray(item.grants) ||
+      item.grants.length > 64 ||
+      !Array.isArray(item.secrets) ||
+      item.secrets.length > 64 ||
+      bindings.has(item.binding_id) ||
+      providers.has(item.provider_connection_id) ||
+      accounts.has(item.account_sid + ":" + item.whatsapp_number)
+    )
+      throw invalid();
+    bindings.add(item.binding_id);
+    providers.add(item.provider_connection_id);
+    accounts.add(item.account_sid + ":" + item.whatsapp_number);
+    const eligibility = commercialMarketScope(item.eligibility);
+    if (
+      eligibility.channel !== "whatsapp" ||
+      eligibility.provider !== "whatsapp_bsp" ||
+      eligibility.runtime_placement !== "managed_gcp"
+    )
+      throw invalid();
+    const url = new URL(item.webhook_url);
+    if (
+      url.protocol !== "https:" ||
+      url.username ||
+      url.password ||
+      url.hash ||
+      url.search ||
+      !url.pathname.endsWith(
+        "/channels/whatsapp/twilio/" + item.provider_connection_id + "/webhook",
+      ) ||
+      url.href !== item.webhook_url
+    )
+      throw invalid();
+    for (const grant of item.grants) {
+      if (
+        !grant ||
+        Object.keys(grant).some(
+          (key) =>
+            ![
+              "capability_id",
+              "version",
+              "permission",
+              "risks",
+              "resource_field",
+              "resource_ids",
+            ].includes(key),
+        ) ||
+        ![grant.capability_id, grant.version, grant.permission].every(
+          (value) =>
+            typeof value === "string" &&
+            /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$(?![\s\S])/.test(value),
+        ) ||
+        !Array.isArray(grant.risks) ||
+        !grant.risks.length ||
+        grant.risks.length > 4 ||
+        grant.risks.some(
+          (value) => !["R0", "R1", "R2", "R3"].includes(value),
+        ) ||
+        ((grant.resource_field !== undefined ||
+          grant.resource_ids !== undefined) &&
+          (typeof grant.resource_field !== "string" ||
+            !/^[A-Za-z0-9_.-]{1,64}$(?![\s\S])/.test(grant.resource_field) ||
+            !Array.isArray(grant.resource_ids) ||
+            !grant.resource_ids.length ||
+            grant.resource_ids.length > 1000 ||
+            grant.resource_ids.some(
+              (value) =>
+                typeof value !== "string" || !value || value.length > 256,
+            )))
+      )
+        throw invalid();
+    }
+    for (const integration of item.integrations) {
+      if (
+        integration.tenant_id !== item.tenant_id ||
+        integration.egress?.local_fixture
+      )
+        throw invalid();
+      new EgressPolicy(integration.egress);
+    }
+    const references = new Set<string>();
+    for (const secret of item.secrets) {
+      if (
+        !secret ||
+        Object.keys(secret).length !== 3 ||
+        ![secret.revision, secret.reference].every(
+          (value) =>
+            typeof value === "string" &&
+            /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$(?![\s\S])/.test(value),
+        ) ||
+        !/^[A-Z][A-Z0-9_]{0,127}$(?![\s\S])/.test(secret.environment) ||
+        references.has(JSON.stringify([secret.revision, secret.reference]))
+      )
+        throw invalid();
+      references.add(JSON.stringify([secret.revision, secret.reference]));
+    }
+  }
+  return structuredClone(root) as unknown as NativeWhatsAppConfiguration;
+}
+export function nativeWhatsApp(
+  env: NodeJS.ProcessEnv,
+): NativeWhatsAppConfiguration | undefined {
+  const mode = env.SERVINEXA_NATIVE_WHATSAPP ?? "disabled";
+  if (mode === "disabled") return undefined;
+  const path = env.SERVINEXA_NATIVE_WHATSAPP_CONFIG_FILE;
+  if (
+    mode !== "twilio" ||
+    env.SERVINEXA_NATIVE_WHATSAPP_APPROVED !== env.DEPLOY_ID ||
+    !env.DEPLOY_ID ||
+    !path ||
+    !isAbsolute(path) ||
+    realpathSync(path) !== path
+  )
+    throw invalid();
+  const fd = openSync(
+    path,
+    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+  );
+  try {
+    const stat = fstatSync(fd);
+    if (
+      !stat.isFile() ||
+      stat.uid !== process.getuid?.() ||
+      stat.nlink !== 1 ||
+      (stat.mode & 0o177) !== 0 ||
+      !(stat.mode & 0o400) ||
+      stat.size < 1 ||
+      stat.size > 256 * 1024
+    )
+      throw invalid();
+    const bytes = Buffer.alloc(stat.size + 1);
+    const length = readSync(fd, bytes, 0, bytes.length, 0);
+    const current = fstatSync(fd);
+    if (
+      length !== stat.size ||
+      current.size !== stat.size ||
+      current.mtimeMs !== stat.mtimeMs ||
+      current.ctimeMs !== stat.ctimeMs
+    )
+      throw invalid();
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(
+      bytes.subarray(0, length),
+    );
+    parseJson(text);
+    return nativeWhatsAppConfiguration(JSON.parse(text));
+  } finally {
+    closeSync(fd);
+  }
+}

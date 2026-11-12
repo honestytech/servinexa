@@ -60,6 +60,31 @@ export type HybridPayload = {
   experience: ExperienceDefinition;
   capabilities: CapabilityVersion[];
   operations?: HybridOperation[];
+  business?: HybridBusinessApproval;
+};
+export type HybridBusinessApproval = {
+  kind: "servinexa.business-publication/1";
+  approvedAt: number;
+  expiresAt: number;
+  scope: HybridScope;
+  bindingId: string;
+  publicationId: string;
+  fingerprint: string;
+  definitionDigest: string;
+  capabilitiesDigest: string;
+  enrollmentId: string;
+  releaseId: string;
+  runtimeDigest: string;
+  machineKeyId: string;
+  approvalRef: string;
+  marketProfileId: string;
+  marketApprovalRef: string;
+  marketScopeDigest: string;
+  workspaceApprovalRevision: number;
+  activationRevision: number;
+  authority: "managed-business-publication";
+  phonePolicy: "no-end-user-authority" | "twilio-verify-per-action";
+  actionPolicyDigest?: string;
 };
 export type HybridOperation = {
   operationId: string;
@@ -397,6 +422,7 @@ export function admitHybridRelease(
     requireCondition(next.mode === "advance", "Cannot rollback empty runtime");
   }
   validateHybridPayload(payload, next.payloadDigest);
+  businessExecution(payload, next, trust, now, null);
   return cloneJson({ ...current, active: envelope });
 }
 
@@ -406,9 +432,9 @@ export function validateHybridPayload(
 ): ExperienceDefinition {
   exact(
     payload,
-    payload.operations === undefined
-      ? "experience,capabilities"
-      : "experience,capabilities,operations",
+    "experience,capabilities" +
+      (payload.operations === undefined ? "" : ",operations") +
+      (payload.business === undefined ? "" : ",business"),
   );
   requireCondition(
     Array.isArray(payload.capabilities) &&
@@ -417,6 +443,59 @@ export function validateHybridPayload(
     "Hybrid payload hash or dependencies mismatch",
   );
   const experience = parseExperience(payload.experience);
+  if (payload.business !== undefined) {
+    const approval = payload.business;
+    exact(
+      approval,
+      "kind,approvedAt,expiresAt,scope,bindingId,publicationId,fingerprint,definitionDigest,capabilitiesDigest,enrollmentId,releaseId,runtimeDigest,machineKeyId,approvalRef,marketProfileId,marketApprovalRef,marketScopeDigest,workspaceApprovalRevision,activationRevision,authority,phonePolicy" +
+      (approval.actionPolicyDigest === undefined ? "" : ",actionPolicyDigest"),
+    );
+    scope(approval.scope, approval.scope);
+    requireCondition(
+      approval.kind === "servinexa.business-publication/1" &&
+        approval.authority === "managed-business-publication" &&
+        (approval.phonePolicy === "no-end-user-authority" || approval.phonePolicy === "twilio-verify-per-action") &&
+        approval.scope.environment === "production" &&
+        [
+          approval.bindingId,
+          approval.publicationId,
+          approval.enrollmentId,
+          approval.releaseId,
+          approval.approvalRef,
+          approval.marketProfileId,
+        ].every(identifier) &&
+        [
+          approval.fingerprint,
+          approval.definitionDigest,
+          approval.capabilitiesDigest,
+          approval.runtimeDigest,
+          approval.machineKeyId,
+          approval.marketScopeDigest,
+        ].every(hash) &&
+        typeof approval.marketApprovalRef === "string" &&
+        approval.marketApprovalRef.length > 0 &&
+        approval.marketApprovalRef.length <= 2000 &&
+        !/\p{Cc}/u.test(approval.marketApprovalRef) &&
+        integer(approval.workspaceApprovalRevision) &&
+        approval.workspaceApprovalRevision > 0 &&
+        integer(approval.activationRevision) &&
+        approval.activationRevision > 0 &&
+        approval.definitionDigest === digest(experience) &&
+        approval.capabilitiesDigest === digest(payload.capabilities) &&
+        (approval.phonePolicy === "no-end-user-authority"
+          ? payload.capabilities.length === 0 && approval.actionPolicyDigest === undefined
+          : payload.capabilities.length > 0 && hash(approval.actionPolicyDigest)) &&
+        payload.operations === undefined,
+      "Unapproved business publication or capability authority",
+    );
+    if (approval.phonePolicy === "twilio-verify-per-action") {
+      const projected = hybridHttpPayloadFromDocument({
+        definition: canonicalJson(experience), capabilities: canonicalJson(payload.capabilities),
+      });
+      requireCondition(digest(projected.experience) === digest(experience), "Invalid hybrid HTTP publication");
+      return experience;
+    }
+  }
   if (!payload.capabilities.length) {
     requireCondition(
       payload.operations === undefined &&
@@ -516,6 +595,24 @@ export function validateHybridPayload(
   return experience;
 }
 
+/** Only the online central broker may dispatch these HTTP capabilities. */
+export function hybridHttpPayloadFromDocument(
+  document: Pick<ExperienceDocument, "definition" | "capabilities">,
+): HybridPayload {
+  const experience = parseExperience(parseJson(document.definition));
+  const raw = parseJson(document.capabilities);
+  requireCondition(Array.isArray(raw) && raw.length > 0 && raw.length <= 16, "Bounded hybrid HTTP catalog required");
+  const capabilities = raw.map(parseCapability);
+  requireCondition(
+    capabilities.every((cap) => cap.execution.kind === "http" && cap.policy.confirmation_required) &&
+    new Set(capabilities.map((cap) => `${cap.id}:${cap.contract_version}`)).size === capabilities.length &&
+    Object.values(experience.capability_refs).every((ref) => capabilities.some((cap) => cap.id === ref.id && cap.contract_version === ref.version)) &&
+    Object.values(experience.nodes).every((node) => node.type !== "action" || node.confirmation_required === true),
+    "Hybrid HTTP actions require per-action confirmation",
+  );
+  return { experience, capabilities };
+}
+
 /** Project an existing immutable Studio document; approval remains the issuer's job. */
 export function hybridPayloadFromDocument(
   document: Pick<ExperienceDocument, "definition" | "capabilities">,
@@ -543,6 +640,7 @@ export function authorizeHybridExecution(
   payload: HybridPayload,
   trust: HybridTrust,
   now: number,
+  machineKeyId?: string,
 ): HybridState {
   const current = updateHybridAuthority(
     enrolledEnvelope,
@@ -556,7 +654,35 @@ export function authorizeHybridExecution(
   const active = release(current.active, enrolled, trust, now);
   unrevoked(current, enrolled, trust, active);
   validateHybridPayload(payload, active.payloadDigest);
+  businessExecution(payload, active, trust, now, machineKeyId);
   return current;
+}
+
+function businessExecution(
+  payload: HybridPayload,
+  active: HybridRelease,
+  trust: HybridTrust,
+  now: number,
+  machineKeyId: string | null | undefined,
+) {
+  const approval = payload.business;
+  if (!approval) return;
+  scope(approval.scope, trust.scope);
+  lease(
+    { issuedAt: approval.approvedAt, expiresAt: approval.expiresAt },
+    now,
+    30 * 86400,
+  );
+  requireCondition(
+    approval.enrollmentId === active.enrollmentId &&
+      approval.releaseId === active.releaseId &&
+      approval.publicationId === active.publicationId &&
+      approval.fingerprint === active.provenanceDigest &&
+      approval.runtimeDigest === active.runtimeDigest &&
+      active.expiresAt <= approval.expiresAt &&
+      (machineKeyId === null || machineKeyId === approval.machineKeyId),
+    "Business publication does not match enrolled release authority",
+  );
 }
 
 /** Root-authorized lease renewal, not publication/key replacement or replay reset. */

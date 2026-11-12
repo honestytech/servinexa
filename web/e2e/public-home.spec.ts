@@ -264,6 +264,7 @@ test("French typography reflows at 200% and with WCAG text-spacing overrides", a
     "* {line-height:1.5 !important;letter-spacing:.12em !important;word-spacing:.16em !important} p {margin-bottom:2em !important}",
   ]) {
     await page.goto("/");
+    await expect(page.locator("html")).toHaveAttribute("lang", "fr");
     await page.addStyleTag({ content: style });
     expect(
       await page.evaluate(

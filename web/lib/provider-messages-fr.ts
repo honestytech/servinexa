@@ -1,4 +1,18 @@
 export const providerFrench: Record<string, string> = {
+  "Approved channels only": "Canaux approuvés uniquement",
+  "Only explicitly approved channel publications can run in production.":
+    "Seules les publications de canaux explicitement approuvées peuvent s’exécuter en production.",
+  "Production WhatsApp · Twilio": "WhatsApp en production · Twilio",
+  "Twilio provider connection": "Connexion fournisseur Twilio",
+  "Configure a Production Twilio provider first":
+    "Configurez d’abord un fournisseur Twilio en production",
+  "WhatsApp published version": "Version publiée WhatsApp",
+  "WhatsApp candidate saved": "Candidat WhatsApp enregistré",
+  "Save WhatsApp candidate": "Enregistrer le candidat WhatsApp",
+  "Save a candidate for an immutable published version. Market policy, protected Twilio configuration, workspace approval and separate Operator activation are still required. Saving never sends a message or activates a provider.":
+    "Enregistrez un candidat pour une version publiée immuable. La politique du marché, la configuration Twilio protégée, l’approbation de l’espace et l’activation distincte par l’opérateur restent nécessaires. L’enregistrement n’envoie aucun message et n’active aucun fournisseur.",
+  "The saved candidate does not grant execution. Use the approved Twilio webhook; Production simulation and manual sends are not available.":
+    "Le candidat enregistré n’accorde aucun droit d’exécution. Utilisez le webhook Twilio approuvé ; la simulation en production et les envois manuels ne sont pas disponibles.",
   "Channel providers": "Fournisseurs de canaux",
   None: "Aucun",
   "Provider changes require this workspace's Developer account.":
