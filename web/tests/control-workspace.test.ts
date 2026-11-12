@@ -62,6 +62,48 @@ function backend(extra: Record<string, unknown> = {}) {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("legacy customer UI canonical transport", () => {
+  it("keeps the overview available without inventing usage when USSD is not configured", async () => {
+    backend({
+      [`GET /studio/apps/${appId}/usage`]: { configured: false },
+      [`GET /studio/apps/${appId}`]: { ...app, version: 3 },
+    });
+    const result = await new ControlWorkspace(
+      "fixture-ui-token",
+      appId,
+    ).request("/overview");
+    expect(result).toEqual({ published_version: 3, ussd_configured: false });
+  });
+  it("retains real USSD counters when the channel is configured", async () => {
+    backend({
+      [`GET /studio/apps/${appId}/usage`]: {
+        requests: "12",
+        sessions: "4",
+        response_characters: "120",
+        billing_enabled: false,
+      },
+    });
+    expect(
+      await new ControlWorkspace("fixture-ui-token", appId).request("/overview"),
+    ).toEqual({
+      requests_total: 12,
+      sessions_total: 4,
+      published_version: 0,
+      counter_scope: "selected_app_local_ussd",
+    });
+  });
+  it.each([401, 403, 503])("does not hide usage failures as an unconfigured channel (%s)", async (status) => {
+    const fetcher = vi.fn(async (url: string) =>
+      url.endsWith("/usage")
+        ? new Response(JSON.stringify({ error: "ACCESS_DENIED" }), {
+            status,
+          })
+        : new Response(JSON.stringify(app)),
+    );
+    vi.stubGlobal("fetch", fetcher);
+    await expect(
+      new ControlWorkspace("fixture-ui-token", appId).request("/overview"),
+    ).rejects.toMatchObject({ status });
+  });
   it.each([false, true])("preserves explicit native candidate support without deriving execution approval (%s)", async (native) => {
     backend({
       "GET /platform/me": {

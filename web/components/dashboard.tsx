@@ -1644,6 +1644,10 @@ export default function Dashboard({
                       canonical ? "Local USSD requests" : "Total requests",
                     ),
                     value: overview?.requests_total,
+                    unavailable:
+                      canonical && overview?.ussd_configured === false
+                        ? ui("USSD is not configured")
+                        : undefined,
                     icon: Activity,
                     tone: "violet",
                     scope: ui(
@@ -1657,6 +1661,10 @@ export default function Dashboard({
                     value: canonical
                       ? overview?.sessions_total
                       : overview?.active_sessions,
+                    unavailable:
+                      canonical && overview?.ussd_configured === false
+                        ? ui("USSD is not configured")
+                        : undefined,
                     icon: Network,
                     tone: "blue",
                     scope: ui("Selected app only"),
@@ -1692,7 +1700,7 @@ export default function Dashboard({
                     </strong>
                     <small>
                       {metric.value === undefined
-                        ? ui("Live data unavailable")
+                        ? (metric.unavailable ?? ui("Live data unavailable"))
                         : metric.scope}
                     </small>
                   </article>

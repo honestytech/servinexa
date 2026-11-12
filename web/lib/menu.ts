@@ -142,6 +142,7 @@ export interface Overview {
   errors_total?: number;
   active_sessions?: number;
   sessions_total?: number;
+  ussd_configured?: false;
   published_version: number;
   redis_enabled?: boolean;
   database_kind?: string;

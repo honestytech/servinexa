@@ -13,6 +13,7 @@ import { CONTROL_TOKENS } from "../control/fixture-data.js";
 import { controlSystem } from "../control/support.js";
 import { poolFor } from "./support.js";
 import { PostgresControlRepository } from "../../apps/api/src/infrastructure/control-repository.js";
+import { createApp } from "../../apps/api/src/app.js";
 
 describe("authorized canonical control plane on actual PostgreSQL", () => {
   let s: Awaited<ReturnType<typeof controlSystem>>;
@@ -93,6 +94,37 @@ describe("authorized canonical control plane on actual PostgreSQL", () => {
       development: true,
       production_allowed: false,
     });
+  });
+  it("reports unavailable USSD usage without bypassing application authorization", async () => {
+    const id = await application();
+    const disabled = createApp(s.control);
+    const usage = (app: string, token?: string) =>
+      disabled.inject({
+        url: `/control/api/studio/apps/${app}/usage`,
+        ...(token ? { headers: { authorization: "Bearer " + token } } : {}),
+      });
+    try {
+      expect((await usage(id)).statusCode).toBe(401);
+      for (const token of [CONTROL_TOKENS.admin, CONTROL_TOKENS.viewer]) {
+        const response = await usage(id, token);
+        expect(response.statusCode).toBe(200);
+        expect(response.json()).toEqual({ configured: false });
+        expect(response.headers["cache-control"]).toBe("no-store");
+      }
+      expect((await usage(id, CONTROL_TOKENS.outsider)).statusCode).toBe(404);
+      expect(
+        (await usage("0".repeat(32), CONTROL_TOKENS.admin)).statusCode,
+      ).toBe(404);
+      const enabled = await request(`/studio/apps/${id}/usage`);
+      expect(enabled.statusCode).toBe(200);
+      expect(enabled.json()).toMatchObject({
+        requests: "0",
+        sessions: "0",
+        billing_enabled: false,
+      });
+    } finally {
+      await disabled.close();
+    }
   });
   it("preserves Python role and conflict semantics without copying legacy documents", async () => {
     const oracle = JSON.parse(

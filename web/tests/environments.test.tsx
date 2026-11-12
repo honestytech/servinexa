@@ -81,11 +81,13 @@ function backend({
   empty = false,
   promotionError = "",
   native = false,
+  usageConfigured = true,
 }: {
   role?: "admin" | "editor" | "viewer";
   empty?: boolean;
   promotionError?: string;
   native?: boolean;
+  usageConfigured?: boolean;
 } = {}) {
   let promoted = false;
   const fetcher = vi.fn(async (url: string, init: RequestInit) => {
@@ -150,9 +152,13 @@ function backend({
             }
           : page([]);
     } else if (path === `/studio/apps/${appId}/usage`)
-      data = { requests: "0", sessions: "0" };
+      data = usageConfigured
+        ? { requests: "0", sessions: "0" }
+        : { configured: false };
     else if (path === `/studio/apps/${productionId}/usage`)
-      data = { requests: "0", sessions: "0" };
+      data = usageConfigured
+        ? { requests: "0", sessions: "0" }
+        : { configured: false };
     else if (path === `/studio/apps/${appId}/audit`) data = page([]);
     else if (path === `/studio/apps/${productionId}/audit`)
       data = page(
@@ -237,6 +243,30 @@ function navigate(name: string) {
 }
 
 describe("canonical sandbox and production workspace", () => {
+  it("keeps the Overview usable and distinguishes unconfigured USSD from zero usage", async () => {
+    backend({ usageConfigured: false });
+    await login();
+    await openSandbox();
+    navigate("Overview");
+    const metrics = screen.getByRole("region", {
+      name: "Live service metrics",
+    });
+    expect(
+      await within(metrics).findAllByText("USSD is not configured"),
+    ).toHaveLength(2);
+    for (const label of ["Local USSD requests", "USSD sessions"]) {
+      const card = within(metrics).getByText(label).closest("article")!;
+      expect(within(card).getByText("—")).toBeVisible();
+    }
+    const published = within(metrics)
+      .getByText("Published version")
+      .closest("article")!;
+    expect(within(published).getByText("1")).toBeVisible();
+    expect(
+      within(screen.getByRole("navigation", { name: "Main navigation" }))
+        .getByRole("button", { name: "Menu Studio" }),
+    ).toBeEnabled();
+  });
   it.each([false, true])("shows native candidate controls only for explicit API capability, never Production simulation (%s)", async (native) => {
     const fetcher = backend({ native });
     await login();

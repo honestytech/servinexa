@@ -275,7 +275,7 @@ export default function CanonicalUssdPanel({
           </Button>
         </section>
       )}
-      {!native && usage && (
+      {!native && usage && usage.configured !== false && (
         <p aria-label={t("Local USSD usage")}>
           {t("Local requests: {0}. Sessions: {1}. Billing is disabled.", {
             0: usage.requests,

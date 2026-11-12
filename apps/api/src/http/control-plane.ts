@@ -216,6 +216,16 @@ export async function registerControlPlane(
       metering_enabled: local.billing?.meteringEnabled ?? false,
     }));
     await registerWebsiteSettings(scoped, local.websiteChat, actor);
+    scoped.get(
+      root + "/studio/apps/:appId/usage",
+      { schema: { params: params() } },
+      (request) =>
+        local.ussd
+          ? local.ussd.usage(actor(request), ids(request).appId)
+          : control.workspace(actor(request), ids(request).appId, () => ({
+              configured: false,
+            })),
+    );
     if (local.ussd) {
       scoped.post(
         root + "/connect/apps/:appId/ussd-bindings",
@@ -237,11 +247,6 @@ export async function registerControlPlane(
               request,
             ),
           ),
-      );
-      scoped.get(
-        root + "/studio/apps/:appId/usage",
-        { schema: { params: params() } },
-        (request) => local.ussd!.usage(actor(request), ids(request).appId),
       );
       scoped.get(
         root + "/connect/apps/:appId/ussd-sessions/:id",

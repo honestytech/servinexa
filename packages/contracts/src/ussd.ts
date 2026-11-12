@@ -11,9 +11,12 @@ export interface UssdSessionResponse {
   id: string;
   response: { USSD_BODY: string; END_OF_SESSION: "TRUE" | "FALSE" };
 }
-export interface ChannelUsage {
-  requests: string;
-  sessions: string;
-  response_characters: string;
-  billing_enabled: false;
-}
+export type ChannelUsage =
+  | { configured: false }
+  | {
+      configured?: true;
+      requests: string;
+      sessions: string;
+      response_characters: string;
+      billing_enabled: false;
+    };

@@ -539,6 +539,11 @@ export class ControlWorkspace extends Api {
         this.control.request<StudioApplication>(appPath),
         this.control.usage(id),
       ]);
+      if (usage.configured === false)
+        return {
+          published_version: app.version,
+          ussd_configured: false,
+        };
       const count = (value: string) =>
         Number.isSafeInteger(Number(value)) ? Number(value) : undefined;
       return {

@@ -550,6 +550,7 @@ export const frenchMessages: Record<string, string> = {
   "Capabilities JSON": "JSON des capacités",
   "USSD sessions": "Sessions USSD",
   "Local USSD requests": "Requêtes USSD locales",
+  "USSD is not configured": "L’USSD n’est pas configuré",
   "This feature is not available in the canonical backend. No legacy service was called.":
     "Cette fonction n’est pas disponible dans le backend canonique. Aucun service historique n’a été appelé.",
   "Operator sign-in is unavailable. Configure a canonical identity provider before continuing.":
