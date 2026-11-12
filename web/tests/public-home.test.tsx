@@ -18,13 +18,12 @@ describe("public Developer experience", () => {
         .getAllByRole("link")
         .map((link) => link.getAttribute("href")),
     ).toEqual([
-      "#use-cases",
-      "#platform",
-      "#channels",
-      "#journey",
-      "#deployment",
-      "#billing",
-      "#questions",
+      "/use-cases",
+      "/platform",
+      "/channels",
+      "/pricing",
+      "/docs/menu-studio",
+      "/faq",
     ]);
     expect(within(navigation).queryByRole("button")).not.toBeInTheDocument();
     const preferences = screen.getByRole("group", {
@@ -41,7 +40,7 @@ describe("public Developer experience", () => {
     expect(within(preferences).queryByRole("link")).not.toBeInTheDocument();
   });
 
-  it("explains the platform, Sandbox, operator activation and billing without authenticating or requesting private data", () => {
+  it("keeps the homepage focused on starters with real links to separate public pages", () => {
     const fetcher = vi.fn();
     vi.stubGlobal("fetch", fetcher);
     render(<PublicHome />);
@@ -52,21 +51,34 @@ describe("public Developer experience", () => {
       screen.getByRole("navigation", { name: "Platform navigation" }),
     ).toBeVisible();
     for (const link of screen.getAllByRole("link", {
-      name: "Create your free Sandbox",
+      name: "Start building",
     }))
       expect(link).toHaveAttribute("href", "/signup");
     for (const link of screen.getAllByRole("link", { name: "Log in" }))
       expect(link).toHaveAttribute("href", "/login");
     expect(
-      screen.getByText(/Production activation handled by Servinexa/),
+      screen.getByRole("navigation", { name: "Explore Servinexa" }),
     ).toBeVisible();
+    for (const id of [
+      "use-cases",
+      "platform",
+      "channels",
+      "billing",
+      "questions",
+    ])
+      expect(document.getElementById(id)).toBeNull();
     expect(
-      screen.getByText(/Turns and retries are not new conversations/),
-    ).toBeVisible();
+      screen.getByRole("link", { name: "See what you can build" }),
+    ).toHaveAttribute("href", "/use-cases");
     expect(
-      screen.getByText(/AI credits and channel-provider fees are separate/),
-    ).toBeVisible();
+      screen.getByRole("link", { name: "Explore use cases" }),
+    ).toHaveAttribute("href", "/use-cases");
     expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Credits" })).toHaveAttribute(
+      "href",
+      "/credits",
+    );
+    expect(screen.queryByText(/Font Awesome/)).not.toBeInTheDocument();
     expect(fetcher).not.toHaveBeenCalled();
   });
 
@@ -81,8 +93,8 @@ describe("public Developer experience", () => {
       "Transformez les demandes du quotidien en services connectés.",
     );
     expect(
-      screen.getByRole("heading", { name: "Sachez ce que vous payez." }),
-    ).toBeVisible();
+      screen.getByRole("link", { name: /Comprendre les tarifs/ }),
+    ).toHaveAttribute("href", "/pricing");
     expect(screen.getByRole("link", { name: "S’inscrire" })).toHaveAttribute(
       "href",
       "/signup",
@@ -90,7 +102,7 @@ describe("public Developer experience", () => {
   });
 
   it("connects bilingual starter templates to real product evidence and an explicit no-call versus real API path", () => {
-    render(<PublicHome />);
+    render(<PublicHome page="use-cases" />);
     for (const name of [
       "Job alerts",
       "Customer support",
@@ -98,12 +110,6 @@ describe("public Developer experience", () => {
       "Order status lookup",
     ])
       expect(screen.getByRole("article", { name })).toBeVisible();
-    expect(
-      screen.getByRole("img", { name: /^Actual Servinexa Studio canvas/ }),
-    ).toHaveAttribute("src", "/images/studio-job-alerts.png");
-    expect(
-      screen.getByRole("img", { name: /^Actual Studio Create app dialog/ }),
-    ).toHaveAttribute("src", "/images/studio-template-picker.png");
     expect(
       screen.getByText(/Templates do not send job alerts, take payments/),
     ).toBeVisible();
@@ -114,34 +120,8 @@ describe("public Developer experience", () => {
     ).toBeVisible();
     expect(screen.getByText(/Create app > Experience template/)).toBeVisible();
     expect(
-      screen.getByText(/phone simulator never calls your API/),
-    ).toBeVisible();
-    expect(
-      screen.getByText(/mapped API outputs drive the following branches/),
-    ).toBeVisible();
-    expect(
-      screen.getByRole("link", { name: "See what you can build" }),
-    ).toHaveAttribute("href", "#use-cases");
-    expect(
-      screen.getByRole("link", { name: "Planning a Production launch?" }),
-    ).toHaveAttribute("href", "#production-planning");
-    fireEvent.click(
       screen.getByRole("link", { name: "Check channel availability" }),
-    );
-    expect(document.getElementById("channel-availability")).toHaveAttribute(
-      "open",
-    );
-    expect(
-      screen.getByText(
-        /Managed Production currently supports approved Web Chat releases/,
-      ),
-    ).toBeVisible();
-    fireEvent.click(
-      screen.getByRole("link", { name: "Plan your Production launch" }),
-    );
-    expect(document.getElementById("support-and-rollout")).toHaveAttribute(
-      "open",
-    );
+    ).toHaveAttribute("href", "/faq#channel-availability");
     fireEvent.click(
       screen.getByRole("button", {
         name: "Français — Passer l’interface en français",
@@ -156,15 +136,14 @@ describe("public Developer experience", () => {
       }),
     ).toBeVisible();
     expect(
-      screen.getByText(/Capture réelle du Studio.*présenté en anglais/),
-    ).toBeVisible();
-    expect(
-      screen.getByRole("link", { name: "Préparer votre mise en production" }),
-    ).toHaveAttribute("href", "#support-and-rollout");
+      screen.getByRole("link", {
+        name: "Vérifier la disponibilité des canaux",
+      }),
+    ).toHaveAttribute("href", "/faq#channel-availability");
   });
 
   it("shows provider routes without presenting pending channels as live integrations", () => {
-    render(<PublicHome />);
+    render(<PublicHome page="channels" />);
     const channels = screen.getByRole("region", {
       name: "Your service. The right channel.",
     });
@@ -189,14 +168,26 @@ describe("public Developer experience", () => {
         /Signup does not activate a telecom or messaging provider/,
       ),
     ).toBeVisible();
-    fireEvent.click(
+    expect(
       within(channels).getByRole("link", {
         name: "Plan a provider connection",
       }),
-    );
-    expect(document.getElementById("support-and-rollout")).toHaveAttribute(
-      "open",
-    );
+    ).toHaveAttribute("href", "/faq#support-and-rollout");
+    for (const name of ["Messenger", "SMS", "Phone"]) {
+      expect(within(channels).getByRole("article", { name })).toHaveTextContent(
+        "Not available",
+      );
+    }
+    for (const [name, icon] of [
+      ["WhatsApp", "whatsapp"],
+      ["Messenger", "messenger"],
+      ["SMS", "sms"],
+      ["Phone", "phone"],
+    ]) {
+      expect(
+        within(channels).getByRole("article", { name }).querySelector("svg"),
+      ).toHaveAttribute("data-channel-icon", icon);
+    }
     fireEvent.click(
       screen.getByRole("button", {
         name: "Français — Passer l’interface en français",
@@ -213,6 +204,117 @@ describe("public Developer experience", () => {
     expect(
       within(channels).getAllByText("Qualification de production en attente"),
     ).toHaveLength(2);
+    expect(within(channels).getAllByText("Non disponible")).toHaveLength(3);
+  });
+
+  it("separates planned and candidate integrations from available channels in both languages", () => {
+    render(<PublicHome page="channels" />);
+    const roadmap = screen.getByRole("region", {
+      name: "Future channel integrations",
+    });
+    expect(
+      within(roadmap).getByRole("article", { name: "Telegram" }),
+    ).toHaveTextContent("Planned adapter");
+    expect(
+      within(roadmap).getByRole("article", { name: "Instagram Direct" }),
+    ).toHaveTextContent("Roadmap candidate");
+    expect(
+      within(roadmap).getByRole("article", { name: "Push notifications" }),
+    ).toHaveTextContent("not a two-way conversation adapter");
+    expect(
+      within(roadmap).getByRole("article", { name: "AI agents & MCP" }),
+    ).toHaveTextContent("does not grant automatic access");
+    expect(
+      within(roadmap).getByText(/No launch dates are committed/),
+    ).toBeVisible();
+    expect(
+      within(roadmap).queryByText("Available for approved releases"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "See the integration roadmap" }),
+    ).toHaveAttribute("href", "#channel-roadmap");
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Français — Passer l’interface en français",
+      }),
+    );
+    expect(
+      within(roadmap).getByRole("heading", {
+        name: "Intégrations de canaux futures",
+      }),
+    ).toBeVisible();
+    expect(
+      within(roadmap).getByRole("article", { name: "Telegram" }),
+    ).toHaveTextContent("Adaptateur prévu");
+    expect(
+      within(roadmap).getByRole("article", { name: "Instagram Direct" }),
+    ).toHaveTextContent("Piste d’intégration");
+    expect(
+      within(roadmap).getByRole("article", { name: "Notifications push" }),
+    ).toHaveTextContent("pas un adaptateur de conversation bidirectionnelle");
+    expect(
+      within(roadmap).getByRole("article", { name: "Agents IA et MCP" }),
+    ).toHaveTextContent("aucun accès automatique");
+    expect(
+      within(roadmap).getByText(/Aucune date de lancement n’est engagée/),
+    ).toBeVisible();
+  });
+
+  it("keeps product evidence, release controls and deployment on the platform page", () => {
+    const fetcher = vi.fn();
+    vi.stubGlobal("fetch", fetcher);
+    render(<PublicHome page="platform" />);
+    expect(
+      screen.getByRole("img", { name: /^Actual Servinexa Studio canvas/ }),
+    ).toHaveAttribute("src", "/images/studio-job-alerts.png");
+    expect(
+      screen.getByRole("img", { name: /^Actual Studio Create app dialog/ }),
+    ).toHaveAttribute("src", "/images/studio-template-picker.png");
+    expect(
+      screen.getByText(/phone simulator never calls your API/),
+    ).toBeVisible();
+    expect(
+      screen.getByText(/mapped API outputs drive the following branches/),
+    ).toBeVisible();
+    expect(
+      screen.getByText(/Production activation handled by Servinexa/),
+    ).toBeVisible();
+    expect(
+      screen.getByText(/^Not yet available. Enterprise delivery/),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("link", { name: "Plan your deployment" }),
+    ).toHaveAttribute("href", "/faq#support-and-rollout");
+    expect(
+      screen.getByRole("link", { name: "Platform", current: "page" }),
+    ).toHaveAttribute("href", "/platform");
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it("preserves honest Production terms and translates the pricing page", () => {
+    render(<PublicHome page="pricing" />);
+    expect(
+      screen.getByText(/Turns and retries are not new conversations/),
+    ).toBeVisible();
+    expect(
+      screen.getByText(/AI credits and channel-provider fees are separate/),
+    ).toBeVisible();
+    expect(screen.getByText(/No automatic card collection/)).toBeVisible();
+    for (const link of screen.getAllByRole("link", {
+      name: "Create your free Sandbox",
+    }))
+      expect(link).toHaveAttribute("href", "/signup");
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Français — Passer l’interface en français",
+      }),
+    );
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(
+      "Des conditions claires avant la mise en production.",
+    );
+    expect(
+      screen.getByRole("heading", { name: "Sachez ce que vous payez." }),
+    ).toBeVisible();
   });
 
   it("persists light/dark choice without resetting it on a language change", () => {

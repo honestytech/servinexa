@@ -1,4 +1,54 @@
 export const studioGuideFrench: Record<string, string> = {
+  "To change an existing node, use Node type in Edit step, review the warning and choose Change node type. Configure its new fields and routes, then Apply step. Incoming connections and position stay in place; Undo canvas change restores the previous type and settings.":
+    "Pour modifier un nœud existant, utilisez Type de nœud dans l’éditeur, lisez l’avertissement et choisissez Changer le type de nœud. Configurez les nouveaux champs et routes, puis appliquez l’étape. Les connexions entrantes et la position restent en place ; Annuler la modification du canevas restaure le type et les réglages précédents.",
+  "Changing type replaces incompatible choices, conditions or API mappings. API action requires a configured capability. To change the shared Goodbye node, first choose another End step for shared Goodbye in Flow settings.":
+    "Changer de type remplace les choix, conditions ou associations API incompatibles. Une action API nécessite une capacité configurée. Pour changer le nœud de fin partagé, choisissez d’abord une autre étape de fin dans les paramètres du parcours.",
+  "Open full-size screenshot": "Ouvrir la capture en taille réelle",
+  "Screenshots show the English interface with synthetic demonstration data.":
+    "Les captures présentent l’interface en anglais avec des données de démonstration fictives.",
+  "Studio Create app dialog with Experience template and Job alerts selected.":
+    "Fenêtre de création d’application du Studio avec le modèle d’expérience Alertes emploi sélectionné.",
+  "Choose your template and language before creating the draft. This example uses Job alerts; choose Offers and subscriptions for the walkthrough in chapter 10.":
+    "Choisissez votre modèle et votre langue avant de créer le brouillon. Cet exemple utilise Alertes emploi ; choisissez Offres et souscriptions pour le parcours du chapitre 10.",
+  "Studio canvas showing the offers and subscriptions draft, typed node icons and connected routes.":
+    "Canevas du Studio montrant le brouillon Offres et souscriptions, les icônes de type de nœud et les routes connectées.",
+  "Read the flow from its entry step and follow each branch. The type icon identifies the purpose of each card.":
+    "Lisez le parcours à partir de son étape d’entrée et suivez chaque branche. L’icône de type indique le rôle de chaque carte.",
+  "Studio step editor with Content, Behaviour and Advanced tabs and currency choice routes.":
+    "Éditeur d’étape du Studio avec les onglets Contenu, Comportement et Avancé et les routes de choix de devise.",
+  "Edit the customer message and choices, verify the next step, then Apply step. A closed editor is not the same as a saved draft.":
+    "Modifiez le message client et les choix, vérifiez l’étape suivante, puis appliquez l’étape. Fermer l’éditeur ne revient pas à enregistrer le brouillon.",
+  "Studio phone simulator showing the offers template currency choices and the numeric keypad.":
+    "Simulateur téléphonique du Studio montrant les choix de devise du modèle d’offres et le clavier numérique.",
+  "Start preview and test each choice key. This is a mock menu preview, not a live carrier session or a real payment.":
+    "Démarrez l’aperçu et testez chaque touche de choix. Il s’agit d’un aperçu simulé du menu, pas d’une session télécom réelle ni d’un paiement.",
+  "Copy code": "Copier le code",
+  "Code copied.": "Code copié.",
+  "Copy unavailable. Select the code and copy it manually.":
+    "La copie est indisponible. Sélectionnez le code et copiez-le manuellement.",
+  "Paste this into Step message, not into the JSON importer. Define offer, period, amount and currency first; keep the variable names inside single braces unchanged.":
+    "Collez ce texte dans le message de l’étape, pas dans l’importateur JSON. Définissez d’abord offer, period, amount et currency ; conservez les noms des variables entre accolades simples.",
+  "Worked API example: order status": "Exemple d’API : suivi de commande",
+  "This minimal, read-only OpenAPI example is importable in Studio. api.example.com is a placeholder, not a working demo server. Replace it with an authorized public HTTPS test endpoint and adapt the contract and authentication to your API before testing.":
+    "Cet exemple OpenAPI minimal en lecture seule est importable dans le Studio. api.example.com est une adresse fictive, pas un serveur de démonstration fonctionnel. Remplacez-la par un point d’accès public HTTPS de test autorisé et adaptez le contrat et l’authentification à votre API avant de tester.",
+  "Download the OpenAPI example (JSON)": "Télécharger l’exemple OpenAPI (JSON)",
+  "View the importable OpenAPI example": "Voir l’exemple OpenAPI importable",
+  "Order-status OpenAPI contract": "Contrat OpenAPI de suivi de commande",
+  "Example HTTP request": "Exemple de requête HTTP",
+  "Mock response — not a real order result":
+    "Réponse simulée — pas le résultat d’une commande réelle",
+  "Map the request and response": "Associer la requête et la réponse",
+  "Create string variables reference and order_status. Collect a synthetic reference such as DEMO-1042, import GET /orders/{reference}, then configure these mappings on the API action:":
+    "Créez les variables texte reference et order_status. Recueillez une référence fictive comme DEMO-1042, importez GET /orders/{reference}, puis configurez ces associations dans l’action API :",
+  "Order-status action mappings":
+    "Associations de l’action de suivi de commande",
+  Direction: "Sens",
+  "API field": "Champ API",
+  "Flow variable": "Variable du parcours",
+  Input: "Entrée",
+  Output: "Sortie",
+  "After Success, add a Decision on order_status: shipped shows the shipped result; pending shows a pending result; not_found shows an honest not-found message. Route Otherwise and API Failure to a safe unavailable message. Never treat a failed request as an order confirmation.":
+    "Après la réussite, ajoutez une décision sur order_status : shipped indique l’expédition ; pending indique l’attente ; not_found affiche un message de commande introuvable. Orientez Sinon et l’échec API vers un message d’indisponibilité sûr. Ne traitez jamais une requête échouée comme une confirmation de commande.",
   "Studio guide": "Guide du Studio",
   "Read the Studio guide": "Lire le guide du Studio",
   "Open Studio guide in a new tab":

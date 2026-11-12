@@ -1,41 +1,27 @@
 .page {
   min-height: 100vh;
-  color: #252438;
-  background: #fff;
+  color: var(--colorNeutralForeground1);
+  background: var(--colorNeutralBackground1);
   font-size: 16px;
   line-height: 1.75;
 }
-.page a {
-  color: #5235a9;
+.content a,
+.contents a {
+  color: var(--colorBrandForeground1);
   text-underline-offset: 3px;
 }
 .page a:focus-visible,
+.page button:focus-visible,
+.page pre:focus-visible,
+.tableScroll:focus-visible,
 .page summary:focus-visible {
-  outline: 3px solid #7350cf;
+  outline: 3px solid var(--colorStrokeFocus2);
   outline-offset: 4px;
   border-radius: 4px;
 }
-.header,
-.main,
-.footer {
+.main {
   width: min(1120px, calc(100% - 48px));
   margin-inline: auto;
-}
-.header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 20px;
-  min-height: 88px;
-  border-bottom: 1px solid #e8e5ee;
-}
-.header > a {
-  text-decoration: none;
-}
-.actions {
-  display: flex;
-  align-items: center;
-  gap: 20px;
 }
 .page .primary {
   display: inline-flex;
@@ -44,14 +30,14 @@
   gap: 10px;
   padding: 10px 18px;
   border-radius: 10px;
-  color: #fff;
-  background: #5235a9;
+  color: var(--colorNeutralForegroundOnBrand);
+  background: var(--colorBrandBackground);
   font-weight: 650;
   text-decoration: none;
   line-height: 1.5;
 }
 .page .primary:hover {
-  background: #42288d;
+  background: var(--colorBrandBackgroundHover);
 }
 .hero {
   max-width: 860px;
@@ -61,7 +47,7 @@
   display: flex;
   align-items: center;
   gap: 9px;
-  color: #5235a9;
+  color: var(--colorBrandForeground1);
   font-size: 12px;
   font-weight: 750;
   letter-spacing: 0.12em;
@@ -74,15 +60,15 @@
 }
 .hero > p:last-of-type {
   max-width: 720px;
-  color: #5b576b;
+  color: var(--colorNeutralForeground2);
   font-size: 19px;
 }
 .notice {
   margin-top: 24px;
   padding: 18px 22px;
-  border-left: 4px solid #7350cf;
+  border-left: 4px solid var(--colorBrandStroke1);
   border-radius: 0 10px 10px 0;
-  background: #f5f2fc;
+  background: var(--colorBrandBackground2);
   font-size: 15px;
 }
 .layout {
@@ -93,13 +79,13 @@
 }
 .contents {
   position: sticky;
-  top: 24px;
-  max-height: calc(100vh - 48px);
+  top: 104px;
+  max-height: calc(100dvh - 128px);
   overflow: auto;
   padding: 20px;
-  border: 1px solid #e8e5ee;
+  border: 1px solid var(--colorNeutralStroke2);
   border-radius: 14px;
-  background: #faf9fc;
+  background: var(--colorNeutralBackground2);
   font-size: 13px;
   line-height: 1.55;
 }
@@ -118,6 +104,16 @@
   display: block;
   min-height: 28px;
   text-decoration: none;
+  padding: 6px 10px;
+  margin-inline: -10px;
+  border-left: 3px solid transparent;
+  border-radius: 0 6px 6px 0;
+}
+.contents a[aria-current="location"] {
+  border-left-color: var(--colorBrandStroke1);
+  background: var(--colorBrandBackground2);
+  color: var(--colorBrandForeground1);
+  font-weight: 700;
 }
 .contents a:hover {
   text-decoration: underline;
@@ -128,8 +124,8 @@
 .content section {
   padding-bottom: 28px;
   margin-bottom: 32px;
-  border-bottom: 1px solid #e8e5ee;
-  scroll-margin-top: 24px;
+  border-bottom: 1px solid var(--colorNeutralStroke2);
+  scroll-margin-top: 104px;
 }
 .content h2 {
   margin: 0 0 18px;
@@ -163,13 +159,13 @@
   align-items: flex-start;
   gap: 16px;
   padding: 18px;
-  border: 1px solid #e8e5ee;
+  border: 1px solid var(--colorNeutralStroke2);
   border-radius: 12px;
 }
 .node > svg {
   flex-shrink: 0;
   margin-top: 3px;
-  color: #5235a9;
+  color: var(--colorBrandForeground1);
 }
 .node h3,
 .node p {
@@ -177,17 +173,115 @@
 }
 .node p {
   margin-top: 6px;
-  color: #5b576b;
+  color: var(--colorNeutralForeground2);
+}
+.content code {
+  color: inherit;
 }
 .content pre {
   max-width: 100%;
   padding: 18px;
   border-radius: 10px;
-  color: #362464;
-  background: #f5f2fc;
+  color: var(--colorBrandForeground2);
+  background: var(--colorBrandBackground2);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   font-size: 14px;
+}
+.screenshot {
+  margin: 28px 0;
+  padding: 14px;
+  border: 1px solid var(--colorNeutralStroke2);
+  border-radius: 12px;
+  background: var(--colorNeutralBackground2);
+}
+.screenshot > a {
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  margin-inline: auto;
+}
+.screenshot img {
+  display: block;
+  width: auto;
+  max-width: 100%;
+  height: auto;
+  max-height: 640px;
+  object-fit: contain;
+  border-radius: 8px;
+}
+.screenshot figcaption {
+  margin-top: 14px;
+  color: var(--colorNeutralForeground2);
+  font-size: 13px;
+  line-height: 1.65;
+}
+.screenshot figcaption span {
+  display: block;
+  margin-top: 6px;
+}
+.codeExample {
+  margin-block: 20px;
+}
+.codeHeading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  font-size: 14px;
+}
+.codeHeading button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid var(--colorBrandStroke2);
+  border-radius: 8px;
+  background: var(--colorNeutralBackground1);
+  color: var(--colorBrandForeground1);
+  font: inherit;
+  font-weight: 650;
+  cursor: pointer;
+}
+.codeHeading button:hover {
+  background: var(--colorBrandBackground2);
+}
+.codeExample pre {
+  margin-bottom: 0;
+}
+.copyStatus {
+  margin-block: 6px 0;
+  color: var(--colorNeutralForeground2);
+  font-size: 13px;
+}
+.tableScroll {
+  max-width: 100%;
+  overflow-x: auto;
+}
+.tableScroll table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+  font-size: 14px;
+}
+.tableScroll caption {
+  margin-bottom: 10px;
+  text-align: left;
+  font-weight: 650;
+}
+.tableScroll th,
+.tableScroll td {
+  padding: 12px;
+  color: var(--colorNeutralForeground1);
+  border: 1px solid var(--colorNeutralStroke2);
+}
+.tableScroll th {
+  background: var(--colorBrandBackground2);
+}
+.tableScroll td {
+  background: var(--colorNeutralBackground1);
 }
 .content .path {
   display: flex;
@@ -199,16 +293,16 @@
 .path li {
   margin: 0;
   padding: 8px 12px;
-  border: 1px solid #ddd4f2;
+  border: 1px solid var(--colorBrandStroke2);
   border-radius: 8px;
-  background: #f5f2fc;
+  background: var(--colorBrandBackground2);
   font-size: 13px;
   font-weight: 650;
 }
 .content details {
   margin-block: 12px;
   padding: 16px 18px;
-  border: 1px solid #e8e5ee;
+  border: 1px solid var(--colorNeutralStroke2);
   border-radius: 10px;
 }
 .content summary {
@@ -220,17 +314,6 @@
 }
 .finish {
   padding-block: 8px 56px;
-}
-.footer {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  padding-block: 24px;
-  border-top: 1px solid #e8e5ee;
-  color: #5b576b;
-  font-size: 13px;
 }
 @media (max-width: 820px) {
   .layout {
@@ -251,24 +334,8 @@
   }
 }
 @media (max-width: 480px) {
-  .header,
-  .main,
-  .footer {
+  .main {
     width: calc(100% - 32px);
-  }
-  .header {
-    flex-wrap: wrap;
-    padding-block: 16px;
-    gap: 14px;
-  }
-  .actions {
-    width: 100%;
-    justify-content: space-between;
-    gap: 12px;
-  }
-  .actions .primary {
-    padding: 10px 12px;
-    font-size: 14px;
   }
   .contents {
     padding: 16px;
@@ -278,9 +345,10 @@
   }
 }
 @media print {
-  .header,
+  .page > header,
   .contents,
-  .footer,
+  .page > footer,
+  .codeHeading button,
   .finish {
     display: none;
   }

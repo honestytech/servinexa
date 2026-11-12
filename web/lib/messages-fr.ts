@@ -7,6 +7,18 @@ import { flowSettingsFrench } from "./flow-settings-messages-fr";
 import { studioGuideFrench } from "./studio-guide-messages-fr";
 
 export const frenchMessages: Record<string, string> = {
+  "Node type": "Type de nœud",
+  "Confirm node type change": "Confirmer le changement de type de nœud",
+  "Change node type": "Changer le type de nœud",
+  "Keep current type": "Conserver le type actuel",
+  "Changing type replaces choices, conditions, API mappings and other type-specific settings. Incoming connections, step name, message and position are kept where compatible. Review the new outgoing routes before applying.":
+    "Changer de type remplace les choix, conditions, associations API et autres réglages propres au type. Les connexions entrantes, le nom, le message et la position sont conservés lorsqu’ils sont compatibles. Vérifiez les nouvelles routes sortantes avant d’appliquer.",
+  "Choose another shared Goodbye step before changing its type.":
+    "Choisissez une autre étape de fin partagée avant de changer son type.",
+  "Add another End step before changing to a routed type.":
+    "Ajoutez une autre étape de fin avant de choisir un type avec des routes.",
+  "Configure an API capability to use an API action.":
+    "Configurez une capacité API pour utiliser une action API.",
   "Native USSD · release candidate": "USSD natif · candidat à la mise en production",
   "Create a binding candidate for this immutable publication. Operator approval, provider configuration and commercial admission are required before carrier execution. This does not allocate a shortcode.":
     "Créez une association candidate pour cette publication immuable. L’approbation de l’opérateur, la configuration du fournisseur et l’admission commerciale sont requises avant toute exécution via l’opérateur télécom. Aucun code court n’est attribué.",

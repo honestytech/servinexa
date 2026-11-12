@@ -162,7 +162,8 @@
   color: var(--colorBrandForeground1);
 }
 
-.navigation > a[aria-current="location"] {
+.navigation > a[aria-current="location"],
+.navigation > a[aria-current="page"] {
   color: var(--colorBrandForeground1);
   background: var(--colorBrandBackground2);
   box-shadow: inset 0 -2px 0 var(--colorBrandStroke1);
@@ -227,8 +228,324 @@
   display: grid;
   grid-template-columns: 1.15fr 1fr;
   align-items: center;
-  gap: clamp(2rem, 5vw, 5rem);
+  gap: clamp(2rem, 5vw, 4rem);
+  padding-block: clamp(3rem, 7vw, 6rem) clamp(2.5rem, 5vw, 4rem);
+}
+
+.homeProduct {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+  align-items: center;
+  gap: clamp(2rem, 6vw, 5rem);
   padding-block: clamp(3rem, 7vw, 6rem);
+}
+
+.homeProduct h2,
+.templateSpotlight h2 {
+  margin-block: 0 1rem;
+  font-size: clamp(1.75rem, 3.5vw, 2.75rem);
+  line-height: 1.15;
+  letter-spacing: -0.035em;
+}
+
+.homeJourney {
+  display: grid;
+  gap: 1.5rem;
+  padding: 0;
+  margin-block: 2rem;
+  list-style: none;
+}
+
+.homeJourney li {
+  display: flex;
+  align-items: flex-start;
+  gap: 1rem;
+}
+
+.homeJourney h3,
+.homeJourney p {
+  margin: 0;
+}
+
+.homeJourney h3 {
+  font-size: 1rem;
+  margin-bottom: 0.25rem;
+}
+
+.homeJourney p {
+  color: var(--colorNeutralForeground2);
+  font-size: 0.9375rem;
+}
+
+.productPeek {
+  display: grid;
+  grid-template-columns: 1fr 0.92fr;
+  align-items: start;
+  gap: clamp(0.75rem, 2vw, 1.5rem);
+  margin: 0;
+  padding: clamp(1rem, 3vw, 2rem);
+  border: 1px solid var(--colorNeutralStroke2);
+  border-radius: 1.5rem;
+  background:
+    radial-gradient(ellipse at 85% 10%, var(--sx-glow), transparent 70%),
+    var(--colorNeutralBackground2);
+}
+
+.productPeek > div {
+  min-width: 0;
+}
+
+.productPeek > div:nth-child(2) {
+  margin-top: 2rem;
+}
+
+.productPeek > div > span {
+  display: block;
+  margin-bottom: 0.75rem;
+  color: var(--colorBrandForeground1);
+  font: 600 0.6875rem var(--sx-font-mono);
+  letter-spacing: 0.1em;
+}
+
+.productPeek img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 0.75rem;
+  box-shadow: 0 12px 32px -12px var(--sx-glow);
+}
+
+.productPeek figcaption {
+  grid-column: 1 / -1;
+  color: var(--colorNeutralForeground2);
+  font-size: 0.75rem;
+  line-height: 1.6;
+}
+
+.templateSpotlight {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1.5rem 2rem;
+  padding: clamp(1.5rem, 4vw, 3rem);
+  margin-block: 0 3rem;
+  border: 1px solid var(--colorBrandStroke2);
+  border-radius: 1.5rem;
+  background: var(--colorBrandBackground2);
+}
+
+.templateSpotlight > div:nth-child(2) {
+  flex: 1 1 20rem;
+}
+
+.templateSpotlight h2 {
+  font-size: clamp(1.5rem, 3vw, 2rem);
+}
+
+.templateSpotlight p:last-child {
+  max-width: 42rem;
+  margin-bottom: 0;
+  color: var(--colorNeutralForeground2);
+}
+
+.spotlightMark {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 0.5rem;
+  color: var(--colorBrandForeground1);
+}
+
+.spotlightMark svg {
+  box-sizing: content-box;
+  padding: 0.75rem;
+  border: 1px solid var(--colorBrandStroke2);
+  border-radius: 0.875rem;
+  background: var(--colorNeutralBackground1);
+}
+
+.spotlightMark svg:last-child {
+  grid-column: 2;
+}
+
+.previewChannelStrip {
+  padding: 1rem 1.25rem;
+  border-top: 1px solid var(--colorNeutralStroke2);
+  border-bottom: 1px solid var(--colorNeutralStroke2);
+  background: var(--colorNeutralBackground1);
+}
+
+.previewChannelStrip > span {
+  display: block;
+  margin-bottom: 0.75rem;
+  color: var(--colorNeutralForeground2);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.previewChannelStrip > small {
+  display: block;
+  margin-top: 0.75rem;
+  color: var(--colorNeutralForeground2);
+  font-size: 0.75rem;
+  line-height: 1.6;
+}
+
+.previewChannels {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 0.375rem;
+}
+
+.previewChannels > a {
+  display: grid;
+  place-items: center;
+  min-width: 44px;
+  min-height: 44px;
+  border: 1px solid var(--colorNeutralStroke2);
+  border-radius: 0.75rem;
+  color: var(--colorBrandForeground1);
+  background: var(--colorNeutralBackground2);
+}
+
+.previewChannels > a:hover {
+  border-color: var(--colorBrandStroke1);
+  background: var(--colorBrandBackground2);
+}
+
+.quickStart > p > a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+
+.subpageIntro {
+  padding-block: clamp(2.5rem, 6vw, 5rem) 1rem;
+  max-width: 56rem;
+}
+
+.subpageIntro h1 {
+  margin-block: 0.75rem 1.25rem;
+  font-size: clamp(2rem, 4.5vw, 3.75rem);
+  letter-spacing: -0.045em;
+  line-height: 1.1;
+}
+
+.exploreGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1rem;
+  margin-block: 1rem 4rem;
+}
+
+.exploreGrid > a {
+  display: grid;
+  align-content: start;
+  gap: 0.75rem;
+  padding: 1.5rem;
+  border: 1px solid var(--colorNeutralStroke2);
+  border-radius: var(--sx-radius-md);
+  background: var(--colorNeutralBackground2);
+  color: var(--colorNeutralForeground1);
+  text-decoration: none;
+}
+
+.exploreGrid > a:hover {
+  border-color: var(--colorBrandStroke1);
+  background: var(--colorBrandBackground2);
+}
+
+.exploreGrid h2,
+.exploreGrid p {
+  margin: 0;
+}
+
+.exploreGrid h2 {
+  font-size: 1.125rem;
+}
+
+.exploreGrid svg {
+  color: var(--colorBrandForeground1);
+}
+
+.channelMap {
+  display: grid;
+  justify-items: center;
+  gap: 2rem;
+  padding: clamp(1.25rem, 4vw, 2.5rem);
+  margin: 2rem 0;
+  border: 1px solid var(--colorBrandStroke2);
+  border-radius: var(--sx-radius-lg);
+  background: var(--colorNeutralBackground2);
+}
+
+.workflowHub {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 1rem 1.5rem;
+  border: 1px solid var(--colorBrandStroke2);
+  border-radius: var(--sx-radius-md);
+  background: var(--colorBrandBackground2);
+  color: var(--colorBrandForeground1);
+}
+
+.channelLinks {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  width: 100%;
+  border-top: 1px solid var(--colorNeutralStroke1);
+}
+
+.channelLinks > div {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: 0.5rem;
+  padding-top: 1.5rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.channelLinks > div::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  height: 1rem;
+  border-left: 1px solid var(--colorNeutralStroke1);
+}
+
+.channelMap figcaption {
+  text-align: center;
+  color: var(--colorNeutralForeground2);
+  font-size: 0.875rem;
+}
+
+.roadmapGroup {
+  margin-top: 3rem;
+}
+
+.roadmapGroup > h3 {
+  margin-bottom: 1.5rem;
+  font-size: 1.375rem;
+  line-height: 1.4;
+}
+
+.roadmapGroup .channelCard h4 {
+  margin-block: 1rem 0.75rem;
+  font-size: 1.125rem;
+  line-height: 1.4;
+}
+
+.whatsapp {
+  color: #128c7e;
+  background: #e8f7ef;
+  border-color: #b6dfcf;
+}
+
+.messenger {
+  color: #006aff;
+  background: #edf3ff;
+  border-color: #c4d6ff;
 }
 
 .hero::before {
@@ -454,11 +771,20 @@
   color: var(--colorNeutralForeground2);
 }
 
-.previewCaption {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
+.demoCaption {
+  display: grid;
+  gap: 0.25rem;
   flex: 1 1 11rem;
+}
+
+.demoCaption strong {
+  color: var(--colorNeutralForeground1);
+  font-size: 0.9375rem;
+}
+
+.demoCaption span {
+  font-size: 0.8125rem;
+  line-height: 1.6;
 }
 
 .page .workflowPlayback {
@@ -466,7 +792,7 @@
   color: var(--colorNeutralForeground2);
 }
 
-.previewActions {
+.previewHeaderActions {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -490,14 +816,6 @@
 
 .page .backToTop:hover {
   background: var(--colorBrandBackground2);
-}
-
-.previewDot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--sx-signal);
-  flex-shrink: 0;
 }
 
 .section {
@@ -1246,7 +1564,7 @@
   margin-bottom: 0;
 }
 
-@container (max-width: 92rem) {
+@container (max-width: 76rem) {
   .headerInner {
     flex-wrap: wrap;
   }
@@ -1300,8 +1618,22 @@
 
 @media (max-width: 1120px) {
   .hero,
+  .homeProduct,
   .journey {
     grid-template-columns: 1fr;
+  }
+
+  .channelLinks {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 1rem 0.5rem;
+  }
+
+  .previewChannels {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .workflowHub {
+    padding: 1rem;
   }
 
   @media (max-width: 800px) {
@@ -1340,6 +1672,7 @@
   }
 
   .grid,
+  .exploreGrid,
   .templateGrid,
   .billingGrid,
   .deploymentGrid,
@@ -1357,6 +1690,10 @@
   }
 
   .closing :global(.fui-Button) {
+    width: 100%;
+  }
+
+  .preview figcaption > :global(.fui-Button) {
     width: 100%;
   }
 }

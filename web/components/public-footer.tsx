@@ -37,30 +37,34 @@ export default function PublicFooter() {
           </div>
           <nav aria-labelledby="footer-platform">
             <h2 id="footer-platform">{t("Platform")}</h2>
-            <a href="#platform">{t("Explore Servinexa")}</a>
-            <a href="#channels">{t("Channels & providers")}</a>
-            <a href="#why-servinexa">{t("Why Servinexa")}</a>
-            <a href="#deployment">{t("Deployment options")}</a>
-            <a href="#data-and-access">{t("Data & access")}</a>
+            <a href="/platform">{t("Explore Servinexa")}</a>
+            <a href="/channels">{t("Channels & providers")}</a>
+            <a href="/platform#why-servinexa">{t("Why Servinexa")}</a>
+            <a href="/platform#deployment">{t("Deployment options")}</a>
+            <a href="/faq#data-and-access">{t("Data & access")}</a>
           </nav>
           <nav aria-labelledby="footer-start">
             <h2 id="footer-start">{t("Get started")}</h2>
+            <a href="/use-cases">{t("Use cases & templates")}</a>
             <a href="/signup">{t("Create a Developer account")}</a>
             <a href="/login">{t("Log in")}</a>
-            <a href="#journey">{t("Sandbox to Production")}</a>
-            <a href="#billing">{t("Billing & usage")}</a>
+            <a href="/platform#journey">{t("Sandbox to Production")}</a>
+            <a href="/pricing">{t("Billing & usage")}</a>
           </nav>
           <nav aria-labelledby="footer-resources">
             <h2 id="footer-resources">{t("Planning & support")}</h2>
             <a href="/docs/menu-studio">{t("Studio guide")}</a>
-            <a href="#questions">{t("Common questions")}</a>
-            <a href="#provider-accounts">{t("Provider requirements")}</a>
-            <a href="#support-and-rollout">{t("Support & rollout")}</a>
+            <a href="/faq">{t("Common questions")}</a>
+            <a href="/faq#provider-accounts">{t("Provider requirements")}</a>
+            <a href="/faq#support-and-rollout">{t("Support & rollout")}</a>
           </nav>
         </div>
         <div className={styles.bottom}>
           <small>{t("© {0} Servinexa", { 0: new Date().getFullYear() })}</small>
           <span>{t("Available in English and French")}</span>
+          <small>
+            <a href="/credits">{t("Credits")}</a>
+          </small>
         </div>
       </div>
     </footer>

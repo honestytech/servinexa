@@ -197,6 +197,63 @@ async function create(
     .click();
   await navigate(page, "Menu Studio");
 }
+test("existing nodes change type with confirmation, undo and saved-draft persistence", async ({ page }, info) => {
+  const name = "Type changes " + info.project.name;
+  await page.goto("/studio");
+  await connect(page);
+  await create(page, name, { label: "Offers and subscriptions (EN)" });
+  const node = page.locator('.react-flow__node[data-id="start"]');
+  await node.getByRole("button", { name: "Edit step", exact: true }).click();
+  const editor = page.getByRole("dialog", { name: "Edit step", exact: true });
+  await editor.getByRole("combobox", { name: "Node type", exact: true }).selectOption("collect");
+  await expect(editor.getByRole("button", { name: "Apply step", exact: true })).toBeDisabled();
+  await editor.getByRole("button", { name: "Keep current type", exact: true }).click();
+  await expect(editor.getByRole("combobox", { name: "Node type", exact: true })).toHaveValue("menu");
+  await editor.getByRole("combobox", { name: "Node type", exact: true }).selectOption("collect");
+  await editor.getByRole("button", { name: "Change node type", exact: true }).click();
+  await editor.getByRole("combobox", { name: "Save answer to variable", exact: true }).selectOption("currency");
+  await editor.getByRole("combobox", { name: "Next step", exact: true }).selectOption("welcome");
+  await editor.getByRole("button", { name: "Apply step", exact: true }).click();
+  await expect(node.getByRole("list", { name: "Menu choices", exact: true })).toHaveCount(0);
+  await expect(node).toContainText("Choose your currency");
+  await page.getByRole("button", { name: "Undo canvas change", exact: true }).click();
+  await expect(node.getByRole("list", { name: "Menu choices", exact: true }).getByRole("listitem")).toHaveCount(3);
+  await page.getByRole("button", { name: "Redo canvas change", exact: true }).click();
+  await expect(node.getByRole("list", { name: "Menu choices", exact: true })).toHaveCount(0);
+  await save(page);
+  await page.goto("/studio");
+  await connect(page);
+  await page.getByRole("button", { name: `Open workspace for ${name}`, exact: true }).click();
+  await navigate(page, "Menu Studio");
+  await node.getByRole("button", { name: "Edit step", exact: true }).click();
+  await expect(editor.getByRole("combobox", { name: "Node type", exact: true })).toHaveValue("collect");
+  await expect(editor.getByRole("combobox", { name: "Save answer to variable", exact: true })).toHaveValue("currency");
+  await expect(editor.getByRole("combobox", { name: "Next step", exact: true })).toHaveValue("welcome");
+  await expect(editor.getByRole("textbox", { name: "Step message", exact: true })).toHaveValue("Choose your currency");
+});
+
+test("public guide captures current Studio screens using synthetic subscription data", async ({ page }, info) => {
+  test.skip(info.project.name !== "desktop", "The guide uses one desktop capture per authoring screen.");
+  await page.goto("/studio");
+  await connect(page);
+  await create(page, "Guide demonstration", { label: "Offers and subscriptions (EN)" });
+  const canvas = page.getByRole("region", { name: "Experience canvas", exact: true });
+  await expect(canvas.locator('.react-flow__node[data-id="start"]')).toBeVisible();
+  await page.getByRole("button", { name: "Focus selected routes", exact: true }).click();
+  await canvas.screenshot({ path: info.outputPath("guide-studio-canvas.png") });
+  await canvas.locator('.react-flow__node[data-id="start"]')
+    .getByRole("button", { name: "Edit step", exact: true }).click();
+  const editor = page.getByRole("dialog", { name: "Edit step", exact: true });
+  await expect(editor.getByRole("tab", { name: "Content", exact: true })).toBeVisible();
+  await editor.screenshot({ path: info.outputPath("guide-studio-editor.png") });
+  await editor.getByRole("button", { name: "Cancel", exact: true }).click();
+  await page.getByRole("button", { name: "Simulator", exact: true }).click();
+  const simulator = page.getByRole("dialog", { name: "Simulator", exact: true });
+  await simulator.getByRole("button", { name: "Start preview", exact: true }).click();
+  await expect(simulator.getByRole("region", { name: "Simulated USSD response", exact: true })).toContainText("Choose your currency");
+  await simulator.locator(".phone").screenshot({ path: info.outputPath("guide-studio-simulator.png") });
+});
+
 async function createLocalProductionFixture(
   page: Page,
   name: string,

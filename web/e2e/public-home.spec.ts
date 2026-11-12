@@ -3,43 +3,235 @@ import { expect, test, type Page } from "@playwright/test";
 
 async function openMobileNavigation(page: Page) {
   const menu = page.getByRole("button", {
-    name: "Open navigation",
-    exact: true,
+    name: /^(Open navigation|Ouvrir la navigation)$/,
   });
   if (await menu.isVisible()) await menu.click();
 }
-test("public Studio guide is bilingual, linked and usable without signing in", async ({ page }) => {
+test("public Studio guide is bilingual, linked and usable without signing in", async ({
+  page,
+}) => {
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.emulateMedia({ reducedMotion: "reduce" });
   const privateRequests: string[] = [];
   page.on("request", (request) => {
     if (new URL(request.url()).pathname.includes("/control/api/"))
       privateRequests.push(request.url());
   });
   await page.goto("/");
-  await page.getByRole("contentinfo", { name: "Site footer" })
-    .getByRole("link", { name: "Studio guide", exact: true }).click();
+  await page
+    .getByRole("contentinfo", { name: "Site footer" })
+    .getByRole("link", { name: "Studio guide", exact: true })
+    .click();
   await expect(page).toHaveURL(/\/docs\/menu-studio$/);
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Menu Studio guide");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(
+    "Menu Studio guide",
+  );
+  await expect(page.locator("main img")).toHaveCount(4);
+  for (const image of await page.locator("main img").all()) {
+    await image.scrollIntoViewIfNeeded();
+    await expect
+      .poll(() =>
+        image.evaluate(
+          (element) =>
+            element instanceof HTMLImageElement &&
+            element.complete &&
+            element.naturalWidth > 0,
+        ),
+      )
+      .toBe(true);
+  }
+  const contract = await page.request.get(
+    "/docs/examples/order-status.openapi.json",
+  );
+  expect(contract.status()).toBe(200);
+  expect(
+    (await contract.json()).paths["/orders/{reference}"].get.operationId,
+  ).toBe("lookup_order_status");
+  await page
+    .getByRole("button", { name: "Copy code: Example HTTP request" })
+    .click();
+  await expect(page.getByText("Code copied.")).toBeVisible();
   for (const language of ["en", "fr"]) {
-    if (language === "fr")
-      await page.getByRole("button", { name: "Français — Passer l’interface en français" }).click();
+    if (language === "fr") {
+      await openMobileNavigation(page);
+      await page
+        .getByRole("button", {
+          name: "Français — Passer l’interface en français",
+        })
+        .click();
+      const close = page.getByRole("button", {
+        name: "Fermer la navigation",
+        exact: true,
+      });
+      if (await close.isVisible()) await close.click();
+    }
     const contents = page.getByRole("navigation", {
       name: language === "en" ? "Guide contents" : "Sommaire du guide",
     });
     const example = contents.locator('a[href="#example"]');
     await example.click();
     await expect(page.locator("#example h2")).toBeInViewport();
+    await expect(
+      contents.locator('a[aria-current="location"]'),
+    ).toHaveAttribute("href", "#example");
+    await page
+      .locator("#variables")
+      .evaluate((element) => element.scrollIntoView({ behavior: "instant" }));
+    await expect(
+      contents.locator('a[aria-current="location"]'),
+    ).toHaveAttribute("href", "#variables");
     await expect(page.locator("#example")).toContainText("offer_1_name");
-    const anchors = await contents.getByRole("link").evaluateAll((links) =>
-      links.every((link) => !!document.getElementById((link as HTMLAnchorElement).hash.slice(1))),
-    );
+    const anchors = await contents
+      .getByRole("link")
+      .evaluateAll((links) =>
+        links.every(
+          (link) =>
+            !!document.getElementById(
+              (link as HTMLAnchorElement).hash.slice(1),
+            ),
+        ),
+      );
     expect(anchors).toBe(true);
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
-    const audit = await new AxeBuilder({ page })
-      .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa", "best-practice"]).analyze();
-    expect(audit.violations).toEqual([]);
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth + 1,
+      ),
+    ).toBe(true);
+    for (const dark of [false, true]) {
+      await openMobileNavigation(page);
+      const theme = page.getByRole("button", {
+        name: language === "en" ? "Dark theme" : "Thème sombre",
+        exact: true,
+      });
+      if ((await theme.getAttribute("aria-pressed")) !== String(dark))
+        await theme.click();
+      const close = page.getByRole("button", {
+        name: language === "en" ? "Close navigation" : "Fermer la navigation",
+        exact: true,
+      });
+      if (await close.isVisible()) await close.click();
+      const audit = await new AxeBuilder({ page })
+        .withTags([
+          "wcag2a",
+          "wcag2aa",
+          "wcag21aa",
+          "wcag22aa",
+          "best-practice",
+        ])
+        .analyze();
+      expect(
+        audit.violations,
+        `guide ${language} ${dark ? "dark" : "light"}`,
+      ).toEqual([]);
+    }
   }
   await page.reload();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Guide de conception des menus");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(
+    "Guide de conception des menus",
+  );
+  expect(privateRequests).toEqual([]);
+});
+
+test("dedicated public pages are bilingual, accessible and honest about channel availability", async ({
+  page,
+}, info) => {
+  const privateRequests: string[] = [];
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname.includes("/control/api/"))
+      privateRequests.push(request.url());
+  });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  for (const language of ["en", "fr"]) {
+    await page.goto("/");
+    if (language === "fr") {
+      await openMobileNavigation(page);
+      await page
+        .getByRole("button", {
+          name: "Français — Passer l’interface en français",
+        })
+        .click();
+    }
+    for (const route of [
+      "use-cases",
+      "platform",
+      "channels",
+      "pricing",
+      "faq",
+      "credits",
+    ]) {
+      await page.goto(`/${route}`);
+      await expect(page.locator("html")).toHaveAttribute("lang", language);
+      await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
+      await openMobileNavigation(page);
+      if (route !== "credits") {
+        await expect(
+          page.locator('#public-navigation a[aria-current="page"]'),
+        ).toHaveAttribute("href", `/${route}`);
+      }
+      const close = page.getByRole("button", {
+        name: language === "en" ? "Close navigation" : "Fermer la navigation",
+        exact: true,
+      });
+      if (await close.isVisible()) await close.click();
+      expect(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= innerWidth + 1,
+        ),
+      ).toBe(true);
+      const results = await new AxeBuilder({ page })
+        .withTags([
+          "wcag2a",
+          "wcag2aa",
+          "wcag21aa",
+          "wcag22aa",
+          "best-practice",
+        ])
+        .analyze();
+      expect(results.violations, `${route} ${language}`).toEqual([]);
+      if (route === "channels") {
+        await expect(page.locator("#channels article")).toHaveCount(6);
+        const roadmap = page.locator("#channel-roadmap");
+        await expect(roadmap.getByRole("article")).toHaveCount(15);
+        await expect(
+          roadmap.getByRole("article", { name: "Telegram", exact: true }),
+        ).toContainText(
+          language === "en" ? "Planned adapter" : "Adaptateur prévu",
+        );
+        await expect(
+          roadmap.getByText(
+            language === "en" ? "Roadmap candidate" : "Piste d’intégration",
+            { exact: true },
+          ),
+        ).toHaveCount(14);
+        for (const channel of [
+          "instagram",
+          "telegram",
+          "rcs",
+          "teams",
+          "push",
+          "agents",
+        ])
+          await expect(
+            roadmap.locator(`[data-channel-icon="${channel}"]`),
+          ).toHaveCount(1);
+        for (const channel of ["whatsapp", "messenger", "phone", "sms"])
+          await expect(
+            page.locator(`#channels article [data-channel-icon="${channel}"]`),
+          ).toHaveCount(1);
+        await expect(
+          page
+            .locator("#channels")
+            .getByText(language === "en" ? "Not available" : "Non disponible", {
+              exact: true,
+            }),
+        ).toHaveCount(3);
+      }
+      await page.screenshot({
+        path: info.outputPath(`${route}-${language}.png`),
+        fullPage: true,
+      });
+    }
+  }
   expect(privateRequests).toEqual([]);
 });
 
@@ -83,7 +275,7 @@ test("top navigation stays organized in English and French across desktop, table
         await toggle.press("Enter");
         await expect(close).toHaveAttribute("aria-expanded", "true");
       }
-      await expect(navigation.getByRole("link")).toHaveCount(7);
+      await expect(navigation.getByRole("link")).toHaveCount(6);
       await expect(navigation).toBeVisible();
       const positioning = await header.evaluate((element) => {
         const controls = Array.from(
@@ -121,7 +313,7 @@ test("top navigation stays organized in English and French across desktop, table
         await toggle.press("Enter");
         await navigation.getByRole("link").last().click();
         await expect(navigation).not.toBeVisible();
-        await expect(page).toHaveURL(/#questions$/);
+        await expect(page).toHaveURL(/\/faq$/);
       }
     }
   }
@@ -156,6 +348,7 @@ test("light and dark themes remain accessible and the selected theme persists", 
     .getByRole("link", { name: "Data & access", exact: true })
     .click();
   await expect(page.locator("#data-and-access")).toHaveAttribute("open", "");
+  await footer.scrollIntoViewIfNeeded();
   await page.getByRole("button", { name: "Back to top", exact: true }).click();
   await expect(page.getByRole("heading", { level: 1 })).toBeInViewport();
 });
@@ -326,12 +519,14 @@ test("French typography reflows at 200% and with WCAG text-spacing overrides", a
       exact: true,
     });
     if (await menu.isVisible()) await menu.click();
-    const billing = page.locator('#public-navigation a[href="#billing"]');
-    await expect(billing).toBeVisible();
-    await billing.focus();
-    await expect(billing).toBeFocused();
+    const pricing = page.locator('#public-navigation a[href="/pricing"]');
+    await expect(pricing).toBeVisible();
+    await pricing.focus();
+    await expect(pricing).toBeFocused();
     await page.keyboard.press("Enter");
-    await expect(billing).toHaveAttribute("aria-current", "location");
+    await expect(pricing).toHaveAttribute("aria-current", "page");
+    await page.goto("/");
+    await page.addStyleTag({ content: style });
     await page
       .getByRole("button", { name: "Essayer l’USSD", exact: true })
       .click();
@@ -355,35 +550,31 @@ test("French typography reflows at 200% and with WCAG text-spacing overrides", a
   }
 });
 
-test("navigation highlights the current section after clicks, manual scrolling and direct links", async ({
+test("navigation identifies real pages and preserves legacy homepage deep links", async ({
   page,
 }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/");
-  const current = page.locator("#public-navigation a[aria-current='location']");
+  const current = page.locator("#public-navigation a[aria-current='page']");
   await expect(current).toHaveCount(0);
-  for (const id of [
-    "use-cases",
-    "platform",
-    "channels",
-    "journey",
-    "deployment",
-    "billing",
-    "questions",
-  ]) {
+  await openMobileNavigation(page);
+  await page.locator('#public-navigation a[href="/use-cases"]').click();
+  await expect(current).toHaveAttribute("href", "/use-cases");
+  for (const route of ["platform", "channels", "pricing", "faq"]) {
     await openMobileNavigation(page);
-    await page.locator(`#public-navigation a[href="#${id}"]`).click();
-    await expect(current).toHaveCount(1);
-    await expect(current).toHaveAttribute("href", `#${id}`);
+    await page.locator(`#public-navigation a[href="/${route}"]`).click();
+    await expect(page).toHaveURL(new RegExp(`/${route}$`));
+    await expect(
+      page.locator('#public-navigation a[aria-current="page"]'),
+    ).toHaveAttribute("href", `/${route}`);
   }
-  await page
-    .locator("#journey")
-    .evaluate((element) => element.scrollIntoView({ behavior: "instant" }));
-  await expect(current).toHaveAttribute("href", "#journey");
   await page.goto("/#deployment");
-  await expect(current).toHaveAttribute("href", "#deployment");
+  await expect(page).toHaveURL(/\/platform#deployment$/);
+  await expect(page.locator("#deployment")).toBeInViewport();
   await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
-  await expect(current).toHaveCount(0);
+  await expect(
+    page.locator('#public-navigation a[aria-current="page"]'),
+  ).toHaveAttribute("href", "/platform");
 });
 
 test("service examples, real Studio capture and Production planning work in both languages", async ({
@@ -392,6 +583,7 @@ test("service examples, real Studio capture and Production planning work in both
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/");
   for (const language of ["en", "fr"]) {
+    await page.goto("/");
     if (language === "fr") {
       await openMobileNavigation(page);
       await page
@@ -414,11 +606,11 @@ test("service examples, real Studio capture and Production planning work in both
         exact: true,
       })
       .click();
-    await expect(page).toHaveURL(/#use-cases$/);
+    await expect(page).toHaveURL(/\/use-cases$/);
     await expect(page.locator("#use-cases article")).toHaveCount(6);
-    await page.locator('footer a[href="#channels"]').click();
+    await page.locator('footer a[href="/channels"]').click();
     const channels = page.locator("#channels");
-    await expect(channels.getByRole("article")).toHaveCount(3);
+    await expect(channels.getByRole("article")).toHaveCount(6);
     await expect(channels).toContainText(
       language === "en"
         ? "Mobile operator or USSD gateway"
@@ -437,6 +629,7 @@ test("service examples, real Studio capture and Production planning work in both
       "open",
       "",
     );
+    await page.locator('footer a[href="/platform"]').click();
     const images = page.locator("#platform img");
     await expect(images).toHaveCount(2);
     for (const image of await images.all()) {
@@ -452,15 +645,7 @@ test("service examples, real Studio capture and Production planning work in both
         )
         .toBe(true);
     }
-    await page
-      .getByRole("link", {
-        name:
-          language === "en"
-            ? "Check channel availability"
-            : "Vérifier la disponibilité des canaux",
-        exact: true,
-      })
-      .click();
+    await page.goto("/faq#channel-availability");
     await expect(page.locator("#channel-availability")).toHaveAttribute(
       "open",
       "",
@@ -470,6 +655,7 @@ test("service examples, real Studio capture and Production planning work in both
         ? "approved Web Chat releases"
         : "versions Web Chat approuvées",
     );
+    await page.goto("/");
     await page
       .getByRole("link", {
         name:
@@ -493,6 +679,7 @@ test("service examples, real Studio capture and Production planning work in both
       "open",
       "",
     );
+    await page.goto("/");
     await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
     await page.screenshot({
       path: testInfo.outputPath(
@@ -530,8 +717,8 @@ test("deployment marketing distinguishes available cloud from planned on-premise
     "",
   );
   await expect(
-    page.locator("#public-navigation a[aria-current='location']"),
-  ).toHaveAttribute("href", "#questions");
+    page.locator("#public-navigation a[aria-current='page']"),
+  ).toHaveAttribute("href", "/faq");
 });
 
 test("grouped FAQs support keyboard disclosure, footer deep links and both languages", async ({
@@ -562,7 +749,7 @@ test("grouped FAQs support keyboard disclosure, footer deep links and both langu
     "data-and-access",
     "support-and-rollout",
   ]) {
-    await footer.locator(`a[href="#${id}"]`).click();
+    await footer.locator(`a[href="/faq#${id}"]`).click();
     await expect(questions.locator(`#${id}`)).toHaveAttribute("open", "");
   }
   await questions.locator("details").evaluateAll((items) =>

@@ -11,15 +11,21 @@ import {
 import { Check, Flag, Plus, RotateCcw, Trash2, X } from "lucide-react";
 import {
   cloneJson,
+  canonicalJson,
   navigationFor,
   type ExperienceDocument,
   type ExperienceNode,
+  type VariableDefinition,
 } from "@servinexa/contracts";
 import { Button, Input, Label, MessageBar, Select, Textarea } from "./ui";
 import JsonEditor from "./json-editor";
 import ApiRouting from "./api-routing";
 import { ChoiceVariables } from "./shared-variables";
-import { canvasDefinition, editCanvas } from "../lib/canvas-editing";
+import {
+  canvasDefinition,
+  changeCanvasStepType,
+  editCanvas,
+} from "../lib/canvas-editing";
 import { orderExperienceNodes } from "../lib/canvas-layout";
 import { integrationLabel } from "../lib/menu";
 import { useLocale } from "../lib/i18n";
@@ -50,10 +56,28 @@ export default function CanvasStepEditor({
     { key: "behaviour", label: "Behaviour" },
     { key: "advanced", label: "Advanced" },
   ];
-  const definition = canvasDefinition(document);
-  const [node, setNode] = useState<ExperienceNode>(() =>
-    cloneJson(definition.nodes[id]!),
+  const sourceDefinition = canvasDefinition(document);
+  const [additionalVariables, setAdditionalVariables] = useState<
+    Record<string, VariableDefinition>
+  >({});
+  const [pendingType, setPendingType] = useState<ExperienceNode["type"] | null>(
+    null,
   );
+  const [node, setNode] = useState<ExperienceNode>(() =>
+    cloneJson(sourceDefinition.nodes[id]!),
+  );
+  const definition: ReturnType<typeof canvasDefinition> = {
+    ...sourceDefinition,
+    schema_version:
+      sourceDefinition.schema_version === "1.0" && node.type === "action"
+        ? "1.1"
+        : sourceDefinition.schema_version,
+    variables: { ...additionalVariables, ...sourceDefinition.variables },
+  };
+  const workingDocument = () => ({
+    ...document,
+    definition: canonicalJson(definition),
+  });
   const [name, setName] = useState(() =>
     integrationLabel(
       id,
@@ -125,9 +149,9 @@ export default function CanvasStepEditor({
     id,
   );
   const submit = (makeEntry = false) => {
-    if (invalid) return;
+    if (invalid || pendingType) return;
     try {
-      const next = editCanvas(document, (value) => {
+      const next = editCanvas(workingDocument(), (value) => {
         const updated = cloneJson(node);
         if (updated.type === "menu")
           updated.choices.sort((left, right) =>
@@ -199,7 +223,7 @@ export default function CanvasStepEditor({
             iconOnly
             className="secondary"
             icon={<Flag />}
-            disabled={definition.entry === id || invalid}
+            disabled={definition.entry === id || invalid || !!pendingType}
             onClick={() => submit(true)}
           >
             {t("Set as entry step")}
@@ -272,6 +296,123 @@ export default function CanvasStepEditor({
             aria-labelledby={`${editorId}-content-tab`}
             hidden={tab !== "content"}
           >
+            <Label>
+              {t("Node type")}
+              <Select
+                aria-label={t("Node type")}
+                value={pendingType ?? node.type}
+                onChange={(event) => {
+                  const kind = event.target.value as ExperienceNode["type"];
+                  setPendingType(kind === node.type ? null : kind);
+                  setError("");
+                }}
+              >
+                {(
+                  [
+                    ["menu", "Menu"],
+                    ["collect", "Collect an answer"],
+                    ["decision", "Decision"],
+                    ["action", "API action"],
+                    ["end", "End session"],
+                  ] as const
+                ).map(([kind, label]) => (
+                  <option
+                    key={kind}
+                    value={kind}
+                    disabled={
+                      (definition.navigation.goodbye_target === id &&
+                        kind !== "end") ||
+                      (kind === "action" &&
+                        !Object.keys(definition.capability_refs).length)
+                    }
+                  >
+                    {t(label)}
+                  </option>
+                ))}
+              </Select>
+            </Label>
+            {definition.navigation.goodbye_target === id && (
+              <p className="muted small">
+                {t(
+                  "Choose another shared Goodbye step before changing its type.",
+                )}
+              </p>
+            )}
+            {!Object.keys(definition.capability_refs).length && (
+              <p className="muted small">
+                {t("Configure an API capability to use an API action.")}
+              </p>
+            )}
+            {pendingType && (
+              <div
+                role="group"
+                aria-label={t("Confirm node type change")}
+                className="canvas-options-section"
+              >
+                <p>
+                  {t(
+                    "Changing type replaces choices, conditions, API mappings and other type-specific settings. Incoming connections, step name, message and position are kept where compatible. Review the new outgoing routes before applying.",
+                  )}
+                </p>
+                <Button
+                  type="button"
+                  onClick={() => {
+                    try {
+                      const changed = changeCanvasStepType(
+                        workingDocument(),
+                        id,
+                        pendingType,
+                        t("Continue"),
+                      );
+                      const changedDefinition = canvasDefinition(changed);
+                      const replacement = cloneJson(
+                        changedDefinition.nodes[id]!,
+                      );
+                      if (
+                        (node.type === "menu" || node.type === "collect") &&
+                        (replacement.type === "menu" ||
+                          replacement.type === "collect") &&
+                        node.navigation
+                      )
+                        replacement.navigation = cloneJson(node.navigation);
+                      if (node.type === "decision" && !message)
+                        setMessage(name);
+                      setAdditionalVariables(
+                        Object.fromEntries(
+                          Object.entries(changedDefinition.variables).filter(
+                            ([key]) =>
+                              !Object.hasOwn(sourceDefinition.variables, key),
+                          ),
+                        ),
+                      );
+                      setNode(replacement);
+                      setPendingType(null);
+                      setInvalidFields({});
+                      setExpandedChoice(0);
+                      setError("");
+                    } catch (error) {
+                      setError(
+                        error instanceof Error
+                          ? error.message
+                          : "Check this step's choices, variables and routes before applying.",
+                      );
+                    }
+                  }}
+                >
+                  {t("Change node type")}
+                </Button>
+                <Button
+                  type="button"
+                  className="secondary"
+                  onClick={() => {
+                    setPendingType(null);
+                    setError("");
+                  }}
+                >
+                  {t("Keep current type")}
+                </Button>
+              </div>
+            )}
             <Label>
               {t("Step name")}
               <Input
@@ -684,6 +825,7 @@ export default function CanvasStepEditor({
             hidden={tab !== "behaviour"}
           >
             <NodeOptions
+              key={node.type}
               node={node}
               nodeId={id}
               definition={definition}
@@ -780,12 +922,13 @@ export default function CanvasStepEditor({
             hidden={tab !== "advanced"}
           >
             <JsonEditor
+              key={node.type}
               canonical
               label={t("Step configuration")}
               value={node}
               onValidityChange={(valid) => setValidity("json", valid)}
               onChange={(value) => {
-                const next = editCanvas(document, (definition) => {
+                const next = editCanvas(workingDocument(), (definition) => {
                   definition.nodes[id] = value as ExperienceNode;
                 });
                 setNode(canvasDefinition(next).nodes[id]!);
@@ -806,7 +949,7 @@ export default function CanvasStepEditor({
             type="submit"
             className="primary"
             icon={<Check />}
-            disabled={invalid}
+            disabled={invalid || !!pendingType}
           >
             {t("Apply step")}
           </Button>

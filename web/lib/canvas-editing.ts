@@ -103,6 +103,55 @@ function uniqueId(prefix: string, values: object) {
   return `${prefix}_${index}`;
 }
 
+function createCanvasNode(
+  definition: ReturnType<typeof canvasDefinition>,
+  kind: ExperienceNode["type"],
+  message: string,
+  target: string | undefined,
+  continueLabel: string,
+): ExperienceNode {
+  if (kind === "menu")
+    return {
+      type: kind,
+      message,
+      choices: [{ id: "1", label: continueLabel, enabled: false }],
+    };
+  if (kind === "end") return { type: kind, message };
+  if (!target)
+    throw new Error("Add another End step before changing to a routed type.");
+  if (kind === "collect") {
+    const variable = uniqueId("answer", definition.variables);
+    definition.variables[variable] = {
+      type: "string",
+      sensitivity: "public",
+      persistence: "conversation",
+      max_length: 4096,
+    };
+    return {
+      type: kind,
+      message,
+      variable,
+      next: target,
+    };
+  }
+  if (kind === "decision") return { type: kind, cases: [], default: target };
+  const capability = Object.keys(definition.capability_refs)[0];
+  if (!capability)
+    throw new Error("Configure an API capability before adding an API step.");
+  if (definition.schema_version === "1.0") definition.schema_version = "1.1";
+  return {
+    type: kind,
+    message,
+    capability,
+    inputs: {},
+    outputs: {},
+    success: target,
+    failure: target,
+    authorization: { permission: "invoke" },
+    confirmation_required: true,
+  };
+}
+
 export function addCanvasStep(
   document: ExperienceDocument,
   kind: ExperienceNode["type"],
@@ -115,48 +164,14 @@ export function addCanvasStep(
   const message = uniqueId("message", definition.messages);
   const terminal = Object.keys(definition.nodes).find(
     (key) => definition.nodes[key]!.type === "end",
-  )!;
-  let node: ExperienceNode;
-  if (kind === "menu")
-    node = {
-      type: kind,
-      message,
-      choices: [{ id: "1", label: continueLabel, enabled: false }],
-    };
-  else if (kind === "end") node = { type: kind, message };
-  else if (kind === "collect") {
-    const variable = uniqueId("answer", definition.variables);
-    definition.variables[variable] = {
-      type: "string",
-      sensitivity: "public",
-      persistence: "conversation",
-      max_length: 4096,
-    };
-    node = {
-      type: kind,
-      message,
-      variable,
-      next: terminal ?? definition.entry,
-    };
-  } else if (kind === "decision")
-    node = { type: kind, cases: [], default: terminal ?? definition.entry };
-  else {
-    const capability = Object.keys(definition.capability_refs)[0];
-    if (!capability)
-      throw new Error("Configure an API capability before adding an API step.");
-    if (definition.schema_version === "1.0") definition.schema_version = "1.1";
-    node = {
-      type: kind,
-      message,
-      capability,
-      inputs: {},
-      outputs: {},
-      success: terminal ?? definition.entry,
-      failure: terminal ?? definition.entry,
-      authorization: { permission: "invoke" },
-      confirmation_required: true,
-    };
-  }
+  );
+  const node = createCanvasNode(
+    definition,
+    kind,
+    message,
+    terminal ?? definition.entry,
+    continueLabel,
+  );
   definition.nodes[id] = node;
   if (kind !== "decision") definition.messages[message] = label;
   return {
@@ -171,6 +186,63 @@ export function addCanvasStep(
       },
     },
   };
+}
+
+export function changeCanvasStepType(
+  document: ExperienceDocument,
+  id: string,
+  kind: ExperienceNode["type"],
+  continueLabel = "Continue",
+): ExperienceDocument {
+  return editCanvas(document, (definition) => {
+    const original = definition.nodes[id];
+    if (!original) throw new Error("Choose an existing step.");
+    if (original.type === kind) return;
+    if (definition.navigation.goodbye_target === id)
+      throw new Error(
+        "Choose another shared Goodbye step before changing its type.",
+      );
+    const routes = [
+      ...new Set(
+        stepRoutes(original)
+          .map((route) => route.target)
+          .filter((target): target is string => !!target && target !== id),
+      ),
+    ];
+    const target =
+      routes.length === 1
+        ? routes[0]
+        : Object.keys(definition.nodes).find(
+            (key) => key !== id && definition.nodes[key]!.type === "end",
+          );
+    const message =
+      "message" in original
+        ? original.message
+        : uniqueId("message", definition.messages);
+    const replacement = createCanvasNode(
+      definition,
+      kind,
+      message,
+      target,
+      continueLabel,
+    );
+    if ("message" in replacement && !("message" in original))
+      definition.messages[message] = document.canvas.names[id] || id;
+    if (replacement.type === "menu" && routes.length === 1)
+      replacement.choices[0] = {
+        id: "1",
+        label: continueLabel,
+        enabled: true,
+        target: routes[0],
+      };
+    if (
+      (original.type === "menu" || original.type === "collect") &&
+      (replacement.type === "menu" || replacement.type === "collect") &&
+      original.navigation
+    )
+      replacement.navigation = cloneJson(original.navigation);
+    definition.nodes[id] = replacement;
+  });
 }
 
 export function duplicateCanvasSteps(

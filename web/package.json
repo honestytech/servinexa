@@ -12,6 +12,7 @@
     "test:a11y": "playwright test"
   },
   "dependencies": {
+    "@fortawesome/free-brands-svg-icons": "7.3.1",
     "@fluentui/react-components": "^9.75.1",
     "@servinexa/api-client": "workspace:*",
     "@servinexa/contracts": "workspace:*",

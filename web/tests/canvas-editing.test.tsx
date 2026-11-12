@@ -11,6 +11,7 @@ import {
 import {
   addCanvasStep,
   canvasDefinition,
+  changeCanvasStepType,
   connectStep,
   deleteCanvasSteps,
   duplicateCanvasSteps,
@@ -187,6 +188,123 @@ describe("canvas draft operations", () => {
   });
 });
 
+it.each(["menu", "decision", "action", "end"] as const)(
+  "changes an existing collect step to %s without replacing its identity or incoming routes",
+  (kind) => {
+    const source = fixture("api-directed-process.mock");
+    const original = {
+      ...source,
+      canvas: {
+        names: { request: "Order reference" },
+        positions: { request: { x: 150, y: 240 } },
+      },
+    };
+    const before = canvasDefinition(original);
+    const changed = changeCanvasStepType(original, "request", kind);
+    const after = canvasDefinition(changed);
+    expect(after.nodes.request.type).toBe(kind);
+    expect(after.entry).toBe(before.entry);
+    expect(changed.canvas).toEqual(original.canvas);
+    expect(Object.keys(after.nodes)).toEqual(Object.keys(before.nodes));
+    for (const id of Object.keys(before.nodes).filter((id) => id !== "request"))
+      expect(after.nodes[id]).toEqual(before.nodes[id]);
+    if ("message" in before.nodes.request)
+      expect(after.messages[before.nodes.request.message]).toBe(
+        before.messages[before.nodes.request.message],
+      );
+    expect(canvasDefinition(original).nodes.request.type).toBe("collect");
+    if (kind === "action")
+      expect(after.nodes.request).toMatchObject({
+        inputs: {},
+        outputs: {},
+        confirmation_required: true,
+        authorization: { permission: "invoke" },
+      });
+  },
+);
+
+it("preserves compatible menu navigation and a single outgoing route, and protects shared Goodbye and missing API capabilities", () => {
+  const original = fixture();
+  const changed = canvasDefinition(
+    changeCanvasStepType(original, "currency", "collect"),
+  );
+  const collected = changed.nodes.currency;
+  expect(collected).toMatchObject({
+    type: "collect",
+    message: "currency",
+    next: "welcome",
+  });
+  if (collected.type !== "collect") throw new Error("Expected collect");
+  expect(changed.variables[collected.variable]).toMatchObject({
+    type: "string",
+    sensitivity: "public",
+  });
+  expect(() => changeCanvasStepType(original, "goodbye", "menu")).toThrow(
+    /shared Goodbye/,
+  );
+  expect(() => changeCanvasStepType(original, "currency", "action")).toThrow(
+    /capability/,
+  );
+});
+
+it("requires confirmation for an existing node type change and applies compatible unsaved edits as one document update", () => {
+  const original = fixture();
+  const onApply = vi.fn();
+  const view = render(
+    <CanvasStepEditor
+      document={original}
+      id="currency"
+      onApply={onApply}
+      onClose={() => {}}
+    />,
+  );
+  fireEvent.change(screen.getByLabelText("Step name"), {
+    target: { value: "Choose a currency" },
+  });
+  fireEvent.change(screen.getByLabelText("Step message"), {
+    target: { value: "Enter the currency" },
+  });
+  fireEvent.change(screen.getByLabelText("Node type"), {
+    target: { value: "collect" },
+  });
+  expect(
+    screen.getByRole("group", { name: "Confirm node type change" }),
+  ).toBeVisible();
+  expect(screen.getByRole("button", { name: "Apply step" })).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "Keep current type" }));
+  expect(screen.getByLabelText("Node type")).toHaveValue("menu");
+  expect(screen.getByRole("heading", { name: "Menu choices" })).toBeVisible();
+  fireEvent.change(screen.getByLabelText("Node type"), {
+    target: { value: "collect" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Change node type" }));
+  expect(onApply).not.toHaveBeenCalled();
+  expect(screen.getByLabelText("Save answer to variable")).toBeVisible();
+  const latest = editCanvas(original, (definition) => {
+    definition.name = "Later canvas work";
+  });
+  latest.canvas.positions.currency = { x: 420, y: 180 };
+  view.rerender(
+    <CanvasStepEditor
+      document={latest}
+      id="currency"
+      onApply={onApply}
+      onClose={() => {}}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Apply step" }));
+  expect(onApply).toHaveBeenCalledTimes(1);
+  const changed = onApply.mock.calls[0][0] as ExperienceDocument;
+  expect(changed.canvas.names.currency).toBe("Choose a currency");
+  expect(canvasDefinition(changed).messages.currency).toBe(
+    "Enter the currency",
+  );
+  expect(canvasDefinition(changed).nodes.currency.type).toBe("collect");
+  expect(canvasDefinition(changed).name).toBe("Later canvas work");
+  expect(changed.canvas.positions.currency).toEqual({ x: 420, y: 180 });
+  expect(canvasDefinition(original).nodes.currency.type).toBe("menu");
+});
+
 it("uses a readable name when editing an existing unnamed generated starter", () => {
   const menu = fixtureMenu();
   menu.invalid_choice_text = "";
@@ -225,15 +343,28 @@ it("sorts applied choices numerically without detaching routes or assignments", 
   if (initial.type !== "menu") throw new Error("Expected menu");
   const onApply = vi.fn();
   render(
-    <CanvasStepEditor document={original} id="currency" onApply={onApply} onClose={() => {}} />,
+    <CanvasStepEditor
+      document={original}
+      id="currency"
+      onApply={onApply}
+      onClose={() => {}}
+    />,
   );
   fireEvent.click(screen.getByRole("button", { name: "Apply step" }));
   const changed = canvasDefinition(onApply.mock.calls[0][0]).nodes.currency;
   if (changed.type !== "menu") throw new Error("Expected menu");
   expect(changed.choices).toEqual([
-    initial.choices[3], initial.choices[2], initial.choices[1], initial.choices[0],
+    initial.choices[3],
+    initial.choices[2],
+    initial.choices[1],
+    initial.choices[0],
   ]);
-  expect(initial.choices.map((choice) => choice.id)).toEqual(["10", "2", "1", "0"]);
+  expect(initial.choices.map((choice) => choice.id)).toEqual([
+    "10",
+    "2",
+    "1",
+    "0",
+  ]);
 });
 
 it("applies canvas text and choice edits without losing shared assignments", () => {

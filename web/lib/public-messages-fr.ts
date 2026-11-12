@@ -1,4 +1,156 @@
 export const publicFrench: Record<string, string> = {
+  "CREDITS & LICENSES": "CRÉDITS ET LICENCES",
+  "LOOKING AHEAD": "PERSPECTIVES",
+  "Future channel integrations": "Intégrations de canaux futures",
+  "See the integration roadmap": "Voir la feuille de route des intégrations",
+  "Our roadmap extends beyond the current rollout. Telegram is a planned adapter; the other channels below are integration candidates, not available services or guaranteed delivery commitments.":
+    "Notre feuille de route va au-delà du déploiement actuel. Un adaptateur Telegram est prévu ; les autres canaux ci-dessous sont des pistes d’intégration, pas des services disponibles ni des engagements de livraison garantis.",
+  "No launch dates are committed. Every connection depends on provider access, permissions, technical feasibility and separate qualification. Channel-specific consent, session windows, identity rules and features still apply.":
+    "Aucune date de lancement n’est engagée. Chaque connexion dépend de l’accès fournisseur, des autorisations, de la faisabilité technique et d’une qualification distincte. Le consentement, les fenêtres de session, les règles d’identité et les fonctionnalités propres à chaque canal restent applicables.",
+  "Messaging & business inboxes": "Messageries et échanges professionnels",
+  "Workplace & community": "Équipes et communautés",
+  "Email, apps & agents": "E-mails, applications et agents",
+  "Planned adapter": "Adaptateur prévu",
+  "Roadmap candidate": "Piste d’intégration",
+  "A planned bot adapter for customer conversations, with provider-specific consent, message handling and qualification.":
+    "Un adaptateur de bot prévu pour les échanges clients, avec consentement, traitement des messages et qualification propres au fournisseur.",
+  "Explore professional-account messaging, subject to Meta permissions, conversation windows and a separately qualified adapter.":
+    "Étudier la messagerie des comptes professionnels, sous réserve des autorisations Meta, des fenêtres de conversation et d’un adaptateur qualifié séparément.",
+  "Viber business messaging provider":
+    "Fournisseur de messagerie professionnelle Viber",
+  "Explore approved business messaging with sender registration, provider access and separate commercial terms.":
+    "Étudier la messagerie professionnelle approuvée avec enregistrement de l’expéditeur, accès fournisseur et conditions commerciales distinctes.",
+  "Explore official-account conversations with channel-specific consent, messaging limits and adapter qualification.":
+    "Étudier les échanges via des comptes officiels, avec consentement, limites de messagerie et qualification d’adaptateur propres au canal.",
+  "Explore official-account messaging where provider access, regional requirements and account approval permit it.":
+    "Étudier la messagerie des comptes officiels lorsque l’accès fournisseur, les exigences régionales et l’approbation du compte le permettent.",
+  "Apple-approved messaging provider":
+    "Fournisseur de messagerie approuvé par Apple",
+  "Explore business conversations through an approved provider, with separate business registration and rollout qualification.":
+    "Étudier les conversations professionnelles via un fournisseur approuvé, avec enregistrement de l’entreprise et qualification du déploiement distincts.",
+  "RCS business messaging provider":
+    "Fournisseur de messagerie professionnelle RCS",
+  "Explore rich business messaging with brand approval, supported device and carrier coverage, and a qualified provider route.":
+    "Étudier la messagerie professionnelle enrichie avec approbation de la marque, couverture des appareils et opérateurs compatibles et route fournisseur qualifiée.",
+  "Slack apps and bot APIs": "Applications et API de bots Slack",
+  "Explore workspace conversations through an installed app with explicit workspace permissions and administrator approval.":
+    "Étudier les échanges dans l’espace via une application installée, avec autorisations explicites de l’espace et approbation de l’administrateur.",
+  "Microsoft Teams app platform": "Plateforme d’applications Microsoft Teams",
+  "Explore approved Teams apps and bot conversations, subject to tenant policy, administrator consent and adapter qualification.":
+    "Étudier les applications Teams approuvées et les conversations de bots, sous réserve des règles du tenant, du consentement de l’administrateur et de la qualification de l’adaptateur.",
+  "Discord bot and application APIs": "API de bots et d’applications Discord",
+  "Explore approved community-server interactions with restricted bot permissions, provider policies and a qualified adapter.":
+    "Étudier les interactions approuvées sur les serveurs communautaires, avec permissions de bot limitées, règles du fournisseur et adaptateur qualifié.",
+  "Google Chat apps": "Applications Google Chat",
+  "Explore Google Workspace chat apps with account permissions, administrator approval and separate connection qualification.":
+    "Étudier les applications de messagerie Google Workspace, avec autorisations du compte, approbation de l’administrateur et qualification distincte de la connexion.",
+  "Approved email provider": "Fournisseur d’e-mails approuvé",
+  "Explore asynchronous email journeys with verified senders, consent, delivery handling and safe reply correlation.":
+    "Étudier les parcours asynchrones par e-mail avec expéditeurs vérifiés, consentement, gestion de la livraison et rapprochement sûr des réponses.",
+  "In-app messaging": "Messagerie intégrée à l’application",
+  "Your approved web or mobile application":
+    "Votre application Web ou mobile approuvée",
+  "Explore embedded conversations with authenticated application sessions, explicit user permissions and a qualified client integration.":
+    "Étudier les conversations intégrées avec sessions applicatives authentifiées, autorisations explicites de l’utilisateur et intégration cliente qualifiée.",
+  "Push notifications": "Notifications push",
+  "Approved mobile or browser push provider":
+    "Fournisseur push mobile ou navigateur approuvé",
+  "Explore opt-in notifications with device-token protection and delivery controls. Notifications are not a two-way conversation adapter.":
+    "Étudier les notifications avec consentement, protection des jetons d’appareil et contrôle de la livraison. Les notifications ne sont pas un adaptateur de conversation bidirectionnelle.",
+  "AI agents & MCP": "Agents IA et MCP",
+  "Approved agent interfaces": "Interfaces d’agents approuvées",
+  "Explore opt-in access to selected capabilities through agents and MCP with explicit tenant authorization. This does not grant automatic access to all AI assistants.":
+    "Étudier l’accès volontaire à certaines capacités via des agents et MCP, avec autorisation explicite du tenant. Cela n’accorde aucun accès automatique à tous les assistants IA.",
+  "Phone demo": "Démo sur téléphone",
+  "No real calls or payments.": "Aucun appel ni paiement réel.",
+  Credits: "Crédits",
+  "Credits & licenses": "Crédits et licences",
+  "Acknowledgements for the open-source icons used on this website.":
+    "Remerciements pour les icônes libres utilisées sur ce site.",
+  "Brand icons from Font Awesome Free are provided by Fonticons, Inc., licensed under Creative Commons Attribution 4.0 International (CC BY 4.0).":
+    "Les icônes de marque Font Awesome Free sont fournies par Fonticons, Inc., sous licence Creative Commons Attribution 4.0 International (CC BY 4.0).",
+  "The SVG paths are unchanged; display size and color are adapted to the interface. Brand names and logos belong to their respective owners and do not imply endorsement.":
+    "Les tracés SVG sont inchangés ; leur taille et leur couleur sont adaptées à l’interface. Les noms et logos de marque appartiennent à leurs propriétaires respectifs et n’impliquent aucune approbation.",
+  "Font Awesome source": "Source Font Awesome",
+  "CC BY 4.0 license": "Licence CC BY 4.0",
+  "A useful starting point for your idea.":
+    "Un point de départ utile pour votre idée.",
+  "Explore six editable journeys for everyday needs. Choose your template, make it yours and test it safely in Sandbox.":
+    "Découvrez six parcours modifiables pour les besoins du quotidien. Choisissez votre modèle, personnalisez-le et testez-le en toute sécurité dans le bac à sable.",
+  "USE CASES & TEMPLATES": "CAS D’USAGE ET MODÈLES",
+  "Use cases & templates": "Cas d’usage et modèles",
+  "Channel availability varies. Check qualified connections.":
+    "La disponibilité varie selon le canal. Vérifiez les connexions qualifiées.",
+  "SEE IT TAKE SHAPE": "VOYEZ VOTRE IDÉE PRENDRE FORME",
+  "Make your service visible.": "Donnez forme à votre service.",
+  "Design the conversation. Follow every route. See what your customers will experience before a real connection is activated.":
+    "Concevez la conversation. Suivez chaque route. Découvrez l’expérience de vos clients avant d’activer une connexion réelle.",
+  "Design with clarity": "Concevez avec clarté",
+  "Arrange the steps, write your messages and connect each choice.":
+    "Organisez les étapes, rédigez vos messages et reliez chaque choix.",
+  "Try it before it matters": "Testez avant de vous lancer",
+  "Walk through the menu in a safe, no-call phone preview.":
+    "Parcourez le menu dans un aperçu téléphonique sûr, sans appel réel.",
+  "Launch with control": "Lancez en gardant le contrôle",
+  "Save and publish a version, then qualify your Production launch separately.":
+    "Enregistrez et publiez une version, puis faites qualifier séparément votre mise en production.",
+  DESIGN: "CONCEPTION",
+  PREVIEW: "APERÇU",
+  "Actual Studio step editor showing the currency menu and its choice routes.":
+    "Éditeur réel du Studio montrant le menu de devise et les routes de ses choix.",
+  "Actual Studio phone preview showing the same currency choices and keypad.":
+    "Aperçu téléphonique réel du Studio montrant les mêmes choix de devise et le clavier.",
+  "Actual Studio captures. Synthetic subscription template. No live transaction.":
+    "Captures réelles du Studio. Modèle de souscription avec données fictives. Aucune transaction réelle.",
+  "A HEAD START, NOT A BLANK CANVAS":
+    "UN POINT DE DÉPART, PAS UNE PAGE BLANCHE",
+  "Start with a real-world idea.": "Partez d’un besoin concret.",
+  "Subscriptions, support, appointments and more. Find your starting point among six editable templates in English and French.":
+    "Souscriptions, assistance, rendez-vous et bien plus. Trouvez votre point de départ parmi six modèles modifiables en français et en anglais.",
+  "Explore use cases": "Découvrir les cas d’usage",
+  "A clear path from idea to release.":
+    "Un parcours clair, de l’idée au lancement.",
+  "Explore the visual Studio, Sandbox testing, release controls and deployment options behind your service.":
+    "Découvrez le Studio visuel, les tests en bac à sable, les contrôles de publication et les options de déploiement de votre service.",
+  "Meet customers on the right channel.":
+    "Retrouvez vos clients sur le bon canal.",
+  "Recognizable channels. Clear responsibilities. Check what is available and what needs separate qualification before planning your launch.":
+    "Des canaux reconnaissables. Des responsabilités claires. Vérifiez ce qui est disponible et ce qui nécessite une qualification distincte avant de préparer votre lancement.",
+  "Clear terms before you go live.":
+    "Des conditions claires avant la mise en production.",
+  "Build and test for free in Sandbox. Agree your Production plan, usage limits and provider responsibilities before activation.":
+    "Créez et testez gratuitement en bac à sable. Convenez du forfait de production, des limites d’usage et des responsabilités des fournisseurs avant l’activation.",
+  "Answers before your first launch.":
+    "Des réponses avant votre premier lancement.",
+  "Understand accounts, APIs, provider requirements and the difference between publishing a version and activating a real service.":
+    "Comprenez les comptes, les API, les exigences des fournisseurs et la différence entre publier une version et activer un service réel.",
+  "THE PLATFORM": "LA PLATEFORME",
+  "PRICING & USAGE": "TARIFS ET USAGE",
+  "HELP & ANSWERS": "AIDE ET RÉPONSES",
+  Pricing: "Tarifs",
+  "Explore the platform": "Découvrir la plateforme",
+  "See the Studio, release journey and deployment choices.":
+    "Découvrez le Studio, le parcours de mise en production et les choix de déploiement.",
+  "Explore channels": "Découvrir les canaux",
+  "Check Web Chat, USSD and messaging availability.":
+    "Vérifiez la disponibilité du Web Chat, de l’USSD et de la messagerie.",
+  "Understand pricing": "Comprendre les tarifs",
+  "Separate workspace usage from provider and AI costs.":
+    "Distinguez l’usage de l’espace des frais des fournisseurs et de l’IA.",
+  "One workflow. Qualified connections.":
+    "Un workflow. Des connexions qualifiées.",
+  "Illustrative channel map, not an activation status. Check each channel below.":
+    "Schéma illustratif des canaux, sans indication d’activation. Vérifiez chaque canal ci-dessous.",
+  "Not available": "Non disponible",
+  "Meta business messaging": "Messagerie professionnelle Meta",
+  "A Messenger adapter is not available in this installation. A future connection needs separate provider access, implementation and qualification.":
+    "Aucun adaptateur Messenger n’est disponible dans cette installation. Une future connexion nécessite un accès fournisseur, une implémentation et une qualification distincts.",
+  "Mobile operator or SMS provider": "Opérateur mobile ou fournisseur SMS",
+  "SMS sending and delivery receipts are not enabled. Sender approval, provider contracts and a qualified SMS adapter are separate requirements.":
+    "L’envoi de SMS et les accusés de réception ne sont pas activés. L’approbation de l’expéditeur, les contrats fournisseurs et un adaptateur SMS qualifié sont des exigences distinctes.",
+  "Voice or telephony provider": "Fournisseur vocal ou de téléphonie",
+  "Voice calls and IVR are not enabled. Phone numbers, call routing, provider access and a qualified voice adapter require a separate rollout.":
+    "Les appels vocaux et le serveur vocal interactif ne sont pas activés. Les numéros, le routage des appels, l’accès fournisseur et un adaptateur vocal qualifié nécessitent un déploiement distinct.",
   "Start with a useful template.": "Commencez avec un modèle utile.",
   "Six editable starters, each in English and French. Create your own Sandbox draft, then adapt it to your service.":
     "Six modèles modifiables, chacun en français et en anglais. Créez votre propre brouillon dans le bac à sable, puis adaptez-le à votre service.",
