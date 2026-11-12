@@ -3,7 +3,7 @@
 ## Unreleased controls and activation boundaries
 
 The optional controls below remain disabled in the accepted installation.
-The latest template refinement preserves the previously approved Sandbox usage,
+The latest Studio polish preserves the previously approved Sandbox usage,
 HTTP-test schemas and Runtime indexes. It activates no additional schema,
 protected configuration, listener or provider.
 
@@ -115,11 +115,18 @@ The actual installation is **Debian 12 / Linux AMD64** on GCP VM `airtel-4308`,
 project `airtel-vas`, zone `africa-south1-b`. It is not the proposed Cloud Run
 architecture and is not a Git checkout.
 
-**Accepted release:** `20261112T194000Z-simple-starters` (2026-11-12 UTC),
-from qualified source `64c2b9376cea23555b73ca81620cec1e4af248bf`.
-All three CI gates passed in run `43292429239`; API, Studio and Operator were
-updated together from qualified Linux AMD64 images. Desktop/mobile qualification
-covered readable starter names, numeric menu ordering, session-expiry working-copy
+**Accepted release:** `20261112T204500Z-studio-polish` (2026-11-12 UTC),
+from qualified source `b375218986ed1688894dfff714f4f60375085393`.
+All three CI gates passed in run `43303106347`. Studio was rebuilt from the
+qualified source for Linux AMD64; the unchanged API and Operator binaries from
+`20261112T194000Z-simple-starters` were retained under the new release tag.
+Node-type icons now precede canvas step names, replacing the grip and duplicate
+type badge. The workspace header groups application identity, environment and
+draft status separately from session, role and language controls.
+Fit View and Focus selected routes expose their actual active state; route focus
+follows selection, while manual framing survives step editing.
+Exact-image desktop/mobile qualification covered these changes alongside
+readable starter names, numeric menu ordering, session-expiry working-copy
 recovery, saved drafts, publication and all 12 English/French customer templates.
 Subscriptions now use one editable item list, not Offer/Bundle/Service categories.
 The revised starters add straightforward review/edit paths and keep unconnected
@@ -131,7 +138,7 @@ deployed English/French desktop/mobile homepage and login checks passed.
 Self-service Sandbox API testing is enabled through `bounded_public_https`.
 The earlier `20261112T185000Z-customer-templates` release forwarded its three
 explicit environment settings and provisioned an independent protected key
-and `sandbox/0002_http_tests.sql`. This refinement preserves that composition
+and `sandbox/0002_http_tests.sql`. This release preserves that composition
 and all protected configuration and keys byte-for-byte, with no provisioning.
 Existing schemas and key identities were verified against an isolated restoration
 of a fresh protected production backup. Actual pinned public HTTPS execution and
@@ -141,9 +148,11 @@ explicit consent; the ordinary phone simulator remains simulation-only.
 
 Existing business records, database container/volume, deployment identity,
 existing keys and configuration values, ingress and unrelated services were
-preserved. The prior `20261112T185000Z-customer-templates` release and its loaded
+preserved. The prior `20261112T194000Z-simple-starters` release and its loaded
 images remain available for application rollback using the unchanged protected
-environment. Do not restore a pre-Sandbox-HTTP environment or an older database
+environment. Release checks allow only the normal Sandbox minute-window timestamp
+to advance; all usage totals, request counts and other business records remain
+unchanged. Do not restore a pre-Sandbox-HTTP environment or an older database
 over current customer configuration or records. Existing customer apps and drafts
 are not rewritten; the revised catalogue applies to newly created template copies.
 
