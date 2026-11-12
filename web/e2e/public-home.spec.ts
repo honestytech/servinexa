@@ -292,7 +292,9 @@ test("French typography reflows at 200% and with WCAG text-spacing overrides", a
     });
     if (await menu.isVisible()) await menu.click();
     const billing = page.locator('#public-navigation a[href="#billing"]');
+    await expect(billing).toBeVisible();
     await billing.focus();
+    await expect(billing).toBeFocused();
     await page.keyboard.press("Enter");
     await expect(billing).toHaveAttribute("aria-current", "location");
     await page
