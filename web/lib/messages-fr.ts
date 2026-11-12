@@ -4,6 +4,7 @@ import { publicFrench } from "./public-messages-fr";
 import { sandboxHttpFrench } from "./sandbox-http-messages-fr";
 import { providerFrench } from "./provider-messages-fr";
 import { flowSettingsFrench } from "./flow-settings-messages-fr";
+import { studioGuideFrench } from "./studio-guide-messages-fr";
 
 export const frenchMessages: Record<string, string> = {
   "Native USSD · release candidate": "USSD natif · candidat à la mise en production",
@@ -20,6 +21,7 @@ export const frenchMessages: Record<string, string> = {
   ...sandboxHttpFrench,
   ...providerFrench,
   ...flowSettingsFrench,
+  ...studioGuideFrench,
   "Build and test your apps in Sandbox":
     "Créez et testez vos applications dans le bac à sable",
   "Only a Servinexa operator can make an app live in Production.":

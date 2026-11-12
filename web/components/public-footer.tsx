@@ -52,6 +52,7 @@ export default function PublicFooter() {
           </nav>
           <nav aria-labelledby="footer-resources">
             <h2 id="footer-resources">{t("Planning & support")}</h2>
+            <a href="/docs/menu-studio">{t("Studio guide")}</a>
             <a href="#questions">{t("Common questions")}</a>
             <a href="#provider-accounts">{t("Provider requirements")}</a>
             <a href="#support-and-rollout">{t("Support & rollout")}</a>

@@ -8,6 +8,40 @@ async function openMobileNavigation(page: Page) {
   });
   if (await menu.isVisible()) await menu.click();
 }
+test("public Studio guide is bilingual, linked and usable without signing in", async ({ page }) => {
+  const privateRequests: string[] = [];
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname.includes("/control/api/"))
+      privateRequests.push(request.url());
+  });
+  await page.goto("/");
+  await page.getByRole("contentinfo", { name: "Site footer" })
+    .getByRole("link", { name: "Studio guide", exact: true }).click();
+  await expect(page).toHaveURL(/\/docs\/menu-studio$/);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Menu Studio guide");
+  for (const language of ["en", "fr"]) {
+    if (language === "fr")
+      await page.getByRole("button", { name: "Français — Passer l’interface en français" }).click();
+    const contents = page.getByRole("navigation", {
+      name: language === "en" ? "Guide contents" : "Sommaire du guide",
+    });
+    const example = contents.locator('a[href="#example"]');
+    await example.click();
+    await expect(page.locator("#example h2")).toBeInViewport();
+    await expect(page.locator("#example")).toContainText("offer_1_name");
+    const anchors = await contents.getByRole("link").evaluateAll((links) =>
+      links.every((link) => !!document.getElementById((link as HTMLAnchorElement).hash.slice(1))),
+    );
+    expect(anchors).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+    const audit = await new AxeBuilder({ page })
+      .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa", "best-practice"]).analyze();
+    expect(audit.violations).toEqual([]);
+  }
+  await page.reload();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Guide de conception des menus");
+  expect(privateRequests).toEqual([]);
+});
 
 test("top navigation stays organized in English and French across desktop, tablet and mobile", async ({
   page,

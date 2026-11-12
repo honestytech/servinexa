@@ -3,6 +3,7 @@
 import {
   Activity,
   ArrowRight,
+  BookOpen,
   Cable,
   History,
   Layers,
@@ -207,6 +208,17 @@ export default function WorkspaceSidebar({
               </Button>
             ))}
         </nav>
+        <a
+          className="nav-item"
+          href="/docs/menu-studio"
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label={ui("Open Studio guide in a new tab")}
+          title={ui("Open Studio guide in a new tab")}
+        >
+          <BookOpen size={19} aria-hidden="true" />
+          <span>{ui("Studio guide")}</span>
+        </a>
         <div className="sidebar-tip">
           <Sparkles size={21} />
           <strong>{ui("Human intent. AI precision.")}</strong>

@@ -563,6 +563,9 @@ export default function PublicHome() {
             <Button as="a" href="/signup" appearance="primary">
               {t("Start with a template")}
             </Button>
+            <p>
+              <a href="/docs/menu-studio">{t("Read the Studio guide")}</a>
+            </p>
           </div>
         </section>
 
