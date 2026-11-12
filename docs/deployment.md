@@ -3,7 +3,7 @@
 ## Unreleased controls and activation boundaries
 
 The optional controls below remain disabled in the accepted installation.
-The latest Studio polish preserves the previously approved Sandbox usage,
+The latest usage-availability fix preserves the previously approved Sandbox usage,
 HTTP-test schemas and Runtime indexes. It activates no additional schema,
 protected configuration, listener or provider.
 
@@ -115,11 +115,18 @@ The actual installation is **Debian 12 / Linux AMD64** on GCP VM `airtel-4308`,
 project `airtel-vas`, zone `africa-south1-b`. It is not the proposed Cloud Run
 architecture and is not a Git checkout.
 
-**Accepted release:** `20261112T204500Z-studio-polish` (2026-11-12 UTC),
-from qualified source `b375218986ed1688894dfff714f4f60375085393`.
-All three CI gates passed in run `43303106347`. Studio was rebuilt from the
-qualified source for Linux AMD64; the unchanged API and Operator binaries from
-`20261112T194000Z-simple-starters` were retained under the new release tag.
+**Accepted release:** `20261112T214500Z-usage-availability` (2026-11-12 UTC),
+from qualified source `28dff0eeeaf3c8bb0f31797efadf1ac8d7b402f8`.
+All three CI gates passed in run `43313301113`. API and Studio were rebuilt from
+the qualified source for Linux AMD64; the unchanged Operator binary from
+`20261112T204500Z-studio-polish` was retained under the new release tag.
+The application usage route remains registered when USSD is disabled. Authorized
+readers receive HTTP 200 with `{ "configured": false }`, not invented zero counters;
+the Overview retains the published version and labels USSD as not configured.
+Configured USSD counters remain unchanged. Exact-image desktop/mobile checks
+covered the unavailable state; authorization checks retain HTTP 401 without a
+session and HTTP 404 for another tenant's or a missing application.
+The live usage URL now enforces authentication rather than returning route-not-found.
 Node-type icons now precede canvas step names, replacing the grip and duplicate
 type badge. The workspace header groups application identity, environment and
 draft status separately from session, role and language controls.
@@ -148,7 +155,7 @@ explicit consent; the ordinary phone simulator remains simulation-only.
 
 Existing business records, database container/volume, deployment identity,
 existing keys and configuration values, ingress and unrelated services were
-preserved. The prior `20261112T194000Z-simple-starters` release and its loaded
+preserved. The prior `20261112T204500Z-studio-polish` release and its loaded
 images remain available for application rollback using the unchanged protected
 environment. Release checks allow only the normal Sandbox minute-window timestamp
 to advance; all usage totals, request counts and other business records remain
