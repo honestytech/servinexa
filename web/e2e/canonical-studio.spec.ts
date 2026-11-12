@@ -906,6 +906,70 @@ test("Studio actions keep contextual icons, readable names and comfortable touch
   }
 });
 
+test("customer subscription starter opens its own draft and simulates one editable offer list", async ({
+  page,
+}, info) => {
+  const french = info.project.name === "mobile";
+  const l = (en: string, fr: string) => (french ? fr : en);
+  await page.goto("/studio");
+  await connect(page);
+  const saved = page.waitForResponse(
+    (response) =>
+      response.request().method() === "POST" &&
+      /\/studio\/apps\/[^/]+\/drafts$/.test(new URL(response.url()).pathname),
+  );
+  await create(page, `Customer subscriptions ${info.project.name}`, {
+    label: l("Offers and subscriptions (EN)", "Offres et souscriptions (FR)"),
+  });
+  const response = await saved;
+  expect(response.status()).toBe(201);
+  const draft = (await response.json()) as StudioDraft;
+  expect(JSON.parse(draft.definition).id).toBe(
+    `starter-subscriptions-${french ? "fr" : "en"}`,
+  );
+  await expect(
+    page.locator('.react-flow__node[data-id="offers"]'),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Sandbox workspace", { exact: true }),
+  ).toHaveCount(1);
+  await page.getByRole("button", { name: "Simulator", exact: true }).click();
+  const preview = page.getByRole("dialog", { name: "Simulator", exact: true });
+  const screen = preview.getByRole("region", {
+    name: "Simulated USSD response",
+    exact: true,
+  });
+  await preview
+    .getByRole("button", { name: "Start preview", exact: true })
+    .click();
+  await expect(screen).toContainText(
+    l("Choose your currency", "Choisissez votre devise"),
+  );
+  for (const [choice, message] of [
+    ["2", l("Welcome.", "Bienvenue.")],
+    ["1", l("Job alerts", "Alertes emploi")],
+    ["2", l("Choose a billing period", "Choisissez une période")],
+    ["4", l("Choose your payment method", "Choisissez votre mode de paiement")],
+    ["1", l("Confirm activation?", "Confirmer l'activation ?")],
+    [
+      "1",
+      l(
+        "No activation or payment has been made.",
+        "Aucune activation ni aucun paiement n'a été effectué.",
+      ),
+    ],
+  ]) {
+    await preview.getByLabel("Simulation input", { exact: true }).fill(choice!);
+    await preview
+      .getByRole("button", { name: "Continue simulation", exact: true })
+      .click();
+    await expect(screen).toContainText(message!);
+  }
+  await expect(
+    preview.getByRole("button", { name: "Continue simulation", exact: true }),
+  ).toBeDisabled();
+});
+
 test("Menu Studio opens explicit real API testing without dispatching a provider request", async ({
   page,
 }, info) => {

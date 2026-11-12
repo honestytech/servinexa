@@ -18,8 +18,8 @@ export const sandboxHttpFrench: Record<string, string> = {
   "This chat uses real Sandbox HTTPS and customer-owned SMS verification, not mock phone proofs.":
     "Cette discussion utilise le HTTPS réel du bac à sable et la vérification SMS de votre propre compte, et non les preuves téléphoniques simulées.",
   "Real Sandbox workflow": "Parcours réel en bac à sable",
-  "Run an immutable published Sandbox flow. Every real API action requires separate consent. The phone simulator stays mock-only. Provider values are withheld.":
-    "Exécutez un parcours publié immuable du bac à sable. Chaque action d’API réelle exige un consentement distinct. Le simulateur téléphonique reste simulé. Les valeurs du fournisseur ne sont pas affichées.",
+  "Run an immutable published Sandbox flow. Every real API action requires separate consent. The phone simulator never calls your API. Provider values are withheld.":
+    "Exécutez un parcours publié immuable du bac à sable. Chaque action d’API réelle exige un consentement distinct. Le simulateur téléphonique n’appelle jamais votre API. Les valeurs du fournisseur ne sont pas affichées.",
   "Published Sandbox version": "Version publiée du bac à sable",
   "Choose a version": "Choisir une version",
   "Start real Sandbox workflow": "Démarrer un parcours réel en bac à sable",

@@ -2382,7 +2382,7 @@ export default function Dashboard({
                     editable={editable && !busy}
                   />
                   <Card as="section" className="card">
-                    <h2>{ui("Mock Studio preview only")}</h2>
+                    <h2>{ui("Phone simulator")}</h2>
                     <p>{ui(sandboxScope)}</p>
                     <Button
                       icon={<Smartphone />}
@@ -2392,7 +2392,7 @@ export default function Dashboard({
                         setSimulatorOpen(true);
                       }}
                     >
-                      {ui("Open mock Studio preview")}
+                      {ui("Open phone simulator")}
                     </Button>
                   </Card>
                 </>

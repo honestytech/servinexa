@@ -61,20 +61,31 @@ describe("customer-owned experience starters", () => {
         });
         const choices =
           kind === "job-alerts"
-            ? ["2", "1", "2", "2"]
+            ? ["2", "1", "2", "2", "1"]
             : kind === "appointments"
-              ? ["1", "2"]
+              ? ["1"]
               : ["1"];
         for (const choice_id of choices)
           outcome = engine.advance(state(outcome), {
             type: "selection",
             choice_id,
           });
-        if (kind === "support" || kind === "order-status")
+        if (
+          kind === "support" ||
+          kind === "order-status" ||
+          kind === "appointments"
+        )
           outcome = engine.advance(state(outcome), {
             type: "value",
-            value: "SYNTHETIC-REFERENCE",
+            value:
+              kind === "appointments" ? "2027-01-20" : "SYNTHETIC-REFERENCE",
           });
+        if (kind === "appointments")
+          for (const choice_id of ["2", "1"])
+            outcome = engine.advance(state(outcome), {
+              type: "selection",
+              choice_id,
+            });
         if (kind === "support")
           outcome = engine.advance(state(outcome), {
             type: "selection",
@@ -88,7 +99,10 @@ describe("customer-owned experience starters", () => {
           expect(outcome.state.values.amount).toBe(
             outcome.state.values.usd_weekly_price,
           );
-          expect(outcome.interaction.message).toMatch(/Configure|Configurez/);
+          expect(outcome.interaction.node_id).toBe("result");
+          expect(outcome.interaction.message).toMatch(
+            /No subscription|Aucune souscription/,
+          );
         }
         if (kind === "order-status") {
           expect(outcome.interaction.node_id).toBe("unavailable");
@@ -130,6 +144,7 @@ describe("customer-owned experience starters", () => {
           `starter-subscriptions-${locale}`,
       )!;
       const definition = parseExperience(parseJson(template.definition));
+      definition.variables!.offer_2_name!.default = "Customer service";
       definition.variables!.cdf_annual_price!.default = "TEST-CDF-YEAR";
       definition.variables!.usd_annual_price!.default = "TEST-USD-YEAR";
       const engine = new TransitionEngine(definition);
@@ -144,6 +159,7 @@ describe("customer-owned experience starters", () => {
           });
         expect(outcome.status).toBe("completed");
         expect(state(outcome).current_node).toBe("activation_result");
+        expect(state(outcome).values.offer).toBe("Customer service");
         expect(state(outcome).values.amount).toBe(
           currency === "1" ? "TEST-CDF-YEAR" : "TEST-USD-YEAR",
         );
@@ -157,9 +173,120 @@ describe("customer-owned experience starters", () => {
           });
         expect(deactivate.status).toBe("completed");
         expect(state(deactivate).current_node).toBe("deactivation_result");
+        expect(state(deactivate).values.offer).toBe("Customer service");
         expect(state(deactivate).values.amount).toBe("");
         expect(state(deactivate).values.payment_method).toBe("");
       }
+    },
+  );
+  it.each(["en", "fr"])(
+    "keeps the %s subscription list, review and edited item names in sync",
+    (locale) => {
+      const template = templates.find(
+        (item) =>
+          JSON.parse(item.definition).id === `starter-subscriptions-${locale}`,
+      )!;
+      const definition = parseExperience(parseJson(template.definition));
+      definition.variables!.offer_1_name!.default = "Internet bundle";
+      definition.variables!.offer_2_name!.default = "Voice service";
+      const engine = new TransitionEngine(definition);
+      let outcome = engine.initialize({ execution_id: "edited-catalogue" });
+      for (const choice_id of ["2", "1"])
+        outcome = engine.advance(state(outcome), {
+          type: "selection",
+          choice_id,
+        });
+      if (
+        outcome.status !== "waiting" ||
+        outcome.interaction.type !== "menu"
+      )
+        throw new Error("Expected editable item list");
+      expect(
+        outcome.interaction.choices.slice(0, 2).map((choice) => choice.label),
+      ).toEqual(["Internet bundle", "Voice service"]);
+      for (const choice_id of ["1", "2", "1"])
+        outcome = engine.advance(state(outcome), {
+          type: "selection",
+          choice_id,
+        });
+      if (outcome.status !== "waiting") throw new Error("Expected review");
+      expect(outcome.interaction.message).toContain("Internet bundle");
+      for (const choice_id of ["2", "2", "3", "2"])
+        outcome = engine.advance(state(outcome), {
+          type: "selection",
+          choice_id,
+        });
+      if (outcome.status !== "waiting")
+        throw new Error("Expected edited review");
+      expect(outcome.interaction.message).toContain("Voice service");
+      expect(outcome.interaction.message).not.toContain("Internet bundle");
+      outcome = engine.advance(state(outcome), {
+        type: "selection",
+        choice_id: "9",
+      });
+      expect(outcome.status).toBe("completed");
+      expect(state(outcome).current_node).toBe("goodbye");
+    },
+  );
+  it.each(["en", "fr"])(
+    "lets the %s customer change the preferred date before confirming",
+    (locale) => {
+      const template = templates.find(
+        (item) =>
+          JSON.parse(item.definition).id === `starter-appointments-${locale}`,
+      )!;
+      const engine = new TransitionEngine(
+        parseExperience(parseJson(template.definition)),
+      );
+      let outcome = engine.initialize({ execution_id: "appointment-edit" });
+      outcome = engine.advance(state(outcome), {
+        type: "selection",
+        choice_id: "1",
+      });
+      for (const date of ["2027-01-20", "2027-01-21"]) {
+        outcome = engine.advance(state(outcome), {
+          type: "value",
+          value: date,
+        });
+        outcome = engine.advance(state(outcome), {
+          type: "selection",
+          choice_id: "2",
+        });
+        if (outcome.status !== "waiting")
+          throw new Error("Expected review");
+        expect(outcome.interaction.message).toContain(date);
+        outcome = engine.advance(state(outcome), {
+          type: "selection",
+          choice_id: date === "2027-01-20" ? "2" : "1",
+        });
+      }
+      expect(outcome.status).toBe("completed");
+      expect(state(outcome).values.date).toBe("2027-01-21");
+      expect(state(outcome).current_node).toBe("result");
+    },
+  );
+  it.each(["delivered", "not_found"])(
+    "routes a mapped order result to %s without exposing the private reference",
+    (status) => {
+      const template = templates.find(
+        (item) => JSON.parse(item.definition).id === "starter-order-status-en",
+      )!;
+      const definition = parseExperience(parseJson(template.definition));
+      definition.variables!.order_status!.default = status;
+      const engine = new TransitionEngine(definition);
+      let outcome = engine.initialize({ execution_id: "order-result" });
+      outcome = engine.advance(state(outcome), {
+        type: "selection",
+        choice_id: "1",
+      });
+      outcome = engine.advance(state(outcome), {
+        type: "value",
+        value: "PRIVATE-ORDER",
+      });
+      expect(outcome.status).toBe("completed");
+      expect(state(outcome).current_node).toBe(status);
+      if (outcome.status === "completed")
+        expect(outcome.interaction.message).not.toContain("PRIVATE-ORDER");
     },
   );
   it.each(["en", "fr"])(
@@ -187,7 +314,7 @@ describe("customer-owned experience starters", () => {
           value: "SYNTHETIC-BILL",
         });
         if (configured)
-          for (const choice_id of ["1", "2", "1"])
+          for (const choice_id of ["2", "1"])
             outcome = engine.advance(state(outcome), {
               type: "selection",
               choice_id,

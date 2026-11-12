@@ -47,29 +47,34 @@ or French `(FR)` starter. Six journeys are available in both languages
 
 | Starter                                            | Included flow                                                                                                                   |
 | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| Job alerts / Alertes emploi                        | CDF/USD selection, five job domains, daily/weekly/monthly validity and a subscription summary                                   |
+| Job alerts / Alertes emploi                        | CDF/USD selection, five job domains, daily/weekly/monthly/yearly validity, review and confirmation                              |
 | Customer support request / Demande d'assistance    | Issue category, private description and request review                                                                          |
-| Appointment request / Demande de rendez-vous       | Service selection, preferred time and request summary                                                                           |
+| Appointment request / Demande de rendez-vous       | Service selection, preferred date/time, review, change date and confirmation                                                    |
 | Order status lookup / Suivi de commande            | Private order reference, status-routing branches and an explicit API-not-connected fallback                                     |
-| Offers and subscriptions / Offres et souscriptions | Currency, activate/deactivate/exit, offers/bundles/services, daily/weekly/monthly/yearly plans, payment method and confirmation |
+| Offers and subscriptions / Offres et souscriptions | Currency, activate/deactivate, one editable item list, daily/weekly/monthly/yearly periods, payment method and confirmation    |
 | Utility bill payment / Paiement de factures        | Electricity/water/internet, private billing reference, API lookup routing and payment review; no invented invoice               |
 
 Each creates an independent editable Sandbox draft, not an activated service.
 JobAlert prices are deliberately **unconfigured**: set `cdf_daily_price`,
-`cdf_weekly_price`, `cdf_monthly_price` and their `usd_…` counterparts in shared
+`cdf_weekly_price`, `cdf_monthly_price`, `cdf_annual_price` and their `usd_…` counterparts in shared
 variables. No template creates a subscription, takes payment, submits a ticket,
 books an appointment or invents a live order result. Configure real integrations
 using the [bounded Sandbox HTTPS path](docs/sandbox-http-integrations.md).
 
-For Offers and subscriptions, configure each currency's four prices, including
-`cdf_annual_price` and `usd_annual_price`. Deactivation has its own confirmation
+For Offers and subscriptions, edit `offer_1_name`, `offer_2_name` and
+`offer_3_name` in shared variables: the list and confirmation use the same names.
+The example items are News alerts, Job alerts and Learning tips, not separate
+Offer/Bundle/Service categories. Configure the shared period prices for CDF and
+USD; these tariffs apply to all three items. For different item tariffs, duplicate
+the period step and point each item to its own prices. Deactivation has its own confirmation
 and never visits the payment path. Utility bill payment defaults to
 `bill_status=not_connected`; connect your lookup and map `bill_status=found`
 and `amount` before using its payment-review branch.
 
-After creation, choose **Open workspace > Menu Studio > Saved drafts** and
-select the generated template draft. Customize the independent copy rather
-than the catalogue source.
+After creation, choose **Open workspace > Menu Studio**: the new app's template
+draft opens automatically. Use **Saved drafts** to select another saved revision.
+Customize the independent copy rather than the catalogue source; catalogue
+updates never rewrite existing apps or drafts.
 
 **Menu Studio > Real API testing** opens the separate real-workflow panel.
 On self-service installations, authorize your public HTTPS API when saving its

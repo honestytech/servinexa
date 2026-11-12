@@ -167,7 +167,7 @@ export default function WorkspaceSidebar({
                 }
               >
                 {canonical && environment === "sandbox"
-                  ? ui("Mock Studio preview only")
+                  ? ui("Sandbox workspace")
                   : production
                     ? ui("Approved channels only")
                     : application.short_code ||

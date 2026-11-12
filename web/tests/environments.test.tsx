@@ -471,13 +471,13 @@ describe("canonical sandbox and production workspace", () => {
     await openSandbox();
     navigate("Applications & Actions");
     expect(
-      screen.getByRole("heading", { name: "Mock Studio preview only" }),
+      screen.getByRole("heading", { name: "Phone simulator" }),
     ).toBeVisible();
     expect(
       screen.queryByRole("button", { name: "Bind production Web Chat" }),
     ).not.toBeInTheDocument();
     fireEvent.click(
-      screen.getByRole("button", { name: "Open mock Studio preview" }),
+      screen.getByRole("button", { name: "Open phone simulator" }),
     );
     const preview = await screen.findByRole("dialog", { name: "Simulator" });
     expect(

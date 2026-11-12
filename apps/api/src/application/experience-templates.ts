@@ -34,16 +34,17 @@ export function customerExperienceTemplates(): StudioTemplate[] {
       review: text("Review request", "Vérifier la demande"),
       service: text("Service", "Service"),
       slot: text("Preferred time", "Créneau souhaité"),
+      date: text("Preferred date", "Date souhaitée"),
+      result: text("Request result", "Résultat de la demande"),
       reference: text("Order reference", "Référence de commande"),
       status: text("Route order status", "Orienter selon le statut"),
       processing: text("Processing", "En traitement"),
       shipped: text("Shipped", "Expédiée"),
-      unavailable: text("API setup required", "API à configurer"),
+      unavailable: text("Unavailable", "Indisponible"),
+      delivered: text("Delivered", "Livrée"),
+      not_found: text("Order not found", "Commande introuvable"),
       summary: text("Summary", "Récapitulatif"),
-      offers: text(
-        "Offers, bundles and services",
-        "Offres, forfaits et services",
-      ),
+      offers: text("Available subscriptions", "Souscriptions disponibles"),
       request_route: text(
         "Activation or deactivation",
         "Activation ou désactivation",
@@ -51,17 +52,14 @@ export function customerExperienceTemplates(): StudioTemplate[] {
       periods: text("Billing period", "Période de souscription"),
       payment_method: text("Payment method", "Mode de paiement"),
       activation_review: text("Review activation", "Vérifier l'activation"),
-      activation_result: text(
-        "Activation API required",
-        "API d'activation requise",
-      ),
+      activation_result: text("Activation result", "Résultat de l'activation"),
       deactivation_review: text(
         "Review deactivation",
         "Vérifier la désactivation",
       ),
       deactivation_result: text(
-        "Deactivation API required",
-        "API de désactivation requise",
+        "Deactivation result",
+        "Résultat de la désactivation",
       ),
       bill_type: text("Bill type", "Type de facture"),
       bill_reference: text("Billing reference", "Référence de facturation"),
@@ -69,9 +67,8 @@ export function customerExperienceTemplates(): StudioTemplate[] {
         "Route billing API result",
         "Orienter selon la facture",
       ),
-      bill_review: text("Review bill", "Vérifier la facture"),
       payment_review: text("Review payment", "Vérifier le paiement"),
-      payment_result: text("Payment API required", "API de paiement requise"),
+      payment_result: text("Payment result", "Résultat du paiement"),
       goodbye: text("Goodbye", "Fin de session"),
     };
     const menu = (message: string, choices: MenuNode["choices"]): MenuNode => ({
@@ -123,7 +120,9 @@ export function customerExperienceTemplates(): StudioTemplate[] {
       text("Daily", "Journalier"),
       text("Weekly", "Hebdomadaire"),
       text("Monthly", "Mensuel"),
+      text("Yearly", "Annuel"),
     ];
+    const periodKeys = ["daily", "weekly", "monthly", "annual"];
     const domains = [
       text("Finance and marketing", "FIN et MKTG"),
       text("Technology and IT", "TECH et IT"),
@@ -147,8 +146,12 @@ export function customerExperienceTemplates(): StudioTemplate[] {
             "Choisissez la validité ({currency})",
           ),
           summary: text(
-            "Subscription: {domain}, {period} - {amount} {currency}. Configure prices and APIs. This starter makes no subscription or payment.",
-            "Souscription : {domain}, {period} - {amount} {currency}. Configurez les tarifs et les API. Ce modèle ne souscrit ni ne débite rien.",
+            "{domain}, {period}: {amount} {currency}. Confirm your subscription?",
+            "{domain}, {period} : {amount} {currency}. Confirmer la souscription ?",
+          ),
+          result: text(
+            "Subscriptions are not connected yet. No subscription or payment has been made.",
+            "Les souscriptions ne sont pas encore connectées. Aucune souscription ni aucun paiement n'a été effectué.",
           ),
         },
         {
@@ -159,9 +162,10 @@ export function customerExperienceTemplates(): StudioTemplate[] {
           daily_price: variable(price),
           weekly_price: variable(price),
           monthly_price: variable(price),
+          annual_price: variable(price),
           ...Object.fromEntries(
             ["cdf", "usd"].flatMap((currency) =>
-              ["daily", "weekly", "monthly"].map((period) => [
+              periodKeys.map((period) => [
                 `${currency}_${period}_price`,
                 variable(price),
               ]),
@@ -177,7 +181,7 @@ export function customerExperienceTemplates(): StudioTemplate[] {
               target: "welcome",
               assign: { currency, domain: "", period: "", amount: "" },
               assign_from: Object.fromEntries(
-                ["daily", "weekly", "monthly"].map((period) => [
+                periodKeys.map((period) => [
                   `${period}_price`,
                   `${currency.toLowerCase()}_${period}_price`,
                 ]),
@@ -204,15 +208,23 @@ export function customerExperienceTemplates(): StudioTemplate[] {
             "validity",
             periods.map((period, index) => ({
               id: String(index + 1),
-              label: `${period} ({${["daily", "weekly", "monthly"][index]}_price} {currency})`,
+              label: `${period} ({${periodKeys[index]}_price} {currency})`,
               target: "summary",
               assign: { period },
               assign_from: {
-                amount: `${["daily", "weekly", "monthly"][index]}_price`,
+                amount: `${periodKeys[index]}_price`,
               },
             })),
           ),
-          summary: { type: "end", message: "summary" },
+          summary: menu("summary", [
+            { id: "1", label: text("Confirm", "Confirmer"), target: "result" },
+            {
+              id: "2",
+              label: text("Change selection", "Modifier le choix"),
+              target: "domain",
+            },
+          ]),
+          result: { type: "end", message: "result" },
         },
       ),
       add(
@@ -228,12 +240,12 @@ export function customerExperienceTemplates(): StudioTemplate[] {
             "Décrivez le problème, sans mot de passe, code PIN ni donnée de paiement.",
           ),
           review: text(
-            "Category: {category}. Prepare this request?",
-            "Catégorie : {category}. Préparer cette demande ?",
+            "Category: {category}. Confirm your request?",
+            "Catégorie : {category}. Confirmer la demande ?",
           ),
           summary: text(
-            "Request prepared. Connect your support API to create a ticket. Nothing has been submitted.",
-            "Demande préparée. Connectez votre API d'assistance pour créer un ticket. Rien n'a été envoyé.",
+            "Support requests are not connected yet. Your request has not been submitted.",
+            "L'assistance n'est pas encore connectée. Votre demande n'a pas été envoyée.",
           ),
         },
         {
@@ -264,7 +276,7 @@ export function customerExperienceTemplates(): StudioTemplate[] {
           review: menu("review", [
             {
               id: "1",
-              label: text("Prepare request", "Préparer la demande"),
+              label: text("Confirm request", "Confirmer la demande"),
               target: "summary",
             },
             {
@@ -285,14 +297,23 @@ export function customerExperienceTemplates(): StudioTemplate[] {
             "Choose a preferred time for {service}",
             "Choisissez un créneau pour {service}",
           ),
+          date: text(
+            "Enter your preferred date (YYYY-MM-DD).",
+            "Saisissez la date souhaitée (AAAA-MM-JJ).",
+          ),
           summary: text(
-            "Preference: {service}, {slot}. Connect your booking API to check availability and reserve. No appointment has been booked.",
-            "Préférence : {service}, {slot}. Connectez votre API de réservation pour vérifier et réserver. Aucun rendez-vous n'a été pris.",
+            "{service}, {date}, {slot}. Confirm your appointment request?",
+            "{service}, {date}, {slot}. Confirmer la demande de rendez-vous ?",
+          ),
+          result: text(
+            "Bookings are not connected yet. No appointment has been reserved.",
+            "La réservation n'est pas encore connectée. Aucun rendez-vous n'a été réservé.",
           ),
         },
         {
           service: variable(),
           slot: variable(),
+          date: variable(),
         },
         {
           start: menu(
@@ -304,10 +325,17 @@ export function customerExperienceTemplates(): StudioTemplate[] {
             ].map((service, index) => ({
               id: String(index + 1),
               label: service,
-              target: "slot",
+              target: "date",
               assign: { service },
             })),
           ),
+          date: {
+            type: "collect",
+            message: "date",
+            variable: "date",
+            next: "slot",
+            validation: { min_length: 10, max_length: 10 },
+          },
           slot: menu(
             "slot",
             [text("Morning", "Matin"), text("Afternoon", "Après-midi")].map(
@@ -319,7 +347,19 @@ export function customerExperienceTemplates(): StudioTemplate[] {
               }),
             ),
           ),
-          summary: { type: "end", message: "summary" },
+          summary: menu("summary", [
+            {
+              id: "1",
+              label: text("Confirm request", "Confirmer la demande"),
+              target: "result",
+            },
+            {
+              id: "2",
+              label: text("Change date", "Modifier la date"),
+              target: "date",
+            },
+          ]),
+          result: { type: "end", message: "result" },
         },
       ),
       add(
@@ -340,8 +380,16 @@ export function customerExperienceTemplates(): StudioTemplate[] {
             "Votre commande a été expédiée.",
           ),
           unavailable: text(
-            "No order API is connected. Add a lookup action before the status decision and map its output to order_status. No live status was retrieved.",
-            "Aucune API de commande n'est connectée. Ajoutez une action avant la décision et mappez son résultat vers order_status. Aucun statut réel n'a été récupéré.",
+            "Order tracking is currently unavailable. Please try again later.",
+            "Le suivi de commande est indisponible. Veuillez réessayer plus tard.",
+          ),
+          delivered: text(
+            "Your order has been delivered.",
+            "Votre commande a été livrée.",
+          ),
+          not_found: text(
+            "No matching order was found. Check your reference.",
+            "Aucune commande ne correspond. Vérifiez votre référence.",
           ),
         },
         {
@@ -378,12 +426,26 @@ export function customerExperienceTemplates(): StudioTemplate[] {
                 value: "shipped",
                 target: "shipped",
               },
+              {
+                variable: "order_status",
+                operator: "equals",
+                value: "delivered",
+                target: "delivered",
+              },
+              {
+                variable: "order_status",
+                operator: "equals",
+                value: "not_found",
+                target: "not_found",
+              },
             ],
             default: "unavailable",
           },
           processing: { type: "end", message: "processing" },
           shipped: { type: "end", message: "shipped" },
           unavailable: { type: "end", message: "unavailable" },
+          delivered: { type: "end", message: "delivered" },
+          not_found: { type: "end", message: "not_found" },
         },
       ),
       add(
@@ -396,50 +458,50 @@ export function customerExperienceTemplates(): StudioTemplate[] {
             "Bienvenue. Activer ou désactiver une souscription ? ({currency})",
           ),
           offers: text(
-            "Choose an offer, bundle or service",
-            "Choisissez une offre, un forfait ou un service",
+            "Choose your subscription",
+            "Choisissez votre souscription",
           ),
           periods: text(
             "Choose a billing period ({currency})",
             "Choisissez une période de souscription ({currency})",
           ),
           payment_method: text(
-            "Choose a payment method to configure. No payment is sent.",
-            "Choisissez un mode de paiement à configurer. Aucun paiement n'est envoyé.",
+            "Choose your payment method",
+            "Choisissez votre mode de paiement",
           ),
           activation_review: text(
-            "Review: {offer_type}, {period}, {amount} {currency}, {payment_method}. Confirm this preview?",
-            "Récapitulatif : {offer_type}, {period}, {amount} {currency}, {payment_method}. Confirmer cet aperçu ?",
+            "{offer}, {period}: {amount} {currency}, {payment_method}. Confirm activation?",
+            "{offer}, {period} : {amount} {currency}, {payment_method}. Confirmer l'activation ?",
           ),
           activation_result: text(
-            "Connect your payment and activation APIs. No payment was executed and no subscription was activated.",
-            "Connectez vos API de paiement et d'activation. Aucun paiement n'a été exécuté et aucune souscription n'a été activée.",
+            "Subscriptions are not connected yet. No activation or payment has been made.",
+            "Les souscriptions ne sont pas encore connectées. Aucune activation ni aucun paiement n'a été effectué.",
           ),
           deactivation_review: text(
-            "Deactivate {offer_type}? This path has no payment step.",
-            "Désactiver {offer_type} ? Ce parcours ne comporte aucun paiement.",
+            "Deactivate {offer}?",
+            "Désactiver {offer} ?",
           ),
           deactivation_result: text(
-            "Connect your subscription API to deactivate a service. Nothing was changed and no payment was requested.",
-            "Connectez votre API de souscription pour désactiver un service. Rien n'a été modifié et aucun paiement n'a été demandé.",
+            "Subscriptions are not connected yet. Your subscription has not been changed.",
+            "Les souscriptions ne sont pas encore connectées. Votre souscription n'a pas été modifiée.",
           ),
         },
         {
           currency: variable("CDF"),
           request_kind: variable(),
-          offer_type: variable(),
+          offer: variable(),
+          offer_1_name: variable(text("News alerts", "Alertes actualités")),
+          offer_2_name: variable(text("Job alerts", "Alertes emploi")),
+          offer_3_name: variable(text("Learning tips", "Conseils pratiques")),
           period: variable(),
           amount: variable(),
           payment_method: variable(),
           ...Object.fromEntries(
-            ["daily", "weekly", "monthly", "annual"].map((period) => [
-              `${period}_price`,
-              variable(price),
-            ]),
+            periodKeys.map((period) => [`${period}_price`, variable(price)]),
           ),
           ...Object.fromEntries(
             ["cdf", "usd"].flatMap((currency) =>
-              ["daily", "weekly", "monthly", "annual"].map((period) => [
+              periodKeys.map((period) => [
                 `${currency}_${period}_price`,
                 variable(price),
               ]),
@@ -456,13 +518,13 @@ export function customerExperienceTemplates(): StudioTemplate[] {
               assign: {
                 currency,
                 request_kind: "",
-                offer_type: "",
+                offer: "",
                 period: "",
                 amount: "",
                 payment_method: "",
               },
               assign_from: Object.fromEntries(
-                ["daily", "weekly", "monthly", "annual"].map((period) => [
+                periodKeys.map((period) => [
                   `${period}_price`,
                   `${currency.toLowerCase()}_${period}_price`,
                 ]),
@@ -485,15 +547,11 @@ export function customerExperienceTemplates(): StudioTemplate[] {
           ]),
           offers: menu(
             "offers",
-            [
-              text("Offers", "Offres"),
-              text("Bundles", "Forfaits"),
-              text("Services", "Services"),
-            ].map((offer_type, index) => ({
+            [1, 2, 3].map((number, index) => ({
               id: String(index + 1),
-              label: offer_type,
+              label: `{offer_${number}_name}`,
               target: "request_route",
-              assign: { offer_type },
+              assign_from: { offer: `offer_${number}_name` },
             })),
           ),
           request_route: {
@@ -510,13 +568,13 @@ export function customerExperienceTemplates(): StudioTemplate[] {
           },
           periods: menu(
             "periods",
-            [...periods, text("Yearly", "Annuel")].map((period, index) => ({
+            periods.map((period, index) => ({
               id: String(index + 1),
-              label: `${period} ({${["daily", "weekly", "monthly", "annual"][index]}_price} {currency})`,
+              label: `${period} ({${periodKeys[index]}_price} {currency})`,
               target: "payment_method",
               assign: { period },
               assign_from: {
-                amount: `${["daily", "weekly", "monthly", "annual"][index]}_price`,
+                amount: `${periodKeys[index]}_price`,
               },
             })),
           ),
@@ -535,26 +593,20 @@ export function customerExperienceTemplates(): StudioTemplate[] {
           activation_review: menu("activation_review", [
             {
               id: "1",
-              label: text(
-                "Confirm activation preview",
-                "Confirmer l'aperçu d'activation",
-              ),
+              label: text("Confirm activation", "Confirmer l'activation"),
               target: "activation_result",
             },
             {
               id: "2",
               label: text("Change selection", "Modifier le choix"),
-              target: "welcome",
+              target: "offers",
             },
           ]),
           activation_result: { type: "end", message: "activation_result" },
           deactivation_review: menu("deactivation_review", [
             {
               id: "1",
-              label: text(
-                "Confirm deactivation preview",
-                "Confirmer l'aperçu de désactivation",
-              ),
+              label: text("Confirm deactivation", "Confirmer la désactivation"),
               target: "deactivation_result",
             },
             {
@@ -580,24 +632,20 @@ export function customerExperienceTemplates(): StudioTemplate[] {
             "Saisissez une référence de facturation, sans mot de passe, code PIN ni numéro de carte.",
           ),
           unavailable: text(
-            "No billing API is connected. Add a lookup action and map its outputs to bill_status and amount before the decision. No bill was retrieved and no payment was made.",
-            "Aucune API de facturation n'est connectée. Ajoutez une action de consultation et associez ses sorties à bill_status et amount avant la décision. Aucune facture n'a été récupérée et aucun paiement n'a été exécuté.",
-          ),
-          bill_review: text(
-            "{bill_type}: {amount} {currency}. Review the bill before choosing a payment method.",
-            "{bill_type} : {amount} {currency}. Vérifiez la facture avant de choisir un mode de paiement.",
+            "Billing is currently unavailable. No payment has been made.",
+            "La facturation est indisponible. Aucun paiement n'a été effectué.",
           ),
           payment_method: text(
-            "Choose a payment method to configure. No payment is sent.",
-            "Choisissez un mode de paiement à configurer. Aucun paiement n'est envoyé.",
+            "Choose your payment method",
+            "Choisissez votre mode de paiement",
           ),
           payment_review: text(
-            "Review: {bill_type}, {amount} {currency}, {payment_method}. Confirm this preview?",
-            "Récapitulatif : {bill_type}, {amount} {currency}, {payment_method}. Confirmer cet aperçu ?",
+            "{bill_type}: {amount} {currency}, {payment_method}. Confirm payment?",
+            "{bill_type} : {amount} {currency}, {payment_method}. Confirmer le paiement ?",
           ),
           payment_result: text(
-            "Connect your payment API and handle its success, failure and pending outcomes. No payment was executed.",
-            "Connectez votre API de paiement et gérez ses résultats : succès, échec et attente. Aucun paiement n'a été exécuté.",
+            "Payments are not connected yet. No payment has been made.",
+            "Les paiements ne sont pas encore connectés. Aucun paiement n'a été effectué.",
           ),
         },
         {
@@ -645,22 +693,12 @@ export function customerExperienceTemplates(): StudioTemplate[] {
                 variable: "bill_status",
                 operator: "equals",
                 value: "found",
-                target: "bill_review",
+                target: "payment_method",
               },
             ],
             default: "unavailable",
           },
           unavailable: { type: "end", message: "unavailable" },
-          bill_review: menu("bill_review", [
-            {
-              id: "1",
-              label: text(
-                "Choose payment method",
-                "Choisir le mode de paiement",
-              ),
-              target: "payment_method",
-            },
-          ]),
           payment_method: menu(
             "payment_method",
             [
@@ -676,10 +714,7 @@ export function customerExperienceTemplates(): StudioTemplate[] {
           payment_review: menu("payment_review", [
             {
               id: "1",
-              label: text(
-                "Confirm payment preview",
-                "Confirmer l'aperçu de paiement",
-              ),
+              label: text("Confirm payment", "Confirmer le paiement"),
               target: "payment_result",
             },
             {

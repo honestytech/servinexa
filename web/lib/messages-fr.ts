@@ -60,8 +60,8 @@ export const frenchMessages: Record<string, string> = {
     "Aucun document d’entreprise requis pour les essais en bac à sable",
   "Create, save and publish sandbox versions, then run mock Studio preview. No public channels, real providers or external API calls.":
     "Créez, enregistrez et publiez des versions en bac à sable, puis testez l’aperçu simulé du Studio. Aucun canal public, fournisseur réel ou appel d’API externe.",
-  "Create, save and publish Sandbox versions. Preview workflows with mock data. When configured, explicitly test provider APIs using isolated credentials and bounded usage. Channels and Production need separate approval.":
-    "Créez, enregistrez et publiez des versions en bac à sable. Testez les workflows avec des données simulées. Lorsque cette fonction est configurée, testez explicitement les API de fournisseurs avec des identifiants isolés et un usage limité. Les canaux et la production nécessitent une approbation distincte.",
+  "Build, save and publish Sandbox workflows. Use the phone simulator for simulated runs, or Real API testing for authorized API calls with isolated test credentials and bounded usage. Channels and Production need separate approval.":
+    "Créez, enregistrez et publiez des workflows en bac à sable. Utilisez le simulateur téléphonique pour les simulations, ou les tests d’API réelles pour les appels autorisés avec des identifiants de test isolés et un usage limité. Les canaux et la production nécessitent une approbation distincte.",
   "Workspace business verification and separate Servinexa approval are required for production. Verify once per workspace, not per app, version or channel; current status is rechecked. Publication does not authorize execution.":
     "La production exige la vérification d’entreprise de l’espace client et une approbation Servinexa distincte. La vérification est unique par espace client, et non par application, version ou canal ; son statut actuel est contrôlé. La publication n’autorise pas l’exécution.",
   "Complete provider onboarding and contracts directly with your channel provider. Servinexa validates technical connections and production authorization.":
@@ -74,8 +74,9 @@ export const frenchMessages: Record<string, string> = {
     "Des justificatifs à jour et une approbation Servinexa explicite sont requis avant toute exécution en production.",
   "Promote an immutable sandbox version from Versions / Audit to create a production draft.":
     "Promouvez une version immuable du bac à sable depuis Versions / Audit pour créer un brouillon de production.",
-  "Mock Studio preview only": "Aperçu simulé du Studio uniquement",
-  "Open mock Studio preview": "Ouvrir l’aperçu simulé du Studio",
+  "Sandbox workspace": "Espace de travail en bac à sable",
+  "Build and test before going live": "Créez et testez avant la mise en service",
+  "Open phone simulator": "Ouvrir le simulateur téléphonique",
   "Promote to production": "Promouvoir en production",
   "Promote to production: version {0}":
     "Promouvoir en production : version {0}",

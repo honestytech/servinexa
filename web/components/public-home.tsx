@@ -466,10 +466,10 @@ export default function PublicHome() {
                 icon: Layers,
                 title: "Appointment requests",
                 description:
-                  "Guide customers through a service and preferred time. Connect your booking API before accepting real appointments.",
+                  "Collect a service, preferred date and time, then confirm the request. Connect your booking API before accepting real appointments.",
                 steps: [
                   "Choose a service",
-                  "Choose a preferred time",
+                  "Choose a preferred date and time",
                   "Review the appointment request",
                 ],
               },
@@ -488,10 +488,10 @@ export default function PublicHome() {
                 icon: Layers,
                 title: "Offers and subscriptions",
                 description:
-                  "Currency, activation or deactivation, offers or bundles, daily to yearly plans and a payment review. Configure prices and connect your own APIs.",
+                  "One editable list for your offers, bundles or services. Choose a currency, activate or deactivate, select a period and review payment.",
                 steps: [
-                  "Choose an offer or service",
                   "Activate or deactivate",
+                  "Choose an item from your list",
                   "Review before payment",
                 ],
               },
@@ -551,7 +551,7 @@ export default function PublicHome() {
               </li>
               <li>
                 {t(
-                  "Open the phone simulator and walk through every branch with mock data.",
+                  "Open the phone simulator and walk through every branch with simulated data.",
                 )}
               </li>
             </ol>
@@ -631,7 +631,7 @@ export default function PublicHome() {
               <h3>{t("No-call simulation")}</h3>
               <p>
                 {t(
-                  "Test menu choices, collected inputs and branches with mock data. The phone simulator never calls your API.",
+                  "Test menu choices, collected inputs and branches with simulated data. The phone simulator never calls your API.",
                 )}
               </p>
             </article>

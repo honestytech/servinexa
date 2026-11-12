@@ -90,7 +90,7 @@ export default function SandboxWorkflowTest({
       <h4>{ui("Real Sandbox workflow")}</h4>
       <p>
         {ui(
-          "Run an immutable published Sandbox flow. Every real API action requires separate consent. The phone simulator stays mock-only. Provider values are withheld.",
+          "Run an immutable published Sandbox flow. Every real API action requires separate consent. The phone simulator never calls your API. Provider values are withheld.",
         )}
       </p>
       <Label>

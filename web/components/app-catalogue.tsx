@@ -723,7 +723,7 @@ export default function AppCatalogue({
                 <span>
                   {ui(
                     canonical && environment === "sandbox"
-                      ? "Preview"
+                      ? "Environment"
                       : production
                         ? "Supported production channel"
                         : canonical
@@ -733,7 +733,7 @@ export default function AppCatalogue({
                 </span>
                 <strong>
                   {canonical && environment === "sandbox"
-                    ? ui("Mock Studio preview only")
+                    ? ui("Sandbox workspace")
                     : production
                       ? ui("Approved channels only")
                       : app.short_code || ui("Not bound")}
@@ -750,7 +750,7 @@ export default function AppCatalogue({
                         "Only explicitly approved Web Chat publications can run in production.",
                       )
                     : canonical
-                      ? ui("Mock Studio preview only")
+                      ? ui("Build and test before going live")
                       : app.status === "active"
                         ? ui("Accepting new sessions")
                         : ui("New sessions disabled")}

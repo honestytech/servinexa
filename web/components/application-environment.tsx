@@ -54,7 +54,7 @@ export function EnvironmentSelect({
 
 export const sandboxGuidance = "Build and test your apps in Sandbox";
 export const sandboxScope =
-  "Create, save and publish Sandbox versions. Preview workflows with mock data. When configured, explicitly test provider APIs using isolated credentials and bounded usage. Channels and Production need separate approval.";
+  "Build, save and publish Sandbox workflows. Use the phone simulator for simulated runs, or Real API testing for authorized API calls with isolated test credentials and bounded usage. Channels and Production need separate approval.";
 export const productionGuidance =
   "Only a Servinexa operator can make an app live in Production.";
 export const providerGuidance =

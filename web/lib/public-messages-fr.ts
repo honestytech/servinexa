@@ -3,9 +3,9 @@ export const publicFrench: Record<string, string> = {
   "Six editable starters, each in English and French. Create your own Sandbox draft, then adapt it to your service.":
     "Six modèles modifiables, chacun en français et en anglais. Créez votre propre brouillon dans le bac à sable, puis adaptez-le à votre service.",
   "Offers and subscriptions": "Offres et souscriptions",
-  "Currency, activation or deactivation, offers or bundles, daily to yearly plans and a payment review. Configure prices and connect your own APIs.":
-    "Devise, activation ou désactivation, offres ou forfaits, périodes du jour à l’année et vérification du paiement. Configurez vos tarifs et connectez vos propres API.",
-  "Choose an offer or service": "Choisir une offre ou un service",
+  "One editable list for your offers, bundles or services. Choose a currency, activate or deactivate, select a period and review payment.":
+    "Une seule liste modifiable pour vos offres, forfaits ou services. Choisissez la devise, activez ou désactivez, sélectionnez une période et vérifiez le paiement.",
+  "Choose an item from your list": "Choisir un élément de votre liste",
   "Activate or deactivate": "Activer ou désactiver",
   "Review before payment": "Vérifier avant le paiement",
   "Utility bill payment": "Paiement de factures",
@@ -26,9 +26,9 @@ export const publicFrench: Record<string, string> = {
     "Recueillez la catégorie et la description du problème, puis laissez le client vérifier sa demande avant de connecter votre API de gestion des tickets.",
   "Choose a support category": "Choisir une catégorie d’assistance",
   "Appointment requests": "Demandes de rendez-vous",
-  "Guide customers through a service and preferred time. Connect your booking API before accepting real appointments.":
-    "Guidez les clients dans le choix d’un service et d’un créneau souhaité. Connectez votre API de réservation avant d’accepter de vrais rendez-vous.",
-  "Choose a preferred time": "Choisir un créneau souhaité",
+  "Collect a service, preferred date and time, then confirm the request. Connect your booking API before accepting real appointments.":
+    "Recueillez le service, la date et le créneau souhaités, puis confirmez la demande. Connectez votre API de réservation avant d’accepter de vrais rendez-vous.",
+  "Choose a preferred date and time": "Choisir la date et le créneau souhaités",
   "Review the appointment request": "Vérifier la demande de rendez-vous",
   "Order status lookup": "Suivi de commande",
   "Start with a reference-number journey and status branches. Until your API is connected, the flow explains that status is unavailable.":
@@ -44,7 +44,7 @@ export const publicFrench: Record<string, string> = {
     "Choisissez votre langue et votre modèle, créez l’application en brouillon, puis ouvrez son espace de travail.",
   "In Menu Studio > Saved drafts, select your template draft. Customize the steps and variables, apply each edit, then Save draft.":
     "Dans Menu Studio > Brouillons enregistrés, sélectionnez le brouillon du modèle. Personnalisez les étapes et variables, appliquez chaque modification, puis enregistrez le brouillon.",
-  "Open the phone simulator and walk through every branch with mock data.":
+  "Open the phone simulator and walk through every branch with simulated data.":
     "Ouvrez le simulateur téléphonique et parcourez chaque branche avec des données simulées.",
   "For Job alerts, replace the CDF and USD price placeholders before testing the subscription summary. No payment is executed.":
     "Pour Alertes emploi, remplacez les tarifs à configurer en CDF et en USD avant de tester le récapitulatif de souscription. Aucun paiement n’est exécuté.",
@@ -59,7 +59,7 @@ export const publicFrench: Record<string, string> = {
   "Actual template picker, shown in English. Each template creates an independent editable draft.":
     "Sélecteur réel de modèles, présenté en anglais. Chaque modèle crée un brouillon indépendant et modifiable.",
   "No-call simulation": "Simulation sans appel réel",
-  "Test menu choices, collected inputs and branches with mock data. The phone simulator never calls your API.":
+  "Test menu choices, collected inputs and branches with simulated data. The phone simulator never calls your API.":
     "Testez les choix de menu, les saisies et les branches avec des données simulées. Le simulateur téléphonique n’appelle jamais votre API.",
   "Real API workflow testing": "Test de parcours avec API réelles",
   "When Sandbox HTTPS testing is enabled, connect a public API you are authorized to use without manual hostname approval. Run a published workflow with isolated test credentials. Confirm each real action; mapped API outputs drive the following branches.":
