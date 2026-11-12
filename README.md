@@ -50,6 +50,17 @@ pnpm test:studio              # owned browser fixture and frontend regressions
 ```
 
 Frontend tests/typechecks also live in the `web` and `admin-web` workspaces.
+For focused runs against the same owned Studio fixture, set
+`SERVINEXA_STUDIO_GREP` (a test-title regular expression, up to 1000 characters)
+and optionally `SERVINEXA_STUDIO_PROJECT=desktop` or `mobile` before
+`pnpm test:studio`. Omit both to qualify the full desktop/mobile matrix.
+Browser PostgreSQL and private-document fixtures live in named
+`test-results/postgres-studio` and `test-results/studio-documents` directories;
+the runner removes only its own resources on exit.
+Studio exposes native-USSD release-candidate authoring only when the authenticated
+API explicitly advertises `native_ussd_configured`. A saved candidate is not
+carrier execution approval or shortcode allocation; the native panel never offers
+Production simulation. Without that capability, existing local behavior is unchanged.
 Database and browser runners create temporary owned resources; they do not
 target the live installation. See the [phase records](docs/README.md) for
 specific prerequisite/reference-test details.

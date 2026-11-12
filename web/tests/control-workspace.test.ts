@@ -62,6 +62,28 @@ function backend(extra: Record<string, unknown> = {}) {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("legacy customer UI canonical transport", () => {
+  it.each([false, true])("preserves explicit native candidate support without deriving execution approval (%s)", async (native) => {
+    backend({
+      "GET /platform/me": {
+        role: "admin",
+        tenant_id: "default",
+        ...(native ? { native_ussd_configured: true } : {}),
+      },
+      "GET /platform/onboarding": {
+        profile: { name: "Native candidate workspace" },
+        production_configured: true,
+        production_allowed: false,
+      },
+    });
+    const identity = await new ControlWorkspace("fixture-admin").request<{
+      native_ussd_configured?: true;
+      production_allowed: boolean;
+    }>("/me");
+    expect(identity).toMatchObject({
+      production_allowed: false,
+    });
+    expect(identity.native_ussd_configured).toBe(native ? true : undefined);
+  });
   it("preserves collect/action definitions, capability contracts and canvas through draft saving", async () => {
     const fetcher = backend({ [`POST /studio/apps/${appId}/drafts`]: draft });
     const api = new ControlWorkspace("fixture-ui-token").forApplication(appId);

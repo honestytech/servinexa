@@ -10,6 +10,7 @@ import {
   protectedCommercialPolicyConfiguration,
 } from "../../apps/api/src/config/commercial-policy.js";
 import { invoiceBasisFixture } from "./billing-invoice-fixture.js";
+import { marketCatalogFixture } from "./commercial-market-fixture.js";
 
 const genericError = "Invalid protected commercial policy configuration";
 const profile: CommercialProfile = {
@@ -87,6 +88,20 @@ describe("protected bounded commercial policy configuration", () => {
     expect(commercialPolicyConfiguration({ ...single, commercial: null })).not.toHaveProperty("commercialPolicy");
     chmodSync(file(), 0o400);
     expect(protectedCommercialPolicyConfiguration(file())).toHaveProperty("invoicePolicy");
+  });
+  it("loads a version-two market catalog through the same protected file selection, without changing version-one selection", () => {
+    const basis = invoiceBasisFixture();
+    const document = marketCatalogFixture(basis, {
+      ...profile, jurisdiction: basis.buyer.jurisdiction, currency: basis.currency,
+      minor_unit_exponent: basis.minor_unit_exponent, tax_treatment: basis.tax.treatment,
+      payment_terms: basis.payment_terms,
+    });
+    const config = commercialPolicies({ SERVINEXA_COMMERCIAL_POLICY_FILE: write(document) })!;
+    expect(config.marketCatalog!.select({
+      tenant_id: "workspace", application_id: null, environment: "production",
+    }, 150).defaults.retention_profile_ref).toBe("synthetic-retention-v1");
+    expect(config.invoicePolicy!.assertApproved("workspace", basis, plan, 150))
+      .toHaveProperty("policy_version", '["synthetic-market-v1","synthetic-invoice-v1"]');
   });
   it("loads explicit unapproved/expired decisions without making general configuration unavailable, while gated decisions reject", () => {
     const value = document();

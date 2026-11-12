@@ -103,7 +103,7 @@
 }
 
 .headerInner {
-  max-width: 1360px;
+  max-width: 1520px;
   display: flex;
   align-items: center;
   gap: 1rem;
@@ -1224,7 +1224,7 @@
   margin-bottom: 0;
 }
 
-@container (max-width: 84rem) {
+@container (max-width: 92rem) {
   .headerInner {
     flex-wrap: wrap;
   }

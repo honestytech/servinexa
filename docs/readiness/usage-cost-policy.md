@@ -131,6 +131,105 @@ are structurally loadable but cannot approve gated operations. Either `null`
 block stays unconfigured. Keep these private files outside source control;
 loading them never establishes the validity of the supplied real-world decisions.
 
+### Governed market-profile catalog
+
+The same protected file also accepts a closed version-2 root:
+
+```json
+{
+  "schema_version": 2,
+  "profiles": [],
+  "assignments": []
+}
+```
+
+`CommercialMarketCatalogDocument` in
+`apps/api/src/application/commercial-market-catalog.ts` defines the complete
+authoring contract. Each immutable profile has `id`, `status`, `approval_ref`,
+`approved_at`, `expires_at`, `defaults`, `invoice` and `commercial`. The two
+nullable policy blocks retain the existing exact-basis assessment and
+exact-profile qualification contracts, not a generic approval bypass.
+
+`defaults` requires an exact seller identity, buyer jurisdiction, currency and
+minor-unit exponent, explicit FX and assessed tax objects (the existing
+`InvoiceBasis` shapes), payment terms, exact `eligibility` market tuples and a
+`retention_profile_ref`. Defaults are reviewed constraints/templates, not
+automatic authority: new invoices still require the independent exact
+tenant/period/payer/basis assessment; offers still require exact qualification.
+For a commercial-only profile, set `invoice`, `defaults.seller`, `defaults.fx`
+and `defaults.tax` explicitly to `null` together. This keeps invoicing
+unconfigured without inventing finance decisions merely to author a market.
+Commercial tax terms still require the exact reviewed offer qualification;
+null assessed tax does not imply zero tax, exemption or an assessed invoice.
+A different seller, target currency, FX/tax choice, commercial jurisdiction,
+provider/region/placement scope or retention reference fails closed. Source
+currencies remain separately allowlisted in the invoice policy. No DRC, USD,
+provider, rate, exemption or retention duration is supplied by the catalog.
+Changing defaults requires a new profile ID and explicitly reviewed assignments;
+issued records and accepted offers are never rewritten.
+
+Assignments contain exactly `tenant_id`, `application_id`, `environment` and
+`profile_id`. `application_id: null` means workspace scope **only**, not all
+applications; environments are exact `sandbox` or `production`. There are no
+wildcards, country inference, precedence or fallback. Duplicate assignment keys,
+duplicate profile IDs, dangling references and unknown fields reject loading.
+An empty catalog is safe but cannot authorize any new gated operation. Limits
+are 64 profiles, 512 assignments and the existing 256-KiB whole-file bound.
+Missing, ambiguous, unapproved, future or expired selection rejects the relevant
+operation without making unrelated serving dependent on a market decision.
+
+`CommercialPolicyConfiguration` additionally exposes
+`marketCatalog?: CommercialMarketPolicyCatalog` (implemented by
+`CommercialMarketCatalog`). Version 2 automatically returns
+`invoicePolicy` and `commercialPolicy` routers for the exact
+`{ tenant_id, application_id: null, environment: "production" }` assignment on
+every call, so the existing BillingService sixth argument and onboarding
+`commercialPolicy` injection work unchanged. App-only assignments cannot grant
+workspace billing authority. Profile expiry is rechecked on every policy call,
+not merely at process startup; returned approval windows are intersected with
+the market profile window and policy provenance includes the selected profile ID.
+
+For app-aware provider/release/operations code, use
+`marketCatalog.select(context, now)` with a **server-derived**
+`CommercialMarketContext`:
+
+```ts
+const selected = config.commercialPolicies?.marketCatalog?.select({
+  tenant_id: trustedTenant,
+  application_id: storedApplication.id,
+  environment: storedApplication.environment,
+}, clock());
+// Resolve selected.defaults.retention_profile_ref through operations retention.
+```
+
+The returned `SelectedCommercialMarket` contains `profile_id`, `approval_ref`,
+`approved_at`, `expires_at`, a copied exact `context`, copied `defaults` and optional scoped `invoicePolicy` /
+`commercialPolicy`. Selected policies reject another tenant and recheck expiry.
+Do not inject an application/Sandbox selection into the global workspace
+Production services, accept a frontend-supplied scope as authority, or treat
+selection as a provider release. Application/provider admission and retention
+execution must compare their stored context against this exact selection at
+their own boundary. This catalog owns no purge worker or second retention
+engine, and a retention reference alone is not evidence that deletion ran.
+
+Native/provider admission should use the canonical
+`marketCatalog.assertEligible(context, connection.market_id, requestedScope, now)`
+instead of duplicating market approval logic. `requestedScope` is a complete
+`CommercialMarketScope` derived from trusted connection/application metadata
+(country, sector, channel, provider, Runtime placement and processing region).
+It requires the selected profile ID to equal `connection.market_id`, an exact
+eligible tuple in that profile's defaults, and an independently approved current
+tuple in its commercial matrix. It shares the same matrix assertion as commercial
+qualification and returns the intersected profile/policy/market approval window.
+No v1-policy or workspace fallback is attempted for a missing app assignment.
+This assertion does not bypass ProductionService activation, provider asset/
+revision checks, exact version/fingerprint grants or capability authorization.
+
+Local regression coverage exercises protected version-2 file loading, billing
+HTTP record/assessment boundaries, real BillingService/onboarding constructor
+use, and the composed PostgreSQL offer/acceptance/metered-admission path.
+Existing version-1 and browser fixture configuration remains supported.
+
 The existing Operator commercial panel now includes explicit identity/basis
 configuration and a separate assessed-snapshot action through the typed billing
 client. It requires Operator access and enabled billing configuration; opening

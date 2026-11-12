@@ -11,7 +11,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { createPrivateKey } from "node:crypto";
+import { createPrivateKey, randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { canonicalJson, digest, parseJson } from "@servinexa/contracts";
 import {
@@ -32,7 +32,22 @@ import {
   type HybridState,
   type TransitionOutcome,
 } from "@servinexa/runtime";
-import { loadHybridTrust, signHybrid, type HybridTrustFile } from "./crypto.ts";
+import { signResult, type InvocationResult } from "@servinexa/contracts";
+import {
+  actionConfiguration,
+  actionEngineOptions,
+  authorizeMachineAction,
+  executeHybridAction,
+  privateActionFile,
+  prepareHybridAction,
+  type HybridActionProof,
+} from "./actions.ts";
+import {
+  loadHybridTrust,
+  publicKeyId,
+  signHybrid,
+  type HybridTrustFile,
+} from "./crypto.ts";
 import { fileInventory, hashBytes } from "./package.ts";
 import { retrieveHybrid } from "./retrieve.ts";
 
@@ -43,6 +58,17 @@ type Installation = {
   payload: HybridPayload | null;
   checkpoint: { releaseDigest: string; outcome: TransitionOutcome } | null;
   deliverySequence?: number;
+  actionSequence?: number;
+  actionAttempts?: Record<
+    string,
+    { requestDigest: string; result: InvocationResult | null }
+  >;
+  conversationUsage?: {
+    eventId: string;
+    executionId: string;
+    releaseId: string;
+    startedAt: number;
+  }[];
 };
 const MAX_FILE = 1024 * 1024;
 function read<T>(path: string): T {
@@ -270,12 +296,143 @@ function packageIntegrity(root: string, expected: string) {
     throw new Error("Runtime package file integrity mismatch");
 }
 
+/** Only explicit signed operator-machine authority; never a channel identity. */
+export async function executeHybrid(
+  args: string[],
+  packageRoot: string,
+  fixture?: { certificate: string },
+) {
+  const [trustPath, statePath, configurationPath, proofPath] = args;
+  if (
+    !trustPath ||
+    !statePath ||
+    !configurationPath ||
+    !proofPath ||
+    args.length !== 4
+  )
+    throw new Error(
+      "Action execution requires trust, state, private configuration and machine proof",
+    );
+  const { trust, stateFile, lock } = context(trustPath, statePath, packageRoot);
+  if (fixture && trust.scope.environment !== "sandbox")
+    throw new Error("Loopback action transport is fixture-only");
+  mkdirSync(lock, { mode: 0o700 });
+  try {
+    const installation = installed(stateFile);
+    if (
+      !installation.payload ||
+      !installation.checkpoint ||
+      installation.checkpoint.outcome.status !== "pending" ||
+      installation.checkpoint.releaseDigest !==
+        digest(installation.state.active)
+    )
+      throw new Error("No pinned pending action");
+    const now = Math.floor(Date.now() / 1000);
+    installation.state = authorizeHybridExecution(
+      installation.enrollment,
+      installation.state,
+      installation.payload,
+      trust,
+      now,
+    );
+    const local = actionConfiguration(
+      configurationPath,
+      packageRoot,
+      trust.scope,
+      installation.payload,
+    );
+    const pending = installation.checkpoint.outcome;
+    const request = pending.invocation;
+    const previousSequence = installation.actionSequence ?? 0;
+    if (!Number.isSafeInteger(previousSequence) || previousSequence < 0)
+      throw new Error("Invalid machine sequence");
+    const sequence = authorizeMachineAction(
+      read<HybridActionProof>(proofPath),
+      local,
+      request,
+      trust.scope,
+      installation.enrollment.payload.enrollmentId,
+      installation.checkpoint.releaseDigest,
+      previousSequence,
+      now,
+    );
+    const attempts = installation.actionAttempts ?? {};
+    if (
+      !attempts ||
+      typeof attempts !== "object" ||
+      Array.isArray(attempts) ||
+      Object.keys(attempts).length > 1024
+    )
+      throw new Error("Invalid action ledger");
+    let attempt = attempts[request.invocation_id];
+    if (attempt && attempt.requestDigest !== digest(request))
+      throw new Error("Conflicting hybrid action");
+    const prepared = !attempt
+      ? await prepareHybridAction(
+          request,
+          installation.payload,
+          local,
+          packageRoot,
+          fixture,
+        )
+      : null;
+    if (!attempt) {
+      if (Object.keys(attempts).length === 1024)
+        throw new Error("Hybrid action ledger capacity reached");
+      attempt = { requestDigest: digest(request), result: null };
+      attempts[request.invocation_id] = attempt;
+    }
+    installation.actionSequence = sequence;
+    installation.actionAttempts = attempts;
+    persist(stateFile, installation);
+    if (prepared)
+      attempt.result = await executeHybridAction(prepared, local.resultKey);
+    if (!attempt.result) {
+      attempt.result = signResult(
+        {
+          invocation_id: request.invocation_id,
+          input_digest: request.input_digest,
+          capability_digest: request.capability_digest,
+          status: "unknown",
+          outputs: {},
+        },
+        local.resultKey,
+      );
+    }
+    persist(stateFile, installation);
+    // A reply cannot extend expired execution authority while the network was pending.
+    installation.state = authorizeHybridExecution(
+      installation.enrollment,
+      installation.state,
+      installation.payload,
+      trust,
+      Math.floor(Date.now() / 1000),
+    );
+    const engine = new TransitionEngine(
+      installation.payload.experience,
+      actionEngineOptions(local, installation.payload),
+    );
+    const outcome = engine.acceptResult(pending.state, attempt.result);
+    if (outcome.status === "error") throw new Error("Action result refused");
+    installation.checkpoint.outcome = outcome;
+    persist(stateFile, installation);
+    return {
+      command: "execute",
+      status: outcome.status,
+      invocationStatus: attempt.result.status,
+      invocationId: request.invocation_id,
+    };
+  } finally {
+    rmdirSync(lock);
+  }
+}
+
 /** Local file transfer only. No listener, polling, provider calls or secret export. */
 export function runHybrid(args: string[], packageRoot: string) {
   const [command, trustPath, statePath, ...inputs] = args;
   if (!command || !trustPath || !statePath)
     throw new Error(
-      "Usage: runner.ts enroll|renew|refresh|install|start|step|status <public-trust.json> <state.json> [input files]",
+      "Usage: runner.ts enroll|renew|refresh|install|start|step|status|authorize|execute|usage <public-trust.json> <state.json> [input files]",
     );
   const { trust, stateFile, lock } = context(trustPath, statePath, packageRoot);
   mkdirSync(lock, { mode: 0o700 });
@@ -326,6 +483,104 @@ export function runHybrid(args: string[], packageRoot: string) {
         );
         installation.payload = payload;
         installation.checkpoint = null;
+      } else if (command === "usage" && inputs.length === 2) {
+        if (!installation.payload) throw new Error("No installed usage scope");
+        const local = actionConfiguration(
+          inputs[0]!,
+          packageRoot,
+          trust.scope,
+          installation.payload,
+        );
+        const key = createPrivateKey(
+          privateActionFile(inputs[1]!, packageRoot, 8192),
+        );
+        const events = installation.conversationUsage ?? [];
+        if (
+          !Array.isArray(events) ||
+          events.length > 256 ||
+          new Set(events.map((event) => event.eventId)).size !== events.length
+        )
+          throw new Error("Invalid hybrid usage ledger");
+        const report = signHybrid(
+          {
+            kind: "servinexa.hybrid-usage/1",
+            scope: trust.scope,
+            enrollmentId: installation.enrollment.payload.enrollmentId,
+            metric: "conversation",
+            purpose: "nonbillable-telemetry",
+            events,
+          },
+          key,
+        );
+        if (report.keyId !== publicKeyId(local.key))
+          throw new Error("Approved machine usage signer required");
+        return {
+          command,
+          releaseId: installation.state.active?.payload.releaseId ?? null,
+          authoritySequence: installation.state.authority.payload.sequence,
+          status: "telemetry",
+          report,
+        };
+      } else if (command === "authorize" && inputs.length === 2) {
+        if (
+          !installation.payload ||
+          installation.checkpoint?.outcome.status !== "pending"
+        )
+          throw new Error(
+            "Confirmation must produce a pinned pending action first",
+          );
+        installation.state = authorizeHybridExecution(
+          installation.enrollment,
+          installation.state,
+          installation.payload,
+          trust,
+          now,
+        );
+        const local = actionConfiguration(
+          inputs[0]!,
+          packageRoot,
+          trust.scope,
+          installation.payload,
+        );
+        const key = createPrivateKey(
+          privateActionFile(inputs[1]!, packageRoot, 8192),
+        );
+        const sequence = (installation.actionSequence ?? 0) + 1;
+        if (!Number.isSafeInteger(sequence) || sequence < 1)
+          throw new Error("Invalid action sequence");
+        const request = installation.checkpoint.outcome.invocation;
+        const proof = signHybrid(
+          {
+            kind: "servinexa.machine-action/1" as const,
+            scope: trust.scope,
+            enrollmentId: installation.enrollment.payload.enrollmentId,
+            releaseDigest: installation.checkpoint.releaseDigest,
+            invocationId: request.invocation_id,
+            requestDigest: digest(request),
+            sequence,
+            issuedAt: now,
+            expiresAt: now + 60,
+          },
+          key,
+        );
+        authorizeMachineAction(
+          proof,
+          local,
+          request,
+          trust.scope,
+          installation.enrollment.payload.enrollmentId,
+          digest(installation.state.active),
+          installation.actionSequence ?? 0,
+          now,
+        );
+        persist(stateFile, installation);
+        return {
+          command,
+          releaseId: installation.state.active?.payload.releaseId ?? null,
+          authoritySequence: installation.state.authority.payload.sequence,
+          status: "pending",
+          proof,
+        };
       } else if (["start", "step", "status"].includes(command)) {
         if (!installation.payload) throw new Error("No installed payload");
         installation.state = authorizeHybridExecution(
@@ -336,16 +591,48 @@ export function runHybrid(args: string[], packageRoot: string) {
           now,
         );
         const releaseDigest = digest(installation.state.active);
-        const engine = new TransitionEngine(installation.payload.experience);
+        const hasActions = installation.payload.capabilities.length > 0;
+        const local = hasActions
+          ? actionConfiguration(
+              inputs.at(-1) ?? "",
+              packageRoot,
+              trust.scope,
+              installation.payload,
+            )
+          : null;
+        if (hasActions) inputs.pop();
+        const engine = new TransitionEngine(
+          installation.payload.experience,
+          local ? actionEngineOptions(local, installation.payload) : {},
+        );
         if (command === "start" && inputs.length === 0) {
           if (hasSession(installation))
             throw new Error("Session already started");
+          const events = installation.conversationUsage ?? [];
+          if (!Array.isArray(events) || events.length >= 256)
+            throw new Error("Hybrid conversation usage capacity reached");
+          const executionId = `local-${randomUUID()}`;
           installation.checkpoint = {
             releaseDigest,
             outcome: engine.initialize({
-              execution_id: `local-${releaseDigest}`,
+              execution_id: executionId,
             }),
           };
+          if (installation.checkpoint.outcome.status === "error")
+            throw new Error("Session initialization refused");
+          installation.conversationUsage = [
+            ...events,
+            {
+              eventId: digest({
+                scope: trust.scope,
+                enrollmentId: installation.enrollment.payload.enrollmentId,
+                executionId,
+              }),
+              executionId,
+              releaseId: installation.state.active!.payload.releaseId,
+              startedAt: now,
+            },
+          ];
         } else if (command === "step" && inputs.length === 1) {
           const checkpoint = installation.checkpoint;
           if (
@@ -385,10 +672,11 @@ if (
   resolve(process.argv[1]) === fileURLToPath(import.meta.url)
 ) {
   try {
-    const result = runHybrid(
-      process.argv.slice(2),
-      dirname(fileURLToPath(import.meta.url)),
-    );
+    const root = dirname(fileURLToPath(import.meta.url));
+    const result =
+      process.argv[2] === "execute"
+        ? await executeHybrid(process.argv.slice(3), root)
+        : runHybrid(process.argv.slice(2), root);
     console.log(canonicalJson(result, false));
   } catch {
     // Inputs and validation messages can contain authored or entered content.

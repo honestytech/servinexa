@@ -11,6 +11,8 @@ import {
 } from "vitest";
 import {
   canonicalJson,
+  digest,
+  parseExperience,
   DEFAULT_SANDBOX_LIMITS,
   type ChannelBinding,
   type ChannelConversation,
@@ -38,6 +40,15 @@ import {
   contextExperience,
 } from "../fixtures/channel-context.js";
 import { commercialPolicyConfiguration } from "../../apps/api/src/config/commercial-policy.js";
+import { createNativeUssd } from "../../apps/api/src/infrastructure/native-ussd.js";
+import { ProviderOnboarding } from "../../apps/api/src/infrastructure/provider-onboarding.js";
+import { createApp } from "../../apps/api/src/app.js";
+import { httpSystem } from "./http-support.js";
+import {
+  fixture as httpsFixture,
+  SECRET as HTTPS_SECRET,
+} from "../http/fixtures.js";
+import type { NativeUssdConfiguration } from "../../apps/api/src/config/native-ussd.js";
 
 describe("scoped production Web Chat on owned PostgreSQL", () => {
   let fixture: Awaited<ReturnType<typeof controlSystem>>,
@@ -206,51 +217,100 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
             },
             commercialOnboarding: true,
             commercialPolicies: commercialPolicyConfiguration({
-              schema_version: 1,
-              invoice: null,
-              commercial: {
-                status: "approved",
-                approval_ref: "synthetic-owned-production-commercial-policy",
-                approved_at: now - 120,
-                expires_at: now + 1200,
-                version: "synthetic-owned-production-commercial-v1",
-                markets: [{
-                  status: "approved",
-                  approval_ref: "synthetic-owned-production-market",
-                  approved_at: now - 120,
-                  expires_at: now + 1200,
-                  country: "CD",
-                  sector: "synthetic-sector",
-                  channel: "web_chat",
-                  provider: "none",
-                  runtime_placement: "managed_gcp",
-                  processing_region: "synthetic-region",
-                }],
-                qualifications: [{
-                  status: "approved",
-                  approval_ref: "synthetic-owned-production-qualification",
-                  approved_at: now - 120,
-                  expires_at: now + 1200,
+              schema_version: 2,
+              assignments: [
+                {
                   tenant_id: "default",
-                  profile: { ...commercialTerms, revision: 1 },
-                  scope: [{
-                    country: "CD",
-                    sector: "synthetic-sector",
-                    channel: "web_chat",
-                    provider: "none",
-                    runtime_placement: "managed_gcp",
-                    processing_region: "synthetic-region",
-                  }],
-                  consent_ref: "synthetic-owned-production-consent",
-                  opt_out_ref: "synthetic-owned-production-opt-out",
-                  residency_ref: "synthetic-owned-production-residency",
-                  retention_ref: "synthetic-owned-production-retention",
-                  provider_asset_ownership: "not_applicable",
-                  provider_asset_ref: "synthetic-owned-production-no-provider",
-                  export_ref: "synthetic-owned-production-export",
-                  offboarding_ref: "synthetic-owned-production-offboarding",
-                }],
-              },
+                  application_id: null,
+                  environment: "production",
+                  profile_id: "synthetic-owned-production-market-profile",
+                },
+              ],
+              profiles: [
+                {
+                  id: "synthetic-owned-production-market-profile",
+                  status: "approved",
+                  approval_ref:
+                    "synthetic-owned-production-market-profile-approval",
+                  approved_at: now - 120,
+                  expires_at: now + 1200,
+                  defaults: {
+                    seller: null,
+                    buyer_jurisdiction: commercialTerms.jurisdiction,
+                    currency: commercialTerms.currency,
+                    minor_unit_exponent: commercialTerms.minor_unit_exponent,
+                    fx: null,
+                    tax: null,
+                    payment_terms: commercialTerms.payment_terms,
+                    eligibility: [
+                      {
+                        country: "CD",
+                        sector: "synthetic-sector",
+                        channel: "web_chat",
+                        provider: "none",
+                        runtime_placement: "managed_gcp",
+                        processing_region: "synthetic-region",
+                      },
+                    ],
+                    retention_profile_ref:
+                      "synthetic-owned-production-retention",
+                  },
+                  invoice: null,
+                  commercial: {
+                    status: "approved",
+                    approval_ref:
+                      "synthetic-owned-production-commercial-policy",
+                    approved_at: now - 120,
+                    expires_at: now + 1200,
+                    version: "synthetic-owned-production-commercial-v1",
+                    markets: [
+                      {
+                        status: "approved",
+                        approval_ref: "synthetic-owned-production-market",
+                        approved_at: now - 120,
+                        expires_at: now + 1200,
+                        country: "CD",
+                        sector: "synthetic-sector",
+                        channel: "web_chat",
+                        provider: "none",
+                        runtime_placement: "managed_gcp",
+                        processing_region: "synthetic-region",
+                      },
+                    ],
+                    qualifications: [
+                      {
+                        status: "approved",
+                        approval_ref:
+                          "synthetic-owned-production-qualification",
+                        approved_at: now - 120,
+                        expires_at: now + 1200,
+                        tenant_id: "default",
+                        profile: { ...commercialTerms, revision: 1 },
+                        scope: [
+                          {
+                            country: "CD",
+                            sector: "synthetic-sector",
+                            channel: "web_chat",
+                            provider: "none",
+                            runtime_placement: "managed_gcp",
+                            processing_region: "synthetic-region",
+                          },
+                        ],
+                        consent_ref: "synthetic-owned-production-consent",
+                        opt_out_ref: "synthetic-owned-production-opt-out",
+                        residency_ref: "synthetic-owned-production-residency",
+                        retention_ref: "synthetic-owned-production-retention",
+                        provider_asset_ownership: "not_applicable",
+                        provider_asset_ref:
+                          "synthetic-owned-production-no-provider",
+                        export_ref: "synthetic-owned-production-export",
+                        offboarding_ref:
+                          "synthetic-owned-production-offboarding",
+                      },
+                    ],
+                  },
+                },
+              ],
             }),
           }
         : {}),
@@ -494,6 +554,361 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
     await system?.app.close();
     await fixture?.app.close();
     await fixture?.pool.end();
+  });
+  it("requires explicitly provisioned retention schema without deleting at startup", async () => {
+    const before = (
+      await fixture.pool.query(
+        "SELECT count(*)::text total FROM runtime_conversations",
+      )
+    ).rows[0].total;
+    const enhanced = createProductionPlatform(fixture.pool, {
+      ...config,
+      runtimeRetention: {
+        enabled: true,
+        batchSize: 1,
+        rowBudget: 4,
+        tombstoneCapacity: 10,
+        markets: [
+          {
+            marketId: "synthetic-CD",
+            retentionSeconds: 60,
+            legalHold: false,
+            approval: {
+              reference: "synthetic-retention",
+              approvedBy: "synthetic-operator",
+              approvedAt: now - 1,
+              expiresAt: now + 500,
+            },
+            assignments: [
+              {
+                tenantId: "default",
+                applicationId: appId,
+                environment: "production",
+                legalHold: false,
+              },
+            ],
+          },
+        ],
+      },
+    });
+    try {
+      await expect(enhanced.app.ready()).rejects.toThrow();
+      expect(
+        (
+          await fixture.pool.query(
+            "SELECT to_regclass('servinexa_runtime_replay_fences') marker",
+          )
+        ).rows[0].marker,
+      ).toBeNull();
+      expect(
+        (
+          await fixture.pool.query(
+            "SELECT count(*)::text total FROM runtime_conversations",
+          )
+        ).rows[0].total,
+      ).toBe(before);
+    } finally {
+      await enhanced.app.close();
+    }
+  });
+  it("authenticates native carrier scope before trusting a phone and runs confirmed real HTTPS once across restart", async () => {
+    const server = await httpsFixture(true);
+    const http = httpSystem(fixture.schema, server.origin, "POST", "bearer", {
+      fixtureCertificate: server.certificate!,
+    });
+    const nativeApps: ReturnType<typeof createApp>[] = [];
+    const previousSecret = process.env.CONNECTOR_NATIVE_OWNED_TEST;
+    try {
+      const admin = await system.control.options.identity.verify(tokens.admin);
+      const definition = parseExperience(
+        http.bundles["service-request"]!.experience,
+      );
+      definition.name = "Owned native HTTPS request";
+      definition.messages.submit = "Confirm owned HTTPS request.";
+      definition.messages.done = "Owned HTTPS reference.";
+      const currentVersion = await fixture.control.workspace(
+        seedActor,
+        appId,
+        (workspace) => workspace.app.version,
+      );
+      const draft = await fixture.control.saveDraft(seedActor, appId, {
+        definition: canonicalJson(definition),
+        capabilities: canonicalJson(http.capabilities),
+        title: "Native confirmed HTTPS",
+        base_version: currentVersion,
+        canvas: { positions: {}, names: {} },
+      });
+      const version = await fixture.control.publish(
+        seedActor,
+        appId,
+        draft.id,
+        draft.revision,
+      );
+      const empty = createNativeUssd({
+        pool: fixture.pool,
+        control: system.control,
+        production: system.production,
+        configuration: { schema_version: 1, connections: [] },
+        key: executionKey,
+        clock: () => now,
+      });
+      const carrierBinding = await empty.ussd.bind(admin, appId, {
+        name: "Approved native USSD",
+        service_key: "779",
+        version_id: version.id,
+      });
+      await fixture.pool.query(
+        readFileSync(
+          "apps/api/migrations/providers/0001_onboarding.sql",
+          "utf8",
+        ),
+      );
+      const provider = new ProviderOnboarding(
+        fixture.pool,
+        executionKey,
+        () => now,
+        async (actor) => {
+          const current = await system.control.options.identity.verify(
+            tokens.admin,
+          );
+          if (actor.actor_id !== current.actor_id)
+            throw new Error("Actor revoked");
+        },
+        () => false,
+      );
+      const connection = randomBytes(16).toString("hex");
+      await provider.save(admin, appId, connection, {
+        revision: 0,
+        name: "Owned native carrier",
+        provider: "ussd_xmlrpc",
+        assets: { service_key: "779" },
+        provider_reference: "synthetic-native-contract",
+        provider_approved: true,
+        expires_at: now + 1000,
+      });
+      const secret = "owned-native-carrier-" + randomBytes(24).toString("hex");
+      await provider.credential(
+        admin,
+        appId,
+        connection,
+        1,
+        "gateway_secret",
+        secret,
+      );
+      const configuration: NativeUssdConfiguration = {
+        schema_version: 1,
+        connections: [
+          {
+            market_id: "synthetic-CD",
+            tenant_id: "default",
+            application_id: appId,
+            eligibility: {
+              country: "CD",
+              sector: "service",
+              channel: "ussd",
+              provider: "ussd_xmlrpc",
+              runtime_placement: "managed_gcp",
+              processing_region: "owned-test-region",
+            },
+            binding_id: carrierBinding.id,
+            version_id: version.id,
+            fingerprint: digest({ binding: carrierBinding, version }),
+            approval_ref: "synthetic-native-approval",
+            approved_at: now - 1,
+            expires_at: now + 500,
+            service_key: "779",
+            provider_connection_id: connection,
+            provider_revision: 2,
+            integrations: http.integrations,
+            grants: [
+              {
+                capability_id: "demo.submit",
+                version: "1.0",
+                permission: "request.submit",
+                risks: ["R1"],
+              },
+            ],
+            secrets: ["fixture.lookup", "fixture.submit"].map((revision) => ({
+              revision,
+              reference: "CONNECTOR_FIXTURE_HTTP",
+              environment: "CONNECTOR_NATIVE_OWNED_TEST",
+            })),
+          },
+        ],
+      };
+      const approval = {
+        status: "approved",
+        approval_ref: "synthetic-owned-test-only",
+        approved_at: now - 60,
+        expires_at: now + 500,
+      };
+      const marketCatalog = commercialPolicyConfiguration({
+        schema_version: 2,
+        assignments: [
+          {
+            tenant_id: "default",
+            application_id: appId,
+            environment: "production",
+            profile_id: "synthetic-CD",
+          },
+        ],
+        profiles: [
+          {
+            ...approval,
+            id: "synthetic-CD",
+            defaults: {
+              seller: null,
+              buyer_jurisdiction: "CD",
+              currency: "CDF",
+              minor_unit_exponent: 2,
+              fx: null,
+              tax: null,
+              payment_terms:
+                "Synthetic fixture only; no invoice/payment approval",
+              eligibility: [configuration.connections[0]!.eligibility],
+              retention_profile_ref: "synthetic-owned-retention",
+            },
+            invoice: null,
+            commercial: {
+              ...approval,
+              version: "synthetic-native-v1",
+              markets: [
+                { ...approval, ...configuration.connections[0]!.eligibility },
+              ],
+              qualifications: [],
+            },
+          },
+        ],
+      }).marketCatalog!;
+      // Only this owned test constructor accepts the fixture's private TLS pin.
+      vi.stubEnv("NODE_ENV", "test");
+      vi.stubEnv("CONNECTOR_NATIVE_OWNED_TEST", HTTPS_SECRET);
+      let nativeService = empty.ussd;
+      let nativeReady = empty.ready;
+      const make = () => {
+        const native = createNativeUssd({
+          pool: fixture.pool,
+          control: system.control,
+          production: system.production,
+          configuration,
+          key: executionKey,
+          clock: () => now,
+          fixtureCertificate: server.certificate!,
+          marketCatalog,
+        });
+        nativeService = native.ussd;
+        nativeReady = native.ready;
+        const app = createApp(system.control, native);
+        nativeApps.push(app);
+        return app;
+      };
+      const app = make();
+      await nativeReady();
+      expect(
+        (
+          await app.inject({
+            url: "/control/api/platform/me",
+            headers: { authorization: "Bearer " + tokens.admin },
+          })
+        ).json(),
+      ).toMatchObject({
+        native_ussd_configured: true,
+        development: false,
+      });
+      const fields = {
+        SEQUENCE: "0",
+        END_OF_SESSION: "FALSE",
+        LANGUAGE: "ENG",
+        SESSION_ID: "owned-native-session",
+        SERVICE_KEY: "779",
+        USSD_BODY: "",
+        MOBILE_NUMBER: "243000000079",
+      };
+      const xml = (value: typeof fields) =>
+        `<methodCall><methodName>USSD_MESSAGE</methodName><params><param><value><struct>${Object.entries(
+          value,
+        )
+          .map(
+            ([key, text]) =>
+              `<member><name>${key}</name><value><string>${text}</string></value></member>`,
+          )
+          .join("")}</struct></value></param></params></methodCall>`;
+      const send = (
+        target: ReturnType<typeof createApp>,
+        sequence: number,
+        body: string,
+        auth = secret,
+        changes: Partial<typeof fields> = {},
+      ) =>
+        target.inject({
+          method: "POST",
+          url: "/api/v1/ussd/endpoint",
+          headers: {
+            authorization: "Bearer " + auth,
+            "content-type": "application/xml",
+          },
+          payload: xml({
+            ...fields,
+            SEQUENCE: String(sequence),
+            USSD_BODY: body,
+            ...changes,
+          }),
+        });
+      expect(
+        (await send(app, 0, "", "wrong-synthetic-carrier")).statusCode,
+      ).toBe(401);
+      await expect(
+        nativeService.process(carrierBinding.id, fields),
+      ).rejects.toMatchObject({ code: "PRODUCTION_NOT_ALLOWED" });
+      expect((await send(app, 0, "")).statusCode).toBe(403);
+      expect(
+        (
+          await activate({
+            grants: [{ binding_id: carrierBinding.id, version_id: version.id }],
+          })
+        ).statusCode,
+      ).toBe(200);
+      expect(
+        (await send(app, 0, "", secret, { SERVICE_KEY: "777" })).body,
+      ).toContain("Unknown USSD short code");
+      expect((await send(app, 0, "")).body).toContain("category");
+      expect((await send(app, 1, "synthetic")).statusCode).toBe(200);
+      expect((await send(app, 2, "Owned request")).body).toContain("Confirm");
+      expect(server.requests).toHaveLength(0);
+      const result = await send(app, 3, "1");
+      expect(result.body).toContain("http-reference-001");
+      expect(server.requests).toHaveLength(1);
+      expect((await send(make(), 3, "1")).body).toBe(result.body);
+      expect(server.requests).toHaveLength(1);
+      expect((await send(app, 3, "2")).body).toContain(
+        "SEQUENCE was already used",
+      );
+      const simulate = await app.inject({
+        method: "POST",
+        url: `/control/api/connect/apps/${appId}/ussd-simulate`,
+        headers: { authorization: "Bearer " + tokens.admin },
+        payload: fields,
+      });
+      expect(simulate.statusCode).toBe(403);
+      expect(simulate.json()).toEqual({ error: "TRUSTED_CARRIER_REQUIRED" });
+      await provider.save(admin, appId, connection, {
+        revision: 2,
+        name: "Revoked native carrier",
+        provider: "ussd_xmlrpc",
+        assets: { service_key: "779" },
+        provider_reference: "synthetic-native-contract",
+        provider_approved: false,
+        expires_at: now + 1000,
+      });
+      expect((await send(app, 3, "1")).statusCode).toBe(401);
+      expect(server.requests).toHaveLength(1);
+    } finally {
+      vi.stubEnv("NODE_ENV", "production");
+      vi.stubEnv("CONNECTOR_NATIVE_OWNED_TEST", previousSecret);
+      await Promise.all(nativeApps.map((app) => app.close()));
+      await http.pool.end();
+      await server.close();
+    }
   });
   it("routes allowlisted channel users to a pinned mock-only Sandbox without changing approved Production or trusting caller context", async () => {
     const admin = await system.control.options.identity.verify(tokens.admin);
@@ -2538,7 +2953,8 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
       expect(offered.statusCode, offered.body).toBe(200);
       expect(offered.json()).toMatchObject({
         eligibility_approval: {
-          policy_version: "synthetic-owned-production-commercial-v1",
+          policy_version:
+            '["synthetic-owned-production-market-profile","synthetic-owned-production-commercial-v1"]',
           qualification_ref: "synthetic-owned-production-qualification",
         },
       });

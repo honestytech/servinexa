@@ -7,11 +7,13 @@ import type {
 import { UssdFault } from "../application/ussd.js";
 import { advisoryLockId } from "./postgres-journal.js";
 import { codePointLength } from "@servinexa/contracts";
+import type { MeterConversation } from "./runtime-meter.js";
 
 export class PostgresUssdStore implements UssdSessionStore {
   constructor(
     private readonly pool: Pool,
     private readonly clock: () => number,
+    private readonly meter?: MeterConversation,
   ) {}
   async resolve(
     tenant: string,
@@ -54,11 +56,22 @@ export class PostgresUssdStore implements UssdSessionStore {
           [id],
         )
       ).rows[0] as { document: string } | undefined;
+      let admitted = !!row;
       return (await work(
         row ? (JSON.parse(row.document) as UssdSession) : undefined,
         async (session, sequence) => {
           await client.query("BEGIN");
           try {
+            if (!admitted && this.meter)
+              await this.meter(client, {
+                tenant_id: session.tenant_id,
+                application_id: session.application_id,
+                binding_id: session.binding_id,
+                version_id: session.version_id,
+                conversation_id: id,
+                channel: "ussd",
+                surface: "channel",
+              });
             await client.query(
               `INSERT INTO connect_ussd_sessions(id,binding_id,application_id,tenant_id,document) VALUES($1,$2,$3,$4,$5)
             ON CONFLICT(id) DO UPDATE SET document=EXCLUDED.document`,
@@ -86,6 +99,7 @@ export class PostgresUssdStore implements UssdSessionStore {
                 ],
               );
             await client.query("COMMIT");
+            admitted = true;
           } catch (error) {
             await client.query("ROLLBACK");
             throw error;
@@ -123,7 +137,7 @@ export class PostgresUssdStore implements UssdSessionStore {
       requests: row.requests!,
       sessions: row.sessions!,
       response_characters: row.response_characters!,
-      billing_enabled: false as const,
+      billing_enabled: !!this.meter,
     };
   }
 }

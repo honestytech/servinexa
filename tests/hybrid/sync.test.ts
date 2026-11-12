@@ -96,6 +96,7 @@ test("synchronization reserves lost requests across restart and never replays in
     f.run("start");
     const before = parseJson(readFileSync(f.state, "utf8")) as {
       checkpoint: unknown;
+      conversationUsage: unknown;
     };
     assert.equal(
       (await synchronizeHybrid(f.args, f.root, transfer)).releaseStatus,
@@ -106,6 +107,14 @@ test("synchronization reserves lost requests across restart and never replays in
       (parseJson(readFileSync(f.state, "utf8")) as { checkpoint: unknown })
         .checkpoint,
       before.checkpoint,
+    );
+    assert.deepEqual(
+      (
+        parseJson(readFileSync(f.state, "utf8")) as {
+          conversationUsage: unknown;
+        }
+      ).conversationUsage,
+      before.conversationUsage,
     );
     assert(!readFileSync(f.state, "utf8").includes("PRIVATE KEY"));
   } finally {

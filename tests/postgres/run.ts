@@ -1,19 +1,21 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
 import path from "node:path";
 import net from "node:net";
 import { Pool } from "pg";
+import { createOwnedRetentionCluster, type OwnedRetentionCluster } from "./owned-retention-cluster.ts";
 
 if (
   process.env.SERVINEXA_TEST_DATABASE_URL ||
-  process.env.SERVINEXA_DEMO_TEST_DATABASE_URL
+  process.env.SERVINEXA_DEMO_TEST_DATABASE_URL ||
+  process.env.SERVINEXA_RETENTION_SCHEMA_DATABASE_URL
 )
   throw new Error(
     "This runner always provisions its own disposable cluster; external URLs are refused",
   );
 const scaleRun = process.argv.includes("--scale");
 const sandboxHttpRun = process.argv.includes("--sandbox-http");
+const browserRun = process.argv.includes("--browser");
 if (scaleRun && process.argv.length !== 3)
   throw new Error(
     "Scale proof cannot be combined with other selectors or arguments",
@@ -22,8 +24,10 @@ const storage = scaleRun
   ? path.resolve("test-results/postgres-scale")
   : sandboxHttpRun
     ? path.resolve("test-results/postgres-sandbox-http")
-  : tmpdir();
-if (scaleRun || sandboxHttpRun) mkdirSync(storage, { recursive: true });
+  : browserRun
+    ? path.resolve("test-results/postgres-studio")
+  : path.resolve("test-results/postgres-owned");
+mkdirSync(storage, { recursive: true });
 const directory = mkdtempSync(path.join(storage, "servinexa-phase2-"));
 const data = path.join(directory, "data"),
   log = path.join(directory, "postgres.log");
@@ -40,6 +44,7 @@ await new Promise<void>((resolve, reject) =>
   reservation.close((error) => (error ? reject(error) : resolve())),
 );
 let started = false;
+let retentionFixture: OwnedRetentionCluster | undefined;
 try {
   execFileSync(
     "initdb",
@@ -63,7 +68,7 @@ try {
       "-l",
       log,
       "-o",
-      `-h 127.0.0.1 -p ${port} -k ${scaleRun || sandboxHttpRun ? "''" : directory} -c unix_socket_permissions=0700`,
+      `-h 127.0.0.1 -p ${port} -k '' -c unix_socket_permissions=0700`,
       "-w",
       "-t",
       "30",
@@ -185,6 +190,8 @@ try {
                           "tests/postgres/sandbox-limits.test.ts",
                         ]
                       : [];
+    if (!selected.length)
+      retentionFixture = await createOwnedRetentionCluster();
     const tests = spawnSync(
       "pnpm",
       [
@@ -195,7 +202,15 @@ try {
         "vitest.postgres.config.ts",
         ...selected,
       ],
-      { env, stdio: "inherit" },
+      {
+        env: {
+          ...env,
+          ...(retentionFixture ? {
+            SERVINEXA_RETENTION_SCHEMA_DATABASE_URL: retentionFixture.schemaDatabaseUrl,
+          } : {}),
+        },
+        stdio: "inherit",
+      },
     );
     if (tests.status !== 0)
       throw new Error("TypeScript PostgreSQL tests failed");
@@ -225,12 +240,16 @@ try {
     }
   }
 } finally {
-  if (started || existsSync(path.join(data, "postmaster.pid")))
-    execFileSync("pg_ctl", ["-D", data, "-m", "fast", "-w", "stop"], {
-      stdio: "pipe",
-    });
-  rmSync(directory, { recursive: true, force: true });
-  console.log(
-    "Owned fixture cluster stopped and its named temporary directory removed.",
-  );
+  try {
+    retentionFixture?.close();
+  } finally {
+    if (started || existsSync(path.join(data, "postmaster.pid")))
+      execFileSync("pg_ctl", ["-D", data, "-m", "fast", "-w", "stop"], {
+        stdio: "pipe",
+      });
+    rmSync(directory, { recursive: true, force: true });
+    console.log(
+      "Owned fixture cluster stopped and its named fixture directory removed.",
+    );
+  }
 }

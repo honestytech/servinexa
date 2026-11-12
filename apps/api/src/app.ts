@@ -7,7 +7,7 @@ import {
 } from "./application/control-plane.js";
 import { ExecutionRejected } from "./application/authorization.js";
 import { registerControlPlane } from "./http/control-plane.js";
-import { registerUssd, type DevelopmentCarrierIdentity } from "./http/ussd.js";
+import { registerUssd, type CarrierIdentity } from "./http/ussd.js";
 import { UssdFault, type CanonicalUssd } from "./application/ussd.js";
 import type { PlatformService } from "./application/platform.js";
 import type { CanonicalChannels } from "./application/channels.js";
@@ -38,7 +38,7 @@ export interface LocalPlatformOptions {
   commercialOnboarding?: CommercialOnboardingService;
   websiteChat?: WebsiteChat;
   ussd?: CanonicalUssd;
-  carrier?: DevelopmentCarrierIdentity;
+  carrier?: CarrierIdentity;
   platform?: PlatformService;
   channels?: CanonicalChannels;
   whatsapp?: WhatsAppWebhookVerifier;

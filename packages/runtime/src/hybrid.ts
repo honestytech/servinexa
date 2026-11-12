@@ -4,6 +4,8 @@ import {
   digest,
   parseExperience,
   parseJson,
+  parseCapability,
+  type CapabilityVersion,
   requireCondition,
   type ExperienceDocument,
   type ExperienceDefinition,
@@ -56,7 +58,25 @@ export type HybridRelease = Lease & {
 };
 export type HybridPayload = {
   experience: ExperienceDefinition;
-  capabilities: [];
+  capabilities: CapabilityVersion[];
+  operations?: HybridOperation[];
+};
+export type HybridOperation = {
+  operationId: string;
+  version: string;
+  capabilityDigest: string;
+  permission: string;
+  authority: "operator-machine";
+  phonePolicy: "not-applicable-machine";
+  machineKeyId: string;
+  credentialReference: string;
+  origin: string;
+  addresses: string[];
+  method: "POST";
+  path: string;
+  timeoutMilliseconds: number;
+  requestLimit: number;
+  responseLimit: number;
 };
 export type HybridState = {
   version: 1;
@@ -384,18 +404,114 @@ export function validateHybridPayload(
   payload: HybridPayload,
   expectedDigest: string,
 ): ExperienceDefinition {
-  exact(payload, "experience,capabilities");
+  exact(
+    payload,
+    payload.operations === undefined
+      ? "experience,capabilities"
+      : "experience,capabilities,operations",
+  );
   requireCondition(
     Array.isArray(payload.capabilities) &&
-      payload.capabilities.length === 0 &&
+      payload.capabilities.length <= 16 &&
       digest(payload) === expectedDigest,
     "Hybrid payload hash or dependencies mismatch",
   );
   const experience = parseExperience(payload.experience);
+  if (!payload.capabilities.length) {
+    requireCondition(
+      payload.operations === undefined &&
+        Object.keys(experience.capability_refs ?? {}).length === 0 &&
+        Object.values(experience.nodes).every((node) => node.type !== "action"),
+      "This bounded Runtime package does not execute unapproved capabilities",
+    );
+    return experience;
+  }
   requireCondition(
-    Object.keys(experience.capability_refs ?? {}).length === 0 &&
-      Object.values(experience.nodes).every((node) => node.type !== "action"),
-    "This bounded Runtime package does not execute capabilities",
+    experience.schema_version !== "1.0" &&
+      Array.isArray(payload.operations) &&
+      payload.operations.length === payload.capabilities.length,
+    "Hybrid dependencies require exact approved operation grants",
+  );
+  const catalog = payload.capabilities.map(parseCapability);
+  requireCondition(
+    new Set(catalog.map((cap) => `${cap.id}:${cap.contract_version}`)).size ===
+      catalog.length,
+    "Duplicate hybrid capability",
+  );
+  const operations = payload.operations!;
+  for (const operation of operations) {
+    exact(
+      operation,
+      "operationId,version,capabilityDigest,permission,authority,phonePolicy,machineKeyId,credentialReference,origin,addresses,method,path,timeoutMilliseconds,requestLimit,responseLimit",
+    );
+    const cap = catalog.find(
+      (item) => digest(item) === operation.capabilityDigest,
+    );
+    requireCondition(
+      cap?.execution.kind === "generic_operation" &&
+        cap.execution.operation_id === operation.operationId &&
+        cap.execution.operation_version === operation.version &&
+        cap.policy.confirmation_required &&
+        identifier(operation.permission) &&
+        operation.authority === "operator-machine" &&
+        operation.phonePolicy === "not-applicable-machine" &&
+        hash(operation.machineKeyId) &&
+        typeof operation.credentialReference === "string" &&
+        /^CONNECTOR_[A-Z0-9_]{1,100}$/.test(operation.credentialReference) &&
+        typeof operation.origin === "string" &&
+        operation.origin.length <= 2048 &&
+        /^https:\/\/[^/?#@\s\\]+$/.test(operation.origin) &&
+        Array.isArray(operation.addresses) &&
+        operation.addresses.length > 0 &&
+        operation.addresses.length <= 8 &&
+        operation.addresses.every(
+          (address) =>
+            typeof address === "string" &&
+            /^\d{1,3}(\.\d{1,3}){3}$/.test(address),
+        ) &&
+        operation.method === "POST" &&
+        typeof operation.path === "string" &&
+        /^\/[A-Za-z0-9/_-]{0,255}$/.test(operation.path) &&
+        !operation.path.includes("//") &&
+        integer(operation.timeoutMilliseconds) &&
+        operation.timeoutMilliseconds >= 100 &&
+        operation.timeoutMilliseconds <= 5000 &&
+        integer(operation.requestLimit) &&
+        operation.requestLimit > 0 &&
+        operation.requestLimit <= 65536 &&
+        integer(operation.responseLimit) &&
+        operation.responseLimit > 0 &&
+        operation.responseLimit <= 65536,
+      "Invalid hybrid operation grant",
+    );
+  }
+  requireCondition(
+    new Set(operations.map((operation) => operation.capabilityDigest)).size ===
+      catalog.length &&
+      Object.entries(experience.capability_refs).every(([, reference]) =>
+        catalog.some(
+          (cap) =>
+            cap.id === reference.id &&
+            cap.contract_version === reference.version,
+        ),
+      ) &&
+      Object.values(experience.nodes).every((node) => {
+        if (node.type !== "action") return true;
+        const reference = experience.capability_refs[node.capability];
+        const cap = catalog.find(
+          (item) =>
+            item.id === reference?.id &&
+            item.contract_version === reference.version,
+        );
+        const grant = operations.find(
+          (item) => item.capabilityDigest === digest(cap ?? null),
+        );
+        return (
+          node.confirmation_required &&
+          grant?.permission === node.authorization.permission
+        );
+      }),
+    "Unapproved hybrid capability or permission",
   );
   return experience;
 }
@@ -403,15 +519,18 @@ export function validateHybridPayload(
 /** Project an existing immutable Studio document; approval remains the issuer's job. */
 export function hybridPayloadFromDocument(
   document: Pick<ExperienceDocument, "definition" | "capabilities">,
+  operations?: readonly HybridOperation[],
 ): HybridPayload {
   const capabilities = parseJson(document.capabilities);
   requireCondition(
-    Array.isArray(capabilities) && capabilities.length === 0,
-    "This bounded Runtime package does not execute capabilities",
+    Array.isArray(capabilities) &&
+      (capabilities.length === 0 || operations !== undefined),
+    "Hybrid capabilities require explicit operation approval",
   );
   const payload: HybridPayload = {
     experience: parseExperience(parseJson(document.definition)),
-    capabilities: [],
+    capabilities: capabilities.map(parseCapability),
+    ...(operations ? { operations: cloneJson([...operations]) } : {}),
   };
   validateHybridPayload(payload, digest(payload));
   return payload;

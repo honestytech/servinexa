@@ -10,11 +10,17 @@ import {
   type InvoicePolicy,
 } from "../application/commercial-policy.js";
 import { validateInvoiceBasis } from "../application/billing-invoice-snapshot.js";
-import type { InvoiceBasis } from "@servinexa/contracts";
+import type { CommercialMarketScope, InvoiceBasis } from "@servinexa/contracts";
+import {
+  CommercialMarketCatalog,
+  type CommercialMarketCatalogDocument,
+  type CommercialMarketPolicyCatalog,
+} from "../application/commercial-market-catalog.js";
 
 export interface CommercialPolicyConfiguration {
   invoicePolicy?: InvoicePolicy;
   commercialPolicy?: CommercialPolicy;
+  marketCatalog?: CommercialMarketPolicyCatalog;
 }
 
 const error = () => new Error("Invalid protected commercial policy configuration");
@@ -108,6 +114,15 @@ function scope(value: ObjectValue) {
   for (const field of ["sector", "channel", "provider", "processing_region"]) key(value[field]);
   placement(value.runtime_placement);
 }
+export function commercialMarketScope(value: unknown): CommercialMarketScope {
+  try {
+    const source = object(value, scopeFields);
+    scope(source);
+    return structuredClone(source) as unknown as CommercialMarketScope;
+  } catch {
+    throw error();
+  }
+}
 function scopeKey(value: unknown) {
   const record = value as ObjectValue;
   return scopeFields.map((field) => record[field]);
@@ -155,11 +170,60 @@ function commercial(value: unknown) {
     return [qualification.tenant_id, qualification.profile];
   });
 }
+function catalog(value: unknown): CommercialPolicyConfiguration {
+  const source = object(value, ["schema_version", "profiles", "assignments"]);
+  unique(list(source.profiles, 64, (entry) => {
+    const market = object(entry, ["id", ...approvalFields, "defaults", "invoice", "commercial"]);
+    key(market.id, 64);
+    approval(market);
+    const defaults = object(market.defaults, [
+      "seller", "buyer_jurisdiction", "currency", "minor_unit_exponent", "fx", "tax",
+      "payment_terms", "eligibility", "retention_profile_ref",
+    ]);
+    const invoiceDefaults = [defaults.seller, defaults.fx, defaults.tax];
+    if (invoiceDefaults.some((value) => value === null)) {
+      if (!invoiceDefaults.every((value) => value === null) || market.invoice !== null) throw error();
+    } else {
+      identity(defaults.seller);
+    }
+    text(defaults.buyer_jurisdiction, 200);
+    currency(defaults);
+    text(defaults.payment_terms);
+    key(defaults.retention_profile_ref);
+    unique(list(defaults.eligibility, 100, (item) => scope(object(item, scopeFields))), scopeKey);
+    if (!(defaults.eligibility as unknown[]).length) throw error();
+    // Reuse the exact assessed-basis validator, not a second tax/rate grammar.
+    if (defaults.seller !== null) validateInvoiceBasis({
+      id: "defaults", period_id: "defaults", payer: "customer",
+      seller: defaults.seller, buyer: defaults.seller, approval_ref: market.approval_ref,
+      payment_terms: defaults.payment_terms, currency: defaults.currency,
+      minor_unit_exponent: defaults.minor_unit_exponent, fx: defaults.fx, tax: defaults.tax,
+      rounding_policy: "invoice_subtotal_then_tax_half_up",
+    } as InvoiceBasis, maxEpoch);
+    if (market.invoice !== null) invoice(market.invoice);
+    if (market.commercial !== null) commercial(market.commercial);
+  }), (entry) => (entry as ObjectValue).id);
+  unique(list(source.assignments, 512, (entry) => {
+    const assignment = object(entry, ["tenant_id", "application_id", "environment", "profile_id"]);
+    key(assignment.tenant_id, 64);
+    if (assignment.application_id !== null) key(assignment.application_id);
+    choice(assignment.environment, ["sandbox", "production"]);
+    key(assignment.profile_id, 64);
+    if (!(source.profiles as ObjectValue[]).some((entry) => entry.id === assignment.profile_id)) throw error();
+  }), (entry) => {
+    const assignment = entry as ObjectValue;
+    return [assignment.tenant_id, assignment.application_id, assignment.environment];
+  });
+  const marketCatalog = new CommercialMarketCatalog(source as unknown as CommercialMarketCatalogDocument);
+  return { marketCatalog, ...marketCatalog.workspacePolicies() };
+}
 
 export function commercialPolicyConfiguration(value: unknown): CommercialPolicyConfiguration {
   try {
     // Bound object callers as well as file callers, and preserve the closed JSON boundary.
     const document: unknown = JSON.parse(canonicalJson(value));
+    if (document && typeof document === "object" &&
+      (document as ObjectValue).schema_version === 2) return catalog(document);
     const source = object(document, ["schema_version", "invoice", "commercial"]);
     if (source.schema_version !== 1) throw error();
     const result: CommercialPolicyConfiguration = {};

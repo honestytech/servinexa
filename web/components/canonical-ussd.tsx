@@ -16,6 +16,7 @@ import type {
 } from "@servinexa/contracts";
 import { Badge, Button, Card, Input, Label, MessageBar, Select } from "./ui";
 import { useLocale } from "../lib/i18n";
+import TechnicalDetails from "./technical-details";
 import {
   PhoneChrome,
   PhoneDialPad,
@@ -29,6 +30,7 @@ export default function CanonicalUssdPanel({
   versions,
   publisher,
   editable,
+  native = false,
   onBound,
 }: {
   client: ControlClient;
@@ -36,10 +38,11 @@ export default function CanonicalUssdPanel({
   versions: StudioVersion[];
   publisher: boolean;
   editable: boolean;
+  native?: boolean;
   onBound?: (binding: ChannelBinding) => void;
 }) {
   const { t } = useLocale();
-  const [code, setCode] = useState("777"),
+  const [code, setCode] = useState(native ? "" : "777"),
     [version, setVersion] = useState(""),
     [binding, setBinding] = useState<ChannelBinding | null>(null);
   const [session, setSession] = useState<UssdSessionResponse | null>(null),
@@ -55,7 +58,11 @@ export default function CanonicalUssdPanel({
       .bindings(appId)
       .then((page) => {
         const item = page.items.find(
-          (binding) => binding.channel === "ussd" && binding.local_active,
+          (binding) =>
+            binding.channel === "ussd" &&
+            (native
+              ? binding.execution_mode === "production"
+              : binding.local_active),
         );
         if (active && item) {
           setBinding(item);
@@ -69,7 +76,7 @@ export default function CanonicalUssdPanel({
     return () => {
       active = false;
     };
-  }, [client, appId, t]);
+  }, [client, appId, t, native]);
   async function run(work: () => Promise<void>) {
     if (busy) return;
     setBusy(true);
@@ -96,10 +103,18 @@ export default function CanonicalUssdPanel({
   }
   return (
     <Card as="section" className="card" aria-labelledby="canonical-ussd-title">
-      <h2 id="canonical-ussd-title">{t("Canonical USSD · local only")}</h2>
+      <h2 id="canonical-ussd-title">
+        {t(
+          native
+            ? "Native USSD · release candidate"
+            : "Canonical USSD · local only",
+        )}
+      </h2>
       <p>
         {t(
-          "Bind an immutable publication and simulate a carrier session. No telecom or provider is activated.",
+          native
+            ? "Create a binding candidate for this immutable publication. Operator approval, provider configuration and commercial admission are required before carrier execution. This does not allocate a shortcode."
+            : "Bind an immutable publication and simulate a carrier session. No telecom or provider is activated.",
         )}
       </p>
       {error && <MessageBar className="alert error">{error}</MessageBar>}
@@ -111,15 +126,25 @@ export default function CanonicalUssdPanel({
         onChange={(event) => setVersion(event.target.value)}
       >
         {!versions.length && (
-          <option value="">{t("Publish a local version first")}</option>
+          <option value="">
+            {t(
+              native
+                ? "Publish a version first"
+                : "Publish a local version first",
+            )}
+          </option>
         )}
         {versions.map((item) => (
           <option key={item.id} value={item.id}>
-            {t("Local version {0}", { 0: String(item.version) })}
+            {t(native ? "Published version {0}" : "Local version {0}", {
+              0: String(item.version),
+            })}
           </option>
         ))}
       </Select>
-      <Label htmlFor="ussd-code">{t("Local USSD code")}</Label>
+      <Label htmlFor="ussd-code">
+        {t(native ? "Carrier service key" : "Local USSD code")}
+      </Label>
       <Input
         id="ussd-code"
         value={code}
@@ -129,45 +154,74 @@ export default function CanonicalUssdPanel({
       <div className="button-row">
         <Button
           icon={<Link2 />}
-          disabled={busy || !publisher || !versions.length || !!binding}
+          disabled={
+            busy ||
+            !publisher ||
+            !versions.length ||
+            !!binding ||
+            (native && !/^[0-9]{1,16}$/.test(code))
+          }
           onClick={() =>
             void run(async () => {
-              const created = await client.bindUssd(
-                appId,
-                version || versions[0]!.id,
-                code,
-              );
+              const publishedVersion = version || versions[0]!.id;
+              const created = native
+                ? await client.request<ChannelBinding>(
+                    `/connect/apps/${appId}/ussd-bindings`,
+                    {
+                      name: "Native USSD release candidate",
+                      version_id: publishedVersion,
+                      service_key: code,
+                    },
+                  )
+                : await client.bindUssd(appId, publishedVersion, code);
               setBinding(created);
               onBound?.(created);
             })
           }
         >
-          {t("Bind local USSD")}
+          {t(native ? "Create USSD release candidate" : "Bind local USSD")}
         </Button>
-        {binding && <Badge>{t("Local binding ready")}</Badge>}
-        <Button
-          icon={<PhoneCall />}
-          disabled={busy || !editable || !binding}
-          onClick={() =>
-            void run(async () => {
-              setResult("");
-              setSession(null);
-              await send({
-                SEQUENCE: "0",
-                END_OF_SESSION: "FALSE",
-                LANGUAGE: "ENG",
-                SESSION_ID: "studio-" + crypto.randomUUID(),
-                SERVICE_KEY: binding!.service_key!,
-                USSD_BODY: "",
-                MOBILE_NUMBER: "243000000000",
-              });
-            })
-          }
-        >
-          {t("Start USSD session")}
-        </Button>
+        {binding && (
+          <Badge>
+            {t(
+              native
+                ? "Release candidate saved · not execution approval"
+                : "Local binding ready",
+            )}
+          </Badge>
+        )}
+        {!native && (
+          <Button
+            icon={<PhoneCall />}
+            disabled={busy || !editable || !binding}
+            onClick={() =>
+              void run(async () => {
+                setResult("");
+                setSession(null);
+                await send({
+                  SEQUENCE: "0",
+                  END_OF_SESSION: "FALSE",
+                  LANGUAGE: "ENG",
+                  SESSION_ID: "studio-" + crypto.randomUUID(),
+                  SERVICE_KEY: binding!.service_key!,
+                  USSD_BODY: "",
+                  MOBILE_NUMBER: "243000000000",
+                });
+              })
+            }
+          >
+            {t("Start USSD session")}
+          </Button>
+        )}
       </div>
-      {session && (
+      {native && binding && (
+        <TechnicalDetails
+          id={binding.id}
+          label={t("Binding ID")}
+          name={binding.name}
+        />
+      )}
+      {!native && session && (
         <section aria-label={t("USSD interaction")}>
           <PhoneChrome active>
             <div className="phone-screen" aria-live="polite" tabIndex={0}>
@@ -221,7 +275,7 @@ export default function CanonicalUssdPanel({
           </Button>
         </section>
       )}
-      {usage && (
+      {!native && usage && (
         <p aria-label={t("Local USSD usage")}>
           {t("Local requests: {0}. Sessions: {1}. Billing is disabled.", {
             0: usage.requests,
@@ -229,7 +283,7 @@ export default function CanonicalUssdPanel({
           })}
         </p>
       )}
-      {result && (
+      {!native && result && (
         <details>
           <summary>{t("USSD execution result")}</summary>
           <pre aria-label={t("USSD execution result")}>{result}</pre>

@@ -3,6 +3,7 @@ import {
   digest,
   parseExperience,
   parseJson,
+  parseCapability,
   type ControlIdentity,
   type ProductionGrant,
   type ProductionStatus,
@@ -62,16 +63,31 @@ export type ProductionAdmission = "new_conversation" | "admitted_conversation";
 export function productionPublication(publication: ChannelPublication) {
   const { binding, version } = publication;
   const definition = parseExperience(parseJson(version.definition));
+  const nativeUssd = binding.channel === "ussd";
+  const capabilities = parseJson(version.capabilities);
+  const nativeCapabilities =
+    nativeUssd &&
+    Array.isArray(capabilities) &&
+    capabilities.length <= 64 &&
+    capabilities.every(
+      (item) => parseCapability(item).execution.kind === "http",
+    );
   if (
-    binding.channel !== "web_chat" ||
+    (!nativeUssd && binding.channel !== "web_chat") ||
     binding.execution_mode !== "production" ||
     !binding.enabled ||
     binding.local_active ||
     binding.version_id !== version.id ||
     Object.keys(binding.responses ?? {}).length ||
-    canonicalJson(parseJson(version.capabilities)) !== "[]" ||
-    Object.keys(definition.capability_refs).length ||
-    Object.values(definition.nodes).some((node) => node.type === "action")
+    (nativeUssd
+      ? !nativeCapabilities ||
+        Object.values(definition.nodes).some(
+          (node) =>
+            node.type === "action" && node.confirmation_required !== true,
+        )
+      : canonicalJson(capabilities) !== "[]" ||
+        Object.keys(definition.capability_refs).length ||
+        Object.values(definition.nodes).some((node) => node.type === "action"))
   )
     throw new ControlRejected(409, "PRODUCTION_PUBLICATION_UNSUPPORTED");
 }

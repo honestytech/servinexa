@@ -20,6 +20,9 @@ import {
   hybridDeliveryConfiguration,
   type HybridDeliveryConfiguration,
 } from "./hybrid-delivery.js";
+import { nativeUssd, type NativeUssdConfiguration } from "./native-ussd.js";
+import { loadRuntimeRetentionCatalog } from "./runtime-retention.js";
+import type { RuntimeRetentionCatalog } from "../application/runtime-retention.js";
 import {
   googleAuthentication,
   studioSignup,
@@ -27,6 +30,8 @@ import {
 } from "./google-auth.js";
 
 export interface ProductionConfig {
+  nativeUssd?: NativeUssdConfiguration;
+  runtimeRetention?: RuntimeRetentionCatalog;
   httpAdmission?: HttpAdmissionLimits;
   commercialPolicies?: CommercialPolicyConfiguration;
   hybridDelivery?: HybridDeliveryConfiguration;
@@ -77,6 +82,11 @@ export function productionConfig(env: NodeJS.ProcessEnv): ProductionConfig {
   const httpAdmission = httpAdmissionConfiguration(env);
   const policies = commercialPolicies(env);
   const hybridDelivery = hybridDeliveryConfiguration(env);
+  const native = nativeUssd(env);
+  const runtimeRetention = loadRuntimeRetentionCatalog(
+    env,
+    Math.floor(Date.now() / 1000),
+  );
   const keys = ["SERVINEXA_EXECUTION_KEY", "SERVINEXA_WHATSAPP_KEY"].map(
     (name) => {
       if (!/^[a-f0-9]{64}$/.test(env[name] ?? ""))
@@ -137,6 +147,8 @@ export function productionConfig(env: NodeJS.ProcessEnv): ProductionConfig {
     );
   return {
     google,
+    ...(native ? { nativeUssd: native } : {}),
+    ...(runtimeRetention ? { runtimeRetention } : {}),
     ...(policies ? { commercialPolicies: policies } : {}),
     ...(hybridDelivery ? { hybridDelivery } : {}),
     ...(httpAdmission ? { httpAdmission } : {}),

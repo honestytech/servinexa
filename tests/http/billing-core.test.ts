@@ -24,6 +24,8 @@ import { createApp } from "../../apps/api/src/app.js";
 import { registerBilling } from "../../apps/api/src/http/billing.js";
 import { invoiceBasisFixture, syntheticInvoicePolicy } from "./billing-invoice-fixture.js";
 import { ConfiguredInvoicePolicy } from "../../apps/api/src/application/commercial-policy.js";
+import { commercialPolicyConfiguration } from "../../apps/api/src/config/commercial-policy.js";
+import { marketCatalogFixture } from "./commercial-market-fixture.js";
 
 const operator: ControlIdentity = {
   actor_id: "operator",
@@ -185,6 +187,52 @@ describe("invoice-first workspace commercial billing", () => {
       false,
       syntheticInvoicePolicy,
     );
+  });
+  it("uses the assigned market policy in the real billing constructor without accepting another market's currency or seller", async () => {
+    const basis = invoiceBasisFixture();
+    const configuration = commercialPolicyConfiguration(marketCatalogFixture(basis, {
+      revision: 1, legal_name: "Synthetic company", billing_address: "Owned address",
+      jurisdiction: basis.buyer.jurisdiction, currency: basis.currency,
+      minor_unit_exponent: basis.minor_unit_exponent, tax_treatment: basis.tax.treatment,
+      payment_terms: basis.payment_terms, runtime_placement: "managed_gcp", contract_refs: [],
+    }));
+    billing = new BillingService(billing.repository, () => now, revalidate, () => false, false, configuration.invoicePolicy);
+    await setup({ ...plan, subscription_minor: "100" });
+    const invoice = await billing.invoice(operator, "workspace", {
+      id: "market-source", period_id: grant.period.id, payer: "customer",
+      include_subscription: true, usage_ids: [], reason: "Synthetic market draft",
+    });
+    await billing.invoiceBasis(operator, "workspace", basis);
+    const snapshot = await billing.invoiceSnapshot(operator, "workspace", {
+      id: "market-snapshot", invoice_id: invoice.id, basis_id: basis.id,
+    });
+    expect(snapshot.data.policy_approval?.policy_version).toBe('["synthetic-market-v1","synthetic-invoice-v1"]');
+    const app = createApp();
+    await registerBilling(app, billing, () => operator);
+    try {
+      const read = await app.inject({
+        method: "GET", url: "/control/api/billing/tenants/workspace/records/invoice_snapshot/market-snapshot",
+      });
+      expect(read.statusCode).toBe(200);
+      expect(read.json()).toMatchObject({ data: { policy_approval: snapshot.data.policy_approval } });
+      const denied = await app.inject({
+        method: "POST", url: "/control/api/billing/tenants/workspace/invoice-bases",
+        payload: { ...basis, id: "market-http-basis", currency: "EUR", minor_unit_exponent: 2 },
+      });
+      expect(denied.statusCode).toBe(409);
+      expect(denied.json()).toEqual({ error: "BILLING_MARKET_PROFILE_MISMATCH" });
+    } finally {
+      await app.close();
+    }
+    for (const patch of [
+      { currency: "EUR", minor_unit_exponent: 2 },
+      { seller: { ...basis.seller, version_ref: "other-market-seller" } },
+      { tax: { ...basis.tax, numerator: "0" } },
+    ]) await expect(billing.invoiceBasis(operator, "workspace", { ...basis, ...patch, id: "other-market-basis" }))
+      .rejects.toThrow("BILLING_MARKET_PROFILE_MISMATCH");
+    await billing.plan(operator, "other", plan);
+    await billing.entitlement(operator, "other", grant);
+    await expect(billing.invoiceBasis(operator, "other", basis)).rejects.toThrow("COMMERCIAL_MARKET_ASSIGNMENT_REQUIRED");
   });
   it("keeps the draft ledger available but gates new bases/snapshots on independent current approval, preserving historical retries", async () => {
     await setup({ ...plan, subscription_minor: "100" });

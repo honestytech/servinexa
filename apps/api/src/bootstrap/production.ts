@@ -50,6 +50,8 @@ import { TwilioVerify } from "../infrastructure/twilio-verify.js";
 import { verifyPhoneVerificationSchema } from "./phone-verification-schema.js";
 import { createHybridDelivery } from "./hybrid-delivery.js";
 import { ApplicationOffboarding } from "../infrastructure/application-offboarding.js";
+import { createNativeUssd } from "../infrastructure/native-ussd.js";
+import { createRuntimeRetention } from "./runtime-retention.js";
 
 export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
   if (
@@ -260,7 +262,24 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
         (actor) => identity.revalidate(actor),
       )
     : undefined;
+  const nativeUssd = config.nativeUssd
+    ? createNativeUssd({
+        pool,
+        control,
+        production,
+        configuration: config.nativeUssd,
+        key: config.executionKey,
+        clock,
+        ...(meter ? { meter } : {}),
+        ...(config.commercialPolicies?.marketCatalog
+          ? { marketCatalog: config.commercialPolicies.marketCatalog }
+          : {}),
+      })
+    : undefined;
   const app = createApp(control, {
+    ...(nativeUssd
+      ? { ussd: nativeUssd.ussd, carrier: nativeUssd.carrier }
+      : {}),
     applicationOffboarding: new ApplicationOffboarding(
       pool,
       control,
@@ -313,7 +332,7 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
     app.addHook("onReady", () =>
       verifySandboxHttpSchema(pool, config.sandboxHttp!.key),
     );
-  if (config.providerOnboarding)
+  if (config.providerOnboarding || nativeUssd)
     app.addHook("onReady", () =>
       verifyProviderSchema(pool, config.executionKey),
     );
@@ -324,10 +343,26 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
   if (billing) app.addHook("onReady", () => verifyBillingSchema(pool));
   if (commercialOnboarding)
     app.addHook("onReady", () => verifyCommercialOnboardingSchema(pool));
+  if (nativeUssd) app.addHook("onReady", () => nativeUssd.ready());
   {
     let timer: ReturnType<typeof setInterval> | undefined;
     let maintenance: Promise<unknown> | undefined;
     app.addHook("onReady", async () => {
+      const retention = await createRuntimeRetention(
+        pool,
+        config.runtimeRetention,
+        clock,
+      );
+      const purgeRuntime = async () => {
+        const result = await retention?.purge();
+        if (result?.capacityReached)
+          console.error(
+            JSON.stringify({
+              event: "servinexa.runtime_retention_capacity_reached",
+            }),
+          );
+        return result;
+      };
       const websiteProvisioned = !!(
         await pool.query(
           "SELECT to_regclass('servinexa_website_sessions') marker",
@@ -336,12 +371,14 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
       await documents?.purge();
       await phoneVerification?.purge();
       if (websiteProvisioned) await websiteStore.purge(clock());
-      if (!documents && !websiteProvisioned && !phoneVerification) return;
+      if (!documents && !websiteProvisioned && !phoneVerification && !retention)
+        return;
       timer = setInterval(() => {
         if (maintenance) return;
         maintenance = Promise.all([
           documents?.purge(),
           phoneVerification?.purge(),
+          purgeRuntime(),
           websiteProvisioned ? websiteStore.purge(clock()) : undefined,
         ])
           .catch(() => {

@@ -6,6 +6,8 @@ import {
   UssdFault,
   type UssdResponse,
 } from "../application/ussd.js";
+import { ControlRejected } from "../application/control-plane.js";
+import { ExecutionRejected } from "../application/authorization.js";
 
 const escape = (text: string) =>
   text
@@ -177,23 +179,49 @@ export class DevelopmentCarrierIdentity {
     );
   }
 }
+export interface CarrierIdentity {
+  verify(header: unknown): string | Promise<string>;
+  isCredential(value: string): boolean;
+}
 export async function registerUssd(
   app: FastifyInstance,
   service: CanonicalUssd,
-  carrier: DevelopmentCarrierIdentity,
+  carrier: CarrierIdentity,
 ) {
   await app.register(async (scoped) => {
     scoped.setErrorHandler((error, _request, reply) => {
       const fault =
         error instanceof UssdFault
           ? error
-          : (error as { statusCode?: number }).statusCode === 413
-            ? new UssdFault(413, "XML request exceeds 16 KB", 413)
-            : new UssdFault(
-                503,
-                "Session storage unavailable; retry the same sequence",
-                503,
-              );
+          : service.options.production && error instanceof ExecutionRejected
+            ? new UssdFault(
+                ["AUTH_REQUIRED", "ACCESS_DENIED", "FORBIDDEN"].includes(
+                  error.message,
+                )
+                  ? 403
+                  : 409,
+                "Channel execution is not authorized",
+                ["AUTH_REQUIRED", "ACCESS_DENIED", "FORBIDDEN"].includes(
+                  error.message,
+                )
+                  ? 403
+                  : 409,
+              )
+            : service.options.production &&
+                error instanceof ControlRejected &&
+                error.status < 500
+              ? new UssdFault(
+                  error.status,
+                  "Production channel is not authorized",
+                  error.status,
+                )
+              : (error as { statusCode?: number }).statusCode === 413
+                ? new UssdFault(413, "XML request exceeds 16 KB", 413)
+                : new UssdFault(
+                    503,
+                    "Session storage unavailable; retry the same sequence",
+                    503,
+                  );
       return reply
         .code(fault.status)
         .type("application/xml")
@@ -209,7 +237,7 @@ export async function registerUssd(
       {
         bodyLimit: 16384,
         onRequest: async (request, reply) => {
-          carrier.verify(request.headers.authorization);
+          await carrier.verify(request.headers.authorization);
           if (
             !["application/xml", "text/xml"].includes(
               request.headers["content-type"]
@@ -234,7 +262,7 @@ export async function registerUssd(
       },
       async (request, reply) => {
         const result = await service.process(
-          carrier.verify(request.headers.authorization),
+          await carrier.verify(request.headers.authorization),
           parseUssdXml(request.body as Buffer),
         );
         return reply.type("application/xml").send(ussdXml(result.response));

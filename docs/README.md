@@ -19,6 +19,8 @@ behavior; dated proposals are not evidence of deployment or provider approval.
 | [Enterprise scale and persistence](architecture/enterprise-scale-and-persistence.md) | Storage choices, bounded concurrency, durability and measured capacity gates         |
 | [Environments and Runtime placement](environments-and-runtime-placement.md)          | No-document sandbox, governed promotion, GCP Studio and optional on-premises Runtime |
 | [Sandbox API integrations](sandbox-http-integrations.md)                            | Real bounded HTTPS tests, isolated credentials, preflight and unsupported channel scope |
+| [Native USSD Production](native-ussd-production.md)                                 | Market-scoped carrier authentication, exact approvals, confirmed HTTPS actions and session metering |
+| [Runtime journal retention](runtime-journal-retention.md)                           | Explicit market policies, holds, bounded terminal-preview deletion and permanent replay fences |
 
 ## Enterprise direction
 

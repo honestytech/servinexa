@@ -98,8 +98,35 @@ export function packageHybrid(output: string, repository = process.cwd()) {
     "package.ts",
     "retrieve.ts",
     "sync.ts",
+    "actions.ts",
   ])
     cpSync(join(repository, "scripts/hybrid", file), join(output, file));
+  for (const file of ["application/connectors", "infrastructure/http-egress"]) {
+    const target = join(output, "adapters", `${file}.js`);
+    mkdirSync(dirname(target), { recursive: true });
+    const compiler: typeof import("typescript") = createRequire(
+      join(repository, "package.json"),
+    )("typescript");
+    writeFileSync(
+      target,
+      compiler.transpileModule(
+        readFileSync(join(repository, "apps/api/src", `${file}.ts`), "utf8"),
+        {
+          compilerOptions: {
+            target: compiler.ScriptTarget.ES2022,
+            module: compiler.ModuleKind.ES2022,
+          },
+        },
+      ).outputText,
+    );
+  }
+  writeFileSync(
+    join(output, "adapters.ts"),
+    [
+      'export { ConnectorClient, parseConnector } from "./adapters/application/connectors.js";',
+      'export { EgressPolicy, PinnedTransport } from "./adapters/infrastructure/http-egress.js";',
+    ].join("\n"),
+  );
   writeFileSync(
     join(output, "package.json"),
     JSON.stringify({

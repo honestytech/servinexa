@@ -77,8 +77,9 @@ transport with isolated encrypted credentials and pre-dispatch durable quotas.
 The phone simulator remains mock-only; provider API fixture evidence does not
 qualify real carrier or messaging channels.
 
-Studio remains hosted on GCP. Source includes a bounded, capability-free
-Runtime-only package and signed enrollment/delivery with durable one-shot HTTPS
+Studio remains hosted on GCP. Source includes a bounded Runtime-only package
+(capability-free managed delivery; explicitly signed operator-machine operations
+in the local fixture composition) and signed enrollment/delivery with durable one-shot HTTPS
 synchronization, signed lease renewal and an optional dedicated TLS delivery
 factory. Deployment is disabled by default and no customer installation is qualified. See the
 [placement and hybrid operations guide](docs/environments-and-runtime-placement.md).

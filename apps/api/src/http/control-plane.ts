@@ -266,6 +266,8 @@ export async function registerControlPlane(
           },
         },
         async (request) => {
+          if (local.ussd!.options.production)
+            throw new ControlRejected(403, "TRUSTED_CARRIER_REQUIRED");
           const tenant = requireRole(actor(request), true);
           const publication = await local.ussd!.options.store.resolve(
             tenant,
@@ -283,7 +285,10 @@ export async function registerControlPlane(
         },
       );
     }
-    scoped.get(root + "/platform/me", async (request) => actor(request));
+    scoped.get(root + "/platform/me", async (request) => ({
+      ...actor(request),
+      ...(local.ussd?.options.production ? { native_ussd_configured: true } : {}),
+    }));
     scoped.get(root + "/platform/tenants", async (request) => {
       if (actor(request).role !== "operator")
         throw new ControlRejected(403, "OPERATOR_REQUIRED");

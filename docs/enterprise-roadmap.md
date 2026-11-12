@@ -5,17 +5,26 @@ Use [architecture](../ARCHITECTURE.md) and [OS deployment](deployment.md) for
 what actually exists. Enterprise readiness requires operational evidence,
 customer adoption and agreements, not just more features.
 
-The current source increment passes canonical verification (383 Vitest and
-16 Runtime archive/recovery tests), all 305 owned PostgreSQL cases, 202 frozen
-reference tests, 337 Studio unit tests, both shipping frontend builds, and
-focused desktop/mobile commercial, provider and permanent-offboarding journeys.
+The current source increment passes canonical verification (398 Vitest and
+17 Runtime archive/action/recovery tests), all 324 owned PostgreSQL cases, 202
+frozen reference tests, 341 Studio unit tests, both shipping frontend builds,
+and the complete 82-case owned desktop/mobile browser matrix.
 These browser fixtures use synthetic server-issued sessions and isolated data,
-not real Google/provider/customer acceptance. The broad Studio browser attempt
-was not clean; remaining layout/legacy acceptance discrepancies and the broader
-ad hoc frontend lint findings are not waived by targeted passes.
+not real Google/provider/customer acceptance. Earlier layout/legacy browser
+failures were corrected rather than waived. Canonical and changed-file lint
+checks do not waive unrelated findings from an ad hoc whole-tree frontend scan.
 
-Remaining source scope includes native USSD Production bridging, exact
-vendor-specific BSP execution and general Runtime-journal retention. Optional
+This source increment adds explicitly scoped native USSD Production HTTPS actions,
+market-profile selection, conservative terminal-preview journal retention and
+packaged machine-authorized hybrid actions. Native USSD reuses the canonical
+engine, independent publication approval and encrypted carrier credentials;
+its first durable session uses the existing atomic conversation meter.
+Hybrid conversation exports remain nonbillable telemetry, not central invoices.
+
+Remaining source scope includes exact vendor-specific BSP execution, managed
+hybrid business-publication/end-user phone authority and central remote usage
+ingestion/settlement. Channel and unattributed journal histories remain protected,
+not silently purged by the preview-retention policy. Optional
 activation/schema approval, real commercial/tax/privacy policies, Workspace MFA,
 customer-network acceptance and staffed operational ownership remain distinct
 external gates. Production is unchanged; this is not an all-workstreams-complete

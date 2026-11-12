@@ -766,13 +766,21 @@ test("Studio actions keep contextual icons, readable names and comfortable touch
           ).trim();
           const issues = [];
           if (!name) issues.push("missing accessible name");
-          const minimum = button.closest(".modern-studio .graph-panel")
-            ? 36
-            : 44;
+          // Compact property panels use 28px desktop controls, retaining 44px on mobile.
+          const minimum =
+            innerWidth > 600 && button.closest(".studio-properties")
+              ? 28
+              : button.closest(".modern-studio .graph-panel")
+                ? 36
+                : 44;
           if (bounds.width < minimum || bounds.height < minimum)
             issues.push(`touch target smaller than ${minimum}px`);
           if (
             button.classList.contains("action-button") &&
+            !(
+              button.getAttribute("role") === "tab" &&
+              button.closest(".studio-properties-tabs")
+            ) &&
             !button.querySelector("svg")
           )
             issues.push("missing action icon");
@@ -1070,7 +1078,8 @@ test("canvas-first editing opens settings on demand, edits steps, supports histo
   const layoutRight = await page.evaluate(
     () => document.documentElement.getBoundingClientRect().right,
   );
-  expect(bounds.x + bounds.width).toBeCloseTo(layoutRight - 16, 0);
+  const drawerInset = page.viewportSize()!.width <= 480 ? 8 : 12;
+  expect(bounds.x + bounds.width).toBeCloseTo(layoutRight - drawerInset, 0);
   await expect(
     page.getByRole("tab", { name: "Variables", exact: true }),
   ).toBeVisible();
@@ -1499,7 +1508,7 @@ test("operator production controls record attested scope and suspend without cha
     page.getByRole("heading", { name: "Production activation", exact: true }),
   ).toBeVisible();
   await page
-    .getByLabel("External verification reference", { exact: true })
+    .getByLabel("Release review reference", { exact: true })
     .fill("synthetic-browser-review");
   await page
     .getByLabel("Activation expiry", { exact: true })
@@ -1696,7 +1705,7 @@ test("imported 4308 opens on the modern canvas and keeps server-mediated phone b
   ).toBe(true);
 });
 
-test("localhost verification uploads and authenticated downloads use the private local file adapter", async ({
+test("external approval preserves authenticated historical document downloads through the private local adapter", async ({
   page,
 }, testInfo) => {
   await page.goto("/studio");
@@ -1706,39 +1715,49 @@ test("localhost verification uploads and authenticated downloads use the private
     .getByRole("button", { name: "Production access", exact: true })
     .click();
   await expect(
-    page.getByRole("heading", { name: "Private documents", exact: true }),
+    page.getByRole("heading", { name: "Production access", exact: true }),
   ).toBeVisible();
-  await expect(
-    page.getByText(
-      "Private document storage is not enabled. Contact the platform operator.",
-      { exact: true },
-    ),
-  ).toHaveCount(0);
+  await expect(page.getByLabel("Document file", { exact: true })).toHaveCount(0);
+  const endpoint = "/servinexa-api/control/api/platform/onboarding";
+  const headers = { Authorization: `Bearer ${adminToken}` };
+  const onboarding = await page.request.get(endpoint, { headers });
+  expect(onboarding.status()).toBe(200);
+  const record = await onboarding.json();
+  expect(record.approval_mode).toBe("external");
+  expect(record.documents_configured).toBe(true);
   const original = Buffer.from(
     "%PDF-1.7\nSynthetic localhost verification " +
       testInfo.project.name +
       "\n%%EOF",
   );
-  await page.getByLabel("Document file", { exact: true }).setInputFiles({
-    name: "synthetic-local-verification.pdf",
-    mimeType: "application/pdf",
-    buffer: original,
+  const upload = await page.request.post(endpoint + "/documents", {
+    headers: { ...headers, "Content-Type": "application/pdf" },
+    params: {
+      revision: String(record.revision),
+      category: "business_registration",
+    },
+    data: original,
   });
-  await page
-    .getByRole("button", { name: "Upload private document", exact: true })
-    .click();
+  expect(upload.status(), await upload.text()).toBe(200);
+  const updated = await upload.json();
+  const document = updated.documents.at(-1);
+  expect(document.stored).toBe(true);
+  expect(updated.production_allowed).toBe(false);
+  const anonymous = await page.request.get(endpoint + "/documents/" + document.id);
+  expect(anonymous.status()).toBe(401);
+  await page.getByRole("button", { name: "Refresh approval", exact: true }).click();
+  await page.getByText("Historical verification details", { exact: true }).click();
   await expect(
-    page.getByRole("listitem", {
-      name: "Private document uploaded.",
-      exact: true,
-    }),
+    page.getByText(
+      "Historical profiles and documents are retained. They do not constitute external approval and are not Production prerequisites.",
+      { exact: true },
+    ),
   ).toBeVisible();
   const [download] = await Promise.all([
     page.waitForEvent("download"),
     page
-      .locator(".document-row")
+      .getByRole("button", { name: "Download verification document", exact: true })
       .last()
-      .getByRole("button", { name: "Download document", exact: true })
       .click(),
   ]);
   const stream = await download.createReadStream();
@@ -1746,6 +1765,8 @@ test("localhost verification uploads and authenticated downloads use the private
   const chunks: Buffer[] = [];
   for await (const chunk of stream!) chunks.push(Buffer.from(chunk));
   expect(Buffer.concat(chunks)).toEqual(original);
+  const persisted = await page.request.get(endpoint, { headers });
+  expect((await persisted.json()).documents).toEqual(updated.documents);
   expect(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= window.innerWidth,
@@ -2126,7 +2147,7 @@ test("single-origin portal, Studio and base-path administration survive navigati
 }) => {
   await page.goto("/");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(
-    "Build your next service. Start in Sandbox.",
+    "Turn everyday requests into connected services.",
   );
   await page.getByRole("link", { name: "Log in", exact: true }).first().click();
   await expect(
@@ -2268,7 +2289,7 @@ test("single-origin portal, Studio and base-path administration survive navigati
   });
   await expect(
     page.getByRole("listitem", {
-      name: "Tenant created. Customer profile submission is required; production remains blocked.",
+      name: "Tenant created without Developer credentials. Production requires separate operator approval.",
       exact: true,
     }),
   ).toBeVisible();
@@ -2280,7 +2301,7 @@ test("single-origin portal, Studio and base-path administration survive navigati
   ).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Record user invitation", exact: true }),
-  ).toBeDisabled();
+  ).toHaveCount(0);
   await expect(
     page.getByRole("button", { name: "Grant audited AI credits", exact: true }),
   ).toBeDisabled();

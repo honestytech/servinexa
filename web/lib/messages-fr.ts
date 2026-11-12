@@ -6,6 +6,15 @@ import { providerFrench } from "./provider-messages-fr";
 import { flowSettingsFrench } from "./flow-settings-messages-fr";
 
 export const frenchMessages: Record<string, string> = {
+  "Native USSD · release candidate": "USSD natif · candidat à la mise en production",
+  "Create a binding candidate for this immutable publication. Operator approval, provider configuration and commercial admission are required before carrier execution. This does not allocate a shortcode.":
+    "Créez une association candidate pour cette publication immuable. L’approbation de l’opérateur, la configuration du fournisseur et l’admission commerciale sont requises avant toute exécution via l’opérateur télécom. Aucun code court n’est attribué.",
+  "Published version {0}": "Version publiée {0}",
+  "Carrier service key": "Clé de service de l’opérateur télécom",
+  "Create USSD release candidate": "Créer un candidat USSD à la mise en production",
+  "Release candidate saved · not execution approval":
+    "Candidat enregistré · ne vaut pas autorisation d’exécution",
+  "Binding ID": "Identifiant de l’association",
   ...publicFrench,
   ...commercialFrench,
   ...sandboxHttpFrench,

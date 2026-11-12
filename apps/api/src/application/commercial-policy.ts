@@ -99,6 +99,26 @@ export interface ApprovedCommercialPolicy extends ApprovalWindow {
   markets: (CommercialMarketScope & ApprovalWindow)[];
   qualifications: CommercialQualification[];
 }
+export function approvedCommercialMarketWindow(
+  policy: ApprovedCommercialPolicy,
+  scope: CommercialMarketScope,
+  now: number,
+): { approved_at: number; expires_at: number } {
+  if (!approved(policy, now) || !reference(policy.version))
+    throw new ControlRejected(409, "COMMERCIAL_POLICY_NOT_APPROVED");
+  const markets = policy.markets.filter((market) =>
+    approved(market, now) && market.country === scope.country &&
+    market.sector === scope.sector && market.channel === scope.channel &&
+    market.provider === scope.provider && market.processing_region === scope.processing_region &&
+    market.runtime_placement === scope.runtime_placement,
+  );
+  if (markets.length !== 1)
+    throw new ControlRejected(409, "COMMERCIAL_MARKET_NOT_SUPPORTED");
+  return {
+    approved_at: Math.max(policy.approved_at, markets[0]!.approved_at),
+    expires_at: Math.min(policy.expires_at, markets[0]!.expires_at),
+  };
+}
 export class ConfiguredCommercialPolicy implements CommercialPolicy {
   readonly #configuration: ApprovedCommercialPolicy;
   constructor(configuration: ApprovedCommercialPolicy) {
@@ -129,16 +149,9 @@ export class ConfiguredCommercialPolicy implements CommercialPolicy {
         scope.runtime_placement !== profile.runtime_placement ||
         (scope.provider !== "none" && qualification.provider_asset_ownership === "not_applicable"))
         throw new ControlRejected(409, "COMMERCIAL_MARKET_NOT_SUPPORTED");
-      const markets = policy.markets.filter((market) =>
-        approved(market, now) && market.country === scope.country &&
-        market.sector === scope.sector && market.channel === scope.channel &&
-        market.provider === scope.provider && market.processing_region === scope.processing_region &&
-        market.runtime_placement === scope.runtime_placement,
-      );
-      if (markets.length !== 1)
-        throw new ControlRejected(409, "COMMERCIAL_MARKET_NOT_SUPPORTED");
-      expiries.push(markets[0]!.expires_at);
-      approvals.push(markets[0]!.approved_at);
+      const market = approvedCommercialMarketWindow(policy, scope, now);
+      expiries.push(market.expires_at);
+      approvals.push(market.approved_at);
     }
     return {
       policy_version: policy.version,

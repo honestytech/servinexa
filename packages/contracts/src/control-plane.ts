@@ -6,6 +6,7 @@ export interface ControlIdentity {
   development: boolean;
   production_allowed: boolean;
   session_expires_at?: number;
+  native_ussd_configured?: true;
 }
 export interface ProductionGrant {
   binding_id: string;

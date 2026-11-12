@@ -12,6 +12,8 @@ import {
 import { PostgresProductionRepository } from "../../apps/api/src/infrastructure/production-repository.js";
 import { poolFor, prepare, fixtureUrl } from "./support.js";
 import { invoiceBasisFixture, syntheticInvoicePolicy } from "../http/billing-invoice-fixture.js";
+import { marketCatalogFixture } from "../http/commercial-market-fixture.js";
+import { commercialPolicyConfiguration } from "../../apps/api/src/config/commercial-policy.js";
 
 describe("persistent invoice-first billing on owned PostgreSQL", () => {
   let pool: ReturnType<typeof poolFor>, billing: BillingService;
@@ -104,6 +106,47 @@ describe("persistent invoice-first billing on owned PostgreSQL", () => {
     await expect(provisionBillingSchema(pool)).rejects.toThrow(
       "Existing dedicated Servinexa database and role required",
     );
+  });
+  it("persists market-selected exact invoice approval and keeps historical retries independent of later assignment removal", async () => {
+    const tenant = "synthetic-market-snapshot";
+    await pool.query("INSERT INTO customers(id,name) VALUES($1,$2)", [tenant, "Synthetic market snapshot"]);
+    const basis = invoiceBasisFixture("period");
+    const document = marketCatalogFixture(basis, {
+      revision: 1, legal_name: "Synthetic company", billing_address: "Owned address",
+      jurisdiction: basis.buyer.jurisdiction, currency: basis.currency,
+      minor_unit_exponent: basis.minor_unit_exponent, tax_treatment: basis.tax.treatment,
+      payment_terms: basis.payment_terms, runtime_placement: "managed_gcp", contract_refs: [],
+    });
+    document.assignments[0]!.tenant_id = tenant;
+    document.profiles[0]!.commercial = null;
+    document.profiles[0]!.invoice!.assessments[0]!.tenant_id = tenant;
+    document.profiles[0]!.invoice!.currencies[0] = { currency: "CDF", minor_unit_exponent: 2 };
+    const policies = commercialPolicyConfiguration(document);
+    const service = new BillingService(new PostgresBillingRepository(pool), () => 150, async () => {}, () => false, false, policies.invoicePolicy);
+    await service.plan(operator, tenant, { ...plan, subscription_minor: "100" });
+    await service.entitlement(operator, tenant, {
+      id: "grant", revision: 0,
+      period: { id: "period", plan_id: plan.id, starts_at: 100, ends_at: 200 },
+      state: "active", reason: "Synthetic market approval",
+    });
+    const invoice = await service.invoice(operator, tenant, {
+      id: "source", period_id: "period", payer: "customer", include_subscription: true,
+      usage_ids: [], reason: "Synthetic draft",
+    });
+    await service.invoiceBasis(operator, tenant, basis);
+    const request = { id: "snapshot", invoice_id: invoice.id, basis_id: basis.id };
+    const snapshot = await service.invoiceSnapshot(operator, tenant, request);
+    expect(snapshot.data).toMatchObject({
+      currency: "JPY", total_minor: "2",
+      policy_approval: { policy_version: '["synthetic-market-v1","synthetic-invoice-v1"]' },
+    });
+    document.assignments = [];
+    const replacement = new BillingService(new PostgresBillingRepository(pool), () => 150, async () => {}, () => false,
+      false, commercialPolicyConfiguration(document).invoicePolicy);
+    expect(await replacement.invoiceSnapshot(operator, tenant, request)).toEqual(snapshot);
+    await expect(replacement.invoiceSnapshot(operator, tenant, { ...request, id: "new-snapshot" }))
+      .rejects.toThrow("COMMERCIAL_MARKET_ASSIGNMENT_REQUIRED");
+    expect((await replacement.list(operator, tenant, "invoice_snapshot")).items).toHaveLength(1);
   });
   it("persists immutable assessed snapshots across reconstruction, later identity/FX versions and corrections", async () => {
     const tenant = "snapshot-fixture";

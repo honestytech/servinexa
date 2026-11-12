@@ -1,7 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { createRequire } from "node:module";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import net from "node:net";
@@ -19,6 +18,15 @@ import {
 } from "./fixture-data.ts";
 import { omnichannelDemo } from "./omnichannel-demo.ts";
 import { studioProxy } from "./proxy.ts";
+
+const browserGrep = process.env.SERVINEXA_STUDIO_GREP;
+const browserProject = process.env.SERVINEXA_STUDIO_PROJECT;
+if (browserGrep) {
+  if (browserGrep.length > 1000) throw new Error("Browser selector is too long");
+  new RegExp(browserGrep);
+}
+if (browserProject && !["desktop", "mobile"].includes(browserProject))
+  throw new Error("Browser project must be desktop or mobile");
 
 const url = new URL(process.env.SERVINEXA_TEST_DATABASE_URL ?? "");
 if (
@@ -99,8 +107,10 @@ const control = new ControlPlane({
     epochClock,
   ),
 });
+const documentStorage = path.resolve("test-results/studio-documents");
+mkdirSync(documentStorage, { recursive: true });
 const documentDirectory = mkdtempSync(
-  path.join(tmpdir(), "servinexa-local-documents-"),
+  path.join(documentStorage, "servinexa-local-documents-"),
 );
 const documentFiles = new LocalDocumentFiles(documentDirectory);
 const documents = new PostgresPrivateDocuments(
@@ -317,6 +327,12 @@ try {
         "test",
         "--config",
         "playwright.studio.config.ts",
+        ...(browserGrep
+          ? ["--grep", browserGrep]
+          : []),
+        ...(browserProject
+          ? ["--project", browserProject]
+          : []),
       ],
       {
         env: {

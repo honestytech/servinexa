@@ -9,6 +9,8 @@ import { PostgresBillingRepository } from "../../apps/api/src/infrastructure/bil
 import { PostgresChannelStore } from "../../apps/api/src/infrastructure/channel-store.js";
 import { managedConversationMeter } from "../../apps/api/src/infrastructure/runtime-meter.js";
 import { PostgresWebsiteChatStore } from "../../apps/api/src/infrastructure/website-chat-store.js";
+import { PostgresUssdStore } from "../../apps/api/src/infrastructure/ussd-store.js";
+import type { UssdSession } from "../../apps/api/src/application/ussd.js";
 import { fixtureUrl, poolFor, prepare } from "./support.js";
 
 const identifier = () => randomBytes(16).toString("hex");
@@ -40,7 +42,10 @@ describe("atomic managed conversation admission on owned PostgreSQL", () => {
   afterAll(async () => {
     await pool?.end();
   });
-  async function fixture(changes: Partial<CommercialPlan> = {}) {
+  async function fixture(
+    changes: Partial<CommercialPlan> = {},
+    channel: "web_chat" | "ussd" = "web_chat",
+  ) {
     const tenant = identifier(),
       application = identifier(),
       draft = identifier(),
@@ -66,7 +71,7 @@ describe("atomic managed conversation admission on owned PostgreSQL", () => {
     );
     const bindingDocument = {
       id: binding,
-      channel: "web_chat",
+      channel,
       execution_mode: "production",
       enabled: true,
       version_id: version,
@@ -192,6 +197,96 @@ describe("atomic managed conversation admission on owned PostgreSQL", () => {
         )
       ).rows,
     ).toHaveLength(1);
+  });
+  it("meters one native USSD session atomically, not its turns or retries, and fences purged-session replay", async () => {
+    const f = await fixture({}, "ussd");
+    const store = new PostgresUssdStore(pool, () => f.clock.now, f.meter);
+    const id = identifier();
+    const row: UssdSession = {
+      id,
+      tenant_id: f.tenant,
+      application_id: f.application,
+      binding_id: f.binding,
+      version_id: f.session().version.id,
+      mobile_digest: "synthetic-phone-digest",
+      started_at: f.clock.now,
+      last_sequence: -1,
+      ended: false,
+      receipts: {},
+      simulation: {
+        id,
+        actor_id: "ussd.synthetic",
+        definition: "{}",
+        capabilities: "[]",
+        responses: {},
+        canvas: { positions: {}, names: {} },
+      },
+    };
+    await Promise.all(
+      Array.from({ length: 5 }, () =>
+        store.session(id, async (current, save) => save(current ?? row)),
+      ),
+    );
+    for (let turn = 0; turn < 3; turn++)
+      await store.session(id, async (current, save) => {
+        current!.last_sequence = turn;
+        current!.receipts[String(turn)] = {
+          digest: "synthetic-" + turn,
+          response: { USSD_BODY: "Owned turn", END_OF_SESSION: "FALSE" },
+        };
+        await save(current!, turn);
+        await save(current!, turn);
+      });
+    expect(await f.totals()).toMatchObject({
+      quantity: "1",
+      managed_quantity: "1",
+    });
+    expect((await f.usage()).items[0]).toMatchObject({
+      data: {
+        quantity: "1",
+        source: { channel: "ussd", conversation_id: id, surface: "channel" },
+      },
+    });
+    expect(await store.usage(f.tenant, f.application)).toEqual({
+      requests: "3",
+      sessions: "1",
+      response_characters: "30",
+      billing_enabled: true,
+    });
+    const other = { ...row, id: identifier(), receipts: {} };
+    await expect(
+      store.session(other.id, async (_current, save) => save(other)),
+    ).rejects.toMatchObject({ code: "BILLING_ALLOWANCE_EXHAUSTED" });
+    expect(
+      (
+        await pool.query("SELECT id FROM connect_ussd_sessions WHERE id=$1", [
+          other.id,
+        ])
+      ).rows,
+    ).toHaveLength(0);
+    const restarted = new PostgresUssdStore(pool, () => f.clock.now, f.meter);
+    await restarted.session(id, async (current, save) => save(current!));
+    const g = await fixture({}, "ussd");
+    const unreturned = {
+      ...row,
+      id: identifier(),
+      tenant_id: g.tenant,
+      application_id: g.application,
+      binding_id: g.binding,
+      version_id: g.session().version.id,
+      receipts: {},
+    };
+    const fresh = new PostgresUssdStore(pool, () => g.clock.now, g.meter);
+    await fresh.session(unreturned.id, async (_current, save) =>
+      save(unreturned),
+    );
+    await pool.query("DELETE FROM connect_ussd_sessions WHERE id=$1", [
+      unreturned.id,
+    ]);
+    await expect(
+      fresh.session(unreturned.id, async (_current, save) => save(unreturned)),
+    ).rejects.toMatchObject({ code: "CONVERSATION_EXPIRED" });
+    expect(await g.totals()).toMatchObject({ quantity: "1" });
   });
   it("commits first receipts with admission and rolls denied or invalid starts back", async () => {
     const f = await fixture(),

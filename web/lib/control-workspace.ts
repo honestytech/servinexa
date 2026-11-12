@@ -5,7 +5,6 @@ import {
   controlMessage,
 } from "@servinexa/api-client";
 import {
-  canonicalJson,
   importLegacyMenu,
   parseExperience,
   parseJson,
@@ -277,6 +276,9 @@ export class ControlWorkspace extends Api {
         ai_configured: false,
         production_allowed: onboarding.production_allowed === true,
         production_configured: onboarding.production_configured === true,
+        ...(identity.native_ussd_configured === true
+          ? { native_ussd_configured: true }
+          : {}),
         ...(identity.session_expires_at !== undefined
           ? { session_expires_at: identity.session_expires_at }
           : {}),

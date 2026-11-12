@@ -233,11 +233,11 @@ ABI/code/payload hashes fail closed. Three independently signed records are used
 | `servinexa.release/1`    | Enrolled release key authorizes exact publication ID/sequence, provenance digest, payload digest, package digest, ABI and delivery sequence; lease is at most seven days.                         |
 | `servinexa.renewal/1`    | The existing pinned root authorizes an exact enrollment-digest transition and exact release lease replacement; it cannot change identity, scope, code, delegate, publication or release sequence. |
 
-`HybridPayload` permits only a canonical experience and an **empty capability
-catalog**. Action nodes and capability references are rejected, even when
-correctly signed. This first runnable composition performs deterministic
-menu/collect/decision/end transitions, not HTTP/provider effects or production
-carrier execution. Exact installed dependency bytes are covered by the signed
+The managed issuer still defaults to a canonical experience and an **empty
+capability catalog**. Action nodes require the separate signed, bounded
+operator-machine operation grants described below; an ordinary publication or
+machine-supplied channel claim cannot enable them. This is not production
+carrier/end-user execution. Exact installed dependency bytes are covered by the signed
 package digest; the exact workflow is covered by `payloadDigest`. Provenance is
 a signed reference, not independent evidence that approval actually occurred.
 
@@ -311,6 +311,124 @@ The existing Studio `ExperienceDocument`/`StudioVersion` export stores canonical
 Runtime payload, preserving lossless numbers and excluding canvas. It does not
 export integrations, credentials, mock responses, sessions or approval records,
 and does not perform approval or signing.
+
+### Explicit operator-machine business operations
+
+The package can execute a bounded signed `generic_operation` using the existing
+canonical `TransitionEngine`, not a second workflow engine. This initial authority
+is **operator-machine only**: it does not authenticate a customer, phone owner,
+Web Chat user or telecom subscriber. No caller-supplied channel/context field can
+grant execution or waive verification. The signed `phonePolicy:
+not-applicable-machine` describes the absence of an end-user identity, not a
+phone-verification exemption. Human/channel execution must continue through its
+server-derived identity and verification policy; it is not supported by this
+machine command.
+
+An action payload must include at most 16 exact capability versions and one
+`operations` grant per capability. Grants pin operation ID/version, full capability
+digest (including input/output schemas), permission, approved machine public-key
+ID, exact local credential reference, HTTPS origin/public IPv4 addresses,
+POST path, request/response sizes (at most 64 KiB), and deadline (100–5,000 ms).
+Every capability/action requires confirmation. Unknown fields, alternative
+authority/phone policies, unregistered operations and permission/version changes
+are rejected. `hybridPayloadFromDocument(document, approvedOperations)` can
+project such an explicitly approved canonical document; its default still
+refuses capability documents.
+
+The current managed `HybridDeliveryService`/`ProductionService` deliberately
+remains capability-free. The local proof issues sandbox-only synthetic signed
+operation releases using its own in-memory fixture authority; it does not create
+a managed Production approval or silently bypass that gate. No production
+composition change is required or authorized by this package feature.
+
+Customer-side action configuration is an absolute **owner-private regular file**
+outside the immutable package:
+
+```text
+{
+  scope, payloadDigest,
+  resultKey: "<64 hex characters; independent local result-authentication key>",
+  machinePublicKey: "<approved Ed25519 public SPKI PEM>",
+  credentials: { "<exact signed credential reference>": "<absolute private file>" }
+}
+```
+
+Only exact approved credential references are allowed. Each credential file is
+owned by the runtime UID, has no group/other permissions, is bounded to 4 KiB
+and is opened without following a final symlink. Neither configuration, private
+machine keys nor credential values enter the signed release/archive or delivery
+requests. Preserve the independent result key across restarts/recovery.
+
+For an action-enabled installation, append `<private-actions.json>` to
+`start`, `step` and `status`. Start/step still never send HTTP. Confirmation must
+first produce the canonical pending invocation. Then:
+
+```text
+node <package>/runner.ts authorize <trust.json> <state.json> <private-actions.json> <private-machine-key.pem>
+node <package>/runner.ts execute   <trust.json> <state.json> <private-actions.json> <signed-proof.json>
+node <package>/runner.ts usage     <trust.json> <state.json> <private-actions.json> <private-machine-key.pem>
+```
+
+`authorize` returns a `proof` envelope; transfer that envelope unchanged to
+`signed-proof.json`. Alternatively an approved external machine signer can issue
+the same `servinexa.machine-action/1` contract. Its signature covers exact scope,
+enrollment, current release-envelope digest, invocation/request digests,
+monotonic command sequence and an at-most-60-second window. Proof generation
+does not reserve execution or make a network call.
+
+`execute` rechecks package/release/freshness/revocation, confirmation and proof,
+then validates input and all local configuration before fsyncing a one-send
+reservation. It reuses the existing `ConnectorClient` and `PinnedTransport`;
+the archive contains only these narrow transport adapters, not the API service.
+Normal execution rejects private/loopback/metadata destinations, uses original
+host certificate verification against pinned public IPv4 addresses, and never
+follows redirects. Inputs are serialized as values, never credential templates.
+Only bounded HTTP 200 JSON matching the exact output schema is terminal success.
+All ambiguous/invalid/oversized/nonterminal replies become **unknown**, never
+automatic retries or invented provider failures/success.
+
+The reservation is persisted before any possible send, and the authenticated
+result is persisted before applying it to the canonical engine. A process death
+after dispatch leaves an unknown fence; after explicit owned lock recovery,
+another fresh machine proof returns unknown without resending. Even reads are
+one-send in this initial composition. No reconciliation command can synthesize
+a successful business result: independent provider evidence and a separately
+governed reconciliation workflow would be needed. Unknown actions keep the
+checkpoint pinned and block release replacement. The retained invocation ledger
+is bounded to 1,024 entries; exhaustion refuses another dispatch.
+
+Each successfully persisted `start` also records **one conversation** event,
+not one event per HTTP action, step, result or retry. Random execution IDs prevent
+successive sessions from sharing invocation identities. Usage event IDs are
+stable and retained with the state; repeated `usage` returns the same machine-
+signed `servinexa.hybrid-usage/1` report without duplicates or entered values.
+The ledger is capped at 256 conversations and refuses another start rather than
+discarding unacknowledged evidence.
+
+These reports are explicitly **nonbillable telemetry**. They do not feed the
+central invoice ledger, settle customer overage, or enforce a central remote
+spend cap. No billable HTTP-action metric is invented. A future admitted usage
+collector must authenticate the enrolled signer, atomically deduplicate stable
+event IDs within tenant/app/environment/runtime/enrollment, acknowledge durable
+ingestion and apply the accepted contract's metric/period/rates before any
+invoice mutation. Restoring an old disk image still requires high-water
+reconciliation; local files cannot prove remote usage completeness.
+
+To retain an actual extracted-package HTTPS action/restart/usage proof:
+
+```sh
+SERVINEXA_HYBRID_ACTION_PROOF_OUTPUT=scripts/hybrid-artifacts/actions-proof-UNIQUE \
+  node --test tests/hybrid/actions.test.ts
+```
+
+The owned synthetic server verifies the real request and credential, returns a
+schema-valid or invalid response, and holds a request while its client process
+is killed. Separate package processes prove confirmation, machine-proof
+rejection, unknown fencing after restart and duplicate-free conversation
+telemetry. The injected loopback CA/transport is sandbox-fixture-only and has no
+CLI flag; normal CLI execution refuses that destination. Synthetic credential,
+action configuration and private-key files are removed from retained evidence.
+This is not customer-network or phone-verification acceptance.
 
 ### Expiry, revocation, rollback and recovery
 
@@ -567,7 +685,7 @@ Before customer installation or production qualification, separately qualify OS
 ownership/permissions, trusted clock, package authenticity distribution, key
 custody/rotation, crash/power-loss and backup recovery, journal/concurrency
 capacity, local secret storage, approved carrier bindings and authenticated
-provider routing. This single-checkpoint, capability-free fixture is **not**
+provider routing. This bounded single-checkpoint composition is **not**
 the existing PostgreSQL execution journal or a production substitute for its
 fencing/outbox/recovery semantics. Studio remains on GCP throughout.
 

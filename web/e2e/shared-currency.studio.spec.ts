@@ -250,8 +250,9 @@ test("JobAlert 4308 shares session currency and opens a compact phone dialog", a
   for (const name of ["Apply variable currency", "Remove variable currency"]) {
     const action = page.getByRole("button", { name, exact: true });
     const bounds = (await action.boundingBox())!;
-    expect(bounds.height).toBeGreaterThanOrEqual(44);
-    expect(bounds.width).toBeGreaterThanOrEqual(44);
+    const minimum = info.project.name === "mobile" ? 44 : 28;
+    expect(bounds.height).toBeGreaterThanOrEqual(minimum);
+    expect(bounds.width).toBeGreaterThanOrEqual(minimum);
     expect(bounds.y + bounds.height / 2).toBeCloseTo(
       inputBounds.y + inputBounds.height / 2,
       0,
@@ -277,7 +278,32 @@ test("JobAlert 4308 shares session currency and opens a compact phone dialog", a
   await page
     .getByLabel("Draft title", { exact: true })
     .fill("Shared currency " + info.project.name);
+  const saving = page.waitForResponse(
+    (response) =>
+      response.request().method() === "POST" &&
+      /\/control\/api\/studio\/apps\/[a-f0-9]+\/drafts$/.test(
+        new URL(response.url()).pathname,
+      ),
+  );
   await page.getByRole("button", { name: "Save draft", exact: true }).click();
+  const saved = await saving;
+  expect(saved.status()).toBe(201);
+  const draft = await saved.json();
+  const persisted = await page.request.get(saved.url(), {
+    headers: {
+      Authorization: `Bearer ${process.env.SERVINEXA_STUDIO_ADMIN_TOKEN}`,
+    },
+  });
+  expect(persisted.status()).toBe(200);
+  const storedDraft = (await persisted.json()).items.find(
+    (item: { id: string }) => item.id === draft.id,
+  );
+  expect(storedDraft).toBeDefined();
+  const definition = JSON.parse(storedDraft.definition);
+  expect(definition.variables[variable].default).toBe("JobAlert");
+  expect(definition.messages[definition.nodes.welcome.message]).toBe(
+    "Bienvenue sur {" + variable + "} ({currency})",
+  );
   await expect(
     page.getByRole("listitem", {
       name: "Draft saved. Nothing has been published.",

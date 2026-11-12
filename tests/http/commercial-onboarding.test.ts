@@ -30,6 +30,9 @@ import { createApp } from "../../apps/api/src/app.js";
 import { registerCommercialOnboarding } from "../../apps/api/src/http/commercial-onboarding.js";
 import { ControlRejected } from "../../apps/api/src/application/control-policy.js";
 import { syntheticCommercialPolicy } from "./billing-invoice-fixture.js";
+import { invoiceBasisFixture } from "./billing-invoice-fixture.js";
+import { marketCatalogFixture } from "./commercial-market-fixture.js";
+import { commercialPolicyConfiguration } from "../../apps/api/src/config/commercial-policy.js";
 
 class MemoryCommercial implements CommercialRepository {
   records = new Map<string, CommercialRecord>();
@@ -277,6 +280,38 @@ function fixture() {
 }
 
 describe("workspace commercial onboarding", () => {
+  it("uses exact assigned market qualification in the onboarding constructor and rejects cross-market provider choices", async () => {
+    const f = fixture();
+    const basis = invoiceBasisFixture();
+    basis.currency = profile.currency;
+    basis.minor_unit_exponent = profile.minor_unit_exponent;
+    basis.buyer.jurisdiction = profile.jurisdiction;
+    basis.tax.treatment = profile.tax_treatment;
+    basis.payment_terms = profile.payment_terms;
+    const catalog = marketCatalogFixture(basis, {
+      revision: 1, legal_name: profile.legal_name, billing_address: profile.billing_address,
+      jurisdiction: profile.jurisdiction, currency: profile.currency,
+      minor_unit_exponent: profile.minor_unit_exponent, tax_treatment: profile.tax_treatment,
+      payment_terms: profile.payment_terms, runtime_placement: profile.runtime_placement,
+      contract_refs: profile.contract_refs,
+    });
+    const policies = commercialPolicyConfiguration(catalog);
+    f.ports.commercialPolicy = policies.commercialPolicy!;
+    const service = new CommercialOnboardingService(f.ports);
+    await service.configure(operator, "workspace", profile);
+    const offer = await service.publishOffer(operator, "workspace", f.offer);
+    expect(offer.eligibility_approval?.policy_version).toBe('["synthetic-market-v1","synthetic-commercial-v1"]');
+    await service.accept(admin, "workspace", { revision: 2, offer_id: f.offer.id });
+    const qualification = catalog.profiles[0]!.commercial!.qualifications[0]!;
+    qualification.scope[0]!.provider = "different-provider";
+    qualification.provider_asset_ownership = "customer";
+    catalog.profiles[0]!.commercial!.markets[0]!.provider = "different-provider";
+    f.ports.commercialPolicy = commercialPolicyConfiguration(catalog).commercialPolicy!;
+    await expect(service.activate(operator, "workspace", f.activation)).rejects.toThrow("COMMERCIAL_MARKET_PROFILE_MISMATCH");
+    expect((await f.billing.status(operator, "workspace")).entitlement).toBeNull();
+    f.ports.commercialPolicy = policies.commercialPolicy!;
+    expect((await service.activate(operator, "workspace", f.activation)).phase).toBe("completed");
+  });
   it("fails closed before publishing or activating unqualified commercial terms without changing historical reads or suspension", async () => {
     const f = fixture();
     delete f.ports.commercialPolicy;

@@ -64,7 +64,7 @@ export interface ManagedConversation {
   binding_id: string;
   version_id: string;
   conversation_id: string;
-  channel: "web_chat" | "whatsapp";
+  channel: "web_chat" | "whatsapp" | "ussd";
   surface: "channel" | "website";
 }
 export interface BillingUsageTotals {

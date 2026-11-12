@@ -120,7 +120,7 @@ export interface UssdSessionStore {
     requests: string;
     sessions: string;
     response_characters: string;
-    billing_enabled: false;
+    billing_enabled: boolean;
   }>;
 }
 export interface UssdOptions {
@@ -132,6 +132,14 @@ export interface UssdOptions {
   isCredential: (value: string) => boolean;
   ttlSeconds: number;
   maxTurns: number;
+  production?: {
+    authorize: <T>(
+      publication: UssdPublication,
+      work: () => Promise<T>,
+      admitted: boolean,
+    ) => Promise<T>;
+    runtime: (binding: string) => StudioRuntime;
+  };
 }
 export function renderUssd(
   interaction: Interaction,
@@ -202,7 +210,7 @@ export class CanonicalUssd {
     source: { service_key: string; version_id: string; name: string },
   ) {
     if (
-      !actor.development ||
+      (!actor.development && !this.options.production) ||
       !/^[0-9]{1,16}$/.test(source.service_key) ||
       !source.name.trim() ||
       source.name.length > 120 ||
@@ -218,20 +226,31 @@ export class CanonicalUssd {
         );
         if (!version) throw new ControlRejected(404, "NOT_FOUND");
         const document = this.options.control.document(version);
-        const responses = exactMockResponses(workspace, document.capabilities);
+        const responses = actor.development
+          ? exactMockResponses(workspace, document.capabilities)
+          : {};
         const binding: ChannelBinding = {
           id: this.options.control.options.newId(),
           name: source.name.trim(),
           channel: "ussd",
-          enabled: false,
-          local_active: true,
+          enabled: !actor.development,
+          ...(actor.development ? { local_active: true as const } : {}),
+          ...(!actor.development
+            ? { execution_mode: "production" as const }
+            : {}),
           version_id: version.id,
           service_key: source.service_key,
           responses,
         };
         workspace.bindings.unshift(binding);
         workspace.audit.unshift(
-          this.options.control.audit(actor, "ussd.bound.local", binding.id),
+          this.options.control.audit(
+            actor,
+            actor.development
+              ? "ussd.bound.local"
+              : "ussd.bound.production_candidate",
+            binding.id,
+          ),
         );
         return binding;
       },
@@ -264,11 +283,10 @@ export class CanonicalUssd {
         version_id: session.sandbox?.version_id ?? session.version_id,
         last_sequence: session.last_sequence,
         ended: session.ended,
-        ...(await this.options.runtime.run(
-          this.#actor(session),
-          session.simulation,
-          "get",
-        )),
+        ...(await (
+          this.options.production?.runtime(session.binding_id) ??
+          this.options.runtime
+        ).run(this.#actor(session), session.simulation, "get")),
       };
     });
   }
@@ -277,11 +295,14 @@ export class CanonicalUssd {
       actor_id: session.simulation.actor_id,
       tenant_id: session.tenant_id,
       role: "editor",
-      development: true,
-      production_allowed: false,
+      development: !this.options.production,
+      production_allowed: !!this.options.production && !session.sandbox,
+      ...(this.options.production
+        ? { session_expires_at: session.started_at + this.options.ttlSeconds }
+        : {}),
     };
   }
-  async process(tenant: string, source: unknown) {
+  async process(routing: string, source: unknown) {
     const fields = validateUssd(source);
     if (
       this.options.isCredential(fields.USSD_BODY) ||
@@ -291,10 +312,11 @@ export class CanonicalUssd {
     )
       throw new UssdFault(400, "Credentials cannot be submitted as USSD input");
     const publication = await this.options.store.resolve(
-      tenant,
+      routing,
       fields.SERVICE_KEY,
     );
     if (!publication) throw new UssdFault(404, "Unknown USSD short code");
+    const tenant = publication.tenant_id;
     const id = this.options.identify(
       "session",
       publication.binding.id + ":" + fields.SESSION_ID,
@@ -302,215 +324,234 @@ export class CanonicalUssd {
     const digest = this.options.identify("request", canonicalJson(fields)),
       sequence = Number(fields.SEQUENCE);
     return this.options.store.session(id, async (existing, save) => {
-      try {
-        await this.options.control.lifecycle.assertServing(
-          tenant,
-          publication.application_id,
-          existing?.version_id ?? publication.version.id,
-          !!existing,
-        );
-      } catch (error) {
+      const process = async () => {
+        try {
+          await this.options.control.lifecycle.assertServing(
+            tenant,
+            publication.application_id,
+            existing?.version_id ?? publication.version.id,
+            !!existing,
+          );
+        } catch (error) {
+          if (
+            error instanceof ControlRejected &&
+            ["APP_PAUSED", "APP_UNPUBLISHED"].includes(error.code)
+          )
+            throw new UssdFault(
+              409,
+              error.code === "APP_PAUSED"
+                ? "This app or version is paused; new sessions are unavailable"
+                : "This app or version is unpublished; sessions are unavailable",
+            );
+          throw error;
+        }
+        let session = existing;
+        const mobile = this.options.identify("mobile", fields.MOBILE_NUMBER);
+        if (!session) {
+          if (sequence !== 0 || fields.USSD_BODY !== "")
+            throw new UssdFault(
+              409,
+              "Start a new session with SEQUENCE=0 and empty USSD_BODY",
+            );
+          const selected = !this.options.production
+            ? await this.options.control.testerRouting.select(
+                tenant,
+                publication.application_id,
+                publication.binding,
+                fields.MOBILE_NUMBER,
+              )
+            : undefined;
+          session = {
+            id,
+            tenant_id: tenant,
+            application_id: publication.application_id,
+            binding_id: publication.binding.id,
+            mobile_digest: mobile,
+            version_id: publication.version.id,
+            ...(selected
+              ? {
+                  sandbox: {
+                    application_id: selected.application_id,
+                    version_id: selected.version.id,
+                    revision: selected.revision,
+                  },
+                }
+              : {}),
+            started_at: this.options.clock(),
+            last_sequence: -1,
+            ended: false,
+            receipts: {},
+            simulation: {
+              ...(selected?.version ?? publication.version),
+              id,
+              actor_id:
+                "ussd." + this.options.identify("actor", id + ":" + mobile),
+              responses:
+                selected?.responses ?? publication.binding.responses ?? {},
+              context: this.options.control.testerRouting.context(
+                tenant,
+                publication.application_id,
+                publication.binding,
+                fields.MOBILE_NUMBER,
+                id,
+              ),
+            },
+          };
+          await save(session);
+        }
+        if (session.mobile_digest !== mobile)
+          throw new UssdFault(
+            409,
+            "Session belongs to a different mobile number",
+          );
         if (
-          error instanceof ControlRejected &&
-          ["APP_PAUSED", "APP_UNPUBLISHED"].includes(error.code)
+          (this.options.production &&
+            session.version_id !== publication.version.id) ||
+          session.tenant_id !== publication.tenant_id ||
+          session.application_id !== publication.application_id ||
+          session.binding_id !== publication.binding.id
+        )
+          throw new UssdFault(409, "Publication changed; start a new session");
+        if (session.sandbox)
+          await this.options.control.lifecycle.assertServing(
+            tenant,
+            session.sandbox.application_id,
+            session.sandbox.version_id,
+            true,
+            "sandbox",
+          );
+        if (
+          this.options.clock() - session.started_at >=
+          this.options.ttlSeconds
+        )
+          throw new UssdFault(409, "Session expired; start a new session");
+        const previous = session.receipts[String(sequence)];
+        if (previous) {
+          if (previous.digest !== digest)
+            throw new UssdFault(
+              409,
+              "SEQUENCE was already used for a different request",
+            );
+          return { id, response: previous.response };
+        }
+        if (sequence !== session.last_sequence + 1)
+          throw new UssdFault(409, "SEQUENCE must increase by one");
+        if (session.ended)
+          throw new UssdFault(
+            409,
+            "Session is already closed; start a new session",
+          );
+        if (sequence >= this.options.maxTurns)
+          throw new UssdFault(409, "Channel session turn limit reached");
+        if (
+          session.prepared &&
+          (session.prepared.sequence !== sequence ||
+            session.prepared.digest !== digest)
         )
           throw new UssdFault(
             409,
-            error.code === "APP_PAUSED"
-              ? "This app or version is paused; new sessions are unavailable"
-              : "This app or version is unpublished; sessions are unavailable",
+            "This sequence is processing a different request",
           );
-        throw error;
-      }
-      let session = existing;
-      const mobile = this.options.identify("mobile", fields.MOBILE_NUMBER);
-      if (!session) {
-        if (sequence !== 0 || fields.USSD_BODY !== "")
-          throw new UssdFault(
-            409,
-            "Start a new session with SEQUENCE=0 and empty USSD_BODY",
-          );
-        const selected = await this.options.control.testerRouting.select(
-          tenant,
-          publication.application_id,
-          publication.binding,
-          fields.MOBILE_NUMBER,
-        );
-        session = {
-          id,
-          tenant_id: tenant,
-          application_id: publication.application_id,
-          binding_id: publication.binding.id,
-          mobile_digest: mobile,
-          version_id: publication.version.id,
-          ...(selected
-            ? {
-                sandbox: {
-                  application_id: selected.application_id,
-                  version_id: selected.version.id,
-                  revision: selected.revision,
-                },
-              }
-            : {}),
-          started_at: this.options.clock(),
-          last_sequence: -1,
-          ended: false,
-          receipts: {},
-          simulation: {
-            ...(selected?.version ?? publication.version),
-            id,
-            actor_id:
-              "ussd." + this.options.identify("actor", id + ":" + mobile),
-            responses:
-              selected?.responses ?? publication.binding.responses ?? {},
-            context: this.options.control.testerRouting.context(
-              tenant,
-              publication.application_id,
-              publication.binding,
-              fields.MOBILE_NUMBER,
-              id,
-            ),
-          },
-        };
-        await save(session);
-      }
-      if (session.mobile_digest !== mobile)
-        throw new UssdFault(
-          409,
-          "Session belongs to a different mobile number",
-        );
-      if (session.sandbox)
-        await this.options.control.lifecycle.assertServing(
-          tenant,
-          session.sandbox.application_id,
-          session.sandbox.version_id,
-          true,
-          "sandbox",
-        );
-      if (this.options.clock() - session.started_at >= this.options.ttlSeconds)
-        throw new UssdFault(409, "Session expired; start a new session");
-      const previous = session.receipts[String(sequence)];
-      if (previous) {
-        if (previous.digest !== digest)
-          throw new UssdFault(
-            409,
-            "SEQUENCE was already used for a different request",
-          );
-        return { id, response: previous.response };
-      }
-      if (sequence !== session.last_sequence + 1)
-        throw new UssdFault(409, "SEQUENCE must increase by one");
-      if (session.ended)
-        throw new UssdFault(
-          409,
-          "Session is already closed; start a new session",
-        );
-      if (sequence >= this.options.maxTurns)
-        throw new UssdFault(409, "Channel session turn limit reached");
-      if (
-        session.prepared &&
-        (session.prepared.sequence !== sequence ||
-          session.prepared.digest !== digest)
-      )
-        throw new UssdFault(
-          409,
-          "This sequence is processing a different request",
-        );
-      const actor = this.#actor(session);
-      let view = await openChannelView(
-        this.options.runtime,
-        actor,
-        session.simulation,
-      );
-      let invalid = false;
-      if (!session.prepared) {
-        const prepared: NonNullable<UssdSession["prepared"]> = {
-          sequence,
-          digest,
-          revision: view.revision,
-        };
-        const interaction = view.outcome.interaction;
-        if (sequence > 0 && fields.END_OF_SESSION === "FALSE") {
-          if (interaction.type === "menu") {
-            const index = /^[1-9][0-9]*$/.test(fields.USSD_BODY)
-              ? Number(fields.USSD_BODY) - 1
-              : -1;
-            const reserved = interaction.choices.find(
-              (item) =>
-                item.id === fields.USSD_BODY && isNavigationChoice(item),
-            );
-            const choice =
-              reserved ??
-              (interaction.choices.every((item) => /^[0-9]+$/.test(item.id))
-                ? interaction.choices.find(
-                    (item) => item.id === fields.USSD_BODY,
-                  )
-                : interaction.choices[index]);
-            let invalidChoice = "invalid_input";
-            while (
-              interaction.choices.some((choice) => choice.id === invalidChoice)
-            )
-              invalidChoice += "_";
-            prepared.event = canonicalJson({
-              type: "selection",
-              choice_id: choice?.enabled ? choice.id : invalidChoice,
-            });
-          } else if (interaction.type === "collect") {
-            let value: unknown = fields.USSD_BODY;
-            if (interaction.input_schema.type !== "string") {
-              try {
-                value = parseJson(fields.USSD_BODY);
-              } catch {
-                value = fields.USSD_BODY;
-              }
-            }
-            prepared.event = canonicalJson({ type: "value", value });
-          } else if (interaction.type === "confirmation") {
-            if (fields.USSD_BODY === "1")
-              prepared.confirm_digest =
-                view.outcome.state.pending!.request.input_digest;
-            else
-              prepared.event = canonicalJson({
-                type: "confirmation",
-                confirmed: false,
-              });
-            if (!["1", "2"].includes(fields.USSD_BODY))
+        const actor = this.#actor(session);
+        const runtime =
+          this.options.production?.runtime(session.binding_id) ??
+          this.options.runtime;
+        let view = await openChannelView(runtime, actor, session.simulation);
+        let invalid = false;
+        if (!session.prepared) {
+          const prepared: NonNullable<UssdSession["prepared"]> = {
+            sequence,
+            digest,
+            revision: view.revision,
+          };
+          const interaction = view.outcome.interaction;
+          if (sequence > 0 && fields.END_OF_SESSION === "FALSE") {
+            if (interaction.type === "menu") {
+              const index = /^[1-9][0-9]*$/.test(fields.USSD_BODY)
+                ? Number(fields.USSD_BODY) - 1
+                : -1;
+              const reserved = interaction.choices.find(
+                (item) =>
+                  item.id === fields.USSD_BODY && isNavigationChoice(item),
+              );
+              const choice =
+                reserved ??
+                (interaction.choices.every((item) => /^[0-9]+$/.test(item.id))
+                  ? interaction.choices.find(
+                      (item) => item.id === fields.USSD_BODY,
+                    )
+                  : interaction.choices[index]);
+              let invalidChoice = "invalid_input";
+              while (
+                interaction.choices.some(
+                  (choice) => choice.id === invalidChoice,
+                )
+              )
+                invalidChoice += "_";
               prepared.event = canonicalJson({
                 type: "selection",
-                choice_id: "invalid_input",
+                choice_id: choice?.enabled ? choice.id : invalidChoice,
               });
+            } else if (interaction.type === "collect") {
+              let value: unknown = fields.USSD_BODY;
+              if (interaction.input_schema.type !== "string") {
+                try {
+                  value = parseJson(fields.USSD_BODY);
+                } catch {
+                  value = fields.USSD_BODY;
+                }
+              }
+              prepared.event = canonicalJson({ type: "value", value });
+            } else if (interaction.type === "confirmation") {
+              if (fields.USSD_BODY === "1")
+                prepared.confirm_digest =
+                  view.outcome.state.pending!.request.input_digest;
+              else
+                prepared.event = canonicalJson({
+                  type: "confirmation",
+                  confirmed: false,
+                });
+              if (!["1", "2"].includes(fields.USSD_BODY))
+                prepared.event = canonicalJson({
+                  type: "selection",
+                  choice_id: "invalid_input",
+                });
+            }
           }
+          session.prepared = prepared;
+          // Persist the original event/revision before journal commitment: restart cannot manufacture a new turn.
+          await save(session);
         }
-        session.prepared = prepared;
-        // Persist the original event/revision before journal commitment: restart cannot manufacture a new turn.
-        await save(session);
-      }
-      const prepared = session.prepared;
-      if (fields.END_OF_SESSION === "FALSE") {
-        const result = await executeChannelTurn(
-          this.options.runtime,
-          actor,
-          session.simulation,
-          prepared,
-          this.options.identify("turn", id + ":" + sequence),
-        );
-        view = result.view;
-        invalid = result.invalid;
-      }
-      const response: UssdResponse =
-        fields.END_OF_SESSION === "TRUE"
-          ? { USSD_BODY: "Session closed.", END_OF_SESSION: "TRUE" }
-          : renderUssd(
-              view.outcome.interaction,
-              invalid,
-              view.outcome.state.pending?.request.inputs,
-            );
-      session.last_sequence = sequence;
-      session.ended = response.END_OF_SESSION === "TRUE";
-      session.receipts[String(sequence)] = { digest, response };
-      delete session.prepared;
-      await save(session, sequence);
-      return { id, response };
+        const prepared = session.prepared;
+        if (fields.END_OF_SESSION === "FALSE") {
+          const result = await executeChannelTurn(
+            runtime,
+            actor,
+            session.simulation,
+            prepared,
+            this.options.identify("turn", id + ":" + sequence),
+          );
+          view = result.view;
+          invalid = result.invalid;
+        }
+        const response: UssdResponse =
+          fields.END_OF_SESSION === "TRUE"
+            ? { USSD_BODY: "Session closed.", END_OF_SESSION: "TRUE" }
+            : renderUssd(
+                view.outcome.interaction,
+                invalid,
+                view.outcome.state.pending?.request.inputs,
+              );
+        session.last_sequence = sequence;
+        session.ended = response.END_OF_SESSION === "TRUE";
+        session.receipts[String(sequence)] = { digest, response };
+        delete session.prepared;
+        await save(session, sequence);
+        return { id, response };
+      };
+      return this.options.production
+        ? this.options.production.authorize(publication, process, !!existing)
+        : process();
     });
   }
 }

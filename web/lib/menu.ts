@@ -17,6 +17,7 @@ export interface Identity {
   ai_credits?: number;
   production_allowed?: boolean;
   production_configured?: boolean;
+  native_ussd_configured?: true;
   customer: { id: string; name: string };
 }
 export interface Application {

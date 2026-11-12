@@ -257,6 +257,12 @@ The shared protected file adapter and exact injection properties are documented
 under [assessed invoice snapshots](usage-cost-policy.md#assessed-invoice-snapshots-local-source-not-issued-invoices).
 An explicit unapproved configuration is not an approval and does not prevent
 unrelated existing serving.
+The [governed market-profile catalog](usage-cost-policy.md#governed-market-profile-catalog)
+adds exact workspace/application/environment assignments for multiple independently
+reviewed seller/currency/FX/tax/provider/retention profiles. Existing single-policy
+configuration remains supported. A new market does not require making one global
+seller, provider, currency or tax rule universal; absent approval simply leaves
+that scope unavailable.
 
 ## 7. Launch checklist
 

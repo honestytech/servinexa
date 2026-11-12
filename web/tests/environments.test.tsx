@@ -80,10 +80,12 @@ function backend({
   role = "admin",
   empty = false,
   promotionError = "",
+  native = false,
 }: {
   role?: "admin" | "editor" | "viewer";
   empty?: boolean;
   promotionError?: string;
+  native?: boolean;
 } = {}) {
   let promoted = false;
   const fetcher = vi.fn(async (url: string, init: RequestInit) => {
@@ -98,7 +100,10 @@ function backend({
     if (path === "/billing/config")
       data = { configured: false, collection_enabled: false };
     else if (path === "/studio/sandbox-usage") data = null;
-    else if (path === "/platform/me") data = { tenant_id: tenant, role };
+    else if (path === "/platform/me") data = {
+      tenant_id: tenant, role,
+      ...(native ? { native_ussd_configured: true } : {}),
+    };
     else if (path === "/platform/onboarding")
       data = {
         profile: { name: "Synthetic customer" },
@@ -130,6 +135,9 @@ function backend({
     else if (path === `/connect/apps/${productionId}/bindings`) data = page([]);
     else if (path === `/studio/apps/${appId}/versions`)
       data = page([published]);
+    else if (path === `/studio/apps/${productionId}/versions`)
+      data = page([{ ...published, application_id: productionId }]);
+    else if (path === `/studio/apps/${productionId}/drafts`) data = page([]);
     else if (path === `/studio/apps/${appId}/drafts`) {
       data =
         method === "POST"
@@ -142,6 +150,8 @@ function backend({
             }
           : page([]);
     } else if (path === `/studio/apps/${appId}/usage`)
+      data = { requests: "0", sessions: "0" };
+    else if (path === `/studio/apps/${productionId}/usage`)
       data = { requests: "0", sessions: "0" };
     else if (path === `/studio/apps/${appId}/audit`) data = page([]);
     else if (path === `/studio/apps/${productionId}/audit`)
@@ -227,6 +237,28 @@ function navigate(name: string) {
 }
 
 describe("canonical sandbox and production workspace", () => {
+  it.each([false, true])("shows native candidate controls only for explicit API capability, never Production simulation (%s)", async (native) => {
+    const fetcher = backend({ native });
+    await login();
+    fireEvent.change(screen.getByRole("combobox", { name: "Environment" }), {
+      target: { value: "production" },
+    });
+    fireEvent.click(await screen.findByRole("button", {
+      name: "Open workspace for Legacy production",
+    }));
+    await screen.findByRole("navigation", { name: "Main navigation" });
+    await waitFor(() => expect(
+      screen.getByRole("button", { name: "Refresh data" }),
+    ).toBeEnabled());
+    navigate("Applications & Actions");
+    const heading = screen.queryByRole("heading", {
+      name: "Native USSD · release candidate",
+    });
+    if (native) expect(heading).toBeVisible();
+    else expect(heading).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Start USSD session" })).not.toBeInTheDocument();
+    expect(fetcher.mock.calls.filter(([, init]) => init.method === "POST")).toHaveLength(0);
+  });
   it("keeps a dirty canvas intact when inspecting workspace billing and Sandbox limits", async () => {
     const fetcher = backend();
     await login();

@@ -17,7 +17,7 @@ test("top navigation stays organized in English and French across desktop, table
   await page.emulateMedia({ reducedMotion: "reduce" });
   const widths =
     testInfo.project.name === "desktop"
-      ? [1440, 1280, 1210, 1024]
+      ? [1600, 1473, 1440, 1280, 1210, 1024]
       : [768, 390, 320];
   for (const language of ["en", "fr"]) {
     await page.goto("/");
@@ -41,6 +41,7 @@ test("top navigation stays organized in English and French across desktop, table
         name: language === "en" ? "Close navigation" : "Fermer la navigation",
         exact: true,
       });
+      if (width === 1600) await expect(toggle).not.toBeVisible();
       if (await close.isVisible()) await close.click();
       const collapsed = await toggle.isVisible();
       if (collapsed) {

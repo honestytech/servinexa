@@ -2265,13 +2265,15 @@ export default function Dashboard({
                 </>
               ) : api instanceof ControlWorkspace ? (
                 <>
-                  {!production && (
+                  {(!production || identity.native_ussd_configured === true) && (
                     <CanonicalUssdPanel
+                      key={"ussd." + application.id}
                       client={api.control}
                       appId={application.id}
                       versions={controlVersions}
                       publisher={publishable}
                       editable={editable}
+                      native={identity.native_ussd_configured === true}
                       onBound={(binding) =>
                         appUpdated({
                           ...application,
