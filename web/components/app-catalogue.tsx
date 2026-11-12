@@ -117,6 +117,7 @@ function CreateAppDialog({
     variables: {},
     nodes: {
       [starterIds.welcome]: {
+        name: ui("Welcome step"),
         title: welcome,
         end_of_session: false,
         choices: [
@@ -129,6 +130,7 @@ function CreateAppDialog({
         ],
       },
       [starterIds.goodbye]: {
+        name: ui("Goodbye step"),
         title: goodbye,
         end_of_session: true,
         choices: [],

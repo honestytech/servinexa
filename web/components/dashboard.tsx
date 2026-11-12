@@ -46,6 +46,11 @@ import {
   Redo2,
 } from "lucide-react";
 import { useEditHistory } from "../lib/use-edit-history";
+import {
+  clearWorkspaceRecovery,
+  readWorkspaceRecovery,
+  saveWorkspaceRecovery,
+} from "../lib/workspace-recovery";
 import { canvasDefinition } from "../lib/canvas-editing";
 import { Api, errorMessage } from "../lib/api";
 import {
@@ -222,6 +227,7 @@ export default function Dashboard({
   const [error, setError] = useState("");
   const setNotice = useNotification();
   const [dirty, setDirty] = useState(false);
+  const [recoveryUnavailable, setRecoveryUnavailable] = useState(false);
   const navigation = useWorkspaceNavigation();
   const { mobileOpen, setMobileOpen, sidebarCollapsed, isMobile } = navigation;
   const studio = useRef<HTMLDivElement>(null);
@@ -344,13 +350,13 @@ export default function Dashboard({
       )
       .then(async (credential) => {
         if (!credential || !active) return;
+        const generation = ++session.current;
         const client = canonical
           ? new ControlWorkspace(credential)
           : new Api(credential);
         const me = await client.request<Identity>("/me");
-        if (active) {
-          setApi(client);
-          setIdentity(me);
+        if (active && generation === session.current) {
+          await connectWorkspace(client, me);
         }
       })
       .catch((err) => {
@@ -364,13 +370,39 @@ export default function Dashboard({
     if (identity?.session_expires_at === undefined) return;
     const timer = setTimeout(
       () => {
-        clearSession();
+        clearSession(true);
         setError("Your session expired. Sign in again.");
       },
       Math.max(0, identity.session_expires_at * 1000 - Date.now()),
     );
     return () => clearTimeout(timer);
   }, [identity?.session_expires_at]);
+  useEffect(() => {
+    if (!canonical || !identity?.actor_id || !application) return;
+    setRecoveryUnavailable(
+      !saveWorkspaceRecovery({
+        tenantId: identity.customer.id,
+        actorId: identity.actor_id,
+        applicationId: application.id,
+        baseVersion,
+        selected,
+        title: draftTitle,
+        generic,
+        ...((dirty || loadedDraft) && experience ? { experience } : {}),
+      }),
+    );
+  }, [
+    canonical,
+    identity,
+    application,
+    baseVersion,
+    selected,
+    draftTitle,
+    generic,
+    dirty,
+    loadedDraft,
+    experience,
+  ]);
   useEffect(() => {
     document.getElementById("page-title")?.focus();
   }, [page, application?.id, identity?.customer.id]);
@@ -397,6 +429,7 @@ export default function Dashboard({
     setMobileOpen(false);
   }
   function resetWorkspace() {
+    clearWorkspaceRecovery();
     setRecordTotals({});
     setLoadedDraft(null);
     setMenu(null);
@@ -585,9 +618,58 @@ export default function Dashboard({
           "Customer identity is missing from /me. Sign in with a customer-associated token.",
         );
       if (generation !== session.current) return;
-      setApi(client);
-      setIdentity(me);
+      await connectWorkspace(client, me);
       setToken("");
+    } catch (err) {
+      if (generation === session.current) setError(errorMessage(err));
+    } finally {
+      if (generation === session.current) setBusy(null);
+    }
+  }
+  async function connectWorkspace(client: Api, me: Identity) {
+    const generation = session.current;
+    const recovery = canonical ? readWorkspaceRecovery(me) : null;
+    setApi(client);
+    setIdentity(me);
+    if (!recovery) return;
+    setBusy("recover");
+    try {
+      const app = await client.request<Application>(
+        `/apps/${recovery.applicationId}`,
+      );
+      if (generation !== session.current) return;
+      if (app.customer_id !== me.customer.id)
+        throw new Error(
+          "The selected application is unavailable in this tenant.",
+        );
+      const scoped = client.forApplication(app.id);
+      const publication = await scoped.request<Publication>("/menu");
+      if (generation !== session.current) return;
+      const document = recovery.experience;
+      const recoveredMenu = document ? displayMenu(document) : publication.menu;
+      resetWorkspace();
+      setApi(scoped);
+      setApplication(app);
+      setEnvironment(appEnvironment(app));
+      setMenu(recoveredMenu);
+      setExperience(document ?? publication.experience ?? null);
+      setGeneric(document ? recovery.generic : (publication.generic ?? false));
+      setBaseVersion(document ? recovery.baseVersion : publication.version);
+      setLiveVersion(publication.version);
+      setSelected(
+        recoveredMenu.nodes[recovery.selected]
+          ? recovery.selected
+          : recoveredMenu.start,
+      );
+      setDraftTitle(recovery.title);
+      setDirty(!!document);
+      setPage(document ? "studio" : "overview");
+      setNotice(
+        document
+          ? "Your working copy was restored. Save a draft to keep it permanently."
+          : "Workspace reopened. Your saved apps and drafts are unchanged.",
+      );
+      void refreshData(scoped, generation);
     } catch (err) {
       if (generation === session.current) setError(errorMessage(err));
     } finally {
@@ -613,7 +695,8 @@ export default function Dashboard({
     }
     if (generation === session.current) clearSession();
   }
-  function clearSession() {
+  function clearSession(preserveWorkingCopy = false) {
+    if (!preserveWorkingCopy) clearWorkspaceRecovery();
     requestedApplication.current = "";
     setRecordTotals({});
     setLoadedDraft(null);
@@ -632,6 +715,7 @@ export default function Dashboard({
     setApplication(null);
     setEnvironment("sandbox");
     setSettingsDirty(false);
+    setRecoveryUnavailable(false);
     setOnboardingOpen(false);
     setOverview(null);
     setDrafts(null);
@@ -1486,6 +1570,13 @@ export default function Dashboard({
               )}
             </MessageBar>
           )}
+          {recoveryUnavailable && (
+            <MessageBar role="status">
+              {ui(
+                "Browser recovery is unavailable. Save your draft before your session expires.",
+              )}
+            </MessageBar>
+          )}
           {hasPendingCapability && (
             <MessageBar role="status">
               {ui(
@@ -2266,7 +2357,8 @@ export default function Dashboard({
                 </>
               ) : api instanceof ControlWorkspace ? (
                 <>
-                  {(!production || identity.native_ussd_configured === true) && (
+                  {(!production ||
+                    identity.native_ussd_configured === true) && (
                     <CanonicalUssdPanel
                       key={"ussd." + application.id}
                       client={api.control}
@@ -2289,15 +2381,16 @@ export default function Dashboard({
                     versions={controlVersions}
                     publisher={publishable}
                   />
-                  {production && identity.native_whatsapp_configured === true && (
-                    <NativeWhatsAppCandidate
-                      key={"whatsapp." + application.id}
-                      client={api.control}
-                      appId={application.id}
-                      versions={controlVersions}
-                      publisher={publishable}
-                    />
-                  )}
+                  {production &&
+                    identity.native_whatsapp_configured === true && (
+                      <NativeWhatsAppCandidate
+                        key={"whatsapp." + application.id}
+                        client={api.control}
+                        appId={application.id}
+                        versions={controlVersions}
+                        publisher={publishable}
+                      />
+                    )}
                 </>
               ) : (
                 <IntegrationsEditor

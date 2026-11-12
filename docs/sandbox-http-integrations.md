@@ -8,6 +8,16 @@ single action or an immutable published multi-step Sandbox workflow. No document
 Production grant, subscription or AI credit is required for this bounded path.
 Saving settings or credentials never sends a provider request.
 
+The live installation was checked on 2026-11-12: real Sandbox HTTPS tests are
+disabled, no origins are approved and no independent Sandbox HTTP key is
+configured. Source support is not live activation. Enable the bounded path only
+after qualifying the developer's actual HTTPS test origin and public IPv4 pins,
+preserving a dedicated Sandbox key, and approving its additive schema below.
+Developers then configure their real endpoint in **Flow settings > Integrations**,
+store restricted test credentials in **Connections > Sandbox API integrations**
+and explicitly choose a real API test or published real workflow. Ordinary phone
+simulation must not silently start sending real requests.
+
 ## Supported scope
 
 - Canonical Connect HTTP capability contracts and their scalar input/output

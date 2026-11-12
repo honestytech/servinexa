@@ -164,6 +164,8 @@ describe("customer-owned application workspace", () => {
     const goodbye = welcome.choices[0].target;
     expect(goodbye).toMatch(/^node_[a-f0-9]{32}$/);
     expect(goodbye).not.toBe(body.menu.start);
+    expect(welcome.name).toBe("Welcome step");
+    expect(body.menu.nodes[goodbye].name).toBe("Goodbye step");
     expect(welcome).toMatchObject({ title: "Customer welcome  \n", end_of_session: false, choices: [{ input: "0", label: "Customer exit  ", target: goodbye, enabled: true }] });
     expect(body.menu.nodes[goodbye].end_of_session).toBe(true);
   });

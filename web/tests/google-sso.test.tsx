@@ -1,9 +1,40 @@
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createSsoClient } from "@servinexa/api-client";
+import type { ExperienceDocument } from "@servinexa/contracts";
+import { canvasDefinition, editCanvas } from "../lib/canvas-editing";
+import { menuDocument } from "../lib/control-workspace";
+import { fixtureMenu } from "./fixtures";
 import Dashboard from "../components/dashboard";
 import OperatorPortal from "../../admin-web/components/legacy-operator";
 import { render } from "./render";
+
+vi.mock("../components/experience-canvas", () => ({
+  default: ({
+    document,
+    onChange,
+  }: {
+    document: ExperienceDocument;
+    onChange: (value: ExperienceDocument) => void;
+  }) => (
+    <div>
+      <p data-testid="working-copy">
+        {canvasDefinition(document).messages.entry}
+      </p>
+      <button
+        onClick={() =>
+          onChange(
+            editCanvas(document, (value) => {
+              value.messages.entry = "Unsaved authoring survives expiry";
+            }),
+          )
+        }
+      >
+        Apply fixture edit
+      </button>
+    </div>
+  ),
+}));
 
 const token = "svx_session_" + "t".repeat(43),
   state = "s".repeat(43),
@@ -184,7 +215,11 @@ describe("Google browser proofs", () => {
 describe.each(["customer", "operator"] as const)(
   "Google %s session lifecycle",
   (portal) => {
-    async function connected(logoutStatus = 200) {
+    async function connected(
+      logoutStatus = 200,
+      workspace = false,
+      actor = "member.synthetic",
+    ) {
       vi.stubGlobal("matchMedia", (media: string) => ({
         matches: false,
         media,
@@ -199,6 +234,26 @@ describe.each(["customer", "operator"] as const)(
       callback(portal);
       const deadline = Math.floor(now / 1000) + 300;
       const timers = vi.spyOn(globalThis, "setTimeout");
+      const app = {
+        id: "a".repeat(32),
+        tenant_id: "default",
+        name: "Synthetic app",
+        description: "",
+        status: "active",
+        environment: "sandbox",
+        version: 0,
+        created_at: 1700000000,
+      };
+      const document = menuDocument({
+        ...fixtureMenu(),
+        invalid_choice_text: "",
+      });
+      const page = (items: unknown[]) => ({
+        items,
+        total: items.length,
+        limit: 50,
+        offset: 0,
+      });
       const fetcher = vi.fn(async (url: string) => {
         const path = new URL(url, window.location.origin).pathname;
         if (path.endsWith("/auth/config"))
@@ -213,21 +268,44 @@ describe.each(["customer", "operator"] as const)(
         if (path.endsWith("/platform/me"))
           return reply({
             role: portal === "operator" ? "operator" : "admin",
+            actor_id: actor,
             tenant_id: portal === "operator" ? null : "default",
             session_expires_at: deadline,
           });
         if (path.endsWith("/platform/onboarding"))
           return reply({ profile: { name: "Synthetic workspace" } });
         if (path.endsWith("/platform/tenants") || path.endsWith("/studio/apps"))
-          return reply({ items: [], total: 0 });
+          return reply(page(workspace ? [app] : []));
+        if (workspace) {
+          if (path.endsWith("/studio/sandbox-usage")) return reply(null);
+          if (path.endsWith("/studio/apps/" + app.id)) return reply(app);
+          if (path.endsWith("/drafts"))
+            return reply(
+              page([
+                {
+                  ...document,
+                  id: "d".repeat(32),
+                  title: "Initial draft",
+                  base_version: 0,
+                  revision: 1,
+                  status: "draft",
+                  created_at: 1700000000,
+                },
+              ]),
+            );
+          if (path.endsWith("/versions") || path.endsWith("/audit"))
+            return reply(page([]));
+          if (path.endsWith("/usage"))
+            return reply({ requests: "0", sessions: "0" });
+        }
         throw new Error("Unexpected Google UI request: " + path);
       });
       vi.stubGlobal("fetch", fetcher);
-      render(
+      const view = render(
         portal === "customer" ? <Dashboard canonical /> : <OperatorPortal />,
       );
       await screen.findByRole("button", { name: "Sign out" });
-      return { fetcher, timers, deadline };
+      return { fetcher, timers, deadline, view };
     }
     it("revokes server access on manual sign-out and returns to Google sign-in", async () => {
       const { fetcher } = await connected();
@@ -275,5 +353,104 @@ describe.each(["customer", "operator"] as const)(
         screen.getByRole("button", { name: "Sign out" }),
       ).toBeInTheDocument();
     });
+    if (portal === "customer") {
+      it("warns when tab recovery storage is unavailable without blocking app editing", async () => {
+        await connected(200, true);
+        vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+          throw new DOMException("Quota exceeded", "QuotaExceededError");
+        });
+        fireEvent.click(
+          await screen.findByRole("button", {
+            name: "Open workspace for Synthetic app",
+          }),
+        );
+        await screen.findByText(
+          "Browser recovery is unavailable. Save your draft before your session expires.",
+        );
+        await waitFor(() =>
+          expect(
+            screen.getByRole("button", { name: "Refresh data" }),
+          ).toBeEnabled(),
+        );
+        fireEvent.click(screen.getByRole("button", { name: "Menu Studio" }));
+        fireEvent.click(
+          screen.getByRole("button", { name: "Apply fixture edit" }),
+        );
+        expect(screen.getByTestId("working-copy")).toHaveTextContent(
+          "Unsaved authoring survives expiry",
+        );
+      });
+      it.each([true, false])(
+        "recovers applied edits across expiry and a real callback remount only for the same author (%s)",
+        async (sameAuthor) => {
+          const first = await connected(200, true);
+          fireEvent.click(
+            await screen.findByRole("button", {
+              name: "Open workspace for Synthetic app",
+            }),
+          );
+          await waitFor(() =>
+            expect(
+              screen.getByRole("button", { name: "Refresh data" }),
+            ).toBeEnabled(),
+          );
+          fireEvent.click(screen.getByRole("button", { name: "Menu Studio" }));
+          fireEvent.click(
+            screen.getByRole("button", { name: "Apply fixture edit" }),
+          );
+          expect(screen.getByTestId("working-copy")).toHaveTextContent(
+            "Unsaved authoring survives expiry",
+          );
+          const expiry = first.timers.mock.calls.find(
+            ([, delay]) => Number(delay) > 290000 && Number(delay) <= 300000,
+          )![0] as () => void;
+          vi.mocked(Date.now).mockReturnValue((first.deadline + 1) * 1000);
+          act(expiry);
+          await screen.findByRole("button", { name: "Sign in with Google" });
+          expect(sessionStorage.getItem("servinexa-studio-recovery")).toContain(
+            "Unsaved authoring survives expiry",
+          );
+          expect(
+            sessionStorage.getItem("servinexa-studio-recovery"),
+          ).not.toContain(token);
+          first.view.unmount();
+          const second = await connected(
+            200,
+            true,
+            sameAuthor ? "member.synthetic" : "member.other",
+          );
+          if (sameAuthor) {
+            await waitFor(() =>
+              expect(screen.getByTestId("working-copy")).toHaveTextContent(
+                "Unsaved authoring survives expiry",
+              ),
+            );
+            await waitFor(() =>
+              expect(
+                screen.getByRole("button", { name: "Refresh data" }),
+              ).toBeEnabled(),
+            );
+            vi.spyOn(window, "confirm").mockReturnValue(true);
+            fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+            await screen.findByRole("button", { name: "Sign in with Google" });
+            expect(
+              sessionStorage.getItem("servinexa-studio-recovery"),
+            ).toBeNull();
+          } else {
+            await screen.findByRole("button", {
+              name: "Open workspace for Synthetic app",
+            });
+            expect(
+              screen.queryByTestId("working-copy"),
+            ).not.toBeInTheDocument();
+            expect(
+              second.fetcher.mock.calls.some(([url]) =>
+                url.endsWith("/studio/apps/" + "a".repeat(32)),
+              ),
+            ).toBe(false);
+          }
+        },
+      );
+    }
   },
 );

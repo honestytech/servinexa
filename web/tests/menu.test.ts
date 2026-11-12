@@ -6,6 +6,7 @@ import {
   generateId,
   hasAutomaticReturn,
   idleSimulation,
+  integrationLabel,
   resourceLabels,
   resolveText,
   simulate,
@@ -20,6 +21,12 @@ import {
 } from "../lib/canvas-layout";
 
 describe("experience flow ordering", () => {
+  it("hides unnamed starter identifiers without replacing customer-assigned names", () => {
+    const id = `node_${"a".repeat(32)}`;
+    expect(integrationLabel(id, id, "Step 1")).toBe("Step 1");
+    expect(integrationLabel(id, undefined, "Step 1")).toBe("Step 1");
+    expect(integrationLabel(id, "Choose currency", "Step 1")).toBe("Choose currency");
+  });
   it("follows the entry and connections rather than serialized node keys", () => {
     expect(
       orderExperienceNodes({

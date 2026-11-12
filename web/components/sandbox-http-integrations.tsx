@@ -197,6 +197,9 @@ export default function SandboxHttpIntegrations({
         <MessageBar>
           {ui(
             "Real Sandbox HTTPS tests are not configured on this server. The phone simulator remains mock-only.",
+          )}{" "}
+          {ui(
+            "An operator must enable Sandbox HTTPS and approve your API's test origin. Then configure your endpoint in Flow settings > Integrations and store test credentials here.",
           )}
         </MessageBar>
       ) : (

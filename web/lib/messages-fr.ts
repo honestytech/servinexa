@@ -1946,4 +1946,14 @@ export const frenchMessages: Record<string, string> = {
   "SSO state expired or did not match.":
     "L’état SSO a expiré ou ne correspond pas.",
   "SSO sign-in was rejected.": "La connexion SSO a été refusée.",
+  "Welcome step": "Accueil",
+  "Goodbye step": "Fin de session",
+  "Your working copy was restored. Save a draft to keep it permanently.":
+    "Votre travail a été restauré. Enregistrez un brouillon pour le conserver durablement.",
+  "Workspace reopened. Your saved apps and drafts are unchanged.":
+    "Espace de travail rouvert. Vos applications et brouillons enregistrés sont inchangés.",
+  "Browser recovery is unavailable. Save your draft before your session expires.":
+    "La récupération dans ce navigateur est indisponible. Enregistrez votre brouillon avant l’expiration de la session.",
+  "An operator must enable Sandbox HTTPS and approve your API's test origin. Then configure your endpoint in Flow settings > Integrations and store test credentials here.":
+    "Un opérateur doit activer les tests HTTPS du Sandbox et autoriser l’origine de test de votre API. Configurez ensuite votre point de terminaison dans les paramètres du parcours > Intégrations et enregistrez ici vos identifiants de test.",
 };

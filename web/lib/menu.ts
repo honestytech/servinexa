@@ -8,6 +8,7 @@ import type {
 
 export type Role = "admin" | "editor" | "viewer";
 export interface Identity {
+  actor_id?: string;
   session_expires_at?: number;
   role: Role;
   can_edit: boolean;
@@ -166,6 +167,11 @@ export function integrationLabel(
   name?: string,
   unnamedLabel = "Unnamed item",
 ): string {
+  if (
+    (typeof name !== "string" || !name.trim() || name.trim() === id) &&
+    /^(?:node|menu)_[a-f0-9]{32}$/.test(id)
+  )
+    return unnamedLabel;
   const generatedNode = /^(?:node|menu)_(.+)_[a-f0-9]{32}$/.exec(
     typeof name === "string" && name.trim() ? name.trim() : id,
   );

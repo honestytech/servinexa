@@ -19,6 +19,8 @@ import {
 import { useEditHistory } from "../lib/use-edit-history";
 import CanvasStepEditor from "../components/canvas-step-editor";
 import { render } from "./render";
+import { menuDocument } from "../lib/control-workspace";
+import { fixtureMenu } from "./fixtures";
 
 beforeEach(() => {
   vi.stubGlobal(
@@ -183,6 +185,55 @@ describe("canvas draft operations", () => {
       addCanvasStep(fixture(), "action", { x: 0, y: 0 }, "API"),
     ).toThrow(/capability/);
   });
+});
+
+it("uses a readable name when editing an existing unnamed generated starter", () => {
+  const menu = fixtureMenu();
+  menu.invalid_choice_text = "";
+  const id = "node_" + "a".repeat(32);
+  menu.nodes[id] = { ...menu.nodes.entry, name: id };
+  delete menu.nodes.entry;
+  menu.start = id;
+  const onApply = vi.fn();
+  render(
+    <CanvasStepEditor
+      document={menuDocument(menu)}
+      id={id}
+      onApply={onApply}
+      onClose={() => {}}
+    />,
+  );
+  expect(screen.getByLabelText("Step name")).toHaveValue("Step 1");
+  fireEvent.click(screen.getByRole("button", { name: "Apply step" }));
+  const changed: ExperienceDocument = onApply.mock.calls[0][0];
+  expect(changed.canvas.names[id]).toBe("Step 1");
+  expect(canvasDefinition(changed).entry).toBe(id);
+});
+
+it("sorts applied choices numerically without detaching routes or assignments", () => {
+  const original = editCanvas(fixture(), (definition) => {
+    const node = definition.nodes.currency;
+    if (node.type !== "menu") throw new Error("Expected menu");
+    node.choices = [
+      { ...node.choices[0], id: "10" },
+      { ...node.choices[1], id: "2" },
+      { ...node.choices[0], id: "1" },
+      { id: "0", label: "Not connected", enabled: false },
+    ];
+  });
+  const initial = canvasDefinition(original).nodes.currency;
+  if (initial.type !== "menu") throw new Error("Expected menu");
+  const onApply = vi.fn();
+  render(
+    <CanvasStepEditor document={original} id="currency" onApply={onApply} onClose={() => {}} />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Apply step" }));
+  const changed = canvasDefinition(onApply.mock.calls[0][0]).nodes.currency;
+  if (changed.type !== "menu") throw new Error("Expected menu");
+  expect(changed.choices).toEqual([
+    initial.choices[3], initial.choices[2], initial.choices[1], initial.choices[0],
+  ]);
+  expect(initial.choices.map((choice) => choice.id)).toEqual(["10", "2", "1", "0"]);
 });
 
 it("applies canvas text and choice edits without losing shared assignments", () => {

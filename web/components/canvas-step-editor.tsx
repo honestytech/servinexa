@@ -21,6 +21,7 @@ import ApiRouting from "./api-routing";
 import { ChoiceVariables } from "./shared-variables";
 import { canvasDefinition, editCanvas } from "../lib/canvas-editing";
 import { orderExperienceNodes } from "../lib/canvas-layout";
+import { integrationLabel } from "../lib/menu";
 import { useLocale } from "../lib/i18n";
 import NodeOptions, {
   ChoiceCondition,
@@ -53,7 +54,17 @@ export default function CanvasStepEditor({
   const [node, setNode] = useState<ExperienceNode>(() =>
     cloneJson(definition.nodes[id]!),
   );
-  const [name, setName] = useState(document.canvas.names[id] ?? id);
+  const [name, setName] = useState(() =>
+    integrationLabel(
+      id,
+      document.canvas.names[id],
+      t("Step {0}", {
+        0:
+          orderExperienceNodes(definition).findIndex((step) => step.id === id) +
+          1,
+      }),
+    ),
+  );
   const [message, setMessage] = useState(
     "message" in node ? (definition.messages[node.message] ?? "") : "",
   );
@@ -118,6 +129,10 @@ export default function CanvasStepEditor({
     try {
       const next = editCanvas(document, (value) => {
         const updated = cloneJson(node);
+        if (updated.type === "menu")
+          updated.choices.sort((left, right) =>
+            left.id.localeCompare(right.id, "en", { numeric: true }),
+          );
         if (
           ("navigation" in updated && updated.navigation) ||
           (updated.type === "menu" &&

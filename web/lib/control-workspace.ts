@@ -270,6 +270,7 @@ export class ControlWorkspace extends Api {
         production_allowed?: boolean;
       }>("/platform/onboarding");
       return {
+        actor_id: identity.actor_id,
         role: identity.role,
         can_edit: identity.role !== "viewer",
         can_publish: identity.role === "admin",

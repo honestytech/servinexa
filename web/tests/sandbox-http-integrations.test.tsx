@@ -48,6 +48,26 @@ function fixture(environment = "sandbox") {
 }
 
 describe("scoped Sandbox API test controls", () => {
+  it("explains the live-API activation prerequisite without sending any request", async () => {
+    const { client, api } = fixture();
+    client.sandboxHttpPolicy.mockResolvedValue({
+      enabled: false,
+      origins: [],
+      egress: [],
+      limits: { tests_per_day: 100, tests_per_minute: 10 },
+    });
+    render(
+      <SandboxHttpIntegrations client={api} application="owned-app" editable />,
+    );
+    await screen.findByText(
+      /An operator must enable Sandbox HTTPS and approve your API's test origin/,
+    );
+    expect(
+      screen.queryByRole("button", { name: "Send real Sandbox test" }),
+    ).not.toBeInTheDocument();
+    expect(client.sandboxHttpTest).not.toHaveBeenCalled();
+    expect(client.sandboxCredential).not.toHaveBeenCalled();
+  });
   it("requires explicit consent, keeps credentials write-only and uses a non-dispatching result check", async () => {
     const { client, api } = fixture();
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
