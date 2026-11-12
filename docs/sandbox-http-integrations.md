@@ -1,6 +1,6 @@
 # Bounded Sandbox API integrations
 
-Source implementation, not a deployed provider qualification. The authenticated
+Bounded API testing, not a provider qualification. The authenticated
 phone simulator remains **mock-only**. Separately, a Developer can save a generic
 HTTP integration, store app/integration-scoped test credentials and explicitly
 exercise an authorized public test API over real pinned HTTPS, either as a
@@ -8,11 +8,16 @@ single action or an immutable published multi-step Sandbox workflow. No document
 Production grant, subscription or AI credit is required for this bounded path.
 Saving settings or credentials never sends a provider request.
 
-The live installation was checked on 2026-11-12: real Sandbox HTTPS tests are
-disabled, no origins are approved and no independent Sandbox HTTP key is
-configured. Source support is not live activation. Enable the bounded path only
-after qualifying the selected admission mode, preserving a dedicated Sandbox
-key, and approving its additive schema below.
+The live installation was accepted on 2026-11-12 in release
+`20261112T185000Z-customer-templates`, source `100e41c`: self-service
+`bounded_public_https` is enabled with an independent protected key and the
+qualified additive Sandbox HTTP schema. No static origin list or manual
+per-host approval is required. Actual Linux AMD64 qualification exercised
+server-resolved public pins, verified TLS, mapped output-dependent branching
+and two separately consented actions against Servinexa's own public metadata
+endpoint. It did not qualify any customer's provider or use customer credentials.
+Other installations remain disabled until their admission mode, independent
+key and additive schema are explicitly qualified and provisioned.
 Developers then configure their real endpoint in **Flow settings > Integrations**,
 store restricted test credentials in **Connections > Sandbox API integrations**
 and explicitly choose a real API test or published real workflow from
@@ -124,7 +129,7 @@ environment-less apps cannot use the test executor or credential store.
 
 | Method | Path                                                      | Purpose                                                                                |
 | ------ | --------------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| GET    | `/connect/sandbox-http`                                   | Enabled state, approved origins/pins and bounds                                        |
+| GET    | `/connect/sandbox-http`                                   | Enabled state, `self_service`, static origins/pins and bounds                          |
 | POST   | `/connect/apps/:app/integrations`                         | Existing canonical HTTP registry save; `approved` and `execution_enabled` remain false |
 | PUT    | `/connect/apps/:app/integrations/:id/sandbox-credential`  | `{reference:"CONNECTOR_…",value:"test-value"}`; `null` removes it                      |
 | POST   | `/connect/apps/:app/integrations/:id/sandbox-test`        | `{test_id:"32-lowercase-hex",confirmed:true,inputs:"{…}"}`                             |

@@ -115,17 +115,31 @@ The actual installation is **Debian 12 / Linux AMD64** on GCP VM `airtel-4308`,
 project `airtel-vas`, zone `africa-south1-b`. It is not the proposed Cloud Run
 architecture and is not a Git checkout.
 
-**Accepted release:** `20261112T160844Z-customer-runtime` (2026-11-12 UTC),
-from qualified source `0caedf4a64a85ebcfc7842baa12626212def8a72`.
-API, Studio and Operator were updated together; authenticated Sandbox authoring,
-validation, mock simulation and publication were qualified against the actual
-Linux AMD64 images on desktop and mobile. The required additive Sandbox usage
-schema and Runtime indexes were separately qualified, including idempotence,
-against an isolated restoration of a fresh protected production backup before
-being applied live. Existing records, database container/volume, deployment
-identity, keys, protected configuration, ingress and unrelated services were
-preserved. The prior release `20261111T005638Z-public-homepage` and its images
-remain available for application rollback.
+**Accepted release:** `20261112T185000Z-customer-templates` (2026-11-12 UTC),
+from qualified source `100e41c356ffdd4584ce1d769e593f1273638713`.
+All three CI gates passed in run `43286918273`; API, Studio and Operator were
+updated together from qualified Linux AMD64 images. Desktop/mobile qualification
+covered readable starter names, numeric menu ordering, session-expiry working-copy
+recovery, saved drafts, publication and all 12 English/French customer templates.
+The public website now presents six starter journeys and two genuine Studio
+captures; deployed English/French desktop/mobile checks passed.
+
+Self-service Sandbox API testing is enabled through `bounded_public_https`.
+The only composition change forwards its three explicit environment settings.
+An independent protected key and only `sandbox/0002_http_tests.sql` were
+provisioned after idempotent qualification against an isolated restoration of
+a fresh protected production backup. Actual pinned public HTTPS execution and
+a two-action output-dependent workflow were qualified against Servinexa's public
+metadata endpoint, not a customer's provider. Each real action still requires
+explicit consent; the ordinary phone simulator remains mock-only.
+
+Existing business records, database container/volume, deployment identity,
+existing keys and configuration values, ingress and unrelated services were
+preserved. The prior `20261112T160844Z-customer-runtime` release and its images
+remain available for application rollback. Rollback must first restore the
+protected pre-release environment; retain the new independent Sandbox key and
+additive schema for a subsequent forward deployment. Do not restore an older
+database over current customer records.
 
 All three applications and the retained database are healthy. Actual public
 desktop/mobile English/French checks passed for homepage, signup, login and
@@ -154,13 +168,12 @@ preserve the existing homepage features and availability disclosures.
 The prior accepted release `20261110T233448Z-public-homepage` remains available
 for rollback.
 
-The homepage retains outcome-led English/French messaging, illustrative
-service journeys, an actual Studio capture of a local mock workflow and a
-separate Production-planning path. The pictured workflow contains no customer
-data and performs no provider calls. Its English screenshot is explicitly
-labeled in both languages; the adjacent conversation is illustrative.
-The image update was transferred as a verified delta against retained layers.
-The previous accepted release remains available for rollback.
+That homepage release used illustrative service journeys, an actual local mock
+workflow capture, an illustrative conversation and a separate Production-planning
+path. The latest release replaces the conversation with a genuine template-picker
+capture and refreshes the actual Job alerts canvas capture. Both contain synthetic
+demonstration data, are explicitly labeled in both languages and show no real
+payment or provider execution.
 
 The visible Channels & Providers section distinguishes approved managed Web Chat
 from USSD and WhatsApp routes that are not yet qualified for managed Production.
@@ -270,15 +283,15 @@ ingress change, not a bypass of application authentication.
 
 Application code/dependencies are inside the retained images under `/app`.
 The installed composition is
-`/opt/servinexa/current/compose.gcp.servinexa.yml`, retained unchanged for this
-release. The repository
+`/opt/servinexa/current/compose.gcp.servinexa.yml`, retained except for forwarding
+the three explicit Sandbox HTTP settings. The repository
 [composition](../compose.gcp.servinexa.yml) also contains source-stage options;
 their presence does not mean they are enabled live. The protected configuration
 shape is [`.env.servinexa.example`](../.env.servinexa.example).
 Do not copy example placeholders over the installed configuration.
 
 The current release manifest, `source-snapshot.tar.gz`, `qualification.json` and
-`deployment-acceptance.json` retain the pristine `0caedf4` build context, actual
+`deployment-acceptance.json` retain the pristine `100e41c` build context, actual
 image qualification and rollout evidence. `public-acceptance.json` records the
 live browser checks. Historical homepage manifests retain their original
 narrow build contexts. New billing, phone, provider and hybrid source is shipped
@@ -302,9 +315,10 @@ signup are enabled; operator access requires the approved subject and domain.
 Static development tokens and direct JWTs are rejected.
 
 Private documents, anonymous website chat and external providers remain disabled.
-The latest rollout applied only the approved additive Sandbox usage schema and
-Runtime indexes, not optional feature schemas. It performed no tenant activation
-or customer publication. The homepage phone remains a local demonstration,
+The latest rollout added only the approved Sandbox HTTP schema to the existing
+Sandbox usage schema and Runtime indexes. No billing, phone, provider or hybrid
+schema was activated. It performed no tenant activation or customer publication.
+The homepage phone remains a local demonstration,
 not provider traffic.
 Public browser acceptance verifies the Google/PKCE
 handoff before real authentication, not a successful real Google account login.
