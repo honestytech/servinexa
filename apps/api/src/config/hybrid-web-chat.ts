@@ -1,5 +1,9 @@
 import { canonicalJson, parseJson } from "@servinexa/contracts";
 import type { HybridScope } from "@servinexa/runtime";
+import {
+  validateHybridGatewayPolicy,
+  type HybridGatewayPolicy,
+} from "@servinexa/runtime";
 import type { CapabilityGrant } from "../application/authorization.js";
 import {
   exactHybridUsageObject as exact,
@@ -7,8 +11,14 @@ import {
 } from "../application/hybrid-usage.js";
 import { validateHybridScope } from "../application/hybrid-delivery.js";
 import { protectedHybridUsageFile } from "./hybrid-usage.js";
+import {
+  ApprovedCustomerNetwork,
+  type CustomerNetworkConfiguration,
+} from "../infrastructure/http-egress.js";
 
 export type HybridWebChatPolicy = {
+  gateway?: HybridGatewayPolicy;
+  network?: CustomerNetworkConfiguration;
   brokerOrigin: string;
   registrationDigest: string;
   grants: CapabilityGrant[];
@@ -92,7 +102,13 @@ export function parseHybridWebChatConfiguration(
     seen.add(key);
     exact(
       raw.policy,
-      "brokerOrigin,registrationDigest,grants,phone,commercial,usage",
+      "brokerOrigin,registrationDigest,grants,phone,commercial,usage" +
+        (raw.policy && typeof raw.policy === "object" && "network" in raw.policy
+          ? ",network"
+          : "") +
+        (raw.policy && typeof raw.policy === "object" && "gateway" in raw.policy
+          ? ",gateway"
+          : ""),
     );
     if (typeof raw.policy.brokerOrigin !== "string") invalid();
     const origin = new URL(String(raw.policy.brokerOrigin));
@@ -108,6 +124,39 @@ export function parseHybridWebChatConfiguration(
       !/^[a-f0-9]{64}$(?![\s\S])/.test(raw.policy.registrationDigest)
     )
       invalid();
+    if (raw.policy.network !== undefined) {
+      const network = raw.policy.network;
+      if (!network || typeof network !== "object" || Array.isArray(network))
+        invalid();
+      const { certificateDigest, ...configuration } = network as Record<
+        string,
+        unknown
+      >;
+      if (
+        certificateDigest !== undefined &&
+        (typeof certificateDigest !== "string" ||
+          !/^[a-f0-9]{64}$/.test(certificateDigest))
+      )
+        invalid();
+      new ApprovedCustomerNetwork(
+        configuration as unknown as CustomerNetworkConfiguration,
+        undefined,
+        () => Number(configuration.approvedAt),
+      );
+      if (
+        Number(configuration.approvedAt) < Number(raw.approvedAt) ||
+        Number(configuration.expiresAt) > Number(raw.expiresAt)
+      )
+        invalid();
+    }
+    if (raw.policy.gateway !== undefined) {
+      const gateway = validateHybridGatewayPolicy(raw.policy.gateway);
+      if (
+        gateway.approvedAt < Number(raw.approvedAt) ||
+        gateway.expiresAt > Number(raw.expiresAt)
+      )
+        invalid();
+    }
     for (const list of [raw.policy.grants])
       if (!Array.isArray(list) || list.length > 16) invalid();
     exact(raw.policy.phone, "revision,account_sid,service_sid");

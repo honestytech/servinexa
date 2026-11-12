@@ -26,6 +26,7 @@ import { loadRuntimeRetentionCatalog } from "./runtime-retention.js";
 import type { RuntimeRetentionCatalog } from "../application/runtime-retention.js";
 import { hybridUsageConfiguration, type HybridUsageConfiguration } from "./hybrid-usage.js";
 import { hybridWebChatConfiguration, type HybridWebChatConfiguration } from "./hybrid-web-chat.js";
+import { hybridOfflineConfiguration, type HybridOfflineConfiguration } from "./hybrid-offline.js";
 import {
   googleAuthentication,
   studioSignup,
@@ -34,6 +35,7 @@ import {
 
 export interface ProductionConfig {
   hybridWebChat?: HybridWebChatConfiguration;
+  hybridOffline?: HybridOfflineConfiguration;
   nativeWhatsApp?: NativeWhatsAppConfiguration;
   hybridUsage?: HybridUsageConfiguration;
   nativeUssd?: NativeUssdConfiguration;
@@ -90,6 +92,7 @@ export function productionConfig(env: NodeJS.ProcessEnv): ProductionConfig {
   const hybridDelivery = hybridDeliveryConfiguration(env);
   const hybridUsage = hybridUsageConfiguration(env);
   const hybridWebChat = hybridWebChatConfiguration(env);
+  const hybridOffline = hybridOfflineConfiguration(env);
   const native = nativeUssd(env);
   const nativeWhatsAppConfig = nativeWhatsApp(env);
   const runtimeRetention = loadRuntimeRetentionCatalog(
@@ -163,6 +166,7 @@ export function productionConfig(env: NodeJS.ProcessEnv): ProductionConfig {
     ...(hybridDelivery ? { hybridDelivery } : {}),
     ...(hybridUsage ? { hybridUsage } : {}),
     ...(hybridWebChat ? { hybridWebChat } : {}),
+    ...(hybridOffline ? { hybridOffline } : {}),
     ...(httpAdmission ? { httpAdmission } : {}),
     ...(phoneVerificationMode === "twilio_verify"
       ? { phoneVerification: true }

@@ -3,11 +3,15 @@ import {
   canonicalJson,
   digest,
   parseJson,
+  parseInvocationRequest,
+  signResult,
   type InvocationResult,
 } from "@servinexa/contracts";
 import {
   authorizeHybridExecution,
   verifyHybridWebChatPermission,
+  verifyHybridEvidenceApproval,
+  verifyHybridReconciliationRequest,
   type HybridTrust,
   type HybridWebChatRequest,
   type HybridWebChatPermission,
@@ -22,6 +26,7 @@ import {
   HttpCapabilityExecutor,
   claimProofs,
   EgressPolicy,
+  ApprovedCustomerNetwork,
 } from "./adapters.ts";
 import type { HttpIntegration } from "../../apps/api/src/infrastructure/http-capabilities.js";
 import type { HybridWebChatPolicy } from "../../apps/api/src/config/hybrid-web-chat.js";
@@ -53,6 +58,7 @@ export async function executeLocalHybridWebChat(ports: {
   ) => Promise<ControlResult>;
   persist: () => void;
   fixture?: { certificate: string };
+  operatorMode?: "reconcile" | "maintain";
 }) {
   const { installation: i, packageRoot, trust } = ports,
     session = i.webChat!,
@@ -67,11 +73,21 @@ export async function executeLocalHybridWebChat(ports: {
     };
     credentials: Record<string, string>;
     resultKey: string;
+    networkCertificate?: string;
   };
   if (
     !config ||
     Object.keys(config).sort().join(",") !==
-      "credentials,registrations,resultKey" ||
+      [
+        "credentials",
+        "registrations",
+        "resultKey",
+        ...(config.networkCertificate === undefined
+          ? []
+          : ["networkCertificate"]),
+      ]
+        .sort()
+        .join(",") ||
     digest(config.registrations) !== policy.registrationDigest ||
     typeof config.resultKey !== "string" ||
     !/^[a-f0-9]{64}$(?![\s\S])/.test(config.resultKey) ||
@@ -79,8 +95,22 @@ export async function executeLocalHybridWebChat(ports: {
       canonicalJson([...config.registrations.credentialReferences].sort())
   )
     throw new Error("Exact private customer-runtime registrations required");
+  if (
+    config.networkCertificate !== undefined &&
+    (typeof config.networkCertificate !== "string" ||
+      !policy.network?.certificateDigest)
+  )
+    throw new Error("An approved private-network certificate is required");
+  const customerNetwork = policy.network
+    ? new ApprovedCustomerNetwork(
+        policy.network,
+        config.networkCertificate === undefined
+          ? undefined
+          : privateActionFile(config.networkCertificate, packageRoot),
+      )
+    : undefined;
   for (const integration of config.registrations.integrations) {
-    const egress = new EgressPolicy(integration.egress);
+    const egress = new EgressPolicy(integration.egress, customerNetwork);
     if (
       integration.tenant_id !== trust.scope.tenantId ||
       egress.protocol !== "https:" ||
@@ -89,6 +119,95 @@ export async function executeLocalHybridWebChat(ports: {
       throw new Error("Unqualified private production targets refused");
   }
   const clock = () => Math.floor(Date.now() / 1000);
+  const operatorApproval = ports.operatorMode
+    ? verifyHybridEvidenceApproval(
+        (ports.operation.input as Record<string, unknown>)?.approval,
+        trust,
+        {
+          enrollmentId: i.enrollment.payload.enrollmentId,
+          releaseId: i.state.active!.payload.releaseId,
+          actionPolicyDigest: digest(policy),
+          conversationId: session.conversationId,
+          ownerKeyId: ports.machineKeyId,
+        },
+        clock(),
+      )
+    : undefined;
+  if (ports.operatorMode === "maintain") {
+    if (operatorApproval?.kind !== "servinexa.hybrid-local-retention/1")
+      throw new Error("Explicit signed market retention approval required");
+    const journal = session.journal;
+    if (!journal) throw new Error("Missing local journal");
+    if (operatorApproval.legalHold) {
+      journal.legalHold = true;
+      ports.persist();
+      return { command: "hybrid-maintain", held: true, purged: false };
+    }
+    if (journal.legalHold)
+      return { command: "hybrid-maintain", held: true, purged: false };
+    if (journal.retention)
+      return {
+        command: "hybrid-maintain",
+        purged: false,
+        alreadyCompacted: true,
+      };
+    const cutoff = clock() - operatorApproval.retentionSeconds;
+    const conversations = Object.values(journal.conversations);
+    const invocations = Object.values(journal.invocations);
+    if (
+      !conversations.length ||
+      !session.expiresAt ||
+      session.expiresAt >= cutoff ||
+      conversations.some((row) => {
+        const state = parseJson(row.state) as {
+          completed?: boolean;
+          pending?: unknown;
+        };
+        return row.updated_at >= cutoff || !state.completed || !!state.pending;
+      }) ||
+      Object.values(journal.confirmations).some(
+        (row) => row.expires_at > clock(),
+      ) ||
+      invocations.some(
+        (row) =>
+          !["succeeded", "failed"].includes(row.status) ||
+          row.updated_at >= cutoff ||
+          (row.lease_until !== null && row.lease_until > clock()) ||
+          !row.result ||
+          !row.result_digest ||
+          !session.acknowledgements?.[row.id],
+      )
+    )
+      return { command: "hybrid-maintain", purged: false, preserved: true };
+    const journalDigest = digest(journal);
+    journal.retention = {
+      approvalDigest: digest(operatorApproval),
+      marketId: operatorApproval.marketId,
+      purgedAt: clock(),
+      journalDigest,
+      conversations: Object.fromEntries(
+        conversations.map((row) => [row.id, row.revision]),
+      ),
+      invocations: Object.fromEntries(
+        invocations.map((row) => [
+          row.id,
+          {
+            requestDigest: digest(parseJson(row.request)),
+            resultDigest: row.result_digest,
+            idempotencyKey: row.idempotency_key,
+          },
+        ]),
+      ),
+    };
+    journal.conversations = {};
+    journal.invocations = {};
+    journal.confirmations = {};
+    journal.turns = {};
+    delete session.view;
+    delete session.permission;
+    ports.persist();
+    return { command: "hybrid-maintain", purged: true, journalDigest };
+  }
   const authorize = () => {
     i.state = authorizeHybridExecution(
       i.enrollment,
@@ -98,11 +217,16 @@ export async function executeLocalHybridWebChat(ports: {
       clock(),
       ports.machineKeyId,
     );
-    if (!session.expiresAt || clock() >= session.expiresAt)
+    if (
+      !session.expiresAt ||
+      (!ports.operatorMode && clock() >= session.expiresAt)
+    )
       throw new Error("Expired private conversation");
   };
   const op = String(ports.operation.operation),
     input = ports.operation.input as Record<string, unknown>;
+  if (session.journal?.retention)
+    throw new Error("Terminal journal compacted; replay refused");
   let control = await ports.send(op === "open" ? "open" : "status", {});
   authorize();
   const id =
@@ -112,21 +236,31 @@ export async function executeLocalHybridWebChat(ports: {
     customer = Object.freeze({}),
     worker = Object.freeze({});
   session.journal ??= emptyLocalJournal();
+  let staging = ports.operatorMode === "reconcile";
   const journal = new LocalInvocationJournal(
     () => session.journal!,
     (state) => {
       session.journal = state;
-      ports.persist();
+      if (!staging) ports.persist();
     },
   );
   const principal = () => {
     authorize();
+    if (
+      operatorApproval &&
+      (clock() < operatorApproval.approvedAt ||
+        clock() >= operatorApproval.expiresAt)
+    )
+      throw new Error("Expired operator evidence approval");
     return {
       tenant_id: trust.scope.tenantId,
       actor_id: actor,
       roles: ["customer"] as const,
       grants: policy.grants,
-      expires_at: session.expiresAt!,
+      expires_at:
+        ports.operatorMode === "reconcile"
+          ? operatorApproval!.expiresAt
+          : session.expiresAt!,
     };
   };
   const service = new TrustedExecutionService({
@@ -145,6 +279,18 @@ export async function executeLocalHybridWebChat(ports: {
             ...p,
             actor_id: "hybrid.local.worker",
             roles: ["executor", "reconciler"],
+          };
+        if (
+          token === operatorApproval &&
+          role === "reconciler" &&
+          operatorApproval?.kind === "servinexa.hybrid-effect-reconciliation/1"
+        )
+          return {
+            ...p,
+            actor_id: operatorApproval.reconcilerId,
+            roles: ["reconciler"],
+            grants: operatorApproval.grants,
+            expires_at: operatorApproval.expiresAt,
           };
         throw new Error("Private local actor required");
       },
@@ -165,7 +311,74 @@ export async function executeLocalHybridWebChat(ports: {
     if (!p) throw new Error("No local pending invocation");
     return p;
   };
-  if (op === "input") {
+  if (op === "reconcile" && ports.operatorMode === "reconcile") {
+    if (operatorApproval?.kind !== "servinexa.hybrid-effect-reconciliation/1")
+      throw new Error("Explicit signed reconciliation evidence required");
+    const approval = operatorApproval;
+    let row = session.journal.invocations[approval.invocationId];
+    if (!row) throw new Error("Missing pinned uncertain invocation");
+    const request = parseInvocationRequest(parseJson(row.request));
+    verifyHybridReconciliationRequest(approval, request);
+    if (
+      session.permission?.payload.invocationId !== row.id ||
+      session.localConsumed?.[row.id] !== digest(request) ||
+      (approval.result.status === "succeeded" &&
+        row.dispatch_started_at === null)
+    )
+      throw new Error(
+        "Durable exact dispatch and consumed permission evidence required",
+      );
+    const cap = payload.capabilities.find(
+      (cap) => digest(cap) === request.capability_digest,
+    );
+    if (
+      !cap ||
+      (row.dispatch_started_at !== null &&
+        approval.evidence.observedAt < row.dispatch_started_at)
+    )
+      throw new Error(
+        "Evidence predates dispatch or capability is unavailable",
+      );
+    const receipts = (session.journal.reconciliations ??= {});
+    const previous = receipts[approval.approvalRef];
+    if (previous && previous.approvalDigest !== digest(approval))
+      throw new Error("Conflicting reconciliation approval");
+    if (!previous && view.revision !== approval.expectedRevision)
+      throw new Error("Stale reconciliation revision or outcome");
+    if (
+      !previous &&
+      row.status === "claimed" &&
+      row.lease_until !== null &&
+      row.lease_until <= clock()
+    ) {
+      view = await service.recover(worker, id);
+      row = session.journal.invocations[approval.invocationId]!;
+    }
+    if (!previous && row.status !== "unknown")
+      throw new Error("Uncertain outcome or expired claim required");
+    if (Object.keys(receipts).length >= 1024 && !previous)
+      throw new Error("Local reconciliation audit capacity reached");
+    view = await service.reconcile(
+      operatorApproval,
+      id,
+      row.id,
+      signResult(approval.result, Buffer.from(config.resultKey, "hex")),
+    );
+    receipts[approval.approvalRef] = {
+      approvalDigest: digest(approval),
+      resultDigest: digest(approval.result),
+      evidenceDigest: approval.evidence.digest,
+      operatorId: approval.operatorId,
+      reconcilerId: approval.reconcilerId,
+      expectedRevision: approval.expectedRevision,
+      revision: view.revision,
+      acceptedAt: previous?.acceptedAt ?? clock(),
+    };
+    // The canonical transition and operator receipt share one fsync/rename.
+    session.journal.reconciliations = receipts;
+    staging = false;
+    ports.persist();
+  } else if (op === "input") {
     if (
       !input ||
       Object.keys(input).sort().join(",") !== "event,revision,turnId"
@@ -282,7 +495,9 @@ export async function executeLocalHybridWebChat(ports: {
         })),
         resultKey: Buffer.from(config.resultKey, "hex"),
         enableNonproduction: true,
-        ...(ports.fixture
+        ...(customerNetwork ? { customerNetwork } : {}),
+        ...(ports.fixture &&
+        config.registrations.integrations.every((r) => r.egress.local_fixture)
           ? { fixtureCertificate: ports.fixture.certificate }
           : {}),
         secrets: {

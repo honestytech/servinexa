@@ -33,6 +33,7 @@ import {
 import { ExecutionRejected } from "../application/authorization.js";
 import {
   assertPrivateTransport,
+  ApprovedCustomerNetwork,
   EgressPolicy,
   PinnedTransport,
   type EgressConfiguration,
@@ -104,6 +105,7 @@ const pathSlot = /\{([A-Za-z0-9][A-Za-z0-9_.-]{0,63})\}/g;
 function integration(
   source: HttpIntegration,
   cap: CapabilityVersion,
+  customerNetwork?: ApprovedCustomerNetwork,
 ): Integration {
   const defaults = {
     path_parameters: {},
@@ -133,7 +135,7 @@ function integration(
     !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/.test(value.tenant_id)
   )
     reject();
-  const policy = new EgressPolicy(value.egress);
+  const policy = new EgressPolicy(value.egress, customerNetwork);
   policy.approve(value.connector.base_url);
   value.egress = {
     origin: policy.origin,
@@ -311,6 +313,7 @@ export interface HttpExecutorOptions {
   enableNonproduction?: boolean;
   cancellation?: AbortSignal;
   fixtureCertificate?: string;
+  customerNetwork?: ApprovedCustomerNetwork;
 }
 export class HttpCapabilityExecutor implements HttpExecutor {
   readonly kind = "secure_http" as const;
@@ -350,8 +353,8 @@ export class HttpCapabilityExecutor implements HttpExecutor {
         canonicalJson([source.capability_id, source.version]),
       );
       if (!cap) throw new ConnectorError("HttpCapabilityRequired");
-      const value = integration(source, cap),
-        policy = new EgressPolicy(value.egress);
+      const value = integration(source, cap, options.customerNetwork),
+        policy = new EgressPolicy(value.egress, options.customerNetwork);
       if (
         this.#certificate &&
         (!policy.local_fixture || Buffer.byteLength(this.#certificate) > 65536)

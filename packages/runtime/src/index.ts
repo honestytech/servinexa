@@ -35,6 +35,7 @@ import {
 } from "@servinexa/contracts";
 
 export * from "./hybrid.js";
+export * from "./hybrid-reconciliation.js";
 
 export const MAX_AUTOMATIC_TRANSITIONS = 128;
 export const MAX_TRANSITIONS = 1024;
@@ -870,3 +871,5 @@ export function requireState(outcome: TransitionOutcome): ExecutionState {
 }
 export * from "./hybrid-settlement.js";
 export * from "./hybrid-web-chat.js";
+export * from "./hybrid-offline.js";
+export { validateHybridGatewayPolicy, type HybridGatewayPolicy } from "./hybrid-gateway.js";

@@ -13,7 +13,7 @@ export function billingAllowance(
   plan: CommercialPlan,
   totals: BillingUsageTotals,
 ): BillingAllowance {
-  const quantity = BigInt(totals.quantity);
+  const quantity = BigInt(totals.quantity) + BigInt(totals.reserved_quantity ?? "0");
   const included = BigInt(plan.included_usage_quantity);
   const overage = quantity > included ? quantity - included : 0n;
   const price = (value: bigint) =>

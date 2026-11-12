@@ -31,6 +31,7 @@ import { registerProviderOnboarding } from "./provider-onboarding.js";
 import { registerPhoneVerification } from "./phone-verification.js";
 import { registerApplicationOffboarding } from "./application-offboarding.js";
 import { registerHybridUsage } from "./hybrid-usage.js";
+import { registerHybridOffline } from "./hybrid-offline.js";
 
 const root = "/control/api";
 const text = (maxLength: number, minLength = 1) => ({
@@ -186,6 +187,7 @@ export async function registerControlPlane(
     });
     const actor = (request: FastifyRequest) => identities.get(request)!;
     await registerHybridUsage(scoped, actor, local.hybridUsage);
+    await registerHybridOffline(scoped, actor, local.hybridOffline);
     registerApplicationOffboarding(scoped, actor, local.applicationOffboarding);
     registerSandboxHttp(scoped, actor, local.sandboxHttp);
     registerProviderOnboarding(scoped, actor, local.providerOnboarding);

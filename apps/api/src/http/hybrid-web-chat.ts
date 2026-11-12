@@ -33,5 +33,27 @@ export async function registerHybridWebChat(
           .type("application/json")
           .send(canonicalJson(await broker.handle(request.body))),
     );
+    scoped.post(
+      "/control/api/hybrid/web-chat/reconcile",
+      { bodyLimit: 65536 },
+      async (request, reply) => {
+        const body = request.body as { request?: unknown; approval?: unknown };
+        if (
+          !body ||
+          Object.keys(body).sort().join(",") !== "approval,request" ||
+          !body.approval
+        )
+          return reply
+            .code(403)
+            .send({ error: "HYBRID_RECONCILIATION_REFUSED" });
+        return reply
+          .header("Cache-Control", "no-store")
+          .header("X-Content-Type-Options", "nosniff")
+          .type("application/json")
+          .send(
+            canonicalJson(await broker.reconcile(body.request, body.approval)),
+          );
+      },
+    );
   });
 }

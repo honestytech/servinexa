@@ -79,6 +79,7 @@ export interface ManagedConversation {
   };
 }
 export interface BillingUsageTotals {
+  reserved_quantity?: string;
   quantity: string;
   managed_quantity: string;
   positive_adjustments_minor: string;

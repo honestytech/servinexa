@@ -2,7 +2,7 @@ import { defineConfig } from "@playwright/test";
 
 if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(process.env.SERVINEXA_STUDIO_URL ?? "")) throw new Error("Use pnpm test:studio for owned local fixtures");
 export default defineConfig({
-  testIgnore: ["**/website-production.spec.ts", "**/workspace-approval.spec.ts", "**/commercial-approval.spec.ts", "**/provider-onboarding.spec.ts", "**/studio-properties.spec.ts"],
+  testIgnore: ["**/website-production.spec.ts", "**/workspace-approval.spec.ts", "**/commercial-approval.spec.ts", "**/provider-onboarding.spec.ts", "**/studio-properties.spec.ts", "**/hybrid-gateway.spec.ts"],
   testDir: "./e2e", workers: 1, fullyParallel: false, timeout: 90000, reporter: "list",
   outputDir: process.env.SERVINEXA_BROWSER_ARTIFACTS || "test-results/studio",
   use: { baseURL: process.env.SERVINEXA_STUDIO_URL, trace: "retain-on-failure", screenshot: "only-on-failure" },

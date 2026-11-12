@@ -5,11 +5,13 @@ Use [architecture](../ARCHITECTURE.md) and [OS deployment](deployment.md) for
 what actually exists. Enterprise readiness requires operational evidence,
 customer adoption and agreements, not just more features.
 
-The current increment passes canonical verification (406 Vitest and
-19 Runtime archive/action/recovery tests), all 345 owned PostgreSQL cases,
+The completed engineering increment passed canonical verification (415 Vitest and
+27 packaged Runtime archive/action/recovery/maintenance tests), all 346 owned PostgreSQL cases,
 202 frozen reference tests, 343 Studio unit tests, both shipping
 frontend builds, the complete 82-case owned desktop/mobile browser matrix and
 14 additional actual Production API/PostgreSQL-backed approval browser journeys.
+Four further desktop/mobile EN/FR journeys exercise the extracted public gateway,
+actual API/PostgreSQL/Verify adapter and approved private HTTPS effects.
 These browser fixtures use synthetic server-issued sessions and isolated data,
 not real Google/provider/customer acceptance. Earlier layout/legacy browser
 failures were corrected rather than waived. Canonical and changed-file lint
@@ -34,17 +36,24 @@ live-session limit; unresolved effects remain fenced for reconciliation.
 The owned integration exercises the extracted subprocess, actual HTTPS effects,
 quota competition, replay/restart and fresh phone verification.
 
-The supported hybrid path is online, private-SDK integration and approved public
-HTTPS only. A public multi-user gateway/UI, customer-private network targets,
-offline HTTP allowance reservation and completeness/late reconciliation are not
-implemented or advertised. The implemented Twilio protocol does not imply support
-for arbitrary BSPs.
+The completed engineering increment adds an independently approved
+[public multi-user gateway with EN/FR phone UI and exact private-network TLS](customer-runtime-gateway.md),
+[reserved offline capability-free conversations and late reconciliation](hybrid-offline-allowances.md),
+and [independent uncertain-effect reconciliation plus market/hold-aware evidence maintenance](runtime-reconciliation-retention.md).
+Gateway peers have isolated canonical state, bounded admission and immutable
+replay fences; approved offline directory maintenance reclaims terminal state
+only after permanent local tombstones are durable.
+Offline HTTP remains deliberately unsupported: neither an allowance nor a
+cached online permission replaces fresh real Verify before each action.
+Unresolved offline holds block invoice finalization; closed-invoice conflicts
+produce immutable correction evidence, not automatic monetary adjustments.
+The implemented Twilio protocol does not imply support for arbitrary BSPs.
 Channel and unattributed journal histories remain protected,
 not silently purged by the preview-retention policy. Optional
 activation/schema approval, real commercial/tax/privacy policies, Workspace MFA,
 customer-network acceptance and staffed operational ownership remain distinct
-external gates. Production is unchanged; this is not an all-workstreams-complete
-or release-ready declaration.
+external gates. Production is unchanged; completing these engineering paths is
+not a release approval or enterprise certification.
 
 ## Product boundaries
 
@@ -83,11 +92,11 @@ named owner and attach acceptance evidence before closing a gap.
 | ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------- |
 | Customer trust            | Use a workspace operator approval backed by external verification, not a built-in mandatory KYC/document journey or per-channel case. The agreed simplification is being implemented; provider approval remains independent.                                | Product / compliance            |
 | Commercial model          | Versioned workspace offers, exact Developer acceptance, activation, plans/periods, entitlements and draft invoices/adjustments exist locally; approved live terms, complete subscription lifecycle, legal invoices and settlement remain gates              | Product / finance / legal       |
-| Metering and spending     | First-durable-session managed metering and explicit approved hybrid conversation admissions, atomic counters, replay protection, allowance/capped-overage enforcement and exact rounding exist locally; provider reconciliation, offline completeness and disputes remain gates | Engineering / finance |
+| Metering and spending     | Managed/online hybrid admission, reserved capability-free offline allowance/spend fences, deterministic-slot reconciliation and immutable late-period evidence exist locally; provider tariffs, lost-slot release, linked financial corrections and disputes remain outside this increment | Engineering / finance |
 | Sandbox protection        | Durable workspace quotas and real pinned HTTPS workflow/Web Chat tests exist, with customer-owned real Twilio required before real actions. Optional bounded socket-IP/global HTTP budgets and handler concurrency are implemented; edge limits, general journal retention and reviewed quota increases remain gates | Engineering / operations |
 | Enterprise access         | One Developer retains admin authority and separate Operator access; bounded read-only service identities, optional exact signed Workspace-domain policy and existing session revalidation are implemented. Actual MFA enforcement, privileged-access reviews and independent assurance remain external gates | Engineering / security |
 | Releases and integrations | Immutable versions and scoped approval exist; qualify provider compatibility, deprecation and safe rollback, including rotation of credentials                                                                                                              | Engineering / integration owner |
-| Hybrid Runtime            | Runtime-only package, signed enrollment/renewal, protected-key TLS delivery, key rotation and customer-local canonical public HTTPS workflows with fresh Verify and atomic central usage exist; private-network/offline HTTP support, approved deployment and customer-host acceptance remain gates | Engineering / customer IT |
+| Hybrid Runtime            | Signed Runtime delivery, public peer EN/FR gateway, exact private-network HTTPS, fresh Verify, central usage, reserved capability-free offline execution and independently approved reconciliation/retention exist; offline HTTP is unsupported, and deployment/customer-host acceptance remain gates | Engineering / customer IT |
 | Reliability               | Shared authorization guards, indexed hot paths, bounded database admission and isolated two-instance HTTP evidence exist; qualify target capacity, backup/PITR restoration, recovery objectives, failover and monitoring before offering service guarantees | Operations / engineering        |
 | Incident and support      | Define on-call ownership, severity/escalation, customer status/notifications, support hours and achievable contractual targets                                                                                                                              | Operations / customer support   |
 | Privacy and contracts     | Private-document controls exist; approve data maps/residency, subprocessors, retention/deletion, consent and customer/provider agreements                                                                                                                   | Legal / compliance / security   |

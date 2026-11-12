@@ -27,6 +27,7 @@ import type { HttpAdmissionLimits } from "./config/http-admission.js";
 import { registerHttpAdmission } from "./http/http-admission.js";
 import type { ApplicationOffboarding } from "./infrastructure/application-offboarding.js";
 import type { HybridUsageService } from "./application/hybrid-usage.js";
+import type { HybridOfflineService } from "./infrastructure/hybrid-offline.js";
 import type { HybridWebChatBroker } from "./infrastructure/hybrid-web-chat.js";
 import { registerHybridWebChat } from "./http/hybrid-web-chat.js";
 import { registerNativeWhatsApp, type NativeWhatsAppIngress } from "./http/native-whatsapp.js";
@@ -35,6 +36,7 @@ export interface LocalPlatformOptions {
   hybridWebChat?: HybridWebChatBroker;
   nativeWhatsApp?: NativeWhatsAppIngress;
   hybridUsage?: HybridUsageService;
+  hybridOffline?: HybridOfflineService;
   httpAdmission?: HttpAdmissionLimits;
   applicationOffboarding?: ApplicationOffboarding;
   phoneVerification?: PostgresPhoneVerificationStore;

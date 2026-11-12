@@ -48,10 +48,12 @@ function billingReader(client: PoolClient, tenant: string): BillingReader {
       .latestEntitlement,
     usageTotals: async (period) => {
       const row = (await client.query<BillingUsageTotals>(
-        `SELECT quantity::text,managed_quantity::text,positive_adjustments_minor::text
-         FROM servinexa_billing_usage_totals WHERE customer_id=$1 AND period_id=$2`,
+        `SELECT quantity::text,managed_quantity::text,positive_adjustments_minor::text,
+           to_jsonb(t)->>'reserved_quantity' AS reserved_quantity
+         FROM servinexa_billing_usage_totals t WHERE customer_id=$1 AND period_id=$2`,
         [tenant, period],
       )).rows[0];
+      if (row && row.reserved_quantity === null) delete row.reserved_quantity;
       return row ?? { quantity: "0", managed_quantity: "0", positive_adjustments_minor: "0" };
     },
     list: async (kind, offset, limit) =>

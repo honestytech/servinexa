@@ -4,6 +4,7 @@ import * as http from "node:http";
 import * as https from "node:https";
 import { debuglog } from "node:util";
 import { hasSubscribers } from "node:diagnostics_channel";
+import { createHash } from "node:crypto";
 import {
   ConnectorError,
   type PreparedRequest,
@@ -72,6 +73,128 @@ export interface EgressConfiguration {
   addresses: readonly string[];
   local_fixture?: boolean;
 }
+export interface CustomerNetworkConfiguration {
+  kind: "servinexa.customer-private-network/1";
+  approvalRef: string;
+  approvedBy: string;
+  approvedAt: number;
+  expiresAt: number;
+  endpoints: { origin: string; addresses: string[] }[];
+  certificateDigest?: string;
+}
+function privateAddress(address: string): boolean {
+  if (net.isIP(address) === 4) {
+    const [a, b = 0] = address.split(".").map(Number);
+    return (
+      a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)
+    );
+  }
+  return (
+    net.isIP(address) === 6 &&
+    /^f[cd]/i.test(address) &&
+    new URL(`https://[${address}]`).hostname === `[${address}]`
+  );
+}
+export class ApprovedCustomerNetwork {
+  readonly #source: CustomerNetworkConfiguration;
+  readonly #clock: () => number;
+  readonly certificate: string | undefined;
+  constructor(
+    source: CustomerNetworkConfiguration,
+    certificate?: string,
+    clock = () => Math.floor(Date.now() / 1000),
+  ) {
+    if (
+      !source ||
+      typeof source !== "object" ||
+      Array.isArray(source) ||
+      Object.keys(source).sort().join(",") !==
+        [
+          "kind",
+          "approvalRef",
+          "approvedBy",
+          "approvedAt",
+          "expiresAt",
+          "endpoints",
+          ...(source.certificateDigest === undefined
+            ? []
+            : ["certificateDigest"]),
+        ]
+          .sort()
+          .join(",") ||
+      source.kind !== "servinexa.customer-private-network/1" ||
+      ![source.approvalRef, source.approvedBy].every(
+        (v) =>
+          typeof v === "string" &&
+          /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$(?![\s\S])/.test(v),
+      ) ||
+      !Number.isSafeInteger(source.approvedAt) ||
+      source.approvedAt < 0 ||
+      !Number.isSafeInteger(source.expiresAt) ||
+      source.expiresAt <= source.approvedAt ||
+      source.expiresAt - source.approvedAt > 30 * 86400 ||
+      !Array.isArray(source.endpoints) ||
+      !source.endpoints.length ||
+      source.endpoints.length > 16
+    )
+      reject();
+    const seen = new Set<string>();
+    for (const entry of source.endpoints) {
+      if (!entry || Object.keys(entry).sort().join(",") !== "addresses,origin")
+        reject();
+      const url = endpoint(entry.origin);
+      if (
+        url.protocol !== "https:" ||
+        url.origin !== entry.origin ||
+        /(^|\.)(metadata|localhost)(\.|$)/i.test(url.hostname) ||
+        !Array.isArray(entry.addresses) ||
+        !entry.addresses.length ||
+        entry.addresses.length > 8 ||
+        entry.addresses.some(
+          (address) => typeof address !== "string" || !privateAddress(address),
+        ) ||
+        new Set(entry.addresses).size !== entry.addresses.length ||
+        seen.has(entry.origin)
+      )
+        reject();
+      seen.add(entry.origin);
+    }
+    if (
+      source.certificateDigest === undefined
+        ? certificate !== undefined
+        : typeof source.certificateDigest !== "string" ||
+          !/^[a-f0-9]{64}$/.test(source.certificateDigest) ||
+          !certificate ||
+          Buffer.byteLength(certificate) > 65536 ||
+          createHash("sha256").update(certificate).digest("hex") !==
+            source.certificateDigest
+    )
+      reject();
+    this.#source = structuredClone(source);
+    this.#clock = clock;
+    this.certificate = certificate;
+    this.assertCurrent();
+    Object.freeze(this);
+  }
+  assertCurrent(): void {
+    const now = this.#clock();
+    if (
+      !Number.isSafeInteger(now) ||
+      now < this.#source.approvedAt ||
+      now >= this.#source.expiresAt
+    )
+      reject();
+  }
+  approves(source: EgressConfiguration): boolean {
+    this.assertCurrent();
+    const url = endpoint(source.origin);
+    return this.#source.endpoints.some(
+      (entry) =>
+        entry.origin === url.origin &&
+        source.addresses.every((address) => entry.addresses.includes(address)),
+    );
+  }
+}
 export class EgressPolicy {
   readonly origin: string;
   readonly addresses: readonly string[];
@@ -79,10 +202,21 @@ export class EgressPolicy {
   readonly host: string;
   readonly port: number;
   readonly protocol: "http:" | "https:";
-  constructor(source: EgressConfiguration) {
+  readonly customer_certificate: string | undefined;
+  readonly #customerNetwork: ApprovedCustomerNetwork | undefined;
+  constructor(
+    source: EgressConfiguration,
+    customerNetwork?: ApprovedCustomerNetwork,
+  ) {
     const url = endpoint(source.origin),
       host = url.hostname.replace(/^\[|\]$/g, "").toLowerCase();
     const local = source.local_fixture === true;
+    const privateApproved =
+      !local &&
+      Array.isArray(source.addresses) &&
+      source.addresses.length > 0 &&
+      customerNetwork instanceof ApprovedCustomerNetwork &&
+      customerNetwork.approves(source);
     if (
       !["https:", ...(local ? ["http:"] : [])].includes(url.protocol) ||
       !["", "/"].includes(url.pathname) ||
@@ -96,22 +230,27 @@ export class EgressPolicy {
       local
         ? !["127.0.0.1", "::1"].includes(host)
         : host.endsWith(".") ||
-          /\.(internal|local|localhost)$/.test(host) ||
+          (!privateApproved && /\.(internal|local|localhost)$/.test(host)) ||
           ["localhost", "metadata", "metadata.google.internal"].includes(host)
     )
       reject();
     if (
       !net.isIP(host) &&
-      !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/.test(
-        host,
-      )
+      !(
+        privateApproved
+          ? /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*$/
+          : /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/
+      ).test(host)
     )
       reject();
     for (const address of source.addresses) {
       if (
         typeof address !== "string" ||
         address.includes("%") ||
-        (local ? address !== host : !publicIPv4(address))
+        (local
+          ? address !== host
+          : !publicIPv4(address) &&
+            !(privateApproved && privateAddress(address)))
       )
         reject();
     }
@@ -122,10 +261,13 @@ export class EgressPolicy {
     this.host = host;
     this.port = Number(url.port || (url.protocol === "https:" ? 443 : 80));
     this.protocol = url.protocol as "http:" | "https:";
+    this.#customerNetwork = privateApproved ? customerNetwork : undefined;
+    this.customer_certificate = this.#customerNetwork?.certificate;
     if (this.port < 1 || this.port > 65535) reject();
     Object.freeze(this);
   }
   approve(source: string): void {
+    this.#customerNetwork?.assertCurrent();
     const url = endpoint(source);
     if (
       url.protocol !== this.protocol ||
@@ -140,6 +282,7 @@ export async function connectPinned(
   signal: AbortSignal,
   fixtureCertificate?: string,
 ): Promise<net.Socket> {
+  policy.approve(policy.origin);
   if (fixtureCertificate && !policy.local_fixture) reject();
   if (signal.aborted) throw new ConnectorError("BoundedOrCancelled");
   const address = policy.addresses[0]!;
@@ -181,7 +324,9 @@ export async function connectPinned(
           servername: net.isIP(policy.host) ? undefined : policy.host,
           checkServerIdentity: (_host, certificate) =>
             tls.checkServerIdentity(policy.host, certificate),
-          ...(fixtureCertificate ? { ca: fixtureCertificate } : {}),
+          ...(fixtureCertificate || policy.customer_certificate
+            ? { ca: fixtureCertificate ?? policy.customer_certificate }
+            : {}),
           ALPNProtocols: ["http/1.1"],
         });
         socket = secure;

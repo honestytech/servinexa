@@ -30,7 +30,6 @@ jobs:
       - uses: pnpm/action-setup@v4
       - run: pnpm install --frozen-lockfile
       - uses: actions/setup-python@v5
-        if: matrix.suite != 'browser'
         with:
           python-version: "3.12"
           cache: pip
@@ -38,7 +37,6 @@ jobs:
             requirements.lock
             requirements-dev.txt
       - name: Prepare frozen Python test references
-        if: matrix.suite != 'browser'
         run: |
           python -m venv .venv
           .venv/bin/python -m pip install -r requirements.lock -r requirements-dev.txt
@@ -73,11 +71,18 @@ jobs:
       - name: Check canonical Studio on desktop and mobile
         if: matrix.suite == 'browser'
         run: pnpm test:studio
+      - name: Check public customer Runtime gateway and private HTTPS integration
+        if: matrix.suite == 'browser'
+        env:
+          SERVINEXA_HYBRID_GATEWAY_BROWSER: "1"
+        run: node tests/postgres/run.ts --hybrid-business
       - name: Retain failing browser diagnostics
         if: failure() && matrix.suite == 'browser'
         uses: actions/upload-artifact@v4
         with:
           name: canonical-studio-diagnostics
-          path: web/test-results/studio
+          path: |
+            web/test-results/studio
+            test-results/gateway-browser
           if-no-files-found: ignore
           retention-days: 7

@@ -312,6 +312,15 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
     key: config.executionKey, clock,
   }) : undefined;
   const app = createApp(control, {
+    ...(config.hybridOffline ? { hybridOffline: (() => {
+      if (!hybridDelivery || !billing || !config.hybridUsage || !config.commercialPolicies?.marketCatalog)
+        throw new Error("Offline allowance requires governed delivery, collectors, billing and market approval");
+      return new HybridOfflineService({ pool, config: config.hybridOffline, collectors: config.hybridUsage.pins,
+        production, hybrid: hybridDelivery.service, billing, repository: billingRepository,
+        marketCatalog: config.commercialPolicies.marketCatalog, clock,
+        validateActor: (actor, client) => identity.revalidate(actor, { session: (hash, now) => authStore.session(hash, now, client) }),
+      });
+    })() } : {}),
     ...(hybridWebChat ? { hybridWebChat } : {}),
     ...(nativeWhatsApp ? {
       nativeWhatsApp: {
@@ -387,6 +396,7 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
   if (config.hybridUsage) app.addHook("onReady", () => verifyHybridUsageSchema(pool));
   if (config.hybridUsage?.settlement) app.addHook("onReady", () => verifyHybridSettlementSchema(pool));
   if (hybridWebChat) app.addHook("onReady", () => verifyHybridWebChatSchema(pool));
+  if (config.hybridOffline) app.addHook("onReady", () => verifyHybridOfflineSchema(pool));
   if (commercialOnboarding)
     app.addHook("onReady", () => verifyCommercialOnboardingSchema(pool));
   if (nativeUssd) app.addHook("onReady", () => nativeUssd.ready());
@@ -465,3 +475,5 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
     commercialOnboarding,
   };
 }
+import { HybridOfflineService } from "../infrastructure/hybrid-offline.js";
+import { verifyHybridOfflineSchema } from "./hybrid-offline-schema.js";

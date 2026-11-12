@@ -40,6 +40,7 @@ import {
   type HybridRelease,
   type HybridState,
   type TransitionOutcome,
+  validateHybridGatewayPolicy,
 } from "@servinexa/runtime";
 import { signResult, type InvocationResult } from "@servinexa/contracts";
 import {
@@ -66,8 +67,15 @@ import {
 } from "./settlement.ts";
 import { sendHybridWebChat } from "./web-chat.ts";
 import type { LocalJournalState } from "./local-journal.ts";
+import {
+  offlineOperation,
+  authorizeOfflineContinuation,
+  type OfflineLedger,
+} from "./offline.ts";
 
 export type Installation = {
+  offlineReservations?: OfflineLedger;
+  offlineSession?: string;
   version: 1;
   enrollment: HybridEnvelope<HybridEnrollment>;
   state: HybridState;
@@ -103,6 +111,49 @@ export type Installation = {
   };
 };
 const MAX_FILE = 1024 * 1024;
+export function inspectHybridWebChatGateway(
+  args: [string, string, string, string],
+  packageRoot: string,
+) {
+  const [trustPath, templatePath, policyPath, machinePath] = args;
+  for (const path of args) privateActionFile(path, packageRoot, MAX_FILE);
+  const { trust, stateFile } = context(trustPath, templatePath, packageRoot);
+  const installation = installed(stateFile);
+  if (
+    !installation.payload ||
+    !installation.state.active ||
+    installation.webChat ||
+    installation.checkpoint ||
+    installation.offlineReservations ||
+    Object.keys(installation.actionAttempts ?? {}).length ||
+    installation.conversationUsage?.length ||
+    installation.billableConversations?.length
+  )
+    throw new Error("A pristine approved public-peer template is required");
+  const machineKeyText = privateActionFile(machinePath, packageRoot, 8192);
+  createPrivateKey(machineKeyText);
+  authorizeHybridExecution(
+    installation.enrollment,
+    installation.state,
+    installation.payload,
+    trust,
+    Math.floor(Date.now() / 1000),
+    publicKeyId(createPublicKey(machineKeyText)),
+  );
+  const policy = parseJson(
+    privateActionFile(policyPath, packageRoot),
+  ) as Record<string, unknown>;
+  if (
+    installation.payload.business?.phonePolicy !== "twilio-verify-per-action" ||
+    digest(policy) !== installation.payload.business.actionPolicyDigest
+  )
+    throw new Error("An exact signed public-peer publication is required");
+  const gateway = validateHybridGatewayPolicy(policy.gateway);
+  const now = Math.floor(Date.now() / 1000);
+  if (now < gateway.approvedAt || now >= gateway.expiresAt)
+    throw new Error("The public-peer approval is not current");
+  return { scope: trust.scope, gateway };
+}
 function read<T>(path: string): T {
   const stat = lstatSync(path);
   if (!stat.isFile() || stat.size > MAX_FILE)
@@ -114,6 +165,7 @@ export async function runHybridWebChat(
   args: string[],
   packageRoot: string,
   fixture?: { certificate: string },
+  operatorMode?: "reconcile" | "maintain",
 ) {
   const [
     trustPath,
@@ -181,7 +233,7 @@ export async function runHybridWebChat(
       typeof operation !== "object" ||
       Array.isArray(operation) ||
       Object.keys(operation).sort().join(",") !== "input,operation" ||
-      ![
+      (![
         "open",
         "input",
         "confirm",
@@ -189,7 +241,9 @@ export async function runHybridWebChat(
         "execute",
         "status",
         "recover",
-      ].includes(String(operation.operation))
+      ].includes(String(operation.operation)) &&
+        operation.operation !== operatorMode) ||
+      (operatorMode !== undefined && operation.operation !== operatorMode)
     )
       throw new Error("Invalid private user operation");
     if (!installation.webChat) {
@@ -233,6 +287,9 @@ export async function runHybridWebChat(
         String(policy.brokerOrigin),
         envelope,
         caPath ? privateActionFile(caPath, packageRoot, 65536) : undefined,
+        operatorMode === "reconcile"
+          ? (operation.input as Record<string, unknown>).approval
+          : undefined,
       );
       if (
         !isHybridEnvelope(response) ||
@@ -300,6 +357,7 @@ export async function runHybridWebChat(
       send,
       persist: () => persist(stateFile, installation),
       ...(fixture ? { fixture } : {}),
+      ...(operatorMode ? { operatorMode } : {}),
     });
   } finally {
     rmdirSync(lock);
@@ -812,6 +870,29 @@ export function runHybrid(args: string[], packageRoot: string) {
         );
         installation.payload = payload;
         installation.checkpoint = null;
+        delete installation.offlineSession;
+      } else if (
+        [
+          "offline-reserve",
+          "start-offline",
+          "offline-export",
+          "offline-ack",
+        ].includes(command)
+      ) {
+        return {
+          ...offlineOperation({
+            command,
+            inputs,
+            installation,
+            trust,
+            packageRoot,
+            read: (path) => read<unknown>(path),
+            persist: () => persist(stateFile, installation),
+            now,
+          }),
+          releaseId: installation.state.active?.payload.releaseId ?? null,
+          authoritySequence: installation.state.authority.payload.sequence,
+        };
       } else if (command === "usage-billable-ack" && inputs.length === 2) {
         const queue = installation.billableConversations ?? [];
         const remaining = acknowledgeSettlement(
@@ -1021,6 +1102,8 @@ export function runHybrid(args: string[], packageRoot: string) {
           machineKeyId,
         );
         const releaseDigest = digest(installation.state.active);
+        if (command === "step" || command === "status")
+          authorizeOfflineContinuation(installation, trust, machineKeyId, now);
         const hasActions = installation.payload.capabilities.length > 0;
         const local = hasActions
           ? actionConfiguration(
@@ -1061,6 +1144,7 @@ export function runHybrid(args: string[], packageRoot: string) {
           if (billable && (!Array.isArray(pending) || pending.length >= 256))
             throw new Error("Pending billable conversation capacity reached");
           const executionId = `local-${randomUUID()}`;
+          delete installation.offlineSession;
           installation.checkpoint = {
             releaseDigest,
             outcome: engine.initialize({
@@ -1131,20 +1215,42 @@ if (
   process.argv[1] &&
   resolve(process.argv[1]) === fileURLToPath(import.meta.url)
 ) {
-  try {
-    const root = dirname(fileURLToPath(import.meta.url));
-    const result =
-      process.argv[2] === "execute"
-        ? await executeHybrid(process.argv.slice(3), root)
-        : process.argv[2] === "web-chat"
-          ? await runHybridWebChat(process.argv.slice(3), root)
-          : runHybrid(process.argv.slice(2), root);
-    console.log(canonicalJson(result, false));
-  } catch {
-    // Inputs and validation messages can contain authored or entered content.
-    console.error(
-      "Hybrid operation refused; inspect local policy and recovery state.",
-    );
-    process.exitCode = 1;
-  }
+  // Command modules import these SDK exports; finish module evaluation first.
+  void (async () => {
+    try {
+      const root = dirname(fileURLToPath(import.meta.url));
+      const result =
+        process.argv[2] === "gateway-maintain"
+          ? await (
+              await import("./gateway-maintenance.ts")
+            ).runHybridGatewayMaintenance(process.argv.slice(3), root)
+          : process.argv[2] === "gateway"
+            ? await (
+                await import("./gateway.ts")
+              ).runHybridGateway(process.argv.slice(3), root)
+            : process.argv[2] === "execute"
+              ? await executeHybrid(process.argv.slice(3), root)
+              : ["hybrid-reconcile", "hybrid-maintain"].includes(
+                    process.argv[2] ?? "",
+                  )
+                ? await runHybridWebChat(
+                    process.argv.slice(3),
+                    root,
+                    undefined,
+                    process.argv[2] === "hybrid-reconcile"
+                      ? "reconcile"
+                      : "maintain",
+                  )
+                : process.argv[2] === "web-chat"
+                  ? await runHybridWebChat(process.argv.slice(3), root)
+                  : runHybrid(process.argv.slice(2), root);
+      console.log(canonicalJson(result, false));
+    } catch {
+      // Inputs and validation messages can contain authored or entered content.
+      console.error(
+        "Hybrid operation refused; inspect local policy and recovery state.",
+      );
+      process.exitCode = 1;
+    }
+  })();
 }

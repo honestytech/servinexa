@@ -13,6 +13,35 @@ export type LocalJournalState = {
   invocations: Record<string, InvocationRow>;
   confirmations: Record<string, ConfirmationRow>;
   turns: Record<string, TurnRow>;
+  reconciliations?: Record<
+    string,
+    {
+      approvalDigest: string;
+      resultDigest: string;
+      evidenceDigest: string;
+      operatorId: string;
+      reconcilerId: string;
+      expectedRevision: number;
+      revision: number;
+      acceptedAt: number;
+    }
+  >;
+  legalHold?: boolean;
+  retention?: {
+    approvalDigest: string;
+    marketId: string;
+    purgedAt: number;
+    journalDigest: string;
+    conversations: Record<string, number>;
+    invocations: Record<
+      string,
+      {
+        requestDigest: string;
+        resultDigest: string | null;
+        idempotencyKey: string;
+      }
+    >;
+  };
 };
 export const emptyLocalJournal = (): LocalJournalState => ({
   conversations: {},
@@ -37,6 +66,8 @@ export class LocalInvocationJournal implements InvocationJournal {
     work: (tx: JournalTransaction) => Promise<T>,
   ): Promise<T> {
     const state = structuredClone(this.#read());
+    if (state.retention)
+      throw new Error("Terminal journal compacted; replay refused");
     const unique = <T>(map: Record<string, T>, key: string, value: T) => {
       if (Object.hasOwn(map, key)) throw new Error("Local journal conflict");
       map[key] = structuredClone(value);

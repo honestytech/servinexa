@@ -1239,10 +1239,12 @@ The local configuration is
 `{registrations:{integrations:[<HttpIntegration>],credentialReferences:["CONNECTOR_<name>"]},credentials:{"CONNECTOR_<name>":"<absolute owner-private secret file>"},resultKey:"<64 hexadecimal characters>"}`.
 Only `digest(registrations)` enters protected central policy. Secret files and
 the local canonical-result HMAC key never enter the broker.
-Only pinned **public production HTTPS** egress is supported. Private/loopback
-production targets remain explicitly refused; customer placement alone does not
-approve a private target. The owned loopback proof injects a fixture certificate
-through a test-only adapter under `NODE_ENV=test`, not a production routing flag.
+Pinned public production HTTPS remains the default. An exact signed
+[`network` approval](customer-runtime-gateway.md) additionally permits bounded
+customer-private RFC1918/ULA targets and a digest-pinned private CA; customer
+placement alone never authorizes one. Loopback and metadata remain refused.
+Owned loopback fixtures use a test-only certificate adapter, not a production
+routing flag.
 Use one owner-private SDK state per customer conversation, initialized from the
 same signed enrollment/release files before `open`; never clone an already-open
 session. A session is pinned to its complete original signed payload and
@@ -1263,11 +1265,13 @@ The customer UI sends its own authenticated backend these operations:
 - `{"operation":"status","input":{}}` and
   `{"operation":"recover","input":{}}` never create another HTTP dispatch.
 
-The customer backend must bind its authenticated session/CSRF token to one
-server-selected private state file; no such public multi-user listener is
-implicitly provided. Browser messages must not choose file paths, machine keys,
-central envelopes or another peer's state. The central random `sessionSecret`
-stays in that private backend state, not in a browser token.
+The customer backend must bind each session/CSRF token to one server-selected
+private state file. The separately signed, disabled-default
+[public gateway](customer-runtime-gateway.md) now supplies this listener and an
+EN/FR phone/confirmation UI for anonymous verified-phone peers. It is not
+account/resource authorization. Browser messages cannot choose file paths,
+machine keys, central envelopes or another peer's state. The central random
+`sessionSecret` stays in private backend state, not in a browser token.
 
 Each action requires new explicit confirmation and a fresh real Twilio Verify
 proof bound to that exact canonical invocation/input. Central permission lasts
@@ -1325,11 +1329,14 @@ scope, result/input/capability binding and output schema; only a conclusive
 canonical end-node result becomes terminal. This is an enrolled-machine software
 assertion, not hardware attestation or permission for an unauthenticated UI to
 assert success. Terminal/duplicate acknowledgements cannot dispatch or rebill.
-Retained audit archival and unresolved reconciliation,
-public multi-user customer backend/session UX, account-level authorization,
-offline/private-network HTTP, hybrid carriers/WhatsApp/proactive sends and
-customer host qualification remain separate work. This broker is not permission
-to activate any of them or to invent HTTP-action tariffs.
+Independent root-approved uncertain-effect reconciliation and market/hold-aware
+retention are described in [the evidence maintenance guide](runtime-reconciliation-retention.md).
+The public gateway and exact private-network approval are separately opt-in.
+[Reserved offline usage](hybrid-offline-allowances.md) supports capability-free
+conversations, not HTTP without fresh Verify. Account-level authorization,
+offline HTTP, hybrid carriers/WhatsApp/proactive sends and customer-host
+qualification remain outside this broker's supported scope. It is not
+permission to activate them or invent HTTP-action tariffs.
 
 The local canonical conversation is created only after the signed committed
 central usage/admission receipt. An interrupted local creation can resume that

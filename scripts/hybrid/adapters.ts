@@ -4,6 +4,7 @@ export {
 } from "../../apps/api/src/application/connectors.js";
 export {
   EgressPolicy,
+  ApprovedCustomerNetwork,
   PinnedTransport,
 } from "../../apps/api/src/infrastructure/http-egress.js";
 export { TrustedExecutionService } from "../../apps/api/src/application/execution.js";

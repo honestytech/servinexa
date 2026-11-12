@@ -1,12 +1,4 @@
-import {
-  createCipheriv,
-  createDecipheriv,
-  createHmac,
-  createPublicKey,
-  hkdfSync,
-  randomBytes,
-  verify,
-} from "node:crypto";
+import { createHmac, createPublicKey, verify } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import {
   canonicalJson,
@@ -14,6 +6,7 @@ import {
   parseInvocationRequest,
   parseInvocationResult,
   validatePayload,
+  unsignedResult,
   type BillingUsage,
   type CommercialPlan,
   type InvocationRequest,
@@ -23,6 +16,9 @@ import {
   authorizeHybridExecution,
   isHybridEnvelope,
   verifyHybridWebChatPermission,
+  verifyHybridEvidenceApproval,
+  verifyHybridReconciliationRequest,
+  type HybridReconciliationApproval,
   type HybridEnvelope,
   type HybridPayload,
   type HybridWebChatPermission,
@@ -57,6 +53,7 @@ import { FileHybridDeliveryRepository } from "./hybrid-repository.js";
 import { PostgresPhoneVerificationStore } from "./phone-verification-store.js";
 import { TwilioVerify } from "./twilio-verify.js";
 import { managedConversationMeter } from "./runtime-meter.js";
+import { hybridBrokerCodec } from "./hybrid-evidence-retention.js";
 
 type BrokerState = {
   secretDigest: string;
@@ -78,6 +75,7 @@ type BrokerState = {
   };
   lifecycle: "live" | "terminal" | "unresolved";
   acknowledgement?: unknown;
+  compacted?: true;
 };
 const refused = (): never => {
   throw new ControlRejected(403, "HYBRID_WEB_CHAT_REFUSED");
@@ -91,7 +89,7 @@ const normalized = (request: InvocationRequest): InvocationRequest => ({
 export class HybridWebChatBroker {
   readonly #phone: PhoneVerification;
   readonly #pins: HybridWebChatPin[];
-  readonly #sessionKey: Buffer;
+  readonly #codec: ReturnType<typeof hybridBrokerCodec>;
   constructor(
     private readonly ports: {
       pool: Pool;
@@ -119,15 +117,7 @@ export class HybridWebChatBroker {
         "Actual governed hybrid/Production/Verify composition required",
       );
     this.#pins = structuredClone(ports.config.pins);
-    this.#sessionKey = Buffer.from(
-      hkdfSync(
-        "sha256",
-        ports.key,
-        "",
-        "servinexa.hybrid-web-chat.sessions.v1",
-        32,
-      ),
-    );
+    this.#codec = hybridBrokerCodec(ports.key);
     for (const pin of this.#pins)
       if (
         pin.policy.usage?.kind !==
@@ -146,33 +136,12 @@ export class HybridWebChatBroker {
     const body = Buffer.from(canonicalJson(value));
     if (body.length > 262144)
       throw new ControlRejected(413, "HYBRID_WEB_CHAT_STATE_LIMIT");
-    const iv = randomBytes(12),
-      cipher = createCipheriv("aes-256-gcm", this.#sessionKey, iv);
-    cipher.setAAD(Buffer.from(id));
-    return Buffer.concat([
-      iv,
-      cipher.update(body),
-      cipher.final(),
-      cipher.getAuthTag(),
-    ]).toString("base64");
+    return this.#codec.seal(id, value);
   }
   private open(id: string, value: string): BrokerState {
     if (value.length > 350000) return refused();
     try {
-      const body = Buffer.from(value, "base64"),
-        decipher = createDecipheriv(
-          "aes-256-gcm",
-          this.#sessionKey,
-          body.subarray(0, 12),
-        );
-      decipher.setAAD(Buffer.from(id));
-      decipher.setAuthTag(body.subarray(-16));
-      return JSON.parse(
-        Buffer.concat([
-          decipher.update(body.subarray(12, -16)),
-          decipher.final(),
-        ]).toString("utf8"),
-      ) as BrokerState;
+      return this.#codec.open(id, value) as BrokerState;
     } catch {
       return refused();
     }
@@ -216,6 +185,13 @@ export class HybridWebChatBroker {
     return normalized(request);
   }
   async handle(input: unknown) {
+    return this.handleApproved(input);
+  }
+  /** Independent root operator approval plus the enrolled owner's machine signature. */
+  async reconcile(input: unknown, approval: unknown) {
+    return this.handleApproved(input, approval);
+  }
+  private async handleApproved(input: unknown, operatorApproval?: unknown) {
     if (!isHybridEnvelope(input))
       throw new ControlRejected(422, "INVALID_HYBRID_WEB_CHAT");
     exact(
@@ -339,6 +315,26 @@ export class HybridWebChatBroker {
                   pin.scope,
                   pin.runtimeDigest,
                 );
+              let reconciliation: HybridReconciliationApproval | undefined;
+              if (operatorApproval !== undefined) {
+                if (!["status", "ack"].includes(request.operation))
+                  return refused();
+                const checked = verifyHybridEvidenceApproval(
+                  operatorApproval,
+                  trust,
+                  {
+                    enrollmentId: pin.enrollmentId,
+                    releaseId: pin.releaseId,
+                    actionPolicyDigest: digest(pin.policy),
+                    conversationId: request.conversationId,
+                    ownerKeyId: pin.machineKeyId,
+                  },
+                  now(),
+                );
+                if (checked.kind !== "servinexa.hybrid-effect-reconciliation/1")
+                  return refused();
+                reconciliation = checked;
+              }
               authorizeHybridExecution(
                 enrollment.enrollment,
                 enrollment.guard,
@@ -475,7 +471,54 @@ export class HybridWebChatBroker {
                         committed = true;
                       },
                     },
-                    async (state, save, scope, id) => {
+                    async (state, save, scope, id, evidenceClient) => {
+                      if (reconciliation) {
+                        if (now() >= reconciliation.expiresAt) return refused();
+                        if (!state.pending || !state.consumption)
+                          return refused();
+                        const pending = { ...state.pending, confirmed: true };
+                        verifyHybridReconciliationRequest(
+                          reconciliation,
+                          pending,
+                        );
+                        this.pending(pending, payload, pin);
+                        checkGrant(
+                          {
+                            tenant_id: pin.scope.tenantId,
+                            actor_id: reconciliation.reconcilerId,
+                            roles: ["reconciler"],
+                            grants: reconciliation.grants,
+                          },
+                          pending,
+                        );
+                        if (
+                          reconciliation.evidence.observedAt <
+                          state.consumption.issuedAt
+                        )
+                          return refused();
+                        const existing = (
+                          await evidenceClient.query(
+                            "SELECT approval_digest,acknowledgement_digest FROM servinexa_hybrid_effect_resolutions WHERE session_id=$1 AND approval_ref=$2",
+                            [id, reconciliation.approvalRef],
+                          )
+                        ).rows[0];
+                        if (
+                          existing
+                            ? existing.approval_digest !==
+                              digest(reconciliation)
+                            : state.lifecycle !== "unresolved" ||
+                              digest(state.acknowledgement ?? null) !==
+                                reconciliation.expectedAcknowledgementDigest
+                        )
+                          return refused();
+                        if (
+                          existing &&
+                          request.operation === "ack" &&
+                          existing.acknowledgement_digest !==
+                            digest(request.input)
+                        )
+                          return refused();
+                      }
                       if (request.operation === "confirm") {
                         exact(request.input, "request");
                         if (state.lifecycle !== "live" || state.consumption)
@@ -639,6 +682,22 @@ export class HybridWebChatBroker {
                             request.input.result,
                           ),
                           pending = state.pending;
+                        const previous = state.acknowledgement as
+                          { result?: { status?: string } } | undefined;
+                        if (
+                          ["succeeded", "failed"].includes(result.status) &&
+                          ["unknown", "pending"].includes(
+                            previous?.result?.status ?? "",
+                          ) &&
+                          !reconciliation
+                        )
+                          return refused();
+                        if (
+                          reconciliation &&
+                          digest(unsignedResult(result)) !==
+                            digest(reconciliation.result)
+                        )
+                          return refused();
                         if (
                           result.invocation_id !== pending.invocation_id ||
                           result.input_digest !== pending.input_digest ||
@@ -662,6 +721,26 @@ export class HybridWebChatBroker {
                           ["succeeded", "failed"].includes(result.status);
                         if (request.input.status === "completed" && !terminal)
                           return refused();
+                        if (reconciliation) {
+                          await evidenceClient.query(
+                            `INSERT INTO servinexa_hybrid_effect_resolutions
+                             (session_id,approval_ref,approval_digest,result_digest,evidence_digest,operator_id,reconciler_id,expected_revision,accepted_at,acknowledgement_digest)
+                             VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+                             ON CONFLICT(session_id,approval_ref) DO NOTHING`,
+                            [
+                              id,
+                              reconciliation.approvalRef,
+                              digest(reconciliation),
+                              digest(reconciliation.result),
+                              reconciliation.evidence.digest,
+                              reconciliation.operatorId,
+                              reconciliation.reconcilerId,
+                              reconciliation.expectedRevision,
+                              now(),
+                              digest(request.input),
+                            ],
+                          );
+                        }
                         state.acknowledgement = request.input;
                         state.lifecycle = terminal
                           ? "terminal"
@@ -692,6 +771,7 @@ export class HybridWebChatBroker {
                           : null,
                       };
                     },
+                    reconciliation !== undefined,
                   );
                 },
               );
@@ -723,7 +803,9 @@ export class HybridWebChatBroker {
       save: () => Promise<void>,
       scope: PhoneVerificationScope,
       id: string,
+      evidenceClient: PoolClient,
     ) => Promise<T>,
+    operator = false,
   ) {
     const client = await this.ports.pool.connect(),
       id =
@@ -736,7 +818,8 @@ export class HybridWebChatBroker {
       conversation: id,
       mock: false,
     };
-    let locked = false;
+    let locked = false,
+      committed = false;
     try {
       await client.query("SET lock_timeout='3s'");
       await client.query(
@@ -744,6 +827,7 @@ export class HybridWebChatBroker {
         [id],
       );
       locked = true;
+      await client.query("BEGIN");
       const row = (
         await client.query(
           "SELECT document FROM servinexa_hybrid_web_chat_sessions WHERE id=$1",
@@ -761,7 +845,7 @@ export class HybridWebChatBroker {
             pin.scope.tenantId,
             pin.scope.applicationId,
             pin.scope.runtimeId,
-            this.ports.clock(),
+            Math.floor(this.ports.clock()),
           ],
         );
         const count = (
@@ -777,7 +861,11 @@ export class HybridWebChatBroker {
           authorityDigest,
           usage: await admission.receipt(id, true),
           expiresAt: Math.floor(
-            Math.min(this.ports.clock() + 600, pin.expiresAt),
+            Math.min(
+              this.ports.clock() + 600,
+              this.ports.clock() + (pin.policy.gateway?.sessionSeconds ?? 600),
+              pin.expiresAt,
+            ),
           ),
           sequence: 0,
           requestDigest: "",
@@ -785,7 +873,7 @@ export class HybridWebChatBroker {
           lifecycle: "live",
         };
         await admission.client.query(
-          "INSERT INTO servinexa_hybrid_web_chat_sessions(id,tenant_id,application_id,runtime_id,document,lifecycle,expires_at) VALUES($1,$2,$3,$4,$5,$6,$7)",
+          "INSERT INTO servinexa_hybrid_web_chat_sessions(id,tenant_id,application_id,runtime_id,document,lifecycle,expires_at,updated_at,legal_hold) VALUES($1,$2,$3,$4,$5,$6,$7,$8,false)",
           [
             id,
             pin.scope.tenantId,
@@ -794,13 +882,15 @@ export class HybridWebChatBroker {
             this.seal(id, state),
             state.lifecycle,
             state.expiresAt,
+            Math.floor(this.ports.clock()),
           ],
         );
       } else state = this.open(id, row.document);
       if (
+        state.compacted ||
         state.secretDigest !== digest(request.sessionSecret) ||
         state.authorityDigest !== authorityDigest ||
-        state.expiresAt <= this.ports.clock() ||
+        (!operator && state.expiresAt <= this.ports.clock()) ||
         canonicalJson(state.usage) !==
           canonicalJson(await admission.receipt(id, false))
       )
@@ -810,21 +900,30 @@ export class HybridWebChatBroker {
           request.sequence === state.sequence &&
           state.requestDigest === fingerprint &&
           state.reply
-        )
+        ) {
+          await client.query("COMMIT");
+          committed = true;
           return state.reply;
+        }
         throw new ControlRejected(409, "HYBRID_WEB_CHAT_REPLAY");
       }
       const save = async () => {
         await (fresh ? admission.client : client).query(
-          "UPDATE servinexa_hybrid_web_chat_sessions SET document=$2,lifecycle=$3,expires_at=$4 WHERE id=$1",
-          [id, this.seal(id, state), state.lifecycle, state.expiresAt],
+          "UPDATE servinexa_hybrid_web_chat_sessions SET document=$2,lifecycle=$3,expires_at=$4,updated_at=$5 WHERE id=$1",
+          [
+            id,
+            this.seal(id, state),
+            state.lifecycle,
+            state.expiresAt,
+            Math.floor(this.ports.clock()),
+          ],
         );
       };
       state.sequence = request.sequence;
       state.requestDigest = fingerprint;
       state.reply = null;
       await save();
-      const result = await work(state, save, scope, id);
+      const result = await work(state, save, scope, id, client);
       state.reply = this.ports.hybrid.ports.signing.root({
         kind: "servinexa.hybrid-web-chat-response/1",
         scope: pin.scope,
@@ -835,8 +934,11 @@ export class HybridWebChatBroker {
       });
       await save();
       if (fresh) await admission.commit();
+      await client.query("COMMIT");
+      committed = true;
       return state.reply;
     } finally {
+      if (!committed) await client.query("ROLLBACK");
       if (locked)
         await client.query(
           "SELECT pg_advisory_unlock(hashtextextended($1,770634))",

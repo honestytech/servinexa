@@ -1,4 +1,7 @@
-import { execFile, execFileSync } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
+import { networkInterfaces } from "node:os";
+import { createServer as createPortReservation } from "node:net";
 import { promisify } from "node:util";
 import { createServer } from "node:https";
 import type { Socket } from "node:net";
@@ -8,7 +11,13 @@ import {
   randomBytes,
   randomUUID,
 } from "node:crypto";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -69,6 +78,12 @@ import {
   provisionHybridWebChatSchema,
   verifyHybridWebChatSchema,
 } from "../../apps/api/src/bootstrap/hybrid-web-chat-schema.js";
+import {
+  hybridBrokerCodec,
+  maintainHybridBrokerEvidence,
+  type HybridRetentionCursor,
+} from "../../apps/api/src/infrastructure/hybrid-evidence-retention.js";
+import type { RuntimeRetentionCatalog } from "../../apps/api/src/application/runtime-retention.js";
 
 describe("governed capability-free hybrid business publication on actual API/PostgreSQL", () => {
   const directory = resolve("test-results", `hybrid-business-${randomUUID()}`);
@@ -352,6 +367,7 @@ describe("governed capability-free hybrid business publication on actual API/Pos
       context,
       artifact,
       pin,
+      usage,
       reopenApi,
       request,
       authority,
@@ -373,10 +389,31 @@ describe("governed capability-free hybrid business publication on actual API/Pos
       "billing/0002_period_indexes",
       "billing/0003_runtime_usage",
       "billing/0004_invoice_snapshots",
+      "hybrid-offline/0001_reservations",
     ])
       await fixture.pool.query(
         readFileSync(`apps/api/migrations/${migration}.sql`, "utf8"),
       );
+    await expect(provisionHybridOfflineSchema(fixture.pool)).rejects.toThrow(
+      "Existing dedicated Servinexa database and role required",
+    );
+    await expect(verifyHybridOfflineSchema(fixture.pool)).rejects.toThrow();
+    await fixture.pool.query(
+      "CREATE TABLE servinexa_hybrid_offline_metadata(singleton boolean PRIMARY KEY,digest text NOT NULL)",
+    );
+    await fixture.pool.query(
+      "INSERT INTO servinexa_hybrid_offline_metadata VALUES(true,$1)",
+      [
+        createHash("sha256")
+          .update(
+            readFileSync(
+              "apps/api/migrations/hybrid-offline/0001_reservations.sql",
+            ),
+          )
+          .digest("hex"),
+      ],
+    );
+    await verifyHybridOfflineSchema(fixture.pool);
     await expect(provisionHybridSettlementSchema(fixture.pool)).rejects.toThrow(
       "Existing dedicated Servinexa database and role required",
     );
@@ -1203,6 +1240,390 @@ describe("governed capability-free hybrid business publication on actual API/Pos
       await seedPeriod("synthetic-period", "synthetic-plan");
     }
   }, 30000);
+  it("reserves central units and spend for governed packaged offline conversations, fences concurrent allowance and reconciles late receipts once with immutable fork quarantine", async () => {
+    const operator = await platform.control.options.identity.verify(
+      tokens.operator,
+    );
+    const original = (await platform.billing!.repository.read("default", (tx) =>
+      tx.latestEntitlement(),
+    ))!;
+    const plan = (await platform.billing!.repository.read("default", (tx) =>
+      tx.get<CommercialPlan>("plan", original.period.plan_id),
+    ))!.data;
+    const planId = "offline-plan-" + randomUUID(),
+      periodId = "offline-period-" + randomUUID();
+    const seed = async (period: typeof original.period) =>
+      platform.billing!.repository.transaction("default", async (tx) => {
+        if (!(await tx.get("period", period.id)))
+          await tx.append({
+            kind: "period",
+            id: period.id,
+            tenant_id: "default",
+            actor_id: operator.actor_id,
+            created_at: now,
+            request: period,
+            data: period,
+          });
+        const current = (await tx.latestEntitlement())!;
+        const data = {
+          ...original,
+          id: "offline-entitlement-" + randomUUID(),
+          revision: current.revision + 1,
+          period,
+        };
+        await tx.append({
+          kind: "entitlement",
+          id: data.id,
+          tenant_id: "default",
+          actor_id: operator.actor_id,
+          created_at: now,
+          request: data,
+          data,
+        });
+      });
+    await platform.billing!.plan(operator, "default", {
+      ...plan,
+      id: planId,
+      included_usage_quantity: "2",
+      usage_unit_minor: "1",
+      overage_enabled: true,
+      overage_spend_cap_minor: "1",
+      overage_approval_ref: "synthetic-offline-overage",
+    });
+    await seed({
+      id: periodId,
+      plan_id: planId,
+      starts_at: now - 60,
+      ends_at: now + 600,
+    });
+    const s = await settlement();
+    let api: ReturnType<typeof createApp> | undefined,
+      offset = 0;
+    try {
+      let offline: HybridOfflineConfiguration = {
+        deployment: config.deployment,
+        pins: [
+          {
+            authority: s.pin,
+            marketProfileId: "synthetic-hybrid-market",
+            maxUnits: 3,
+            maxOfflineSeconds: 60,
+            maxReservedSpendMinor: "1",
+            reconcileUntil: now + 3600,
+          },
+        ],
+      };
+      expect(hybridOfflineConfiguration({})).toBeUndefined();
+      const offlineEnvironment = {
+        DEPLOY_ID: config.deployment,
+        SERVINEXA_HYBRID_OFFLINE: "reserved-capability-free-web-chat",
+        SERVINEXA_HYBRID_OFFLINE_CONFIG_FILE: file(
+          "offline-protected-policy.json",
+          { schemaVersion: 1, ...offline },
+        ),
+      };
+      expect(() => hybridOfflineConfiguration(offlineEnvironment)).toThrow();
+      offline = hybridOfflineConfiguration({
+        ...offlineEnvironment,
+        SERVINEXA_HYBRID_OFFLINE_APPROVED: config.deployment,
+      })!;
+      api = createApp(platform.control, {});
+      await api.ready();
+      expect(
+        (
+          await api.inject({
+            method: "GET",
+            url: "/control/api/hybrid/offline/config",
+            headers: { authorization: "Bearer " + tokens.operator },
+          })
+        ).json().configured,
+      ).toBe(false);
+      expect(
+        (
+          await api.inject({
+            method: "POST",
+            url: "/control/api/hybrid/offline/reserve",
+            headers: { authorization: "Bearer " + tokens.operator },
+            payload: {},
+          })
+        ).statusCode,
+      ).toBe(404);
+      const reopenOffline = async () => {
+        await api?.close();
+        const service = new HybridOfflineService({
+          pool: fixture.pool,
+          config: offline,
+          collectors: s.usage.pins.map((p) => ({
+            ...p,
+            approval: { ...p.approval, expiresAt: now + 7200 },
+          })),
+          production: platform.production,
+          hybrid: delivery.service,
+          billing: platform.billing!,
+          repository: new PostgresBillingRepository(fixture.pool),
+          marketCatalog: config.commercialPolicies!.marketCatalog!,
+          clock: () => Math.floor(Date.now() / 1000) + offset,
+          validateActor: async (actor) => {
+            expect(actor.actor_id).toBe(operator.actor_id);
+            await platform.control.options.identity.verify(tokens.operator);
+          },
+        });
+        api = createApp(platform.control, { hybridOffline: service });
+        await api.ready();
+      };
+      await api.close();
+      api = createProductionPlatform(fixture.pool, {
+        ...config,
+        billing: {
+          enforceProductionAdmission: false,
+          meterManagedConversations: true,
+        },
+        hybridDelivery: { ...listener, business: [s.context.pin] },
+        hybridUsage: s.usage,
+        hybridOffline: offline,
+      }).app;
+      await api.ready();
+      const post = (op: string, input: unknown) =>
+        api!.inject({
+          method: "POST",
+          url: "/control/api/hybrid/offline/" + op,
+          headers: {
+            authorization: "Bearer " + tokens.operator,
+            "content-type": "application/json",
+          },
+          payload: typeof input === "string" ? input : canonicalJson(input),
+        });
+      const request = {
+        reference: s.pin.reference,
+        id: "reservation-" + randomUUID(),
+        units: 2,
+      };
+      const expectedBusiness = offline.pins[0]!.authority.businessDigest;
+      offline.pins[0]!.authority.businessDigest = "f".repeat(64);
+      expect((await post("reserve", request)).statusCode).toBe(403);
+      offline.pins[0]!.authority.businessDigest = expectedBusiness;
+      expect(
+        (
+          await post(
+            "reserve",
+            '{"reference":"x","reference":"y","id":"z","units":1}',
+          )
+        ).statusCode,
+      ).toBe(422);
+      const reserved = await Promise.all([
+        post("reserve", request),
+        post("reserve", request),
+      ]);
+      expect(reserved.map((r) => r.statusCode)).toEqual([200, 200]);
+      expect(reserved[0]!.body).toBe(reserved[1]!.body);
+      const grant = reserved[0]!.json();
+      expect(grant.payload.reservedSpendMinor).toBe("0");
+      expect((await post("reserve", { ...request, units: 1 })).statusCode).toBe(
+        409,
+      );
+      const race = await Promise.all(
+        ["a", "b"].map((id) =>
+          post("reserve", { ...request, id: request.id + id, units: 1 }),
+        ),
+      );
+      expect(race.map((r) => r.statusCode).sort()).toEqual([200, 429]);
+      expect(
+        race.find((r) => r.statusCode === 200)!.json().payload
+          .reservedSpendMinor,
+      ).toBe("1");
+      const finalGrant = race.find((r) => r.statusCode === 200)!.json();
+      const totals = () =>
+        fixture.pool
+          .query(
+            "SELECT quantity::text,reserved_quantity::text FROM servinexa_billing_usage_totals WHERE customer_id='default' AND period_id=$1",
+            [periodId],
+          )
+          .then((r) => r.rows[0]);
+      expect(await totals()).toEqual({ quantity: "0", reserved_quantity: "3" });
+      await expect(
+        platform.billing!.invoice(operator, "default", {
+          id: "offline-invoice-" + randomUUID(),
+          period_id: periodId,
+          payer: "customer",
+          include_subscription: true,
+          usage_ids: [],
+          reason: "Synthetic invoice fence",
+        }),
+      ).rejects.toMatchObject({ code: "BILLING_OFFLINE_RESERVATIONS_PENDING" });
+      const trust = file("offline-trust.json", {
+        scope: s.context.scope,
+        rootKeyId: publicKeyId(root.publicKey),
+        runtimeDigest,
+        keys: Object.fromEntries(
+          [root.publicKey, release.publicKey].map((k) => [
+            publicKeyId(k),
+            k.export({ type: "spki", format: "pem" }).toString(),
+          ]),
+        ),
+      });
+      let state = join(directory, "offline-state.json");
+      const keyPath = join(directory, "offline-machine.pem");
+      writeFileSync(
+        keyPath,
+        s.context.machine.privateKey.export({ type: "pkcs8", format: "pem" }),
+        { mode: 0o600 },
+      );
+      const invoke = (command: string, ...args: string[]) =>
+        JSON.parse(
+          execFileSync(
+            process.execPath,
+            [join(packageRoot, "runner.ts"), command, trust, state, ...args],
+            { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+          ),
+        );
+      invoke(
+        "enroll",
+        file("offline-enrollment.json", s.artifact.enrollment),
+        file("offline-lease.json", s.artifact.authority),
+      );
+      invoke(
+        "install",
+        file("offline-release.json", s.artifact.release),
+        file("offline-payload.json", s.artifact.payload),
+      );
+      const grantPath = file("offline-grant.json", grant);
+      expect(invoke("offline-reserve", grantPath, keyPath).remaining).toBe(2);
+      const fork = file(
+        "offline-fork.json",
+        JSON.parse(readFileSync(state, "utf8")),
+      );
+      const first = invoke("start-offline", grantPath, keyPath);
+      expect(first.slot).toBe(0);
+      const canonicalState = state;
+      state = fork;
+      expect(invoke("start-offline", grantPath, keyPath).conversationId).toBe(
+        first.conversationId,
+      );
+      state = canonicalState;
+      invoke(
+        "step",
+        file("offline-choice.json", { type: "selection", choice_id: "1" }),
+        keyPath,
+      );
+      expect(invoke("start-offline", grantPath, keyPath).slot).toBe(1);
+      invoke(
+        "step",
+        file("offline-choice.json", { type: "selection", choice_id: "1" }),
+        keyPath,
+      );
+      expect(() => invoke("start-offline", grantPath, keyPath)).toThrow();
+      const exported = invoke("offline-export", grantPath, keyPath).report;
+      offset = 601;
+      await reopenOffline();
+      const reconciled = await Promise.all([
+        post("reconcile", exported),
+        post("reconcile", exported),
+      ]);
+      expect(reconciled.map((r) => r.statusCode)).toEqual([200, 200]);
+      expect(reconciled[0]!.body).toBe(reconciled[1]!.body);
+      expect(reconciled[0]!.json().payload.acceptedSlots).toEqual([0, 1]);
+      expect(await totals()).toEqual({ quantity: "2", reserved_quantity: "1" });
+      await reopenOffline();
+      expect((await post("reconcile", exported)).body).toBe(
+        reconciled[0]!.body,
+      );
+      const exportPath = file("offline-export.json", exported),
+        ackPath = file("offline-ack.json", reconciled[0]!.json());
+      expect(invoke("offline-ack", exportPath, ackPath).pending).toBe(0);
+      expect(invoke("offline-ack", exportPath, ackPath).pending).toBe(0);
+      expect(() => invoke("start-offline", grantPath, keyPath)).toThrow();
+      const finalPath = file("offline-last-grant.json", finalGrant);
+      expect(invoke("start-offline", finalPath, keyPath).slot).toBe(0);
+      invoke(
+        "step",
+        file("offline-choice.json", { type: "selection", choice_id: "1" }),
+        keyPath,
+      );
+      const finalExport = invoke("offline-export", finalPath, keyPath).report;
+      expect((await post("reconcile", finalExport)).statusCode).toBe(200);
+      expect(await totals()).toEqual({ quantity: "3", reserved_quantity: "0" });
+      const usageIds = (
+        await fixture.pool.query(
+          "SELECT id FROM servinexa_billing_records WHERE customer_id='default' AND kind='usage' AND document::jsonb->'data'->>'period_id'=$1",
+          [periodId],
+        )
+      ).rows.map((r) => r.id);
+      const closed = await platform.billing!.invoice(operator, "default", {
+        id: "offline-closed-" + randomUUID(),
+        period_id: periodId,
+        payer: "customer",
+        include_subscription: false,
+        usage_ids: usageIds,
+        reason: "Synthetic reconciled original period",
+      });
+      expect(closed.data.total_minor).toBe("1");
+      expect((await post("reconcile", exported)).body).toBe(
+        reconciled[0]!.body,
+      );
+      const changedReceipt = {
+        ...exported.payload.receipts[0],
+        startedAt: exported.payload.receipts[0].startedAt + 1,
+      };
+      const changed = signHybrid(
+        {
+          ...exported.payload,
+          receipts: [changedReceipt],
+          receiptSignatures: {
+            "0": signHybrid(changedReceipt, s.context.machine.privateKey)
+              .signature,
+          },
+        },
+        s.context.machine.privateKey,
+      );
+      expect(
+        (await post("reconcile", changed)).json().payload.quarantinedSlots,
+      ).toEqual([0]);
+      expect(await totals()).toEqual({ quantity: "3", reserved_quantity: "0" });
+      expect(
+        JSON.parse(
+          (
+            await fixture.pool.query(
+              "SELECT document FROM servinexa_billing_records WHERE customer_id='default' AND kind='invoice' AND id=$1",
+              [closed.id],
+            )
+          ).rows[0].document,
+        ),
+      ).toEqual(closed);
+      expect(
+        (
+          await fixture.pool.query(
+            "SELECT count(*)::int AS n FROM servinexa_billing_records WHERE customer_id='default' AND kind='adjustment' AND document::jsonb->'data'->>'invoice_id'=$1",
+            [closed.id],
+          )
+        ).rows[0].n,
+      ).toBe(0);
+      const audit = (
+        await fixture.pool.query(
+          "SELECT document FROM servinexa_hybrid_offline_conflicts WHERE tenant_id='default' AND reservation_id=$1",
+          [request.id],
+        )
+      ).rows;
+      expect(audit).toHaveLength(1);
+      await expect(
+        fixture.pool.query(
+          "DELETE FROM servinexa_hybrid_offline_conflicts WHERE reservation_id=$1",
+          [request.id],
+        ),
+      ).rejects.toThrow();
+      expect(
+        (
+          await fixture.pool.query(
+            "SELECT document::jsonb->>'latePeriod' AS late FROM servinexa_hybrid_offline_receipts WHERE reservation_id=$1",
+            [request.id],
+          )
+        ).rows.map((r) => r.late),
+      ).toEqual(["true", "true"]);
+    } finally {
+      await api?.close();
+      await s.close();
+      await seed(original.period);
+    }
+  }, 60000);
   it("refuses cross-scope, digest, enrollment, machine and market-policy pins without producing a business artifact", async () => {
     for (const change of [
       {
@@ -1361,10 +1782,16 @@ describe("governed capability-free hybrid business publication on actual API/Pos
         request.on("end", () => {
           void (async () => {
             const body = Buffer.concat(chunks).toString("utf8");
-            if (request.url === "/runtime/api/hybrid/web-chat" && brokerApi) {
+            if (
+              [
+                "/runtime/api/hybrid/web-chat",
+                "/control/api/hybrid/web-chat/reconcile",
+              ].includes(request.url ?? "") &&
+              brokerApi
+            ) {
               const result = await brokerApi.inject({
                 method: "POST",
-                url: request.url,
+                url: request.url!,
                 headers: { "content-type": "application/json" },
                 payload: body,
               });
@@ -1475,6 +1902,7 @@ describe("governed capability-free hybrid business publication on actual API/Pos
         "phone-verification/0001_twilio_verify",
         "hybrid-web-chat/0001_broker_sessions",
         "hybrid-web-chat/0002_local_lifecycle",
+        "hybrid-web-chat/0003_evidence_retention",
       ])
         await fixture.pool.query(
           readFileSync(`apps/api/migrations/${migration}.sql`, "utf8"),
@@ -1505,6 +1933,21 @@ describe("governed capability-free hybrid business publication on actual API/Pos
             .update(
               readFileSync(
                 "apps/api/migrations/hybrid-web-chat/0002_local_lifecycle.sql",
+              ),
+            )
+            .digest("hex"),
+        ],
+      );
+      await fixture.pool.query(
+        "CREATE TABLE servinexa_hybrid_web_chat_evidence_metadata(singleton boolean PRIMARY KEY,digest text NOT NULL)",
+      );
+      await fixture.pool.query(
+        "INSERT INTO servinexa_hybrid_web_chat_evidence_metadata VALUES(true,$1)",
+        [
+          createHash("sha256")
+            .update(
+              readFileSync(
+                "apps/api/migrations/hybrid-web-chat/0003_evidence_retention.sql",
               ),
             )
             .digest("hex"),
@@ -1613,7 +2056,10 @@ describe("governed capability-free hybrid business publication on actual API/Pos
         expires_at: now + 600,
         reason: "Exact confirmed hybrid WebChat grant",
         grants: [
-          { binding_id: original.binding.id, version_id: original.version.id },
+          {
+            binding_id: original.binding.id,
+            version_id: original.version.id,
+          },
           { binding_id: binding.id, version_id: version.id },
         ],
       });
@@ -1772,7 +2218,7 @@ describe("governed capability-free hybrid business publication on actual API/Pos
           billingRepository: new PostgresBillingRepository(fixture.pool),
           phoneStore,
           key: config.executionKey,
-          clock,
+          clock: () => clock() + 0.125,
           provider,
         });
         const handle = broker.handle.bind(broker);
@@ -1828,7 +2274,8 @@ describe("governed capability-free hybrid business publication on actual API/Pos
         driver,
         `import { readFileSync } from "node:fs";
 import { runHybridWebChat } from ${JSON.stringify(pathToFileURL(join(packageRoot, "runner.ts")).href)};
-console.log(JSON.stringify(await runHybridWebChat(process.argv.slice(2), ${JSON.stringify(packageRoot)},
+import { canonicalJson } from ${JSON.stringify(pathToFileURL(join(packageRoot, "node_modules/@servinexa/contracts/dist/index.js")).href)};
+console.log(canonicalJson(await runHybridWebChat(process.argv.slice(2), ${JSON.stringify(packageRoot)},
  {certificate:readFileSync(${JSON.stringify(caPath)}, "utf8")})));`,
         { mode: 0o600 },
       );
@@ -1860,9 +2307,10 @@ console.log(JSON.stringify(await runHybridWebChat(process.argv.slice(2), ${JSON.
             localPath,
             caPath,
           );
-        } catch {
+        } catch (error) {
           throw new Error(
-            `Private SDK ${operation} failed; broker ${brokerResult}; ${brokerFailure}`,
+            `Private SDK ${operation} failed; broker ${brokerResult}; ${brokerFailure}; ${error instanceof Error ? error.message : "unknown local failure"}`,
+            { cause: error },
           );
         }
       };
@@ -2021,8 +2469,11 @@ console.log(JSON.stringify(await runHybridWebChat(process.argv.slice(2), ${JSON.
         (await probe({}, { inputDigest: "f".repeat(64) })).statusCode,
       ).toBe(403);
       expect(
-        (await probe({ sessionSecret: randomBytes(32).toString("base64url") }))
-          .statusCode,
+        (
+          await probe({
+            sessionSecret: randomBytes(32).toString("base64url"),
+          })
+        ).statusCode,
       ).toBe(403);
       expect(
         (await probe({ conversationId: "other-customer" })).statusCode,
@@ -2171,6 +2622,439 @@ console.log(JSON.stringify(await runHybridWebChat(process.argv.slice(2), ${JSON.
       expect((await sdk("execute")).invocationStatus).toBe("unknown");
       expect((await sdk("recover")).invocationStatus).toBe("unknown");
       expect(effects).toBe(2);
+      const operatorDriver = join(directory, "http-operator-driver.mjs");
+      writeFileSync(
+        operatorDriver,
+        `
+import {readFileSync} from "node:fs";
+import {runHybridWebChat} from ${JSON.stringify(pathToFileURL(join(packageRoot, "runner.ts")).href)};
+import {canonicalJson} from ${JSON.stringify(pathToFileURL(join(packageRoot, "node_modules/@servinexa/contracts/dist/index.js")).href)};
+console.log(canonicalJson(await runHybridWebChat(process.argv.slice(3), ${JSON.stringify(packageRoot)},
+ {certificate:readFileSync(${JSON.stringify(caPath)}, "utf8")}, process.argv[2])));`,
+        { mode: 0o600 },
+      );
+      const operatorSdk = async (
+        mode: "reconcile" | "maintain",
+        approval: unknown,
+      ) =>
+        JSON.parse(
+          (
+            await executeFile(
+              process.execPath,
+              [
+                operatorDriver,
+                mode,
+                trust,
+                state,
+                policyPath,
+                machinePath,
+                file("http-operator-operation.json", {
+                  operation: mode,
+                  input: { approval },
+                }),
+                localPath,
+                caPath,
+              ],
+              { encoding: "utf8" },
+            )
+          ).stdout,
+        );
+      const uncertainInstallation = JSON.parse(readFileSync(state, "utf8"));
+      const uncertainSession = uncertainInstallation.webChat;
+      const uncertainInvocation = Object.values(
+        uncertainSession.journal.invocations,
+      )[0] as {
+        id: string;
+        request: string;
+        dispatch_started_at: number;
+      };
+      const uncertainRequest = JSON.parse(uncertainInvocation.request);
+      const resolution = {
+        kind: "servinexa.hybrid-effect-reconciliation/1",
+        scope: context.scope,
+        enrollmentId: context.pin.enrollmentId,
+        releaseId: context.pin.releaseId,
+        runtimeDigest,
+        actionPolicyDigest: digest(policy),
+        conversationId: uncertainSession.conversationId,
+        ownerKeyId: context.pin.machineKeyId,
+        operatorId: "independent.operator",
+        approvalRef: "owned.provider.effect-resolution",
+        approvedAt: clock(),
+        expiresAt: clock() + 600,
+        invocationId: uncertainInvocation.id,
+        requestDigest: digest(uncertainRequest),
+        expectedRevision: uncertainSession.view.revision,
+        expectedAcknowledgementDigest:
+          uncertainSession.acknowledgements[uncertainInvocation.id],
+        reconcilerId: "provider.receipt.reconciler",
+        grants: policy.grants,
+        evidence: {
+          reference: "provider:owned-effect",
+          digest: digest("owned-provider-receipt"),
+          observedAt: clock(),
+        },
+        result: {
+          invocation_id: uncertainInvocation.id,
+          input_digest: uncertainRequest.input_digest,
+          capability_digest: uncertainRequest.capability_digest,
+          status: "succeeded",
+          outputs: { reference: "owned-business-action" },
+        },
+      };
+      const signedResolution = signHybrid(resolution, root.privateKey);
+      const localRetention = {
+        kind: "servinexa.hybrid-local-retention/1",
+        scope: context.scope,
+        enrollmentId: context.pin.enrollmentId,
+        releaseId: context.pin.releaseId,
+        runtimeDigest,
+        actionPolicyDigest: digest(policy),
+        conversationId: uncertainSession.conversationId,
+        ownerKeyId: context.pin.machineKeyId,
+        operatorId: "independent.operator",
+        approvalRef: "owned.local-retention",
+        approvedAt: clock(),
+        expiresAt: clock() + 600,
+        marketId: "owned-gb",
+        retentionSeconds: 60,
+        legalHold: false,
+      };
+      expect(
+        (
+          await operatorSdk(
+            "maintain",
+            signHybrid(localRetention, root.privateKey),
+          )
+        ).purged,
+      ).toBe(false);
+      const originalUncertainState = state;
+      const agedUnknown = structuredClone(uncertainInstallation);
+      agedUnknown.webChat.expiresAt = clock() - 120;
+      for (const row of Object.values(
+        agedUnknown.webChat.journal.conversations,
+      ) as { updated_at: number }[])
+        row.updated_at = clock() - 120;
+      for (const row of Object.values(
+        agedUnknown.webChat.journal.invocations,
+      ) as { updated_at: number; lease_until: number | null }[]) {
+        row.updated_at = clock() - 120;
+        row.lease_until = clock() - 120;
+      }
+      for (const row of Object.values(
+        agedUnknown.webChat.journal.confirmations,
+      ) as { expires_at: number }[])
+        row.expires_at = clock() - 120;
+      state = file("http-local-aged-unknown.json", agedUnknown);
+      expect(
+        (
+          await operatorSdk(
+            "maintain",
+            signHybrid(localRetention, root.privateKey),
+          )
+        ).preserved,
+      ).toBe(true);
+      expect(
+        Object.keys(
+          JSON.parse(readFileSync(state, "utf8")).webChat.journal.invocations,
+        ),
+      ).toHaveLength(1);
+      state = originalUncertainState;
+      await expect(
+        sdk("reconcile", { approval: signedResolution }),
+      ).rejects.toThrow();
+      for (const patch of [
+        { requestDigest: digest("different-request") },
+        { expectedRevision: resolution.expectedRevision + 1 },
+        { expiresAt: resolution.approvedAt },
+        { grants: [{ ...policy.grants[0], version: "unapproved" }] },
+        { result: { ...resolution.result, outputs: { reference: 123 } } },
+      ])
+        await expect(
+          operatorSdk(
+            "reconcile",
+            signHybrid({ ...resolution, ...patch }, root.privateKey),
+          ),
+        ).rejects.toThrow();
+      expect((await sdk("recover")).invocationStatus).toBe("unknown");
+      expect(effects).toBe(2);
+      expect((await operatorSdk("reconcile", signedResolution)).status).toBe(
+        "completed",
+      );
+      const resolvedInstallation = JSON.parse(readFileSync(state, "utf8"));
+      const resolvedSession = resolvedInstallation.webChat;
+      const resolvedRow =
+        resolvedSession.journal.invocations[uncertainInvocation.id];
+      expect(
+        (
+          await brokerApi!.inject({
+            method: "POST",
+            url: "/control/api/hybrid/web-chat/reconcile",
+            payload: {
+              approval: signedResolution,
+              request: signHybrid<HybridWebChatRequest>(
+                {
+                  kind: "servinexa.hybrid-web-chat-request/1",
+                  scope: context.scope,
+                  enrollmentId: context.pin.enrollmentId,
+                  releaseId: context.pin.releaseId,
+                  runtimeDigest,
+                  conversationId: resolvedSession.conversationId,
+                  sessionSecret: resolvedSession.sessionSecret,
+                  sequence: resolvedSession.sequence + 1,
+                  issuedAt: clock(),
+                  expiresAt: clock() + 30,
+                  operation: "ack",
+                  input: {
+                    permissionDigest: digest(resolvedSession.permission),
+                    result: JSON.parse(resolvedRow.result),
+                    currentNode:
+                      resolvedSession.view.outcome.state.current_node,
+                    status: "completed",
+                    journalDigest: digest("different-journal-revision"),
+                  },
+                },
+                context.machine.privateKey,
+              ),
+            },
+          })
+        ).statusCode,
+      ).toBe(403);
+      await reconstruct();
+      expect((await operatorSdk("reconcile", signedResolution)).status).toBe(
+        "completed",
+      );
+      await expect(
+        operatorSdk(
+          "reconcile",
+          signHybrid(
+            {
+              ...resolution,
+              evidence: {
+                ...resolution.evidence,
+                digest: digest("conflict"),
+              },
+            },
+            root.privateKey,
+          ),
+        ),
+      ).rejects.toThrow();
+      expect(effects).toBe(2);
+      const terminalState = state;
+      const agedInstallation = JSON.parse(readFileSync(state, "utf8"));
+      agedInstallation.webChat.expiresAt = clock() - 120;
+      for (const row of Object.values(
+        agedInstallation.webChat.journal.conversations,
+      ) as { updated_at: number }[])
+        row.updated_at = clock() - 120;
+      for (const row of Object.values(
+        agedInstallation.webChat.journal.invocations,
+      ) as { updated_at: number; lease_until: number | null }[]) {
+        row.updated_at = clock() - 120;
+        row.lease_until = clock() - 120;
+      }
+      for (const row of Object.values(
+        agedInstallation.webChat.journal.confirmations,
+      ) as { expires_at: number }[])
+        row.expires_at = clock() - 120;
+      const activeLocal = structuredClone(agedInstallation);
+      (
+        Object.values(activeLocal.webChat.journal.invocations)[0] as {
+          lease_until: number;
+        }
+      ).lease_until = clock() + 120;
+      state = file("http-local-aged-active-lease.json", activeLocal);
+      expect(
+        (
+          await operatorSdk(
+            "maintain",
+            signHybrid(localRetention, root.privateKey),
+          )
+        ).preserved,
+      ).toBe(true);
+      state = file("http-local-aged-terminal.json", agedInstallation);
+      expect(
+        (
+          await operatorSdk(
+            "maintain",
+            signHybrid({ ...localRetention, legalHold: true }, root.privateKey),
+          )
+        ).held,
+      ).toBe(true);
+      expect(
+        (
+          await operatorSdk(
+            "maintain",
+            signHybrid(localRetention, root.privateKey),
+          )
+        ).purged,
+      ).toBe(false);
+      expect(
+        Object.keys(
+          JSON.parse(readFileSync(state, "utf8")).webChat.journal.invocations,
+        ),
+      ).toHaveLength(1);
+      state = file("http-local-aged-unheld.json", agedInstallation);
+      expect(
+        (
+          await operatorSdk(
+            "maintain",
+            signHybrid(localRetention, root.privateKey),
+          )
+        ).purged,
+      ).toBe(true);
+      expect(
+        (
+          await operatorSdk(
+            "maintain",
+            signHybrid(localRetention, root.privateKey),
+          )
+        ).alreadyCompacted,
+      ).toBe(true);
+      await expect(sdk("execute")).rejects.toThrow();
+      expect(
+        Object.keys(
+          JSON.parse(readFileSync(state, "utf8")).webChat.journal.invocations,
+        ),
+      ).toHaveLength(0);
+      state = terminalState;
+      const resolutionId =
+        "hybrid.webchat." +
+        digest([context.scope, uncertainSession.conversationId]).slice(0, 40);
+      expect(
+        (
+          await fixture.pool.query(
+            "SELECT count(*)::int AS n FROM servinexa_hybrid_effect_resolutions WHERE session_id=$1",
+            [resolutionId],
+          )
+        ).rows[0].n,
+      ).toBe(1);
+      await expect(
+        fixture.pool.query(
+          "DELETE FROM servinexa_hybrid_effect_resolutions WHERE session_id=$1",
+          [resolutionId],
+        ),
+      ).rejects.toThrow();
+
+      const retentionNow = clock() + 7200;
+      const retention: RuntimeRetentionCatalog = {
+        enabled: true,
+        batchSize: 1,
+        rowBudget: 4,
+        tombstoneCapacity: 1000,
+        markets: [
+          {
+            marketId: "owned-gb",
+            retentionSeconds: 60,
+            legalHold: false,
+            approval: {
+              reference: "owned-retention",
+              approvedBy: "operator",
+              approvedAt: clock(),
+              expiresAt: retentionNow + 3600,
+            },
+            assignments: [
+              {
+                tenantId: context.scope.tenantId,
+                applicationId,
+                environment: "production",
+                legalHold: false,
+              },
+            ],
+          },
+        ],
+      };
+      let maintenanceCursor: HybridRetentionCursor | undefined;
+      const cleanup = async (catalog = retention) => {
+        const result = await maintainHybridBrokerEvidence({
+          pool: fixture.pool,
+          key: config.executionKey,
+          catalog,
+          clock: () => retentionNow,
+          ...(catalog === retention && maintenanceCursor
+            ? { cursor: maintenanceCursor }
+            : {}),
+        });
+        if (catalog === retention) maintenanceCursor = result.next;
+        return result;
+      };
+      const codec = hybridBrokerCodec(config.executionKey);
+      const originalTerminal = codec.open(
+        resolutionId,
+        (
+          await fixture.pool.query(
+            "SELECT document FROM servinexa_hybrid_web_chat_sessions WHERE id=$1",
+            [resolutionId],
+          )
+        ).rows[0].document,
+      );
+      for (const lifecycle of ["unresolved", "terminal"]) {
+        const id = "retention-preserve-" + lifecycle;
+        const document = structuredClone(originalTerminal);
+        document.lifecycle = lifecycle;
+        document.consumption = {
+          ...(document.consumption as object),
+          expiresAt: retentionNow + 60,
+        };
+        await fixture.pool.query(
+          "INSERT INTO servinexa_hybrid_web_chat_sessions(id,tenant_id,application_id,runtime_id,document,lifecycle,expires_at,updated_at,legal_hold) VALUES($1,$2,$3,$4,$5,$6,$7,$7,false)",
+          [
+            id,
+            context.scope.tenantId,
+            applicationId,
+            context.scope.runtimeId,
+            codec.seal(id, document),
+            lifecycle,
+            clock() - 120,
+          ],
+        );
+      }
+      await fixture.pool.query(
+        "UPDATE servinexa_hybrid_web_chat_sessions SET legal_hold=true WHERE id=$1",
+        [resolutionId],
+      );
+      const held = structuredClone(retention);
+      held.markets[0]!.legalHold = true;
+      expect((await cleanup(held)).compacted).toBe(0);
+      const compactedFirst = await cleanup();
+      expect(compactedFirst.examined).toBeLessThanOrEqual(1);
+      expect(
+        (
+          await fixture.pool.query(
+            "SELECT evidence_digest FROM servinexa_hybrid_web_chat_sessions WHERE id=$1",
+            [resolutionId],
+          )
+        ).rows[0].evidence_digest,
+      ).toBeNull();
+      await fixture.pool.query(
+        "UPDATE servinexa_hybrid_web_chat_sessions SET legal_hold=false WHERE id=$1",
+        [resolutionId],
+      );
+      for (let pass = 0; pass < 3; pass++) await cleanup();
+      const compacted = (
+        await fixture.pool.query(
+          "SELECT document,evidence_digest FROM servinexa_hybrid_web_chat_sessions WHERE id=$1",
+          [resolutionId],
+        )
+      ).rows[0];
+      expect(compacted.evidence_digest).toMatch(/^[a-f0-9]{64}$/);
+      const tombstone = hybridBrokerCodec(config.executionKey).open(
+        resolutionId,
+        compacted.document,
+      );
+      expect(tombstone.compacted).toBe(true);
+      expect(canonicalJson(tombstone)).not.toContain("owned-business-action");
+      expect(
+        (
+          await fixture.pool.query(
+            "SELECT count(*)::int AS n FROM servinexa_hybrid_web_chat_sessions WHERE id LIKE 'retention-preserve-%' AND evidence_digest IS NULL",
+          )
+        ).rows[0].n,
+      ).toBe(2);
+      await expect(
+        operatorSdk("reconcile", signedResolution),
+      ).rejects.toThrow();
+      expect(effects).toBe(2);
       expect((await onlineUsage()).map((usage) => usage.quantity)).toEqual([
         "1",
         "1",
@@ -2216,7 +3100,10 @@ console.log(JSON.stringify(await runHybridWebChat(process.argv.slice(2), ${JSON.
         expires_at: now + 600,
         reason: "Exact immutable hybrid replacement",
         grants: [
-          { binding_id: original.binding.id, version_id: original.version.id },
+          {
+            binding_id: original.binding.id,
+            version_id: original.version.id,
+          },
           { binding_id: binding.id, version_id: version.id },
         ],
       });
@@ -2345,7 +3232,9 @@ console.log(JSON.stringify(await runHybridWebChat(process.argv.slice(2), ${JSON.
         sessionSecret: winner.sessionSecret,
         sequence: winner.sequence,
       };
-      writeFileSync(state, canonicalJson(winnerInstallation), { mode: 0o600 });
+      writeFileSync(state, canonicalJson(winnerInstallation), {
+        mode: 0o600,
+      });
       const winnerView = await sdk("open");
       const selected = await sdk("input", {
         event: { type: "selection", choice_id: "1" },
@@ -2382,6 +3271,401 @@ console.log(JSON.stringify(await runHybridWebChat(process.argv.slice(2), ${JSON.
       await expect(sdk("status")).rejects.toThrow();
       expect(sends).toBe(4);
       expect(effects).toBe(3);
+      if (process.env.SERVINEXA_HYBRID_GATEWAY_BROWSER === "1") {
+        await seedCommercial({
+          id: "hybrid-browser-period",
+          plan_id: "hybrid-online-plan",
+          starts_at: now - 60,
+          ends_at: now + 600,
+        });
+        const gatewayCommercial = await platform.billing!.repository.read(
+          "default",
+          async (tx) => {
+            const entitlement = (await tx.latestEntitlement())!;
+            return {
+              entitlementDigest: digest(entitlement),
+              periodId: entitlement.period.id,
+              planId: entitlement.period.plan_id,
+              planDigest: digest(
+                (await tx.get<CommercialPlan>(
+                  "plan",
+                  entitlement.period.plan_id,
+                ))!.data,
+              ),
+            };
+          },
+        );
+        const privateAddress = Object.values(networkInterfaces())
+          .flat()
+          .find(
+            (item) =>
+              item &&
+              item.family === "IPv4" &&
+              /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(item.address),
+          )?.address;
+        if (!privateAddress)
+          throw new Error("Owned private network interface required");
+        const privateKey = join(directory, "gateway-business.key");
+        const privateCertificate = join(directory, "gateway-business.pem");
+        execFileSync(
+          "openssl",
+          [
+            "req",
+            "-x509",
+            "-newkey",
+            "rsa:2048",
+            "-nodes",
+            "-days",
+            "1",
+            "-keyout",
+            privateKey,
+            "-out",
+            privateCertificate,
+            "-subj",
+            "/CN=business.customer.internal",
+            "-addext",
+            "subjectAltName=DNS:business.customer.internal",
+          ],
+          { stdio: "ignore" },
+        );
+        chmodSync(privateCertificate, 0o600);
+        const privatePeerPorts: number[] = [];
+        const privateServer = createServer(
+          {
+            key: readFileSync(privateKey),
+            cert: readFileSync(privateCertificate),
+          },
+          (request, response) => {
+            privatePeerPorts.push(request.socket.remotePort!);
+            businessServer.emit("request", request, response);
+          },
+        );
+        privateServer.on("connection", (socket) => {
+          sockets.add(socket);
+          socket.once("close", () => sockets.delete(socket));
+        });
+        await new Promise<void>((done) =>
+          privateServer.listen(0, privateAddress, done),
+        );
+        const privatePort = privateServer.address();
+        if (!privatePort || typeof privatePort === "string")
+          throw new Error("Owned private TLS required");
+        const privateOrigin =
+          "https://business.customer.internal:" + privatePort.port;
+        const reservation = createPortReservation();
+        reservation.listen(0, "127.0.0.1");
+        await once(reservation, "listening");
+        const publicPort = reservation.address();
+        if (!publicPort || typeof publicPort === "string")
+          throw new Error("Owned gateway port required");
+        await new Promise<void>((done) => reservation.close(() => done()));
+        const publicOrigin = "https://127.0.0.1:" + publicPort.port;
+        let gatewayProcess: ReturnType<typeof spawn> | undefined;
+        try {
+          const privateRegistrations = {
+            ...registrations,
+            integrations: configuration.integrations.map((integration) => ({
+              ...integration,
+              connector: parseConnector({
+                ...integration.connector,
+                base_url: privateOrigin,
+              }),
+              egress: { origin: privateOrigin, addresses: [privateAddress] },
+            })),
+          };
+          const gatewayPolicy: HybridWebChatPolicy = {
+            ...policy,
+            registrationDigest: digest(privateRegistrations),
+            commercial: gatewayCommercial,
+            network: {
+              kind: "servinexa.customer-private-network/1",
+              approvalRef: "owned-private-network",
+              approvedBy: "independent-network-owner",
+              approvedAt: now - 60,
+              expiresAt: now + 600,
+              endpoints: [
+                { origin: privateOrigin, addresses: [privateAddress] },
+              ],
+              certificateDigest: createHash("sha256")
+                .update(readFileSync(privateCertificate))
+                .digest("hex"),
+            },
+            gateway: {
+              kind: "servinexa.public-peer-gateway/1",
+              approvalRef: "owned-public-channel",
+              approvedBy: "independent-channel-owner",
+              approvedAt: now - 60,
+              expiresAt: now + 600,
+              origin: publicOrigin,
+              peerMode: "anonymous-verified-phone",
+              maxSessions: 4,
+              maxStoredSessions: 8,
+              maxTombstones: 32,
+              sessionSeconds: 120,
+              requestsPerMinute: 600,
+              startsPerMinute: 10,
+              maxConcurrent: 2,
+            },
+          };
+          const gatewayContext = await enrollment();
+          gatewayContext.pin = {
+            ...gatewayContext.pin,
+            capabilitiesDigest: digest([cap]),
+            actionPolicyDigest: digest(gatewayPolicy),
+          };
+          expect((await issue(gatewayContext)).statusCode).toBe(200);
+          const gatewayArtifact = await retrieve(gatewayContext);
+          brokerConfig.pins.push({
+            ...brokerConfig.pins[0]!,
+            scope: gatewayContext.scope,
+            enrollmentId: gatewayContext.pin.enrollmentId,
+            releaseId: gatewayContext.pin.releaseId,
+            machineKeyId: gatewayContext.pin.machineKeyId,
+            businessApprovalRef: gatewayContext.pin.approvalRef,
+            policy: gatewayPolicy,
+          });
+          await reconstruct();
+          const gatewayTrust = file("gateway-trust.json", {
+            ...JSON.parse(readFileSync(trust, "utf8")),
+            scope: gatewayContext.scope,
+          });
+          const gatewayMachine = join(directory, "gateway-machine.pem");
+          writeFileSync(
+            gatewayMachine,
+            gatewayContext.machine.privateKey.export({
+              type: "pkcs8",
+              format: "pem",
+            }),
+            { mode: 0o600 },
+          );
+          const template = join(directory, "gateway-template.json");
+          const runGatewayInstall = (command: string, ...args: string[]) =>
+            executeFile(
+              process.execPath,
+              [
+                join(packageRoot, "runner.ts"),
+                command,
+                gatewayTrust,
+                template,
+                ...args,
+              ],
+              { encoding: "utf8" },
+            );
+          await runGatewayInstall(
+            "enroll",
+            file("gateway-enrollment.json", gatewayArtifact.enrollment),
+            file("gateway-authority.json", gatewayArtifact.authority),
+          );
+          await runGatewayInstall(
+            "install",
+            file("gateway-release.json", gatewayArtifact.release),
+            file("gateway-payload.json", gatewayArtifact.payload),
+          );
+          const gatewayLocal = file("gateway-local.json", {
+            registrations: privateRegistrations,
+            credentials: { CONNECTOR_HYBRID_HTTP: credentialPath },
+            resultKey: randomBytes(32).toString("hex"),
+            networkCertificate: privateCertificate,
+          });
+          const gatewayDirectory = join(directory, "public-gateway");
+          mkdirSync(gatewayDirectory, { mode: 0o700 });
+          const gatewayKey = join(directory, "gateway-tls.key");
+          writeFileSync(gatewayKey, readFileSync(listener.tls.keyPath), {
+            mode: 0o600,
+          });
+          const gatewaySessionKey = join(directory, "gateway-session.key");
+          writeFileSync(gatewaySessionKey, randomBytes(32).toString("hex"), {
+            mode: 0o600,
+          });
+          const configurationPath = file("public-gateway.json", {
+            schemaVersion: 1,
+            deployment: config.deployment,
+            origin: publicOrigin,
+            host: "127.0.0.1",
+            port: publicPort.port,
+            directory: gatewayDirectory,
+            trustFile: gatewayTrust,
+            templateFile: template,
+            policyFile: file("gateway-policy.json", gatewayPolicy),
+            machineKeyFile: gatewayMachine,
+            localConfigurationFile: gatewayLocal,
+            tlsKeyFile: gatewayKey,
+            tlsCertificateFile: caPath,
+            sessionKeyFile: gatewaySessionKey,
+            brokerCertificateFile: caPath,
+            locale: "en",
+          });
+          const gatewayPreflight = join(directory, "gateway-preflight.mjs");
+          writeFileSync(
+            gatewayPreflight,
+            `import {createHybridGateway} from ${JSON.stringify(pathToFileURL(join(packageRoot, "gateway.ts")).href)};
+const gateway=await createHybridGateway({configurationPath:${JSON.stringify(configurationPath)},packageRoot:${JSON.stringify(packageRoot)}});
+await gateway.close();`,
+            { mode: 0o600 },
+          );
+          const preflight = () =>
+            executeFile(process.execPath, [gatewayPreflight], {
+              encoding: "utf8",
+              env: {
+                ...process.env,
+                SERVINEXA_GATEWAY_APPROVED: config.deployment,
+              },
+            });
+          writeFileSync(
+            gatewayMachine,
+            gatewayContext.machine.publicKey.export({
+              type: "spki",
+              format: "pem",
+            }),
+            { mode: 0o600 },
+          );
+          try {
+            await expect(preflight()).rejects.toThrow();
+          } finally {
+            writeFileSync(
+              gatewayMachine,
+              gatewayContext.machine.privateKey.export({
+                type: "pkcs8",
+                format: "pem",
+              }),
+              { mode: 0o600 },
+            );
+          }
+          await preflight();
+          const connectionLog = join(
+            directory,
+            "gateway-private-connections.jsonl",
+          );
+          writeFileSync(connectionLog, "", { mode: 0o600 });
+          const observer = join(directory, "gateway-owned-observer.mjs");
+          writeFileSync(
+            observer,
+            `import tls from "node:tls";
+import {syncBuiltinESMExports} from "node:module";
+import {appendFileSync} from "node:fs";
+const connect=tls.connect;
+tls.connect=function(...args){
+  const socket=connect.apply(this,args);
+  socket.once("secureConnect",()=>{
+    if(socket.remoteAddress===${JSON.stringify(privateAddress)}&&socket.remotePort===${privatePort.port})
+      appendFileSync(${JSON.stringify(connectionLog)},JSON.stringify({pid:process.pid,localPort:socket.localPort})+"\\n");
+  });
+  return socket;
+};
+syncBuiltinESMExports();`,
+            { mode: 0o600 },
+          );
+          gatewayProcess = spawn(
+            process.execPath,
+            [
+              "--import",
+              observer,
+              join(packageRoot, "runner.ts"),
+              "gateway",
+              configurationPath,
+            ],
+            {
+              env: {
+                ...process.env,
+                SERVINEXA_GATEWAY_APPROVED: config.deployment,
+              },
+              stdio: ["ignore", "pipe", "pipe"],
+            },
+          );
+          let output = "";
+          await new Promise<void>((ready, reject) => {
+            const timer = setTimeout(
+              () =>
+                reject(new Error("Owned gateway startup timed out: " + output)),
+              15000,
+            );
+            gatewayProcess!.stdout!.on("data", (chunk) => {
+              output += String(chunk);
+              if (output.includes('"listening"')) {
+                clearTimeout(timer);
+                ready();
+              }
+            });
+            gatewayProcess!.stderr!.on("data", (chunk) => {
+              output += String(chunk);
+            });
+            gatewayProcess!.once("error", (error) => {
+              clearTimeout(timer);
+              reject(error);
+            });
+            gatewayProcess!.once("exit", () => {
+              clearTimeout(timer);
+              reject(new Error("Owned gateway stopped: " + output));
+            });
+          });
+          const before = { sends, checks: providerChecks, effects };
+          const browser = await executeFile(
+            "pnpm",
+            [
+              "--filter",
+              "@servinexa/studio-web",
+              "exec",
+              "playwright",
+              "test",
+              "--config=playwright.gateway.config.ts",
+              "--max-failures=1",
+            ],
+            {
+              encoding: "utf8",
+              timeout: 120000,
+              env: {
+                ...process.env,
+                SERVINEXA_GATEWAY_URL: publicOrigin,
+                SERVINEXA_BROWSER_ARTIFACTS: resolve(
+                  "test-results",
+                  "gateway-browser",
+                ),
+              },
+            },
+          ).catch((error: Error & { stdout?: string; stderr?: string }) => {
+            throw new Error(
+              "Owned gateway browser qualification failed:\n" +
+                String(error.stdout ?? "") +
+                String(error.stderr ?? ""),
+              { cause: error },
+            );
+          });
+          console.log(browser.stdout.trim());
+          expect(sends - before.sends).toBe(4);
+          expect(providerChecks - before.checks).toBe(8);
+          expect(effects - before.effects).toBe(4);
+          const connections = readFileSync(connectionLog, "utf8")
+            .trim()
+            .split("\n")
+            .map(
+              (line) => JSON.parse(line) as { pid: number; localPort: number },
+            );
+          expect(connections.map((connection) => connection.pid)).toEqual(
+            Array(4).fill(gatewayProcess.pid),
+          );
+          expect(
+            connections.map((connection) => connection.localPort).sort(),
+          ).toEqual(privatePeerPorts.sort());
+          expect(
+            (
+              await fixture.pool.query(
+                "SELECT count(*)::int AS n FROM servinexa_billing_records WHERE kind='usage' AND document::jsonb->'data'->>'period_id'='hybrid-browser-period'",
+              )
+            ).rows[0].n,
+          ).toBe(4);
+        } finally {
+          if (
+            gatewayProcess &&
+            gatewayProcess.exitCode === null &&
+            gatewayProcess.signalCode === null
+          ) {
+            gatewayProcess.kill("SIGTERM");
+            await once(gatewayProcess, "exit");
+          }
+          privateServer.closeAllConnections();
+          await new Promise<void>((done) => privateServer.close(() => done()));
+        }
+      }
     } finally {
       await brokerApi?.close();
       if (originalEntitlement) {
@@ -2398,7 +3682,7 @@ console.log(JSON.stringify(await runHybridWebChat(process.argv.slice(2), ${JSON.
       version = original.version;
       vi.stubEnv("NODE_ENV", "production");
     }
-  }, 90000);
+  }, 180000);
   it("rechecks current lifecycle/version and approval revisions, durably returning stop authority after revocation", async () => {
     const context = await enrollment();
     expect((await issue(context)).statusCode).toBe(200);
@@ -2463,3 +3747,12 @@ console.log(JSON.stringify(await runHybridWebChat(process.argv.slice(2), ${JSON.
     }
   });
 });
+import { HybridOfflineService } from "../../apps/api/src/infrastructure/hybrid-offline.js";
+import {
+  provisionHybridOfflineSchema,
+  verifyHybridOfflineSchema,
+} from "../../apps/api/src/bootstrap/hybrid-offline-schema.js";
+import {
+  hybridOfflineConfiguration,
+  type HybridOfflineConfiguration,
+} from "../../apps/api/src/config/hybrid-offline.js";

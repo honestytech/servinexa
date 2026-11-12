@@ -68,6 +68,15 @@ requires actual managed conversation billing and customer-owned Verify. These
 switches neither perform startup DDL nor activate publications or provider assets.
 Use the placement guide for exact provisioning and lifecycle migration steps.
 
+Optional [offline conversation reservations](hybrid-offline-allowances.md)
+require their own protected configuration, deployment/schema approvals and
+explicit overlay mounts/environment entries; they do not enable offline HTTP.
+The [public customer Runtime gateway and private-network policy](customer-runtime-gateway.md)
+run on the customer host, not as an implicitly exposed managed API route.
+[Evidence reconciliation/retention](runtime-reconciliation-retention.md) requires
+independent root approvals, approved market/hold policies and explicit maintenance.
+No new optional schema is provisioned at startup.
+
 Production constructs the optional delivery service after configuration validation,
 starts it only after schema and retention startup checks, and closes it before
 shutdown. Disabled remains the default. Signed renewal/rotation, offline leases,

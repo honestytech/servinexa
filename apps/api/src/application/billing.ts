@@ -567,6 +567,8 @@ export class BillingService {
       if (!period) throw new ControlRejected(404, "BILLING_PERIOD_NOT_FOUND");
       const storedPlan = (await tx.get<CommercialPlan>("plan", period.plan_id))!
         .data;
+      if (BigInt((await tx.usageTotals?.(period.id))?.reserved_quantity ?? "0") > 0n)
+        throw new ControlRejected(409, "BILLING_OFFLINE_RESERVATIONS_PENDING");
       validatePlan(storedPlan);
       const plan = normalizedPlan(storedPlan);
       const consumed = await tx.periodConsumption(period.id);

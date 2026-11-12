@@ -103,6 +103,10 @@ export function packageHybrid(output: string, repository = process.cwd()) {
     "web-chat.ts",
     "local-journal.ts",
     "local-web-chat.ts",
+    "gateway.ts",
+    "gateway-page.ts",
+    "gateway-maintenance.ts",
+    "offline.ts",
   ])
     cpSync(join(repository, "scripts/hybrid", file), join(output, file));
   for (const file of [
@@ -135,7 +139,7 @@ export function packageHybrid(output: string, repository = process.cwd()) {
     join(output, "adapters.ts"),
     [
       'export { ConnectorClient, parseConnector } from "./adapters/application/connectors.js";',
-      'export { EgressPolicy, PinnedTransport } from "./adapters/infrastructure/http-egress.js";',
+      'export { EgressPolicy, ApprovedCustomerNetwork, PinnedTransport } from "./adapters/infrastructure/http-egress.js";',
       'export { TrustedExecutionService } from "./adapters/application/execution.js";',
       'export { HttpCapabilityExecutor } from "./adapters/infrastructure/http-capabilities.js";',
       'export { claimProofs } from "./adapters/infrastructure/development-auth.js";',

@@ -6,6 +6,7 @@ export async function sendHybridWebChat(
   origin: string,
   envelope: HybridEnvelope<HybridWebChatRequest>,
   ca?: string | Buffer,
+  approval?: unknown,
 ): Promise<unknown> {
   const url = new URL(origin);
   if (
@@ -15,12 +16,19 @@ export async function sendHybridWebChat(
     url.password
   )
     throw new Error("An exact approved broker HTTPS origin is required");
-  const body = canonicalJson(envelope);
+  const body = canonicalJson(
+    approval === undefined ? envelope : { request: envelope, approval },
+  );
   if (Buffer.byteLength(body) > 65536)
     throw new Error("Oversized private WebChat request");
   return new Promise((resolve, reject) => {
     const call = request(
-      new URL("/runtime/api/hybrid/web-chat", url),
+      new URL(
+        approval === undefined
+          ? "/runtime/api/hybrid/web-chat"
+          : "/control/api/hybrid/web-chat/reconcile",
+        url,
+      ),
       {
         method: "POST",
         rejectUnauthorized: true,
