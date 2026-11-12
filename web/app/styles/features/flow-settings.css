@@ -2,7 +2,7 @@
   position: fixed;
   inset: 0.75rem 0.75rem 0.75rem auto;
   margin: 0;
-  width: min(23.5rem, calc(100vw - 1.5rem));
+  width: min(23.5rem, calc(100% - 1.5rem));
   max-width: none;
   height: calc(100dvh - 1.5rem);
   max-height: none;
@@ -261,7 +261,7 @@
 @media (max-width: 480px) {
   .fui-DialogSurface.flow-settings-drawer {
     inset: 0.5rem;
-    width: calc(100vw - 1rem);
+    width: calc(100% - 1rem);
     height: calc(100dvh - 1rem);
     border-radius: 1rem;
   }

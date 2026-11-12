@@ -40,6 +40,29 @@ async function connect(page: Page) {
   await expect(page.getByRole("heading", { name: /^My apps/ })).toBeVisible();
 }
 commercialCases(connect);
+async function saveMockResponse(page: Page, expected?: Record<string, string>) {
+  const configured = page.waitForResponse(
+    (response) =>
+      response.request().method() === "POST" &&
+      /\/connect\/apps\/[^/]+\/integrations$/.test(response.url()),
+  );
+  const button = page.getByRole("button", {
+    name: "Save mock response",
+    exact: true,
+  });
+  await button.click();
+  const response = await configured;
+  expect(response.status()).toBe(201);
+  const integration = await response.json();
+  expect(integration.mode).toBe("mock");
+  if (expected) expect(JSON.parse(integration.response)).toEqual(expected);
+  await expect(button).toBeEnabled();
+  const persisted = await page.request.get(response.url(), {
+    headers: { Authorization: `Bearer ${adminToken}` },
+  });
+  expect(persisted.status()).toBe(200);
+  expect((await persisted.json()).items).toContainEqual(integration);
+}
 test("permanent app offboarding requires explicit consent and leaves retained settings read-only", async ({
   page,
 }, info) => {
@@ -1080,6 +1103,27 @@ test("canvas-first editing opens settings on demand, edits steps, supports histo
   );
   const drawerInset = page.viewportSize()!.width <= 480 ? 8 : 12;
   expect(bounds.x + bounds.width).toBeCloseTo(layoutRight - drawerInset, 0);
+  // Model a reserved classic scrollbar even on overlay-scrollbar hosts.
+  const reservedGutter = await drawer.evaluate((surface) => {
+    const container = document.createElement("div");
+    container.style.cssText =
+      "position:fixed;inset:0 auto 0 0;width:calc(100% - 15px);transform:translateZ(0);visibility:hidden;pointer-events:none";
+    const clone = surface.cloneNode(true) as HTMLElement;
+    container.append(clone);
+    surface.parentElement!.append(container);
+    try {
+      return {
+        containerRight: container.getBoundingClientRect().right,
+        drawerRight: clone.getBoundingClientRect().right,
+      };
+    } finally {
+      container.remove();
+    }
+  });
+  expect(reservedGutter.drawerRight).toBeCloseTo(
+    reservedGutter.containerRight - drawerInset,
+    0,
+  );
   await expect(
     page.getByRole("tab", { name: "Variables", exact: true }),
   ).toBeVisible();
@@ -1715,7 +1759,11 @@ test("external approval preserves authenticated historical document downloads th
     .getByRole("button", { name: "Production access", exact: true })
     .click();
   await expect(
-    page.getByRole("heading", { name: "Production access", exact: true }),
+    page.getByRole("heading", {
+      name: "Production access",
+      level: 1,
+      exact: true,
+    }),
   ).toBeVisible();
   await expect(page.getByLabel("Document file", { exact: true })).toHaveCount(0);
   const endpoint = "/servinexa-api/control/api/platform/onboarding";
@@ -1887,16 +1935,8 @@ test("visual experience, validation, draft, mock result, publication and canonic
   await inspect(page);
   await page.getByRole("tab", { name: "Integrations", exact: true }).click();
   await page.getByText("Mock response", { exact: true }).click();
-  await page
-    .getByRole("button", { name: "Save mock response", exact: true })
-    .click();
+  await saveMockResponse(page);
   await closeSettings(page);
-  await expect(
-    page.getByRole("listitem", {
-      name: "Mock capabilities configured. No external call was made.",
-      exact: true,
-    }),
-  ).toBeAttached();
   await page.getByRole("button", { name: "Simulator", exact: true }).click();
   await page
     .getByRole("button", { name: "Start preview", exact: true })
@@ -2111,16 +2151,11 @@ test("generic process follows the configured API result rather than a hard-coded
     }),
   );
   await page.getByRole("button", { name: "Use example", exact: true }).click();
-  await page
-    .getByRole("button", { name: "Save mock response", exact: true })
-    .click();
+  await saveMockResponse(page, {
+    next_node: "review",
+    message: "Selected by the configured API result.",
+  });
   await closeSettings(page);
-  await expect(
-    page.getByRole("listitem", {
-      name: "Mock capabilities configured. No external call was made.",
-      exact: true,
-    }),
-  ).toBeAttached();
   await page.getByRole("button", { name: "Simulator", exact: true }).click();
   await page
     .getByRole("button", { name: "Start preview", exact: true })

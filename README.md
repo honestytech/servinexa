@@ -54,6 +54,8 @@ For focused runs against the same owned Studio fixture, set
 `SERVINEXA_STUDIO_GREP` (a test-title regular expression, up to 1000 characters)
 and optionally `SERVINEXA_STUDIO_PROJECT=desktop` or `mobile` before
 `pnpm test:studio`. Omit both to qualify the full desktop/mobile matrix.
+Drawer geometry also exercises a reserved 15px scrollbar gutter on overlay-scrollbar
+hosts. Mock configuration checks read persisted API state, not transient notifications.
 Browser PostgreSQL and private-document fixtures live in named
 `test-results/postgres-studio` and `test-results/studio-documents` directories;
 the runner removes only its own resources on exit.

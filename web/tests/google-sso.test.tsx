@@ -1,4 +1,4 @@
-import { act, fireEvent, screen } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createSsoClient } from "@servinexa/api-client";
 import Dashboard from "../components/dashboard";
@@ -194,8 +194,10 @@ describe.each(["customer", "operator"] as const)(
         removeListener: vi.fn(),
       }));
       vi.stubEnv("NEXT_PUBLIC_SERVINEXA_SINGLE_HOST", "true");
+      const now = Date.now();
+      vi.spyOn(Date, "now").mockReturnValue(now);
       callback(portal);
-      const deadline = Math.floor(Date.now() / 1000) + 300;
+      const deadline = Math.floor(now / 1000) + 300;
       const timers = vi.spyOn(globalThis, "setTimeout");
       const fetcher = vi.fn(async (url: string) => {
         const path = new URL(url, window.location.origin).pathname;
@@ -243,12 +245,15 @@ describe.each(["customer", "operator"] as const)(
     });
     it("clears expired sessions without a server round trip or token-input fallback", async () => {
       const { timers, fetcher, deadline } = await connected();
-      const expiry = timers.mock.calls.find(
-        ([, delay]) => Number(delay) > 290000 && Number(delay) <= 300000,
-      )?.[0];
-      expect(expiry).toBeTypeOf("function");
-      vi.spyOn(Date, "now").mockReturnValue((deadline + 1) * 1000);
-      act(() => (expiry as () => void)());
+      const expiry = await waitFor(() => {
+        const timer = timers.mock.calls.find(
+          ([, delay]) => Number(delay) > 290000 && Number(delay) <= 300000,
+        )?.[0];
+        expect(timer).toBeTypeOf("function");
+        return timer as () => void;
+      });
+      vi.mocked(Date.now).mockReturnValue((deadline + 1) * 1000);
+      act(expiry);
       await screen.findByRole("button", { name: "Sign in with Google" });
       expect(
         screen.getByText("Your session expired. Sign in again."),
