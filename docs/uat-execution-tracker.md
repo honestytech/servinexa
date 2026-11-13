@@ -14,6 +14,7 @@ results, priorities, prerequisites, safety rules and acceptance criteria for the
    Related runs together cover the required full-system matrix; one profile is
    not assumed to enable every optional feature.
 3. Assign coverage owners, confirm gates, and link blockers before execution.
+   Follow the prioritized queue and the plan's conditional setup dependencies.
    Use aliases and synthetic references, never credentials or private payloads.
 4. Update each result with time, observation, sanitized evidence and issue/retest
    reference. Commit after each batch. Preserve original failures and their
@@ -96,6 +97,30 @@ or a local focused pass is not proof of a green full CI run.
 
 ## Case results
 
+### Prioritized queue
+
+Every case retains its catalogue priority; T01-T12 inherit A02's P0 / Core.
+Queue order is risk- and dependency-based, not a change to release criteria.
+Later-wave P0 cases still block acceptance of their included feature.
+
+| Wave | Cases | Execution focus                                                                 |
+| ---- | ----- | ------------------------------------------------------------------------------- |
+| 0    | 23    | Target/readiness, disabled gates, approved operations and recovery preparation. |
+| 1    | 43    | Sign-in, logout/expiry, isolation, first app and Operator boundaries.           |
+| 2    | 39    | Core authoring, navigation, saving/publication, recovery and mock preview.      |
+| 3    | 42    | Starter/canvas breadth, public guide, localization and usability.               |
+| 4    | 51    | Workspace/release controls, contracts/secrets/API safety and commercial setup.  |
+| 5    | 38    | Channel/async behavior, metering and finance verification.                      |
+| 6    | 15    | Signed customer Runtime, gateway and offline reconciliation.                    |
+| 7    | 9     | Operational closeout, retention, evidence, cleanup and final sign-off.          |
+
+Start with eligible cases in waves 0-2. Mark an included unavailable feature
+Blocked and continue independent safe branches; do not silently exclude it or
+force its activation. Within waves, prerequisites can place a P1 ahead of a P0.
+Use the plan's dependency table and each case's prepared fixture instructions.
+Operations faults require that particular profile's approved recovery procedure.
+Never infer permission to execute a real API/provider effect from its queue rank.
+
 Default results: **260 Not run; 0 Passed; 0 Failed; 0 Blocked; 0 Not applicable**.
 These are template totals only. Recalculate actual-run totals after each batch;
 their sum must equal 260. Additional variant observations belong in related run
@@ -105,268 +130,268 @@ The final column contains the timestamp, synthetic record reference, expected
 versus actual observation, sanitized evidence and issue/retest references.
 Tester aliases may inherit from run metadata unless overridden here.
 
-| Case ID | Result  | Tester / owner | Observation / evidence / defect / retest |
-| ------- | ------- | -------------- | ---------------------------------------- |
-| R01     | Not run |                |                                          |
-| R02     | Not run |                |                                          |
-| R03     | Not run |                |                                          |
-| R04     | Not run |                |                                          |
-| R05     | Not run |                |                                          |
-| R06     | Not run |                |                                          |
-| W01     | Not run |                |                                          |
-| W02     | Not run |                |                                          |
-| W03     | Not run |                |                                          |
-| W04     | Not run |                |                                          |
-| W05     | Not run |                |                                          |
-| W06     | Not run |                |                                          |
-| W07     | Not run |                |                                          |
-| W08     | Not run |                |                                          |
-| W09     | Not run |                |                                          |
-| W10     | Not run |                |                                          |
-| W11     | Not run |                |                                          |
-| W12     | Not run |                |                                          |
-| G01     | Not run |                |                                          |
-| G02     | Not run |                |                                          |
-| G03     | Not run |                |                                          |
-| G04     | Not run |                |                                          |
-| G05     | Not run |                |                                          |
-| G06     | Not run |                |                                          |
-| G07     | Not run |                |                                          |
-| G08     | Not run |                |                                          |
-| G09     | Not run |                |                                          |
-| G10     | Not run |                |                                          |
-| E01     | Not run |                |                                          |
-| E02     | Not run |                |                                          |
-| E03     | Not run |                |                                          |
-| E04     | Not run |                |                                          |
-| E05     | Not run |                |                                          |
-| E06     | Not run |                |                                          |
-| E07     | Not run |                |                                          |
-| E08     | Not run |                |                                          |
-| E09     | Not run |                |                                          |
-| E10     | Not run |                |                                          |
-| E11     | Not run |                |                                          |
-| E12     | Not run |                |                                          |
-| E13     | Not run |                |                                          |
-| E14     | Not run |                |                                          |
-| E15     | Not run |                |                                          |
-| E16     | Not run |                |                                          |
-| E17     | Not run |                |                                          |
-| E18     | Not run |                |                                          |
-| E19     | Not run |                |                                          |
-| E20     | Not run |                |                                          |
-| I01     | Not run |                |                                          |
-| I02     | Not run |                |                                          |
-| I03     | Not run |                |                                          |
-| I04     | Not run |                |                                          |
-| I05     | Not run |                |                                          |
-| A01     | Not run |                |                                          |
-| A02     | Not run |                |                                          |
-| A03     | Not run |                |                                          |
-| A04     | Not run |                |                                          |
-| A05     | Not run |                |                                          |
-| A06     | Not run |                |                                          |
-| A07     | Not run |                |                                          |
-| T01     | Not run |                |                                          |
-| T02     | Not run |                |                                          |
-| T03     | Not run |                |                                          |
-| T04     | Not run |                |                                          |
-| T05     | Not run |                |                                          |
-| T06     | Not run |                |                                          |
-| T07     | Not run |                |                                          |
-| T08     | Not run |                |                                          |
-| T09     | Not run |                |                                          |
-| T10     | Not run |                |                                          |
-| T11     | Not run |                |                                          |
-| T12     | Not run |                |                                          |
-| C01     | Not run |                |                                          |
-| C02     | Not run |                |                                          |
-| C03     | Not run |                |                                          |
-| C04     | Not run |                |                                          |
-| C05     | Not run |                |                                          |
-| C06     | Not run |                |                                          |
-| C07     | Not run |                |                                          |
-| C08     | Not run |                |                                          |
-| C09     | Not run |                |                                          |
-| C10     | Not run |                |                                          |
-| C11     | Not run |                |                                          |
-| C12     | Not run |                |                                          |
-| C13     | Not run |                |                                          |
-| C14     | Not run |                |                                          |
-| C15     | Not run |                |                                          |
-| C16     | Not run |                |                                          |
-| N01     | Not run |                |                                          |
-| N02     | Not run |                |                                          |
-| N03     | Not run |                |                                          |
-| N04     | Not run |                |                                          |
-| N05     | Not run |                |                                          |
-| N06     | Not run |                |                                          |
-| N07     | Not run |                |                                          |
-| N08     | Not run |                |                                          |
-| N09     | Not run |                |                                          |
-| N10     | Not run |                |                                          |
-| N11     | Not run |                |                                          |
-| N12     | Not run |                |                                          |
-| D01     | Not run |                |                                          |
-| D02     | Not run |                |                                          |
-| D03     | Not run |                |                                          |
-| D04     | Not run |                |                                          |
-| D05     | Not run |                |                                          |
-| D06     | Not run |                |                                          |
-| D07     | Not run |                |                                          |
-| D08     | Not run |                |                                          |
-| D09     | Not run |                |                                          |
-| D10     | Not run |                |                                          |
-| S01     | Not run |                |                                          |
-| S02     | Not run |                |                                          |
-| S03     | Not run |                |                                          |
-| S04     | Not run |                |                                          |
-| S05     | Not run |                |                                          |
-| S06     | Not run |                |                                          |
-| S07     | Not run |                |                                          |
-| S08     | Not run |                |                                          |
-| S09     | Not run |                |                                          |
-| S10     | Not run |                |                                          |
-| S11     | Not run |                |                                          |
-| Q01     | Not run |                |                                          |
-| Q02     | Not run |                |                                          |
-| Q03     | Not run |                |                                          |
-| Q04     | Not run |                |                                          |
-| Q05     | Not run |                |                                          |
-| Q06     | Not run |                |                                          |
-| Q07     | Not run |                |                                          |
-| Q08     | Not run |                |                                          |
-| Q09     | Not run |                |                                          |
-| Q10     | Not run |                |                                          |
-| Q11     | Not run |                |                                          |
-| Q12     | Not run |                |                                          |
-| Q13     | Not run |                |                                          |
-| Q14     | Not run |                |                                          |
-| P01     | Not run |                |                                          |
-| P02     | Not run |                |                                          |
-| P03     | Not run |                |                                          |
-| P04     | Not run |                |                                          |
-| P05     | Not run |                |                                          |
-| P06     | Not run |                |                                          |
-| P07     | Not run |                |                                          |
-| U01     | Not run |                |                                          |
-| U02     | Not run |                |                                          |
-| U03     | Not run |                |                                          |
-| U04     | Not run |                |                                          |
-| U05     | Not run |                |                                          |
-| U06     | Not run |                |                                          |
-| U07     | Not run |                |                                          |
-| U08     | Not run |                |                                          |
-| Z01     | Not run |                |                                          |
-| Z02     | Not run |                |                                          |
-| Z03     | Not run |                |                                          |
-| Z04     | Not run |                |                                          |
-| O01     | Not run |                |                                          |
-| O02     | Not run |                |                                          |
-| O03     | Not run |                |                                          |
-| O04     | Not run |                |                                          |
-| O05     | Not run |                |                                          |
-| O06     | Not run |                |                                          |
-| O07     | Not run |                |                                          |
-| O08     | Not run |                |                                          |
-| O09     | Not run |                |                                          |
-| O10     | Not run |                |                                          |
-| O11     | Not run |                |                                          |
-| O12     | Not run |                |                                          |
-| B01     | Not run |                |                                          |
-| B02     | Not run |                |                                          |
-| B03     | Not run |                |                                          |
-| B04     | Not run |                |                                          |
-| B05     | Not run |                |                                          |
-| B06     | Not run |                |                                          |
-| B07     | Not run |                |                                          |
-| B08     | Not run |                |                                          |
-| K01     | Not run |                |                                          |
-| K02     | Not run |                |                                          |
-| K03     | Not run |                |                                          |
-| K04     | Not run |                |                                          |
-| K05     | Not run |                |                                          |
-| K06     | Not run |                |                                          |
-| K07     | Not run |                |                                          |
-| K08     | Not run |                |                                          |
-| K09     | Not run |                |                                          |
-| K10     | Not run |                |                                          |
-| K11     | Not run |                |                                          |
-| K12     | Not run |                |                                          |
-| K13     | Not run |                |                                          |
-| K14     | Not run |                |                                          |
-| V01     | Not run |                |                                          |
-| V02     | Not run |                |                                          |
-| V03     | Not run |                |                                          |
-| V04     | Not run |                |                                          |
-| V05     | Not run |                |                                          |
-| V06     | Not run |                |                                          |
-| V07     | Not run |                |                                          |
-| V08     | Not run |                |                                          |
-| V09     | Not run |                |                                          |
-| V10     | Not run |                |                                          |
-| V11     | Not run |                |                                          |
-| V12     | Not run |                |                                          |
-| F01     | Not run |                |                                          |
-| F02     | Not run |                |                                          |
-| F03     | Not run |                |                                          |
-| F04     | Not run |                |                                          |
-| F05     | Not run |                |                                          |
-| F06     | Not run |                |                                          |
-| F07     | Not run |                |                                          |
-| F08     | Not run |                |                                          |
-| F09     | Not run |                |                                          |
-| F10     | Not run |                |                                          |
-| F11     | Not run |                |                                          |
-| F12     | Not run |                |                                          |
-| F13     | Not run |                |                                          |
-| F14     | Not run |                |                                          |
-| F15     | Not run |                |                                          |
-| F16     | Not run |                |                                          |
-| F17     | Not run |                |                                          |
-| F18     | Not run |                |                                          |
-| H01     | Not run |                |                                          |
-| H02     | Not run |                |                                          |
-| H03     | Not run |                |                                          |
-| H04     | Not run |                |                                          |
-| H05     | Not run |                |                                          |
-| H06     | Not run |                |                                          |
-| H07     | Not run |                |                                          |
-| H08     | Not run |                |                                          |
-| H09     | Not run |                |                                          |
-| H10     | Not run |                |                                          |
-| H11     | Not run |                |                                          |
-| H12     | Not run |                |                                          |
-| H13     | Not run |                |                                          |
-| H14     | Not run |                |                                          |
-| H15     | Not run |                |                                          |
-| H16     | Not run |                |                                          |
-| X01     | Not run |                |                                          |
-| X02     | Not run |                |                                          |
-| X03     | Not run |                |                                          |
-| X04     | Not run |                |                                          |
-| X05     | Not run |                |                                          |
-| X06     | Not run |                |                                          |
-| X07     | Not run |                |                                          |
-| X08     | Not run |                |                                          |
-| X09     | Not run |                |                                          |
-| X10     | Not run |                |                                          |
-| X11     | Not run |                |                                          |
-| X12     | Not run |                |                                          |
-| OP01    | Not run |                |                                          |
-| OP02    | Not run |                |                                          |
-| OP03    | Not run |                |                                          |
-| OP04    | Not run |                |                                          |
-| OP05    | Not run |                |                                          |
-| OP06    | Not run |                |                                          |
-| OP07    | Not run |                |                                          |
-| OP08    | Not run |                |                                          |
-| OP09    | Not run |                |                                          |
-| OP10    | Not run |                |                                          |
-| OP11    | Not run |                |                                          |
-| OP12    | Not run |                |                                          |
-| OP13    | Not run |                |                                          |
-| OP14    | Not run |                |                                          |
+| Case ID | Queue | Wave | Priority | Result  | Tester / owner | Observation / evidence / defect / retest |
+| ------- | ----- | ---- | -------- | ------- | -------------- | ---------------------------------------- |
+| R01     | 001   | 0    | P0       | Not run |                |                                          |
+| R02     | 002   | 0    | P0       | Not run |                |                                          |
+| R03     | 003   | 0    | P0       | Not run |                |                                          |
+| R04     | 004   | 0    | P0       | Not run |                |                                          |
+| R05     | 005   | 0    | P0       | Not run |                |                                          |
+| W04     | 006   | 0    | P0       | Not run |                |                                          |
+| E01     | 007   | 0    | P0       | Not run |                |                                          |
+| B04     | 008   | 0    | P0       | Not run |                |                                          |
+| V12     | 009   | 0    | P0       | Not run |                |                                          |
+| F01     | 010   | 0    | P0       | Not run |                |                                          |
+| H01     | 011   | 0    | P0       | Not run |                |                                          |
+| OP01    | 012   | 0    | P0       | Not run |                |                                          |
+| OP09    | 013   | 0    | P0       | Not run |                |                                          |
+| OP12    | 014   | 0    | P0       | Not run |                |                                          |
+| R06     | 015   | 0    | P1       | Not run |                |                                          |
+| OP03    | 016   | 0    | P0       | Not run |                |                                          |
+| OP04    | 017   | 0    | P0       | Not run |                |                                          |
+| OP02    | 018   | 0    | P0       | Not run |                |                                          |
+| OP05    | 019   | 0    | P0       | Not run |                |                                          |
+| OP06    | 020   | 0    | P0       | Not run |                |                                          |
+| P05     | 021   | 0    | P1       | Not run |                |                                          |
+| K14     | 022   | 0    | P1       | Not run |                |                                          |
+| OP13    | 023   | 0    | P1       | Not run |                |                                          |
+| W01     | 024   | 1    | P0       | Not run |                |                                          |
+| W02     | 025   | 1    | P0       | Not run |                |                                          |
+| G01     | 026   | 1    | P0       | Not run |                |                                          |
+| G02     | 027   | 1    | P0       | Not run |                |                                          |
+| G03     | 028   | 1    | P0       | Not run |                |                                          |
+| G06     | 029   | 1    | P0       | Not run |                |                                          |
+| G07     | 030   | 1    | P0       | Not run |                |                                          |
+| G08     | 031   | 1    | P0       | Not run |                |                                          |
+| G09     | 032   | 1    | P0       | Not run |                |                                          |
+| E02     | 033   | 1    | P0       | Not run |                |                                          |
+| E03     | 034   | 1    | P0       | Not run |                |                                          |
+| E05     | 035   | 1    | P0       | Not run |                |                                          |
+| E06     | 036   | 1    | P0       | Not run |                |                                          |
+| E07     | 037   | 1    | P0       | Not run |                |                                          |
+| E08     | 038   | 1    | P0       | Not run |                |                                          |
+| E11     | 039   | 1    | P0       | Not run |                |                                          |
+| E12     | 040   | 1    | P0       | Not run |                |                                          |
+| E13     | 041   | 1    | P0       | Not run |                |                                          |
+| E14     | 042   | 1    | P0       | Not run |                |                                          |
+| E15     | 043   | 1    | P0       | Not run |                |                                          |
+| E20     | 044   | 1    | P0       | Not run |                |                                          |
+| I01     | 045   | 1    | P0       | Not run |                |                                          |
+| I02     | 046   | 1    | P0       | Not run |                |                                          |
+| I03     | 047   | 1    | P0       | Not run |                |                                          |
+| I04     | 048   | 1    | P0       | Not run |                |                                          |
+| I05     | 049   | 1    | P0       | Not run |                |                                          |
+| A01     | 050   | 1    | P0       | Not run |                |                                          |
+| A03     | 051   | 1    | P0       | Not run |                |                                          |
+| A04     | 052   | 1    | P0       | Not run |                |                                          |
+| O01     | 053   | 1    | P0       | Not run |                |                                          |
+| O02     | 054   | 1    | P0       | Not run |                |                                          |
+| O11     | 055   | 1    | P0       | Not run |                |                                          |
+| B06     | 056   | 1    | P0       | Not run |                |                                          |
+| G04     | 057   | 1    | P1       | Not run |                |                                          |
+| G05     | 058   | 1    | P1       | Not run |                |                                          |
+| G10     | 059   | 1    | P1       | Not run |                |                                          |
+| E04     | 060   | 1    | P1       | Not run |                |                                          |
+| E09     | 061   | 1    | P1       | Not run |                |                                          |
+| E10     | 062   | 1    | P1       | Not run |                |                                          |
+| E16     | 063   | 1    | P1       | Not run |                |                                          |
+| E17     | 064   | 1    | P1       | Not run |                |                                          |
+| E18     | 065   | 1    | P1       | Not run |                |                                          |
+| E19     | 066   | 1    | P1       | Not run |                |                                          |
+| C01     | 067   | 2    | P0       | Not run |                |                                          |
+| C02     | 068   | 2    | P0       | Not run |                |                                          |
+| C03     | 069   | 2    | P0       | Not run |                |                                          |
+| C06     | 070   | 2    | P0       | Not run |                |                                          |
+| C07     | 071   | 2    | P0       | Not run |                |                                          |
+| C08     | 072   | 2    | P0       | Not run |                |                                          |
+| C14     | 073   | 2    | P0       | Not run |                |                                          |
+| N01     | 074   | 2    | P0       | Not run |                |                                          |
+| N02     | 075   | 2    | P0       | Not run |                |                                          |
+| N03     | 076   | 2    | P0       | Not run |                |                                          |
+| N04     | 077   | 2    | P0       | Not run |                |                                          |
+| N08     | 078   | 2    | P0       | Not run |                |                                          |
+| N09     | 079   | 2    | P0       | Not run |                |                                          |
+| N10     | 080   | 2    | P0       | Not run |                |                                          |
+| N12     | 081   | 2    | P0       | Not run |                |                                          |
+| D01     | 082   | 2    | P0       | Not run |                |                                          |
+| D02     | 083   | 2    | P0       | Not run |                |                                          |
+| D03     | 084   | 2    | P0       | Not run |                |                                          |
+| D04     | 085   | 2    | P0       | Not run |                |                                          |
+| D05     | 086   | 2    | P0       | Not run |                |                                          |
+| D06     | 087   | 2    | P0       | Not run |                |                                          |
+| D08     | 088   | 2    | P0       | Not run |                |                                          |
+| S01     | 089   | 2    | P0       | Not run |                |                                          |
+| S03     | 090   | 2    | P0       | Not run |                |                                          |
+| S04     | 091   | 2    | P0       | Not run |                |                                          |
+| U01     | 092   | 2    | P0       | Not run |                |                                          |
+| U04     | 093   | 2    | P0       | Not run |                |                                          |
+| B01     | 094   | 2    | P0       | Not run |                |                                          |
+| X01     | 095   | 2    | P0       | Not run |                |                                          |
+| X04     | 096   | 2    | P0       | Not run |                |                                          |
+| X05     | 097   | 2    | P0       | Not run |                |                                          |
+| X09     | 098   | 2    | P0       | Not run |                |                                          |
+| X10     | 099   | 2    | P0       | Not run |                |                                          |
+| D07     | 100   | 2    | P1       | Not run |                |                                          |
+| D09     | 101   | 2    | P1       | Not run |                |                                          |
+| D10     | 102   | 2    | P1       | Not run |                |                                          |
+| S02     | 103   | 2    | P1       | Not run |                |                                          |
+| U02     | 104   | 2    | P1       | Not run |                |                                          |
+| U03     | 105   | 2    | P1       | Not run |                |                                          |
+| W09     | 106   | 3    | P0       | Not run |                |                                          |
+| A06     | 107   | 3    | P0       | Not run |                |                                          |
+| T01     | 108   | 3    | P0       | Not run |                |                                          |
+| T02     | 109   | 3    | P0       | Not run |                |                                          |
+| T03     | 110   | 3    | P0       | Not run |                |                                          |
+| T04     | 111   | 3    | P0       | Not run |                |                                          |
+| T05     | 112   | 3    | P0       | Not run |                |                                          |
+| T06     | 113   | 3    | P0       | Not run |                |                                          |
+| T07     | 114   | 3    | P0       | Not run |                |                                          |
+| T08     | 115   | 3    | P0       | Not run |                |                                          |
+| T09     | 116   | 3    | P0       | Not run |                |                                          |
+| T10     | 117   | 3    | P0       | Not run |                |                                          |
+| T11     | 118   | 3    | P0       | Not run |                |                                          |
+| T12     | 119   | 3    | P0       | Not run |                |                                          |
+| A02     | 120   | 3    | P0       | Not run |                |                                          |
+| C09     | 121   | 3    | P0       | Not run |                |                                          |
+| C10     | 122   | 3    | P0       | Not run |                |                                          |
+| C11     | 123   | 3    | P0       | Not run |                |                                          |
+| C12     | 124   | 3    | P0       | Not run |                |                                          |
+| W03     | 125   | 3    | P1       | Not run |                |                                          |
+| W05     | 126   | 3    | P1       | Not run |                |                                          |
+| W06     | 127   | 3    | P1       | Not run |                |                                          |
+| W07     | 128   | 3    | P1       | Not run |                |                                          |
+| W08     | 129   | 3    | P1       | Not run |                |                                          |
+| W10     | 130   | 3    | P1       | Not run |                |                                          |
+| W12     | 131   | 3    | P1       | Not run |                |                                          |
+| A05     | 132   | 3    | P1       | Not run |                |                                          |
+| A07     | 133   | 3    | P1       | Not run |                |                                          |
+| C04     | 134   | 3    | P1       | Not run |                |                                          |
+| C05     | 135   | 3    | P1       | Not run |                |                                          |
+| C13     | 136   | 3    | P1       | Not run |                |                                          |
+| C15     | 137   | 3    | P1       | Not run |                |                                          |
+| N05     | 138   | 3    | P1       | Not run |                |                                          |
+| N06     | 139   | 3    | P1       | Not run |                |                                          |
+| N07     | 140   | 3    | P1       | Not run |                |                                          |
+| N11     | 141   | 3    | P1       | Not run |                |                                          |
+| U05     | 142   | 3    | P1       | Not run |                |                                          |
+| U06     | 143   | 3    | P1       | Not run |                |                                          |
+| U07     | 144   | 3    | P1       | Not run |                |                                          |
+| W11     | 145   | 3    | P2       | Not run |                |                                          |
+| C16     | 146   | 3    | P2       | Not run |                |                                          |
+| U08     | 147   | 3    | P2       | Not run |                |                                          |
+| S06     | 148   | 4    | P0       | Not run |                |                                          |
+| S11     | 149   | 4    | P0       | Not run |                |                                          |
+| P01     | 150   | 4    | P0       | Not run |                |                                          |
+| P02     | 151   | 4    | P0       | Not run |                |                                          |
+| P03     | 152   | 4    | P0       | Not run |                |                                          |
+| P07     | 153   | 4    | P0       | Not run |                |                                          |
+| O03     | 154   | 4    | P0       | Not run |                |                                          |
+| O04     | 155   | 4    | P0       | Not run |                |                                          |
+| O05     | 156   | 4    | P0       | Not run |                |                                          |
+| O06     | 157   | 4    | P0       | Not run |                |                                          |
+| O07     | 158   | 4    | P0       | Not run |                |                                          |
+| B02     | 159   | 4    | P0       | Not run |                |                                          |
+| B03     | 160   | 4    | P0       | Not run |                |                                          |
+| B05     | 161   | 4    | P0       | Not run |                |                                          |
+| B08     | 162   | 4    | P0       | Not run |                |                                          |
+| K01     | 163   | 4    | P0       | Not run |                |                                          |
+| K02     | 164   | 4    | P0       | Not run |                |                                          |
+| K05     | 165   | 4    | P0       | Not run |                |                                          |
+| K06     | 166   | 4    | P0       | Not run |                |                                          |
+| K07     | 167   | 4    | P0       | Not run |                |                                          |
+| K08     | 168   | 4    | P0       | Not run |                |                                          |
+| K09     | 169   | 4    | P0       | Not run |                |                                          |
+| K10     | 170   | 4    | P0       | Not run |                |                                          |
+| S09     | 171   | 4    | P0       | Not run |                |                                          |
+| S07     | 172   | 4    | P0       | Not run |                |                                          |
+| S08     | 173   | 4    | P0       | Not run |                |                                          |
+| S10     | 174   | 4    | P0       | Not run |                |                                          |
+| K03     | 175   | 4    | P0       | Not run |                |                                          |
+| K04     | 176   | 4    | P0       | Not run |                |                                          |
+| K11     | 177   | 4    | P0       | Not run |                |                                          |
+| K12     | 178   | 4    | P0       | Not run |                |                                          |
+| K13     | 179   | 4    | P0       | Not run |                |                                          |
+| V06     | 180   | 4    | P0       | Not run |                |                                          |
+| V05     | 181   | 4    | P0       | Not run |                |                                          |
+| F02     | 182   | 4    | P0       | Not run |                |                                          |
+| F03     | 183   | 4    | P0       | Not run |                |                                          |
+| F04     | 184   | 4    | P0       | Not run |                |                                          |
+| F05     | 185   | 4    | P0       | Not run |                |                                          |
+| O08     | 186   | 4    | P0       | Not run |                |                                          |
+| O09     | 187   | 4    | P0       | Not run |                |                                          |
+| O10     | 188   | 4    | P0       | Not run |                |                                          |
+| X02     | 189   | 4    | P0       | Not run |                |                                          |
+| X03     | 190   | 4    | P0       | Not run |                |                                          |
+| X06     | 191   | 4    | P0       | Not run |                |                                          |
+| X07     | 192   | 4    | P0       | Not run |                |                                          |
+| X08     | 193   | 4    | P0       | Not run |                |                                          |
+| X11     | 194   | 4    | P0       | Not run |                |                                          |
+| X12     | 195   | 4    | P0       | Not run |                |                                          |
+| S05     | 196   | 4    | P1       | Not run |                |                                          |
+| O12     | 197   | 4    | P1       | Not run |                |                                          |
+| B07     | 198   | 4    | P1       | Not run |                |                                          |
+| V01     | 199   | 5    | P0       | Not run |                |                                          |
+| V02     | 200   | 5    | P0       | Not run |                |                                          |
+| V03     | 201   | 5    | P0       | Not run |                |                                          |
+| V04     | 202   | 5    | P0       | Not run |                |                                          |
+| V07     | 203   | 5    | P0       | Not run |                |                                          |
+| V08     | 204   | 5    | P0       | Not run |                |                                          |
+| V10     | 205   | 5    | P0       | Not run |                |                                          |
+| V09     | 206   | 5    | P0       | Not run |                |                                          |
+| V11     | 207   | 5    | P0       | Not run |                |                                          |
+| P04     | 208   | 5    | P0       | Not run |                |                                          |
+| P06     | 209   | 5    | P0       | Not run |                |                                          |
+| F06     | 210   | 5    | P0       | Not run |                |                                          |
+| F07     | 211   | 5    | P0       | Not run |                |                                          |
+| F08     | 212   | 5    | P0       | Not run |                |                                          |
+| F09     | 213   | 5    | P0       | Not run |                |                                          |
+| F10     | 214   | 5    | P0       | Not run |                |                                          |
+| F11     | 215   | 5    | P0       | Not run |                |                                          |
+| F12     | 216   | 5    | P0       | Not run |                |                                          |
+| F13     | 217   | 5    | P0       | Not run |                |                                          |
+| F14     | 218   | 5    | P0       | Not run |                |                                          |
+| F15     | 219   | 5    | P0       | Not run |                |                                          |
+| F16     | 220   | 5    | P0       | Not run |                |                                          |
+| F17     | 221   | 5    | P0       | Not run |                |                                          |
+| Q01     | 222   | 5    | P0       | Not run |                |                                          |
+| Q02     | 223   | 5    | P0       | Not run |                |                                          |
+| Q03     | 224   | 5    | P0       | Not run |                |                                          |
+| Q04     | 225   | 5    | P0       | Not run |                |                                          |
+| Q05     | 226   | 5    | P0       | Not run |                |                                          |
+| Q06     | 227   | 5    | P0       | Not run |                |                                          |
+| Q07     | 228   | 5    | P0       | Not run |                |                                          |
+| Q08     | 229   | 5    | P0       | Not run |                |                                          |
+| Q09     | 230   | 5    | P0       | Not run |                |                                          |
+| Q10     | 231   | 5    | P0       | Not run |                |                                          |
+| Q11     | 232   | 5    | P0       | Not run |                |                                          |
+| Q12     | 233   | 5    | P0       | Not run |                |                                          |
+| Q13     | 234   | 5    | P0       | Not run |                |                                          |
+| F18     | 235   | 5    | P1       | Not run |                |                                          |
+| Q14     | 236   | 5    | P1       | Not run |                |                                          |
+| H02     | 237   | 6    | P0       | Not run |                |                                          |
+| H03     | 238   | 6    | P0       | Not run |                |                                          |
+| H04     | 239   | 6    | P0       | Not run |                |                                          |
+| H05     | 240   | 6    | P0       | Not run |                |                                          |
+| H06     | 241   | 6    | P0       | Not run |                |                                          |
+| H07     | 242   | 6    | P0       | Not run |                |                                          |
+| H08     | 243   | 6    | P0       | Not run |                |                                          |
+| H10     | 244   | 6    | P0       | Not run |                |                                          |
+| H09     | 245   | 6    | P0       | Not run |                |                                          |
+| H11     | 246   | 6    | P0       | Not run |                |                                          |
+| H12     | 247   | 6    | P0       | Not run |                |                                          |
+| H13     | 248   | 6    | P0       | Not run |                |                                          |
+| H14     | 249   | 6    | P0       | Not run |                |                                          |
+| H15     | 250   | 6    | P0       | Not run |                |                                          |
+| H16     | 251   | 6    | P0       | Not run |                |                                          |
+| OP07    | 252   | 7    | P0       | Not run |                |                                          |
+| OP10    | 253   | 7    | P0       | Not run |                |                                          |
+| OP11    | 254   | 7    | P0       | Not run |                |                                          |
+| OP14    | 255   | 7    | P0       | Not run |                |                                          |
+| OP08    | 256   | 7    | P1       | Not run |                |                                          |
+| Z01     | 257   | 7    | P1       | Not run |                |                                          |
+| Z02     | 258   | 7    | P0       | Not run |                |                                          |
+| Z03     | 259   | 7    | P1       | Not run |                |                                          |
+| Z04     | 260   | 7    | P0       | Not run |                |                                          |
 
 ## Defects and retests
 

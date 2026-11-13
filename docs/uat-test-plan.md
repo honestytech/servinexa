@@ -93,10 +93,59 @@ Complete this before execution.
 case; any failure requires an explicit release decision. **P2** covers secondary
 usability and presentation behavior.
 
-For a quick smoke run, start with R01-R04, W01-W03, G01-G03, A01-A04,
-C01-C03, N01-N04, D01-D03, S01-S04 and U01-U04. This does not replace full UAT.
-Email acceptance additionally requires E01-E20. Integration acceptance requires
-the relevant assisted cases.
+Priority and execution order are different. A P0 Hybrid or billing case is still
+release-blocking **when that feature is included**, but it should not displace
+basic account isolation and saved-work checks. Do not run every P0 in catalogue
+order or treat a later execution wave as a lower severity.
+
+### Prioritized execution waves
+
+The execution tracker gives every case a queue number, wave and explicit P0/P1/P2
+priority. Follow the waves below within the approved profile. Readiness owners can
+prepare independent profiles in parallel; testers need not wait for an unrelated
+disabled integration to test the safe Google/Sandbox path.
+
+| Wave | Cases | Focus                                                                                                                                | Exit / sequencing rule                                                                                                                                               |
+| ---- | ----- | ------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0    | 23    | Confirm target/build, scope, disabled-feature honesty, technical prerequisites and controlled rollout/backup/recovery readiness.     | Confirm R01-R04 before business testing. Operations owners handle their own fixtures; record unavailable gates/claims as Blocked or explicitly deferred, not Passed. |
+| 1    | 43    | Google/email access, logout/expiry, workspace isolation, first app access and Operator/customer separation.                          | Resolve applicable access/isolation P0 failures before testing dependent protected features. Blocked email does not prevent independent Google/Sandbox testing.      |
+| 2    | 39    | Core Menu Studio, default Fit, navigation, values, save/publish, conflict/recovery and mock simulation.                              | Prove a safe author-create-save-publish-preview journey and durable, isolated state before adding external business effects.                                         |
+| 3    | 42    | All twelve starters, remaining canvas/input features, public guide, localization and usability breadth.                              | Complete catalogue breadth on the agreed devices/languages; do not let cosmetic polish delay earlier safety defects.                                                 |
+| 4    | 51    | Workspace/release controls, promotion, contracts, credentials, bounded API/phone checks and commercial offer/acceptance preparation. | Pass the relevant transport, secret-scope, consent and admission guards before real test writes. No publication or stored credential implies activation.             |
+| 5    | 38    | Managed/native channel delivery, asynchronous expiry/replay/recovery and commercial usage/finance verification.                      | Test each enabled adapter independently. Verify admitted-unit accounting, duplicates, unknown outcomes and callbacks against durable evidence.                       |
+| 6    | 15    | Enabled customer Runtime delivery, leases, private/public gateway and reserved offline reconciliation.                               | Require exact signed authority and the approved machine/network/phone/offline fixtures. This is not a default installed capability.                                  |
+| 7    | 9     | Operational observations, retention/offboarding, evidence review, cleanup and sign-off.                                              | Resolve or explicitly disposition every included case/defect; Z04 sign-off is last, never before cleanup/reconciliation and required reports.                        |
+
+Within a wave, the queue prefers P0, then P1, then P2 **except where setup,
+consent, activation or closeout dependencies require another order**. These
+conditional prerequisites override the queue if a different prepared fixture is
+used:
+
+| Before                                        | Required setup / earlier evidence                                                                                                                                                                                                    |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Any protected customer flow                   | An eligible Google or email session, authorized workspace/app, and the relevant role/isolation checks. A rendered UI is not authorization.                                                                                           |
+| A02 starter-matrix completion                 | Execute T01-T12 individually, then close A02 using those results. Do not repeat all twelve journeys merely to fill the umbrella row.                                                                                                 |
+| E03 / E12                                     | E02 creates the email-only account used by E03. Run E11's unlinked-account test before E12 links that account, or use distinct prepared identities.                                                                                  |
+| Real API fixtures                             | S06 preflight and K05/K06/K08/K10/S11 configuration, secret-scope and transport checks. Use approved read-only fixtures for K03/K04 until the write-consent check is complete.                                                       |
+| S07 real workflow writes                      | S09 must first demonstrate decline/no effect and explicitly approved synthetic execution. S08 follows the baseline success; X11/X12 use known/reconciled effect fixtures, not a blind retry.                                         |
+| O08 exact technical release                   | Current workspace approval from O07 or an independently prepared equivalent; where commercial admission is enabled, F02/F03/F05 complete the actual offer/acceptance/activation first. Then O09/O10 test changed release/suspension. |
+| X03 / K12 / V05                               | X02 promotion, K11 provider registration and V06 real-phone rejection checks respectively, or their independently prepared equivalents.                                                                                              |
+| Channel expiry/retry cases Q                  | First qualify that adapter's V path: V07/V08 for USSD, V09/V10 for native Twilio, or V11/V10 for Meta. Both WhatsApp adapters are not required when only one is in scope.                                                            |
+| Managed metering / offline admission          | Actual F05 activation where required; an Operator reference or pending offer is not an entitlement.                                                                                                                                  |
+| Restart, interruption and restore experiments | R06 and the same profile's approved backup/recovery evidence and procedures, including OP04-OP06; never borrow authorization from another installation's report.                                                                     |
+| H14 / H16                                     | H11's genuine reserved offline evidence before reconciliation; acknowledged eligible terminal evidence before retention. Unknown/quarantined work remains preserved.                                                                 |
+| `Z04`                                         | All included waves, required technical reports, defect decisions, sanitized evidence, cleanup and outstanding-effect reconciliation.                                                                                                 |
+
+Use fresh prepared fixtures for revocation, exhausted quotas/slots and uncertain
+outcomes; a later case must not accidentally reuse an earlier destroyed/revoked
+state. C09 creates its own unsaved type change and exercises Undo/Redo before
+saving, not the undo history from an earlier wave.
+
+For the first business smoke, prioritize R01-R04, W01, G03/G06/G08/G09,
+A01/A04, I01-I03, C01, N01-N04/N12, D01-D03 and S03 after the relevant
+readiness checks. For an included email release also smoke E02/E03/E12/E20.
+This short path does **not** replace the remaining P0 cases, all E01-E20 for
+email acceptance, the full device/language matrix or gated integration UAT.
 
 ## 3. Safety rules
 
@@ -336,6 +385,8 @@ protection.
 For each row, create a new prefixed app, inspect all branches, edit one message,
 save/reload, and simulate success, cancellation/exit and an invalid input. A
 not-connected/mock result must never be reported as a real business completion.
+T01-T12 each inherit **P0 / Core** from A02; the execution tracker lists that
+priority explicitly for every starter.
 
 | ID  | Starter                  | Language | Additional check                                                                                      |
 | --- | ------------------------ | -------- | ----------------------------------------------------------------------------------------------------- |
