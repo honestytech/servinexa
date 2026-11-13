@@ -104,7 +104,7 @@ describe("scoped Sandbox API test controls", () => {
       <SandboxHttpIntegrations client={api} application="owned-app" editable />,
     );
     await screen.findByText(
-      /An operator must enable Sandbox HTTPS and approve your API's test origin/,
+      /Use an HTTPS-enabled Sandbox/,
     );
     expect(
       screen.queryByRole("button", { name: "Send real Sandbox test" }),

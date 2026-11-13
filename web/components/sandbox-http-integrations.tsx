@@ -254,7 +254,7 @@ function ScopedSandboxHttpIntegrations({
             "Real Sandbox HTTPS tests are not configured on this server. The phone simulator remains mock-only.",
           )}{" "}
           {ui(
-            "An operator must enable Sandbox HTTPS and approve your API's test origin. Then configure your endpoint in Flow settings > Integrations and store test credentials here.",
+            "Use an HTTPS-enabled Sandbox to configure your endpoint in Flow settings > Integrations and store restricted test credentials here.",
           )}
         </MessageBar>
       ) : (
