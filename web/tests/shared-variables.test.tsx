@@ -122,7 +122,7 @@ it("removes built-in demo actions from API integrations without rewriting existi
     />,
   );
   expect(
-    screen.queryByRole("combobox", { name: "API action" }),
+    screen.queryByRole("radiogroup", { name: "API action" }),
   ).not.toBeInTheDocument();
   expect(screen.getByText("No endpoints yet.")).toBeVisible();
   expect(screen.getByLabelText("OpenAPI file")).toBeInTheDocument();
@@ -190,8 +190,8 @@ it("keeps mock settings usable while a canvas draft has disconnected steps", asy
   ).toBeVisible();
   await waitFor(() => expect(templates).toHaveBeenCalledOnce());
   expect(
-    within(screen.getByRole("combobox", { name: "API action" })).getAllByRole(
-      "option",
+    within(screen.getByRole("radiogroup", { name: "API action" })).getAllByRole(
+      "radio",
     ),
   ).toHaveLength(1);
   expect(

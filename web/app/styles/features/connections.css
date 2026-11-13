@@ -138,3 +138,268 @@
   grid-template-columns: 1fr 1fr;
   gap: 15px;
 }
+
+.api-workspace {
+  display: grid;
+  gap: 1.25rem;
+  min-width: 0;
+}
+.api-workspace-toolbar,
+.api-workspace-section-heading,
+.api-workspace-detail-heading,
+.api-workspace-actions,
+.api-workspace-option-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  min-width: 0;
+}
+.api-workspace-toolbar > p {
+  max-width: 42rem;
+  margin: 0;
+}
+.api-workspace h3,
+.api-workspace h4 {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.api-workspace-section-heading h3 {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.api-workspace-section-heading svg {
+  flex-shrink: 0;
+  width: 1.125rem;
+}
+.api-workspace-import,
+.api-workspace-library,
+.api-workspace-detail {
+  min-width: 0;
+  padding: 1rem;
+  border: 1px solid var(--colorNeutralStroke2);
+  border-radius: 0.75rem;
+  background: var(--colorNeutralBackground1);
+}
+.api-workspace-import[hidden] {
+  display: none;
+}
+.api-workspace-import {
+  background: var(--colorNeutralBackground2);
+}
+.api-workspace-grid {
+  display: grid;
+  grid-template-columns: minmax(14rem, 0.35fr) minmax(0, 1fr);
+  align-items: start;
+  gap: 1rem;
+  min-width: 0;
+}
+.api-workspace-library {
+  display: grid;
+  gap: 1rem;
+  background: var(--colorNeutralBackground2);
+}
+.api-workspace-count,
+.api-workspace-connection,
+.api-method {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 0.375rem;
+  padding: 0.25rem 0.5rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--colorBrandForeground1);
+  background: var(--colorBrandBackground2);
+}
+.api-method {
+  flex-shrink: 0;
+  font-family: ui-monospace, monospace;
+}
+.api-method[data-method="POST"],
+.api-method[data-method="PUT"],
+.api-method[data-method="PATCH"] {
+  color: var(--colorPaletteMarigoldForeground2);
+  background: var(--colorPaletteMarigoldBackground1);
+}
+.api-method[data-method="DELETE"] {
+  color: var(--colorPaletteRedForeground2);
+  background: var(--colorPaletteRedBackground1);
+}
+.api-workspace-list {
+  display: grid;
+  gap: 0.5rem;
+  max-height: 28rem;
+  padding: 0.25rem;
+  overflow: auto;
+}
+.fui-FluentProvider label.api-workspace-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.625rem;
+  min-width: 0;
+  margin: 0;
+  padding: 0.75rem;
+  border: 1px solid var(--colorNeutralStroke2);
+  border-radius: 0.5rem;
+  background: var(--colorNeutralBackground1);
+  cursor: pointer;
+}
+.fui-FluentProvider label.api-workspace-option:hover,
+.fui-FluentProvider label.api-workspace-option:has(input:checked) {
+  border-color: var(--colorBrandStroke1);
+  background: var(--colorBrandBackground2);
+}
+.api-workspace-option:focus-within {
+  outline: 2px solid var(--colorBrandStroke1);
+  outline-offset: 2px;
+}
+.api-workspace-option:has(input:disabled) {
+  cursor: not-allowed;
+}
+.fui-FluentProvider .api-workspace-option > input[type="radio"] {
+  flex: 0 0 1rem;
+  width: 1rem;
+  min-width: 1rem;
+  height: 1rem;
+  min-height: 1rem;
+  margin: 0.375rem 0 0;
+  padding: 0;
+  border: 0;
+  box-shadow: none;
+  accent-color: var(--colorBrandBackground);
+}
+.api-workspace-option > span {
+  display: grid;
+  gap: 0.375rem;
+  min-width: 0;
+  width: 100%;
+}
+.api-workspace-option strong,
+.api-workspace-option code,
+.api-workspace-endpoint code {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.api-workspace-option code {
+  font-size: 0.75rem;
+  color: var(--colorNeutralForeground2);
+}
+.api-workspace-option-meta .muted {
+  color: var(--colorNeutralForeground2);
+}
+.api-workspace-detail-heading {
+  align-items: flex-start;
+  flex-wrap: wrap;
+}
+.api-workspace-connection {
+  margin-inline-start: 0.5rem;
+}
+.api-workspace-actions {
+  justify-content: flex-start;
+  flex-wrap: wrap;
+}
+.api-workspace-endpoint {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+  margin-block: 1rem;
+  padding: 0.875rem;
+  border-radius: 0.5rem;
+  background: var(--colorNeutralBackground3);
+}
+.api-workspace-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  padding-block: 0.75rem;
+  border-block: 1px solid var(--colorNeutralStroke2);
+}
+.api-workspace-steps [aria-pressed="true"] {
+  color: var(--colorBrandForeground1);
+  background: var(--colorBrandBackground2);
+  border-color: var(--colorBrandStroke1);
+}
+.api-workspace-contract {
+  margin-block: 1rem;
+  border-top: 1px solid var(--colorNeutralStroke2);
+}
+.api-workspace-contract > summary {
+  padding-block: 0.875rem;
+  cursor: pointer;
+  font-weight: 600;
+}
+.api-workspace-fields,
+.api-workspace-guide {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+}
+.api-workspace-fields ul,
+.api-workspace-guide {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.api-workspace-fields li {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  padding-block: 0.5rem;
+  border-bottom: 1px solid var(--colorNeutralStroke2);
+  overflow-wrap: anywhere;
+}
+.api-workspace-empty {
+  padding: 1.25rem;
+  border: 1px dashed var(--colorBrandStroke2);
+  border-radius: 0.75rem;
+  text-align: center;
+  background: var(--colorBrandBackground2);
+}
+.api-workspace-mark {
+  display: inline-grid;
+  place-items: center;
+  width: 3rem;
+  height: 3rem;
+  margin-bottom: 0.75rem;
+  border-radius: 0.75rem;
+  color: var(--colorBrandForeground1);
+  background: var(--colorNeutralBackground1);
+}
+.api-workspace-guide {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin-top: 1.25rem;
+  text-align: start;
+}
+.api-workspace-guide li {
+  display: grid;
+  gap: 0.5rem;
+  padding: 1rem;
+  border-radius: 0.5rem;
+  background: var(--colorNeutralBackground1);
+}
+.api-workspace-guide svg {
+  width: 1.125rem;
+  color: var(--colorBrandForeground1);
+}
+.api-workspace-guide span,
+.api-workspace-safety {
+  color: var(--colorNeutralForeground2);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
+@media (max-width: 760px) {
+  .api-workspace-grid,
+  .api-workspace-fields,
+  .api-workspace-guide {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .api-workspace-toolbar {
+    align-items: flex-start;
+    flex-wrap: wrap;
+  }
+  .api-workspace-list {
+    max-height: 15rem;
+  }
+}

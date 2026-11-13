@@ -29,6 +29,13 @@ simulation must not silently start sending real requests.
 The following workflow improvements are implemented in source; they have not
 been deployed to the live installation.
 
+Applications & Actions provides a searchable API library, method/path cards,
+and a focused setup/test panel. Search by name, method or path; selecting an API
+does not send a provider request. **Request and response fields** previews the
+declared types and required fields. Read-only developers can inspect APIs but
+cannot change their setup. Pending or unresolved tests block API switching and
+specification updates until the same recorded test is inspected.
+
 1. In **Applications & Actions**, choose **1. Set up API**, import a public OpenAPI specification
    and choose its operation. Save the flow/draft: bounded `api_imports` authoring
    metadata preserves the exact public specification and operation when that

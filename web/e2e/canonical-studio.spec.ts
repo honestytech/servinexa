@@ -2391,7 +2391,7 @@ test("confirmation, French UI and separate operator authorization", async ({
     page.getByText("No endpoints yet.", { exact: true }),
   ).toBeVisible();
   await expect(
-    page.getByRole("combobox", { name: "API action", exact: true }),
+    page.getByRole("radiogroup", { name: "API action", exact: true }),
   ).toHaveCount(0);
   await navigate(page, "Menu Studio");
   await page.getByRole("button", { name: "Simulator", exact: true }).click();

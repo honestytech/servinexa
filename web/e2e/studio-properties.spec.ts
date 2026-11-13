@@ -411,7 +411,9 @@ test("compact flow properties and step editing preserve draft semantics and exac
     .getByRole("button", { name: l("Applications & Actions"), exact: true })
     .click();
   settings = page.locator(".api-integrations");
-  await settings.getByText(l("Import OpenAPI"), { exact: true }).click();
+  await settings
+    .getByRole("button", { name: l("Add API"), exact: true })
+    .click();
   await settings.getByLabel(l("OpenAPI file"), { exact: true }).setInputFiles({
     name: "external-request.openapi.yaml",
     mimeType: "application/yaml",
@@ -427,8 +429,11 @@ test("compact flow properties and step editing preserve draft semantics and exac
     .getByRole("button", { name: l("Import operation"), exact: true })
     .click();
   await expect(
-    settings.getByRole("combobox", { name: l("API action"), exact: true }),
-  ).toHaveValue("getExternalRequest:1.0");
+    settings.getByRole("radio", {
+      name: l("Select API {0}").replace("{0}", "getExternalRequest:1.0"),
+      exact: true,
+    }),
+  ).toBeChecked();
   await expect(
     settings.getByRole("button", {
       name: l("Edit capability {0}").replace("{0}", "getExternalRequest"),
@@ -474,8 +479,11 @@ test("compact flow properties and step editing preserve draft semantics and exac
     path: info.outputPath("no-code-mock-responses.png"),
   });
   await settings
-    .getByRole("combobox", { name: l("API action"), exact: true })
-    .selectOption("demo.process-decision:1.0");
+    .getByRole("radio", {
+      name: l("Select API {0}").replace("{0}", "demo.process-decision:1.0"),
+      exact: true,
+    })
+    .check();
   const outputName = (field: string) =>
     l("Mock output {0}").replace("{0}", `demo.process-decision: ${field}`);
   await settings

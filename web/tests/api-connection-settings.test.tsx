@@ -332,7 +332,173 @@ it("connects a newly added node to an imported API with typed input/output mappi
   expect(after.variables.status).not.toHaveProperty("default");
   expect(after.variables.external_reference).not.toHaveProperty("default");
 });
+it("searches APIs by method and path without losing the selected connection draft or sending requests", async () => {
+  const { client, api } = fixture();
+  const spec = readUploadedOpenApi(
+    readFileSync("../demos/external-request.openapi.yaml", "utf8"),
+  );
+  const compiled = compileOpenApi(spec, spec.operations[0]!);
+  const onChange = vi.fn();
+  render(
+    <ApiIntegrations
+      document={importOpenApiOperation(
+        document,
+        compiled.capability,
+        compiled.connection,
+      )}
+      editable
+      onChange={onChange}
+      client={api}
+      appId="owned-app"
+      environment="sandbox"
+      active
+    />,
+  );
+  const select = screen.getByRole("radio", {
+    name: `Select API ${compiled.connection.capabilityKey}`,
+  });
+  fireEvent.click(select);
+  const baseUrl = await screen.findByLabelText("API base URL");
+  fireEvent.change(baseUrl, {
+    target: { value: "https://provider.test/unsaved" },
+  });
+  fireEvent.change(screen.getByLabelText("Search APIs"), {
+    target: { value: "GET" },
+  });
+  expect(screen.getAllByRole("radio")).toHaveLength(2);
+  expect(select).toBeChecked();
+  fireEvent.change(screen.getByLabelText("Search APIs"), {
+    target: { value: "/external-requests" },
+  });
+  expect(screen.getAllByRole("radio")).toHaveLength(1);
+  fireEvent.change(screen.getByLabelText("Search APIs"), {
+    target: { value: "POST" },
+  });
+  expect(screen.queryByRole("radio")).not.toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("Search APIs"), {
+    target: { value: "not-found" },
+  });
+  expect(screen.getByText("No APIs match your search.")).toBeVisible();
+  expect(baseUrl).toHaveValue("https://provider.test/unsaved");
+  fireEvent.change(screen.getByLabelText("Search APIs"), {
+    target: { value: "" },
+  });
+  expect(
+    screen.getByRole("radio", {
+      name: `Select API ${compiled.connection.capabilityKey}`,
+    }),
+  ).toBeChecked();
+  expect(onChange).not.toHaveBeenCalled();
+  expect(client.configureHttp).not.toHaveBeenCalled();
+  expect(client.sandboxHttpTest).not.toHaveBeenCalled();
+});
 
+it("lets read-only developers browse APIs while keeping import and connection changes disabled", async () => {
+  const { api } = fixture();
+  const spec = readUploadedOpenApi(
+    readFileSync("../demos/external-request.openapi.yaml", "utf8"),
+  );
+  const compiled = compileOpenApi(spec, spec.operations[0]!);
+  const onChange = vi.fn();
+  render(
+    <ApiIntegrations
+      document={importOpenApiOperation(
+        document,
+        compiled.capability,
+        compiled.connection,
+      )}
+      editable={false}
+      onChange={onChange}
+      client={api}
+      appId="owned-app"
+      environment="sandbox"
+      active
+    />,
+  );
+  fireEvent.click(
+    screen.getByRole("radio", {
+      name: `Select API ${compiled.connection.capabilityKey}`,
+    }),
+  );
+  expect(await screen.findByLabelText("API base URL")).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Add API" })).toBeDisabled();
+  expect(
+    screen.getByRole("button", { name: "Update API specification" }),
+  ).toBeDisabled();
+  expect(onChange).not.toHaveBeenCalled();
+});
+
+it("locks API switching and specification changes until an unknown test is inspected using the same ID", async () => {
+  const { api, client } = fixture();
+  client.sandboxHttpTest.mockRejectedValueOnce(
+    new Error("Unknown test outcome"),
+  );
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+  const compiled = compileOpenApi(specification, specification.operations[0]!);
+  function Editor() {
+    const [current, setCurrent] = useState(
+      importOpenApiOperation(
+        document,
+        compiled.capability,
+        compiled.connection,
+      ),
+    );
+    return (
+      <ApiIntegrations
+        document={current}
+        editable
+        onChange={setCurrent}
+        client={api}
+        appId="owned-app"
+        environment="sandbox"
+        active
+      />
+    );
+  }
+  render(<Editor />);
+  await waitFor(() =>
+    expect(
+      screen.getByRole("button", { name: "Save API connection" }),
+    ).toBeEnabled(),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Save API connection" }));
+  await screen.findByText("Connection saved.");
+  fireEvent.click(screen.getByRole("button", { name: "2. Test API" }));
+  fireEvent.change(
+    screen.getByRole("textbox", {
+      name: "Test input demo.process-decision: reference",
+    }),
+    { target: { value: "TEST-UNKNOWN-123" } },
+  );
+  await waitFor(() =>
+    expect(
+      screen.getByRole("button", { name: "Send real Sandbox test" }),
+    ).toBeEnabled(),
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: "Send real Sandbox test" }),
+  );
+  await waitFor(() => expect(screen.getByRole("radio")).toBeDisabled());
+  expect(screen.getByRole("button", { name: "Add API" })).toBeDisabled();
+  expect(
+    screen.getByRole("button", { name: "Update API specification" }),
+  ).toBeDisabled();
+  expect(screen.getByLabelText("OpenAPI file")).toBeDisabled();
+  const id = client.sandboxHttpTest.mock.calls[0]![2].test_id;
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: "Check this test without sending again",
+    }),
+  );
+  await waitFor(() => expect(screen.getByRole("radio")).toBeEnabled());
+  expect(client.sandboxHttpTestResult).toHaveBeenCalledWith(
+    "owned-app",
+    "a".repeat(32),
+    id,
+  );
+  expect(client.sandboxHttpTest).toHaveBeenCalledOnce();
+  confirm.mockRestore();
+});
 it("edits an explicitly selected connection as a new record and restores that selection after reload", async () => {
   const { client, api } = fixture();
   const compiled = compileOpenApi(specification, specification.operations[0]!);

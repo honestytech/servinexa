@@ -41,6 +41,7 @@ export default function ApiConnectionSettings({
   environment,
   step,
   onConnectionChange,
+  onActivityChange,
 }: {
   client: ControlClient;
   appId: string;
@@ -51,6 +52,7 @@ export default function ApiConnectionSettings({
   environment?: "sandbox" | "production";
   step?: "setup" | "test";
   onConnectionChange?: (id: string) => void;
+  onActivityChange?: (pending: boolean) => void;
 }) {
   const { t } = useLocale();
   const raw = parseJson(document.capabilities);
@@ -70,6 +72,7 @@ export default function ApiConnectionSettings({
   currentConnection.current = connectionId;
   const connectionPanel = useRef<HTMLDetailsElement>(null);
   const testPanel = useRef<HTMLDetailsElement>(null);
+  const previousStep = useRef(step);
   const [policy, setPolicy] = useState<SandboxHttpPolicy>();
   const [integrations, setIntegrations] = useState<ConnectIntegration[]>([]);
   const matching = cap
@@ -81,7 +84,12 @@ export default function ApiConnectionSettings({
     if (!step) return;
     if (connectionPanel.current) connectionPanel.current.open = true;
     if (step === "test" && testPanel.current) testPanel.current.open = true;
-    connectionPanel.current?.scrollIntoView?.({ block: "nearest" });
+    if (previousStep.current !== step)
+      (step === "test"
+        ? (testPanel.current ?? connectionPanel.current)
+        : connectionPanel.current
+      )?.scrollIntoView?.({ block: "nearest" });
+    previousStep.current = step;
   }, [step, saved?.id]);
   const savedConfig = saved
     ? (parseJson(saved.configuration) as SavedConfiguration)
@@ -234,6 +242,9 @@ export default function ApiConnectionSettings({
     !!policy?.enabled && !loadFailed && environment === "sandbox";
   const unresolved =
     !!testId && !["succeeded", "failed"].includes(result?.status ?? "");
+  useEffect(() => {
+    onActivityChange?.(busy || unresolved);
+  }, [busy, unresolved, onActivityChange]);
   const auth = savedConfig?.connector.auth_type ?? contract?.auth ?? "none";
   async function run(work: (active: () => boolean) => Promise<void>) {
     if (running.current) return;

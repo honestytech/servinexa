@@ -1,4 +1,28 @@
 export const flowSettingsFrench: Record<string, string> = {
+  "Start with an OpenAPI file. Choose an operation and we will read its endpoint, authentication and fields.":
+    "Commencez par un fichier OpenAPI. Choisissez une opération pour récupérer son adresse, son authentification et ses champs.",
+  "Import your API": "Importer votre API",
+  "OpenAPI JSON or YAML. No credentials in the file.":
+    "OpenAPI en JSON ou YAML. Aucun identifiant secret dans le fichier.",
+  "Configure and test": "Configurer et tester",
+  "Save the connection and try it with test-only data.":
+    "Enregistrez la connexion et utilisez uniquement des données de test.",
+  "Choose the API in the node editor and map your variables.":
+    "Choisissez l’API dans l’éditeur de nœud et associez vos variables.",
+  "Close API import": "Fermer l’importation API",
+  "Your APIs": "Vos API",
+  "Search APIs": "Rechercher des API",
+  "Search by name, method or path": "Rechercher par nom, méthode ou chemin",
+  "Select API {0}": "Sélectionner l’API {0}",
+  "Selected API": "API sélectionnée",
+  "Connection selected": "Connexion sélectionnée",
+  "No APIs match your search.": "Aucune API ne correspond à votre recherche.",
+  "An API operation is pending. Finish it or check its recorded result before changing APIs.":
+    "Une opération API est en attente. Terminez-la ou vérifiez son résultat enregistré avant de changer d’API.",
+  "Request and response fields": "Champs de requête et de réponse",
+  Required: "Obligatoire",
+  "Credentials stay separate from your flow. Real API tests require your confirmation; mock responses never call your API.":
+    "Les identifiants secrets restent séparés de votre parcours. Les tests API réels exigent votre confirmation ; les réponses simulées n’appellent jamais votre API.",
   "Configure and test your APIs here. Select the API on a node in Menu Studio to connect it to your flow.":
     "Configurez et testez vos API ici. Sélectionnez l’API sur un nœud dans Menu Studio pour la connecter à votre parcours.",
   "Connect on a node": "Connecter sur un nœud",
