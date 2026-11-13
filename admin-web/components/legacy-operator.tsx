@@ -61,6 +61,7 @@ export default function OperatorPortal() {
     [token, setToken] = useState("");
   const [sso, setSso] = useState(false),
     [development, setDevelopment] = useState(false);
+  const [authReady, setAuthReady] = useState(false);
   const [ssoProvider, setSsoProvider] = useState("");
   const [sessionExpires, setSessionExpires] = useState<number>();
   const generation = useRef(0);
@@ -135,9 +136,10 @@ export default function OperatorPortal() {
           : completeSso(config ?? undefined),
       )
       .then((credential) => {
-        if (credential) void run(async () => connect(credential));
+        if (credential) return run(async () => connect(credential));
       })
-      .catch((err) => setError(errorMessage(err)));
+      .catch((err) => setError(errorMessage(err)))
+      .finally(() => setAuthReady(true));
   }, []);
   function clearSession() {
     generation.current++;
@@ -205,6 +207,9 @@ export default function OperatorPortal() {
               "Restricted operator deployment. Customer credentials cannot grant operator access.",
             )}
           </p>
+          {!authReady && !busy && (
+            <p role="status">{ui("Checking your session...")}</p>
+          )}
           {busy && (
             <p role="status">{ui("Connecting to the operator portal...")}</p>
           )}
@@ -213,7 +218,7 @@ export default function OperatorPortal() {
               {ui(error)}
             </MessageBar>
           )}
-          {sso && (
+          {authReady && sso && (
             <Button
               icon={<LogIn />}
               className="primary full"
@@ -225,14 +230,14 @@ export default function OperatorPortal() {
                 : ui("Sign in with operator SSO")}
             </Button>
           )}
-          {canonical && !sso && !development && !busy && (
+          {authReady && canonical && !sso && !development && !busy && (
             <p>
               {ui(
                 "Operator sign-in is unavailable. Configure a canonical identity provider before continuing.",
               )}
             </p>
           )}
-          {development && (
+          {authReady && development && (
             <form
               onSubmit={(event) => {
                 event.preventDefault();

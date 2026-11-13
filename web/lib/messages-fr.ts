@@ -484,6 +484,8 @@ export const frenchMessages: Record<string, string> = {
   "The website chat is busy. Please try again shortly.":
     "La discussion Web est occupée. Réessayez dans quelques instants.",
   "Loading...": "Chargement...",
+  "Checking your session...": "Vérification de votre session...",
+  "Your session could not be restored.": "Votre session n’a pas pu être rétablie.",
   Reason: "Motif",
   None: "Aucune",
   "Version {0}": "Version {0}",

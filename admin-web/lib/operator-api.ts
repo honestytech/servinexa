@@ -67,7 +67,7 @@ export class OperatorApi implements DocumentApi {
     if (/^svx_session_[A-Za-z0-9_-]{43}$/.test(this.token))
       await new ControlClient(this.token, this.base).request(
         "/auth/logout",
-        {},
+        { portal: "operator" },
       );
   }
 

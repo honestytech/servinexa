@@ -25,8 +25,9 @@ behavior; dated proposals are not evidence of deployment or provider approval.
 
 ## Repository-only acceptance testing
 
-- [Full-system human UAT plan](uat-test-plan.md): manual scenarios, gates, evidence and sign-off.
-- [UAT execution tracker](uat-execution-tracker.md): case results, coverage owners, blockers, defects and retests.
+- **Start here: [business UAT quick checklist](uat-quick-checklist.md)**: twelve checks, one app and reusable evidence.
+- [Full-system human UAT plan](uat-test-plan.md): coverage reference for product QA and specialist owners, not one tester's workload.
+- [UAT execution tracker](uat-execution-tracker.md): QA-owned coverage, blockers, defects and retests.
 
 Keep actual run records in `docs/uat-runs/<run-id>.md` and commit result updates.
 These documents are not published on the public website.

@@ -5,6 +5,7 @@ import {
   type ControlVerifier,
 } from "../application/control-plane.js";
 import type { EmailAuth } from "../infrastructure/email-auth.js";
+import type { BrowserSessions } from "./browser-session.js";
 
 const root = "/control/api/auth/email";
 const schema = (properties: Record<string, unknown>) => ({
@@ -33,6 +34,7 @@ export function registerEmailAuth(
   app: FastifyInstance,
   verifier: ControlVerifier,
   service?: EmailAuth,
+  browserSessions?: BrowserSessions,
 ) {
   const enabled = () => {
     if (!service) throw new ControlRejected(503, "EMAIL_SIGN_IN_UNAVAILABLE");
@@ -68,13 +70,16 @@ export function registerEmailAuth(
       return reply.code(202).send(result);
     },
   );
-  app.post(root + "/verify", schema(verification), async (request) => {
+  app.post(root + "/verify", schema(verification), async (request, reply) => {
     const service = enabled();
     await customer(request, false);
-    return service.redeem(
+    const result = await service.redeem(
       request.body as { challenge_id: string; code: string },
       request.raw.socket.remoteAddress ?? "unknown",
     );
+    if (typeof result.token === "string")
+      await browserSessions?.issue(request, reply, result.token, "customer");
+    return result;
   });
   app.post(
     root + "/link/start",

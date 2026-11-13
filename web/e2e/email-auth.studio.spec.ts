@@ -14,6 +14,8 @@ for (const language of ["en", "fr"] as const) {
     const token = "svx_email_session_" + "e".repeat(43);
     const challenge = "c".repeat(43);
     const codes: unknown[] = [];
+    let signedIn = false;
+    const expires = Math.floor(Date.now() / 1000) + 3600;
     await page.route("**/servinexa-api/control/api/**", async (route) => {
       const request = route.request();
       const path = new URL(request.url()).pathname;
@@ -26,7 +28,14 @@ for (const language of ["en", "fr"] as const) {
           provider: "google",
           signup_enabled: true,
           email_code: { configured: true, code_length: 8 },
+          session_restore: true,
         });
+      if (path.endsWith("/auth/session")) {
+        expect(request.postDataJSON()).toEqual({ portal: "customer" });
+        return signedIn
+          ? fulfill({ token, expires_at: expires })
+          : fulfill({ error: "AUTH_REQUIRED" }, 401);
+      }
       if (path.endsWith("/auth/email/start")) {
         expect(request.postDataJSON()).toEqual({
           email: "developer@example.test",
@@ -44,6 +53,7 @@ for (const language of ["en", "fr"] as const) {
       }
       if (path.endsWith("/auth/email/verify")) {
         codes.push(request.postDataJSON());
+        signedIn = true;
         return fulfill({ token });
       }
       expect(request.headers().authorization).toBe("Bearer " + token);
@@ -52,13 +62,16 @@ for (const language of ["en", "fr"] as const) {
           role: "admin",
           actor_id: "member.synthetic-email",
           tenant_id: "synthetic-email",
-          session_expires_at: Math.floor(Date.now() / 1000) + 3600,
+          session_expires_at: expires,
         });
       if (path.endsWith("/platform/onboarding"))
         return fulfill({ profile: { name: "Synthetic email workspace" } });
       if (path.endsWith("/studio/apps"))
         return fulfill({ items: [], total: 0, limit: 50, offset: 0 });
-      if (path.endsWith("/auth/logout")) return fulfill({ signed_out: true });
+      if (path.endsWith("/auth/logout")) {
+        signedIn = false;
+        return fulfill({ signed_out: true });
+      }
       return route.abort("blockedbyclient");
     });
     await page.goto("/login");
@@ -118,6 +131,15 @@ for (const language of ["en", "fr"] as const) {
       }),
     ).toBeVisible();
     expect(codes).toEqual([{ challenge_id: challenge, code: "00123456" }]);
+    await page.reload();
+    await expect(
+      page.getByRole("button", {
+        name: l("Sign out", "Déconnexion"),
+        exact: true,
+      }),
+    ).toBeVisible();
+    await expect(google).not.toBeVisible();
+    expect(codes).toHaveLength(1);
     expect(
       await page.evaluate(
         (credential) =>
@@ -135,5 +157,13 @@ for (const language of ["en", "fr"] as const) {
       })
       .click();
     await expect(google).toBeVisible();
+    await page.reload();
+    await expect(google).toBeVisible();
+    await expect(
+      page.getByRole("button", {
+        name: l("Sign out", "Déconnexion"),
+        exact: true,
+      }),
+    ).not.toBeVisible();
   });
 }

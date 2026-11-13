@@ -2,6 +2,11 @@
 
 **Repository-only template. No human tests have been run.**
 
+**Business testers use `docs/uat-quick-checklist.md`, not this 260-row register.**
+The QA owner maintains this consolidated coverage tracker and assigns only the
+relevant cases to each specialist/tester. Reuse the short run's evidence; do not
+make the business tester duplicate it here or repeat all browser/language variants.
+
 The scenario catalogue is `docs/uat-test-plan.md`. It defines the steps, expected
 results, priorities, prerequisites, safety rules and acceptance criteria for the
 260 cases below. Do not copy this tracker into the public website.

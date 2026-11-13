@@ -92,7 +92,7 @@ export class ControlWorkspace extends Api {
   readonly control: ControlClient;
   async signOut() {
     if (/^svx_(?:email_)?session_[A-Za-z0-9_-]{43}$/.test(this.credential))
-      await this.control.request("/auth/logout", {});
+      await this.control.request("/auth/logout", { portal: "customer" });
   }
   async emailAuthentication(
     operation: "start" | "verify",

@@ -134,6 +134,68 @@ describe("Fixture-only local sign-in", () => {
   });
 });
 describe("Google browser proofs", () => {
+  it.each(["customer", "operator"] as const)(
+    "restores the %s portal only through the advertised same-origin endpoint",
+    async (portal) => {
+      const client = createSsoClient({
+        endpoint: () => "/auth",
+        storageKey: "restore-test",
+        portal,
+      });
+      const config = {
+        configured: true,
+        development: false,
+        session_restore: true,
+      };
+      const fetcher = vi.fn(async () =>
+        reply({
+          token,
+          expires_at: Math.floor(Date.now() / 1000) + 300,
+        }),
+      );
+      vi.stubGlobal("fetch", fetcher);
+      expect(
+        await client.complete({ ...config, session_restore: false }),
+      ).toBeNull();
+      expect(fetcher).not.toHaveBeenCalled();
+      expect(await client.complete(config)).toBe(token);
+      expect(fetcher).toHaveBeenLastCalledWith(
+        "/auth/session",
+        expect.objectContaining({
+          method: "POST",
+          credentials: "same-origin",
+          cache: "no-store",
+          redirect: "error",
+          body: JSON.stringify({ portal }),
+        }),
+      );
+      expect(localStorage.length).toBe(0);
+      expect(sessionStorage.length).toBe(0);
+      fetcher.mockImplementationOnce(async () => reply({}, 401));
+      expect(await client.complete(config)).toBeNull();
+      fetcher.mockImplementationOnce(async () => reply({}, 503));
+      await expect(client.complete(config)).rejects.toThrow(
+        "could not be restored",
+      );
+      for (const result of [
+        { token, expires_at: Math.floor(Date.now() / 1000) - 1 },
+        { token: "provider.jwt.token", expires_at: Date.now() },
+        ...(portal === "operator"
+          ? [
+              {
+                token: "svx_email_session_" + "e".repeat(43),
+                expires_at: Date.now(),
+              },
+            ]
+          : []),
+      ]) {
+        fetcher.mockImplementationOnce(async () => reply(result));
+        await expect(client.complete(config)).rejects.toThrow(
+          "SSO sign-in was rejected.",
+        );
+      }
+    },
+  );
   it("uses server-registered PKCE and portal-specific state without persisting bearer credentials", async () => {
     const navigate = vi.fn(),
       endpoint = "/servinexa-api/control/api/auth";
@@ -219,6 +281,7 @@ describe.each(["customer", "operator"] as const)(
       logoutStatus = 200,
       workspace = false,
       actor = "member.synthetic",
+      restored = false,
     ) {
       vi.stubGlobal("matchMedia", (media: string) => ({
         matches: false,
@@ -231,7 +294,13 @@ describe.each(["customer", "operator"] as const)(
       vi.stubEnv("NEXT_PUBLIC_SERVINEXA_SINGLE_HOST", "true");
       const now = Date.now();
       vi.spyOn(Date, "now").mockReturnValue(now);
-      callback(portal);
+      if (restored)
+        window.history.replaceState(
+          null,
+          "",
+          portal === "customer" ? "/studio" : "/admin",
+        );
+      else callback(portal);
       const deadline = Math.floor(now / 1000) + 300;
       const timers = vi.spyOn(globalThis, "setTimeout");
       const app = {
@@ -261,7 +330,10 @@ describe.each(["customer", "operator"] as const)(
             configured: true,
             development: false,
             provider: "google",
+            ...(restored ? { session_restore: true } : {}),
           });
+        if (path.endsWith("/auth/session"))
+          return reply({ token, expires_at: deadline });
         if (path.endsWith("/auth/exchange")) return reply({ token });
         if (path.endsWith("/auth/logout"))
           return reply({ signed_out: true }, logoutStatus);
@@ -307,6 +379,18 @@ describe.each(["customer", "operator"] as const)(
       await screen.findByRole("button", { name: "Sign out" });
       return { fetcher, timers, deadline, view };
     }
+    it("opens the authorized workspace after a fresh mount without another Google exchange", async () => {
+      const { fetcher } = await connected(200, false, "member.synthetic", true);
+      expect(
+        fetcher.mock.calls.some(([url]) => url.endsWith("/auth/session")),
+      ).toBe(true);
+      expect(
+        fetcher.mock.calls.some(([url]) => url.endsWith("/auth/exchange")),
+      ).toBe(false);
+      expect(
+        screen.queryByRole("button", { name: "Sign in with Google" }),
+      ).not.toBeInTheDocument();
+    });
     it("revokes server access on manual sign-out and returns to Google sign-in", async () => {
       const { fetcher } = await connected();
       fireEvent.click(screen.getByRole("button", { name: "Sign out" }));

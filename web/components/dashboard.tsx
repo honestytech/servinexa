@@ -346,13 +346,12 @@ export default function Dashboard({
         }
         return config;
       })
-      .catch(() => {})
-      .finally(() => {
-        if (active) setAuthReady(true);
-      });
+      .catch(() => {});
     void configuration
       .then((config) =>
-        signup && !window.location.search.match(/[?&](code|error)=/)
+        signup &&
+        !config?.session_restore &&
+        !window.location.search.match(/[?&](code|error)=/)
           ? null
           : completeSso(config ?? undefined),
       )
@@ -369,6 +368,9 @@ export default function Dashboard({
       })
       .catch((err) => {
         if (active) setError(errorMessage(err));
+      })
+      .finally(() => {
+        if (active) setAuthReady(true);
       });
     return () => {
       active = false;
@@ -1142,7 +1144,7 @@ export default function Dashboard({
             id="main-content"
             tabIndex={-1}
             className="login-form"
-            aria-busy={!!busy}
+            aria-busy={!!busy || !authReady}
             onSubmit={login}
           >
             <div className="login-symbol">
@@ -1170,7 +1172,8 @@ export default function Dashboard({
                 {ui("Open canonical Servinexa Studio")}
               </Link>
             )}
-            {ssoEnabled && (
+            {!authReady && <p role="status">{ui("Checking your session...")}</p>}
+            {authReady && ssoEnabled && (
               <GoogleSignInButton
                 provider={ssoProvider}
                 disabled={!!busy || (signup && !signupEnabled)}
@@ -1192,7 +1195,7 @@ export default function Dashboard({
                   : ui("Sign in with SSO")}
               </GoogleSignInButton>
             )}
-            {emailCodeEnabled && (!signup || signupEnabled) && (
+            {authReady && emailCodeEnabled && (!signup || signupEnabled) && (
               <>
                 {ssoEnabled && <div className="login-divider">{ui("or")}</div>}
                 <EmailSignIn
@@ -1252,7 +1255,7 @@ export default function Dashboard({
                 )}
               </p>
             )}
-            {developmentLogin && !signup && (
+            {authReady && developmentLogin && !signup && (
               <>
                 <Label lang={language}>
                   {t.token}

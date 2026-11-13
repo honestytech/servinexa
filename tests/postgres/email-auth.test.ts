@@ -168,6 +168,78 @@ describe("customer email codes on owned disposable PostgreSQL", () => {
     });
     return { id, token, actor: await identity.verify(token) };
   }
+  it.each(["logout", "expiry"] as const)(
+    "restores an email browser session until %s without extending its lifetime",
+    async (ending) => {
+      const email = "restore@email.test";
+      const challenge = await start(email);
+      const browser = {
+        origin: "https://email.test",
+        "sec-fetch-site": "same-origin",
+      };
+      const verified = await request(
+        "/auth/email/verify",
+        {
+          challenge_id: challenge.challenge_id,
+          code: sent.get(email)!,
+        },
+        undefined,
+        browser,
+      );
+      expect(verified.statusCode).toBe(200);
+      const token = verified.json().token as string;
+      const actor = await identity.verify(token);
+      const issued = String(verified.headers["set-cookie"]);
+      expect(issued).toContain(
+        `__Host-servinexa-customer-session=${token}; Path=/; Secure; HttpOnly; SameSite=Strict; Expires=`,
+      );
+      const headers = { ...browser, cookie: issued.split(";")[0]! };
+      const restored = await request(
+        "/auth/session",
+        { portal: "customer" },
+        undefined,
+        headers,
+      );
+      expect(restored.statusCode).toBe(200);
+      expect(restored.json()).toEqual({
+        token,
+        expires_at: actor.session_expires_at,
+      });
+      expect(restored.headers["set-cookie"]).toBeUndefined();
+      expect(
+        (
+          await request(
+            "/auth/session",
+            { portal: "operator" },
+            undefined,
+            headers,
+          )
+        ).statusCode,
+      ).toBe(401);
+      expect(
+        (await request("/platform/me", undefined, undefined, headers))
+          .statusCode,
+      ).toBe(401);
+      if (ending === "logout") {
+        const logout = await request(
+          "/auth/logout",
+          { portal: "customer" },
+          token,
+          headers,
+        );
+        expect(logout.statusCode).toBe(200);
+        expect(logout.headers["set-cookie"]).toContain("Max-Age=0");
+      } else now += 301;
+      const rejected = await request(
+        "/auth/session",
+        { portal: "customer" },
+        undefined,
+        headers,
+      );
+      expect(rejected.statusCode).toBe(401);
+      expect(rejected.headers["set-cookie"]).toContain("Max-Age=0");
+    },
+  );
 
   it("atomically redeems once under concurrency and authorizes the shared customer /platform/me flow", async () => {
     const challenge = await start("new@email.test");

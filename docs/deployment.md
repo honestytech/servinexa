@@ -1,11 +1,85 @@
 # OS deployment
 
+## Restricted PostgreSQL inspection (installed separately)
+
+The approved server has **pgweb v0.17.0**, not phpMyAdmin (which is for MySQL).
+It is a separate inspection service, not an application release or email-auth
+activation. No existing application/database container was restarted, no public
+ingress was added, and PostgreSQL still has no published host port.
+
+The `servinexa-db-inspector` container reuses the already-installed PostgreSQL
+image by immutable image ID solely to run the mounted standalone pgweb binary;
+it does not run another database or download another image. The binary SHA256 is
+`53805efa3e14cd725c64cdf284109782b039873d92f957dd2fbaa9cc031b9fb9`.
+The verified upstream release archive SHA256 is
+`042b70755a0ad0443ff91fe1116b89472da3b841122064942d8024297d4af9ad`.
+
+Access is **owner-only, through SSH**:
+
+```sh
+ssh -F <approved-ssh-config> -N -o ExitOnForwardFailure=yes \
+  -L 127.0.0.1:8088:127.0.0.1:8088 servinexa-approved
+```
+
+Open `http://127.0.0.1:8088`. Read the independent HTTP login privately from
+`/opt/servinexa/shared/db-inspector/access.txt` through the approved SSH connection.
+That file and the service configuration are mode 0600 in an owner-only directory.
+Never paste passwords, database rows or exports into issues, UAT evidence or chat.
+Close the tunnel when finished. Do not publish this UI through Nginx or expose
+the database port to make access easier.
+
+Host port 8088 binds **127.0.0.1 only**. The service joins the existing database
+network for stable `database` DNS and the ingress bridge for loopback port routing;
+the database itself remains internal-only. HTTP Basic authentication is mandatory.
+The locked connection cannot switch databases or accept another connection.
+The independent `servinexa_inspector` role has CONNECT, public-schema USAGE and
+SELECT on existing tables, plus SELECT defaults for future tables owned by
+`servinexa_demo`; it has no application-table write or elevated role privileges.
+Both pgweb and the role default to read-only transactions. Queries time out after
+15 seconds, idle transactions after 30 seconds, and the role has a three-connection
+limit.
+
+The viewer runs as UID/GID 65534, with a read-only filesystem, dropped capabilities,
+no-new-privileges, bounded logs, 128 MiB memory, half a CPU and 64 PIDs.
+Query/bookmark files use volatile `/tmp`, not persistent host storage.
+`unless-stopped` restarts it across daemon/host restarts; connection retries tolerate
+database startup. Use `docker stop/start/restart servinexa-db-inspector` through
+approved SSH to manage only this service. Do not prune shared images, caches or
+backups; retain the deployment's mandatory 8 GiB available-disk floor.
+
+Installation checks confirmed authenticated UI/schema access, anonymous HTTP 401,
+the correct read-only database identity, rejection of a no-op write probe, the
+loopback-only listener and preservation of the disk floor. These checks are not
+permission to inspect or export real customer records for UAT.
+
 ## Unreleased controls and activation boundaries
 
 The optional controls below remain disabled in the accepted installation.
 The latest website and Studio release preserves the approved Sandbox usage,
 HTTP-test schemas and Runtime indexes. It activates no additional schema,
 protected configuration, listener or provider.
+
+### Browser login restoration (source only, not deployed)
+
+For configured HTTPS Google/customer-email sessions, auth/config advertises
+`session_restore:true`. A successful same-origin browser login sets a portal-specific
+`__Host-servinexa-customer-session` or `__Host-servinexa-operator-session` cookie:
+Secure, HttpOnly, SameSite=Strict, Path=/, no Domain, and the original session expiry.
+Customer email does not authorize Operator access.
+
+On refresh, `POST /control/api/auth/session` with `{portal:"customer"|"operator"}`
+requires the exact configured portal Origin and same-origin Fetch Metadata.
+It rechecks the existing durable session, expiry, revocation and live membership,
+then returns the bearer to browser memory. It does not extend expiry or issue a
+replacement cookie. Protected APIs still require an Authorization bearer; cookies
+alone never authorize them. No bearer is stored in localStorage/sessionStorage.
+
+Expired/revoked/invalid sessions clear only that portal's cookie and require login.
+Temporary infrastructure failures do not erase a potentially valid cookie.
+Explicit portal logout revokes its saved session and clears its cookie; refreshing
+after logout does not restore access. Existing fixture-only and legacy sign-in
+paths remain unchanged. This behavior needs a normal approved application release;
+installing the inspection service does not deploy it.
 
 ### Optional customer email-code sign-in (not activated)
 
@@ -472,6 +546,12 @@ handoff before real authentication, not a successful real Google account login.
 ## Release and rollback
 
 Pushing `main` **does not deploy the VM**.
+
+Server release packages are staged in `/opt/servinexa/releases/<release-id>/`.
+After acceptance, `/opt/servinexa/current` points to the accepted release.
+Persistent protected configuration and shared files stay in
+`/opt/servinexa/shared/`, outside these release folders. Retained older releases
+are rollback assets, not disposable staging directories.
 
 1. Verify the approved host/project, current release, architecture and capacity.
 2. Qualify actual Linux AMD64 images against an isolated restored database,

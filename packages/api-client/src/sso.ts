@@ -5,6 +5,7 @@ export interface SsoConfig {
   flow?: string;
   provider?: string;
   signup_enabled?: boolean;
+  session_restore?: boolean;
   email_code?: { configured: boolean; code_length: number };
   authorization_endpoint?: string;
   client_id?: string;
@@ -132,6 +133,33 @@ export function createSsoClient(options: {
       code = url.searchParams.get("code"),
       error = url.searchParams.get("error");
     if (!code && !error) {
+      if (config?.session_restore === true) {
+        const response = await fetch(options.endpoint() + "/session", {
+          method: "POST",
+          credentials: "same-origin",
+          cache: "no-store",
+          redirect: "error",
+          referrerPolicy: "no-referrer",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ portal: options.portal }),
+        });
+        if (response.status === 401) return null;
+        if (!response.ok)
+          throw new Error("Your session could not be restored.");
+        const result = await response.json();
+        const pattern =
+          options.portal === "operator"
+            ? /^svx_session_[A-Za-z0-9_-]{43}$/
+            : /^svx_(?:email_)?session_[A-Za-z0-9_-]{43}$/;
+        if (
+          typeof result.token !== "string" ||
+          !pattern.test(result.token) ||
+          !Number.isFinite(result.expires_at) ||
+          result.expires_at * 1000 <= Date.now()
+        )
+          throw fail();
+        return result.token;
+      }
       const role = options.portal === "operator" ? "operator" : "admin";
       return config?.development === true &&
         config.configured === false &&

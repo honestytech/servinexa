@@ -57,11 +57,19 @@ describe("durable Google authentication on owned PostgreSQL", () => {
     DEMO_EXECUTION_KEY: key(),
     DEMO_WHATSAPP_KEY: key(),
   });
-  const request = (path: string, token?: string, payload?: object) =>
+  const request = (
+    path: string,
+    token?: string,
+    payload?: object,
+    headers?: Record<string, string>,
+  ) =>
     system.app.inject({
       url: "/control/api" + path,
       method: payload ? "POST" : "GET",
-      ...(token ? { headers: { authorization: "Bearer " + token } } : {}),
+      headers: {
+        ...(token ? { authorization: "Bearer " + token } : {}),
+        ...headers,
+      },
       ...(payload ? { payload } : {}),
     });
   beforeAll(async () => {
@@ -170,6 +178,188 @@ describe("durable Google authentication on owned PostgreSQL", () => {
     expect(response.statusCode).toBe(200);
     return response.json().token as string;
   }
+  const browser = {
+    origin: "https://servinexa.example.test",
+    "sec-fetch-site": "same-origin",
+  };
+  it.each(["customer", "operator"] as const)(
+    "restores a durable %s browser session without extending expiry and revokes it on cookie-only logout",
+    async (portal) => {
+      const email =
+        portal === "customer"
+          ? (await invite()).email
+          : "operator@example.test";
+      const source = await begin(
+        email,
+        portal,
+        portal === "operator"
+          ? { sub: "authorized-operator", hd: "example.test" }
+          : {},
+      );
+      const exchanged = await request(
+        "/auth/exchange",
+        undefined,
+        source,
+        browser,
+      );
+      expect(exchanged.statusCode).toBe(200);
+      const token = exchanged.json().token as string;
+      const expires = (await identity.verify(token)).session_expires_at!;
+      const issued = String(exchanged.headers["set-cookie"]);
+      expect(issued).toBe(
+        `__Host-servinexa-${portal}-session=${token}; Path=/; Secure; HttpOnly; SameSite=Strict; Expires=${new Date(expires * 1000).toUTCString()}`,
+      );
+      const cookie = issued.split(";")[0]!;
+      const headers = { ...browser, cookie };
+      expect((await request("/auth/config")).json().session_restore).toBe(true);
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const restored = await request(
+          "/auth/session",
+          undefined,
+          { portal },
+          headers,
+        );
+        expect(restored.statusCode).toBe(200);
+        expect(restored.json()).toEqual({ token, expires_at: expires });
+        expect(restored.headers["cache-control"]).toBe("no-store");
+        expect(restored.headers["set-cookie"]).toBeUndefined();
+      }
+      expect(
+        (await request("/platform/me", undefined, undefined, headers))
+          .statusCode,
+      ).toBe(401);
+      const other = portal === "customer" ? "operator" : "customer";
+      expect(
+        (await request("/auth/session", undefined, { portal: other }, headers))
+          .statusCode,
+      ).toBe(401);
+      expect(
+        (
+          await request(
+            "/auth/session",
+            undefined,
+            { portal: other },
+            {
+              ...browser,
+              cookie: `__Host-servinexa-${other}-session=${token}`,
+            },
+          )
+        ).statusCode,
+      ).toBe(401);
+      const logout = await request(
+        "/auth/logout",
+        undefined,
+        { portal },
+        headers,
+      );
+      expect(logout.statusCode).toBe(200);
+      expect(logout.headers["set-cookie"]).toContain("Max-Age=0");
+      expect(logout.headers["set-cookie"]).toContain(`-${portal}-session=`);
+      expect(
+        (await request("/auth/session", undefined, { portal }, headers))
+          .statusCode,
+      ).toBe(401);
+      await expect(identity.verify(token)).rejects.toMatchObject({
+        status: 401,
+      });
+    },
+  );
+  it("fails closed on untrusted origins, ambiguous cookies, changed membership and expiry, without discarding sessions on infrastructure errors", async () => {
+    const member = await invite();
+    const exchanged = await request(
+      "/auth/exchange",
+      undefined,
+      await begin(member.email),
+      browser,
+    );
+    const token = exchanged.json().token as string;
+    const cookie = String(exchanged.headers["set-cookie"]).split(";")[0]!;
+    const headers = { ...browser, cookie };
+    for (const invalid of [
+      { cookie },
+      { ...headers, origin: "https://foreign.example.test" },
+      { ...headers, "sec-fetch-site": "same-site" },
+      { ...headers, "sec-fetch-site": "cross-site" },
+    ]) {
+      const result = await request(
+        "/auth/session",
+        undefined,
+        { portal: "customer" },
+        invalid,
+      );
+      expect(result.statusCode).toBe(403);
+      expect(result.headers["set-cookie"]).toBeUndefined();
+    }
+    for (const value of ["", cookie + "; " + cookie]) {
+      const result = await request(
+        "/auth/session",
+        undefined,
+        { portal: "customer" },
+        {
+          ...browser,
+          cookie: value,
+        },
+      );
+      expect(result.statusCode).toBe(401);
+      expect(result.headers["set-cookie"]).toContain("Max-Age=0");
+    }
+    const verification = vi
+      .spyOn(identity, "verify")
+      .mockRejectedValueOnce(new Error("Synthetic database unavailable"));
+    try {
+      const unavailable = await request(
+        "/auth/session",
+        undefined,
+        { portal: "customer" },
+        headers,
+      );
+      expect(unavailable.statusCode).toBe(503);
+      expect(unavailable.headers["set-cookie"]).toBeUndefined();
+    } finally {
+      verification.mockRestore();
+    }
+    await fixture.pool.query(
+      "UPDATE customer_members SET role='viewer' WHERE id=$1",
+      [member.id],
+    );
+    expect(
+      (
+        await request(
+          "/auth/session",
+          undefined,
+          { portal: "customer" },
+          headers,
+        )
+      ).statusCode,
+    ).toBe(200);
+    expect((await request("/platform/me", token)).json().role).toBe("viewer");
+    now += 301;
+    try {
+      const expired = await request(
+        "/auth/session",
+        undefined,
+        { portal: "customer" },
+        headers,
+      );
+      expect(expired.statusCode).toBe(401);
+      expect(expired.headers["set-cookie"]).toContain("Max-Age=0");
+    } finally {
+      now -= 301;
+    }
+    await fixture.pool.query("DELETE FROM customer_members WHERE id=$1", [
+      member.id,
+    ]);
+    expect(
+      (
+        await request(
+          "/auth/session",
+          undefined,
+          { portal: "customer" },
+          headers,
+        )
+      ).statusCode,
+    ).toBe(401);
+  });
   it("persists hashed proofs and opaque sessions; restart retains roles while logout and expiry revoke access", async () => {
     const member = await invite(),
       source = await begin(member.email);

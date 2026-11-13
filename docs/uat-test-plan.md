@@ -1,5 +1,12 @@
 # Servinexa full-system human UAT test plan
 
+**Business testers start with the [12-check quick checklist](uat-quick-checklist.md).**
+This 260-case document is a coverage reference, not a single person's assignment.
+Use one app and reusable evidence for the short journey. Product QA distributes
+the wider browser/template matrix; authentication, integrations, channels,
+finance, Runtime recovery and operations cases go to their specialist owners.
+Do not ask every tester to repeat the whole system or every language/browser.
+
 ## 1. Purpose and release boundary
 
 **Repository-only:** this plan and its execution records belong in the monorepo.
@@ -141,11 +148,12 @@ outcomes; a later case must not accidentally reuse an earlier destroyed/revoked
 state. C09 creates its own unsaved type change and exercises Undo/Redo before
 saving, not the undo history from an earlier wave.
 
-For the first business smoke, prioritize R01-R04, W01, G03/G06/G08/G09,
-A01/A04, I01-I03, C01, N01-N04/N12, D01-D03 and S03 after the relevant
-readiness checks. For an included email release also smoke E02/E03/E12/E20.
-This short path does **not** replace the remaining P0 cases, all E01-E20 for
-email acceptance, the full device/language matrix or gated integration UAT.
+For business UAT use the [short journey](uat-quick-checklist.md), not the full
+queue. The UAT owner supplies readiness evidence and assigns remaining cases by
+role/profile, spread across short sessions. Reuse an observation/recording when
+it genuinely covers multiple cases; do not repeat it solely for paperwork.
+Product QA records a catalogue Pass only when all that case's requirements are
+covered. A short smoke does not waive remaining included P0 or specialist cases.
 
 ## 3. Safety rules
 
@@ -312,18 +320,18 @@ dependencies, but do not assume an unrelated earlier case left suitable data.
 
 ### G. Google and general sign-in
 
-| ID  | Priority / gate     | Human steps                                                                                                             | Expected result                                                                                                                                        |
-| --- | ------------------- | ----------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| G01 | P0 / Google         | Open Login and Signup in EN/FR; inspect and keyboard-focus the Google button.                                           | Official multicolor Google mark, readable localized label and visible focus are present; no missing logo or generic monochrome login icon.             |
-| G02 | P0 / Google         | Use an owner-approved new Google test identity to sign up.                                                              | Exactly one isolated Sandbox workspace is created when signup is enabled; no existing customer workspace is claimed.                                   |
-| G03 | P0 / Google         | Sign out, then sign in again as Developer A.                                                                            | The same workspace, apps and saved drafts return; no duplicate workspace is created.                                                                   |
-| G04 | P1 / Google         | Start Google sign-in and cancel/deny at Google. Return to Servinexa.                                                    | No workspace is exposed; a safe retry/error path is available.                                                                                         |
-| G05 | P1 / Assisted       | Use an owner-prepared unavailable/expired Google callback fixture.                                                      | Sign-in fails closed; no static token or alternate-role fallback grants access.                                                                        |
-| G06 | P0 / Google         | Sign in, choose Sign out, then try a protected action/back navigation.                                                  | That Servinexa session cannot make fresh protected requests. Signing out of Servinexa need not sign out of Google or independently authenticated tabs. |
-| G07 | P0 / Google         | Sign in and refresh the browser tab.                                                                                    | The in-memory bearer is not silently restored from browser storage; reauthentication is required, with saved/recoverable work handled separately.      |
-| G08 | P0 / Assisted       | Sign in with the prepared short session, wait for expiry, then attempt a fresh protected action.                        | Access requires sign-in again; expired authorization does not continue working.                                                                        |
-| G09 | P0 / Google + Roles | Attempt internal Operator access with a customer account; attempt customer login with the configured Operator identity. | Customer and Operator boundaries remain separate; no role is granted merely by an email domain or UI state.                                            |
-| G10 | P1 / Assisted       | Exercise the approved invitation/subject-binding fixture, including an unrelated identity with a matching email.        | Existing-tenant access requires the actual eligible binding; email similarity alone does not grant membership.                                         |
+| ID  | Priority / gate      | Human steps                                                                                                             | Expected result                                                                                                                                                                                   |
+| --- | -------------------- | ----------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| G01 | P0 / Google          | Open Login and Signup in EN/FR; inspect and keyboard-focus the Google button.                                           | Official multicolor Google mark, readable localized label and visible focus are present; no missing logo or generic monochrome login icon.                                                        |
+| G02 | P0 / Google          | Use an owner-approved new Google test identity to sign up.                                                              | Exactly one isolated Sandbox workspace is created when signup is enabled; no existing customer workspace is claimed.                                                                              |
+| G03 | P0 / Google          | Sign out, then sign in again as Developer A.                                                                            | The same workspace, apps and saved drafts return; no duplicate workspace is created.                                                                                                              |
+| G04 | P1 / Google          | Start Google sign-in and cancel/deny at Google. Return to Servinexa.                                                    | No workspace is exposed; a safe retry/error path is available.                                                                                                                                    |
+| G05 | P1 / Assisted        | Use an owner-prepared unavailable/expired Google callback fixture.                                                      | Sign-in fails closed; no static token or alternate-role fallback grants access.                                                                                                                   |
+| G06 | P0 / Google          | Sign in, choose Sign out, then try a protected action/back navigation.                                                  | That Servinexa session cannot make fresh protected requests. Signing out of Servinexa need not sign out of Google or independently authenticated tabs.                                            |
+| G07 | P0 / Google or Email | Sign in and refresh before session expiry; repeat after prepared expiry or revocation.                                  | A valid server-checked session restores the same authorized workspace without another login. Expired/revoked sessions require authentication. No bearer is stored in localStorage/sessionStorage. |
+| G08 | P0 / Assisted        | Sign in with the prepared short session, wait for expiry, then attempt a fresh protected action.                        | Access requires sign-in again; expired authorization does not continue working.                                                                                                                   |
+| G09 | P0 / Google + Roles  | Attempt internal Operator access with a customer account; attempt customer login with the configured Operator identity. | Customer and Operator boundaries remain separate; no role is granted merely by an email domain or UI state.                                                                                       |
+| G10 | P1 / Assisted        | Exercise the approved invitation/subject-binding fixture, including an unrelated identity with a matching email.        | Existing-tenant access requires the actual eligible binding; email similarity alone does not grant membership.                                                                                    |
 
 ### E. Customer email-code sign-in
 
@@ -443,18 +451,18 @@ priority explicitly for every starter.
 
 ### D. Saving, publication, conflicts and recovery
 
-| ID  | Priority / gate       | Human steps                                                                                                     | Expected result                                                                                                                              |
-| --- | --------------------- | --------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| D01 | P0 / Core             | Apply a message/route change, save with a unique Draft title, leave and reload that saved draft.                | The server-saved revision contains the intended change, not merely an unsaved canvas rendering.                                              |
-| D02 | P0 / Core             | Introduce an invalid/disconnected required route and attempt validation/publication; repair it.                 | Validation explains the defect and publication is blocked until repaired. Draft-saving rules must not be confused with publication validity. |
-| D03 | P0 / Core             | Publish a valid Sandbox draft; edit afterward and inspect Versions / Audit.                                     | The published version is immutable; later edits require a draft/new publication. Sandbox publication does not activate Production.           |
-| D04 | P0 / Core + Assisted  | Open the same draft revision in two independently signed-in tabs. Save A, then try saving stale changes from B. | Stale writes do not silently overwrite A; conflict/reload behavior is clear and the winning revision is preserved.                           |
-| D05 | P0 / Core             | Save a draft, refresh, reauthenticate and open it.                                                              | Saved work survives the lost browser session; credentials are not required to persist in storage.                                            |
-| D06 | P0 / Assisted         | Apply unsaved working changes; expire the session; sign in again as the same author in the same tab.            | Eligible working changes recover only after the same workspace/app is authorized again. Recovery is not a permanent server save.             |
-| D07 | P1 / Assisted         | Type text in an editor without Apply step; expire/reload using the approved fixture.                            | Unapplied modal text is not promised as recovered; previously applied/saved work is not misrepresented.                                      |
-| D08 | P0 / Roles + Assisted | Prepare A's recovery document, then authenticate B in that tab.                                                 | A's work is not restored to another author/workspace.                                                                                        |
-| D09 | P1 / Core             | Apply unsaved changes; explicitly sign out or confirm discarding them; sign in again.                           | Explicit sign-out/discard clears the recovery copy as documented.                                                                            |
-| D10 | P1 / Assisted         | Use an approved browser profile with recovery storage unavailable; edit and save normally.                      | A recovery warning is visible, but authorized editing and permanent Save draft remain usable.                                                |
+| ID  | Priority / gate       | Human steps                                                                                                     | Expected result                                                                                                                                      |
+| --- | --------------------- | --------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| D01 | P0 / Core             | Apply a message/route change, save with a unique Draft title, leave and reload that saved draft.                | The server-saved revision contains the intended change, not merely an unsaved canvas rendering.                                                      |
+| D02 | P0 / Core             | Introduce an invalid/disconnected required route and attempt validation/publication; repair it.                 | Validation explains the defect and publication is blocked until repaired. Draft-saving rules must not be confused with publication validity.         |
+| D03 | P0 / Core             | Publish a valid Sandbox draft; edit afterward and inspect Versions / Audit.                                     | The published version is immutable; later edits require a draft/new publication. Sandbox publication does not activate Production.                   |
+| D04 | P0 / Core + Assisted  | Open the same draft revision in two independently signed-in tabs. Save A, then try saving stale changes from B. | Stale writes do not silently overwrite A; conflict/reload behavior is clear and the winning revision is preserved.                                   |
+| D05 | P0 / Core             | Save a draft, refresh while signed in and open it; repeat after expiry and reauthentication.                    | A valid login survives refresh, saved work persists, and expiry still requires authentication. Browser Web Storage does not hold bearer credentials. |
+| D06 | P0 / Assisted         | Apply unsaved working changes; expire the session; sign in again as the same author in the same tab.            | Eligible working changes recover only after the same workspace/app is authorized again. Recovery is not a permanent server save.                     |
+| D07 | P1 / Assisted         | Type text in an editor without Apply step; expire/reload using the approved fixture.                            | Unapplied modal text is not promised as recovered; previously applied/saved work is not misrepresented.                                              |
+| D08 | P0 / Roles + Assisted | Prepare A's recovery document, then authenticate B in that tab.                                                 | A's work is not restored to another author/workspace.                                                                                                |
+| D09 | P1 / Core             | Apply unsaved changes; explicitly sign out or confirm discarding them; sign in again.                           | Explicit sign-out/discard clears the recovery copy as documented.                                                                                    |
+| D10 | P1 / Assisted         | Use an approved browser profile with recovery storage unavailable; edit and save normally.                      | A recovery warning is visible, but authorized editing and permanent Save draft remain usable.                                                        |
 
 ### S. Phone simulation and authorized API testing
 

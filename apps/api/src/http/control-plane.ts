@@ -33,6 +33,7 @@ import { registerApplicationOffboarding } from "./application-offboarding.js";
 import { registerHybridUsage } from "./hybrid-usage.js";
 import { registerHybridOffline } from "./hybrid-offline.js";
 import { registerEmailAuth } from "./email-auth.js";
+import { BrowserSessions } from "./browser-session.js";
 
 const root = "/control/api";
 const text = (maxLength: number, minLength = 1) => ({
@@ -101,7 +102,13 @@ export async function registerControlPlane(
     reply.header("Cache-Control", "no-store");
     return payload;
   });
-  registerEmailAuth(app, control.options.identity, local.emailAuth);
+  const browserSessions = new BrowserSessions(control);
+  registerEmailAuth(
+    app,
+    control.options.identity,
+    local.emailAuth,
+    browserSessions,
+  );
   app.get(root + "/auth/config", async (request) => {
     const query = request.query as { portal?: string };
     if (
@@ -109,7 +116,7 @@ export async function registerControlPlane(
       !["customer", "operator"].includes(query.portal)
     )
       throw new ControlRejected(422, "INVALID_EXCHANGE");
-    return control.options.identity.configuration
+    const config = control.options.identity.configuration
       ? control.options.identity.configuration(
           query.portal as "customer" | "operator" | undefined,
         )
@@ -118,6 +125,14 @@ export async function registerControlPlane(
           development: control.options.identity.development,
           production_allowed: false,
         };
+    const result: Record<string, unknown> = await config;
+    return {
+      ...result,
+      ...(!control.options.identity.development &&
+      result.flow === "server_transaction"
+        ? { session_restore: true }
+        : {}),
+    };
   });
   app.post(
     root + "/auth/start",
@@ -138,15 +153,37 @@ export async function registerControlPlane(
       return control.options.identity.start(read(request));
     },
   );
-  app.post(root + "/auth/logout", { bodyLimit: 1024 }, async (request) => {
-    if (control.options.identity.revoke) {
+  app.post(
+    root + "/auth/session",
+    {
+      bodyLimit: 1024,
+      schema: { body: body({ portal: { enum: ["customer", "operator"] } }) },
+    },
+    (request, reply) =>
+      browserSessions.restore(
+        request,
+        reply,
+        read<{ portal: "customer" | "operator" }>(request).portal,
+      ),
+  );
+  app.post(
+    root + "/auth/logout",
+    {
+      bodyLimit: 1024,
+      schema: {
+        body: body({ portal: { enum: ["customer", "operator"] } }, []),
+      },
+    },
+    (request, reply) => {
       const header = request.headers.authorization;
-      await control.options.identity.revoke(
+      return browserSessions.logout(
+        request,
+        reply,
         header?.startsWith("Bearer ") ? header.slice(7) : undefined,
+        read<{ portal?: "customer" | "operator" }>(request)?.portal,
       );
-    }
-    return { signed_out: true };
-  });
+    },
+  );
   app.post(
     root + "/auth/exchange",
     {
@@ -164,10 +201,19 @@ export async function registerControlPlane(
         ),
       },
     },
-    async (request) => {
+    async (request, reply) => {
       if (!control.options.identity.exchange)
         throw new ControlRejected(503, "OIDC_DISABLED");
-      return control.options.identity.exchange(read<AuthExchange>(request));
+      const source = read<AuthExchange>(request);
+      const result = await control.options.identity.exchange(source);
+      if (source.portal)
+        await browserSessions.issue(
+          request,
+          reply,
+          result.token,
+          source.portal,
+        );
+      return result;
     },
   );
   await app.register(async (scoped) => {
