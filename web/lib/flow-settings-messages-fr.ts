@@ -1,5 +1,7 @@
 export const flowSettingsFrench: Record<string, string> = {
   "Add API": "Ajouter une API",
+  Inputs: "Entrées",
+  Outputs: "Sorties",
   "Set up your API, test it, then connect it to your flow. Saving and connecting send no API request.":
     "Configurez votre API, testez-la, puis connectez-la au parcours. Enregistrer et connecter n’envoie aucune requête API.",
   "API integration steps": "Étapes d’intégration API",
