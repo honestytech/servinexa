@@ -1,4 +1,11 @@
 export const flowSettingsFrench: Record<string, string> = {
+  "Configure and test your APIs here. Select the API on a node in Menu Studio to connect it to your flow.":
+    "Configurez et testez vos API ici. Sélectionnez l’API sur un nœud dans Menu Studio pour la connecter à votre parcours.",
+  "Connect on a node": "Connecter sur un nœud",
+  "Configure an API in Applications & Actions to use an API action.":
+    "Configurez une API dans Applications et actions pour utiliser une action API.",
+  "Select an API configured in Applications & Actions, then map its inputs and outputs on this node. Connecting sends no API request.":
+    "Sélectionnez une API configurée dans Applications et actions, puis associez ses entrées et sorties sur ce nœud. La connexion n’envoie aucune requête API.",
   "Add API": "Ajouter une API",
   Inputs: "Entrées",
   Outputs: "Sorties",
@@ -72,13 +79,13 @@ export const flowSettingsFrench: Record<string, string> = {
   "Confirm submission": "Confirmer la demande",
   "Cancel submission": "Annuler la demande",
   "Processing your request...": "Traitement de votre demande…",
-  "Save a mock response in Flow settings > Integrations.":
-    "Enregistrez une réponse simulée dans les paramètres du parcours > Intégrations.",
+  "Save a mock response in Applications & Actions.":
+    "Enregistrez une réponse simulée dans Applications et actions.",
   Options: "Options",
   "Use a smaller OpenAPI file for this connection.":
     "Utilisez un fichier OpenAPI plus petit pour cette connexion.",
-  "Configure endpoints in Flow settings > Integrations.":
-    "Configurez les points d’accès dans les paramètres du parcours > Intégrations.",
+  "Configure endpoints in Applications & Actions.":
+    "Configurez les points d’accès dans Applications et actions.",
   "Import this endpoint’s OpenAPI file to configure it.":
     "Importez le fichier OpenAPI de ce point d’accès pour le configurer.",
   "Connection saved.": "Connexion enregistrée.",
@@ -288,8 +295,8 @@ export const flowSettingsFrench: Record<string, string> = {
     "Retirez d’abord les étapes API utilisant cette action.",
   "Add capability": "Ajouter une action",
   "Advanced capability JSON": "JSON avancé des actions",
-  "Apply or cancel the capability changes in Flow settings before saving or publishing.":
-    "Appliquez ou annulez les modifications de l’action dans les paramètres du parcours avant d’enregistrer ou de publier.",
+  "Apply or cancel the capability changes in Applications & Actions before saving or publishing.":
+    "Appliquez ou annulez les modifications de l’action dans Applications et actions avant d’enregistrer ou de publier.",
   "Discard unapplied capability changes?":
     "Abandonner les modifications non appliquées de l’action ?",
   "One place for your flow-wide defaults.":

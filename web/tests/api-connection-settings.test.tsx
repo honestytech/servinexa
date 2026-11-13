@@ -15,9 +15,11 @@ import {
 } from "@servinexa/contracts";
 import ApiConnectionSettings from "../components/api-connection-settings";
 import ApiIntegrations from "../components/api-integrations";
+import CanvasStepEditor from "../components/canvas-step-editor";
+import { addCanvasStep } from "../lib/canvas-editing";
+import { readOpenApi as readUploadedOpenApi } from "../lib/openapi";
 import { render } from "./render";
 import { openApiEvidence } from "../../tests/fixtures/openapi";
-import { apiInputReadiness } from "../lib/api-input-readiness";
 
 const source = JSON.parse(
   readFileSync("../demos/api-directed-process.mock.json", "utf8"),
@@ -95,7 +97,14 @@ function fixture(enabled = true, selfService = false) {
   return { client, api: client as unknown as ControlClient };
 }
 
-it("recovers saved-flow evidence, configures and explicitly tests the API, then binds new and existing nodes without redispatch", async () => {
+it("configures and tests in Applications & Actions, then connects on the node without losing test state or redispatching", async () => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
   const { client, api } = fixture();
   const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
   const compiled = compileOpenApi(specification, specification.operations[0]!);
@@ -110,22 +119,39 @@ it("recovers saved-flow evidence, configures and explicitly tests the API, then 
   });
   function Editor() {
     const [current, setCurrent] = useState(reloaded);
+    const [connecting, setConnecting] = useState(false);
+    const update = (next: ExperienceDocument) => {
+      change(next);
+      setCurrent(next);
+    };
     return (
-      <ApiIntegrations
-        document={current}
-        editable
-        onChange={(next) => {
-          change(next);
-          setCurrent(next);
-        }}
-        client={api}
-        appId="owned-app"
-        environment="sandbox"
-        active
-      />
+      <>
+        <div hidden={connecting}>
+          <ApiIntegrations
+            document={current}
+            editable
+            onChange={update}
+            client={api}
+            appId="owned-app"
+            environment="sandbox"
+            active={!connecting}
+            onConnect={() => setConnecting(true)}
+          />
+        </div>
+        {connecting && (
+          <CanvasStepEditor
+            document={current}
+            id="decide"
+            onApply={update}
+            onClose={() => setConnecting(false)}
+          />
+        )}
+      </>
     );
   }
-  const view = render(<Editor />);
+  render(<Editor />);
+  expect(screen.queryByLabelText("API action node")).not.toBeInTheDocument();
+  expect(screen.queryByLabelText("Connect from")).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "1. Set up API" }));
   expect(await screen.findByLabelText("API base URL")).toHaveValue(
     "https://provider.test/v1",
@@ -169,31 +195,35 @@ it("recovers saved-flow evidence, configures and explicitly tests the API, then 
     [compiled.connection.capabilityKey]: "a".repeat(32),
   });
   const changesBeforeBinding = change.mock.calls.length;
-  fireEvent.click(screen.getByRole("button", { name: "Connect API to node" }));
+  const before = parseExperienceDraft(parseJson(authored.definition));
+  fireEvent.click(screen.getByRole("button", { name: "Connect on a node" }));
+  expect(
+    screen.queryByRole("button", { name: "Save API connection" }),
+  ).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole("button", { name: "Send real Sandbox test" }),
+  ).not.toBeInTheDocument();
+  const alias = Object.keys(before.capability_refs).find(
+    (key) => before.capability_refs[key]!.id === compiled.capability.id,
+  )!;
+  fireEvent.change(screen.getByLabelText("API capability"), {
+    target: { value: alias },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Apply step" }));
   expect(change).toHaveBeenCalledTimes(changesBeforeBinding + 1);
-  const definition = parseJson(authored.definition) as {
-    nodes: Record<string, { type: string; capability: string; inputs: object }>;
-    capability_refs: Record<string, { id: string; version: string }>;
-  };
-  const created = definition.nodes.action_1!;
-  expect(created).toMatchObject({
+  const definition = parseExperienceDraft(parseJson(authored.definition));
+  const connected = definition.nodes.decide!;
+  expect(connected).toMatchObject({
     type: "action",
     inputs: { reference: "reference" },
   });
-  expect(definition.capability_refs[created.capability]).toEqual({
+  expect(definition.capability_refs[alias]).toEqual({
     id: compiled.capability.id,
     version: compiled.capability.contract_version,
   });
   expect(authored.api_imports).toEqual(reloaded.api_imports);
-  view.rerender(<Editor />);
-  fireEvent.change(screen.getByLabelText("API action node"), {
-    target: { value: "action_1" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Connect API to node" }));
-  const rebound = parseJson(authored.definition) as {
-    nodes: Record<string, unknown>;
-  };
-  expect(Object.keys(rebound.nodes)).toEqual(Object.keys(definition.nodes));
+  expect(Object.keys(definition.nodes)).toEqual(Object.keys(before.nodes));
+  expect(screen.getByText("Test recorded.")).toBeVisible();
   expect(client.sandboxHttpTest).toHaveBeenCalledOnce();
   expect(client.sandboxCredential).toHaveBeenCalledOnce();
   expect(JSON.stringify(authored)).not.toContain("synthetic-workflow-test-key");
@@ -250,6 +280,57 @@ it("recovers from a loading failure and selects the saved connection without dis
   expect(client.configureHttp).not.toHaveBeenCalled();
   expect(client.sandboxCredential).not.toHaveBeenCalled();
   expect(client.sandboxHttpTest).not.toHaveBeenCalled();
+});
+
+it("connects a newly added node to an imported API with typed input/output mappings and unchanged routes", () => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  const spec = readUploadedOpenApi(
+    readFileSync("../demos/external-request.openapi.yaml", "utf8"),
+  );
+  const compiled = compileOpenApi(spec, spec.operations[0]!);
+  const imported = importOpenApiOperation(
+    document,
+    compiled.capability,
+    compiled.connection,
+  );
+  const added = addCanvasStep(imported, "action", { x: 0, y: 0 }, "Lookup");
+  const before = parseExperienceDraft(parseJson(added.document.definition));
+  const previous = before.nodes[added.id]!;
+  const alias = Object.keys(before.capability_refs).find(
+    (key) => before.capability_refs[key]!.id === compiled.capability.id,
+  )!;
+  const apply = vi.fn();
+  render(
+    <CanvasStepEditor
+      document={added.document}
+      id={added.id}
+      onApply={apply}
+      onClose={() => {}}
+    />,
+  );
+  fireEvent.change(screen.getByLabelText("API capability"), {
+    target: { value: alias },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Apply step" }));
+  expect(apply).toHaveBeenCalledOnce();
+  const after = parseExperienceDraft(
+    parseJson(apply.mock.calls[0]![0].definition),
+  );
+  expect(after.nodes[added.id]).toMatchObject({
+    capability: alias,
+    inputs: { external_reference: "external_reference" },
+    outputs: { status: "status" },
+    success: previous.type === "action" ? previous.success : "",
+    failure: previous.type === "action" ? previous.failure : "",
+  });
+  expect(after.variables.status).not.toHaveProperty("default");
+  expect(after.variables.external_reference).not.toHaveProperty("default");
 });
 
 it("edits an explicitly selected connection as a new record and restores that selection after reload", async () => {
@@ -349,65 +430,6 @@ it("edits an explicitly selected connection as a new record and restores that se
   expect(client.sandboxCredential).not.toHaveBeenCalled();
 });
 
-it.each([true, false])(
-  "connects an incoming route and collects only missing mapped required inputs (upstream supplied: %s)",
-  (supplied) => {
-    const compiled = compileOpenApi(
-      specification,
-      specification.operations[0]!,
-    );
-    let authored = importOpenApiOperation(
-      document,
-      compiled.capability,
-      compiled.connection,
-    );
-    const definition = parseExperienceDraft(parseJson(authored.definition));
-    definition.entry = "start";
-    definition.messages.start = "Choose route";
-    definition.nodes.start = {
-      type: "menu",
-      message: "start",
-      choices: [
-        { id: "1", label: "Collect", target: "request" },
-        { id: "2", label: "Direct", target: "decide" },
-      ],
-    };
-    authored = { ...authored, definition: canonicalJson(definition) };
-    const change = vi.fn((next: ExperienceDocument) => {
-      authored = next;
-    });
-    render(
-      <ApiIntegrations document={authored} editable onChange={change} active />,
-    );
-    fireEvent.change(screen.getByLabelText("Connect from"), {
-      target: {
-        value: JSON.stringify(
-          supplied ? ["request", "next"] : ["start", "choice:1"],
-        ),
-      },
-    });
-
-    fireEvent.click(
-      screen.getByRole("button", { name: "Connect API to node" }),
-    );
-    expect(change).toHaveBeenCalledOnce();
-    const flow = parseExperienceDraft(parseJson(authored.definition));
-    expect(flow.nodes.action_1).toMatchObject({ success: "decide" });
-    expect(
-      Object.values(flow.nodes).filter((node) => node.type === "collect"),
-    ).toHaveLength(supplied ? 1 : 2);
-    expect(
-      apiInputReadiness(authored)
-        .filter((input) => input.node === "action_1")
-        .every((input) => input.ready),
-    ).toBe(true);
-    expect(flow.variables.reference).not.toHaveProperty("default");
-    expect(
-      Object.keys(flow.variables).filter((name) => name.startsWith("answer_")),
-    ).toEqual([]);
-  },
-);
-
 it("previews an uploaded update and revises existing node references without silently replacing its saved connection", async () => {
   const compiled = compileOpenApi(specification, specification.operations[0]!);
   let authored = importOpenApiOperation(
@@ -460,7 +482,7 @@ it("previews an uploaded update and revises existing node references without sil
   ]);
 });
 
-it("does not let a read-only developer bind an API node or configure its connection", async () => {
+it("does not let a read-only developer import or configure an API", async () => {
   const { api, client } = fixture();
   const compiled = compileOpenApi(specification, specification.operations[0]!);
   const onChange = vi.fn();
@@ -479,10 +501,8 @@ it("does not let a read-only developer bind an API node or configure its connect
       active
     />,
   );
-  expect(
-    screen.getByRole("button", { name: "Connect API to node" }),
-  ).toBeDisabled();
-  fireEvent.click(screen.getByRole("button", { name: "Connect API to node" }));
+  expect(screen.getByRole("button", { name: "Add API" })).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "Add API" }));
   fireEvent.click(screen.getByText("Connection", { exact: true }));
   await waitFor(() => expect(client.sandboxHttpPolicy).toHaveBeenCalledOnce());
   expect(screen.getByLabelText("API base URL")).toBeDisabled();

@@ -240,7 +240,7 @@ export default function RuntimePhone({
         <MessageBar className="alert error" role="alert">
           {t(error)}
           {error === controlMessage("CONFIGURE_EXACT_MOCK_CAPABILITY") && (
-            <p>{t("Save a mock response in Flow settings > Integrations.")}</p>
+            <p>{t("Save a mock response in Applications & Actions.")}</p>
           )}
         </MessageBar>
       )}

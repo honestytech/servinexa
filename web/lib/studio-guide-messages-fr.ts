@@ -161,8 +161,8 @@ export const studioGuideFrench: Record<string, string> = {
     "Par exemple, dirigez request_kind = deactivate vers la vérification d’une désactivation et utilisez Sinon pour l’activation. Pour une consultation de commande, orientez le parcours selon le statut renvoyé et associé par l’API, pas selon un message de réussite rédigé par vous-même.",
   "Get the API owner's permission, public HTTPS test endpoint, OpenAPI definition and restricted test credentials. Confirm what the test operation can change.":
     "Obtenez l’autorisation du propriétaire de l’API, son adresse de test HTTPS publique, sa définition OpenAPI et des identifiants de test restreints. Vérifiez ce que l’opération de test peut modifier.",
-  "Open Flow settings > Integrations > Import OpenAPI. Import a supported operation, review its required inputs and outputs, and apply the capability changes.":
-    "Ouvrez Réglages du parcours > Intégrations > Importer OpenAPI. Importez une opération prise en charge, vérifiez ses entrées obligatoires et ses sorties, puis appliquez les changements de capacité.",
+  "Open Applications & Actions > Import OpenAPI. Import a supported operation, review its required inputs and outputs, then select the API on an API action node.":
+    "Ouvrez Applications et actions > Importer OpenAPI. Importez une opération prise en charge, vérifiez ses entrées obligatoires et ses sorties, puis sélectionnez l’API sur un nœud d’action API.",
   "Configure and save the connection for that endpoint. On the self-service Sandbox path, explicitly confirm that you are authorized to test this API. Private or reserved addresses are not supported by this public HTTPS path.":
     "Configurez et enregistrez la connexion à cette adresse. Pour le parcours libre-service du bac à sable, confirmez explicitement que vous êtes autorisé à tester cette API. Les adresses privées ou réservées ne sont pas prises en charge par ce parcours HTTPS public.",
   "Create variables for the inputs and outputs you need. Add or edit an API action and choose its API capability.":
@@ -219,8 +219,8 @@ export const studioGuideFrench: Record<string, string> = {
     "Conservez le résultat Non connecté du modèle jusqu’à l’ajout et la qualification de votre API réelle de souscription ou de paiement. Sélectionner Mobile Money n’effectue pas une transaction.",
   "Apply each change, save a named draft, then simulate both currencies and both activation and deactivation paths, including cancellation.":
     "Appliquez chaque changement, enregistrez un brouillon nommé, puis simulez les deux devises et les parcours d’activation et de désactivation, y compris l’annulation.",
-  "Apply step commits editor changes to the working canvas. Apply or cancel pending capability changes in Flow settings as well.":
-    "Appliquer l’étape intègre les changements de l’éditeur au canevas de travail. Appliquez ou annulez également les changements de capacité en attente dans les réglages du parcours.",
+  "Apply step commits editor changes to the working canvas. Apply or cancel pending capability changes in Applications & Actions as well.":
+    "Appliquer l’étape intègre les changements de l’éditeur au canevas de travail. Appliquez ou annulez également les changements de capacité en attente dans Applications et actions.",
   "Validate experience checks the flow and its contracts. It does not certify external API reachability, credentials or provider approval.":
     "Valider l’expérience vérifie le parcours et ses contrats. Cette action ne certifie ni l’accès à une API externe, ni les identifiants, ni l’approbation du fournisseur.",
   "Enter a Draft title and choose Save draft for permanent server storage. Save regularly, then reload the saved draft to confirm you selected the intended revision.":

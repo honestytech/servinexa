@@ -340,7 +340,9 @@ export default function CanvasStepEditor({
             )}
             {!Object.keys(definition.capability_refs).length && (
               <p className="muted small">
-                {t("Configure an API capability to use an API action.")}
+                {t(
+                  "Configure an API in Applications & Actions to use an API action.",
+                )}
               </p>
             )}
             {pendingType && (
@@ -748,6 +750,11 @@ export default function CanvasStepEditor({
             )}
             {node.type === "action" && (
               <>
+                <p className="muted small">
+                  {t(
+                    "Select an API configured in Applications & Actions, then map its inputs and outputs on this node. Connecting sends no API request.",
+                  )}
+                </p>
                 <Label>
                   {t("API capability")}
                   <Select
@@ -772,6 +779,20 @@ export default function CanvasStepEditor({
                                 ? [[field, existing]]
                                 : cap?.inputs.required.includes(field) &&
                                     Object.hasOwn(definition.variables, field)
+                                  ? [[field, field]]
+                                  : [];
+                            },
+                          ),
+                        ),
+                        outputs: Object.fromEntries(
+                          Object.keys(cap?.outputs.properties ?? {}).flatMap(
+                            (field) => {
+                              const existing = node.outputs[field];
+                              const type = cap?.outputs.properties[field]?.type;
+                              return existing &&
+                                definition.variables[existing]?.type === type
+                                ? [[field, existing]]
+                                : definition.variables[field]?.type === type
                                   ? [[field, field]]
                                   : [];
                             },

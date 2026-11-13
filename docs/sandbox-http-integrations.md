@@ -18,8 +18,8 @@ and two separately consented actions against Servinexa's own public metadata
 endpoint. It did not qualify any customer's provider or use customer credentials.
 Other installations remain disabled until their admission mode, independent
 key and additive schema are explicitly qualified and provisioned.
-Developers then configure their real endpoint in **Flow settings > Integrations**,
-store restricted test credentials in **Connections > Sandbox API integrations**
+Developers then configure their real endpoint and
+store restricted test credentials in **Applications & Actions**
 and explicitly choose a real API test or published real workflow from
 **Menu Studio > Real API testing**. Ordinary phone
 simulation must not silently start sending real requests.
@@ -29,7 +29,7 @@ simulation must not silently start sending real requests.
 The following workflow improvements are implemented in source; they have not
 been deployed to the live installation.
 
-1. In **Flow settings > Integrations**, choose **1. Set up API**, import a public OpenAPI specification
+1. In **Applications & Actions**, choose **1. Set up API**, import a public OpenAPI specification
    and choose its operation. Save the flow/draft: bounded `api_imports` authoring
    metadata preserves the exact public specification and operation when that
    saved document is reopened. Never include credentials in the specification.
@@ -40,14 +40,13 @@ been deployed to the live installation.
    **Test this endpoint**, enter the required inputs and explicitly consent to
    **Send real Sandbox test**. Inspect its recorded test ID; use
    **Check this test without sending again** for unresolved outcomes.
-4. Choose **3. Connect to flow** and select an existing **API action node**, or **Create a new API action node**.
-   Optionally choose **Connect from** to redirect an existing route, then choose
-   **Connect API to node**. Missing mapped required inputs can receive collection
-   steps automatically. A new API node continues to that route's previous target;
-   the existing downstream flow is not disconnected. Collection
-   steps are not added for inputs already supplied upstream.
-   Compatible outputs are mapped to flow variables. Use **Edit node mappings and routes**
-   to review inputs, outputs, success and failure routes.
+4. Choose **Connect on a node** to open **Menu Studio**. Add or select an
+   **API action** node and choose its **API capability** in the node editor.
+   Review input and output variable mappings and success/failure routes on that
+   node. Add collection steps for required inputs not already supplied upstream.
+   Importing the API declares input and output variables without fabricating values.
+   Flow settings contains only global flow settings and variables, not API setup,
+   credentials, tests or node binding.
    Save and validate the flow before publishing or starting a real workflow.
 
 To update an API, choose **Update API specification**, upload the new public

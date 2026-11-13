@@ -437,7 +437,7 @@ export default function StudioGuide() {
                 ordered
                 items={[
                   "Get the API owner's permission, public HTTPS test endpoint, OpenAPI definition and restricted test credentials. Confirm what the test operation can change.",
-                  "Open Flow settings > Integrations > Import OpenAPI. Import a supported operation, review its required inputs and outputs, and apply the capability changes.",
+                  "Open Applications & Actions > Import OpenAPI. Import a supported operation, review its required inputs and outputs, then select the API on an API action node.",
                   "Configure and save the connection for that endpoint. On the self-service Sandbox path, explicitly confirm that you are authorized to test this API. Private or reserved addresses are not supported by this public HTTPS path.",
                   "Create variables for the inputs and outputs you need. Add or edit an API action and choose its API capability.",
                   "Map every required API input to the appropriate variable. Check required references and values collected earlier in the journey; an unmapped required input blocks testing.",
@@ -603,7 +603,7 @@ export default function StudioGuide() {
               <Steps
                 ordered
                 items={[
-                  "Apply step commits editor changes to the working canvas. Apply or cancel pending capability changes in Flow settings as well.",
+                  "Apply step commits editor changes to the working canvas. Apply or cancel pending capability changes in Applications & Actions as well.",
                   "Validate experience checks the flow and its contracts. It does not certify external API reachability, credentials or provider approval.",
                   "Enter a Draft title and choose Save draft for permanent server storage. Save regularly, then reload the saved draft to confirm you selected the intended revision.",
                   "Choose Publish and review the publication confirmation. Publishing requires this workspace's Developer account and publication permission; resolve validation errors first.",

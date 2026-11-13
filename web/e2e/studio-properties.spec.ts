@@ -308,7 +308,7 @@ test("compact flow properties and step editing preserve draft semantics and exac
   await page
     .getByRole("button", { name: l("Flow settings"), exact: true })
     .click();
-  const settings = page.getByRole("dialog", {
+  let settings = page.getByRole("dialog", {
     name: l("Flow settings"),
     exact: true,
   });
@@ -401,16 +401,16 @@ test("compact flow properties and step editing preserve draft semantics and exac
     .getByRole("button", { name: l("Start preview"), exact: true })
     .click();
   await expect(phone.getByRole("alert")).toContainText(
-    l("Save a mock response in Flow settings > Integrations."),
+    l("Save a mock response in Applications & Actions."),
   );
   await page.mouse.click(4, 4);
   await expect(phone).toHaveCount(0);
+  if (mobile) await navigation.click();
   await page
-    .getByRole("button", { name: l("Flow settings"), exact: true })
+    .getByRole("navigation", { name: l("Main navigation"), exact: true })
+    .getByRole("button", { name: l("Applications & Actions"), exact: true })
     .click();
-  await settings
-    .getByRole("tab", { name: l("Integrations"), exact: true })
-    .click();
+  settings = page.locator(".api-integrations");
   await settings.getByText(l("Import OpenAPI"), { exact: true }).click();
   await settings.getByLabel(l("OpenAPI file"), { exact: true }).setInputFiles({
     name: "external-request.openapi.yaml",
@@ -501,8 +501,10 @@ test("compact flow properties and step editing preserve draft semantics and exac
     outputs: source.capabilities[0].outputs,
     policy: source.capabilities[0].policy,
   });
+  if (mobile) await navigation.click();
   await page
-    .getByRole("button", { name: l("Close flow settings"), exact: true })
+    .getByRole("navigation", { name: l("Main navigation"), exact: true })
+    .getByRole("button", { name: l("Menu Studio"), exact: true })
     .click();
   await page
     .getByRole("textbox", { name: l("Draft title"), exact: true })

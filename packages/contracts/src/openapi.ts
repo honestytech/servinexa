@@ -511,6 +511,7 @@ export function importOpenApiOperation(
       node.confirmation_required = true;
   if (definition.schema_version === "1.0") definition.schema_version = "1.1";
   addInputVariables(definition, capability);
+  addInputVariables(definition, { ...capability, inputs: capability.outputs });
   const retained = <T>(values: Record<string, T> | undefined) =>
     Object.fromEntries(
       Object.entries(values ?? {}).filter(

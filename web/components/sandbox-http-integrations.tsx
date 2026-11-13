@@ -254,7 +254,7 @@ function ScopedSandboxHttpIntegrations({
             "Real Sandbox HTTPS tests are not configured on this server. The phone simulator remains mock-only.",
           )}{" "}
           {ui(
-            "Use an HTTPS-enabled Sandbox to configure your endpoint in Flow settings > Integrations and store restricted test credentials here.",
+            "Use an HTTPS-enabled Sandbox to configure and test your API in Applications & Actions.",
           )}
         </MessageBar>
       ) : (
@@ -290,7 +290,7 @@ function ScopedSandboxHttpIntegrations({
             </Select>
           </Label>
           <p className="muted small">
-            {ui("Configure endpoints in Flow settings > Integrations.")}
+            {ui("Configure endpoints in Applications & Actions.")}
           </p>
           {selected && (
             <fieldset disabled={!editable || busy}>

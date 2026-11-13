@@ -11,6 +11,7 @@ import {
 import ExperienceInspector from "../components/experience-inspector";
 import SharedVariables from "../components/shared-variables";
 import FlowSettings from "../components/flow-settings";
+import ApiIntegrations from "../components/api-integrations";
 import { addCanvasStep } from "../lib/canvas-editing";
 import type { ControlClient } from "@servinexa/api-client";
 import { reuseTemplateNodes } from "../lib/canonical-menu";
@@ -46,6 +47,11 @@ it("keeps modern flow settings global, separates navigation from searchable vari
   }
   render(<Workspace />);
   expect(screen.queryByRole("tab", { name: "Node" })).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole("tab", { name: "Integrations" }),
+  ).not.toBeInTheDocument();
+  expect(screen.queryByLabelText("OpenAPI file")).not.toBeInTheDocument();
+  expect(screen.queryByLabelText("API base URL")).not.toBeInTheDocument();
   expect(screen.queryByLabelText("Selected step")).not.toBeInTheDocument();
   fireEvent.change(screen.getByLabelText("Flow name"), {
     target: { value: "Shared JobAlert" },
@@ -105,17 +111,16 @@ it("removes built-in demo actions from API integrations without rewriting existi
     sandboxHttpPolicy,
   } as unknown as ControlClient;
   render(
-    <FlowSettings
+    <ApiIntegrations
       document={initial}
       editable
       onChange={onChange}
-      onValidity={() => {}}
       client={client}
       appId="owned-app"
       environment="sandbox"
+      active
     />,
   );
-  fireEvent.click(screen.getByRole("tab", { name: "Integrations" }));
   expect(
     screen.queryByRole("combobox", { name: "API action" }),
   ).not.toBeInTheDocument();
@@ -157,11 +162,10 @@ it("keeps mock settings usable while a canvas draft has disconnected steps", asy
   ).document;
   const templates = vi.fn().mockResolvedValue({ items: [] });
   render(
-    <FlowSettings
+    <ApiIntegrations
       document={document}
       editable
       onChange={() => {}}
-      onValidity={() => {}}
       client={
         {
           templates,
@@ -177,9 +181,9 @@ it("keeps mock settings usable while a canvas draft has disconnected steps", asy
         } as unknown as ControlClient
       }
       appId="test-app"
+      active
     />,
   );
-  fireEvent.click(screen.getByRole("tab", { name: "Integrations" }));
   fireEvent.click(screen.getByText("Mock response", { exact: true }));
   expect(
     screen.getByRole("button", { name: "Save mock response" }),
@@ -197,8 +201,8 @@ it("keeps mock settings usable while a canvas draft has disconnected steps", asy
     screen.getByLabelText("Mock output demo.process-decision: message"),
     { target: { value: "DRAFT-001" } },
   );
-  fireEvent.click(screen.getByRole("tab", { name: "General" }));
-  fireEvent.click(screen.getByRole("tab", { name: "Integrations" }));
+  fireEvent.click(screen.getByText("Mock response", { exact: true }));
+  fireEvent.click(screen.getByText("Mock response", { exact: true }));
   expect(
     screen.getByLabelText("Mock output demo.process-decision: message"),
   ).toHaveValue("DRAFT-001");

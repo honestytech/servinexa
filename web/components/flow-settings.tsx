@@ -1,7 +1,7 @@
 "use client";
 
 import { useId, useState } from "react";
-import { Braces, SlidersHorizontal, Webhook } from "lucide-react";
+import { Braces, SlidersHorizontal } from "lucide-react";
 import {
   canonicalJson,
   parseExperienceDraft,
@@ -11,7 +11,6 @@ import {
 import type { ControlClient } from "@servinexa/api-client";
 import { Button, Input, Label, MessageBar } from "./ui";
 import SharedVariables from "./shared-variables";
-import ApiIntegrations from "./api-integrations";
 import { useLocale } from "../lib/i18n";
 
 export default function FlowSettings({
@@ -20,7 +19,6 @@ export default function FlowSettings({
   onChange,
   client,
   appId,
-  environment,
 }: {
   document: ExperienceDocument;
   editable: boolean;
@@ -28,19 +26,15 @@ export default function FlowSettings({
   onValidity: (field: string, valid: boolean) => void;
   client?: ControlClient;
   appId?: string;
-  environment?: "sandbox" | "production";
 }) {
   const { t } = useLocale();
   const id = useId();
-  const [tab, setTab] = useState<"general" | "variables" | "integrations">(
-    "general",
-  );
+  const [tab, setTab] = useState<"general" | "variables">("general");
   const [error, setError] = useState("");
   const definition = parseExperienceDraft(parseJson(document.definition));
   const tabs = [
     { key: "general", label: "General", icon: SlidersHorizontal },
     { key: "variables", label: "Variables", icon: Braces },
-    { key: "integrations", label: "Integrations", icon: Webhook },
   ] as const;
   const update = (work: (value: typeof definition) => void) => {
     try {
@@ -108,18 +102,7 @@ export default function FlowSettings({
           aria-labelledby={`${id}-${key}-tab`}
           hidden={tab !== key}
         >
-          {key === "integrations" && (
-            <ApiIntegrations
-              document={document}
-              editable={editable}
-              onChange={onChange}
-              client={client}
-              appId={appId}
-              environment={environment}
-              active={tab === key}
-            />
-          )}
-          {tab === key && key !== "integrations" && (
+          {tab === key && (
             <>
               {error && <MessageBar role="alert">{t(error)}</MessageBar>}
               {key === "general" && (

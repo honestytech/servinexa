@@ -30,7 +30,6 @@ import IntegrationTest from "./integration-test";
 import type { JsonApi } from "../lib/api";
 import { ControlWorkspace } from "../lib/control-workspace";
 import SandboxHttpIntegrations from "./sandbox-http-integrations";
-import ProviderConnections from "./provider-connections";
 
 export default function IntegrationsEditor({
   menu,
@@ -79,14 +78,6 @@ export default function IntegrationsEditor({
     });
   return (
     <div className="integration-stack">
-      {api instanceof ControlWorkspace && api.application && (
-        <ProviderConnections
-          key={"providers." + api.application}
-          client={api.control}
-          application={api.application}
-          editable={editable}
-        />
-      )}
       {api instanceof ControlWorkspace && api.application && (
         <SandboxHttpIntegrations
           key={api.application}

@@ -2270,11 +2270,10 @@ test("visual experience, validation, draft, mock result, publication and canonic
   });
   await expect(validNotice).toHaveCount(1);
   await expect(validNotice).toBeVisible();
-  await inspect(page);
-  await page.getByRole("tab", { name: "Integrations", exact: true }).click();
+  await navigate(page, "Applications & Actions");
   await page.getByText("Mock response", { exact: true }).click();
   await saveMockResponse(page);
-  await closeSettings(page);
+  await navigate(page, "Menu Studio");
   await page.getByRole("button", { name: "Simulator", exact: true }).click();
   await page
     .getByRole("button", { name: "Start preview", exact: true })
@@ -2387,15 +2386,14 @@ test("confirmation, French UI and separate operator authorization", async ({
     },
   );
   expect(mock.status(), await mock.text()).toBe(201);
-  await inspect(page);
-  await page.getByRole("tab", { name: "Integrations", exact: true }).click();
+  await navigate(page, "Applications & Actions");
   await expect(
     page.getByText("No endpoints yet.", { exact: true }),
   ).toBeVisible();
   await expect(
     page.getByRole("combobox", { name: "API action", exact: true }),
   ).toHaveCount(0);
-  await closeSettings(page);
+  await navigate(page, "Menu Studio");
   await page.getByRole("button", { name: "Simulator", exact: true }).click();
   await page
     .getByRole("button", { name: "Start preview", exact: true })
@@ -2478,8 +2476,7 @@ test("generic process follows the configured API result rather than a hard-coded
     page.getByLabel("Next step for review", { exact: true }),
   ).toHaveValue("review");
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
-  await inspect(page);
-  await page.getByRole("tab", { name: "Integrations", exact: true }).click();
+  await navigate(page, "Applications & Actions");
   await page.getByText("Mock response", { exact: true }).click();
   await page.getByText("Response example", { exact: true }).click();
   await page.getByLabel("JSON example", { exact: true }).fill(
@@ -2493,7 +2490,7 @@ test("generic process follows the configured API result rather than a hard-coded
     next_node: "review",
     message: "Selected by the configured API result.",
   });
-  await closeSettings(page);
+  await navigate(page, "Menu Studio");
   await page.getByRole("button", { name: "Simulator", exact: true }).click();
   await page
     .getByRole("button", { name: "Start preview", exact: true })

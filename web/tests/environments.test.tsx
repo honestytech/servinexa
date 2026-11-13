@@ -507,6 +507,14 @@ describe("canonical sandbox and production workspace", () => {
     await openSandbox();
     navigate("Applications & Actions");
     expect(
+      screen.queryByRole("heading", { name: "Channel providers" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { name: "API integrations" }),
+    ).toBeVisible();
+    expect(screen.getByLabelText("OpenAPI file")).toBeVisible();
+    expect(screen.queryByLabelText("API action node")).not.toBeInTheDocument();
+    expect(
       screen.getByRole("heading", { name: "Phone simulator" }),
     ).toBeVisible();
     expect(

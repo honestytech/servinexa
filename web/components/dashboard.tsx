@@ -103,7 +103,7 @@ import MenuGraph from "./menu-graph";
 import MenuEditor from "./menu-editor";
 import PhoneSimulator from "./phone-simulator";
 import IntegrationsEditor from "./integrations-editor";
-import ProviderConnections from "./provider-connections";
+import ApiIntegrations from "./api-integrations";
 import SandboxHttpIntegrations from "./sandbox-http-integrations";
 import TrustedPreview from "./trusted-preview";
 import AppCatalogue from "./app-catalogue";
@@ -1637,7 +1637,7 @@ export default function Dashboard({
           {hasPendingCapability && (
             <MessageBar role="status">
               {ui(
-                "Apply or cancel the capability changes in Flow settings before saving or publishing.",
+                "Apply or cancel the capability changes in Applications & Actions before saving or publishing.",
               )}
             </MessageBar>
           )}
@@ -2089,7 +2089,6 @@ export default function Dashboard({
                           : undefined
                       }
                       appId={application.id}
-                      environment={application.environment}
                       onChange={updateExperience}
                     />
                   ) : (
@@ -2304,7 +2303,7 @@ export default function Dashboard({
                       <h2>{ui("Real API testing")}</h2>
                       <p>
                         {ui(
-                          "Configure your API in Flow settings > Integrations, map its inputs and outputs to your menu steps, then save and publish a Sandbox version. Choose the saved integration and version below to walk through the entire menu. Each real action requires your confirmation.",
+                          "Configure and test your API in Applications & Actions, then select it on an API action node and map its inputs and outputs. Save and publish a Sandbox version. Choose the saved integration and version below to walk through the entire menu. Each real action requires your confirmation.",
                         )}
                       </p>
                       <SandboxHttpIntegrations
@@ -2394,6 +2393,24 @@ export default function Dashboard({
             />
           )}
 
+          {api instanceof ControlWorkspace && experience && (
+            <div hidden={page !== "integrations"}>
+              <Card as="section" className="card">
+                <h2>{ui("API integrations")}</h2>
+                <ApiIntegrations
+                  key={"api.setup." + application.id}
+                  document={experience}
+                  editable={editable && !busy}
+                  onChange={updateExperience}
+                  client={api.control}
+                  appId={application.id}
+                  environment={environment}
+                  active={page === "integrations"}
+                  onConnect={() => goPage("studio")}
+                />
+              </Card>
+            </div>
+          )}
           {page === "integrations" && (
             <>
               <div className="studio-toolbar">
@@ -2422,14 +2439,6 @@ export default function Dashboard({
                   </ul>
                 </details>
               )}
-              {api instanceof ControlWorkspace && (
-                <ProviderConnections
-                  key={"providers." + application.id}
-                  client={api.control}
-                  application={application.id}
-                  editable={publishable && !busy}
-                />
-              )}
               {api instanceof ControlWorkspace && environment === "sandbox" ? (
                 <>
                   <PhoneVerificationSettingsPanel
@@ -2437,12 +2446,6 @@ export default function Dashboard({
                     client={api.control}
                     appId={application.id}
                     editable={publishable && !busy}
-                  />
-                  <SandboxHttpIntegrations
-                    key={"sandbox.http." + application.id}
-                    client={api.control}
-                    application={application.id}
-                    editable={editable && !busy}
                   />
                   <Card as="section" className="card">
                     <h2>{ui("Phone simulator")}</h2>

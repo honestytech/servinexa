@@ -2003,6 +2003,6 @@ export const frenchMessages: Record<string, string> = {
     "Espace de travail rouvert. Vos applications et brouillons enregistrés sont inchangés.",
   "Browser recovery is unavailable. Save your draft before your session expires.":
     "La récupération dans ce navigateur est indisponible. Enregistrez votre brouillon avant l’expiration de la session.",
-  "Use an HTTPS-enabled Sandbox to configure your endpoint in Flow settings > Integrations and store restricted test credentials here.":
-    "Utilisez un Sandbox avec les tests HTTPS activés pour configurer votre point de terminaison dans les paramètres du parcours > Intégrations et enregistrer ici vos identifiants de test restreints.",
+  "Use an HTTPS-enabled Sandbox to configure and test your API in Applications & Actions.":
+    "Utilisez un Sandbox avec les tests HTTPS activés pour configurer et tester votre API dans Applications et actions.",
 };
