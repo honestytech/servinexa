@@ -48,6 +48,50 @@ function fixture(environment = "sandbox") {
 }
 
 describe("scoped Sandbox API test controls", () => {
+  it.each(["application", "policy", "integrations"])(
+    "shows a %s initialization failure and retries without dispatch",
+    async (failure) => {
+      const { client, api } = fixture();
+      let failed = true;
+      const originalRequest = client.request.getMockImplementation()!;
+      const originalPolicy = client.sandboxHttpPolicy.getMockImplementation()!;
+      client.request.mockImplementation(async (path) => {
+        if (
+          failed &&
+          ((failure === "application" && path.includes("/studio/apps/")) ||
+            (failure === "integrations" && path.includes("/integrations")))
+        )
+          throw new Error("Synthetic initialization failure");
+        return originalRequest(path);
+      });
+      client.sandboxHttpPolicy.mockImplementation(async () => {
+        if (failed && failure === "policy")
+          throw new Error("Synthetic policy failure");
+        return originalPolicy();
+      });
+      render(
+        <SandboxHttpIntegrations
+          client={api}
+          application="owned-app"
+          editable
+        />,
+      );
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        "API integration settings could not be loaded",
+      );
+      expect(
+        screen.queryByRole("button", { name: "Send real Sandbox test" }),
+      ).not.toBeInTheDocument();
+      failed = false;
+      fireEvent.click(
+        screen.getByRole("button", { name: "Retry loading integrations" }),
+      );
+      await screen.findByLabelText("Saved HTTP integration");
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(client.sandboxHttpTest).not.toHaveBeenCalled();
+      expect(client.sandboxCredential).not.toHaveBeenCalled();
+    },
+  );
   it("explains the live-API activation prerequisite without sending any request", async () => {
     const { client, api } = fixture();
     client.sandboxHttpPolicy.mockResolvedValue({

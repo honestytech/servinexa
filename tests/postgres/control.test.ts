@@ -3,6 +3,9 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   canonicalJson,
   cloneJson,
+  compileOpenApi,
+  importOpenApiOperation,
+  readOpenApi,
   digest,
   parseCapability,
   parseJson,
@@ -80,6 +83,74 @@ describe("authorized canonical control plane on actual PostgreSQL", () => {
       ).toBe(201);
     }
   };
+  it("persists imported public API evidence through the authenticated draft lifecycle without configuring or executing a provider", async () => {
+    const id = await application();
+    const specification = readOpenApi(
+      JSON.stringify({
+        openapi: "3.1.0",
+        info: { title: "Synthetic public API", version: "1" },
+        servers: [{ url: "https://provider.test/v1" }],
+        paths: {
+          "/status": {
+            get: {
+              operationId: "ownedStatus",
+              responses: {
+                "200": {
+                  description: "Synthetic status",
+                  content: {
+                    "application/json": {
+                      schema: {
+                        type: "object",
+                        properties: { status: { type: "string" } },
+                        required: ["status"],
+                        additionalProperties: false,
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      }),
+    );
+    const imported = compileOpenApi(
+      specification,
+      specification.operations[0]!,
+    );
+    const source = importOpenApiOperation(
+      document(),
+      imported.capability,
+      imported.connection,
+    );
+    const response = await request(`/studio/apps/${id}/drafts`, "editor", {
+      ...source,
+      title: "Imported API",
+      base_version: 0,
+    });
+    expect(response.statusCode, response.body).toBe(201);
+    expect(response.json<StudioDraft>().api_imports).toEqual(
+      source.api_imports,
+    );
+    const reload = await request(`/studio/apps/${id}/drafts`);
+    expect(reload.statusCode).toBe(200);
+    expect(
+      reload.json<{ items: StudioDraft[] }>().items[0]?.api_imports,
+    ).toEqual(source.api_imports);
+    const mismatch = {
+      ...source,
+      api_imports: {
+        [imported.connection.capabilityKey]: {
+          ...imported.connection.openapi,
+          operation: "POST /wrong",
+        },
+      },
+    };
+    expect(
+      (await request(`/studio/apps/${id}/validate`, "editor", mismatch))
+        .statusCode,
+    ).toBe(422);
+  });
   it("denies missing authentication and never exposes raw Runtime", async () => {
     expect(
       (await s.app.inject({ url: "/control/api/studio/apps" })).statusCode,

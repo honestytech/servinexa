@@ -1,6 +1,11 @@
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { canonicalJson, type ExperienceDocument } from "@servinexa/contracts";
+import {
+  canonicalJson,
+  parseCapability,
+  type ExperienceDocument,
+} from "@servinexa/contracts";
+import { openApiEvidence } from "../../tests/fixtures/openapi";
 import { ControlWorkspace, displayMenu } from "../lib/control-workspace";
 
 const appId = "a".repeat(32),
@@ -93,48 +98,60 @@ describe("legacy customer UI canonical transport", () => {
   });
   it.each([401, 403, 503])("does not hide usage failures as an unconfigured channel (%s)", async (status) => {
     const fetcher = vi.fn(async (url: string) =>
-      url.endsWith("/usage")
-        ? new Response(JSON.stringify({ error: "ACCESS_DENIED" }), {
-            status,
-          })
-        : new Response(JSON.stringify(app)),
+    url.endsWith("/usage")
+      ? new Response(JSON.stringify({ error: "ACCESS_DENIED" }), {
+          status,
+        })
+      : new Response(JSON.stringify(app)),
     );
     vi.stubGlobal("fetch", fetcher);
     await expect(
-      new ControlWorkspace("fixture-ui-token", appId).request("/overview"),
+    new ControlWorkspace("fixture-ui-token", appId).request("/overview"),
     ).rejects.toMatchObject({ status });
   });
   it.each([false, true])("preserves explicit native candidate support without deriving execution approval (%s)", async (native) => {
     backend({
-      "GET /platform/me": {
-        role: "admin",
-        tenant_id: "default",
-        ...(native ? { native_ussd_configured: true } : {}),
-      },
-      "GET /platform/onboarding": {
-        profile: { name: "Native candidate workspace" },
-        production_configured: true,
-        production_allowed: false,
-      },
+    "GET /platform/me": {
+      role: "admin",
+      tenant_id: "default",
+      ...(native ? { native_ussd_configured: true } : {}),
+    },
+    "GET /platform/onboarding": {
+      profile: { name: "Native candidate workspace" },
+      production_configured: true,
+      production_allowed: false,
+    },
     });
     const identity = await new ControlWorkspace("fixture-admin").request<{
-      native_ussd_configured?: true;
-      production_allowed: boolean;
+    native_ussd_configured?: true;
+    production_allowed: boolean;
     }>("/me");
     expect(identity).toMatchObject({
-      production_allowed: false,
+    production_allowed: false,
     });
     expect(identity.native_ussd_configured).toBe(native ? true : undefined);
   });
-  it("preserves collect/action definitions, capability contracts and canvas through draft saving", async () => {
-    const fetcher = backend({ [`POST /studio/apps/${appId}/drafts`]: draft });
+  it("preserves collect/action definitions, capability contracts, public API evidence and canvas through draft saving", async () => {
+    const capability = parseCapability(fixture.capabilities[0]);
+    const authored = {
+      ...document,
+      api_imports: {
+        [`${capability.id}:${capability.contract_version}`]:
+          openApiEvidence(capability),
+      },
+    };
+    const saved = { ...draft, ...authored };
+    const fetcher = backend({
+      [`GET /studio/apps/${appId}/drafts?offset=0`]: page([saved]),
+      [`POST /studio/apps/${appId}/drafts`]: saved,
+    });
     const api = new ControlWorkspace("fixture-ui-token").forApplication(appId);
     const loaded = await api.request<{
       experience: ExperienceDocument;
       generic: boolean;
     }>("/menu");
     expect(loaded.generic).toBe(true);
-    expect(loaded.experience).toMatchObject(document);
+    expect(loaded.experience).toMatchObject(authored);
     await api.request("/drafts", {
       experience: loaded.experience,
       version: 0,
@@ -144,7 +161,7 @@ describe("legacy customer UI canonical transport", () => {
       ([, init]) => init.method === "POST",
     )!;
     expect(JSON.parse(init.body as string)).toMatchObject({
-      ...document,
+      ...authored,
       title: "Synthetic draft",
       base_version: 0,
     });

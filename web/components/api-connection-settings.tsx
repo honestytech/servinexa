@@ -57,6 +57,8 @@ export default function ApiConnectionSettings({
       (item) => `${item.id}:${item.contract_version}` === selectedCapability,
     ) ?? capabilities[0];
   const key = cap ? `${cap.id}:${cap.contract_version}` : "";
+  const currentCapability = useRef(cap);
+  currentCapability.current = cap;
   const [policy, setPolicy] = useState<SandboxHttpPolicy>();
   const [integrations, setIntegrations] = useState<ConnectIntegration[]>([]);
   const matching = cap
@@ -69,24 +71,52 @@ export default function ApiConnectionSettings({
     : undefined;
   const contract = useMemo(() => {
     if (imported?.capabilityKey === key) return imported;
-    for (const integration of integrations) {
-      if (!cap || integration.capability !== canonicalJson(cap)) continue;
+    const evidenceSources = [
+      document.api_imports?.[key],
+      ...integrations
+        .filter(
+          (integration) => cap && integration.capability === canonicalJson(cap),
+        )
+        .map((integration) => {
+          try {
+            return (parseJson(integration.configuration) as SavedConfiguration)
+              .openapi;
+          } catch {
+            return undefined;
+          }
+        }),
+    ];
+    for (const evidence of evidenceSources) {
       try {
-        const evidence = (
-          parseJson(integration.configuration) as SavedConfiguration
-        ).openapi;
         if (!evidence) continue;
         const source = readOpenApi(evidence.document);
         const operation = source.operations.find(
           (item) => item.key === evidence.operation,
         );
-        if (operation) return compileOpenApi(source, operation).connection;
+        if (operation) {
+          const compiled = compileOpenApi(source, operation);
+          if (
+            cap &&
+            canonicalJson({
+              ...compiled.capability,
+              policy: cap.policy,
+              description: cap.description,
+            }) === canonicalJson(cap)
+          )
+            return compiled.connection;
+        }
       } catch {
         continue;
       }
     }
     return undefined;
-  }, [imported, key, integrations, document.capabilities]);
+  }, [
+    imported,
+    key,
+    integrations,
+    document.capabilities,
+    document.api_imports,
+  ]);
   const [baseUrl, setBaseUrl] = useState("");
   const [name, setName] = useState("");
   const [timeout, setTimeout] = useState("5");
@@ -96,12 +126,19 @@ export default function ApiConnectionSettings({
   const [inputsValid, setInputsValid] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [reloadIndex, reload] = useState(0);
   const [testId, setTestId] = useState("");
   const [result, setResult] = useState<SandboxHttpTestResult>();
+  const contractSignature = contract ? canonicalJson(contract, false) : "";
   const running = useRef(false),
     generation = useRef(0);
   useEffect(() => {
     let active = true;
+    setLoadFailed(false);
+    setNotice("");
+    setPolicy(undefined);
+    setIntegrations([]);
     void Promise.all([
       client.sandboxHttpPolicy(),
       client.request<Page<ConnectIntegration>>(
@@ -111,16 +148,32 @@ export default function ApiConnectionSettings({
       .then(([configured, list]) => {
         if (!active) return;
         setPolicy(configured);
-        setIntegrations(list.items.filter((item) => item.mode === "http"));
+        const endpoints = list.items.filter((item) => item.mode === "http");
+        setIntegrations(endpoints);
+        setSelected((selected) => {
+          const matching = endpoints.filter(
+            (item) =>
+              currentCapability.current &&
+              item.capability === canonicalJson(currentCapability.current),
+          );
+          return (
+            matching.find((item) => item.id === selected)?.id ??
+            matching[0]?.id ??
+            ""
+          );
+        });
       })
       .catch(() => {
-        if (active) setNotice("Connection unavailable.");
+        if (active) {
+          setLoadFailed(true);
+          setNotice("Connection unavailable.");
+        }
       });
     return () => {
       active = false;
       generation.current++;
     };
-  }, [client, appId]);
+  }, [client, appId, reloadIndex]);
   useEffect(() => {
     generation.current++;
     setSelected(
@@ -138,8 +191,9 @@ export default function ApiConnectionSettings({
     setTestId("");
     setResult(undefined);
     setNotice("");
-  }, [key, document.capabilities, contract]);
-  const available = !!policy?.enabled && environment === "sandbox";
+  }, [key, document.capabilities, contractSignature]);
+  const available =
+    !!policy?.enabled && !loadFailed && environment === "sandbox";
   const unresolved =
     !!testId && !["succeeded", "failed"].includes(result?.status ?? "");
   const auth = savedConfig?.connector.auth_type ?? contract?.auth ?? "none";
@@ -166,6 +220,15 @@ export default function ApiConnectionSettings({
         <p className="muted small">{t("Real API tests are unavailable.")}</p>
       )}
       {notice && <MessageBar role="status">{t(notice)}</MessageBar>}
+      {loadFailed && (
+        <Button
+          type="button"
+          disabled={busy}
+          onClick={() => reload((value) => value + 1)}
+        >
+          {t("Retry loading integrations")}
+        </Button>
+      )}
       <fieldset disabled={!editable || !available || busy}>
         {matching.length > 0 && (
           <Label>
@@ -194,6 +257,13 @@ export default function ApiConnectionSettings({
         {!saved && !contract && (
           <p className="muted small">
             {t("Import this endpoint’s OpenAPI file to configure it.")}
+          </p>
+        )}
+        {!saved && contract && (
+          <p className="muted small">
+            {t(
+              "Save the API connection before testing. Imported setup is preserved when you save the flow; credentials are stored separately.",
+            )}
           </p>
         )}
         {(saved || contract) && (

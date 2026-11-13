@@ -74,9 +74,31 @@ export default function SandboxHttpIntegrations({
   application: string;
   editable: boolean;
 }) {
+  return (
+    <ScopedSandboxHttpIntegrations
+      key={application}
+      client={client}
+      application={application}
+      editable={editable}
+    />
+  );
+}
+
+function ScopedSandboxHttpIntegrations({
+  client,
+  application,
+  editable,
+}: {
+  client: ControlClient;
+  application: string;
+  editable: boolean;
+}) {
   const { t: ui } = useLocale();
   const [policy, setPolicy] = useState<SandboxHttpPolicy>();
-  const [sandbox, setSandbox] = useState(false);
+  const [sandbox, setSandbox] = useState<boolean>();
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
+  const [revision, reload] = useState(0);
   const [integrations, setIntegrations] = useState<ConnectIntegration[]>([]);
   const [selected, setSelected] = useState("");
   const [inputs, setInputs] = useState("{}");
@@ -94,29 +116,38 @@ export default function SandboxHttpIntegrations({
   const [result, setResult] = useState<SandboxHttpTestResult>();
   useEffect(() => {
     let active = true;
+    setLoading(true);
+    setLoadError(false);
+    setSandbox(undefined);
+    setPolicy(undefined);
+    setIntegrations([]);
     void Promise.all([
-      client.request<StudioApplication>(`/studio/apps/${application}`),
+      client
+        .request<StudioApplication>(`/studio/apps/${application}`)
+        .then((app) => {
+          if (active) setSandbox(app.environment === "sandbox");
+          return app;
+        }),
       client.sandboxHttpPolicy(),
       client.request<Page<ConnectIntegration>>(
         `/connect/apps/${application}/integrations`,
       ),
     ])
-      .then(([app, configured, list]) => {
+      .then(([, configured, list]) => {
         if (!active) return;
-        setSandbox(app.environment === "sandbox");
         setPolicy(configured);
         setIntegrations(list.items.filter((item) => item.mode === "http"));
       })
       .catch(() => {
-        if (active)
-          setNotice(
-            "Sandbox API operation failed. Check permissions, allowed origin, credential scope and remaining limits.",
-          );
+        if (active) setLoadError(true);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
       });
     return () => {
       active = false;
     };
-  }, [application, client]);
+  }, [application, client, revision]);
   async function mutate(work: () => Promise<void>) {
     setBusy(true);
     setNotice("");
@@ -184,10 +215,10 @@ export default function SandboxHttpIntegrations({
       setBusy(false);
     }
   }
-  if (!sandbox) return null;
+  if (sandbox === false) return null;
   return (
     <Card as="section" className="card">
-      <h3>{ui("Sandbox API integrations")}</h3>
+      <h3>{ui(sandbox ? "Sandbox API integrations" : "API integrations")}</h3>
       <p>
         {ui(
           "Test provider APIs over HTTPS with isolated test credentials and bounded usage. These tests do not activate channels or Production.",
@@ -200,7 +231,24 @@ export default function SandboxHttpIntegrations({
           )}
         </p>
       )}
-      {!policy?.enabled ? (
+      {loading ? (
+        <p role="status">{ui("Loading API integrations…")}</p>
+      ) : loadError ? (
+        <>
+          <MessageBar role="alert">
+            {ui(
+              "API integration settings could not be loaded. Retry loading; no provider request was sent.",
+            )}
+          </MessageBar>
+          <Button
+            type="button"
+            disabled={busy}
+            onClick={() => reload((value) => value + 1)}
+          >
+            {ui("Retry loading integrations")}
+          </Button>
+        </>
+      ) : !policy?.enabled ? (
         <MessageBar>
           {ui(
             "Real Sandbox HTTPS tests are not configured on this server. The phone simulator remains mock-only.",

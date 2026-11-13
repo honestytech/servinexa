@@ -69,6 +69,7 @@ export function menuDocument(
   return {
     ...converted,
     capabilities: previous?.capabilities ?? converted.capabilities,
+    ...(previous?.api_imports ? { api_imports: previous.api_imports } : {}),
     canvas: {
       ...converted.canvas,
       positions: previous?.canvas.positions ?? {},
@@ -244,11 +245,16 @@ export class ControlWorkspace extends Api {
     const url = new URL(path, "https://workspace.invalid"),
       route = url.pathname;
     if (
-      (path === "/commercial/config" && method === "GET" && raw === undefined) ||
+      (path === "/commercial/config" &&
+        method === "GET" &&
+        raw === undefined) ||
       (/^\/commercial\/tenants\/[^/?]+(?:\/offers\/[^/?]+)?$/.test(route) &&
-        method === "GET" && raw === undefined &&
-        [...url.searchParams.keys()].every(key => key === "offset")) ||
-      (/^\/commercial\/tenants\/[^/?]+\/acceptances$/.test(route) && method === "POST" && !url.search)
+        method === "GET" &&
+        raw === undefined &&
+        [...url.searchParams.keys()].every((key) => key === "offset")) ||
+      (/^\/commercial\/tenants\/[^/?]+\/acceptances$/.test(route) &&
+        method === "POST" &&
+        !url.search)
     ) {
       return this.control.request(path, raw, method);
     }

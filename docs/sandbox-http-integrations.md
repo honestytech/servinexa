@@ -24,6 +24,32 @@ and explicitly choose a real API test or published real workflow from
 **Menu Studio > Real API testing**. Ordinary phone
 simulation must not silently start sending real requests.
 
+## Developer setup, test and node binding
+
+The following workflow improvements are implemented in source; they have not
+been deployed to the live installation.
+
+1. In **Flow settings > Integrations**, import a public OpenAPI specification
+   and choose its operation. Save the flow/draft: bounded `api_imports` authoring
+   metadata preserves the exact public specification and operation when that
+   saved document is reopened. Never include credentials in the specification.
+2. Expand **Connection**, set the API base URL and save the connection.
+   Self-service installations require explicit authorization consent.
+   Connection-loading failures are visible and can be retried.
+3. Store restricted, write-only test credentials separately. Under
+   **Test this endpoint**, enter the required inputs and explicitly consent to
+   **Send real Sandbox test**. Inspect its recorded test ID; use
+   **Check this test without sending again** for unresolved outcomes.
+4. Select an existing **API action node**, or **Create a new API action node**,
+   then choose **Connect API to node**. In the canvas, collect/map required
+   inputs, map outputs and connect the incoming, success and failure routes.
+   Save and validate the flow before publishing or starting a real workflow.
+
+Importing, saving and binding do not dispatch API calls. Import metadata grants
+no execution permission and contains no stored test credentials. Read-only
+users cannot configure, test or bind; Production execution remains separately
+governed. Phone simulation remains mock-only.
+
 ## Supported scope
 
 - Canonical Connect HTTP capability contracts and their scalar input/output

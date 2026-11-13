@@ -1,4 +1,15 @@
 export const flowSettingsFrench: Record<string, string> = {
+  "Loading API integrations…": "Chargement des intégrations API…",
+  "API integration settings could not be loaded. Retry loading; no provider request was sent.":
+    "Impossible de charger les paramètres des intégrations API. Réessayez le chargement ; aucune requête n’a été envoyée au fournisseur.",
+  "Retry loading integrations": "Réessayer le chargement des intégrations",
+  "Save the API connection before testing. Imported setup is preserved when you save the flow; credentials are stored separately.":
+    "Enregistrez la connexion API avant le test. La configuration importée est conservée lorsque vous enregistrez le parcours ; les secrets sont stockés séparément.",
+  "API action node": "Nœud d’action API",
+  "Create a new API action node": "Créer un nouveau nœud d’action API",
+  "Connect API to node": "Connecter l’API au nœud",
+  "API connected to node {0}. Map its inputs and connect the flow routes in the canvas; this sends no API request.":
+    "API connectée au nœud {0}. Associez ses entrées et reliez les routes du parcours sur le canevas ; aucune requête API n’est envoyée.",
   "Read-only context": "Contexte en lecture seule",
   "Sandbox testers": "Testeurs Sandbox",
   Channel: "Canal",

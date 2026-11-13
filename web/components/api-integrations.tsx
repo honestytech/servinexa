@@ -9,12 +9,12 @@ import {
   parseJson,
   type ExperienceDocument,
 } from "@servinexa/contracts";
-import { Label, Select } from "./ui";
+import { Button, Label, MessageBar, Select } from "./ui";
+import { addCanvasStep, editCanvas } from "../lib/canvas-editing";
 import OpenApiImport from "./openapi-import";
 import ApiConnectionSettings from "./api-connection-settings";
 import RuntimePhone from "./runtime-phone";
 import { apiInputReadiness } from "../lib/api-input-readiness";
-import type { OpenApiConnection } from "../lib/openapi";
 import { useLocale } from "../lib/i18n";
 
 export default function ApiIntegrations({
@@ -36,11 +36,12 @@ export default function ApiIntegrations({
 }) {
   const { t } = useLocale();
   const [selected, setSelected] = useState("");
+  const [nodeId, setNodeId] = useState("");
+  const [connected, setConnected] = useState("");
   const [visited, setVisited] = useState(active);
   useEffect(() => {
     if (active) setVisited(true);
   }, [active]);
-  const [sources, setSources] = useState<Record<string, OpenApiConnection>>({});
   const raw = parseJson(document.capabilities);
   const capabilities = Array.isArray(raw)
     ? raw.map(parseCapability).filter((item) => item.execution.kind === "http")
@@ -66,6 +67,9 @@ export default function ApiIntegrations({
       ([, node]) => node.type === "action" && aliases.includes(node.capability),
     )
     .map(([id]) => id);
+  const actionNodes = Object.entries(definition.nodes).filter(
+    ([, node]) => node.type === "action",
+  );
   const inputs = apiInputReadiness(document).filter((item) =>
     actionIds.includes(item.node),
   );
@@ -82,10 +86,6 @@ export default function ApiIntegrations({
           editable={editable}
           onImport={(next, connection) => {
             onChange(next);
-            setSources((current) => ({
-              ...current,
-              [connection.capabilityKey]: connection,
-            }));
             setSelected(connection.capabilityKey);
             setImportOpen(false);
           }}
@@ -101,7 +101,10 @@ export default function ApiIntegrations({
               aria-label={t("API action")}
               value={key}
               disabled={!editable}
-              onChange={(event) => setSelected(event.target.value)}
+              onChange={(event) => {
+                setSelected(event.target.value);
+                setConnected("");
+              }}
             >
               {capabilities.map((item) => (
                 <option
@@ -121,6 +124,91 @@ export default function ApiIntegrations({
               </>
             )}
           </p>
+          <Label>
+            {t("API action node")}
+            <Select
+              aria-label={t("API action node")}
+              value={actionNodes.some(([id]) => id === nodeId) ? nodeId : ""}
+              disabled={!editable}
+              onChange={(event) => {
+                setNodeId(event.target.value);
+                setConnected("");
+              }}
+            >
+              <option value="">{t("Create a new API action node")}</option>
+              {actionNodes.map(([id]) => (
+                <option key={id} value={id}>
+                  {document.canvas.names[id] ?? id} · {id}
+                </option>
+              ))}
+            </Select>
+          </Label>
+          <Button
+            type="button"
+            disabled={!editable || !aliases.length}
+            onClick={() => {
+              const existing = actionNodes.some(([id]) => id === nodeId)
+                ? nodeId
+                : "";
+              const added = existing
+                ? { id: existing, document }
+                : addCanvasStep(
+                    document,
+                    "action",
+                    {
+                      x: Math.min(
+                        99000,
+                        Math.max(
+                          0,
+                          ...Object.values(document.canvas.positions).map(
+                            (position) => position.x,
+                          ),
+                        ) + 320,
+                      ),
+                      y: 0,
+                    },
+                    capability.description || capability.id,
+                    t("Continue"),
+                  );
+              const next = editCanvas(added.document, (flow) => {
+                const node = flow.nodes[added.id];
+                if (node?.type !== "action") return;
+                node.capability = aliases[0]!;
+                node.inputs = Object.fromEntries(
+                  Object.keys(capability.inputs.properties).flatMap((field) => {
+                    const variable =
+                      node.inputs[field] ??
+                      (capability.inputs.required.includes(field) ? field : "");
+                    return variable && Object.hasOwn(flow.variables, variable)
+                      ? [[field, variable]]
+                      : [];
+                  }),
+                );
+                node.outputs = Object.fromEntries(
+                  Object.entries(node.outputs).filter(
+                    ([field, variable]) =>
+                      Object.hasOwn(capability.outputs.properties, field) &&
+                      Object.hasOwn(flow.variables, variable),
+                  ),
+                );
+                node.confirmation_required ||=
+                  capability.policy.confirmation_required;
+              });
+              onChange(next);
+              setNodeId(added.id);
+              setConnected(added.id);
+            }}
+          >
+            {t("Connect API to node")}
+          </Button>
+          {connected && (
+            <MessageBar role="status">
+              {t(
+                "API connected to node {0}. Map its inputs and connect the flow routes in the canvas; this sends no API request.",
+                { 0: connected },
+              )}
+            </MessageBar>
+          )}
           {capability.inputs.required.length > 0 && (
             <details className="canvas-options-section">
               <summary>
@@ -161,7 +249,6 @@ export default function ApiIntegrations({
                 appId={appId}
                 document={document}
                 editable={editable}
-                imported={sources[key]}
                 selectedCapability={key}
                 environment={environment}
               />

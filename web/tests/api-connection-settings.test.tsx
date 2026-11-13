@@ -5,12 +5,14 @@ import type { ControlClient } from "@servinexa/api-client";
 import {
   canonicalJson,
   compileOpenApi,
+  importOpenApiOperation,
   parseJson,
   readOpenApi,
   type ConnectIntegration,
   type ExperienceDocument,
 } from "@servinexa/contracts";
 import ApiConnectionSettings from "../components/api-connection-settings";
+import ApiIntegrations from "../components/api-integrations";
 import { render } from "./render";
 import { openApiEvidence } from "../../tests/fixtures/openapi";
 
@@ -35,9 +37,10 @@ const imported = compileOpenApi(
 
 function fixture(enabled = true, selfService = false) {
   const client = {
+    templates: vi.fn(async () => ({ items: [] })),
     request: vi.fn(async (path: string) =>
       path.endsWith("/integrations")
-        ? { items: [] }
+        ? { items: [] as ConnectIntegration[] }
         : Promise.reject(new Error("Unexpected request")),
     ),
     sandboxHttpPolicy: vi.fn(async () => ({
@@ -53,14 +56,16 @@ function fixture(enabled = true, selfService = false) {
         capability: string,
         configuration: string,
         _authorized?: true,
-      ) =>
-        ({
+      ) => {
+        void _authorized;
+        return {
           id: "a".repeat(32),
           name,
           capability,
           configuration,
           mode: "http",
-        }) as ConnectIntegration,
+        } as ConnectIntegration;
+      },
     ),
     sandboxCredential: vi.fn(async () => ({ configured: true })),
     sandboxHttpTest: vi.fn(
@@ -87,6 +92,192 @@ function fixture(enabled = true, selfService = false) {
   return { client, api: client as unknown as ControlClient };
 }
 
+it("recovers saved-flow evidence, configures and explicitly tests the API, then binds new and existing nodes without redispatch", async () => {
+  const { client, api } = fixture();
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+  const compiled = compileOpenApi(specification, specification.operations[0]!);
+  let authored = importOpenApiOperation(
+    document,
+    compiled.capability,
+    compiled.connection,
+  );
+  const reloaded = JSON.parse(JSON.stringify(authored)) as ExperienceDocument;
+  const change = vi.fn((next: ExperienceDocument) => {
+    authored = next;
+  });
+  const view = render(
+    <ApiIntegrations
+      document={reloaded}
+      editable
+      onChange={change}
+      client={api}
+      appId="owned-app"
+      environment="sandbox"
+      active
+    />,
+  );
+  fireEvent.click(screen.getByText("Connection", { exact: true }));
+  expect(await screen.findByLabelText("API base URL")).toHaveValue(
+    "https://provider.test/v1",
+  );
+  await waitFor(() =>
+    expect(
+      screen.getByRole("button", { name: "Save API connection" }),
+    ).toBeEnabled(),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Save API connection" }));
+  await screen.findByText("Connection saved.");
+  const credential = screen.getByLabelText("Test API credential");
+  fireEvent.change(credential, {
+    target: { value: "synthetic-workflow-test-key" },
+  });
+  fireEvent.click(
+    screen.getByRole("button", { name: "Store test credentials" }),
+  );
+  await screen.findByText("Credentials saved.");
+  expect(credential).toHaveValue("");
+  expect(client.sandboxHttpTest).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText("Test this endpoint", { exact: true }));
+  fireEvent.change(
+    screen.getByRole("textbox", {
+      name: "Test input demo.process-decision: reference",
+    }),
+    {
+      target: { value: "TEST-WORKFLOW-123" },
+    },
+  );
+  await waitFor(() =>
+    expect(
+      screen.getByRole("button", { name: "Send real Sandbox test" }),
+    ).toBeEnabled(),
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: "Send real Sandbox test" }),
+  );
+  await screen.findByText("Test recorded.");
+  fireEvent.click(screen.getByRole("button", { name: "Connect API to node" }));
+  expect(change).toHaveBeenCalledOnce();
+  const definition = parseJson(authored.definition) as {
+    nodes: Record<string, { type: string; capability: string; inputs: object }>;
+    capability_refs: Record<string, { id: string; version: string }>;
+  };
+  const created = definition.nodes.action_1!;
+  expect(created).toMatchObject({
+    type: "action",
+    inputs: { reference: "reference" },
+  });
+  expect(definition.capability_refs[created.capability]).toEqual({
+    id: compiled.capability.id,
+    version: compiled.capability.contract_version,
+  });
+  expect(authored.api_imports).toEqual(reloaded.api_imports);
+  view.rerender(
+    <ApiIntegrations
+      document={authored}
+      editable
+      onChange={change}
+      client={api}
+      appId="owned-app"
+      environment="sandbox"
+      active
+    />,
+  );
+  fireEvent.change(screen.getByLabelText("API action node"), {
+    target: { value: "action_1" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Connect API to node" }));
+  const rebound = parseJson(authored.definition) as {
+    nodes: Record<string, unknown>;
+  };
+  expect(Object.keys(rebound.nodes)).toEqual(Object.keys(definition.nodes));
+  expect(client.sandboxHttpTest).toHaveBeenCalledOnce();
+  expect(client.sandboxCredential).toHaveBeenCalledOnce();
+  expect(JSON.stringify(authored)).not.toContain("synthetic-workflow-test-key");
+  confirm.mockRestore();
+});
+
+it("recovers from a loading failure and selects the saved connection without dispatch", async () => {
+  const { client, api } = fixture();
+  const compiled = compileOpenApi(specification, specification.operations[0]!);
+  const authored = importOpenApiOperation(
+    document,
+    compiled.capability,
+    compiled.connection,
+  );
+  const saved = {
+    id: "a".repeat(32),
+    name: "Saved endpoint",
+    mode: "http" as const,
+    capability: canonicalJson(
+      (parseJson(authored.capabilities) as unknown[])[0],
+    ),
+    configuration: canonicalJson({
+      connector: {
+        base_url: compiled.connection.baseUrl,
+        auth_type: "bearer",
+        auth_secret: "CONNECTOR_API_KEY",
+      },
+      openapi: compiled.connection.openapi,
+    }),
+  } as ConnectIntegration;
+  client.request
+    .mockRejectedValueOnce(new Error("Unavailable"))
+    .mockResolvedValue({ items: [saved] });
+  render(
+    <ApiConnectionSettings
+      client={api}
+      appId="owned-app"
+      document={authored}
+      editable
+      environment="sandbox"
+    />,
+  );
+  fireEvent.click(screen.getByText("Connection", { exact: true }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Retry loading integrations" }),
+  );
+  await waitFor(() =>
+    expect(screen.getByLabelText("Saved endpoint connection")).toHaveValue(
+      saved.id,
+    ),
+  );
+  expect(screen.getByLabelText("Test API credential")).toBeEnabled();
+  expect(screen.queryByText("Connection unavailable.")).not.toBeInTheDocument();
+  expect(client.configureHttp).not.toHaveBeenCalled();
+  expect(client.sandboxCredential).not.toHaveBeenCalled();
+  expect(client.sandboxHttpTest).not.toHaveBeenCalled();
+});
+
+it("does not let a read-only developer bind an API node or configure its connection", async () => {
+  const { api, client } = fixture();
+  const compiled = compileOpenApi(specification, specification.operations[0]!);
+  const onChange = vi.fn();
+  render(
+    <ApiIntegrations
+      document={importOpenApiOperation(
+        document,
+        compiled.capability,
+        compiled.connection,
+      )}
+      editable={false}
+      onChange={onChange}
+      client={api}
+      appId="owned-app"
+      environment="sandbox"
+      active
+    />,
+  );
+  expect(
+    screen.getByRole("button", { name: "Connect API to node" }),
+  ).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "Connect API to node" }));
+  fireEvent.click(screen.getByText("Connection", { exact: true }));
+  await waitFor(() => expect(client.sandboxHttpPolicy).toHaveBeenCalledOnce());
+  expect(screen.getByLabelText("API base URL")).toBeDisabled();
+  expect(onChange).not.toHaveBeenCalled();
+  expect(client.configureHttp).not.toHaveBeenCalled();
+  expect(client.sandboxHttpTest).not.toHaveBeenCalled();
+});
 it("saves a no-code base URL, authentication and field mapping without dispatching and keeps credentials write-only", async () => {
   const { client, api } = fixture();
   const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);

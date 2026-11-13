@@ -102,6 +102,7 @@ it("imports an OpenAPI YAML operation, local response references, authentication
       path: "/external-requests/{external_reference}",
     },
   });
+
   expect(imported.connection).toMatchObject({
     baseUrl: "https://provider.test/v1",
     auth: "bearer",
@@ -124,6 +125,27 @@ it("imports an OpenAPI YAML operation, local response references, authentication
   expect(
     JSON.parse(importOpenApiOperation(next, imported.capability).capabilities),
   ).toHaveLength(2);
+});
+
+it("preserves public import evidence during reimport and rejects a connection for another capability", () => {
+  const source = readOpenApi(yaml);
+  const imported = compileOpenApi(source, source.operations[0]!);
+  const next = importOpenApiOperation(
+    document(),
+    imported.capability,
+    imported.connection,
+  );
+  expect(importOpenApiOperation(next, imported.capability).api_imports).toEqual(
+    {
+      [imported.connection.capabilityKey]: imported.connection.openapi,
+    },
+  );
+  expect(() =>
+    importOpenApiOperation(document(), imported.capability, {
+      ...imported.connection,
+      capabilityKey: "different:1.0",
+    }),
+  ).toThrow("does not match");
 });
 
 it("imports JSON request bodies with exact int64 limits and does not weaken safety on reimport", () => {

@@ -66,7 +66,23 @@ const document = {
   definition: text(262144),
   capabilities: text(262144),
   canvas,
+  api_imports: {
+    type: "object",
+    maxProperties: 64,
+    propertyNames: { maxLength: 256 },
+    additionalProperties: body({
+      document: text(262144),
+      operation: text(4096),
+    }),
+  },
 };
+const documentBody = (extra: Record<string, unknown> = {}) =>
+  body({ ...document, ...extra }, [
+    "definition",
+    "capabilities",
+    "canvas",
+    ...Object.keys(extra),
+  ]);
 const params = (extra = false) =>
   body(extra ? { appId: identifier, id: identifier } : { appId: identifier });
 const read = <T>(request: FastifyRequest): T => request.body as T;
@@ -592,7 +608,7 @@ export async function registerControlPlane(
     }
     scoped.post(
       root + "/studio/apps/:appId/validate",
-      { schema: { params: params(), body: body(document) } },
+      { schema: { params: params(), body: documentBody() } },
       async (request) =>
         control.workspace(actor(request), ids(request).appId, () => {
           const definition = control.document(
@@ -609,7 +625,7 @@ export async function registerControlPlane(
       {
         schema: {
           params: params(),
-          body: body({ ...document, title: text(200), base_version: integer }),
+          body: documentBody({ title: text(200), base_version: integer }),
         },
       },
       async (request, reply) => {
@@ -629,8 +645,7 @@ export async function registerControlPlane(
       {
         schema: {
           params: params(true),
-          body: body({
-            ...document,
+          body: documentBody({
             title: text(200),
             base_version: integer,
             revision: integer,
@@ -745,7 +760,7 @@ export async function registerControlPlane(
     );
     scoped.post(
       root + "/connect/apps/:appId/integrations/:id/test",
-      { schema: { params: params(true), body: body(document) } },
+      { schema: { params: params(true), body: documentBody() } },
       async (request) => {
         await control.workspace(
           actor(request),
@@ -819,7 +834,7 @@ export async function registerControlPlane(
     );
     scoped.post(
       root + "/studio/apps/:appId/simulations",
-      { schema: { params: params(), body: body(document) } },
+      { schema: { params: params(), body: documentBody() } },
       async (request, reply) => {
         const result = await control.simulate(
           actor(request),

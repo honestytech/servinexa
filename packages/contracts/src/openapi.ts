@@ -445,7 +445,16 @@ export function compileOpenApi(
 export function importOpenApiOperation(
   document: ExperienceDocument,
   capability: CapabilityVersion,
+  connection?: OpenApiConnection,
 ): ExperienceDocument {
+  if (
+    connection &&
+    connection.capabilityKey !==
+      `${capability.id}:${capability.contract_version}`
+  )
+    throw new Error(
+      "The imported connection does not match this API operation.",
+    );
   const raw = parseJson(document.capabilities);
   if (!Array.isArray(raw)) throw new Error("Invalid capabilities.");
   const capabilities = raw.map(parseCapability);
@@ -505,6 +514,17 @@ export function importOpenApiOperation(
       node.confirmation_required = true;
   if (definition.schema_version === "1.0") definition.schema_version = "1.1";
   addInputVariables(definition, capability);
+  const apiImports = connection
+    ? {
+        ...document.api_imports,
+        [connection.capabilityKey]: connection.openapi,
+      }
+    : document.api_imports;
+  if (
+    apiImports &&
+    new TextEncoder().encode(canonicalJson(apiImports, false)).length > 262144
+  )
+    throw new Error("Use a smaller OpenAPI file for this connection.");
   return {
     ...document,
     definition: canonicalJson(parseExperienceDraft(definition)),
@@ -516,6 +536,7 @@ export function importOpenApiOperation(
           ),
       false,
     ),
+    ...(apiImports ? { api_imports: apiImports } : {}),
   };
 }
 

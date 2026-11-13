@@ -98,7 +98,11 @@ export default function OpenApiImport({
                 )!;
                 const imported = compileOpenApi(source, operation);
                 onImport(
-                  importOpenApiOperation(document, imported.capability),
+                  importOpenApiOperation(
+                    document,
+                    imported.capability,
+                    imported.connection,
+                  ),
                   imported.connection,
                 );
                 setNotice("Imported. Map required inputs before testing.");
