@@ -43,7 +43,9 @@ been deployed to the live installation.
 4. Choose **3. Connect to flow** and select an existing **API action node**, or **Create a new API action node**.
    Optionally choose **Connect from** to redirect an existing route, then choose
    **Connect API to node**. Missing mapped required inputs can receive collection
-   steps automatically; inputs already supplied upstream are not collected again.
+   steps automatically. A new API node continues to that route's previous target;
+   the existing downstream flow is not disconnected. Collection
+   steps are not added for inputs already supplied upstream.
    Compatible outputs are mapped to flow variables. Use **Edit node mappings and routes**
    to review inputs, outputs, success and failure routes.
    Save and validate the flow before publishing or starting a real workflow.

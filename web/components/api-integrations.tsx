@@ -333,6 +333,12 @@ export default function ApiIntegrations({
                       JSON.stringify([route.source, route.key]) === incoming,
                   );
                   if (route) {
+                    if (!existing && route.target && route.target !== added.id)
+                      linked = editCanvas(linked, (flow) => {
+                        const node = flow.nodes[added.id];
+                        if (node?.type === "action")
+                          node.success = route.target!;
+                      });
                     linked = connectStep(
                       linked,
                       route.source,

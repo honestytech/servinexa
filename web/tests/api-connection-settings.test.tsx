@@ -392,6 +392,7 @@ it.each([true, false])(
     );
     expect(change).toHaveBeenCalledOnce();
     const flow = parseExperienceDraft(parseJson(authored.definition));
+    expect(flow.nodes.action_1).toMatchObject({ success: "decide" });
     expect(
       Object.values(flow.nodes).filter((node) => node.type === "collect"),
     ).toHaveLength(supplied ? 1 : 2);
