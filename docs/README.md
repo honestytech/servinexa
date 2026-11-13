@@ -23,6 +23,14 @@ behavior; dated proposals are not evidence of deployment or provider approval.
 | [Native Twilio WhatsApp](native-whatsapp-production.md)                              | Signed BSP ingress, exact market/publication approval, bound confirmation and durable replay |
 | [Runtime journal retention](runtime-journal-retention.md)                           | Explicit market policies, holds, bounded terminal-preview deletion and permanent replay fences |
 
+## Repository-only acceptance testing
+
+- [Full-system human UAT plan](uat-test-plan.md): manual scenarios, gates, evidence and sign-off.
+- [UAT execution tracker](uat-execution-tracker.md): case results, coverage owners, blockers, defects and retests.
+
+Keep actual run records in `docs/uat-runs/<run-id>.md` and commit result updates.
+These documents are not published on the public website.
+
 ## Enterprise direction
 
 [Enterprise ecosystem roadmap](enterprise-roadmap.md): required platform,

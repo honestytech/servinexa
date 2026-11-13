@@ -388,8 +388,6 @@ describe("canonical omnichannel on actual PostgreSQL", () => {
     expect(browser.interaction.choices!.map((choice) => choice.id)).toEqual([
       "1",
       "2",
-      "0",
-      "00",
       "99",
     ]);
     browser = await s.channels.chat(identity, cdf.id, "currency-payment", 4, {

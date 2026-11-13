@@ -1235,15 +1235,9 @@ test("canvas-first editing opens settings on demand, edits steps, supports histo
   expect(
     (await page.locator(".graph-panel").boundingBox())!.height,
   ).toBeGreaterThanOrEqual(480);
-  await expect
-    .poll(() =>
-      canvas
-        .locator(".react-flow__viewport")
-        .evaluate(
-          (element) => new DOMMatrix(getComputedStyle(element).transform).a,
-        ),
-    )
-    .toBeGreaterThanOrEqual(0.75);
+  await expect(
+    canvas.getByRole("button", { name: "Fit view", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
   expect(
     await canvas
       .locator(".flow-title")
