@@ -53,14 +53,14 @@ the correct read-only database identity, rejection of a no-op write probe, the
 loopback-only listener and preservation of the disk floor. These checks are not
 permission to inspect or export real customer records for UAT.
 
-## Unreleased controls and activation boundaries
+## Controls and activation boundaries
 
 The optional controls below remain disabled in the accepted installation.
 The latest website and Studio release preserves the approved Sandbox usage,
 HTTP-test schemas and Runtime indexes. It activates no additional schema,
 protected configuration, listener or provider.
 
-### Browser login restoration (source only, not deployed)
+### Browser login restoration (deployed)
 
 For configured HTTPS Google/customer-email sessions, auth/config advertises
 `session_restore:true`. A successful same-origin browser login sets a portal-specific
@@ -79,8 +79,11 @@ Expired/revoked/invalid sessions clear only that portal's cookie and require log
 Temporary infrastructure failures do not erase a potentially valid cookie.
 Explicit portal logout revokes its saved session and clears its cookie; refreshing
 after logout does not restore access. Existing fixture-only and legacy sign-in
-paths remain unchanged. This behavior needs a normal approved application release;
-installing the inspection service does not deploy it.
+paths remain unchanged. This behavior is included in accepted release
+`20261113T174820Z-managed-gateway`. Exact-image desktop/mobile checks verified
+secure-cookie restoration without JavaScript credential persistence; live
+acceptance verified the advertised restore capability and rejection of anonymous
+and cross-site restore requests. No real Google account was authenticated.
 
 ### Optional customer email-code sign-in (not activated)
 
@@ -289,13 +292,23 @@ The actual installation is **Debian 12 / Linux AMD64** on GCP VM `airtel-4308`,
 project `airtel-vas`, zone `africa-south1-b`. It is not the proposed Cloud Run
 architecture and is not a Git checkout.
 
-**Accepted release:** `20261112T231500Z-public-studio-website` (2026-11-12 UTC),
-from qualified application source `d3b7ad7837e7820d91e1149d49c9cd3b207262da`.
-All three CI gates passed in run `43329918293`, against validation commit
-`e1b06d69e4f05d71588a1ddf2e9b206ca8ca0439`. That follow-up changes only the
-public browser tests; its exact patch is retained with the source snapshot.
-Studio was rebuilt for Linux AMD64; the unchanged API and Operator binaries
-from `20261112T214500Z-usage-availability` were retained under the new release tag.
+**Accepted release:** `20261113T174820Z-managed-gateway` (2026-11-13 UTC),
+from qualified application source `76927c3842af8fc85f59eac436516367b24bf3ae`.
+All three CI gates passed in run `43471376794` against that exact commit.
+API, Studio and Operator were all rebuilt for Linux AMD64 from a pristine
+committed-source archive. Exact-image secure-session reload, existing authoring
+workflows and desktop/mobile public pages passed before acceptance. A fresh
+protected backup was restored in an isolated container; its inspector ACLs used
+an isolated non-login role placeholder, without copying inspector credentials
+or changing the production role. Existing schemas, keys and records were verified.
+The prior `20261112T231500Z-public-studio-website` release and images are retained
+for rollback. Unused Docker build cache was cleared by the operator; retained
+images, database volumes, releases and backups were not pruned. After acceptance,
+available disk was 13,463,056 KiB, above the required 8 GiB reserve.
+
+Browser-session restoration is now deployed. The managed HTTPS/XML-RPC gateway
+routing foundation is included in the API image, but native USSD and provider
+activation remain disabled; no operator, shortcode or live route was activated.
 
 The public website now has dedicated use-cases, platform, channels, pricing,
 FAQ and credits pages. `/docs/menu-studio` provides a 13-chapter English/French
@@ -348,7 +361,7 @@ explicit consent; the ordinary phone simulator remains simulation-only.
 
 Existing business records, database container/volume, deployment identity,
 existing keys and configuration values, ingress and unrelated services were
-preserved. The prior `20261112T214500Z-usage-availability` release and its loaded
+preserved. The prior `20261112T231500Z-public-studio-website` release and its loaded
 images remain available for application rollback using the unchanged protected
 environment. Release checks allow only the normal Sandbox minute-window timestamp
 to advance; all usage totals, request counts and other business records remain
@@ -512,7 +525,7 @@ shape is [`.env.servinexa.example`](../.env.servinexa.example).
 Do not copy example placeholders over the installed configuration.
 
 The current release manifest, `source-snapshot.tar.gz`, `qualification.json` and
-`deployment-acceptance.json` retain the pristine `64c2b93` build context, actual
+`deployment-acceptance.json` retain the pristine `76927c3` build context, actual
 image qualification and rollout evidence. `public-acceptance.json` records the
 live browser checks. Historical homepage manifests retain their original
 narrow build contexts. New billing, phone, provider and hybrid source is shipped

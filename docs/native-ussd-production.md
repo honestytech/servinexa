@@ -100,7 +100,9 @@ existing sessions and receipt replay as well as new requests. Mapping another
 shortcode requires actual operator routing and a separately reviewed connection;
 it does not inherit an allocation from the gateway's credential asset key.
 
-This is a source-only gateway-routing foundation. Real-SIM Trial execution,
+This gateway-routing foundation is included in accepted release
+`20261113T174820Z-managed-gateway`, from source `76927c3`, but native USSD,
+provider onboarding and managed carrier routes remain disabled. Real-SIM Trial execution,
 operator-specific total/idle limits, operator cost schedules and full
 commercial/support lifecycle remain separate increments; the current native
 session TTL is unchanged. No schema migration, credential copying or live
