@@ -17,7 +17,8 @@ The verified upstream release archive SHA256 is
 Access is **owner-only, through SSH**:
 
 ```sh
-ssh -F <approved-ssh-config> -N -o ExitOnForwardFailure=yes \
+ssh -F <approved-ssh-config> -N -o ClearAllForwardings=no \
+  -o ExitOnForwardFailure=yes \
   -L 127.0.0.1:8088:127.0.0.1:8088 servinexa-approved
 ```
 
@@ -548,8 +549,11 @@ handoff before real authentication, not a successful real Google account login.
 Pushing `main` **does not deploy the VM**.
 
 Transfer and qualification work folders are
-`/home/contact/servinexa-stage-<release-id>/`. They retain the application bundle,
+`/home/contact/servinexa/stage-<release-id>/`. They retain the application bundle,
 deployment scripts, release manifest/checksums and qualification/acceptance logs.
+The parent directory is owner-only and also holds the Servinexa SSH setup helper.
+Older evidence/scripts may record their original absolute staging paths; preserve
+that historical evidence and review paths before reusing an archived script.
 Prepared release trees live in `/opt/servinexa/releases/<release-id>/`.
 After acceptance, `/opt/servinexa/current` points to the accepted release tree.
 Persistent protected configuration and shared files stay in

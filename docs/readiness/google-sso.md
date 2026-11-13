@@ -398,7 +398,8 @@ Recorded local results:
 - At that acceptance, `/opt/servinexa/current` pointed to the Google release;
   its current target is owned by the [OS guide](../deployment.md). Sanitized resource,
   imported-image and public acceptance evidence is retained in
-  `/home/contact/servinexa-stage-20261109T183623Z-google-sso/`.
+  `/home/contact/servinexa/stage-20261109T183623Z-google-sso/`
+  (relocated from its original home-level staging directory; evidence unchanged).
 - After deployment, the user completed the real Google Admin sign-in. A
   read-only session-count check confirmed an active approved operator session;
   this is distinct from the earlier intercepted handoff checks.
