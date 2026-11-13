@@ -8,12 +8,12 @@ import {
 } from "node:fs";
 import { isAbsolute } from "node:path";
 import { parseJson } from "@servinexa/contracts";
-import type { NativeUssdConnection } from "./native-ussd.js";
+import type { CustomerOwnedUssdConnection } from "./native-ussd.js";
 import { commercialMarketScope } from "./commercial-policy.js";
 import { EgressPolicy } from "../infrastructure/http-egress.js";
 
 export interface NativeWhatsAppConnection extends Omit<
-  NativeUssdConnection,
+  CustomerOwnedUssdConnection,
   "service_key"
 > {
   account_sid: string;

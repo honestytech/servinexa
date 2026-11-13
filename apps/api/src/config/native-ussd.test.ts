@@ -12,10 +12,15 @@ import { describe, expect, it } from "vitest";
 import {
   nativeUssd,
   nativeUssdConfiguration,
+  type CustomerOwnedUssdConnection,
+  type NativeUssdConnection,
   type NativeUssdConfiguration,
+  type NativeUssdGateway,
 } from "./native-ussd.js";
 
-const configuration = (): NativeUssdConfiguration => ({
+const configuration = (): NativeUssdConfiguration & {
+  connections: CustomerOwnedUssdConnection[];
+} => ({
   schema_version: 1,
   connections: [
     {
@@ -45,6 +50,31 @@ const configuration = (): NativeUssdConfiguration => ({
     },
   ],
 });
+const managedConfiguration = (): NativeUssdConfiguration & {
+  gateways: NativeUssdGateway[];
+  connections: Extract<NativeUssdConnection, { gateway_id: string }>[];
+} => {
+  const source = configuration().connections[0]!;
+  const { provider_connection_id, provider_revision, ...route } = source;
+  return {
+    schema_version: 2,
+    gateways: [
+      {
+        id: "owned.gateway",
+        operator_id: "synthetic.operator",
+        tenant_id: source.tenant_id,
+        application_id: source.application_id,
+        provider_connection_id,
+        provider_revision,
+        service_key: source.service_key,
+        approval_ref: source.approval_ref,
+        approved_at: source.approved_at,
+        expires_at: source.expires_at,
+      },
+    ],
+    connections: [{ ...route, gateway_id: "owned.gateway" }],
+  };
+};
 
 describe("protected native USSD configuration", () => {
   it("defaults to disabled and requires deployment-specific approval and an owner-private canonical file", () => {
@@ -181,5 +211,82 @@ describe("protected native USSD configuration", () => {
         connections: [{ ...source.connections[0]!, service_key: "779\n" }],
       }),
     ).toThrow();
+  });
+  it("routes different customer shortcodes through one managed gateway while retaining customer-owned connections", () => {
+    const source = managedConfiguration();
+    source.connections.push(
+      {
+        ...source.connections[0]!,
+        tenant_id: "other",
+        binding_id: "f".repeat(32),
+        service_key: "780",
+      },
+      {
+        ...configuration().connections[0]!,
+        binding_id: "1".repeat(32),
+        provider_connection_id: "2".repeat(32),
+      },
+    );
+    const parsed = nativeUssdConfiguration(source);
+    source.gateways![0]!.operator_id = "changed";
+    expect(parsed.connections).toHaveLength(3);
+    expect(parsed.gateways![0]!.operator_id).toBe("synthetic.operator");
+  });
+  it("rejects dangling or ambiguous managed routes and mixed authentication scopes", () => {
+    const source = managedConfiguration();
+    const gateway = source.gateways![0]!;
+    const route = source.connections[0]!;
+    for (const invalid of [
+      { ...source, schema_version: 1 },
+      { ...source, gateways: undefined },
+      { ...source, gateways: [gateway, gateway] },
+      {
+        ...source,
+        gateways: [gateway, { ...gateway, id: "duplicate.credential" }],
+      },
+      {
+        ...source,
+        gateways: [{ ...gateway, credential: "not-allowed-in-configuration" }],
+      },
+      {
+        ...source,
+        gateways: [{ ...gateway, expires_at: 1000 + 31 * 86400 }],
+      },
+      { ...source, connections: [{ ...route, gateway_id: "missing" }] },
+      {
+        ...source,
+        connections: [
+          route,
+          { ...route, tenant_id: "other", binding_id: "f".repeat(32) },
+        ],
+      },
+      {
+        ...source,
+        connections: [
+          {
+            ...route,
+            provider_connection_id: "e".repeat(32),
+            provider_revision: 2,
+          },
+        ],
+      },
+    ])
+      expect(() => nativeUssdConfiguration(invalid)).toThrow();
+  });
+  it("allows the same shortcode only in independently authenticated gateway namespaces", () => {
+    const source = managedConfiguration();
+    source.gateways!.push({
+      ...source.gateways![0]!,
+      id: "other.gateway",
+      operator_id: "other.operator",
+      provider_connection_id: "f".repeat(32),
+    });
+    source.connections.push({
+      ...source.connections[0]!,
+      gateway_id: "other.gateway",
+      tenant_id: "other",
+      binding_id: "1".repeat(32),
+    });
+    expect(nativeUssdConfiguration(source).connections).toHaveLength(2);
   });
 });

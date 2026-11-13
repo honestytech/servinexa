@@ -67,7 +67,7 @@ import { fixtureUrl } from "./support.js";
 describe("scoped production Web Chat on owned PostgreSQL", () => {
   let fixture: Awaited<ReturnType<typeof controlSystem>>,
     system: ReturnType<typeof createProductionPlatform>;
-  let seedActor: ControlIdentity;
+  let seedActor: ControlIdentity, otherSeedActor: ControlIdentity;
   let binding: ChannelBinding,
     mockBinding: ChannelBinding,
     appId: string,
@@ -413,6 +413,7 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
     );
     const actor = await fixture.identity.verify(CONTROL_TOKENS.admin);
     seedActor = actor;
+    otherSeedActor = await fixture.identity.verify(CONTROL_TOKENS.outsider);
     appId = (
       await fixture.control.createApplication(
         actor,
@@ -625,7 +626,7 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
       await enhanced.app.close();
     }
   });
-  it("authenticates native carrier scope before trusting a phone and runs confirmed real HTTPS once across restart", async () => {
+  it("authenticates customer-owned and managed native gateways with tenant-scoped routing and real HTTPS replay safety", async () => {
     const server = await httpsFixture(true);
     const http = httpSystem(fixture.schema, server.origin, "POST", "bearer", {
       fixtureCertificate: server.certificate!,
@@ -756,7 +757,7 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
         approved_at: now - 60,
         expires_at: now + 500,
       };
-      const marketCatalog = commercialPolicyConfiguration({
+      const marketDocument = {
         schema_version: 2,
         assignments: [
           {
@@ -793,22 +794,28 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
             },
           },
         ],
-      }).marketCatalog!;
+      };
+      const marketCatalog =
+        commercialPolicyConfiguration(marketDocument).marketCatalog!;
       // Only this owned test constructor accepts the fixture's private TLS pin.
       vi.stubEnv("NODE_ENV", "test");
       vi.stubEnv("CONNECTOR_NATIVE_OWNED_TEST", HTTPS_SECRET);
       let nativeService = empty.ussd;
       let nativeReady = empty.ready;
-      const make = () => {
+      let carrierNow = now;
+      const make = (
+        selectedConfiguration = configuration,
+        selectedMarketCatalog = marketCatalog,
+      ) => {
         const native = createNativeUssd({
           pool: fixture.pool,
           control: system.control,
           production: system.production,
-          configuration,
+          configuration: selectedConfiguration,
           key: executionKey,
-          clock: () => now,
+          clock: () => carrierNow,
           fixtureCertificate: server.certificate!,
-          marketCatalog,
+          marketCatalog: selectedMarketCatalog,
         });
         nativeService = native.ussd;
         nativeReady = native.ready;
@@ -905,6 +912,297 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
       });
       expect(simulate.statusCode).toBe(403);
       expect(simulate.json()).toEqual({ error: "TRUSTED_CARRIER_REQUIRED" });
+      const otherAppId = (
+        await fixture.control.createApplication(
+          otherSeedActor,
+          "Other managed gateway customer",
+          "",
+          "production",
+        )
+      ).id;
+      const otherDraft = await fixture.control.saveDraft(
+        otherSeedActor,
+        otherAppId,
+        {
+          definition: canonicalJson({
+            schema_version: "1.1",
+            id: "synthetic.other-gateway",
+            name: "Other managed customer",
+            entry: "end",
+            default_locale: "en",
+            messages: { end: "Other managed customer service." },
+            variables: {},
+            capability_refs: {},
+            nodes: { end: { type: "end", message: "end" } },
+          }),
+          capabilities: "[]",
+          title: "Other managed gateway",
+          base_version: 0,
+          canvas: { positions: {}, names: {} },
+        },
+      );
+      const otherVersion = await fixture.control.publish(
+        otherSeedActor,
+        otherAppId,
+        otherDraft.id,
+        otherDraft.revision,
+      );
+      const otherAdmin = await system.control.options.identity.verify(
+        tokens.outsider,
+      );
+      const otherBinding = await empty.ussd.bind(otherAdmin, otherAppId, {
+        name: "Other managed shortcode",
+        service_key: "780",
+        version_id: otherVersion.id,
+      });
+      const otherApproval = (path: string, payload: object) =>
+        system.app.inject({
+          method: "POST",
+          url: "/control/api/platform/tenants/other/" + path,
+          headers: { authorization: "Bearer " + tokens.operator },
+          payload,
+        });
+      await fixture.pool.query(
+        `INSERT INTO customer_onboarding(customer_id,profile,status,revision,updated_at)
+         VALUES('other',$1,'draft',1,$2)`,
+        [JSON.stringify({ ...profile, name: "Other synthetic business" }), now],
+      );
+      expect(
+        (
+          await otherApproval("workspace-approval", {
+            revision: 0,
+            state: "approved",
+            reference: "synthetic-other-gateway-workspace",
+            expires_at: now + 1200,
+            reason: "Synthetic external workspace approval",
+          })
+        ).statusCode,
+      ).toBe(200);
+      const customerRoute = configuration.connections[0]!;
+      if (customerRoute.gateway_id !== undefined)
+        throw new Error("Customer-owned test connection required");
+      const { provider_connection_id, provider_revision, ...route } =
+        customerRoute;
+      const managedConfiguration: NativeUssdConfiguration = {
+        schema_version: 2,
+        gateways: [
+          {
+            id: "owned.gateway",
+            operator_id: "synthetic.operator",
+            tenant_id: "default",
+            application_id: appId,
+            provider_connection_id,
+            provider_revision,
+            service_key: "779",
+            approval_ref: "synthetic-managed-gateway-approval",
+            approved_at: now - 1,
+            expires_at: now + 100,
+          },
+        ],
+        connections: [
+          { ...route, gateway_id: "owned.gateway" },
+          {
+            ...route,
+            gateway_id: "owned.gateway",
+            tenant_id: "other",
+            application_id: otherAppId,
+            binding_id: otherBinding.id,
+            version_id: otherVersion.id,
+            fingerprint: digest({
+              binding: otherBinding,
+              version: otherVersion,
+            }),
+            service_key: "780",
+            integrations: [],
+            grants: [],
+            secrets: [],
+          },
+        ],
+      };
+      const managedMarketCatalog = commercialPolicyConfiguration({
+        ...marketDocument,
+        assignments: [
+          ...marketDocument.assignments,
+          {
+            tenant_id: "other",
+            application_id: otherAppId,
+            environment: "production",
+            profile_id: "synthetic-CD",
+          },
+        ],
+      }).marketCatalog!;
+      const managedApp = make(managedConfiguration, managedMarketCatalog);
+      await nativeReady();
+      const managedFields = { SESSION_ID: "owned-shared-gateway-session" };
+      const managedStart = await send(managedApp, 0, "", secret, managedFields);
+      expect(managedStart.body).toContain("category");
+      await expect(
+        nativeService.process(carrierBinding.id, fields),
+      ).rejects.toMatchObject({ message: "Unknown USSD short code" });
+      expect(
+        (
+          await send(managedApp, 0, "", secret, {
+            ...managedFields,
+            SERVICE_KEY: "780",
+          })
+        ).statusCode,
+      ).toBe(403);
+      expect(
+        (
+          await otherApproval("production", {
+            revision: 0,
+            state: "active",
+            reason: "Synthetic exact shortcode release reviewed",
+            evidence_ref: "synthetic-other-gateway-release",
+            expires_at: now + 600,
+            grants: [
+              { binding_id: otherBinding.id, version_id: otherVersion.id },
+            ],
+          })
+        ).statusCode,
+      ).toBe(200);
+      const otherStart = await send(managedApp, 0, "", secret, {
+        ...managedFields,
+        SERVICE_KEY: "780",
+      });
+      expect(otherStart.body).toContain("Other managed customer service.");
+      expect(
+        (
+          await fixture.pool.query(
+            "SELECT tenant_id FROM connect_ussd_sessions WHERE binding_id=$1",
+            [otherBinding.id],
+          )
+        ).rows,
+      ).toEqual([{ tenant_id: "other" }]);
+      const restartedManagedApp = make(
+        managedConfiguration,
+        managedMarketCatalog,
+      );
+      expect(
+        (await send(restartedManagedApp, 0, "", secret, managedFields)).body,
+      ).toBe(managedStart.body);
+      expect(
+        (
+          await send(restartedManagedApp, 0, "", secret, {
+            ...managedFields,
+            SERVICE_KEY: "780",
+          })
+        ).body,
+      ).toBe(otherStart.body);
+      expect(
+        (
+          await send(managedApp, 0, "", secret, {
+            ...managedFields,
+            SERVICE_KEY: "781",
+          })
+        ).body,
+      ).toContain("Unknown USSD short code");
+      expect(
+        (
+          await managedApp.inject({
+            method: "POST",
+            url: "/api/v1/ussd/endpoint",
+            headers: {
+              authorization: "Bearer wrong-synthetic-carrier",
+              "content-type": "application/xml",
+            },
+            payload: "<malformed",
+          })
+        ).statusCode,
+      ).toBe(401);
+      const independentBinding = await empty.ussd.bind(admin, appId, {
+        name: "Independent customer-owned shortcode",
+        service_key: "780",
+        version_id: version.id,
+      });
+      const independentConnection = randomBytes(16).toString("hex");
+      const independentSecret =
+        "owned-independent-carrier-" + randomBytes(24).toString("hex");
+      await provider.save(admin, appId, independentConnection, {
+        revision: 0,
+        name: "Independent customer-owned carrier",
+        provider: "ussd_xmlrpc",
+        assets: { service_key: "780" },
+        provider_reference: "synthetic-independent-carrier-contract",
+        provider_approved: true,
+        expires_at: now + 1000,
+      });
+      await provider.credential(
+        admin,
+        appId,
+        independentConnection,
+        1,
+        "gateway_secret",
+        independentSecret,
+      );
+      expect(
+        (
+          await activate({
+            revision: 1,
+            grants: [
+              { binding_id: carrierBinding.id, version_id: version.id },
+              { binding_id: independentBinding.id, version_id: version.id },
+            ],
+          })
+        ).statusCode,
+      ).toBe(200);
+      const mixedApp = make(
+        {
+          ...managedConfiguration,
+          connections: [
+            ...managedConfiguration.connections,
+            {
+              ...customerRoute,
+              binding_id: independentBinding.id,
+              fingerprint: digest({ binding: independentBinding, version }),
+              service_key: "780",
+              provider_connection_id: independentConnection,
+              provider_revision: 2,
+            },
+          ],
+        },
+        managedMarketCatalog,
+      );
+      await nativeReady();
+      expect(
+        (
+          await send(mixedApp, 0, "", secret, {
+            ...managedFields,
+            SERVICE_KEY: "780",
+          })
+        ).body,
+      ).toBe(otherStart.body);
+      const independentStart = await send(mixedApp, 0, "", independentSecret, {
+        ...managedFields,
+        SERVICE_KEY: "780",
+      });
+      expect(independentStart.body).toContain("category");
+      expect(
+        (
+          await send(mixedApp, 0, "", independentSecret, {
+            ...managedFields,
+            SERVICE_KEY: "779",
+          })
+        ).body,
+      ).toContain("Unknown USSD short code");
+      const ambiguousApp = make(
+        {
+          ...managedConfiguration,
+          connections: [
+            managedConfiguration.connections[1]!,
+            configuration.connections[0]!,
+          ],
+        },
+        managedMarketCatalog,
+      );
+      expect(
+        (await send(ambiguousApp, 0, "", secret, managedFields)).statusCode,
+      ).toBe(401);
+      carrierNow = now + 100;
+      expect(
+        (await send(managedApp, 0, "", secret, managedFields)).statusCode,
+      ).toBe(401);
+      carrierNow = now;
       await provider.save(admin, appId, connection, {
         revision: 2,
         name: "Revoked native carrier",
@@ -915,6 +1213,22 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
         expires_at: now + 1000,
       });
       expect((await send(app, 3, "1")).statusCode).toBe(401);
+      expect(
+        (
+          await send(managedApp, 0, "", secret, {
+            ...managedFields,
+            SERVICE_KEY: "780",
+          })
+        ).statusCode,
+      ).toBe(401);
+      expect(
+        (
+          await send(mixedApp, 0, "", independentSecret, {
+            ...managedFields,
+            SERVICE_KEY: "780",
+          })
+        ).body,
+      ).toBe(independentStart.body);
       expect(server.requests).toHaveLength(1);
     } finally {
       vi.stubEnv("NODE_ENV", "production");

@@ -22,6 +22,8 @@ import { productionPublication } from "../application/production.js";
 import type {
   NativeUssdConfiguration,
   NativeUssdConnection,
+  NativeUssdCredentialSource,
+  NativeUssdGateway,
 } from "../config/native-ussd.js";
 import type { CarrierIdentity } from "../http/ussd.js";
 import { PostgresProviderSecrets } from "./provider-secrets.js";
@@ -61,10 +63,28 @@ export function createNativeUssd(options: {
   const providers = new PostgresProviderSecrets(pool, key, clock);
   const journal = new PostgresInvocationJournal(pool);
   const connections = structuredClone(configuration.connections);
+  const gateways = new Map(
+    (configuration.gateways ?? []).map((gateway) => [
+      gateway.id,
+      structuredClone(gateway),
+    ]),
+  );
   const credentials = new Set<string>();
+  const activeGateway = (gateway: NativeUssdGateway) => {
+    if (clock() < gateway.approved_at || clock() >= gateway.expires_at)
+      throw new ControlRejected(403, "NATIVE_USSD_GATEWAY_APPROVAL_EXPIRED");
+  };
+  const gatewayFor = (item: NativeUssdConnection) => {
+    const gateway = gateways.get(item.gateway_id ?? "");
+    if (!gateway)
+      throw new ControlRejected(403, "NATIVE_USSD_GATEWAY_UNAVAILABLE");
+    activeGateway(gateway);
+    return gateway;
+  };
   const active = (item: NativeUssdConnection) => {
     if (clock() < item.approved_at || clock() >= item.expires_at)
       throw new ControlRejected(403, "NATIVE_USSD_APPROVAL_EXPIRED");
+    if (item.gateway_id) gatewayFor(item);
     if (!options.marketCatalog)
       throw new ControlRejected(503, "COMMERCIAL_POLICY_UNCONFIGURED");
     options.marketCatalog.assertEligible(
@@ -120,7 +140,7 @@ export function createNativeUssd(options: {
     );
     return result;
   };
-  const credential = (item: NativeUssdConnection) =>
+  const resolveCredential = (item: NativeUssdCredentialSource) =>
     providers.resolve(
       {
         tenant: item.tenant_id,
@@ -132,6 +152,8 @@ export function createNativeUssd(options: {
       "gateway_secret",
       { provider: "ussd_xmlrpc", assets: { service_key: item.service_key } },
     );
+  const credential = (item: NativeUssdConnection) =>
+    resolveCredential(item.gateway_id === undefined ? item : gatewayFor(item));
   const executorFor = (item: NativeUssdConnection, pinned: UssdPublication) => {
     const raw = parseJson(pinned.version.capabilities);
     if (!Array.isArray(raw))
@@ -178,7 +200,21 @@ export function createNativeUssd(options: {
         throw new UssdFault(401, "Authentication required", 401);
       const supplied = createHash("sha256").update(header.slice(7)).digest();
       const matches: string[] = [];
+      for (const gateway of gateways.values()) {
+        try {
+          activeGateway(gateway);
+          const expected = createHash("sha256")
+            .update(await resolveCredential(gateway))
+            .digest();
+          credentials.add(expected.toString("hex"));
+          if (timingSafeEqual(supplied, expected))
+            matches.push("gateway:" + gateway.id);
+        } catch {
+          /* An unavailable or revoked gateway cannot authenticate. */
+        }
+      }
       for (const item of connections) {
+        if (item.gateway_id) continue;
         try {
           active(item);
           const expected = createHash("sha256")
@@ -247,7 +283,9 @@ export function createNativeUssd(options: {
       resolve: async (binding, serviceKey) => {
         const item = connections.find(
           (item) =>
-            item.binding_id === binding && item.service_key === serviceKey,
+            (item.gateway_id
+              ? "gateway:" + item.gateway_id === binding
+              : item.binding_id === binding) && item.service_key === serviceKey,
         );
         if (!item) return undefined;
         return publication(item);
