@@ -356,10 +356,12 @@ export function navigationFor(experience: ExperienceDefinition, id: string) {
   return {
     history_return: !!(
       interactive &&
+      id !== experience.entry &&
       (node.navigation?.history_return ?? experience.navigation.history_return)
     ),
     main_menu_return: !!(
       interactive &&
+      id !== experience.entry &&
       (node.navigation?.main_menu_return ??
         experience.navigation.main_menu_return)
     ),

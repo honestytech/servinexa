@@ -216,8 +216,6 @@ describe("JobAlert shared-menu example", () => {
     expect(menu(start).choices.map((item) => item.id)).toEqual([
       "1",
       "2",
-      "0",
-      "00",
       "99",
     ]);
     const selected = validity(engine, "navigation", "1");
@@ -312,23 +310,37 @@ describe("JobAlert shared-menu example", () => {
           ]);
         }
   });
-  it("offers configurable navigation at every interactive step, including entry, without graph branches", () => {
+  it("omits entry return shortcuts while preserving Goodbye and later-step navigation", () => {
     const source = definition(),
       engine = new TransitionEngine(source);
     let outcome = engine.initialize({ execution_id: "all-navigation" });
+    for (const choice of ["0", "00"])
+      expect(select(engine, outcome, choice)).toMatchObject({
+        status: "error",
+        state: state(outcome),
+      });
     for (const next of ["1", "1", "1", "1"]) {
+      const entry = state(outcome).current_node === source.entry;
       expect(
         menu(outcome)
-          .choices.slice(-3)
+          .choices.filter((choice) => ["0", "00", "99"].includes(choice.id))
           .map((choice) => choice.id),
-      ).toEqual(["0", "00", "99"]);
+      ).toEqual(entry ? ["99"] : ["0", "00", "99"]);
       expect(select(engine, outcome, "99")).toMatchObject({
         status: "completed",
         state: { current_node: "goodbye" },
       });
-      expect(select(engine, outcome, "00")).toMatchObject({
-        state: { current_node: "currency", history: [] },
-      });
+      if (!entry) {
+        const returned = select(engine, outcome, "00");
+        expect(returned).toMatchObject({
+          state: { current_node: "currency", history: [] },
+        });
+        expect(menu(returned).choices.map((choice) => choice.id)).toEqual([
+          "1",
+          "2",
+          "99",
+        ]);
+      }
       outcome = select(engine, outcome, next);
     }
     const welcome = source.nodes.welcome!;

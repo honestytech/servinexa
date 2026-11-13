@@ -32,6 +32,7 @@ import { registerPhoneVerification } from "./phone-verification.js";
 import { registerApplicationOffboarding } from "./application-offboarding.js";
 import { registerHybridUsage } from "./hybrid-usage.js";
 import { registerHybridOffline } from "./hybrid-offline.js";
+import { registerEmailAuth } from "./email-auth.js";
 
 const root = "/control/api";
 const text = (maxLength: number, minLength = 1) => ({
@@ -100,6 +101,7 @@ export async function registerControlPlane(
     reply.header("Cache-Control", "no-store");
     return payload;
   });
+  registerEmailAuth(app, control.options.identity, local.emailAuth);
   app.get(root + "/auth/config", async (request) => {
     const query = request.query as { portal?: string };
     if (

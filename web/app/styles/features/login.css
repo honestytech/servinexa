@@ -140,6 +140,64 @@
   padding: 13px 14px;
   font-size: var(--text-base);
 }
+.login-form .google-sign-in-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 1px solid #747775;
+  border-radius: 4px;
+  background: #fff;
+  color: #1f1f1f;
+  font-family: "Google Sans", Arial, sans-serif;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+  cursor: pointer;
+}
+.login-form .google-sign-in-button:hover:not(:disabled) {
+  background: #f2f2f2;
+}
+.login-form .google-sign-in-button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.google-sign-in-button img {
+  flex-shrink: 0;
+}
+.login-divider {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  margin: 20px 0;
+  color: var(--muted);
+}
+.login-divider::before,
+.login-divider::after {
+  content: "";
+  flex: 1;
+  border-top: 1px solid var(--border);
+}
+.email-sign-in {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+.email-sign-in p {
+  overflow-wrap: anywhere;
+}
+.email-code-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+}
 .fui-FluentProvider .login-submit {
   margin-top: 9px;
   padding: 14px;

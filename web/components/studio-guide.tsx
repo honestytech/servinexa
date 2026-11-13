@@ -311,6 +311,11 @@ export default function StudioGuide() {
                   "The canvas shows steps and their routes. Each step has a type icon before its name. The entry marker identifies where a conversation starts; it is not a sixth node type.",
                 )}
               </p>
+              <p>
+                {t(
+                  "Studio opens in Fit view. The entry step does not offer Back (0) or Main menu (00); these shortcuts are available on later steps when enabled.",
+                )}
+              </p>
               <Steps
                 items={[
                   "Use the add-step control to choose a node type. Give every step a meaningful name, such as Welcome, Choose offer or Review request.",
@@ -608,7 +613,7 @@ export default function StudioGuide() {
               />
               <p>
                 {t(
-                  "Applied working changes can recover after session expiry and Google sign-in in the same browser tab for up to 24 hours, only after the same author, workspace and application are authorized again. Unapplied editor text, credentials and simulator state are not recovered. Explicit sign-out or confirmed discard clears recovery. This is not a replacement for Save draft.",
+                  "Applied working changes can recover after session expiry and signing in again in the same browser tab for up to 24 hours, only after the same author, workspace and application are authorized again. Unapplied editor text, credentials and simulator state are not recovered. Explicit sign-out or confirmed discard clears recovery. This is not a replacement for Save draft.",
                 )}
               </p>
             </Chapter>

@@ -5,6 +5,7 @@ export interface SsoConfig {
   flow?: string;
   provider?: string;
   signup_enabled?: boolean;
+  email_code?: { configured: boolean; code_length: number };
   authorization_endpoint?: string;
   client_id?: string;
   redirect_uri?: string;
@@ -195,14 +196,14 @@ export function createSsoClient(options: {
   }
   return { configuration, begin, complete };
 }
-const base = () =>
+export const ssoEndpoint = () =>
   process.env.NEXT_PUBLIC_SERVINEXA_SINGLE_HOST === "true"
     ? (process.env.NEXT_PUBLIC_SERVINEXA_OPERATOR_BASE_PATH ?? "") +
       "/servinexa-api/control/api/auth"
     : (process.env.NEXT_PUBLIC_API_BASE || "/backend").replace(/\/$/, "") +
       "/admin/api/auth";
 const customer = createSsoClient({
-  endpoint: base,
+  endpoint: ssoEndpoint,
   storageKey: "signal-sso",
   portal: "customer",
 });

@@ -7,6 +7,35 @@ import { flowSettingsFrench } from "./flow-settings-messages-fr";
 import { studioGuideFrench } from "./studio-guide-messages-fr";
 
 export const frenchMessages: Record<string, string> = {
+  "Continue with email": "Continuer avec une adresse e-mail",
+  "Email sign-in": "Connexion par e-mail",
+  "Email address": "Adresse e-mail",
+  "Verification code": "Code de vérification",
+  "Send verification code": "Envoyer le code de vérification",
+  "Verify and continue": "Vérifier et continuer",
+  "Enable email sign-in": "Activer la connexion par e-mail",
+  "Send a new code": "Envoyer un nouveau code",
+  "Resend in {0}s": "Renvoyer dans {0}s",
+  "Change email": "Changer d’adresse e-mail",
+  "This code has expired. Request a new code.":
+    "Ce code a expiré. Demandez un nouveau code.",
+  "If this address is eligible, an 8-digit code will arrive at {0}. It expires in 10 minutes.":
+    "Si cette adresse est éligible, vous recevrez un code à 8 chiffres à {0}. Il expire dans 10 minutes.",
+  "The code could not be sent. Check the email address, wait a minute and try again.":
+    "Le code n’a pas pu être envoyé. Vérifiez l’adresse e-mail, patientez une minute et réessayez.",
+  "The code could not be verified. Check it or request a new one.":
+    "Le code n’a pas pu être vérifié. Vérifiez-le ou demandez-en un nouveau.",
+  "Use Google or email to create your account and a private Sandbox workspace. No invitation or payment details required.":
+    "Utilisez Google ou votre adresse e-mail pour créer votre compte et un espace bac à sable privé. Aucune invitation ni information de paiement requise.",
+  "Use Google or email to access your Developer workspace.":
+    "Utilisez Google ou votre adresse e-mail pour accéder à votre espace développeur.",
+  "Already use Google? Sign in with Google, then enable Email sign-in to keep your existing workspace.":
+    "Vous utilisez déjà Google ? Connectez-vous avec Google, puis activez la connexion par e-mail pour conserver votre espace existant.",
+  "Enter the email address already registered on your account. This enables email sign-in without creating another workspace.":
+    "Saisissez l’adresse e-mail déjà enregistrée sur votre compte. Cela active la connexion par e-mail sans créer un autre espace.",
+  "Email sign-in is enabled for your existing account and workspace.":
+    "La connexion par e-mail est activée pour votre compte et votre espace existants.",
+  or: "ou",
   "Node type": "Type de nœud",
   "Confirm node type change": "Confirmer le changement de type de nœud",
   "Change node type": "Changer le type de nœud",

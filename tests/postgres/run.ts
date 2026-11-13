@@ -132,7 +132,9 @@ try {
     );
     if (local.status !== 0) throw new Error("Owned Studio fixture failed");
   } else {
-    const selected = process.argv.includes("--hybrid-business")
+    const selected = process.argv.includes("--email-auth")
+      ? ["tests/postgres/email-auth.test.ts", "tests/postgres/google-auth.test.ts"]
+      : process.argv.includes("--hybrid-business")
       ? ["tests/postgres/hybrid-business.test.ts"]
       : process.argv.includes("--hybrid-usage")
       ? ["tests/postgres/hybrid-usage.test.ts"]

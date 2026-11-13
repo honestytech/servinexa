@@ -860,40 +860,40 @@ export default function CanvasStepEditor({
             {(node.type === "menu" || node.type === "collect") && (
               <details className="canvas-options-section">
                 <summary>{t("Navigation for this step")}</summary>
-                {(
-                  ["history_return", "main_menu_return", "goodbye"] as const
-                ).map((key) => (
-                  <Label className="checkbox-label" key={key}>
-                    <Input
-                      type="checkbox"
-                      checked={
-                        key === "goodbye"
-                          ? !!navigation.goodbye_target
-                          : navigation[key]
-                      }
-                      disabled={
-                        key === "goodbye" &&
-                        !definition.navigation.goodbye_target
-                      }
-                      onChange={(event) =>
-                        setNode({
-                          ...node,
-                          navigation: {
-                            ...node.navigation,
-                            [key]: event.target.checked,
-                          },
-                        })
-                      }
-                    />
-                    {t(
-                      key === "history_return"
-                        ? "0 · Return to the previous screen"
-                        : key === "main_menu_return"
-                          ? "00 · Return to the main menu"
-                          : "99 · Goodbye",
-                    )}
-                  </Label>
-                ))}
+                {(["history_return", "main_menu_return", "goodbye"] as const)
+                  .filter((key) => id !== definition.entry || key === "goodbye")
+                  .map((key) => (
+                    <Label className="checkbox-label" key={key}>
+                      <Input
+                        type="checkbox"
+                        checked={
+                          key === "goodbye"
+                            ? !!navigation.goodbye_target
+                            : navigation[key]
+                        }
+                        disabled={
+                          key === "goodbye" &&
+                          !definition.navigation.goodbye_target
+                        }
+                        onChange={(event) =>
+                          setNode({
+                            ...node,
+                            navigation: {
+                              ...node.navigation,
+                              [key]: event.target.checked,
+                            },
+                          })
+                        }
+                      />
+                      {t(
+                        key === "history_return"
+                          ? "0 · Return to the previous screen"
+                          : key === "main_menu_return"
+                            ? "00 · Return to the main menu"
+                            : "99 · Goodbye",
+                      )}
+                    </Label>
+                  ))}
                 <Button
                   type="button"
                   icon={<RotateCcw />}

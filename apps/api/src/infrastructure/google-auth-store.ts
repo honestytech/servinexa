@@ -74,11 +74,16 @@ export class PostgresGoogleAuthStore {
     try {
       await client.query("BEGIN");
       const identity = googleIssuer + "|" + subject;
-      if (signup)
+      if (signup) {
+        await client.query(
+          "SELECT pg_advisory_xact_lock(hashtextextended($1,770622))",
+          [email],
+        );
         await client.query(
           "SELECT pg_advisory_xact_lock(hashtextextended($1,770614))",
           [identity],
         );
+      }
       const bound = await client.query(
         "SELECT id,customer_id,role,identity FROM customer_members WHERE identity=$1 LIMIT 2 FOR UPDATE",
         [identity],

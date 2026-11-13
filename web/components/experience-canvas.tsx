@@ -415,7 +415,7 @@ function CanvasDesigner({
     return () => onEditingChange(false);
   }, [editing, onEditingChange]);
   const [selection, setSelection] = useState<string[]>([selected]);
-  const [view, setView] = useState<CanvasView>("manual");
+  const [view, setView] = useState<CanvasView>("all");
   const pendingSelection = useRef<string[] | null>(null);
   const [selectedEdges, setSelectedEdges] = useState<string[]>([]);
   const [shortcuts, setShortcuts] = useState(false);

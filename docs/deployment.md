@@ -7,6 +7,105 @@ The latest website and Studio release preserves the approved Sandbox usage,
 HTTP-test schemas and Runtime indexes. It activates no additional schema,
 protected configuration, listener or provider.
 
+### Optional customer email-code sign-in (not activated)
+
+Google remains the production authentication mode and the **only Operator
+sign-in method**. The optional email method is customer-only, disabled by
+default, and does not replace Google identity or grant invitations by email.
+Existing Google customers must explicitly link email while signed in; merely
+matching a Google-bound member's email never links that account. Customers
+governed by a managed Workspace domain policy cannot use this method to bypass
+their Google SSO requirement.
+Configured Google Operator domains are reserved from **all** customer email-code
+signup, login, linking and session validation, including addresses with no member
+record yet. Google configuration contains subjects/domains, not individual
+Operator email addresses, so this is deliberately conservative: non-Operator
+customers sharing a reserved domain must also continue using Google. Existing
+bindings or pending proofs cannot bypass a newly reserved Operator domain.
+
+Activation requires **both** `SERVINEXA_EMAIL_AUTH=email_code` and an absolute
+`SERVINEXA_EMAIL_AUTH_CONFIG` container filepath. Its JSON has exactly:
+`apiKey` (Resend API key), `from` (verified sender email address, not a display
+name), `codePepper` (independently generated 32–64 random bytes encoded as
+lowercase hex), and `sessionSeconds` (integer, 300–86400). Never reuse signing
+keys for the pepper. The file must be a nonsymlink regular file, owned by the
+API UID, mode 0600 or 0400, and at most 8 KiB. Invalid selection, permissions,
+or configuration fails startup closed. No secret is returned by auth/config.
+The production Compose overlay forwards only the optional selector/path; it
+does not mount or create a protected file. An operator must separately review
+a file-only read-only bind mount, with `bind.create_host_path: false`, from
+their approved protected host file to that exact container path. Do not mount
+a secret directory, add provider credentials to source, or activate production
+using example values.
+
+Email uses a separate additive schema in
+`apps/api/migrations/email-auth/0001_email_codes.sql`; existing Google migration
+bytes/digests are unchanged. After reviewing the exact release and target,
+explicit provisioning uses `pnpm --filter @servinexa/api migrate:email-auth`
+(or `node dist/bootstrap/provision-email-auth.js` inside the API image), with
+`SERVINEXA_EMAIL_AUTH_SCHEMA_APPROVED` equal to the retained `DEPLOY_ID`. The
+entrypoint verifies the dedicated database/role and existing deployment/Google
+schema before provisioning. Enabled startup and `/ready` verify the independent
+email-schema digest; neither performs DDL. Disabled startup does not require
+this schema. Provisioning is not activation or permission to send real mail.
+
+Public customer routes:
+
+- `GET /control/api/auth/config` adds
+  `email_code: {configured:true, code_length:8}` only when configured.
+  The Operator config never advertises email sign-in.
+- `POST /control/api/auth/email/start` accepts exactly
+  `{email,intent:"login"|"signup",language:"en"|"fr"}` and returns 202
+  `{challenge_id,expires_in:600,retry_after:60}` without disclosing eligibility.
+- `POST /control/api/auth/email/verify` accepts exactly `{challenge_id,code}`;
+  code is an eight-digit **string**, including leading zeros. Successful
+  login/signup returns `{token}`.
+- Authenticated `POST /control/api/auth/email/link/start` accepts exactly
+  `{email,language}`; `POST /control/api/auth/email/link/verify` accepts
+  `{challenge_id,code}` and returns `{linked:true}`, not another account.
+  Both require a live customer session, the current stored email, and the same
+  member. They preserve that member's existing identity and tenant role.
+
+Email-only signup creates a separate, deliberate `servinexa.email|<member-id>`
+identity and isolated workspace only when `SERVINEXA_STUDIO_SIGNUP=isolated`.
+Login otherwise requires a previously verified email binding. New email
+sessions use opaque `svx_email_session_` tokens; keep them only in browser
+memory, authorize through the existing `/control/api/platform/me` customer
+flow, and sign out using the same `/control/api/auth/logout`. Sessions
+revalidate membership, current role/email/identity, domain policy, expiry and
+revocation. They never authorize Operator access.
+
+Codes are generated with Node CSPRNG, HMAC-protected with the dedicated pepper
+at rest, compared in constant time, valid for ten minutes and atomically
+single-use. Five guesses exhaust a challenge; resend is at least 60 seconds
+and invalidates the previous challenge. Durable budgets are five starts and
+20 verification attempts per email, and 20 starts and 100 attempts per socket
+IP, per idle-hour bucket (successful budget use extends its expiry by one
+hour). Unknown challenges still consume the socket-IP attempt budget. Only
+the socket address is used, never forwarded headers. Behind the existing
+proxy, IP budgets are shared; retain separate reviewed ingress limits.
+Rate keys use HMACs rather than plaintext email/IP addresses. Every
+start/redemption transaction cleans expired state; total challenges, rate
+records and sessions are capped at 1,000, 10,000 and 10,000 respectively, so
+public inputs cannot create an unbounded pending/rate/session table.
+
+The only delivery adapter calls fixed `https://api.resend.com/emails` with
+plain EN/FR text, a five-second timeout, no redirects and no automatic retries.
+It sends only for eligible account/intent combinations. Rejection/timeouts
+invalidate the challenge and return generic 503, never a false "sent" success.
+Delivery is synchronous: eligible starts can take longer than ineligible
+starts, and provider failures are observable. Generic response bodies **do
+not guarantee uniform timing or perfect account-enumeration resistance**;
+that would require separately designed bounded asynchronous delivery.
+No raw code, API key, pepper or provider response is logged/exposed by public
+configuration or fixture endpoints. Tests use an injected fake delivery and
+owned disposable PostgreSQL; no provider credentials or real emails are used.
+
+Production remains blocked on operator-supplied protected Resend configuration,
+sender/domain verification, a reviewed read-only mount, explicit additive schema
+approval and normal deployment authorization. None is created or activated by
+these source changes.
+
 ### Optional bounded HTTP admission and private-state maintenance
 
 `SERVINEXA_HTTP_ADMISSION=bounded` enables per-instance handler concurrency and

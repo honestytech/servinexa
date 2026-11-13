@@ -462,9 +462,14 @@ it("edits choice variables and navigation on the canvas without applying before 
   fireEvent.click(choice.getByRole("button", { name: "Set variable" }));
   fireEvent.click(screen.getByRole("tab", { name: "Behaviour" }));
   fireEvent.click(screen.getByText("Navigation for this step"));
-  fireEvent.click(
-    screen.getByRole("checkbox", { name: "0 · Return to the previous screen" }),
-  );
+  expect(
+    screen.queryByRole("checkbox", {
+      name: "0 · Return to the previous screen",
+    }),
+  ).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole("checkbox", { name: "00 · Return to the main menu" }),
+  ).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("checkbox", { name: "99 · Goodbye" }));
   expect(apply).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Apply step" }));
@@ -473,7 +478,7 @@ it("edits choice variables and navigation on the canvas without applying before 
     canvasDefinition(apply.mock.calls[0]![0]).nodes.currency,
   ).toMatchObject({
     choices: [{ assign: { currency: "USD" } }, {}],
-    navigation: { history_return: false, goodbye: false },
+    navigation: { goodbye: false },
   });
   expect(canvasDefinition(original).nodes.currency).toMatchObject({
     choices: [{ assign: { currency: "CDF" } }, {}],

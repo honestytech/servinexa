@@ -13,6 +13,7 @@
     "start": "node dist/bootstrap/server.js",
     "migrate": "node dist/bootstrap/provision.js",
     "migrate:production": "node dist/bootstrap/provision-production.js",
+    "migrate:email-auth": "node dist/bootstrap/provision-email-auth.js",
     "migrate:runtime-indexes": "node dist/bootstrap/provision-runtime-indexes.js",
     "migrate:commercial": "node dist/bootstrap/provision-commercial.js",
     "migrate:sandbox-http": "node dist/bootstrap/sandbox-http-provision.js",

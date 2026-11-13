@@ -4,6 +4,7 @@ import { deploymentConfig, deploymentKeyDigest } from "../config/deployment.js";
 import { createPlatform } from "./platform.js";
 import { verifyDeploymentSchema } from "./schema.js";
 import { verifyGoogleSchema } from "./google-schema.js";
+import { verifyEmailSchema } from "./email-schema.js";
 import { productionConfig, productionKeyDigest } from "../config/production.js";
 import { createProductionPlatform } from "./production.js";
 import { verifyProductionSchema } from "./production-schema.js";
@@ -47,6 +48,8 @@ async function main() {
   try {
     await verifyDeploymentSchema(pool, config.deployment, keyDigest);
     if (config.google) await verifyGoogleSchema(pool);
+    if (selected.mode === "production" && selected.config.emailAuth)
+      await verifyEmailSchema(pool);
     if (selected.mode === "production") {
       await verifyProductionSchema(pool);
       await verifySandboxSchema(pool);
@@ -88,6 +91,8 @@ async function main() {
       try {
         await verifyDeploymentSchema(pool, config.deployment, keyDigest);
         if (config.google) await verifyGoogleSchema(pool);
+        if (selected.mode === "production" && selected.config.emailAuth)
+          await verifyEmailSchema(pool);
         if (selected.mode === "production") {
           await verifyProductionSchema(pool);
           await verifySandboxSchema(pool);

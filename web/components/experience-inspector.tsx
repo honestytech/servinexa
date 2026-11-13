@@ -273,8 +273,11 @@ export default function ExperienceInspector({
           {(node?.type === "menu" || node?.type === "collect") && (
             <section aria-label={t("Navigation for this step")}>
               <h3>{t("Navigation for this step")}</h3>
-              {(["history_return", "main_menu_return", "goodbye"] as const).map(
-                (key) => (
+              {(["history_return", "main_menu_return", "goodbye"] as const)
+                .filter(
+                  (key) => selected !== definition.entry || key === "goodbye",
+                )
+                .map((key) => (
                   <Label className="checkbox-label" key={key}>
                     <Input
                       type="checkbox"
@@ -315,8 +318,7 @@ export default function ExperienceInspector({
                           : "99 · Goodbye",
                     )}
                   </Label>
-                ),
-              )}
+                ))}
               <Button
                 icon={<RotateCcw />}
                 onClick={() =>

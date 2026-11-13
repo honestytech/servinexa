@@ -91,8 +91,14 @@ export class ControlWorkspace extends Api {
   readonly canonical = true;
   readonly control: ControlClient;
   async signOut() {
-    if (/^svx_session_[A-Za-z0-9_-]{43}$/.test(this.credential))
+    if (/^svx_(?:email_)?session_[A-Za-z0-9_-]{43}$/.test(this.credential))
       await this.control.request("/auth/logout", {});
+  }
+  async emailAuthentication(
+    operation: "start" | "verify",
+    body: Record<string, string>,
+  ) {
+    return this.control.request<unknown>("/auth/email/link/" + operation, body);
   }
   constructor(
     private readonly credential: string,

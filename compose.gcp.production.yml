@@ -4,6 +4,8 @@ services:
       NODE_ENV: production
       SERVINEXA_MODE: production
       SERVINEXA_AUTH_MODE: google
+      SERVINEXA_EMAIL_AUTH: ${SERVINEXA_EMAIL_AUTH:-disabled}
+      SERVINEXA_EMAIL_AUTH_CONFIG: ${SERVINEXA_EMAIL_AUTH_CONFIG:-}
       SERVINEXA_STUDIO_SIGNUP: isolated
       SERVINEXA_DOCUMENTS: private_postgres
       DOCUMENT_RETENTION_DAYS: "365"

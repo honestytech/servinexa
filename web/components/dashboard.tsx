@@ -41,7 +41,6 @@ import {
   Trash2,
   PanelLeftClose,
   PanelLeftOpen,
-  LogIn,
   Undo2,
   Redo2,
 } from "lucide-react";
@@ -117,6 +116,8 @@ import CustomerOnboarding from "./customer-onboarding";
 import AiAssistant from "./ai-assistant";
 import HistoryTable, { type RecordPage } from "./history-table";
 import { beginSso, completeSso, ssoConfiguration } from "../lib/sso";
+import GoogleSignInButton from "./google-sign-in-button";
+import { EmailSignIn, EmailSignInSetup } from "./email-sign-in";
 import { useLocale } from "../lib/i18n";
 import LanguageSwitcher from "./language-switcher";
 import WorkspaceCommercial from "./workspace-commercial";
@@ -185,6 +186,7 @@ export default function Dashboard({
   const [onboardingOpen, setOnboardingOpen] = useState(false);
   const [ssoEnabled, setSsoEnabled] = useState(false);
   const [ssoProvider, setSsoProvider] = useState("");
+  const [emailCodeEnabled, setEmailCodeEnabled] = useState(false);
   const [signupEnabled, setSignupEnabled] = useState(false);
   const [authReady, setAuthReady] = useState(false);
   const [developmentLogin, setDevelopmentLogin] = useState(!canonical);
@@ -336,6 +338,11 @@ export default function Dashboard({
           setSsoProvider(config.provider ?? "");
           setDevelopmentLogin(config.development);
           setSignupEnabled(config.signup_enabled === true);
+          setEmailCodeEnabled(
+            canonical &&
+              config.email_code?.configured === true &&
+              config.email_code.code_length === 8,
+          );
         }
         return config;
       })
@@ -1072,7 +1079,14 @@ export default function Dashboard({
       await refreshData(api);
     });
   }
-  const languageControl = <LanguageSwitcher />;
+  const languageControl = (
+    <>
+      {emailCodeEnabled && identity && api instanceof ControlWorkspace && (
+        <EmailSignInSetup client={api} />
+      )}
+      <LanguageSwitcher />
+    </>
+  );
   if (!identity)
     return (
       <main className="login-page">
@@ -1128,7 +1142,7 @@ export default function Dashboard({
             id="main-content"
             tabIndex={-1}
             className="login-form"
-            aria-busy={busy === "login"}
+            aria-busy={!!busy}
             onSubmit={login}
           >
             <div className="login-symbol">
@@ -1140,11 +1154,15 @@ export default function Dashboard({
             </h2>
             <p className="muted">
               {ui(
-                signup
-                  ? "Use Google to create your account and a private Sandbox workspace. No invitation or payment details required."
-                  : ssoProvider === "google"
-                    ? "Use your Google account to access your Developer workspace."
-                    : "Use your customer-service token to load the live configuration. Your role determines which actions are available.",
+                emailCodeEnabled
+                  ? signup
+                    ? "Use Google or email to create your account and a private Sandbox workspace. No invitation or payment details required."
+                    : "Use Google or email to access your Developer workspace."
+                  : signup
+                    ? "Use Google to create your account and a private Sandbox workspace. No invitation or payment details required."
+                    : ssoProvider === "google"
+                      ? "Use your Google account to access your Developer workspace."
+                      : "Use your customer-service token to load the live configuration. Your role determines which actions are available.",
               )}
             </p>
             {!canonical && (
@@ -1153,10 +1171,8 @@ export default function Dashboard({
               </Link>
             )}
             {ssoEnabled && (
-              <Button
-                icon={<LogIn />}
-                type="button"
-                className="primary full"
+              <GoogleSignInButton
+                provider={ssoProvider}
                 disabled={!!busy || (signup && !signupEnabled)}
                 onClick={async () => {
                   setBusy("login");
@@ -1174,7 +1190,30 @@ export default function Dashboard({
                     ? ui("Sign up with Google")
                     : ui("Sign in with Google")
                   : ui("Sign in with SSO")}
-              </Button>
+              </GoogleSignInButton>
+            )}
+            {emailCodeEnabled && (!signup || signupEnabled) && (
+              <>
+                {ssoEnabled && <div className="login-divider">{ui("or")}</div>}
+                <EmailSignIn
+                  intent={signup ? "signup" : "login"}
+                  disabled={!!busy}
+                  onBusyChange={(pending) => setBusy(pending ? "email" : null)}
+                  onComplete={async (credential) => {
+                    if (!credential) return;
+                    const generation = ++session.current;
+                    const client = new ControlWorkspace(credential);
+                    const me = await client.request<Identity>("/me");
+                    if (generation === session.current)
+                      await connectWorkspace(client, me);
+                  }}
+                />
+                <p className="muted small">
+                  {ui(
+                    "Already use Google? Sign in with Google, then enable Email sign-in to keep your existing workspace.",
+                  )}
+                </p>
+              </>
             )}
             {signup && authReady && ssoEnabled && !signupEnabled && (
               <MessageBar role="status">
@@ -1198,11 +1237,14 @@ export default function Dashboard({
                 </p>
               </>
             )}
-            {authReady && !developmentLogin && !ssoEnabled && (
-              <MessageBar role="alert">
-                {ui("Google sign-in is unavailable. Try again later.")}
-              </MessageBar>
-            )}
+            {authReady &&
+              !developmentLogin &&
+              !ssoEnabled &&
+              !emailCodeEnabled && (
+                <MessageBar role="alert">
+                  {ui("Google sign-in is unavailable. Try again later.")}
+                </MessageBar>
+              )}
             {canonical && (
               <p>
                 {ui(

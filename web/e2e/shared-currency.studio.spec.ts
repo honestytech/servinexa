@@ -88,8 +88,15 @@ test("JobAlert 4308 shares session currency and opens a compact phone dialog", a
     name: "Navigation for this step",
     exact: true,
   });
-  for (const label of ["Previous screen", "Main menu", "Goodbye"]) {
-    await expect(navigation.getByText(label, { exact: true })).toBeVisible();
+  await expect(navigation.getByText("Goodbye", { exact: true })).toBeVisible();
+  for (const label of ["Previous screen", "Main menu"]) {
+    await expect(navigation.getByText(label, { exact: true })).toHaveCount(0);
+    await expect(
+      page
+        .locator('.react-flow__node[data-id="welcome"]')
+        .getByRole("list", { name: "Navigation for this step", exact: true })
+        .getByText(label, { exact: true }),
+    ).toBeVisible();
   }
   await expect(
     page

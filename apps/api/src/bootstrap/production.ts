@@ -28,6 +28,10 @@ import {
   GoogleOidcProvider,
 } from "../infrastructure/google-identity.js";
 import { PostgresGoogleAuthStore } from "../infrastructure/google-auth-store.js";
+import { EmailAuth } from "../infrastructure/email-auth.js";
+import { ResendEmailCodeDelivery } from "../infrastructure/email-delivery.js";
+import { CustomerControlIdentity } from "../infrastructure/customer-control-identity.js";
+import { verifyEmailSchema } from "./email-schema.js";
 import { PostgresPrivateDocuments } from "../infrastructure/private-documents.js";
 import { WebsiteChat } from "../application/website-chat.js";
 import { PostgresWebsiteChatStore } from "../infrastructure/website-chat-store.js";
@@ -71,19 +75,32 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
   const clock = epochClock,
     newId = randomIdentifier;
   const authStore = new PostgresGoogleAuthStore(pool);
-  const identity = new GoogleControlIdentity(
+  const googleIdentity = new GoogleControlIdentity(
     config.google,
     authStore,
     new GoogleOidcProvider(config.google),
     clock,
     config.customerSignup ?? false,
   );
+  const emailAuth: EmailAuth | undefined = config.emailAuth
+    ? new EmailAuth(
+        pool,
+        config.emailAuth,
+        config.google,
+        new ResendEmailCodeDelivery(config.emailAuth),
+        clock,
+        config.customerSignup ?? false,
+        (actor, client) => identity.revalidate(actor, client),
+      )
+    : undefined;
+  const identity = new CustomerControlIdentity(
+    googleIdentity,
+    authStore,
+    emailAuth,
+  );
   const billingRepository = new PostgresBillingRepository(
     pool,
-    (actor, client) =>
-      identity.revalidate(actor, {
-        session: (hash, now) => authStore.session(hash, now, client),
-      }),
+    (actor, client) => identity.revalidate(actor, client),
   );
   const billing = config.billing
     ? new BillingService(
@@ -129,10 +146,7 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
       clock,
       newId,
       !!config.documents,
-      (actor, client) =>
-        identity.revalidate(actor, {
-          session: (hash, now) => authStore.session(hash, now, client),
-        }),
+      (actor, client) => identity.revalidate(actor, client),
     ),
     clock,
     requirements,
@@ -190,10 +204,7 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
         pool,
         config.executionKey,
         clock,
-        (actor, client) =>
-          identity.revalidate(actor, {
-            session: (hash, now) => authStore.session(hash, now, client),
-          }),
+        (actor, client) => identity.revalidate(actor, client),
       )
     : undefined;
   const sandboxHttp = config.sandboxHttp
@@ -202,10 +213,7 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
           pool,
           config.sandboxHttp.key,
           clock,
-          (actor, client) =>
-            identity.revalidate(actor, {
-              session: (hash, now) => authStore.session(hash, now, client),
-            }),
+          (actor, client) => identity.revalidate(actor, client),
         ),
         journal: new PostgresInvocationJournal(pool),
         key: config.sandboxHttp.key,
@@ -314,13 +322,14 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
     key: config.executionKey, clock,
   }) : undefined;
   const app = createApp(control, {
+    ...(emailAuth ? { emailAuth } : {}),
     ...(config.hybridOffline ? { hybridOffline: (() => {
       if (!hybridDelivery || !billing || !config.hybridUsage || !config.commercialPolicies?.marketCatalog)
         throw new Error("Offline allowance requires governed delivery, collectors, billing and market approval");
       return new HybridOfflineService({ pool, config: config.hybridOffline, collectors: config.hybridUsage.pins,
         production, hybrid: hybridDelivery.service, billing, repository: billingRepository,
         marketCatalog: config.commercialPolicies.marketCatalog, clock,
-        validateActor: (actor, client) => identity.revalidate(actor, { session: (hash, now) => authStore.session(hash, now, client) }),
+        validateActor: (actor, client) => identity.revalidate(actor, client),
       });
     })() } : {}),
     ...(hybridWebChat ? { hybridWebChat } : {}),
@@ -355,10 +364,7 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
             pool,
             config.executionKey,
             clock,
-            (actor, client) =>
-              identity.revalidate(actor, {
-                session: (hash, now) => authStore.session(hash, now, client),
-              }),
+            (actor, client) => identity.revalidate(actor, client),
             (value) => identity.isCredential(value),
           ),
         }
@@ -376,9 +382,7 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
       ...(billing ? { billing } : {}),
       billingRepository,
       ...(config.commercialPolicies?.marketCatalog ? { marketCatalog: config.commercialPolicies.marketCatalog } : {}),
-      validateActor: (actor, client) => identity.revalidate(actor, {
-        session: (hash, now) => authStore.session(hash, now, client),
-      }),
+      validateActor: (actor, client) => identity.revalidate(actor, client),
     }) } : {}),
     ...(commercialOnboarding ? { commercialOnboarding } : {}),
   });
@@ -394,6 +398,7 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
     app.addHook("onReady", () =>
       verifyPhoneVerificationSchema(pool, config.executionKey),
     );
+  if (emailAuth) app.addHook("onReady", () => verifyEmailSchema(pool));
   if (billing) app.addHook("onReady", () => verifyBillingSchema(pool));
   if (config.hybridUsage) app.addHook("onReady", () => verifyHybridUsageSchema(pool));
   if (config.hybridUsage?.settlement) app.addHook("onReady", () => verifyHybridSettlementSchema(pool));

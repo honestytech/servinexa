@@ -22,6 +22,17 @@ replacements required no database migration or Google credential change.
 
 ## Identity and session boundaries
 
+The customer Google button retains this server/PKCE flow and uses the
+[official Google branding guidance](https://developers.google.com/identity/branding-guidelines).
+Its multicolor mark is self-hosted from Google's approved Android/Web sign-in
+asset bundle; no Google SDK, remote font or additional authentication flow is
+introduced for styling.
+
+Optional customer email-code authentication has a separate, disabled-by-default
+configuration and additive schema, documented in [deployment.md](../deployment.md).
+Existing Google accounts must explicitly enable email sign-in while authenticated
+to retain the same account/workspace. Operators remain Google-only.
+
 - Google authorization code flow uses PKCE, state and nonce. A durable, ten-minute,
   single-use server transaction binds all proofs to the customer or operator portal.
   Tokens are verified with Google's pinned JWKS, issuer, audience, authorized party,

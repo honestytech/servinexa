@@ -33,6 +33,7 @@ import { registerHybridWebChat } from "./http/hybrid-web-chat.js";
 import { registerNativeWhatsApp, type NativeWhatsAppIngress } from "./http/native-whatsapp.js";
 
 export interface LocalPlatformOptions {
+  emailAuth?: import("./infrastructure/email-auth.js").EmailAuth;
   hybridWebChat?: HybridWebChatBroker;
   nativeWhatsApp?: NativeWhatsAppIngress;
   hybridUsage?: HybridUsageService;

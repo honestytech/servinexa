@@ -1,1 +1,6 @@
-export { beginSso, completeSso, ssoConfiguration } from "@servinexa/api-client";
+export {
+  beginSso,
+  completeSso,
+  ssoConfiguration,
+  ssoEndpoint,
+} from "@servinexa/api-client";

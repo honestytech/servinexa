@@ -239,7 +239,7 @@ test("public guide captures current Studio screens using synthetic subscription 
   await create(page, "Guide demonstration", { label: "Offers and subscriptions (EN)" });
   const canvas = page.getByRole("region", { name: "Experience canvas", exact: true });
   await expect(canvas.locator('.react-flow__node[data-id="start"]')).toBeVisible();
-  await page.getByRole("button", { name: "Focus selected routes", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Fit view", exact: true })).toHaveAttribute("aria-pressed", "true");
   await canvas.screenshot({ path: info.outputPath("guide-studio-canvas.png") });
   await canvas.locator('.react-flow__node[data-id="start"]')
     .getByRole("button", { name: "Edit step", exact: true }).click();
@@ -1054,9 +1054,29 @@ test("canvas view modes follow selection and preserve manual framing through edi
     exact: true,
   });
   const viewport = canvas.locator(".react-flow__viewport");
-  await fit.click();
   await expect(fit).toHaveAttribute("aria-pressed", "true");
   await expect(routes).toHaveAttribute("aria-pressed", "false");
+  await expect
+    .poll(() =>
+      canvas.locator(".react-flow").evaluate((element) => {
+        const bounds = element.getBoundingClientRect();
+        const nodes = [...element.querySelectorAll(".react-flow__node")];
+        return (
+          nodes.length > 1 &&
+          nodes.every((node) => {
+            const box = node.getBoundingClientRect();
+            return (
+              box.width > 0 &&
+              box.left >= bounds.left - 1 &&
+              box.top >= bounds.top - 1 &&
+              box.right <= bounds.right + 1 &&
+              box.bottom <= bounds.bottom + 1
+            );
+          })
+        );
+      }),
+    )
+    .toBe(true);
   const initial = await viewport.getAttribute("style");
   await canvas
     .locator('.react-flow__node[data-id="lookup"] .flow-name')

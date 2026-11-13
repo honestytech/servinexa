@@ -1,5 +1,9 @@
 import { createHash } from "node:crypto";
 import {
+  emailAuthentication,
+  type EmailAuthConfiguration,
+} from "./email-auth.js";
+import {
   DEFAULT_SANDBOX_LIMITS,
   type SandboxLimits,
 } from "@servinexa/contracts";
@@ -34,6 +38,7 @@ import {
 } from "./google-auth.js";
 
 export interface ProductionConfig {
+  emailAuth?: EmailAuthConfiguration;
   hybridWebChat?: HybridWebChatConfiguration;
   hybridOffline?: HybridOfflineConfiguration;
   nativeWhatsApp?: NativeWhatsAppConfiguration;
@@ -86,6 +91,13 @@ export function productionConfig(env: NodeJS.ProcessEnv): ProductionConfig {
     );
   const google = googleAuthentication(env);
   if (!google) throw new Error("Google authentication required");
+  const emailAuth = emailAuthentication(env);
+  if (
+    emailAuth &&
+    (emailAuth.codePepper === env.SERVINEXA_EXECUTION_KEY ||
+      emailAuth.codePepper === env.SERVINEXA_WHATSAPP_KEY)
+  )
+    throw new Error("Independent email code pepper required");
   const sandboxHttp = sandboxHttpConfiguration(env);
   const httpAdmission = httpAdmissionConfiguration(env);
   const policies = commercialPolicies(env);
@@ -159,6 +171,7 @@ export function productionConfig(env: NodeJS.ProcessEnv): ProductionConfig {
     );
   return {
     google,
+    ...(emailAuth ? { emailAuth } : {}),
     ...(native ? { nativeUssd: native } : {}),
     ...(nativeWhatsAppConfig ? { nativeWhatsApp: nativeWhatsAppConfig } : {}),
     ...(runtimeRetention ? { runtimeRetention } : {}),
