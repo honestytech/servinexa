@@ -45,7 +45,7 @@ function backend({ role = "admin", items = [appFixture("first"), appFixture("sec
   return fetchMock;
 }
 async function login() {
-  fireEvent.change(screen.getByLabelText("Customer-service bearer token"), { target: { value: "fixture-token" } });
+  fireEvent.change(await screen.findByLabelText("Customer-service bearer token"), { target: { value: "fixture-token" } });
   fireEvent.click(screen.getByRole("button", { name: "Connect workspace" }));
   await screen.findByRole("heading", { name: /^My apps/ });
   await waitFor(() => expect(screen.getByRole("button", { name: "Refresh apps" })).toBeEnabled());

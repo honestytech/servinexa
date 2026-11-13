@@ -50,7 +50,7 @@ function mockBackend(identity: Partial<Identity> = {}, overrides: Record<string,
   return fetchMock;
 }
 async function signIn() {
-  fireEvent.change(screen.getByLabelText("Customer-service bearer token"), { target: { value: "test-only-token" } });
+  fireEvent.change(await screen.findByLabelText("Customer-service bearer token"), { target: { value: "test-only-token" } });
   fireEvent.click(screen.getByRole("button", { name: "Connect workspace" }));
   await screen.findByRole("heading", { name: /^My apps/ });
   fireEvent.click(await screen.findByRole("button", { name: "Open workspace for Fixture application" }));
