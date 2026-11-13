@@ -10,6 +10,7 @@ import {
 } from "@servinexa/contracts";
 import { DisabledHttpConfiguration } from "../../apps/api/src/infrastructure/control-integrations.js";
 import { normalizeExperienceDocument } from "../../apps/api/src/application/experience-document.js";
+import { GoogleControlIdentity } from "../../apps/api/src/infrastructure/google-identity.js";
 import { openApiEvidence } from "../fixtures/openapi.js";
 
 const source = JSON.parse(
@@ -45,6 +46,52 @@ const normalize = (document: ExperienceDocument) =>
     (value) => value === "synthetic-existing-credential",
   );
 
+it("accepts OpenAPI and semantic contract versions under the real Google credential detector", () => {
+  if (capability.execution.kind !== "http")
+    throw new Error("HTTP fixture required");
+  const evidence = openApiEvidence(capability);
+  const specification = JSON.parse(evidence.document);
+  specification.info.version = "1.0.0";
+  specification.paths[capability.execution.path][
+    capability.execution.method.toLowerCase()
+  ].operationId = "versioned-status";
+  const openapiSource = readOpenApi(canonicalJson(specification));
+  const compiled = compileOpenApi(openapiSource, openapiSource.operations[0]!);
+  const document = importOpenApiOperation(
+    {
+      definition: canonicalJson(source.experience),
+      capabilities: canonicalJson([capability]),
+      canvas: { positions: {}, names: {} },
+    },
+    compiled.capability,
+    compiled.connection,
+  );
+  const normalize = (document: ExperienceDocument) =>
+    normalizeExperienceDocument(document, new Uint8Array(32).fill(1), (value) =>
+      GoogleControlIdentity.prototype.isCredential(value),
+    );
+  expect(normalize(document).api_imports).toEqual(document.api_imports);
+  for (const credential of [
+    "header.payload.signature",
+    "svx_session_" + "x".repeat(43),
+  ]) {
+    expect(() =>
+      normalize({
+        ...document,
+        api_imports: {
+          [compiled.connection.capabilityKey]: {
+            ...compiled.connection.openapi,
+            document: canonicalJson({
+              ...openapiSource.specification,
+              "x-example": credential,
+            }),
+          },
+        },
+      }),
+    ).toThrow("SECRET_PAYLOAD");
+  }
+});
+
 it("retains public imported evidence and stricter authored policy through document normalization", () => {
   const document = importOpenApiOperation(
     importedDocument(),
@@ -61,9 +108,25 @@ it("retains public imported evidence and stricter authored policy through docume
     risk: "R3",
     confirmation_required: true,
   });
+
   const legacy = { ...normalized };
   delete legacy.api_imports;
   expect(normalize(legacy)).not.toHaveProperty("api_imports");
+});
+
+it("preserves bounded public connection references and rejects invalid IDs or capability keys", () => {
+  const document = {
+    ...importedDocument(),
+    api_connections: { [compiled.connection.capabilityKey]: "a".repeat(32) },
+  };
+  expect(normalize(document).api_connections).toEqual(document.api_connections);
+  for (const pointers of [
+    { [compiled.connection.capabilityKey]: "not-an-integration" },
+    { "missing:1.0": "a".repeat(32) },
+  ])
+    expect(() => normalize({ ...document, api_connections: pointers })).toThrow(
+      "INVALID_API_CONNECTION",
+    );
 });
 
 it("accepts public authentication scheme identifiers without treating them as credential values", () => {

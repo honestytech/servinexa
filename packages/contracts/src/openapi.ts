@@ -459,20 +459,15 @@ export function importOpenApiOperation(
   if (!Array.isArray(raw)) throw new Error("Invalid capabilities.");
   const capabilities = raw.map(parseCapability);
   const existingIndex = capabilities.findIndex(
-    (item) =>
-      item.id === capability.id &&
-      item.contract_version === capability.contract_version,
+    (item) => item.id === capability.id,
   );
   const previous = capabilities[existingIndex];
   if (
     previous &&
-    (previous.execution.kind !== "http" ||
-      capability.execution.kind !== "http" ||
-      previous.execution.method !== capability.execution.method ||
-      previous.execution.path !== capability.execution.path)
+    (previous.execution.kind !== "http" || capability.execution.kind !== "http")
   )
     throw new Error(
-      "This operation name and version already belong to a different endpoint.",
+      "This operation name already belongs to a non-HTTP capability.",
     );
   if (previous)
     capability = parseCapability({
@@ -495,14 +490,16 @@ export function importOpenApiOperation(
   const reference = definition.capability_refs[capability.id];
   if (
     Object.hasOwn(definition.capability_refs, capability.id) &&
-    (reference?.id !== capability.id ||
-      reference?.version !== capability.contract_version)
+    reference?.id !== capability.id
   )
     throw new Error("This operation name is already used by a step reference.");
   definition.capability_refs[capability.id] = {
     id: capability.id,
     version: capability.contract_version,
   };
+  for (const reference of Object.values(definition.capability_refs))
+    if (reference.id === capability.id)
+      reference.version = capability.contract_version;
   for (const node of Object.values(definition.nodes))
     if (
       node.type === "action" &&
@@ -514,12 +511,33 @@ export function importOpenApiOperation(
       node.confirmation_required = true;
   if (definition.schema_version === "1.0") definition.schema_version = "1.1";
   addInputVariables(definition, capability);
+  const retained = <T>(values: Record<string, T> | undefined) =>
+    Object.fromEntries(
+      Object.entries(values ?? {}).filter(
+        ([key]) => !key.startsWith(capability.id + ":"),
+      ),
+    );
   const apiImports = connection
     ? {
-        ...document.api_imports,
+        ...retained(document.api_imports),
         [connection.capabilityKey]: connection.openapi,
       }
-    : document.api_imports;
+    : previous && previous.contract_version !== capability.contract_version
+      ? retained(document.api_imports)
+      : document.api_imports;
+  const apiConnections = retained(document.api_connections);
+  if (
+    previous &&
+    canonicalJson(previous) === canonicalJson(capability) &&
+    (!connection ||
+      canonicalJson(
+        document.api_imports?.[connection.capabilityKey] ?? null,
+      ) === canonicalJson(connection.openapi))
+  ) {
+    const key = `${capability.id}:${capability.contract_version}`;
+    if (document.api_connections?.[key])
+      apiConnections[key] = document.api_connections[key];
+  }
   if (
     apiImports &&
     new TextEncoder().encode(canonicalJson(apiImports, false)).length > 262144
@@ -529,14 +547,11 @@ export function importOpenApiOperation(
     ...document,
     definition: canonicalJson(parseExperienceDraft(definition)),
     capabilities: canonicalJson(
-      existingIndex < 0
-        ? [...capabilities, capability]
-        : capabilities.map((item, index) =>
-            index === existingIndex ? capability : item,
-          ),
+      [...capabilities.filter((item) => item.id !== capability.id), capability],
       false,
     ),
     ...(apiImports ? { api_imports: apiImports } : {}),
+    ...(document.api_connections ? { api_connections: apiConnections } : {}),
   };
 }
 

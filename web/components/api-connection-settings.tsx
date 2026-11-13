@@ -26,6 +26,7 @@ type SavedConfiguration = {
     auth_type: string;
     auth_secret?: string;
     auth_username_secret?: string;
+    timeout_seconds?: number;
   };
   openapi?: { document: string; operation: string };
 };
@@ -38,6 +39,8 @@ export default function ApiConnectionSettings({
   imported,
   selectedCapability,
   environment,
+  step,
+  onConnectionChange,
 }: {
   client: ControlClient;
   appId: string;
@@ -46,6 +49,8 @@ export default function ApiConnectionSettings({
   imported?: OpenApiConnection;
   selectedCapability?: string;
   environment?: "sandbox" | "production";
+  step?: "setup" | "test";
+  onConnectionChange?: (id: string) => void;
 }) {
   const { t } = useLocale();
   const raw = parseJson(document.capabilities);
@@ -59,6 +64,12 @@ export default function ApiConnectionSettings({
   const key = cap ? `${cap.id}:${cap.contract_version}` : "";
   const currentCapability = useRef(cap);
   currentCapability.current = cap;
+  const connectionId = document.api_connections?.[key];
+  const currentConnection = useRef(connectionId);
+  const lastConnection = useRef<string | undefined>(undefined);
+  currentConnection.current = connectionId;
+  const connectionPanel = useRef<HTMLDetailsElement>(null);
+  const testPanel = useRef<HTMLDetailsElement>(null);
   const [policy, setPolicy] = useState<SandboxHttpPolicy>();
   const [integrations, setIntegrations] = useState<ConnectIntegration[]>([]);
   const matching = cap
@@ -66,6 +77,12 @@ export default function ApiConnectionSettings({
     : [];
   const [selected, setSelected] = useState("");
   const saved = matching.find((item) => item.id === selected);
+  useEffect(() => {
+    if (!step) return;
+    if (connectionPanel.current) connectionPanel.current.open = true;
+    if (step === "test" && testPanel.current) testPanel.current.open = true;
+    connectionPanel.current?.scrollIntoView?.({ block: "nearest" });
+  }, [step, saved?.id]);
   const savedConfig = saved
     ? (parseJson(saved.configuration) as SavedConfiguration)
     : undefined;
@@ -156,11 +173,11 @@ export default function ApiConnectionSettings({
               currentCapability.current &&
               item.capability === canonicalJson(currentCapability.current),
           );
-          return (
-            matching.find((item) => item.id === selected)?.id ??
-            matching[0]?.id ??
-            ""
-          );
+          return currentConnection.current
+            ? (matching.find((item) => item.id === currentConnection.current)
+                ?.id ?? "")
+            : (matching.find((item) => item.id === selected)?.id ??
+                (matching.length === 1 ? matching[0]!.id : ""));
         });
       })
       .catch(() => {
@@ -192,6 +209,27 @@ export default function ApiConnectionSettings({
     setResult(undefined);
     setNotice("");
   }, [key, document.capabilities, contractSignature]);
+  useEffect(() => {
+    if (!connectionId) {
+      lastConnection.current = undefined;
+      return;
+    }
+    if (
+      lastConnection.current === connectionId ||
+      !matching.some((item) => item.id === connectionId)
+    )
+      return;
+    lastConnection.current = connectionId;
+    if (connectionId === selected) return;
+    generation.current++;
+    setSelected(connectionId);
+    setSecret("");
+    setUsername("");
+    setInputs("{}");
+    setTestId("");
+    setResult(undefined);
+    setNotice("");
+  }, [connectionId, selected, key, integrations]);
   const available =
     !!policy?.enabled && !loadFailed && environment === "sandbox";
   const unresolved =
@@ -214,7 +252,10 @@ export default function ApiConnectionSettings({
     }
   }
   return (
-    <details className="canvas-options-section api-connection-settings">
+    <details
+      ref={connectionPanel}
+      className="canvas-options-section api-connection-settings"
+    >
       <summary>{t("Connection")}</summary>
       {policy && !available && (
         <p className="muted small">{t("Real API tests are unavailable.")}</p>
@@ -235,9 +276,12 @@ export default function ApiConnectionSettings({
             {t("Saved endpoint connection")}
             <Select
               aria-label={t("Saved endpoint connection")}
+              disabled={unresolved}
               value={saved?.id ?? ""}
               onChange={(event) => {
                 setSelected(event.target.value);
+                if (event.target.value)
+                  onConnectionChange?.(event.target.value);
                 setSecret("");
                 setUsername("");
                 setInputs("{}");
@@ -248,11 +292,38 @@ export default function ApiConnectionSettings({
               <option value="">{t("Configure a new connection")}</option>
               {matching.map((item) => (
                 <option key={item.id} value={item.id}>
-                  {item.name}
+                  {item.name} · {item.id.slice(-8)}
                 </option>
               ))}
             </Select>
           </Label>
+        )}
+        {saved && contract && (
+          <>
+            <p className="muted small">
+              {t("Using saved connection: {0}", { 0: saved.name })}
+            </p>
+            <Button
+              type="button"
+              disabled={unresolved}
+              onClick={() => {
+                setSelected("");
+                setBaseUrl(savedConfig!.connector.base_url);
+                setName(saved.name);
+                setTimeout(String(savedConfig!.connector.timeout_seconds ?? 5));
+                setSecret("");
+                setUsername("");
+                setInputs("{}");
+                setTestId("");
+                setResult(undefined);
+                setNotice(
+                  "Saving edits creates a separate connection. Store test credentials again; published flows keep their previous connection.",
+                );
+              }}
+            >
+              {t("Edit connection")}
+            </Button>
+          </>
         )}
         {!saved && !contract && (
           <p className="muted small">
@@ -389,6 +460,7 @@ export default function ApiConnectionSettings({
                       if (active()) {
                         setIntegrations((current) => [response, ...current]);
                         setSelected(response.id);
+                        onConnectionChange?.(response.id);
                         setNotice("Connection saved.");
                       }
                     })
@@ -497,7 +569,7 @@ export default function ApiConnectionSettings({
                     </Button>
                   </>
                 )}
-                <details className="canvas-options-section">
+                <details ref={testPanel} className="canvas-options-section">
                   <summary>{t("Test this endpoint")}</summary>
                   <MockResponseFields
                     direction="inputs"
@@ -528,6 +600,7 @@ export default function ApiConnectionSettings({
                         return;
                       const id = crypto.randomUUID().replaceAll("-", "");
                       setTestId(id);
+                      onConnectionChange?.(saved.id);
                       setResult(undefined);
                       void run(async (active) => {
                         try {

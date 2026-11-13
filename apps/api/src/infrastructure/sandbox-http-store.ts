@@ -223,9 +223,12 @@ export class PostgresSandboxHttpStore {
         (row) => JSON.parse(row.document) as ConnectIntegration,
       );
       const integrations = capabilities.map((cap) => {
+        const selected =
+          version.api_connections?.[`${cap.id}:${cap.contract_version}`];
         const matches = registry.filter(
           (item) =>
             item.mode === "http" &&
+            (!selected || item.id === selected) &&
             digest(parseCapability(parseJson(item.capability))) === digest(cap),
         );
         if (cap.execution.kind !== "http" || matches.length !== 1)

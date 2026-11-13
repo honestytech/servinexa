@@ -95,6 +95,31 @@ export function normalizeExperienceDocument(
     });
   }
   let apiImports: ExperienceDocument["api_imports"];
+  let apiConnections: ExperienceDocument["api_connections"];
+  if (source.api_connections !== undefined) {
+    if (
+      !source.api_connections ||
+      typeof source.api_connections !== "object" ||
+      Array.isArray(source.api_connections) ||
+      Object.keys(source.api_connections).length > 64
+    )
+      throw new ControlRejected(422, "INVALID_API_CONNECTION");
+    apiConnections = Object.fromEntries(
+      Object.entries(source.api_connections).map(([key, id]) => {
+        if (
+          typeof id !== "string" ||
+          !/^[a-f0-9]{32}$/.test(id) ||
+          !capabilities.some(
+            (cap) =>
+              cap.execution.kind === "http" &&
+              `${cap.id}:${cap.contract_version}` === key,
+          )
+        )
+          throw new ControlRejected(422, "INVALID_API_CONNECTION");
+        return [key, id];
+      }),
+    );
+  }
   if (source.api_imports !== undefined) {
     try {
       if (
@@ -154,5 +179,6 @@ export function normalizeExperienceDocument(
     capabilities: canonicalJson(capabilities, false),
     canvas,
     ...(apiImports ? { api_imports: apiImports } : {}),
+    ...(apiConnections ? { api_connections: apiConnections } : {}),
   };
 }

@@ -175,7 +175,8 @@ export class LocalOidcIdentity implements ControlVerifier {
   isCredential(value: string) {
     return (
       this.fallback?.isCredential(value) === true ||
-      /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(value)
+      (!/^\d+\.\d+\.\d+(?:-[A-Za-z0-9-]+)?$/.test(value) &&
+        /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(value))
     );
   }
 }

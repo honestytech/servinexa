@@ -148,6 +148,70 @@ it("preserves public import evidence during reimport and rejects a connection fo
   ).toThrow("does not match");
 });
 
+it.each(["version", "endpoint"])(
+  "updates the same operation's %s while preserving nodes and replacing stale connection references",
+  (change) => {
+    const source = readOpenApi(yaml);
+    const first = compileOpenApi(source, source.operations[0]!);
+    const previous = importOpenApiOperation(
+      document(),
+      first.capability,
+      first.connection,
+    );
+    const definition = parseExperienceDraft(parseJson(previous.definition));
+    definition.capability_refs.external = {
+      id: first.capability.id,
+      version: first.capability.contract_version,
+    };
+    const node = definition.nodes.decide;
+    if (node?.type !== "action") throw new Error("Action fixture");
+    node.capability = "external";
+    node.inputs = { external_reference: "reference" };
+    node.outputs = { status: "status" };
+    definition.variables.status = {
+      type: "string",
+      max_length: 32,
+      sensitivity: "internal",
+      persistence: "conversation",
+    };
+    previous.definition = canonicalJson(definition);
+    previous.api_connections = {
+      [first.connection.capabilityKey]: "a".repeat(32),
+    };
+    const updated = readOpenApi(
+      change === "version"
+        ? canonicalJson({
+            ...source.specification,
+            info: { title: "Updated public API", version: "2.0" },
+          })
+        : yaml.replaceAll("/external-requests/", "/updated-requests/"),
+    );
+    const next = compileOpenApi(updated, updated.operations[0]!);
+    const result = importOpenApiOperation(
+      previous,
+      next.capability,
+      next.connection,
+    );
+    const flow = parseExperienceDraft(parseJson(result.definition));
+    expect(flow.nodes.decide).toEqual(node);
+    expect(flow.capability_refs.external?.version).toBe(
+      next.capability.contract_version,
+    );
+    expect(
+      (parseJson(result.capabilities) as { id: string }[]).filter(
+        (cap) => cap.id === next.capability.id,
+      ),
+    ).toHaveLength(1);
+    expect(result.api_imports).toEqual({
+      [next.connection.capabilityKey]: next.connection.openapi,
+    });
+    expect(result.api_connections).toEqual({});
+    expect(previous.api_connections[first.connection.capabilityKey]).toBe(
+      "a".repeat(32),
+    );
+  },
+);
+
 it("imports JSON request bodies with exact int64 limits and does not weaken safety on reimport", () => {
   const source = readOpenApi(`{
     "openapi":"3.1.0","info":{"title":"Payments","version":"2.1.4"},

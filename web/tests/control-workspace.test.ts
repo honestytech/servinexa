@@ -139,6 +139,9 @@ describe("legacy customer UI canonical transport", () => {
         [`${capability.id}:${capability.contract_version}`]:
           openApiEvidence(capability),
       },
+      api_connections: {
+        [`${capability.id}:${capability.contract_version}`]: "a".repeat(32),
+      },
     };
     const saved = { ...draft, ...authored };
     const fetcher = backend({

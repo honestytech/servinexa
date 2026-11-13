@@ -197,6 +197,9 @@ export class ControlClient {
       capabilities: value.capabilities,
       canvas: value.canvas,
       ...(value.api_imports ? { api_imports: value.api_imports } : {}),
+      ...(value.api_connections
+        ? { api_connections: value.api_connections }
+        : {}),
     };
   }
   async request<T>(

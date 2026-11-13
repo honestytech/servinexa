@@ -357,7 +357,8 @@ export class GoogleControlIdentity implements ControlVerifier {
     return (
       opaque.test(value) ||
       serviceTokenPattern.test(value) ||
-      /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(value)
+      (!/^\d+\.\d+\.\d+(?:-[A-Za-z0-9-]+)?$/.test(value) &&
+        /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(value))
     );
   }
 }

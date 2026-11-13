@@ -426,6 +426,16 @@
   gap: 12px;
   min-width: 0;
 }
+.api-integrations > nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.api-node-connection {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
 .api-endpoint-caption {
   margin: -4px 0 0;
   overflow-wrap: anywhere;

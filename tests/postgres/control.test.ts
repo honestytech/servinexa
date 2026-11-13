@@ -125,6 +125,7 @@ describe("authorized canonical control plane on actual PostgreSQL", () => {
     );
     const response = await request(`/studio/apps/${id}/drafts`, "editor", {
       ...source,
+      api_connections: { [imported.connection.capabilityKey]: "a".repeat(32) },
       title: "Imported API",
       base_version: 0,
     });
@@ -132,11 +133,19 @@ describe("authorized canonical control plane on actual PostgreSQL", () => {
     expect(response.json<StudioDraft>().api_imports).toEqual(
       source.api_imports,
     );
+    expect(response.json<StudioDraft>().api_connections).toEqual({
+      [imported.connection.capabilityKey]: "a".repeat(32),
+    });
     const reload = await request(`/studio/apps/${id}/drafts`);
     expect(reload.statusCode).toBe(200);
     expect(
       reload.json<{ items: StudioDraft[] }>().items[0]?.api_imports,
     ).toEqual(source.api_imports);
+    expect(
+      reload.json<{ items: StudioDraft[] }>().items[0]?.api_connections,
+    ).toEqual({
+      [imported.connection.capabilityKey]: "a".repeat(32),
+    });
     const mismatch = {
       ...source,
       api_imports: {

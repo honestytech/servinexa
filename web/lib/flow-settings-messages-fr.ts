@@ -1,4 +1,38 @@
 export const flowSettingsFrench: Record<string, string> = {
+  "Add API": "Ajouter une API",
+  "Set up your API, test it, then connect it to your flow. Saving and connecting send no API request.":
+    "Configurez votre API, testez-la, puis connectez-la au parcours. Enregistrer et connecter n’envoie aucune requête API.",
+  "API integration steps": "Étapes d’intégration API",
+  "1. Set up API": "1. Configurer l’API",
+  "2. Test API": "2. Tester l’API",
+  "3. Connect to flow": "3. Connecter au parcours",
+  "Update API specification": "Mettre à jour la spécification API",
+  "Update operation": "Mettre à jour l’opération",
+  "Choose operation {0} to update this API.":
+    "Choisissez l’opération {0} pour mettre à jour cette API.",
+  "This updates {0} existing API nodes. Review mappings before saving.":
+    "Cette mise à jour concerne {0} nœuds API existants. Vérifiez les associations avant d’enregistrer.",
+  "Connect from": "Connecter depuis",
+  "Choose an incoming flow route (optional)":
+    "Choisir une route entrante du parcours (facultatif)",
+  "Add collection steps for missing required inputs":
+    "Ajouter des étapes de collecte pour les entrées obligatoires manquantes",
+  "Enter {0}": "Saisissez {0}",
+  "Edit node mappings and routes":
+    "Modifier les associations et les routes du nœud",
+  "Check the API mappings and selected flow route before connecting.":
+    "Vérifiez les associations API et la route sélectionnée avant de connecter.",
+  "Using saved connection: {0}": "Connexion enregistrée utilisée : {0}",
+  "Edit connection": "Modifier la connexion",
+  "Previous endpoint: {0}": "Ancien point d’accès : {0}",
+  "Added input: {0}": "Entrée ajoutée : {0}",
+  "Removed input: {0}": "Entrée supprimée : {0}",
+  "Changed input: {0}": "Entrée modifiée : {0}",
+  "Added output: {0}": "Sortie ajoutée : {0}",
+  "Removed output: {0}": "Sortie supprimée : {0}",
+  "Changed output: {0}": "Sortie modifiée : {0}",
+  "Saving edits creates a separate connection. Store test credentials again; published flows keep their previous connection.":
+    "Enregistrer les modifications crée une connexion distincte. Enregistrez à nouveau les identifiants de test ; les parcours publiés conservent leur ancienne connexion.",
   "Loading API integrations…": "Chargement des intégrations API…",
   "API integration settings could not be loaded. Retry loading; no provider request was sent.":
     "Impossible de charger les paramètres des intégrations API. Réessayez le chargement ; aucune requête n’a été envoyée au fournisseur.",

@@ -66,6 +66,7 @@ export interface ExperienceDocument {
   capabilities: string;
   canvas: CanvasMetadata;
   api_imports?: Record<string, { document: string; operation: string }>;
+  api_connections?: Record<string, string>;
 }
 export interface StudioApplication {
   id: string;

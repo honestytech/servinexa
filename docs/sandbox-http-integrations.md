@@ -29,21 +29,42 @@ simulation must not silently start sending real requests.
 The following workflow improvements are implemented in source; they have not
 been deployed to the live installation.
 
-1. In **Flow settings > Integrations**, import a public OpenAPI specification
+1. In **Flow settings > Integrations**, choose **1. Set up API**, import a public OpenAPI specification
    and choose its operation. Save the flow/draft: bounded `api_imports` authoring
    metadata preserves the exact public specification and operation when that
    saved document is reopened. Never include credentials in the specification.
 2. Expand **Connection**, set the API base URL and save the connection.
    Self-service installations require explicit authorization consent.
    Connection-loading failures are visible and can be retried.
-3. Store restricted, write-only test credentials separately. Under
+3. Choose **2. Test API** and store restricted, write-only test credentials separately. Under
    **Test this endpoint**, enter the required inputs and explicitly consent to
    **Send real Sandbox test**. Inspect its recorded test ID; use
    **Check this test without sending again** for unresolved outcomes.
-4. Select an existing **API action node**, or **Create a new API action node**,
-   then choose **Connect API to node**. In the canvas, collect/map required
-   inputs, map outputs and connect the incoming, success and failure routes.
+4. Choose **3. Connect to flow** and select an existing **API action node**, or **Create a new API action node**.
+   Optionally choose **Connect from** to redirect an existing route, then choose
+   **Connect API to node**. Missing mapped required inputs can receive collection
+   steps automatically; inputs already supplied upstream are not collected again.
+   Compatible outputs are mapped to flow variables. Use **Edit node mappings and routes**
+   to review inputs, outputs, success and failure routes.
    Save and validate the flow before publishing or starting a real workflow.
+
+To update an API, choose **Update API specification**, upload the new public
+specification and review the endpoint, version, changed fields and affected node
+count before choosing **Update operation**. The same operation ID can change
+version or endpoint. Existing nodes and mappings are retained for review, while
+their capability references move to the new version. Removed or incompatible
+fields must be corrected before saving and publishing. A changed specification
+clears its working-draft connection selection; configure and explicitly test the
+updated operation again.
+
+Use **Edit connection** to change its URL or timeout. Saving creates a separate
+immutable connection and selects it for the working flow, rather than mutating a
+published connection. Store restricted test credentials again: they are never
+copied to the new record. Bounded `api_connections` metadata pins the chosen
+connection by operation/version. Published workflows use that exact app-scoped,
+contract-matching record, reject missing/mismatched selections, and reject
+ambiguous unselected connections instead of guessing. Existing published versions
+retain their previous selection.
 
 Importing, saving and binding do not dispatch API calls. Import metadata grants
 no execution permission and contains no stored test credentials. Read-only

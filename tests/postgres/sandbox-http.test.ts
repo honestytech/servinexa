@@ -111,7 +111,10 @@ describe("bounded genuine Sandbox HTTP dispatch", () => {
       headers: { authorization: "Bearer " + token },
       payload,
     });
-  async function publishedWorkflow(write = false) {
+  async function publishedWorkflow(
+    write = false,
+    selection?: "original" | "missing" | "wrong-capability",
+  ) {
     const cap = parseCapability(parseJson(integration.capability));
     if (write) {
       if (cap.execution.kind !== "http") throw new Error("Owned fixture");
@@ -225,6 +228,18 @@ describe("bounded genuine Sandbox HTTP dispatch", () => {
       definition: canonicalJson(definition),
       capabilities: canonicalJson([cap, secondCap]),
       canvas: { positions: {}, names: {} },
+      ...(selection
+        ? {
+            api_connections: {
+              [`${cap.id}:${cap.contract_version}`]:
+                selection === "original"
+                  ? integration.id
+                  : selection === "wrong-capability"
+                    ? second.id
+                    : id(),
+            },
+          }
+        : {}),
       title: "Two real test actions",
       base_version: 0,
     });
@@ -1230,6 +1245,7 @@ describe("bounded genuine Sandbox HTTP dispatch", () => {
     await expect(service().test(scope(), test())).rejects.toMatchObject({
       code: "SANDBOX_TEST_ORIGIN_DENIED",
     });
+
     const metadata = await base.repository.workspace(
       "default",
       appId,
@@ -1242,6 +1258,42 @@ describe("bounded genuine Sandbox HTTP dispatch", () => {
     });
     expect(provider.requests).toHaveLength(0);
   });
+
+  it.each(["original", "missing", "wrong-capability", undefined] as const)(
+    "uses the published connection selection %s without guessing or dispatching",
+    async (selection) => {
+      const { version } = await publishedWorkflow(false, selection);
+      const duplicate = { ...integration, id: id() };
+      await control.workspace(
+        actor,
+        appId,
+        (workspace) => workspace.integrations.push(duplicate),
+        true,
+      );
+      const store = new PostgresSandboxHttpStore(
+        base.pool,
+        encryptionKey,
+        () => now,
+        async (actor, client) =>
+          google.revalidate(actor, {
+            session: (hash, time) => sessions.session(hash, time, client),
+          }),
+      );
+      if (selection === "original") {
+        const loaded = await store.workflow(scope(), version.id);
+        expect(loaded.integrations[0]?.id).toBe(integration.id);
+        await expect(
+          store.workflow({ ...scope(), integration: duplicate.id }, version.id),
+        ).rejects.toMatchObject({
+          code: "SANDBOX_WORKFLOW_INTEGRATION_REQUIRED",
+        });
+      } else
+        await expect(store.workflow(scope(), version.id)).rejects.toMatchObject(
+          { code: "SANDBOX_WORKFLOW_INTEGRATION_REQUIRED" },
+        );
+      expect(provider.requests).toHaveLength(0);
+    },
+  );
 
   it("keeps credential mutations write-only/redacted and public configuration rejects loopback, key reuse and fixture authority", async () => {
     const result = await request(

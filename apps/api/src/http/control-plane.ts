@@ -75,6 +75,12 @@ const document = {
       operation: text(4096),
     }),
   },
+  api_connections: {
+    type: "object",
+    maxProperties: 64,
+    propertyNames: { maxLength: 256 },
+    additionalProperties: identifier,
+  },
 };
 const documentBody = (extra: Record<string, unknown> = {}) =>
   body({ ...document, ...extra }, [

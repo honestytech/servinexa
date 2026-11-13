@@ -70,6 +70,9 @@ export function menuDocument(
     ...converted,
     capabilities: previous?.capabilities ?? converted.capabilities,
     ...(previous?.api_imports ? { api_imports: previous.api_imports } : {}),
+    ...(previous?.api_connections
+      ? { api_connections: previous.api_connections }
+      : {}),
     canvas: {
       ...converted.canvas,
       positions: previous?.canvas.positions ?? {},
