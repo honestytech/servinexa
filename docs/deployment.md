@@ -547,8 +547,11 @@ handoff before real authentication, not a successful real Google account login.
 
 Pushing `main` **does not deploy the VM**.
 
-Server release packages are staged in `/opt/servinexa/releases/<release-id>/`.
-After acceptance, `/opt/servinexa/current` points to the accepted release.
+Transfer and qualification work folders are
+`/home/contact/servinexa-stage-<release-id>/`. They retain the application bundle,
+deployment scripts, release manifest/checksums and qualification/acceptance logs.
+Prepared release trees live in `/opt/servinexa/releases/<release-id>/`.
+After acceptance, `/opt/servinexa/current` points to the accepted release tree.
 Persistent protected configuration and shared files stay in
 `/opt/servinexa/shared/`, outside these release folders. Retained older releases
 are rollback assets, not disposable staging directories.
