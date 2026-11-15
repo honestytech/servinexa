@@ -19,6 +19,7 @@ import {
 import { Button, Input, Label, MessageBar, Select } from "./ui";
 import MockResponseFields from "./mock-response-fields";
 import { useLocale } from "../lib/i18n";
+import type { ApiDraftCredentials } from "./api-request-editor";
 
 type SavedConfiguration = {
   connector: {
@@ -40,6 +41,9 @@ export default function ApiConnectionSettings({
   selectedCapability,
   environment,
   step,
+  sendVersion,
+  draftCredentials,
+  onCredentialsCleared,
   onConnectionChange,
   onActivityChange,
 }: {
@@ -51,6 +55,9 @@ export default function ApiConnectionSettings({
   selectedCapability?: string;
   environment?: "sandbox" | "production";
   step?: "setup" | "test";
+  sendVersion?: number;
+  draftCredentials?: ApiDraftCredentials;
+  onCredentialsCleared?: () => void;
   onConnectionChange?: (id: string) => void;
   onActivityChange?: (pending: boolean) => void;
 }) {
@@ -73,6 +80,14 @@ export default function ApiConnectionSettings({
   const connectionPanel = useRef<HTMLDetailsElement>(null);
   const testPanel = useRef<HTMLDetailsElement>(null);
   const previousStep = useRef(step);
+  const previousSend = useRef(sendVersion);
+  const send = useRef<() => void>(() => {});
+  useEffect(() => {
+    if (sendVersion !== previousSend.current) {
+      previousSend.current = sendVersion;
+      send.current();
+    }
+  }, [sendVersion]);
   const [policy, setPolicy] = useState<SandboxHttpPolicy>();
   const [integrations, setIntegrations] = useState<ConnectIntegration[]>([]);
   const matching = cap
@@ -246,6 +261,11 @@ export default function ApiConnectionSettings({
     onActivityChange?.(busy || unresolved);
   }, [busy, unresolved, onActivityChange]);
   const auth = savedConfig?.connector.auth_type ?? contract?.auth ?? "none";
+  useEffect(() => {
+    if (!draftCredentials) return;
+    setSecret(draftCredentials.secret);
+    setUsername(draftCredentials.username);
+  }, [draftCredentials, key, contractSignature, saved?.id]);
   async function run(work: (active: () => boolean) => Promise<void>) {
     if (running.current) return;
     const current = generation.current;
@@ -262,6 +282,62 @@ export default function ApiConnectionSettings({
       setBusy(false);
     }
   }
+  send.current = () => {
+    if (
+      !editable ||
+      !available ||
+      !saved ||
+      !inputsValid ||
+      running.current ||
+      unresolved ||
+      !window.confirm(
+        t(
+          "Send one real request to this provider’s test API? It may change external test data. No Production grant is created.",
+        ),
+      )
+    )
+      return;
+    void run(async (active) => {
+      if (auth !== "none" && secret) {
+        if (auth === "basic")
+          await client.sandboxCredential(
+            appId,
+            saved.id,
+            savedConfig!.connector.auth_username_secret!,
+            username,
+          );
+        await client.sandboxCredential(
+          appId,
+          saved.id,
+          savedConfig!.connector.auth_secret!,
+          secret,
+        );
+        if (!active()) return;
+        setSecret("");
+        setUsername("");
+        onCredentialsCleared?.();
+      }
+      if (!active()) return;
+      const id = crypto.randomUUID().replaceAll("-", "");
+      setTestId(id);
+      onConnectionChange?.(saved.id);
+      setResult(undefined);
+      try {
+        const response = await client.sandboxHttpTest(appId, saved.id, {
+          test_id: id,
+          confirmed: true,
+          inputs,
+        });
+        if (active()) {
+          setResult(response);
+          setNotice("Test recorded.");
+        }
+      } catch {
+        if (active())
+          setNotice("Test outcome unknown. Check the same test ID.");
+      }
+    });
+  };
   return (
     <details
       ref={connectionPanel}
@@ -295,6 +371,7 @@ export default function ApiConnectionSettings({
                   onConnectionChange?.(event.target.value);
                 setSecret("");
                 setUsername("");
+                onCredentialsCleared?.();
                 setInputs("{}");
                 setTestId("");
                 setResult(undefined);
@@ -357,7 +434,12 @@ export default function ApiConnectionSettings({
                 value={savedConfig?.connector.base_url ?? baseUrl}
                 readOnly={!!saved}
                 maxLength={2048}
-                onChange={(event) => setBaseUrl(event.target.value)}
+                onChange={(event) => {
+                  setBaseUrl(event.target.value);
+                  setSecret("");
+                  setUsername("");
+                  onCredentialsCleared?.();
+                }}
               />
             </Label>
             <Label>
@@ -437,6 +519,9 @@ export default function ApiConnectionSettings({
                             auth === "api_key"
                               ? contract.header
                               : "Authorization",
+                          ...(contract.headers
+                            ? { headers: contract.headers }
+                            : {}),
                           timeout_seconds: Number(timeout),
                         },
                         ...(egress ? { egress } : {}),
@@ -445,6 +530,9 @@ export default function ApiConnectionSettings({
                         path_parameters: mapping("path"),
                         query_parameters: mapping("query"),
                         body_parameters: mapping("body"),
+                        ...(contract.xmlRoot
+                          ? { xml_root: contract.xmlRoot }
+                          : {}),
                         output_parameters: Object.fromEntries(
                           Object.keys(cap.outputs.properties).map((field) => [
                             field,
@@ -483,7 +571,7 @@ export default function ApiConnectionSettings({
             )}
             {saved && (
               <>
-                {auth !== "none" && (
+                {auth !== "none" && !draftCredentials && (
                   <>
                     {auth === "basic" && (
                       <Label>
@@ -544,6 +632,7 @@ export default function ApiConnectionSettings({
                             if (active()) {
                               setSecret("");
                               setUsername("");
+                              onCredentialsCleared?.();
                             }
                           }
                         })
@@ -595,46 +684,15 @@ export default function ApiConnectionSettings({
                     }
                     onValidity={setInputsValid}
                   />
-                  <Button
-                    type="button"
-                    disabled={!inputsValid || unresolved}
-                    onClick={() => {
-                      if (
-                        running.current ||
-                        unresolved ||
-                        !window.confirm(
-                          t(
-                            "Send one real request to this provider’s test API? It may change external test data. No Production grant is created.",
-                          ),
-                        )
-                      )
-                        return;
-                      const id = crypto.randomUUID().replaceAll("-", "");
-                      setTestId(id);
-                      onConnectionChange?.(saved.id);
-                      setResult(undefined);
-                      void run(async (active) => {
-                        try {
-                          const response = await client.sandboxHttpTest(
-                            appId,
-                            saved.id,
-                            { test_id: id, confirmed: true, inputs },
-                          );
-                          if (active()) {
-                            setResult(response);
-                            setNotice("Test recorded.");
-                          }
-                        } catch {
-                          if (active())
-                            setNotice(
-                              "Test outcome unknown. Check the same test ID.",
-                            );
-                        }
-                      });
-                    }}
-                  >
-                    {t("Send real Sandbox test")}
-                  </Button>
+                  {sendVersion === undefined && (
+                    <Button
+                      type="button"
+                      disabled={!inputsValid || unresolved}
+                      onClick={() => send.current()}
+                    >
+                      {t("Send real Sandbox test")}
+                    </Button>
+                  )}
                   {testId && (
                     <>
                       <p className="small">

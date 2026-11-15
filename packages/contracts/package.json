@@ -5,5 +5,5 @@
   "type": "module",
   "exports": { ".": { "servinexa-source": "./src/index.ts", "types": "./dist/index.d.ts", "import": "./dist/index.js" } },
   "scripts": { "typecheck": "tsc --noEmit", "build": "tsc -p tsconfig.build.json" },
-  "dependencies": { "@sinclair/typebox": "0.34.41", "@noble/hashes": "1.8.0", "ajv": "8.20.0" }
+  "dependencies": { "@sinclair/typebox": "0.34.41", "@noble/hashes": "1.8.0", "@xmldom/xmldom": "0.9.12", "ajv": "8.20.0" }
 }

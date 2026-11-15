@@ -510,7 +510,7 @@ describe("canonical sandbox and production workspace", () => {
       screen.queryByRole("heading", { name: "Channel providers" }),
     ).not.toBeInTheDocument();
     expect(
-      screen.getByRole("heading", { name: "API integrations" }),
+      screen.getByRole("heading", { name: "API Studio" }),
     ).toBeVisible();
     expect(screen.getByLabelText("OpenAPI file")).toBeVisible();
     expect(screen.queryByLabelText("API action node")).not.toBeInTheDocument();

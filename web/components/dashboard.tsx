@@ -1550,9 +1550,9 @@ export default function Dashboard({
               : undefined
           }
         >
-          <div className="page-heading">
+          <div className={page === "integrations" ? "sr-only" : "page-heading"}>
             <div>
-              <span className="eyebrow">
+              {page !== "integrations" && <span className="eyebrow">
                 {page === "studio"
                   ? ui("DESIGN & CONFIGURE")
                   : page === "ai"
@@ -1560,12 +1560,12 @@ export default function Dashboard({
                     : page === "history"
                       ? ui("TRACEABLE BY DESIGN")
                       : ui("YOUR CONVERSATION CONTROL CENTER")}
-              </span>
+              </span>}
               <h1 id="page-title" tabIndex={-1} lang={language}>
                 {t[page]}
                 {page === "overview" && <span className="heading-dot">.</span>}
               </h1>
-              <p
+              {page !== "integrations" && <p
                 className={
                   page === "studio" && modernStudio ? "sr-only" : undefined
                 }
@@ -1585,9 +1585,7 @@ export default function Dashboard({
                     ? t.studioSub
                     : page === "ai"
                       ? t.aiSub
-                      : page === "integrations"
-                        ? t.integrationsSub
-                        : page === "delivery"
+                      : page === "delivery"
                           ? t.deliverySub
                           : page === "billing"
                             ? ui(
@@ -1596,9 +1594,9 @@ export default function Dashboard({
                             : page === "settings"
                               ? t.settingsSub
                               : t.historySub}
-              </p>
+              </p>}
             </div>
-            <Button
+            {page !== "integrations" && <Button
               className="secondary"
               iconOnly={page === "studio" && modernStudio}
               disabled={!!busy || dataLoading}
@@ -1606,7 +1604,7 @@ export default function Dashboard({
             >
               <RefreshCw size={15} className={dataLoading ? "spin" : ""} />{" "}
               {ui(" Refresh data")}
-            </Button>
+            </Button>}
           </div>
           {error && !publishOpen && !saveDraftOpen && !draftToDelete && (
             <MessageBar className="alert error" role="alert">
@@ -2395,8 +2393,7 @@ export default function Dashboard({
 
           {api instanceof ControlWorkspace && experience && (
             <div hidden={page !== "integrations"}>
-              <Card as="section" className="card">
-                <h2>{ui("API integrations")}</h2>
+              <section className="api-studio-surface">
                 <ApiIntegrations
                   key={"api.setup." + application.id}
                   document={experience}
@@ -2407,8 +2404,18 @@ export default function Dashboard({
                   environment={environment}
                   active={page === "integrations"}
                   onConnect={() => goPage("studio")}
+                  toolbarActions={
+                    <Button
+                      type="button"
+                      iconOnly
+                      icon={<RefreshCw size={15} className={dataLoading ? "spin" : ""} />}
+                      aria-label={ui("Refresh data")}
+                      disabled={!!busy || dataLoading}
+                      onClick={() => action("refresh", () => refreshData(api))}
+                    />
+                  }
                 />
-              </Card>
+              </section>
             </div>
           )}
           {page === "integrations" && (

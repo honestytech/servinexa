@@ -444,6 +444,7 @@ test("compact flow properties and step editing preserve draft semantics and exac
   await settings.screenshot({
     path: info.outputPath("no-code-endpoint-contract.png"),
   });
+  await settings.getByRole("button", { name: l("Send"), exact: true }).click();
   await settings.getByText(l("Mock response"), { exact: true }).click();
   await expect(
     settings.getByRole("textbox", {

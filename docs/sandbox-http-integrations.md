@@ -29,24 +29,36 @@ simulation must not silently start sending real requests.
 The following workflow improvements are implemented in source; they have not
 been deployed to the live installation.
 
-Applications & Actions provides a searchable API library, method/path cards,
-and a focused setup/test panel. Search by name, method or path; selecting an API
-does not send a provider request. **Request and response fields** previews the
-declared types and required fields. Read-only developers can inspect APIs but
+Applications & Actions provides an **API Studio** with a searchable library
+and method/path cards, without separate Request, Connection or Test API navigation.
+Search by name, method or path; selecting an API does not send a provider request.
+The Request view opens a Postman-inspired request bar and icon tabs for parameters,
+authorization, headers, body, response fields and OpenAPI. The primary save action
+sits beside the method and endpoint; a lower response pane previews the saved
+response schema, not a fabricated live response. **Send** sits beside Save.
+When setup or inputs are missing it opens an inline test panel without dispatching.
+Once ready, Send requires confirmation before one request; supplied authorization
+values are stored through the write-only credential API, never in OpenAPI.
+Read-only developers can inspect APIs but
 cannot change their setup. Pending or unresolved tests block API switching and
 specification updates until the same recorded test is inspected.
 
-1. In **Applications & Actions**, choose **1. Set up API**, import a public OpenAPI specification
-   and choose its operation. Save the flow/draft: bounded `api_imports` authoring
+1. In **Applications & Actions**, choose **Add API** and create a request with its
+   method, full HTTPS endpoint, typed path/query parameters, authorization scheme,
+   public constant headers, and flat JSON body/response fields. Importing a public
+   OpenAPI specification and choosing an operation is an optional shortcut.
+   Choose **Save request**, then save the flow/draft: bounded `api_imports` authoring
    metadata preserves the exact public specification and operation when that
    saved document is reopened. Never include credentials in the specification.
-2. Expand **Connection**, set the API base URL and save the connection.
+2. Choose **Send**, set the API base URL and save the connection in its inline panel.
    Self-service installations require explicit authorization consent.
    Connection-loading failures are visible and can be retried.
-3. Choose **2. Test API** and store restricted, write-only test credentials separately. Under
-   **Test this endpoint**, enter the required inputs and explicitly consent to
-   **Send real Sandbox test**. Inspect its recorded test ID; use
+3. Enter restricted test credentials in **Authorization** (Token, Username/Password
+   or API key value). Under **Test this endpoint**, enter the required inputs,
+   choose the toolbar **Send** button and explicitly consent to the real test.
+   Inspect its recorded test ID; use
    **Check this test without sending again** for unresolved outcomes.
+   Simulation mock responses are available in this view without provider calls.
 4. Choose **Connect on a node** to open **Menu Studio**. Add or select an
    **API action** node and choose its **API capability** in the node editor.
    Review input and output variable mappings and success/failure routes on that
@@ -56,7 +68,32 @@ specification updates until the same recorded test is inspected.
    credentials, tests or node binding.
    Save and validate the flow before publishing or starting a real workflow.
 
-To update an API, choose **Update API specification**, upload the new public
+Use the **Params**, **Authorization**, **Headers**, **Body**, and **Response** tabs
+to edit a saved API. These fields describe the request contract: actual input
+values belong in the inline test panel or the flow node, not in the public specification.
+**Body > Raw**, with **JSON** or **XML** as its language, accepts a public flat example
+instead of field rows. Inline **None / Raw** controls and **Beautify** follow
+[Postman's raw-body layout](https://learning.postman.com/docs/use/send-requests/create-requests/parameters/#raw-data).
+Beautify indents JSON/XML without changing numeric precision or string contents.
+Enter retains indentation, adds two spaces after an opening brace/tag and positions
+the caret between opening and closing delimiters. Switching languages retains each draft.
+Its scalar values derive the body input types and are exported as an OpenAPI
+example, never as flow-variable defaults or automatically dispatched values.
+Select **None** to remove the body. Nested objects, arrays and null are rejected.
+XML requests use `application/xml`, one named root and up to 32 flat elements.
+Their text values create string inputs; existing typed schemas are preserved.
+The executor escapes mapped values rather than interpolating literal XML examples.
+DTD/entity declarations, namespaces, attributes, comments and nested XML are rejected.
+Response mapping remains JSON-only.
+**Specification** edits the OpenAPI JSON directly; **Download specification**
+exports the current valid public specification, including unsaved request edits,
+without stored credentials. Save or discard edits before testing, changing APIs,
+or connecting a node. Review affected node mappings after request changes.
+Header, authorization, and endpoint changes produce a new request revision and
+require a matching immutable connection. Authorization values remain write-only
+credentials; they must not be placed in public header values.
+
+Alternatively, choose **Update API specification**, upload the new public
 specification and review the endpoint, version, changed fields and affected node
 count before choosing **Update operation**. The same operation ID can change
 version or endpoint. Existing nodes and mappings are retained for review, while
@@ -80,6 +117,14 @@ users cannot configure, test or bind; Production execution remains separately
 governed. Phone simulation remains mock-only.
 
 ## Supported scope
+
+Request bodies and responses support bounded scalar fields in flat JSON objects,
+not nested objects, arrays, arbitrary raw payloads or multipart uploads.
+The operation extension `x-servinexa-headers` carries up to 20 public constant
+headers. Reserved, credential-like, duplicate, interpolated and CRLF headers are
+rejected. JSON bodies require `application/json` when overriding Content-Type.
+`x-servinexa-request-editor: true` fingerprints request configuration for immutable
+connection matching. Neither extension grants execution authority.
 
 - Canonical Connect HTTP capability contracts and their scalar input/output
   mappings; the existing secure executor handles authentication, encoding,

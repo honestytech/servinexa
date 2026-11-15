@@ -13,5 +13,6 @@ export * from "./commercial-onboarding.js";
 export * from "./sandbox-http.js";
 export * from "./provider-onboarding.js";
 export * from "./openapi.js";
+export * from "./xml.js";
 export * from "./context.js";
 export * from "./phone-verification.js";

@@ -6,6 +6,8 @@ import {
   importOpenApiOperation,
   parseCapability,
   readOpenApi,
+  parseFlatXml,
+  serializeFlatXml,
   type ExperienceDocument,
 } from "@servinexa/contracts";
 import { DisabledHttpConfiguration } from "../../apps/api/src/infrastructure/control-integrations.js";
@@ -45,6 +47,178 @@ const normalize = (document: ExperienceDocument) =>
     new Uint8Array(32).fill(1),
     (value) => value === "synthetic-existing-credential",
   );
+
+it("pins XML body roots and validates immutable configuration against the XML specification", () => {
+  const spec = {
+    openapi: "3.0.3",
+    info: { title: "XML request", version: "1.0.0" },
+    servers: [{ url: "https://example.com" }],
+    paths: {
+      "/xml": {
+        post: {
+          operationId: "xml_request",
+          requestBody: {
+            required: true,
+            content: {
+              "application/xml": {
+                schema: {
+                  type: "object",
+                  xml: { name: "order" },
+                  properties: { identifier: { type: "string" } },
+                  required: ["identifier"],
+                  additionalProperties: false,
+                },
+                example: "<order><identifier>example</identifier></order>",
+              },
+            },
+          },
+          responses: { "200": { description: "Accepted" } },
+        },
+      },
+    },
+  };
+  const compile = () => {
+    const source = readOpenApi(canonicalJson(spec));
+    return compileOpenApi(source, source.operations[0]!);
+  };
+  const original = compile();
+  const configured = {
+    ...configuration(),
+    openapi: original.connection.openapi,
+    xml_root: "order",
+    query_parameters: {},
+    body_parameters: { identifier: "identifier" },
+    output_parameters: {},
+  };
+  expect(() =>
+    validator.validate(original.capability, configured),
+  ).not.toThrow();
+  expect(() =>
+    validator.validate(original.capability, {
+      ...configured,
+      xml_root: "another",
+    }),
+  ).toThrow("INVALID_OPENAPI_CONTRACT");
+  expect(() =>
+    validator.validate(original.capability, {
+      ...configured,
+      connector: {
+        ...configured.connector,
+        headers: { "Content-Type": "application/json" },
+      },
+    }),
+  ).toThrow("INVALID_HTTP_CONFIGURATION");
+  expect(() =>
+    validator.validate(
+      {
+        ...original.capability,
+        execution: {
+          ...original.capability.execution,
+          integration_revision: "unmatched.xml",
+        },
+      },
+      configured,
+    ),
+  ).toThrow("INVALID_OPENAPI_CONTRACT");
+  spec.paths["/xml"].post.requestBody.content[
+    "application/xml"
+  ].schema.xml.name = "another";
+  spec.paths["/xml"].post.requestBody.content["application/xml"].example =
+    "<another><identifier>example</identifier></another>";
+  expect(compile().capability.execution).not.toEqual(
+    original.capability.execution,
+  );
+});
+
+it.each([
+  '<!DOCTYPE request [<!ENTITY x SYSTEM "file:///etc/passwd">]><request><value>&x;</value></request>',
+  "<request><value><nested /></value></request>",
+  '<request xmlns="urn:example"><value>text</value></request>',
+  "<request><value>a</value><value>b</value></request>",
+  "<request><value>unclosed</request>",
+  "<request><value>&unknown;</value></request>",
+])(
+  "rejects unsupported XML payloads without expanding entities: %s",
+  (text) => {
+    expect(() => parseFlatXml(text)).toThrow();
+  },
+);
+
+it("preserves XML text and escapes mapped values without interpreting flow placeholders", () => {
+  const values = { value: "a & <tag> café {unmapped}\rline" };
+  expect(parseFlatXml(serializeFlatXml("request", values, true))).toEqual({
+    root: "request",
+    fields: values,
+  });
+});
+
+it("pins edited request configuration including headers and rejects unsafe or contradictory headers", () => {
+  const spec = JSON.parse(openApiEvidence(capability).document);
+  if (capability.execution.kind !== "http")
+    throw new Error("HTTP fixture required");
+  const operation =
+    spec.paths[capability.execution.path][
+      capability.execution.method.toLowerCase()
+    ];
+  operation["x-servinexa-request-editor"] = true;
+  const compile = () => {
+    const source = readOpenApi(canonicalJson(spec));
+    return compileOpenApi(source, source.operations[0]!);
+  };
+  const original = compile();
+  operation["x-servinexa-headers"] = { "X-Client": "studio" };
+  const changed = compile();
+  expect(changed.connection.headers).toEqual({ "X-Client": "studio" });
+  expect(changed.capability.execution).not.toEqual(
+    original.capability.execution,
+  );
+  operation.servers = [{ url: "https://another.example.com" }];
+  expect(compile().capability.execution).not.toEqual(
+    changed.capability.execution,
+  );
+  for (const headers of [
+    { Authorization: "secret" },
+    { Cookie: "secret" },
+    { "X-Client": "bad\r\nvalue" },
+    { "X-Client": "{secret}" },
+    { "X-Token": "secret" },
+    { "X-Client": "one", "x-client": "two" },
+  ]) {
+    operation["x-servinexa-headers"] = headers;
+    expect(compile).toThrow("public constant headers");
+  }
+  operation.requestBody = {
+    required: true,
+    content: {
+      "application/json": {
+        schema: { type: "object", properties: {}, additionalProperties: false },
+      },
+    },
+  };
+  operation["x-servinexa-headers"] = { "Content-Type": "text/plain" };
+  expect(compile).toThrow("application/json Content-Type");
+  delete operation.requestBody;
+  operation["x-servinexa-headers"] = { "X-Client": "studio" };
+  const final = compile();
+  const configured = {
+    ...configuration(),
+    openapi: final.connection.openapi,
+    connector: {
+      ...configuration().connector,
+      headers: final.connection.headers,
+    },
+  };
+  expect(() => validator.validate(final.capability, configured)).not.toThrow();
+  expect(() =>
+    validator.validate(final.capability, {
+      ...configured,
+      connector: configuration().connector,
+    }),
+  ).toThrow("INVALID_OPENAPI_CONTRACT");
+  expect(() => validator.validate(original.capability, configured)).toThrow(
+    "INVALID_OPENAPI_CONTRACT",
+  );
+});
 
 it("accepts OpenAPI and semantic contract versions under the real Google credential detector", () => {
   if (capability.execution.kind !== "http")

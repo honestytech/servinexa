@@ -75,9 +75,9 @@ export default ts.config(
         {
           patterns: [
             {
-              regex: "^(?!\\./|@sinclair/typebox$|ajv(?:/|$)|@noble/hashes/)",
+              regex: "^(?!\\./|@sinclair/typebox$|ajv(?:/|$)|@noble/hashes/|@xmldom/xmldom$)",
               message:
-                "Contracts may import their own files and approved schema/hash primitives only.",
+                "Contracts may import their own files and approved schema/hash/XML primitives only.",
             },
           ],
         },

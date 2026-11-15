@@ -1,4 +1,6 @@
-import { canonicalJson, parseJson } from "./json.js";
+import { canonicalJson, parseJson, PythonFloat } from "./json.js";
+import { digest } from "./invocations.js";
+import { parseFlatXml, xmlName } from "./xml.js";
 import { parseCapability, parseExperienceDraft } from "./validation.js";
 import type {
   CapabilityVersion,
@@ -36,6 +38,8 @@ export interface OpenApiConnection {
   baseUrl: string;
   auth: "none" | "bearer" | "api_key" | "basic";
   header: string;
+  headers?: Record<string, string>;
+  xmlRoot?: string;
   locations: Record<string, string>;
   success: string;
   successStatuses: number[];
@@ -173,8 +177,8 @@ export function compileOpenApi(
           : Number.MAX_SAFE_INTEGER;
     }
     if (type === "number") {
-      converted.minimum ??= -Number.MAX_VALUE;
-      converted.maximum ??= Number.MAX_VALUE;
+      converted.minimum ??= new PythonFloat(-Number.MAX_VALUE);
+      converted.maximum ??= new PythonFloat(Number.MAX_VALUE);
     }
     return converted as ScalarSchema;
   };
@@ -250,6 +254,7 @@ export function compileOpenApi(
     return own(object(media), "schema");
   };
   const inputs = empty();
+  let xmlRoot: string | undefined;
   const locations: Record<string, string> = Object.create(null);
   const parameters = new Map<string, RecordValue>();
   for (const list of [pathItem.parameters ?? [], operation.parameters ?? []]) {
@@ -286,7 +291,59 @@ export function compileOpenApi(
       throw new Error(
         "Optional request bodies are not supported; choose an operation with a required JSON body.",
       );
-    const bodyFields = fields(jsonSchema(body.content), "request");
+    const xml = own(object(body.content), "application/xml");
+    let bodySchema: unknown;
+    if (xml) {
+      if (Object.keys(object(body.content)).length !== 1)
+        throw new Error("Choose one JSON or XML request body format.");
+      const media = object(xml);
+      const schema = resolve(media.schema);
+      const root = object(schema.xml ?? {}).name;
+      if (typeof root !== "string" || !xmlName(root))
+        throw new Error("XML request schemas need a valid xml.name root.");
+      xmlRoot = root;
+      for (const [name, raw] of Object.entries(
+        object(schema.properties ?? {}),
+      )) {
+        const field = resolve(raw);
+        const metadata = object(field.xml ?? {});
+        if (
+          !xmlName(name) ||
+          Object.keys(metadata).some((key) => key !== "name") ||
+          (metadata.name !== undefined && metadata.name !== name)
+        )
+          throw new Error(
+            "XML fields must be flat elements named after their inputs.",
+          );
+      }
+      if (Object.keys(object(schema.xml)).some((key) => key !== "name"))
+        throw new Error("XML attributes and namespaces are not supported.");
+      if (media.example !== undefined) {
+        if (typeof media.example !== "string")
+          throw new Error("XML examples must be strings.");
+        const example = parseFlatXml(media.example);
+        if (
+          example.root !== root ||
+          Object.keys(example.fields).some(
+            (name) => !Object.hasOwn(object(schema.properties ?? {}), name),
+          )
+        )
+          throw new Error("XML example does not match its request schema.");
+      }
+      const converted = {
+        ...schema,
+        properties: Object.fromEntries(
+          Object.entries(object(schema.properties ?? {})).map(([name, raw]) => {
+            const field = { ...resolve(raw) };
+            delete field.xml;
+            return [name, field];
+          }),
+        ),
+      } as RecordValue;
+      delete converted.xml;
+      bodySchema = converted;
+    } else bodySchema = jsonSchema(body.content);
+    const bodyFields = fields(bodySchema, "request");
     for (const [name, schema] of Object.entries(bodyFields.properties)) {
       if (Object.hasOwn(inputs.properties, name))
         throw new Error(
@@ -399,6 +456,56 @@ export function compileOpenApi(
         "This authentication scheme is unsupported. Use bearer, HTTP Basic or a header API key.",
       );
   }
+  const rawHeaders = own(operation, "x-servinexa-headers");
+  let headers: Record<string, string> | undefined;
+  if (rawHeaders !== undefined) {
+    headers = Object.create(null) as Record<string, string>;
+    const names = new Set<string>();
+    for (const [name, value] of Object.entries(object(rawHeaders))) {
+      const lower = name.toLowerCase();
+      if (
+        names.size >= 20 ||
+        !/^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,128}$/.test(name) ||
+        names.has(lower) ||
+        [
+          "authorization",
+          "proxy-authorization",
+          "cookie",
+          "set-cookie",
+          "host",
+          "content-length",
+          "accept-encoding",
+          "x-servinexa-invocation-id",
+          "idempotency-key",
+        ].includes(lower) ||
+        /secret|token|api[-_]?key/i.test(name) ||
+        (auth !== "none" && lower === header.toLowerCase()) ||
+        typeof value !== "string" ||
+        value.length > 4096 ||
+        /[^\x20-\x7e\t]|[{}]/.test(value) ||
+        /^(?:Bearer|Basic)\s/i.test(value)
+      )
+        throw new Error(
+          "Use unique public constant headers. Configure authorization separately; reserved headers and secret templates are not allowed.",
+        );
+      names.add(lower);
+      if (
+        lower === "content-type" &&
+        operation.requestBody &&
+        !(
+          xmlRoot
+            ? /^application\/xml(?:\s*;\s*charset=utf-8)?$/i
+            : /^application\/json(?:\s*;\s*charset=utf-8)?$/i
+        ).test(value.trim())
+      )
+        throw new Error(
+          xmlRoot
+            ? "XML request bodies require an application/xml Content-Type."
+            : "JSON request bodies require an application/json Content-Type.",
+        );
+      headers[name] = value;
+    }
+  }
   const servers =
     operation.servers ?? pathItem.servers ?? specification.servers ?? [];
   if (!Array.isArray(servers) || servers.length > 1)
@@ -424,6 +531,30 @@ export function compileOpenApi(
         "The API server must be HTTPS without credentials, query parameters or fragments.",
       );
   }
+  if (
+    operation["x-servinexa-request-editor"] === true ||
+    Object.keys(headers ?? {}).length ||
+    xmlRoot
+  ) {
+    if (capability.execution.kind === "http")
+      capability.execution.integration_revision =
+        capability.execution.integration_revision.slice(0, 32) +
+        "." +
+        digest({
+          baseUrl,
+          auth,
+          header,
+          headers: headers ?? {},
+          ...(xmlRoot ? { xmlRoot } : {}),
+          locations,
+          inputs: capability.inputs,
+          outputs: capability.outputs,
+          method: selected.method,
+          path: selected.path,
+          version: sourceVersion,
+          successStatuses: responses.map(([status]) => Number(status)),
+        }).slice(0, 16);
+  }
   return {
     capability,
     connection: {
@@ -431,6 +562,8 @@ export function compileOpenApi(
       baseUrl,
       auth,
       header,
+      ...(headers ? { headers } : {}),
+      ...(xmlRoot ? { xmlRoot } : {}),
       locations,
       success: compiled[0]!.description.slice(0, 2048),
       successStatuses: responses.map(([status]) => Number(status)),

@@ -48,6 +48,13 @@ export class DisabledHttpConfiguration implements IntegrationValidator {
         throw new Error("Invalid operation");
       const imported = compileOpenApi(source, operation);
       const expected = imported.capability;
+      const authored = source.resolve(
+        source.resolve(
+          (source.specification.paths as Record<string, unknown>)[
+            operation.path
+          ],
+        )[operation.method.toLowerCase()],
+      );
       if (
         capability.execution.kind !== "http" ||
         expected.execution.kind !== "http" ||
@@ -55,6 +62,11 @@ export class DisabledHttpConfiguration implements IntegrationValidator {
         capability.contract_version !== expected.contract_version ||
         capability.execution.method !== expected.execution.method ||
         capability.execution.path !== expected.execution.path ||
+        ((authored["x-servinexa-request-editor"] === true ||
+          Object.keys(imported.connection.headers ?? {}).length > 0 ||
+          imported.connection.xmlRoot !== undefined) &&
+          capability.execution.integration_revision !==
+            expected.execution.integration_revision) ||
         canonicalJson(capability.inputs, false) !==
           canonicalJson(expected.inputs, false) ||
         canonicalJson(capability.outputs, false) !==
@@ -74,6 +86,14 @@ export class DisabledHttpConfiguration implements IntegrationValidator {
           connector.auth_header !== imported.connection.header)
       )
         throw new Error("Authentication mismatch");
+      if (
+        imported.connection.headers &&
+        canonicalJson(connector.headers ?? {}) !==
+          canonicalJson(imported.connection.headers)
+      )
+        throw new Error("Header mismatch");
+      if ((value.xml_root ?? "") !== (imported.connection.xmlRoot ?? ""))
+        throw new Error("Body format mismatch");
       for (const location of ["path", "query", "body"]) {
         const fields = (value[`${location}_parameters`] ?? {}) as JsonObject;
         if (
@@ -123,6 +143,7 @@ export class DisabledHttpConfiguration implements IntegrationValidator {
       "path_parameters",
       "query_parameters",
       "body_parameters",
+      "xml_root",
       "output_parameters",
       "success_statuses",
       "definitive_failure_statuses",

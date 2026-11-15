@@ -1,4 +1,124 @@
 export const flowSettingsFrench: Record<string, string> = {
+  Params: "Paramètres",
+  "Format JSON": "Mettre en forme le JSON",
+  "Format XML": "Mettre en forme le XML",
+  "Raw XML body": "Corps XML brut",
+  "API key value": "Valeur de la clé API",
+  Token: "Jeton",
+  Username: "Nom d’utilisateur",
+  Password: "Mot de passe",
+  Send: "Envoyer",
+  "API test": "Test API",
+  "Test request": "Tester la requête",
+  "Close API test": "Fermer le test API",
+  "Public flat payload example; supply actual values in tests or flow nodes.":
+    "Exemple de données simples public ; fournissez les valeurs réelles dans les tests ou les nœuds du parcours.",
+  "Public constant headers only. Authorization and body Content-Type are automatic.":
+    "En-têtes publics constants uniquement. L’autorisation et le type de contenu du corps sont automatiques.",
+  "Credentials stay private. Use Send to configure the connection and store them securely.":
+    "Les identifiants restent privés. Utilisez Envoyer pour configurer la connexion et les stocker de manière sécurisée.",
+  "Authorization values are private and never included in the specification.":
+    "Les valeurs d’autorisation sont privées et ne sont jamais incluses dans la spécification.",
+  "Inputs for tests and flow mappings.":
+    "Entrées pour les tests et les associations du parcours.",
+  "Private values. Never included in the specification.":
+    "Valeurs privées. Jamais incluses dans la spécification.",
+  "Public headers. Auth and Content-Type are automatic.":
+    "En-têtes publics. Autorisation et type de contenu automatiques.",
+  "Example only. Values come from tests or flow nodes.":
+    "Exemple uniquement. Les valeurs proviennent des tests ou des nœuds du parcours.",
+  "Body format": "Format du corps",
+  "Raw body language": "Langage du corps brut",
+  Raw: "Brut",
+  Beautify: "Mettre en forme",
+  Key: "Clé",
+  Location: "Emplacement",
+  Type: "Type",
+  "Raw · JSON": "Brut · JSON",
+  "Raw JSON body": "Corps JSON brut",
+  "Raw JSON example; supply actual values in tests or flow nodes.":
+    "Exemple JSON brut ; fournissez les valeurs réelles dans les tests ou les nœuds du parcours.",
+  "Configure, test and manage your API requests.":
+    "Configurez, testez et gérez vos requêtes API.",
+  "Credentials are protected. Real tests require confirmation.":
+    "Les identifiants sont protégés. Les tests réels nécessitent une confirmation.",
+  "Declare inputs here. Test values and flow mappings stay separate.":
+    "Déclarez les entrées ici. Les valeurs de test et les associations du parcours restent séparées.",
+  "Store secrets in Connection, never in this specification.":
+    "Stockez les secrets dans Connexion, jamais dans cette spécification.",
+  "Public constant headers only. Authorization and JSON Content-Type are automatic.":
+    "En-têtes publics constants uniquement. L’autorisation et le type de contenu JSON sont automatiques.",
+  "Flat JSON fields only. Supply values in tests or flow nodes.":
+    "Champs JSON simples uniquement. Fournissez les valeurs dans les tests ou les nœuds du parcours.",
+  "Declare outputs here; map them to variables on the node.":
+    "Déclarez les sorties ici ; associez-les aux variables sur le nœud.",
+  "No response fields declared.": "Aucun champ de réponse déclaré.",
+  "New HTTP request": "Nouvelle requête HTTP",
+  "Response schema": "Schéma de réponse",
+  "Saved contract": "Contrat enregistré",
+  "Open Test API": "Ouvrir le test API",
+  "No response fields declared. Add them in the Response tab.":
+    "Aucun champ de réponse déclaré. Ajoutez-les dans l’onglet Réponse.",
+  "API Studio": "Studio API",
+  Request: "Requête",
+  "Test API": "Tester l’API",
+  "Request builder": "Créateur de requête",
+  "Design your request. Credentials and real tests stay separate.":
+    "Concevez votre requête. Les identifiants et les tests réels restent séparés.",
+  "Unsaved changes": "Modifications non enregistrées",
+  "Public specification": "Spécification publique",
+  "No fields declared.": "Aucun champ déclaré.",
+  "Review affected node mappings after saving. Request changes require a new API connection.":
+    "Vérifiez les associations des nœuds concernés après l’enregistrement. Les modifications de requête nécessitent une nouvelle connexion API.",
+  Headers: "En-têtes",
+  Body: "Corps",
+  Response: "Réponse",
+  Specification: "Spécification",
+  "Field name {0}": "Nom du champ {0}",
+  "Field type {0}": "Type du champ {0}",
+  "Required field {0}": "Champ obligatoire {0}",
+  "Parameter location {0}": "Emplacement du paramètre {0}",
+  Query: "Requête",
+  Path: "Chemin",
+  "Add field": "Ajouter un champ",
+  "API request editor": "Éditeur de requête API",
+  "Request configuration error: {0}":
+    "Erreur de configuration de la requête : {0}",
+  "API action ID": "Identifiant de l’action API",
+  Method: "Méthode",
+  "Request method": "Méthode de la requête",
+  Endpoint: "Point d’accès",
+  "Request endpoint": "Adresse de la requête",
+  "API specification version": "Version de la spécification API",
+  "Request sections": "Sections de la requête",
+  "Authorization type": "Type d’autorisation",
+  "Header name": "Nom de l’en-tête",
+  "Header value": "Valeur de l’en-tête",
+  "Header name {0}": "Nom de l’en-tête {0}",
+  "Header value {0}": "Valeur de l’en-tête {0}",
+  "Remove header {0}": "Supprimer l’en-tête {0}",
+  "Add header": "Ajouter un en-tête",
+  "Save request": "Enregistrer la requête",
+  "Discard request edits": "Abandonner les modifications de la requête",
+  "Download specification": "Télécharger la spécification",
+  "Discard request edits?": "Abandonner les modifications de la requête ?",
+  "Request saved to the working copy. Save the flow draft to keep it permanently.":
+    "Requête enregistrée dans la copie de travail. Enregistrez le brouillon du parcours pour la conserver durablement.",
+  "Unsaved request edits. Save or discard them before testing or switching APIs.":
+    "La requête comporte des modifications non enregistrées. Enregistrez-les ou abandonnez-les avant de tester ou de changer d’API.",
+  "Declare query and path inputs here. Enter test values in Test API; map flow values on the node.":
+    "Déclarez ici les entrées de requête et de chemin. Saisissez les valeurs de test dans Tester l’API ; associez les valeurs du parcours sur le nœud.",
+  "Save the request, then store restricted credentials in Connection. Secret values are never included in the specification.":
+    "Enregistrez la requête, puis stockez les identifiants restreints dans Connexion. Les valeurs secrètes ne sont jamais incluses dans la spécification.",
+  "Add public, constant header values. Authorization is generated from protected credentials; JSON Content-Type is automatic.":
+    "Ajoutez des valeurs publiques et constantes d’en-tête. L’autorisation est générée à partir des identifiants protégés ; le type de contenu JSON est automatique.",
+  "Define flat JSON body fields. Values are supplied by the test or flow node; nested objects and arrays are not supported.":
+    "Définissez les champs d’un corps JSON simple. Les valeurs sont fournies par le test ou le nœud ; les objets imbriqués et les tableaux ne sont pas pris en charge.",
+  "Declare response fields to expose to the flow. Map these outputs to variables on the node.":
+    "Déclarez les champs de réponse à exposer au parcours. Associez ces sorties aux variables sur le nœud.",
+  "Create a request below, or import an OpenAPI file to fill in its endpoint, authentication and fields.":
+    "Créez une requête ci-dessous, ou importez un fichier OpenAPI pour renseigner son adresse, son authentification et ses champs.",
+  "Create or import an API": "Créer ou importer une API",
   "Start with an OpenAPI file. Choose an operation and we will read its endpoint, authentication and fields.":
     "Commencez par un fichier OpenAPI. Choisissez une opération pour récupérer son adresse, son authentification et ses champs.",
   "Import your API": "Importer votre API",

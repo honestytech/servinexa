@@ -152,7 +152,14 @@ it("configures and tests in Applications & Actions, then connects on the node wi
   render(<Editor />);
   expect(screen.queryByLabelText("API action node")).not.toBeInTheDocument();
   expect(screen.queryByLabelText("Connect from")).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "1. Set up API" }));
+  expect(screen.queryByRole("button", { name: "Request" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Connection" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Test API" })).toBeNull();
+  fireEvent.click(screen.getByRole("tab", { name: "Authorization" }));
+  fireEvent.change(screen.getByLabelText("Token"), {
+    target: { value: "synthetic-workflow-test-key" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
   expect(await screen.findByLabelText("API base URL")).toHaveValue(
     "https://provider.test/v1",
   );
@@ -163,17 +170,13 @@ it("configures and tests in Applications & Actions, then connects on the node wi
   );
   fireEvent.click(screen.getByRole("button", { name: "Save API connection" }));
   await screen.findByText("Connection saved.");
-  const credential = screen.getByLabelText("Test API credential");
-  fireEvent.change(credential, {
-    target: { value: "synthetic-workflow-test-key" },
-  });
-  fireEvent.click(
-    screen.getByRole("button", { name: "Store test credentials" }),
+  expect(screen.getByLabelText("Token")).toHaveValue(
+    "synthetic-workflow-test-key",
   );
-  await screen.findByText("Credentials saved.");
-  expect(credential).toHaveValue("");
+  expect(client.configureHttp.mock.calls[0]![3]).not.toContain(
+    "synthetic-workflow-test-key",
+  );
   expect(client.sandboxHttpTest).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("button", { name: "2. Test API" }));
   fireEvent.change(
     screen.getByRole("textbox", {
       name: "Test input demo.process-decision: reference",
@@ -183,14 +186,30 @@ it("configures and tests in Applications & Actions, then connects on the node wi
     },
   );
   await waitFor(() =>
-    expect(
-      screen.getByRole("button", { name: "Send real Sandbox test" }),
-    ).toBeEnabled(),
+    expect(screen.getByRole("button", { name: "Send" })).toBeEnabled(),
   );
-  fireEvent.click(
-    screen.getByRole("button", { name: "Send real Sandbox test" }),
+  client.sandboxCredential.mockRejectedValueOnce(
+    new Error("Credential save failed"),
   );
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  await waitFor(() => expect(client.sandboxCredential).toHaveBeenCalledOnce());
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "Send" })).toBeEnabled(),
+  );
+  expect(client.sandboxHttpTest).not.toHaveBeenCalled();
+  expect(screen.queryByText("Test ID")).toBeNull();
+  expect(screen.getByLabelText("Token")).toHaveValue(
+    "synthetic-workflow-test-key",
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
   await screen.findByText("Test recorded.");
+  expect(client.sandboxCredential).toHaveBeenCalledWith(
+    "owned-app",
+    "a".repeat(32),
+    "CONNECTOR_API_KEY",
+    "synthetic-workflow-test-key",
+  );
+  expect(screen.getByLabelText("Token")).toHaveValue("");
   expect(authored.api_connections).toEqual({
     [compiled.connection.capabilityKey]: "a".repeat(32),
   });
@@ -225,7 +244,7 @@ it("configures and tests in Applications & Actions, then connects on the node wi
   expect(Object.keys(definition.nodes)).toEqual(Object.keys(before.nodes));
   expect(screen.getByText("Test recorded.")).toBeVisible();
   expect(client.sandboxHttpTest).toHaveBeenCalledOnce();
-  expect(client.sandboxCredential).toHaveBeenCalledOnce();
+  expect(client.sandboxCredential).toHaveBeenCalledTimes(2);
   expect(JSON.stringify(authored)).not.toContain("synthetic-workflow-test-key");
   confirm.mockRestore();
 });
@@ -358,6 +377,7 @@ it("searches APIs by method and path without losing the selected connection draf
     name: `Select API ${compiled.connection.capabilityKey}`,
   });
   fireEvent.click(select);
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
   const baseUrl = await screen.findByLabelText("API base URL");
   fireEvent.change(baseUrl, {
     target: { value: "https://provider.test/unsaved" },
@@ -393,6 +413,50 @@ it("searches APIs by method and path without losing the selected connection draf
   expect(client.sandboxHttpTest).not.toHaveBeenCalled();
 });
 
+it("keeps request edits in the studio and blocks connection, testing and API switching until discarded", async () => {
+  const { api, client } = fixture();
+  const compiled = compileOpenApi(specification, specification.operations[0]!);
+  const onChange = vi.fn(),
+    onConnect = vi.fn();
+  render(
+    <ApiIntegrations
+      document={importOpenApiOperation(
+        document,
+        compiled.capability,
+        compiled.connection,
+      )}
+      editable
+      onChange={onChange}
+      client={api}
+      appId="owned-app"
+      active
+      onConnect={onConnect}
+    />,
+  );
+  const endpoint = screen.getByRole("textbox", { name: "Request endpoint" });
+  await waitFor(() => expect(endpoint).toBeEnabled());
+  const original = (endpoint as HTMLInputElement).value;
+  fireEvent.change(endpoint, {
+    target: { value: "https://provider.test/edited" },
+  });
+  for (const name of ["Send", "Connect on a node", "Add API"])
+    expect(screen.getByRole("button", { name })).toBeDisabled();
+  expect(screen.getByRole("radio")).toBeDisabled();
+  fireEvent.change(screen.getByLabelText("Search APIs"), {
+    target: { value: "GET" },
+  });
+  expect(endpoint).toHaveValue("https://provider.test/edited");
+  fireEvent.click(
+    screen.getByRole("button", { name: "Discard request edits" }),
+  );
+  expect(endpoint).toHaveValue(original);
+  expect(screen.getByRole("button", { name: "Send" })).toBeEnabled();
+  expect(screen.getByRole("radio")).toBeEnabled();
+  expect(onChange).not.toHaveBeenCalled();
+  expect(client.configureHttp).not.toHaveBeenCalled();
+  expect(client.sandboxHttpTest).not.toHaveBeenCalled();
+});
+
 it("lets read-only developers browse APIs while keeping import and connection changes disabled", async () => {
   const { api } = fixture();
   const spec = readUploadedOpenApi(
@@ -420,6 +484,7 @@ it("lets read-only developers browse APIs while keeping import and connection ch
       name: `Select API ${compiled.connection.capabilityKey}`,
     }),
   );
+  expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
   expect(await screen.findByLabelText("API base URL")).toBeDisabled();
   expect(screen.getByRole("button", { name: "Add API" })).toBeDisabled();
   expect(
@@ -457,13 +522,16 @@ it("locks API switching and specification changes until an unknown test is inspe
   }
   render(<Editor />);
   await waitFor(() =>
+    expect(screen.getByRole("button", { name: "Send" })).toBeEnabled(),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  await waitFor(() =>
     expect(
       screen.getByRole("button", { name: "Save API connection" }),
     ).toBeEnabled(),
   );
   fireEvent.click(screen.getByRole("button", { name: "Save API connection" }));
   await screen.findByText("Connection saved.");
-  fireEvent.click(screen.getByRole("button", { name: "2. Test API" }));
   fireEvent.change(
     screen.getByRole("textbox", {
       name: "Test input demo.process-decision: reference",
@@ -471,13 +539,9 @@ it("locks API switching and specification changes until an unknown test is inspe
     { target: { value: "TEST-UNKNOWN-123" } },
   );
   await waitFor(() =>
-    expect(
-      screen.getByRole("button", { name: "Send real Sandbox test" }),
-    ).toBeEnabled(),
+    expect(screen.getByRole("button", { name: "Send" })).toBeEnabled(),
   );
-  fireEvent.click(
-    screen.getByRole("button", { name: "Send real Sandbox test" }),
-  );
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
   await waitFor(() => expect(screen.getByRole("radio")).toBeDisabled());
   expect(screen.getByRole("button", { name: "Add API" })).toBeDisabled();
   expect(
@@ -485,6 +549,9 @@ it("locks API switching and specification changes until an unknown test is inspe
   ).toBeDisabled();
   expect(screen.getByLabelText("OpenAPI file")).toBeDisabled();
   const id = client.sandboxHttpTest.mock.calls[0]![2].test_id;
+  expect(
+    screen.getByRole("textbox", { name: "Request endpoint" }),
+  ).toBeDisabled();
   fireEvent.click(
     screen.getByRole("button", {
       name: "Check this test without sending again",
@@ -669,7 +736,7 @@ it("does not let a read-only developer import or configure an API", async () => 
   );
   expect(screen.getByRole("button", { name: "Add API" })).toBeDisabled();
   fireEvent.click(screen.getByRole("button", { name: "Add API" }));
-  fireEvent.click(screen.getByText("Connection", { exact: true }));
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
   await waitFor(() => expect(client.sandboxHttpPolicy).toHaveBeenCalledOnce());
   expect(screen.getByLabelText("API base URL")).toBeDisabled();
   expect(onChange).not.toHaveBeenCalled();
@@ -767,6 +834,45 @@ it("saves a no-code base URL, authentication and field mapping without dispatchi
   );
   expect(client.sandboxHttpTest).toHaveBeenCalledOnce();
   confirm.mockRestore();
+});
+
+it("stores authored public headers in the immutable connector without dispatching a request", async () => {
+  const spec = JSON.parse(imported.openapi.document);
+  const selected = specification.operations[0]!;
+  spec.paths[selected.path][selected.method.toLowerCase()][
+    "x-servinexa-headers"
+  ] = { "X-Client": "studio" };
+  const source = readOpenApi(canonicalJson(spec));
+  const compiled = compileOpenApi(source, source.operations[0]!);
+  const current = importOpenApiOperation(
+    document,
+    compiled.capability,
+    compiled.connection,
+  );
+  const { client, api } = fixture();
+  render(
+    <ApiConnectionSettings
+      client={api}
+      appId="owned-app"
+      document={current}
+      editable
+      imported={compiled.connection}
+      environment="sandbox"
+      step="setup"
+    />,
+  );
+  await waitFor(() =>
+    expect(
+      screen.getByRole("button", { name: "Save API connection" }),
+    ).toBeEnabled(),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Save API connection" }));
+  await screen.findByText("Connection saved.");
+  const configuration = parseJson(client.configureHttp.mock.calls[0]![3]) as {
+    connector: { headers: unknown };
+  };
+  expect(configuration.connector.headers).toEqual({ "X-Client": "studio" });
+  expect(client.sandboxHttpTest).not.toHaveBeenCalled();
 });
 
 it("allows a customer-owned HTTPS host without a manual allowlist only after authorization consent", async () => {

@@ -6,6 +6,8 @@ import {
   parseInvocationRequest,
   parseJson,
   PythonFloat,
+  serializeFlatXml,
+  xmlName,
   signResult,
   validatePayload,
   type CapabilityVersion,
@@ -91,6 +93,7 @@ export interface HttpIntegration {
   path_parameters?: Record<string, string>;
   query_parameters?: Record<string, string>;
   body_parameters?: Record<string, string>;
+  xml_root?: string;
   output_parameters?: Record<string, string>;
   success_statuses?: number[];
   definitive_failure_statuses?: number[];
@@ -111,6 +114,7 @@ function integration(
     path_parameters: {},
     query_parameters: {},
     body_parameters: {},
+    xml_root: "",
     output_parameters: {},
     success_statuses: [200, 201, 204],
     definitive_failure_statuses: [],
@@ -129,6 +133,23 @@ function integration(
     throw new ConnectorError("InvalidHttpIntegration");
   };
   if (cap.execution.kind !== "http") return reject();
+  if (
+    typeof value.xml_root !== "string" ||
+    (value.xml_root && !xmlName(value.xml_root))
+  )
+    reject();
+  if (
+    value.xml_root &&
+    (Object.entries(value.connector.headers).some(
+      ([name, text]) =>
+        name.toLowerCase() === "content-type" &&
+        !/^application\/xml(?:\s*;\s*charset=utf-8)?$/i.test(text.trim()),
+    ) ||
+      Object.keys(value.connector.header_secrets).some(
+        (name) => name.toLowerCase() === "content-type",
+      ))
+  )
+    reject();
   if (
     value.capability_digest !== digest(cap) ||
     value.integration_revision !== cap.execution.integration_revision ||
@@ -210,6 +231,11 @@ function integration(
     ),
   );
   if (
+    value.xml_root &&
+    Object.keys(value.body_parameters).some((name) => !xmlName(name))
+  )
+    reject();
+  if (
     Object.keys(value.body_parameters).some(
       (name) =>
         !name ||
@@ -252,7 +278,7 @@ function integration(
     reject();
   if (
     safeMethods.has(cap.execution.method)
-      ? Object.keys(value.body_parameters).length > 0
+      ? Object.keys(value.body_parameters).length > 0 || !!value.xml_root
       : !cap.policy.confirmation_required
   )
     reject();
@@ -278,6 +304,7 @@ export function integrationFingerprint(value: Integration): string {
     path: value.path_parameters,
     query: value.query_parameters,
     body: value.body_parameters,
+    ...(value.xml_root ? { xml_root: value.xml_root } : {}),
     outputs: value.output_parameters,
     success: [...value.success_statuses].sort((a, b) => a - b),
     failure: [...value.definitive_failure_statuses].sort((a, b) => a - b),
@@ -535,13 +562,32 @@ export class HttpCapabilityExecutor implements HttpExecutor {
           ),
           query_params: fields(value.query_parameters),
           body: fields(value.body_parameters),
-          body_type: Object.keys(value.body_parameters).length
-            ? "json"
-            : "none",
+          body_type:
+            !value.xml_root && Object.keys(value.body_parameters).length
+              ? "json"
+              : "none",
         },
         variables,
         request.invocation_id,
       );
+      if (value.xml_root) {
+        prepared.body = new TextEncoder().encode(
+          serializeFlatXml(
+            value.xml_root,
+            Object.fromEntries(
+              Object.entries(value.body_parameters)
+                .filter(([, name]) => Object.hasOwn(request.inputs, name))
+                .map(([name, source]) => [
+                  name,
+                  typeof request.inputs[source] === "string"
+                    ? request.inputs[source]
+                    : canonicalJson(request.inputs[source]),
+                ]),
+            ),
+          ),
+        );
+        prepared.headers["content-type"] ??= "application/xml";
+      }
       if (!value.provider_idempotency)
         delete prepared.headers["idempotency-key"];
       prepared.headers["x-servinexa-invocation-id"] = request.invocation_id;

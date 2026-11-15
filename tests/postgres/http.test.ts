@@ -271,22 +271,26 @@ test("path traversal and encoded path payloads fail before the dispatch fence", 
   }
   expect(server.requests).toHaveLength(0);
 }));
-test("typed HTTP bodies preserve integers, booleans and Unicode across durable execution", async () => withHttp(async (s, server) => {
+test.each(["json", "xml"])("typed HTTP %s bodies preserve integers, booleans and Unicode across durable execution", async format => withHttp(async (s, server) => {
   const cap = cloneJson(s.capabilities[1]!), definition = parseExperience(s.bundles["service-request"]!.experience), action = definition.nodes.submit!;
   if (action.type !== "action") throw new Error("Invalid fixture");
   definition.variables.count = { type: "integer", default: 3, minimum: 0, maximum: 10, sensitivity: "internal", persistence: "conversation" };
   definition.variables.flag = { type: "boolean", default: true, sensitivity: "internal", persistence: "conversation" };
-  definition.variables.note = { type: "string", default: "café", max_length: 32, sensitivity: "internal", persistence: "conversation" };
+  definition.variables.note = { type: "string", default: "café & <tag> {unknown}", max_length: 32, sensitivity: "internal", persistence: "conversation" };
   cap.inputs.properties.count = { type: "integer", minimum: 0, maximum: 10 };
   cap.inputs.properties.flag = { type: "boolean" }; cap.inputs.properties.note = { type: "string", maxLength: 32 };
   for (const name of ["count", "flag", "note"]) { cap.inputs.required.push(name); action.inputs[name] = name; }
   const capabilities = [s.capabilities[0]!, parseCapability(cap)], options = { ...s.options, capabilities };
   const service = new TrustedExecutionService(options);
-  const executor = new HttpCapabilityExecutor({ ...s.executorConfig, capabilities, integrations: s.integrations.map(value => value.capability_id === cap.id ? { ...value, capability_digest: digest(cap), body_parameters: { ...value.body_parameters, count: "count", flag: "flag", note: "note" } } : value) });
+  const executor = new HttpCapabilityExecutor({ ...s.executorConfig, capabilities, integrations: s.integrations.map(value => value.capability_id === cap.id ? { ...value, ...(format === "xml" ? { xml_root: "request" } : {}), capability_digest: digest(cap), body_parameters: { ...value.body_parameters, count: "count", flag: "flag", note: "note" } } : value) });
   const local = { ...s, service, bundles: { ...s.bundles, "service-request": { ...s.bundles["service-request"]!, experience: definition } } };
   const view = await ready(local, "service-request");
   expect((await service.executeHttp(TOKENS.worker, "conversation", view.outcome.state.pending!.request.invocation_id, executor)).outcome.status).toBe("completed");
-  expect(parseJson(server.requests[0]!.body)).toMatchObject({ count: 3, flag: true, note: "café" });
+  if (format === "xml") {
+    expect(server.requests[0]!.headers["content-type"]).toBe("application/xml");
+    expect(server.requests[0]!.body).toContain("<count>3</count><flag>true</flag><note>café &amp; &lt;tag&gt; {unknown}</note>");
+    expect(server.requests[0]!.body).toMatch(/^<request>.*<\/request>$/);
+  } else expect(parseJson(server.requests[0]!.body)).toMatchObject({ count: 3, flag: true, note: "café & <tag> {unknown}" });
 }));
 test("short credential echoes cannot become validated workflow outputs", async () => withHttp(async (s, server) => {
   const executor = new HttpCapabilityExecutor({ ...s.executorConfig, secrets: { resolve: () => "tiny" } });

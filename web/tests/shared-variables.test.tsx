@@ -184,6 +184,7 @@ it("keeps mock settings usable while a canvas draft has disconnected steps", asy
       active
     />,
   );
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
   fireEvent.click(screen.getByText("Mock response", { exact: true }));
   expect(
     screen.getByRole("button", { name: "Save mock response" }),
