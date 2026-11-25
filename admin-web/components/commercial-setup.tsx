@@ -21,6 +21,7 @@ import {
 import CommercialOfferDetails from "../../web/components/commercial-offer-details";
 import styles from "../../web/components/commercial-onboarding.module.css";
 import InvoiceSnapshotSetup from "./invoice-snapshots";
+import BillingSettlementSetup from "./billing-settlement";
 
 function Field({
   name,
@@ -185,6 +186,9 @@ function ScopedCommercialSetup({
         revision: status.revision,
         profile_revision: profile.revision,
         plan: {
+          ...(get("service_tier") === "trial"
+            ? { service_tier: "trial" as const }
+            : {}),
           id: `plan.${id}`,
           version: id,
           currency: profile.currency,
@@ -435,6 +439,30 @@ function ScopedCommercialSetup({
                     )}
                     pattern="(0|[1-9][0-9]{0,17})"
                   />
+                  <Choice
+                    name="service_tier"
+                    label={l(
+                      "Financial service tier",
+                      "Niveau de service financier",
+                    )}
+                    value="live"
+                    options={[
+                      ["live", l("Live", "En service")],
+                      [
+                        "trial",
+                        l(
+                          "Customer-free Trial",
+                          "Essai gratuit pour le client",
+                        ),
+                      ],
+                    ]}
+                  />
+                  <p>
+                    {l(
+                      "Trial requires zero subscription and usage prices, a positive included allowance, no overage and a zero spend cap; provider fees are included. This financial tier does not authorize real-SIM access.",
+                      "L’essai exige des prix d’abonnement et d’usage nuls, une franchise positive, aucun dépassement et un plafond de dépense nul ; les frais fournisseur sont inclus. Ce niveau financier n’autorise pas l’accès à une SIM réelle.",
+                    )}
+                  </p>
                   <Field
                     name="included_usage_quantity"
                     label={l(
@@ -691,6 +719,9 @@ function ScopedCommercialSetup({
         </>
       )}
       <InvoiceSnapshotSetup api={api} tenant={tenant} role={role} />
+      {configured === true && status && (
+        <BillingSettlementSetup api={api} tenant={tenant} role={role} />
+      )}
     </Card>
   );
 }

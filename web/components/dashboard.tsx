@@ -66,7 +66,7 @@ import {
   type StudioVersion,
   type ApplicationEnvironment,
 } from "@servinexa/contracts";
-import { ServinexaMark } from "./brand-mark";
+import { ServinexaMark, ServinexaWordmark } from "./brand-mark";
 import FlowSettings from "./flow-settings";
 import { requireApiInputs } from "../lib/api-input-readiness";
 import ExperienceCanvas from "./experience-canvas";
@@ -1096,10 +1096,10 @@ export default function Dashboard({
         <section className="login-story">
           <a className="brand" href="/">
             <span className="brand-icon">
-              <ServinexaMark size={23} />
+              <ServinexaMark size={32} />
             </span>
             <span>
-              servinexa
+              <ServinexaWordmark />
               <small aria-hidden="true">{ui("Workflow orchestration")}</small>
             </span>
           </a>
@@ -1172,7 +1172,9 @@ export default function Dashboard({
                 {ui("Open canonical Servinexa Studio")}
               </Link>
             )}
-            {!authReady && <p role="status">{ui("Checking your session...")}</p>}
+            {!authReady && (
+              <p role="status">{ui("Checking your session...")}</p>
+            )}
             {authReady && ssoEnabled && (
               <GoogleSignInButton
                 provider={ssoProvider}
@@ -1552,40 +1554,43 @@ export default function Dashboard({
         >
           <div className={page === "integrations" ? "sr-only" : "page-heading"}>
             <div>
-              {page !== "integrations" && <span className="eyebrow">
-                {page === "studio"
-                  ? ui("DESIGN & CONFIGURE")
-                  : page === "ai"
-                    ? ui("INTELLIGENCE, WITH INTENTION")
-                    : page === "history"
-                      ? ui("TRACEABLE BY DESIGN")
-                      : ui("YOUR CONVERSATION CONTROL CENTER")}
-              </span>}
+              {page !== "integrations" && (
+                <span className="eyebrow">
+                  {page === "studio"
+                    ? ui("DESIGN & CONFIGURE")
+                    : page === "ai"
+                      ? ui("INTELLIGENCE, WITH INTENTION")
+                      : page === "history"
+                        ? ui("TRACEABLE BY DESIGN")
+                        : ui("YOUR CONVERSATION CONTROL CENTER")}
+                </span>
+              )}
               <h1 id="page-title" tabIndex={-1} lang={language}>
                 {t[page]}
                 {page === "overview" && <span className="heading-dot">.</span>}
               </h1>
-              {page !== "integrations" && <p
-                className={
-                  page === "studio" && modernStudio ? "sr-only" : undefined
-                }
-                lang={page === "overview" ? "en" : language}
-              >
-                {page === "overview"
-                  ? ui(
-                      production
-                        ? "Only explicitly approved channel publications can run in production."
-                        : canonical
-                          ? environment === "sandbox"
-                            ? sandboxScope
-                            : productionGuidance
-                          : "Sessions and publication belong to this app. Request and error counters cover all apps in the current worker.",
-                    )
-                  : page === "studio"
-                    ? t.studioSub
-                    : page === "ai"
-                      ? t.aiSub
-                      : page === "delivery"
+              {page !== "integrations" && (
+                <p
+                  className={
+                    page === "studio" && modernStudio ? "sr-only" : undefined
+                  }
+                  lang={page === "overview" ? "en" : language}
+                >
+                  {page === "overview"
+                    ? ui(
+                        production
+                          ? "Only explicitly approved channel publications can run in production."
+                          : canonical
+                            ? environment === "sandbox"
+                              ? sandboxScope
+                              : productionGuidance
+                            : "Sessions and publication belong to this app. Request and error counters cover all apps in the current worker.",
+                      )
+                    : page === "studio"
+                      ? t.studioSub
+                      : page === "ai"
+                        ? t.aiSub
+                        : page === "delivery"
                           ? t.deliverySub
                           : page === "billing"
                             ? ui(
@@ -1594,17 +1599,20 @@ export default function Dashboard({
                             : page === "settings"
                               ? t.settingsSub
                               : t.historySub}
-              </p>}
+                </p>
+              )}
             </div>
-            {page !== "integrations" && <Button
-              className="secondary"
-              iconOnly={page === "studio" && modernStudio}
-              disabled={!!busy || dataLoading}
-              onClick={() => api && action("refresh", () => refreshData(api))}
-            >
-              <RefreshCw size={15} className={dataLoading ? "spin" : ""} />{" "}
-              {ui(" Refresh data")}
-            </Button>}
+            {page !== "integrations" && (
+              <Button
+                className="secondary"
+                iconOnly={page === "studio" && modernStudio}
+                disabled={!!busy || dataLoading}
+                onClick={() => api && action("refresh", () => refreshData(api))}
+              >
+                <RefreshCw size={15} className={dataLoading ? "spin" : ""} />{" "}
+                {ui(" Refresh data")}
+              </Button>
+            )}
           </div>
           {error && !publishOpen && !saveDraftOpen && !draftToDelete && (
             <MessageBar className="alert error" role="alert">
@@ -2408,7 +2416,12 @@ export default function Dashboard({
                     <Button
                       type="button"
                       iconOnly
-                      icon={<RefreshCw size={15} className={dataLoading ? "spin" : ""} />}
+                      icon={
+                        <RefreshCw
+                          size={15}
+                          className={dataLoading ? "spin" : ""}
+                        />
+                      }
                       aria-label={ui("Refresh data")}
                       disabled={!!busy || dataLoading}
                       onClick={() => action("refresh", () => refreshData(api))}

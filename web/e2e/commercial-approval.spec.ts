@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page, type Locator } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import type {
   BillingStatus,
@@ -10,12 +10,14 @@ import type {
   ProductionStatus,
 } from "@servinexa/contracts";
 import { apiRequest, fixtureFor, login } from "./approval-support";
+import { commercialBrowserInvoiceBasis } from "../../tests/http/billing-invoice-fixture";
 
 test("persisted operator offer → scoped Developer acceptance → commercial activation/suspension, without technical release", async ({
   page,
   browser,
   request,
 }, info) => {
+  test.setTimeout(180000);
   const fixture = fixtureFor(info);
   const french = info.project.name === "mobile";
   const l = (en: string, fr: string) => (french ? fr : en);
@@ -57,8 +59,574 @@ test("persisted operator offer → scoped Developer acceptance → commercial ac
       exact: true,
     });
   };
+  const prepareFinancial = async () => {
+    const root = `/billing/tenants/${fixture.tenant}`;
+    for (const [path, data] of [
+      [
+        "/plans",
+        {
+          id: "synthetic-financial-plan",
+          version: "1",
+          currency: "JPY",
+          minor_unit_exponent: 0,
+          subscription_minor: "2",
+          usage_unit_minor: "0",
+          usage_metric: "conversation",
+          included_usage_quantity: "10",
+          overage_enabled: false,
+          overage_spend_cap_minor: "0",
+          unit_divisor: "1",
+          subscription_owner: "customer",
+          usage_owner: "customer",
+          provider_fee_policy: "included_in_subscription",
+          terms: "Synthetic owned financial plan, not a commercial rate",
+          tax_terms: "Synthetic zero assessed tax",
+        },
+      ],
+      [
+        "/entitlements",
+        {
+          id: "synthetic-financial-grant",
+          revision: 0,
+          period: {
+            id: "synthetic-financial-period",
+            plan_id: "synthetic-financial-plan",
+            starts_at: 100,
+            ends_at: 200,
+          },
+          state: "suspended",
+          reason:
+            "Synthetic historical financial fixture, not a production entitlement",
+        },
+      ],
+    ] as const) {
+      const response = await apiRequest(info, request, root + path, {
+        actor: "operator",
+        data,
+      });
+      expect(response.status(), await response.text()).toBe(200);
+    }
+  };
+  const financialJourney = async () => {
+    const fixture = fixtureFor(info);
+    const french = info.project.name === "mobile";
+    const l = (en: string, fr: string) => (french ? fr : en);
+    const root = `/billing/tenants/${fixture.tenant}`;
+    const write = async (path: string, data: object) => {
+      const response = await apiRequest(info, request, path, {
+        actor: "operator",
+        data,
+      });
+      expect(response.status(), await response.text()).toBe(200);
+      return response.json();
+    };
+    await write(root + "/invoices", {
+      id: "synthetic-financial-invoice",
+      period_id: "synthetic-financial-period",
+      payer: "customer",
+      include_subscription: true,
+      usage_ids: [],
+      reason: "Synthetic owned financial draft",
+    });
+    await write(root + "/invoice-bases", commercialBrowserInvoiceBasis());
+    await write(root + "/invoice-snapshots", {
+      id: "synthetic-financial-snapshot",
+      invoice_id: "synthetic-financial-invoice",
+      basis_id: "synthetic-financial-basis",
+    });
+    await login(page, info, "operator");
+    if (french)
+      await page
+        .getByRole("button", {
+          name: "Français — Passer l’interface en français",
+          exact: true,
+        })
+        .click();
+    await page
+      .getByRole("article")
+      .filter({
+        has: page
+          .locator("code")
+          .filter({ hasText: new RegExp(`^${fixture.tenant}$`) }),
+      })
+      .getByRole("button")
+      .click();
+    const settlement = page.getByRole("region", {
+      name: l("Customer invoice settlement", "Règlement des factures client"),
+      exact: true,
+    });
+    const record = async (
+      region: Locator,
+      base: string,
+      operation: number,
+      path: string,
+      fields: [string, string][],
+    ) => {
+      await region
+        .getByLabel(l("Financial operation", "Opération financière"), {
+          exact: true,
+        })
+        .selectOption(String(operation));
+      for (const [label, value] of fields)
+        await region.getByLabel(label, { exact: true }).fill(value);
+      const response = page.waitForResponse(
+        (result) =>
+          result.url().endsWith(base + "/" + path) &&
+          result.request().method() === "POST",
+      );
+      await region
+        .getByRole("button", {
+          name: l(
+            "Record approved evidence",
+            "Enregistrer la preuve approuvée",
+          ),
+          exact: true,
+        })
+        .click();
+      const result = await response;
+      expect(result.status(), await result.text()).toBe(200);
+      const saved = await result.json();
+      await expect(
+        region.getByRole("status").filter({ hasText: saved.id }),
+      ).toBeVisible();
+      return saved;
+    };
+    const approved: [string, string] = [
+      l("Approval reference", "Référence d’approbation"),
+      "synthetic-browser-finance-approval",
+    ];
+    const evidence: [string, string] = [
+      l(
+        "Evidence reference (not a URL or credential)",
+        "Référence de preuve (pas d’URL ni d’identifiant secret)",
+      ),
+      "synthetic-browser-finance-evidence",
+    ];
+    const amount: [string, string] = [
+      l("Amount (minor units)", "Montant (unités mineures)"),
+      "1",
+    ];
+    const account: [string, string] = [
+      l(
+        "Approved ledger account reference (not bank details)",
+        "Référence du compte comptable approuvé (pas de coordonnées bancaires)",
+      ),
+      "synthetic-browser-account",
+    ];
+    const reference = l(
+      "External transaction / statement reference",
+      "Référence externe de transaction / relevé",
+    );
+    const legal = l(
+      "Externally approved legal document number",
+      "Numéro légal du document approuvé à l’extérieur",
+    );
+    const issue = await record(settlement, root, 0, "invoice-issues", [
+      [
+        l(
+          "Assessed draft snapshot record ID",
+          "ID du projet de facture évalué",
+        ),
+        "synthetic-financial-snapshot",
+      ],
+      [
+        l("Approved issuer reference", "Référence approuvée de l’émetteur"),
+        "synthetic-browser-issuer",
+      ],
+      [legal, `SYNTHETIC-${info.project.name}-INVOICE`],
+      [
+        l("Issue date (local time)", "Date d’émission (heure locale)"),
+        "2020-01-01T12:00",
+      ],
+      [
+        l("Due date (local time)", "Échéance (heure locale)"),
+        "2020-01-02T12:00",
+      ],
+      approved,
+    ]);
+    const incoming = await record(settlement, root, 1, "payments", [
+      account,
+      [reference, `SYNTHETIC-${info.project.name}-PAYMENT`],
+      [l("Currency (ISO code)", "Devise (code ISO)"), "JPY"],
+      [amount[0], "2"],
+      [
+        l("Received date (local time)", "Date de réception (heure locale)"),
+        "2020-01-01T12:00",
+      ],
+      evidence,
+    ]);
+    const invoiceRef: [string, string] = [
+      l("Issued invoice record ID", "ID de la facture émise"),
+      issue.id,
+    ];
+    const paymentRef: [string, string] = [
+      l("Incoming payment record ID", "ID du paiement reçu"),
+      incoming.id,
+    ];
+    await record(settlement, root, 2, "payment-allocations", [
+      paymentRef,
+      invoiceRef,
+      amount,
+      approved,
+    ]);
+    expect(
+      (
+        await record(settlement, root, 6, "reconciliations", [
+          invoiceRef,
+          evidence,
+          approved,
+        ])
+      ).data.status,
+    ).toBe("open");
+    const rest = await record(settlement, root, 2, "payment-allocations", [
+      paymentRef,
+      invoiceRef,
+      amount,
+      approved,
+    ]);
+    expect(
+      (
+        await record(settlement, root, 6, "reconciliations", [
+          invoiceRef,
+          evidence,
+          [approved[0], "synthetic-browser-second-review"],
+        ])
+      ).data.status,
+    ).toBe("matched");
+    await record(settlement, root, 4, "credit-notes", [
+      invoiceRef,
+      [legal, `SYNTHETIC-${info.project.name}-CREDIT`],
+      amount,
+      [l("Reason", "Motif"), "Synthetic approved credit"],
+      approved,
+      [
+        l("Issue date (local time)", "Date d’émission (heure locale)"),
+        "2020-01-01T12:00",
+      ],
+    ]);
+    await record(settlement, root, 3, "allocation-reversals", [
+      [l("Allocation record ID", "ID de l’affectation"), rest.id],
+      [l("Reason", "Motif"), "Synthetic release for external refund"],
+      approved,
+    ]);
+    await record(settlement, root, 5, "payment-refunds", [
+      paymentRef,
+      account,
+      [reference, `SYNTHETIC-${info.project.name}-REFUND`],
+      amount,
+      [
+        l("Refund date (local time)", "Date du remboursement (heure locale)"),
+        "2020-01-01T12:00",
+      ],
+      evidence,
+    ]);
+    expect(
+      (
+        await record(settlement, root, 6, "reconciliations", [
+          invoiceRef,
+          evidence,
+          [approved[0], "synthetic-browser-final-review"],
+        ])
+      ).data.status,
+    ).toBe("matched");
+    const creation = await apiRequest(info, request, "/studio/apps", {
+      data: {
+        name: "Synthetic operator receipt attribution",
+        description: "",
+        environment: "sandbox",
+      },
+    });
+    expect(creation.status()).toBe(201);
+    const application = await creation.json();
+    const carrier = `synthetic-finance-${info.project.name}`;
+    await page
+      .getByLabel(
+        l(
+          "Provider operator identifier",
+          "Identifiant de l’opérateur fournisseur",
+        ),
+        { exact: true },
+      )
+      .fill(carrier);
+    await page
+      .getByRole("button", {
+        name: l("Open operator ledger", "Ouvrir le registre opérateur"),
+        exact: true,
+      })
+      .click();
+    const costs = page.getByRole("region", {
+      name: l("Operator expense ledger", "Registre des dépenses opérateur"),
+      exact: true,
+    });
+    const costRoot = `/billing/operators/${carrier}`;
+    const tariff = await record(costs, costRoot, 0, "tariffs", [
+      [
+        l("Operator agreement reference", "Référence de l’accord opérateur"),
+        "synthetic-browser-wholesale",
+      ],
+      [l("Currency (ISO code)", "Devise (code ISO)"), "USD"],
+      [
+        l("Effective date (local time)", "Date d’effet (heure locale)"),
+        "1970-01-01T00:00",
+      ],
+      [
+        l("Expiry date (local time)", "Date d’expiration (heure locale)"),
+        "1970-01-01T00:10",
+      ],
+      [
+        l(
+          "Fixed fee per operator period (minor units)",
+          "Frais fixes par période opérateur (unités mineures)",
+        ),
+        "25",
+      ],
+      [l("Included operator units", "Unités opérateur incluses"), "0"],
+      [
+        l(
+          "Rate denominator (operator units)",
+          "Dénominateur du tarif (unités opérateur)",
+        ),
+        "1",
+      ],
+      [
+        l(
+          "Rate numerator (minor units)",
+          "Numérateur du tarif (unités mineures)",
+        ) + " 1",
+        "7",
+      ],
+      approved,
+      [
+        l("Approved agreement terms", "Conditions approuvées de l’accord"),
+        "Synthetic independent operator rate, not a customer price",
+      ],
+    ]);
+    const period = await record(costs, costRoot, 1, "periods", [
+      [l("Wholesale tariff record ID", "ID du tarif de gros"), tariff.id],
+      [
+        l("Period start (local time)", "Début de période (heure locale)"),
+        "1970-01-01T00:01",
+      ],
+      [
+        l("Period end (local time)", "Fin de période (heure locale)"),
+        "1970-01-01T00:03",
+      ],
+      approved,
+    ]);
+    const periodRef: [string, string] = [
+      l(
+        "Operator cost period record ID",
+        "ID de la période de coûts opérateur",
+      ),
+      period.id,
+    ];
+    await costs
+      .getByLabel(l("Financial operation", "Opération financière"), {
+        exact: true,
+      })
+      .selectOption("2");
+    await costs
+      .getByLabel(l("Financial service tier", "Niveau de service financier"), {
+        exact: true,
+      })
+      .selectOption("trial");
+    await record(costs, costRoot, 2, "usage", [
+      periodRef,
+      [
+        l(
+          "Unique provider receipt reference",
+          "Référence unique du reçu fournisseur",
+        ),
+        "synthetic-browser-provider-receipt",
+      ],
+      [l("Attributed workspace ID", "ID de l’espace attribué"), fixture.tenant],
+      [
+        l("Attributed application ID", "ID de l’application attribuée"),
+        application.id,
+      ],
+      [l("Operator units", "Unités opérateur"), "2"],
+      [
+        l("Usage date (local time)", "Date de l’usage (heure locale)"),
+        "1970-01-01T00:02",
+      ],
+      evidence,
+    ]);
+    const closed = await record(costs, costRoot, 3, "cost-snapshots", [
+      periodRef,
+    ]);
+    expect(closed.data).toMatchObject({
+      subtotal_minor: "39",
+      trial_quantity: "2",
+      liability: "servinexa",
+    });
+    const statement = await record(costs, costRoot, 4, "statements", [
+      periodRef,
+      [reference, "SYNTHETIC-PROVIDER-STATEMENT"],
+      [l("Currency (ISO code)", "Devise (code ISO)"), "USD"],
+      [l("Statement operator units", "Unités du relevé opérateur"), "2"],
+      [
+        l(
+          "Statement subtotal (minor units)",
+          "Sous-total du relevé (unités mineures)",
+        ),
+        "41",
+      ],
+      [
+        l("Operator tax (minor units)", "Taxe opérateur (unités mineures)"),
+        "3",
+      ],
+      [
+        l("Statement total (minor units)", "Total du relevé (unités mineures)"),
+        "44",
+      ],
+      [
+        l(
+          "Statement issue date (local time)",
+          "Date d’émission du relevé (heure locale)",
+        ),
+        "2020-01-01T12:00",
+      ],
+      evidence,
+    ]);
+    expect(
+      (
+        await record(costs, costRoot, 5, "reconciliations", [
+          [
+            l(
+              "Closed cost snapshot record ID",
+              "ID du relevé de coûts clôturé",
+            ),
+            closed.id,
+          ],
+          [
+            l("Operator statement record ID", "ID du relevé opérateur"),
+            statement.id,
+          ],
+          evidence,
+          approved,
+          [
+            l(
+              "Exact signed approved variance (optional; minor units)",
+              "Écart signé exact approuvé (facultatif ; unités mineures)",
+            ),
+            "2",
+          ],
+          [
+            l(
+              "Variance approval reason (required for approval)",
+              "Motif d’approbation de l’écart (requis pour l’approbation)",
+            ),
+            "Synthetic approved provider variance",
+          ],
+        ])
+      ).data.status,
+    ).toBe("variance_approved");
+    await record(costs, costRoot, 6, "payments", [
+      [
+        l("Operator statement record ID", "ID du relevé opérateur"),
+        statement.id,
+      ],
+      account,
+      [reference, "SYNTHETIC-PROVIDER-PAYMENT"],
+      [amount[0], "44"],
+      [
+        l("Payment date (local time)", "Date de paiement (heure locale)"),
+        "2020-01-01T12:00",
+      ],
+      evidence,
+    ]);
+    const operatorBalance = await apiRequest(
+      info,
+      request,
+      costRoot + `/statements/${statement.id}/balance`,
+      { actor: "operator" },
+    );
+    expect(await operatorBalance.json()).toMatchObject({
+      outstanding_minor: "0",
+      paid_minor: "44",
+      currency: "USD",
+    });
+    const customerBalance = await apiRequest(
+      info,
+      request,
+      root + `/invoice-issues/${issue.id}/balance`,
+    );
+    expect(await customerBalance.json()).toMatchObject({
+      outstanding_minor: "0",
+      invoice_minor: "2",
+      credits_minor: "1",
+      allocated_minor: "1",
+    });
+    expect(
+      (
+        await apiRequest(
+          info,
+          request,
+          costRoot + "/records/tariff?offset=0&limit=10",
+        )
+      ).status(),
+    ).toBe(403);
+    await login(page, info, "customer");
+    if (french)
+      await page
+        .getByRole("button", {
+          name: "Français — Passer l’interface en français",
+          exact: true,
+        })
+        .click();
+    const summary = page
+      .locator("summary")
+      .filter({ hasText: l("Billing & usage", "Facturation et consommation") });
+    if (await summary.count()) await summary.click();
+    else {
+      const menu = page.getByRole("button", {
+        name: l("Open navigation", "Ouvrir la navigation"),
+        exact: true,
+      });
+      if (await menu.isVisible()) await menu.click();
+      await page
+        .getByRole("button", {
+          name: l("Billing & usage", "Facturation et consommation"),
+          exact: true,
+        })
+        .click();
+    }
+    const customer = page.getByRole("region", {
+      name: l("Billing & usage", "Facturation et consommation"),
+      exact: true,
+    });
+    await customer
+      .getByLabel(l("Commercial record type", "Type de registre commercial"), {
+        exact: true,
+      })
+      .selectOption("invoice_issue");
+    await expect(
+      customer.getByText(
+        l("Current outstanding balance", "Solde restant actuel"),
+        { exact: true },
+      ),
+    ).toBeVisible();
+    await expect(customer).toContainText(
+      `SYNTHETIC-${info.project.name}-INVOICE`,
+    );
+    expect(
+      await customer.evaluate(
+        (element) => element.scrollWidth <= element.clientWidth + 1,
+      ),
+    ).toBe(true);
+    expect(
+      (
+        await new AxeBuilder({ page })
+          .include(
+            `section[aria-label="${l("Billing & usage", "Facturation et consommation")}"]`,
+          )
+          .analyze()
+      ).violations,
+    ).toEqual([]);
+  };
   page.on("dialog", (dialog) => void dialog.accept());
   try {
+    await prepareFinancial();
     await login(page, info, "operator");
     await language(page);
     await page
@@ -558,6 +1126,7 @@ test("persisted operator offer → scoped Developer acceptance → commercial ac
         ),
       });
     }
+    await financialJourney();
   } finally {
     await viewerContext.close();
     await developerContext.close();

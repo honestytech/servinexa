@@ -2,6 +2,7 @@
 /* Adapter, base, feature and later refinement phases intentionally remain interleaved. */
 @import "./styles/features/website-connections.css";
 @import "./styles/shared/fluent-adapters.css";
+@import "./styles/foundation/design-kit.css";
 @import "./styles/foundation/tokens.css";
 @import "./styles/foundation/base.css";
 @import "./styles/shared/controls-and-status.css";

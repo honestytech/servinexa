@@ -221,7 +221,7 @@ def private_demo(deployment):
         f"DEPLOY_HOSTNAME={os.uname().nodename}\n"
         "GCP_PROJECT_ID=verified-test-project\n"
         "DEMO_PLATFORM=linux/amd64\n"
-        "DEMO_HOST=servinexa.honestytech.cd\n"
+        "DEMO_HOST=servinexa.com\n"
         "DEMO_API_PORT=8120\nDEMO_STUDIO_PORT=3120\nDEMO_OPERATOR_PORT=3122\n"
         "NODE_ENV=development\nSERVINEXA_MODE=private_demo\n"
         "POSTGRES_HOST=database\nPOSTGRES_PORT=5432\nPOSTGRES_DB=servinexa_demo\nPOSTGRES_USER=servinexa_demo\n"
@@ -275,7 +275,7 @@ def test_default_deployment_is_typescript_not_python(private_demo):
     ("DEMO_STUDIO_PORT=3120", "DEMO_STUDIO_PORT=8120"),
     ("GCP_PROJECT_ID=verified-test-project", "GCP_PROJECT_ID=honestytech.cd"),
     ("DEMO_PLATFORM=linux/amd64", "DEMO_PLATFORM=unverified"),
-    ("DEMO_HOST=servinexa.honestytech.cd", "DEMO_HOST=https://servinexa.honestytech.cd/admin"),
+    ("DEMO_HOST=servinexa.com", "DEMO_HOST=https://servinexa.com/admin"),
     ("DEMO_WHATSAPP_KEY=" + "7" * 64, "DEMO_WHATSAPP_KEY=" + "6" * 64),
 ])
 def test_private_demo_rejects_unsafe_configuration_before_docker(private_demo, old, new):

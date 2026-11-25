@@ -1,0 +1,58 @@
+.main {
+  max-width: 52rem;
+  margin-inline: auto;
+  padding: clamp(2rem, 5vw, 4rem) clamp(1.25rem, 4vw, 3rem);
+}
+
+.main h1 {
+  font-size: clamp(2rem, 5vw, 3rem);
+  line-height: 1.2;
+  margin-bottom: 1.5rem;
+}
+
+.main h2 {
+  font-size: 1.375rem;
+  line-height: 1.4;
+  margin-bottom: 1rem;
+}
+
+.main p + p {
+  margin-top: 1rem;
+}
+
+.main section {
+  margin-top: 2.5rem;
+  scroll-margin-top: 8rem;
+}
+
+.main a {
+  color: var(--colorBrandForegroundLink);
+  text-underline-offset: 0.2em;
+}
+
+.main a:focus-visible {
+  outline: 3px solid var(--colorStrokeFocus2);
+  outline-offset: 3px;
+}
+
+.contents {
+  display: grid;
+  margin-top: 2rem;
+}
+
+.contents a {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  padding-block: 0.5rem;
+}
+
+.main > p:last-child {
+  margin-top: 2.5rem;
+}
+
+@media (max-width: 600px) {
+  .main section {
+    scroll-margin-top: 12rem;
+  }
+}

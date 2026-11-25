@@ -82,7 +82,7 @@ const legacySections: Record<string, string> = {
 export default function PublicHome({
   page = "home",
 }: {
-  page?: Exclude<PublicPage, "guide">;
+  page?: Exclude<PublicPage, "guide" | "privacy">;
 }) {
   const { t } = useLocale();
   const [showBackToTop, setShowBackToTop] = useState(false);

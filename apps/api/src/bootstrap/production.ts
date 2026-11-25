@@ -1,4 +1,21 @@
 import { createHmac } from "node:crypto";
+import {
+  WhatsAppReview,
+  ConfirmedReview,
+} from "../application/whatsapp-review.js";
+import { MetaReviewSender } from "../infrastructure/whatsapp-review-sender.js";
+import {
+  PostgresWhatsAppReviewStore,
+  GuardedWhatsAppReviewStore,
+} from "../infrastructure/whatsapp-review-store.js";
+import {
+  MetaReviewAuth,
+  type ReviewPrincipal,
+} from "../infrastructure/meta-review-auth.js";
+import { verifyMetaReviewSchema } from "./meta-review-schema.js";
+import { metaReviewSenderConfiguration } from "../config/meta-review.js";
+import { verifyWhatsAppReviewSchema } from "./whatsapp-review-schema.js";
+import { whatsAppReviewTarget } from "../config/whatsapp-review.js";
 import { DEFAULT_SANDBOX_LIMITS } from "@servinexa/contracts";
 import type { Pool } from "pg";
 import { createApp } from "../app.js";
@@ -36,6 +53,8 @@ import { PostgresPrivateDocuments } from "../infrastructure/private-documents.js
 import { WebsiteChat } from "../application/website-chat.js";
 import { PostgresWebsiteChatStore } from "../infrastructure/website-chat-store.js";
 import { BillingService } from "../application/billing.js";
+import { OperatorBillingService } from "../application/operator-billing.js";
+import { PostgresOperatorBillingRepository } from "../infrastructure/operator-billing-repository.js";
 import { PostgresBillingRepository } from "../infrastructure/billing-repository.js";
 import { verifyBillingSchema } from "./billing-schema.js";
 import { managedConversationMeter } from "../infrastructure/runtime-meter.js";
@@ -65,6 +84,15 @@ import { verifyHybridUsageSchema } from "./hybrid-usage-schema.js";
 import { customerExperienceTemplates } from "../application/experience-templates.js";
 
 export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
+  if (
+    config.whatsAppReview &&
+    (config.google.operatorDomains.length !== 1 ||
+      config.google.operatorDomains[0] !== "honestytech.cd" ||
+      !config.google.operatorSubjects.length)
+  )
+    throw new Error(
+      "WhatsApp review requires allowlisted honestytech.cd Google operators",
+    );
   if (
     config.sandboxHttp &&
     [config.executionKey, config.whatsappKey].some((key) =>
@@ -110,6 +138,14 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
         (value) => identity.isCredential(value),
         config.billing.meterManagedConversations ?? false,
         config.commercialPolicies?.invoicePolicy,
+        new OperatorBillingService(
+          new PostgresOperatorBillingRepository(pool, (actor, client) =>
+            identity.revalidate(actor, client),
+          ),
+          clock,
+          (actor) => identity.revalidate(actor),
+          (value) => identity.isCredential(value),
+        ),
       )
     : undefined;
   const meter = config.billing?.meterManagedConversations
@@ -224,8 +260,12 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
     : undefined;
   const nativeWhatsApp = config.nativeWhatsApp
     ? createNativeWhatsApp({
-        pool, control, production, configuration: config.nativeWhatsApp,
-        key: config.executionKey, clock,
+        pool,
+        control,
+        production,
+        configuration: config.nativeWhatsApp,
+        key: config.executionKey,
+        clock,
         ...(config.commercialPolicies?.marketCatalog
           ? { marketCatalog: config.commercialPolicies.marketCatalog }
           : {}),
@@ -305,7 +345,9 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
     : undefined;
   const hybridDelivery = config.hybridDelivery
     ? createHybridDelivery(config.hybridDelivery, {
-        ...(config.commercialPolicies?.marketCatalog ? { marketCatalog: config.commercialPolicies.marketCatalog } : {}),
+        ...(config.commercialPolicies?.marketCatalog
+          ? { marketCatalog: config.commercialPolicies.marketCatalog }
+          : {}),
         production,
         ...(billing ? { commercial: billing } : {}),
         control: control.options.repository,
@@ -314,31 +356,104 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
         newId,
       })
     : undefined;
-  if (config.hybridWebChat && (!hybridDelivery || !billing || !phoneVerification))
-    throw new Error("Hybrid WebChat requires actual governed delivery, commercial admission and customer-owned Verify");
-  const hybridWebChat = config.hybridWebChat ? new HybridWebChatBroker({
-    pool, config: config.hybridWebChat, hybrid: hybridDelivery!.service, production,
-    billing: billing!, billingRepository, phoneStore: phoneVerification!,
-    key: config.executionKey, clock,
-  }) : undefined;
+  if (
+    config.hybridWebChat &&
+    (!hybridDelivery || !billing || !phoneVerification)
+  )
+    throw new Error(
+      "Hybrid WebChat requires actual governed delivery, commercial admission and customer-owned Verify",
+    );
+  const hybridWebChat = config.hybridWebChat
+    ? new HybridWebChatBroker({
+        pool,
+        config: config.hybridWebChat,
+        hybrid: hybridDelivery!.service,
+        production,
+        billing: billing!,
+        billingRepository,
+        phoneStore: phoneVerification!,
+        key: config.executionKey,
+        clock,
+      })
+    : undefined;
   const app = createApp(control, {
+    ...(config.metaReview && config.whatsAppReview
+      ? {
+          metaReview: (() => {
+            const auth = new MetaReviewAuth(pool);
+            const reviewerSender = metaReviewSenderConfiguration(
+              config.metaReview,
+              config.whatsAppReview!,
+            );
+            return {
+              origin: config.metaReview.origin,
+              auth,
+              review: new ConfirmedReview(
+                whatsAppReviewTarget(reviewerSender),
+                new GuardedWhatsAppReviewStore<ReviewPrincipal>(
+                  pool,
+                  (principal, client) => auth.guard(principal, client),
+                  async (principal, client) => {
+                    await auth.guard(principal, client);
+                  },
+                ),
+                new MetaReviewSender(reviewerSender),
+                (principal) => auth.validate(principal),
+              ),
+            };
+          })(),
+        }
+      : {}),
+    ...(config.whatsAppReview
+      ? {
+          whatsAppReview: new WhatsAppReview(
+            whatsAppReviewTarget(config.whatsAppReview),
+            new PostgresWhatsAppReviewStore(pool, (actor, client) =>
+              identity.revalidate(actor, client),
+            ),
+            new MetaReviewSender(config.whatsAppReview),
+            (actor) => googleIdentity.revalidate(actor),
+          ),
+        }
+      : {}),
     ...(emailAuth ? { emailAuth } : {}),
-    ...(config.hybridOffline ? { hybridOffline: (() => {
-      if (!hybridDelivery || !billing || !config.hybridUsage || !config.commercialPolicies?.marketCatalog)
-        throw new Error("Offline allowance requires governed delivery, collectors, billing and market approval");
-      return new HybridOfflineService({ pool, config: config.hybridOffline, collectors: config.hybridUsage.pins,
-        production, hybrid: hybridDelivery.service, billing, repository: billingRepository,
-        marketCatalog: config.commercialPolicies.marketCatalog, clock,
-        validateActor: (actor, client) => identity.revalidate(actor, client),
-      });
-    })() } : {}),
+    ...(config.hybridOffline
+      ? {
+          hybridOffline: (() => {
+            if (
+              !hybridDelivery ||
+              !billing ||
+              !config.hybridUsage ||
+              !config.commercialPolicies?.marketCatalog
+            )
+              throw new Error(
+                "Offline allowance requires governed delivery, collectors, billing and market approval",
+              );
+            return new HybridOfflineService({
+              pool,
+              config: config.hybridOffline,
+              collectors: config.hybridUsage.pins,
+              production,
+              hybrid: hybridDelivery.service,
+              billing,
+              repository: billingRepository,
+              marketCatalog: config.commercialPolicies.marketCatalog,
+              clock,
+              validateActor: (actor, client) =>
+                identity.revalidate(actor, client),
+            });
+          })(),
+        }
+      : {}),
     ...(hybridWebChat ? { hybridWebChat } : {}),
-    ...(nativeWhatsApp ? {
-      nativeWhatsApp: {
-        receive: (connection: string, signature: unknown, bytes: Buffer) =>
-          nativeWhatsApp.receive(channels, connection, signature, bytes),
-      },
-    } : {}),
+    ...(nativeWhatsApp
+      ? {
+          nativeWhatsApp: {
+            receive: (connection: string, signature: unknown, bytes: Buffer) =>
+              nativeWhatsApp.receive(channels, connection, signature, bytes),
+          },
+        }
+      : {}),
     ...(nativeUssd
       ? { ussd: nativeUssd.ussd, carrier: nativeUssd.carrier }
       : {}),
@@ -375,21 +490,33 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
     chatIdentity: identity,
     ...(websiteChat ? { websiteChat } : {}),
     ...(billing ? { billing } : {}),
-    ...(config.hybridUsage ? { hybridUsage: createHybridUsage(pool, config.hybridUsage, {
-      clock, newId,
-      production,
-      ...(hybridDelivery ? { hybrid: hybridDelivery.service } : {}),
-      ...(billing ? { billing } : {}),
-      billingRepository,
-      ...(config.commercialPolicies?.marketCatalog ? { marketCatalog: config.commercialPolicies.marketCatalog } : {}),
-      validateActor: (actor, client) => identity.revalidate(actor, client),
-    }) } : {}),
+    ...(config.hybridUsage
+      ? {
+          hybridUsage: createHybridUsage(pool, config.hybridUsage, {
+            clock,
+            newId,
+            production,
+            ...(hybridDelivery ? { hybrid: hybridDelivery.service } : {}),
+            ...(billing ? { billing } : {}),
+            billingRepository,
+            ...(config.commercialPolicies?.marketCatalog
+              ? { marketCatalog: config.commercialPolicies.marketCatalog }
+              : {}),
+            validateActor: (actor, client) =>
+              identity.revalidate(actor, client),
+          }),
+        }
+      : {}),
     ...(commercialOnboarding ? { commercialOnboarding } : {}),
   });
   if (config.sandboxHttp)
     app.addHook("onReady", () =>
       verifySandboxHttpSchema(pool, config.sandboxHttp!.key),
     );
+  if (config.whatsAppReview)
+    app.addHook("onReady", () => verifyWhatsAppReviewSchema(pool));
+  if (config.metaReview)
+    app.addHook("onReady", () => verifyMetaReviewSchema(pool));
   if (config.providerOnboarding || nativeUssd || nativeWhatsApp)
     app.addHook("onReady", () =>
       verifyProviderSchema(pool, config.executionKey),
@@ -400,10 +527,14 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
     );
   if (emailAuth) app.addHook("onReady", () => verifyEmailSchema(pool));
   if (billing) app.addHook("onReady", () => verifyBillingSchema(pool));
-  if (config.hybridUsage) app.addHook("onReady", () => verifyHybridUsageSchema(pool));
-  if (config.hybridUsage?.settlement) app.addHook("onReady", () => verifyHybridSettlementSchema(pool));
-  if (hybridWebChat) app.addHook("onReady", () => verifyHybridWebChatSchema(pool));
-  if (config.hybridOffline) app.addHook("onReady", () => verifyHybridOfflineSchema(pool));
+  if (config.hybridUsage)
+    app.addHook("onReady", () => verifyHybridUsageSchema(pool));
+  if (config.hybridUsage?.settlement)
+    app.addHook("onReady", () => verifyHybridSettlementSchema(pool));
+  if (hybridWebChat)
+    app.addHook("onReady", () => verifyHybridWebChatSchema(pool));
+  if (config.hybridOffline)
+    app.addHook("onReady", () => verifyHybridOfflineSchema(pool));
   if (commercialOnboarding)
     app.addHook("onReady", () => verifyCommercialOnboardingSchema(pool));
   if (nativeUssd) app.addHook("onReady", () => nativeUssd.ready());

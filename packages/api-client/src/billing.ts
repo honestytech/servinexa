@@ -13,6 +13,17 @@ import type {
   InvoiceSnapshotRequest,
   WorkspaceEntitlement,
   WorkspaceInvoice,
+  InvoiceIssueRequest,
+  IssuedInvoice,
+  ManualPayment,
+  PaymentAllocation,
+  AllocationReversal,
+  InvoiceCreditNote,
+  InvoiceBalance,
+  BillingReconciliationRequest,
+  BillingReconciliation,
+  PaymentRefund,
+  PaymentBalance,
 } from "@servinexa/contracts";
 import type { JsonApi } from "./api.js";
 
@@ -20,9 +31,13 @@ import type { JsonApi } from "./api.js";
 export class BillingApi {
   constructor(private readonly api: JsonApi) {}
   configuration() {
-    return this.api.request<{ configured: boolean; collection_enabled: false; metering_enabled: boolean }>(
-      "/billing/config",
-    );
+    return this.api.request<{
+      configured: boolean;
+      collection_enabled: false;
+      metering_enabled: boolean;
+      manual_settlement_enabled?: boolean;
+      operator_costs_configured?: boolean;
+    }>("/billing/config");
   }
   #root(tenant: string) {
     return `/billing/tenants/${encodeURIComponent(tenant)}`;
@@ -80,6 +95,59 @@ export class BillingApi {
     return this.api.request<BillingRecord<InvoiceSnapshot>>(
       this.#root(tenant) + "/invoice-snapshots",
       source,
+    );
+  }
+  issue(tenant: string, source: InvoiceIssueRequest) {
+    return this.api.request<BillingRecord<IssuedInvoice>>(
+      this.#root(tenant) + "/invoice-issues",
+      source,
+    );
+  }
+  balance(tenant: string, issue: string) {
+    return this.api.request<InvoiceBalance>(
+      this.#root(tenant) +
+        `/invoice-issues/${encodeURIComponent(issue)}/balance`,
+    );
+  }
+  payment(tenant: string, source: ManualPayment) {
+    return this.api.request<BillingRecord<ManualPayment>>(
+      this.#root(tenant) + "/payments",
+      source,
+    );
+  }
+  allocate(tenant: string, source: PaymentAllocation) {
+    return this.api.request<BillingRecord<PaymentAllocation>>(
+      this.#root(tenant) + "/payment-allocations",
+      source,
+    );
+  }
+  reverseAllocation(tenant: string, source: AllocationReversal) {
+    return this.api.request<BillingRecord<AllocationReversal>>(
+      this.#root(tenant) + "/allocation-reversals",
+      source,
+    );
+  }
+  creditNote(tenant: string, source: InvoiceCreditNote) {
+    return this.api.request<BillingRecord<InvoiceCreditNote>>(
+      this.#root(tenant) + "/credit-notes",
+      source,
+    );
+  }
+  reconcile(tenant: string, source: BillingReconciliationRequest) {
+    return this.api.request<BillingRecord<BillingReconciliation>>(
+      this.#root(tenant) + "/reconciliations",
+      source,
+    );
+  }
+  refund(tenant: string, source: PaymentRefund) {
+    return this.api.request<BillingRecord<PaymentRefund>>(
+      this.#root(tenant) + "/payment-refunds",
+      source,
+    );
+  }
+  paymentBalance(tenant: string, payment: string) {
+    return this.api.request<PaymentBalance>(
+      this.#root(tenant) + `/payments/${encodeURIComponent(payment)}/balance`,
     );
   }
 }

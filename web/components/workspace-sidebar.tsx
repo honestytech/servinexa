@@ -21,7 +21,7 @@ import type { ApplicationEnvironment } from "@servinexa/contracts";
 import { useLocale } from "../lib/i18n";
 import type { Application, Identity } from "../lib/menu";
 import type { useWorkspaceNavigation } from "../lib/use-workspace-navigation";
-import { ServinexaMark } from "./brand-mark";
+import { ServinexaMark, ServinexaWordmark } from "./brand-mark";
 import { Button } from "./ui";
 
 export const workspacePageLabels = {
@@ -128,10 +128,10 @@ export default function WorkspaceSidebar({
         </Button>
         <div className="brand">
           <span className="brand-icon">
-            <ServinexaMark size={23} />
+            <ServinexaMark size={32} />
           </span>
           <span>
-            servinexa
+            <ServinexaWordmark />
             <small>{ui("USSD EXPERIENCE PLATFORM")}</small>
           </span>
         </div>
@@ -232,7 +232,9 @@ export default function WorkspaceSidebar({
         </div>
         <div className="sidebar-bottom">
           <div className="role-avatar" aria-hidden="true">
-            {identity.role === "admin" ? "D" : identity.role.slice(0, 1).toUpperCase()}
+            {identity.role === "admin"
+              ? "D"
+              : identity.role.slice(0, 1).toUpperCase()}
           </div>
           <div>
             <strong title={identity.customer.name}>

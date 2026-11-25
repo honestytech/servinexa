@@ -5,7 +5,7 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--ink);
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-family: var(--sx-font-body);
   font-size: var(--text-base);
   line-height: 1.55;
   -webkit-font-smoothing: antialiased;
@@ -38,13 +38,13 @@ button:focus-visible,
 a:focus-visible,
 summary:focus-visible,
 [tabindex]:focus-visible {
-  outline: 3px solid var(--primary-dark);
+  outline: 3px solid var(--sx-color-violet);
   outline-offset: 3px;
 }
 input:focus,
 select:focus,
 textarea:focus {
-  outline: 3px solid var(--primary-dark);
+  outline: 3px solid var(--sx-color-violet);
   outline-offset: 2px;
   border-color: var(--primary);
 }

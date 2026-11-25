@@ -1,7 +1,7 @@
 "use client";
 
 import { useLocale } from "../lib/i18n";
-import { ServinexaMark } from "./brand-mark";
+import { ServinexaLogo } from "./brand-mark";
 import styles from "./public-footer.module.css";
 
 export default function PublicFooter() {
@@ -21,10 +21,7 @@ export default function PublicFooter() {
         <div className={styles.columns}>
           <div className={styles.identity}>
             <a className="brand" href="/" aria-label={t("Servinexa homepage")}>
-              <span className="brand-icon">
-                <ServinexaMark size={22} />
-              </span>
-              servinexa
+              <ServinexaLogo />
             </a>
             <p>
               {t(
@@ -57,6 +54,7 @@ export default function PublicFooter() {
             <a href="/faq">{t("Common questions")}</a>
             <a href="/faq#provider-accounts">{t("Provider requirements")}</a>
             <a href="/faq#support-and-rollout">{t("Support & rollout")}</a>
+            <a href="/privacy">{t("Privacy Policy")}</a>
           </nav>
         </div>
         <div className={styles.bottom}>

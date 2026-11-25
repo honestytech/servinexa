@@ -183,6 +183,7 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
         "billing/0002_period_indexes",
         "billing/0003_runtime_usage",
         "billing/0004_invoice_snapshots",
+        "billing/0005_commercial_reconciliation",
         "commercial/0001_workspace_commercial",
       ])
         await fixture.pool.query(
@@ -206,6 +207,7 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
         "0002_period_indexes",
         "0003_runtime_usage",
         "0004_invoice_snapshots",
+        "0005_commercial_reconciliation",
       ])
         await fixture.pool.query(
           "INSERT INTO servinexa_billing_migrations VALUES($1,$2)",

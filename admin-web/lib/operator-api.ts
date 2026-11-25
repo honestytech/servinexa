@@ -65,10 +65,9 @@ export class OperatorApi implements DocumentApi {
   ) {}
   async signOut() {
     if (/^svx_session_[A-Za-z0-9_-]{43}$/.test(this.token))
-      await new ControlClient(this.token, this.base).request(
-        "/auth/logout",
-        { portal: "operator" },
-      );
+      await new ControlClient(this.token, this.base).request("/auth/logout", {
+        portal: "operator",
+      });
   }
 
   private async canonical<T>(
@@ -143,6 +142,23 @@ export class OperatorApi implements DocumentApi {
     if (!this.verified)
       throw new ApiError(403, controlMessage("OPERATOR_REQUIRED"));
     if (
+      (path === "/operator/whatsapp-review" &&
+        method === "GET" &&
+        body === undefined) ||
+      ((path === "/operator/whatsapp-review/confirmations" ||
+        path === "/operator/whatsapp-review/send") &&
+        method === "POST")
+    ) {
+      if (!this.active) throw new ApiError(401, "AUTH_REQUIRED");
+      const result = await new ControlClient(this.token, this.base).request<T>(
+        path,
+        body,
+        method,
+      );
+      if (!this.active) throw new ApiError(401, "AUTH_REQUIRED");
+      return result;
+    }
+    if (
       (path === "/commercial/config" &&
         method === "GET" &&
         body === undefined) ||
@@ -169,7 +185,13 @@ export class OperatorApi implements DocumentApi {
       method === "GET" &&
       body === undefined &&
       (path === "/billing/config" ||
-        /^\/billing\/tenants\/[^/?]+(?:\/records\/(?:plan|usage|invoice|adjustment|invoice_identity|invoice_basis|invoice_snapshot)(?:\/[^/?]+|\?offset=\d+&limit=10))?$/.test(
+        /^\/billing\/tenants\/[^/?]+(?:\/records\/(?:plan|usage|invoice|adjustment|invoice_identity|invoice_basis|invoice_snapshot|invoice_issue|payment|payment_allocation|allocation_reversal|credit_note|payment_refund|billing_reconciliation)(?:\/[^/?]+|\?offset=\d+&limit=10))?$/.test(
+          path,
+        ) ||
+        /^\/billing\/tenants\/[^/?]+\/(?:invoice-issues|payments)\/[^/?]+\/balance$/.test(
+          path,
+        ) ||
+        /^\/billing\/operators\/[^/?]+\/(?:records\/(?:tariff|period|usage|cost_snapshot|statement|reconciliation|payment)\?offset=\d+&limit=10|statements\/[^/?]+\/balance)$/.test(
           path,
         ))
     ) {
@@ -180,10 +202,22 @@ export class OperatorApi implements DocumentApi {
       if (!this.active) throw new ApiError(401, "AUTH_REQUIRED");
       return result;
     }
-    if (method === "POST" && body !== undefined &&
-      /^\/billing\/tenants\/[^/?]+\/(?:invoice-bases|invoice-snapshots)$/.test(path)) {
+    if (
+      method === "POST" &&
+      body !== undefined &&
+      (/^\/billing\/tenants\/[^/?]+\/(?:invoice-bases|invoice-snapshots|invoice-issues|payments|payment-allocations|allocation-reversals|credit-notes|payment-refunds|reconciliations)$/.test(
+        path,
+      ) ||
+        /^\/billing\/operators\/[^/?]+\/(?:tariffs|periods|usage|cost-snapshots|statements|reconciliations|payments)$/.test(
+          path,
+        ))
+    ) {
       if (!this.active) throw new ApiError(401, "AUTH_REQUIRED");
-      const result = await new ControlClient(this.token, this.base).request<T>(path, body, method);
+      const result = await new ControlClient(this.token, this.base).request<T>(
+        path,
+        body,
+        method,
+      );
       if (!this.active) throw new ApiError(401, "AUTH_REQUIRED");
       return result;
     }

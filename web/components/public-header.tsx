@@ -4,7 +4,7 @@ import { Button } from "@fluentui/react-components";
 import { useRef, useState } from "react";
 import { Menu, Moon, Sun, X } from "lucide-react";
 import { useLocale } from "../lib/i18n";
-import { ServinexaMark } from "./brand-mark";
+import { ServinexaLogo } from "./brand-mark";
 import LanguageSwitcher from "./language-switcher";
 import { Button as ActionButton } from "./ui";
 import styles from "./public-home.module.css";
@@ -17,6 +17,7 @@ export type PublicPage =
   | "pricing"
   | "faq"
   | "guide"
+  | "privacy"
   | "credits";
 
 export default function PublicHeader({
@@ -48,10 +49,7 @@ export default function PublicHeader({
           aria-label={t("Servinexa homepage")}
           aria-current={page === "home" ? "page" : undefined}
         >
-          <span className="brand-icon">
-            <ServinexaMark size={22} />
-          </span>
-          servinexa
+          <ServinexaLogo />
         </a>
         <div
           id="public-navigation"

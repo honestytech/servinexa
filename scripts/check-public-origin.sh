@@ -3,14 +3,17 @@ set -euo pipefail
 
 fail() { printf 'ERROR: %s\n' "$1" >&2; exit 1; }
 [[ $# == 0 ]] || fail "Public origin verification takes no arguments."
-origin="https://servinexa.honestytech.cd"
+origin="https://servinexa.com"
+website_origin="https://www.servinexa.com"
 directory="$(mktemp -d "${TMPDIR:-/tmp}/servinexa-public-origin.XXXXXX")"
 trap 'rm -f -- "$directory/headers" "$directory/body"; rmdir -- "$directory"' EXIT
 
 request() {
+  local base="$origin"
+  [[ "$1" != / ]] || base="$website_origin"
   curl --silent --show-error --noproxy '*' --proto '=https' \
     --connect-timeout 5 --max-time 20 --dump-header "$directory/headers" \
-    --output "$directory/body" --write-out '%{http_code}' "$origin$1"
+    --output "$directory/body" --write-out '%{http_code}' "$base$1"
 }
 no_basic() {
   if grep -qiE '^WWW-Authenticate:[[:space:]]*Basic([[:space:]]|$)' "$directory/headers"; then

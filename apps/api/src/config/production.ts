@@ -1,5 +1,14 @@
 import { createHash } from "node:crypto";
 import {
+  metaReviewConfiguration,
+  metaReviewSenderConfiguration,
+  type MetaReviewConfiguration,
+} from "./meta-review.js";
+import {
+  whatsAppReviewConfiguration,
+  type WhatsAppReviewConfiguration,
+} from "./whatsapp-review.js";
+import {
   emailAuthentication,
   type EmailAuthConfiguration,
 } from "./email-auth.js";
@@ -25,12 +34,24 @@ import {
   type HybridDeliveryConfiguration,
 } from "./hybrid-delivery.js";
 import { nativeUssd, type NativeUssdConfiguration } from "./native-ussd.js";
-import { nativeWhatsApp, type NativeWhatsAppConfiguration } from "./native-whatsapp.js";
+import {
+  nativeWhatsApp,
+  type NativeWhatsAppConfiguration,
+} from "./native-whatsapp.js";
 import { loadRuntimeRetentionCatalog } from "./runtime-retention.js";
 import type { RuntimeRetentionCatalog } from "../application/runtime-retention.js";
-import { hybridUsageConfiguration, type HybridUsageConfiguration } from "./hybrid-usage.js";
-import { hybridWebChatConfiguration, type HybridWebChatConfiguration } from "./hybrid-web-chat.js";
-import { hybridOfflineConfiguration, type HybridOfflineConfiguration } from "./hybrid-offline.js";
+import {
+  hybridUsageConfiguration,
+  type HybridUsageConfiguration,
+} from "./hybrid-usage.js";
+import {
+  hybridWebChatConfiguration,
+  type HybridWebChatConfiguration,
+} from "./hybrid-web-chat.js";
+import {
+  hybridOfflineConfiguration,
+  type HybridOfflineConfiguration,
+} from "./hybrid-offline.js";
 import {
   googleAuthentication,
   studioSignup,
@@ -38,6 +59,8 @@ import {
 } from "./google-auth.js";
 
 export interface ProductionConfig {
+  metaReview?: MetaReviewConfiguration;
+  whatsAppReview?: WhatsAppReviewConfiguration;
   emailAuth?: EmailAuthConfiguration;
   hybridWebChat?: HybridWebChatConfiguration;
   hybridOffline?: HybridOfflineConfiguration;
@@ -91,6 +114,19 @@ export function productionConfig(env: NodeJS.ProcessEnv): ProductionConfig {
     );
   const google = googleAuthentication(env);
   if (!google) throw new Error("Google authentication required");
+  const whatsAppReview = whatsAppReviewConfiguration(env);
+  const metaReview = metaReviewConfiguration(env, !!whatsAppReview);
+  if (metaReview && whatsAppReview)
+    metaReviewSenderConfiguration(metaReview, whatsAppReview);
+  if (
+    whatsAppReview &&
+    (google.operatorDomains.length !== 1 ||
+      google.operatorDomains[0] !== "honestytech.cd" ||
+      !google.operatorSubjects.length)
+  )
+    throw new Error(
+      "WhatsApp review requires allowlisted honestytech.cd Google operators",
+    );
   const emailAuth = emailAuthentication(env);
   if (
     emailAuth &&
@@ -171,6 +207,8 @@ export function productionConfig(env: NodeJS.ProcessEnv): ProductionConfig {
     );
   return {
     google,
+    ...(metaReview ? { metaReview } : {}),
+    ...(whatsAppReview ? { whatsAppReview } : {}),
     ...(emailAuth ? { emailAuth } : {}),
     ...(native ? { nativeUssd: native } : {}),
     ...(nativeWhatsAppConfig ? { nativeWhatsApp: nativeWhatsAppConfig } : {}),

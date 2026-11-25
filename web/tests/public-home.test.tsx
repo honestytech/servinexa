@@ -2,7 +2,6 @@ import { fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import PublicHome from "../components/public-home";
 import Dashboard from "../components/dashboard";
-import { BRAND_ROUTE } from "../components/brand-mark";
 import { render } from "./render";
 
 afterEach(() => vi.unstubAllEnvs());
@@ -336,7 +335,7 @@ describe("public Developer experience", () => {
     ).toHaveAttribute("aria-pressed", "true");
   });
 
-  it("uses one decorative Servinexa mark for every homepage brand link", () => {
+  it("uses the supplied decorative Nexus lockups without changing homepage link names", () => {
     render(<PublicHome />);
     const brandLinks = screen.getAllByRole("link", {
       name: "Servinexa homepage",
@@ -345,9 +344,11 @@ describe("public Developer experience", () => {
     for (const link of brandLinks) {
       expect(link).toHaveAttribute("href", "/");
       expect(link).toHaveTextContent(/^servinexa$/);
-      const mark = link.querySelector("svg");
-      expect(mark).toHaveAttribute("aria-hidden", "true");
-      expect(mark?.querySelector("path")).toHaveAttribute("d", BRAND_ROUTE);
+      const logos = link.querySelectorAll("img");
+      expect(logos).toHaveLength(2);
+      expect(logos[0]).toHaveAttribute("src", "/brand/servinexa-logo.svg");
+      expect(logos[1]).toHaveAttribute("src", "/brand/servinexa-logo-dark.svg");
+      for (const logo of logos) expect(logo).toHaveAttribute("alt", "");
     }
   });
 

@@ -15,6 +15,7 @@ import {
 } from "react";
 import { useServerInsertedHTML } from "next/navigation";
 import { LocaleProvider, useLocale } from "../lib/i18n";
+import { publicLightTheme as servinexaTheme } from "../lib/public-theme";
 import {
   Badge as FluentBadge,
   Button as FluentButton,
@@ -50,7 +51,6 @@ import {
   makeStyles,
   renderToStyleElements,
   useRestoreFocusTarget,
-  webLightTheme,
 } from "@fluentui/react-components";
 import {
   CheckCircle2,
@@ -332,7 +332,7 @@ function FluentUiProvider({ children }: { children: ReactNode }) {
   });
   return (
     <RendererProvider renderer={renderer}>
-      <FluentProvider theme={webLightTheme} className="fluent-app">
+      <FluentProvider theme={servinexaTheme} className="fluent-app">
         <NotificationProvider>
           <TooltipMountContext.Provider value={tooltipMount}>
             {children}

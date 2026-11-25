@@ -8,6 +8,7 @@ export * from "./channels.js";
 export * from "./legacy-menu.js";
 export * from "./sandbox.js";
 export * from "./billing.js";
+export * from "./operator-billing.js";
 export * from "./billing-currencies.js";
 export * from "./commercial-onboarding.js";
 export * from "./sandbox-http.js";
@@ -16,3 +17,11 @@ export * from "./openapi.js";
 export * from "./xml.js";
 export * from "./context.js";
 export * from "./phone-verification.js";
+export * from "./whatsapp-review.js";
+export type {
+  PrivacyScope,
+  PrivacyReport,
+  PrivacyPlan,
+  PrivacyRequest,
+  PrivacyLedgerExport,
+} from "./privacy.js";

@@ -10,6 +10,8 @@ Usage: bash scripts/deploy-production.sh status|deploy|rollback [OPTIONS]
   --confirm-project ID  Explicit approval of the selected Compose project
   --backup-confirmed    Attest that a fresh backup has actually been restored
   --public-homepage     Require public UI without Basic auth and protected APIs
+  --whatsapp-review-config PATH  Explicitly enable the operator review tool with a protected file
+  --meta-review-config PATH      Explicitly enable the isolated password review sandbox
   --dry-run             Validate configuration and print commands without mutations
 
 Production-only: Google authentication, retained images and existing storage.
@@ -22,16 +24,18 @@ action="${1:-}"
 if [[ "$action" == --help || "$action" == -h ]]; then usage; exit 0; fi
 [[ $# -gt 0 ]] || { usage; exit 1; }
 shift
-env_file="$root/.env.servinexa" version="" confirmation=""
+env_file="$root/.env.servinexa" version="" confirmation="" review_config="" meta_review_config=""
 backup=false dry_run=false public_homepage=false
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --env-file|--version|--confirm-project)
+    --env-file|--version|--confirm-project|--whatsapp-review-config|--meta-review-config)
       [[ $# -ge 2 && -n "$2" && "$2" != --* ]] || fail "Missing option value."
       case "$1" in
         --env-file) env_file="$2" ;;
         --version) version="$2" ;;
         --confirm-project) confirmation="$2" ;;
+        --whatsapp-review-config) review_config="$2" ;;
+        --meta-review-config) meta_review_config="$2" ;;
       esac
       shift 2 ;;
     --backup-confirmed) backup=true; shift ;;
@@ -105,6 +109,19 @@ fi
 [[ "$endpoint" == unix://* ]] || fail "Use a local Docker socket on the approved VM."
 export APP_VERSION="$version"
 compose=(docker compose --project-name "$project" --env-file "$env_file" -f "$root/compose.gcp.servinexa.yml")
+if [[ -n "$review_config" ]]; then
+  [[ "$review_config" == /* ]] || fail "Select an absolute protected review configuration."
+  protected "$review_config"
+  export SERVINEXA_WHATSAPP_REVIEW_CONFIG_HOST="$review_config"
+  compose+=(-f "$root/compose.gcp.whatsapp-review.yml")
+fi
+if [[ -n "$meta_review_config" ]]; then
+  [[ -n "$review_config" && "$meta_review_config" == /* ]] ||
+    fail "The review sandbox requires explicit protected sender and sandbox configurations."
+  protected "$meta_review_config"
+  export SERVINEXA_META_REVIEW_CONFIG_HOST="$meta_review_config"
+  compose+=(-f "$root/compose.gcp.meta-review.yml")
+fi
 "${compose[@]}" config --quiet >/dev/null 2>&1 || fail "Invalid production composition."
 run() {
   if [[ "$dry_run" == true ]]; then printf '[dry-run]'; printf ' %q' "$@"; printf '\n'
@@ -131,7 +148,7 @@ fi
 run docker volume inspect "$POSTGRES_VOLUME"
 for service in api studio operator; do run docker image inspect "servinexa-$service:$version"; done
 run "${compose[@]}" run --rm -T --no-deps --pull never api node --input-type=module -e \
-  "import{Pool}from'pg';import{productionConfig,productionKeyDigest}from'./dist/config/production.js';import{verifyDeploymentSchema}from'./dist/bootstrap/schema.js';import{verifyGoogleSchema}from'./dist/bootstrap/google-schema.js';import{verifyProductionSchema}from'./dist/bootstrap/production-schema.js';const c=productionConfig(process.env),p=new Pool(c.database);try{await verifyDeploymentSchema(p,c.deployment,productionKeyDigest(c));await verifyGoogleSchema(p);await verifyProductionSchema(p);if(c.sandboxLimits)await(await import('./dist/bootstrap/sandbox-schema.js')).verifySandboxSchema(p);if(c.runtimeIndexesRequired)await(await import('./dist/bootstrap/runtime-index-schema.js')).verifyRuntimeIndexSchema(p);if(c.phoneVerification)await(await import('./dist/bootstrap/phone-verification-schema.js')).verifyPhoneVerificationSchema(p,c.executionKey);if(c.billing)await(await import('./dist/bootstrap/billing-schema.js')).verifyBillingSchema(p);if(c.commercialOnboarding)await(await import('./dist/infrastructure/commercial-onboarding-schema.js')).verifyCommercialOnboardingSchema(p)}finally{await p.end()}"
+  "import{Pool}from'pg';import{productionConfig,productionKeyDigest}from'./dist/config/production.js';import{verifyDeploymentSchema}from'./dist/bootstrap/schema.js';import{verifyGoogleSchema}from'./dist/bootstrap/google-schema.js';import{verifyProductionSchema}from'./dist/bootstrap/production-schema.js';const c=productionConfig(process.env),p=new Pool(c.database);try{await verifyDeploymentSchema(p,c.deployment,productionKeyDigest(c));await verifyGoogleSchema(p);await verifyProductionSchema(p);if(c.sandboxLimits)await(await import('./dist/bootstrap/sandbox-schema.js')).verifySandboxSchema(p);if(c.runtimeIndexesRequired)await(await import('./dist/bootstrap/runtime-index-schema.js')).verifyRuntimeIndexSchema(p);if(c.phoneVerification)await(await import('./dist/bootstrap/phone-verification-schema.js')).verifyPhoneVerificationSchema(p,c.executionKey);if(c.billing)await(await import('./dist/bootstrap/billing-schema.js')).verifyBillingSchema(p);if(c.commercialOnboarding)await(await import('./dist/infrastructure/commercial-onboarding-schema.js')).verifyCommercialOnboardingSchema(p);if(c.whatsAppReview)await(await import('./dist/bootstrap/whatsapp-review-schema.js')).verifyWhatsAppReviewSchema(p);if(c.metaReview)await(await import('./dist/bootstrap/meta-review-schema.js')).verifyMetaReviewSchema(p)}finally{await p.end()}"
 run "${compose[@]}" up -d --no-deps --no-build --pull never api studio operator
 if [[ "$dry_run" == false ]]; then
   for service in api studio operator; do

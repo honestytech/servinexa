@@ -14,10 +14,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  background: var(--primary);
-  color: #fff;
-  border-radius: 11px;
-  box-shadow: 0 4px 12px #6455d728;
+  background: transparent;
 }
 .brand-light {
   font-weight: 400;

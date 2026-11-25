@@ -1,6 +1,10 @@
-import { digest, parseInvocationResult, parseJson, parseState, unsignedResult } from "@servinexa/contracts";
 import type { Pool } from "pg";
-import type { ConversationRow, InvocationRow } from "../application/journal.js";
+import type { ConversationRow } from "../application/journal.js";
+import {
+  retentionCompleted as completed,
+  retentionKnown as known,
+  type RetentionInvocation,
+} from "../application/runtime-retention-eligibility.js";
 import type {
   RuntimeRetentionCatalog,
   RuntimeRetentionMaintainer,
@@ -11,36 +15,6 @@ import { advisoryLockId } from "./postgres-journal.js";
 type Candidate = Pick<ConversationRow, "id" | "updated_at" | "state"> & {
   simulation_id: string | null;
 };
-type RetentionInvocation = Pick<InvocationRow,
-  "id" | "idempotency_key" | "tenant_id" | "status" | "attempts" |
-  "last_error" | "dispatch_started_at" | "result" | "result_digest" |
-  "created_at" | "updated_at" | "lease_until">;
-function completed(state: string): boolean {
-  try {
-    const parsed = parseState(parseJson(state));
-    return parsed.completed && parsed.expected_input === "none" && !parsed.pending;
-  } catch {
-    return false;
-  }
-}
-function known(invocation: RetentionInvocation): boolean {
-  if (!["succeeded", "failed"].includes(invocation.status)) return false;
-  if (invocation.attempts === 0)
-    return invocation.status === "failed" &&
-      invocation.last_error === "DECLINED" && invocation.dispatch_started_at === null &&
-      invocation.result === null && invocation.result_digest === null &&
-      invocation.lease_until === null;
-  if (!invocation.result || !invocation.result_digest) return false;
-  try {
-    const result = parseInvocationResult(parseJson(invocation.result));
-    return result.status === invocation.status &&
-      result.invocation_id === invocation.id &&
-      digest(unsignedResult(result)) === invocation.result_digest;
-  } catch {
-    return false;
-  }
-}
-
 /**
  * Unattributed/channel histories are deliberately unsupported: channel receipt,
  * usage and provider reconciliation retention needs its own proven replay model.
@@ -56,10 +30,15 @@ export class PostgresRuntimeRetention implements RuntimeRetentionMaintainer {
 
   async purge(): Promise<RuntimeRetentionResult> {
     const result: RuntimeRetentionResult = {
-      examined: 0, purged: 0, deletedRows: 0, replayFences: 0, capacityReached: false,
+      examined: 0,
+      purged: 0,
+      deletedRows: 0,
+      replayFences: 0,
+      capacityReached: false,
     };
     const now = this.clock();
-    if (!Number.isFinite(now) || now < 0) throw new Error("Invalid retention clock");
+    if (!Number.isFinite(now) || now < 0)
+      throw new Error("Invalid retention clock");
     const scopes = this.catalog.markets.flatMap((market) =>
       market.assignments.map((assignment) => ({ market, assignment })),
     );
@@ -67,8 +46,12 @@ export class PostgresRuntimeRetention implements RuntimeRetentionMaintainer {
     for (let offset = 0; offset < scopes.length; offset++) {
       const index = this.nextScope++ % scopes.length;
       const { market, assignment } = scopes[index]!;
-      if (!market.legalHold && !assignment.legalHold &&
-        market.approval.approvedAt <= now && market.approval.expiresAt > now) {
+      if (
+        !market.legalHold &&
+        !assignment.legalHold &&
+        market.approval.approvedAt <= now &&
+        market.approval.expiresAt > now
+      ) {
         selected = index;
         break;
       }
@@ -83,13 +66,32 @@ export class PostgresRuntimeRetention implements RuntimeRetentionMaintainer {
       await client.query("BEGIN");
       await client.query("SET LOCAL lock_timeout='1s'");
       await client.query("SET LOCAL statement_timeout='5s'");
-      if (!(await client.query(
-        "SELECT pg_try_advisory_xact_lock(770623) locked",
-      )).rows[0].locked) {
+      if (
+        !(await client.query("SELECT pg_try_advisory_xact_lock(770623) locked"))
+          .rows[0].locked
+      ) {
         await client.query("ROLLBACK");
         return result;
       }
-      const candidates = await client.query<Candidate>(`
+      const privacy = await client.query(
+        "SELECT to_regclass('servinexa_privacy_requests') marker",
+      );
+      if (
+        privacy.rows[0].marker &&
+        (
+          await client.query(
+            `
+        SELECT 1 FROM servinexa_privacy_requests
+        WHERE tenant_id=$1 AND application_id=$2 AND document::jsonb->>'hold'='true' LIMIT 1`,
+            [assignment.tenantId, assignment.applicationId],
+          )
+        ).rowCount
+      ) {
+        await client.query("COMMIT");
+        return result;
+      }
+      const candidates = await client.query<Candidate>(
+        `
         SELECT c.id,c.updated_at,c.state,s.id AS simulation_id FROM (
           SELECT * FROM runtime_conversations
           WHERE tenant_id=$1 AND updated_at<$2 AND (updated_at,id)>($3,$4)
@@ -99,113 +101,196 @@ export class PostgresRuntimeRetention implements RuntimeRetentionMaintainer {
           AND s.application_id=$6
           AND (c.id=s.id OR c.id='preview.'||s.id)
           AND s.document::jsonb->>'actor_id'=c.actor_id
-        ORDER BY c.updated_at,c.id`, [
-        assignment.tenantId, cutoff, cursor[0], cursor[1],
-        this.catalog.batchSize, assignment.applicationId,
-      ]);
+        ORDER BY c.updated_at,c.id`,
+        [
+          assignment.tenantId,
+          cutoff,
+          cursor[0],
+          cursor[1],
+          this.catalog.batchSize,
+          assignment.applicationId,
+        ],
+      );
       for (const candidate of candidates.rows) {
         result.examined++;
         nextCursor = [candidate.updated_at, candidate.id];
         if (!candidate.simulation_id || !completed(candidate.state)) continue;
-        if (!(await client.query(
-          "SELECT pg_try_advisory_xact_lock($1::bigint) locked",
-          [advisoryLockId("canonical:" + candidate.id).toString()],
-        )).rows[0].locked) continue;
-        const application = await client.query(`
+        if (
+          !(
+            await client.query(
+              "SELECT pg_try_advisory_xact_lock($1::bigint) locked",
+              [advisoryLockId("canonical:" + candidate.id).toString()],
+            )
+          ).rows[0].locked
+        )
+          continue;
+        const application = await client.query(
+          `
           SELECT id FROM studio_applications
           WHERE id=$1 AND tenant_id=$2
           AND coalesce(document::jsonb->>'environment','production')=$3
-          FOR UPDATE SKIP LOCKED`, [
-          assignment.applicationId, assignment.tenantId, assignment.environment,
-        ]);
+          FOR UPDATE SKIP LOCKED`,
+          [
+            assignment.applicationId,
+            assignment.tenantId,
+            assignment.environment,
+          ],
+        );
         if (application.rowCount !== 1) continue;
         // Never delete routing, channel replay, billing, audit or publication data.
-        const protectedApp = await client.query(`
+        const protectedApp = await client.query(
+          `
           SELECT EXISTS(SELECT 1 FROM connect_bindings WHERE application_id=$1)
             OR EXISTS(SELECT 1 FROM connect_channel_sessions WHERE application_id=$1)
             OR EXISTS(SELECT 1 FROM connect_ussd_sessions WHERE application_id=$1) protected`,
-        [assignment.applicationId]);
+          [assignment.applicationId],
+        );
         if (protectedApp.rows[0].protected) continue;
-        const locked = await client.query<Pick<ConversationRow,
-          "id" | "execution_id" | "created_at" | "state">>(`
+        const locked = await client.query<
+          Pick<ConversationRow, "id" | "execution_id" | "created_at" | "state">
+        >(
+          `
           SELECT id,execution_id,created_at,state FROM runtime_conversations
           WHERE id=$1 AND tenant_id=$2
           AND updated_at<$3 FOR UPDATE SKIP LOCKED`,
-        [candidate.id, assignment.tenantId, cutoff]);
+          [candidate.id, assignment.tenantId, cutoff],
+        );
         const conversation = locked.rows[0];
-        if (!conversation || conversation.created_at >= cutoff ||
-          !completed(conversation.state)) continue;
+        if (
+          !conversation ||
+          conversation.created_at >= cutoff ||
+          !completed(conversation.state)
+        )
+          continue;
         const remaining = this.catalog.rowBudget - result.deletedRows;
         if (remaining < 1) break;
-        const invocations = await client.query<RetentionInvocation>(`
+        const invocations = await client.query<RetentionInvocation>(
+          `
           SELECT id,idempotency_key,tenant_id,status,attempts,last_error,
             dispatch_started_at,result,result_digest,created_at,updated_at,lease_until
           FROM runtime_invocations WHERE conversation_id=$1 ORDER BY id
-          LIMIT $2 FOR UPDATE`, [conversation.id, remaining + 1]);
-        if (invocations.rows.length >= remaining ||
-          invocations.rows.some((invocation) => !known(invocation) ||
-            invocation.updated_at >= cutoff ||
-            invocation.created_at >= cutoff ||
-            (invocation.lease_until !== null && invocation.lease_until > now) ||
-            invocation.tenant_id !== assignment.tenantId)) continue;
-        const confirmations = await client.query<{ id: string; expires_at: number; created_at: number }>(`
+          LIMIT $2 FOR UPDATE`,
+          [conversation.id, remaining + 1],
+        );
+        if (
+          invocations.rows.length >= remaining ||
+          invocations.rows.some(
+            (invocation) =>
+              !known(invocation) ||
+              invocation.updated_at >= cutoff ||
+              invocation.created_at >= cutoff ||
+              (invocation.lease_until !== null &&
+                invocation.lease_until > now) ||
+              invocation.tenant_id !== assignment.tenantId,
+          )
+        )
+          continue;
+        const confirmations = await client.query<{
+          id: string;
+          expires_at: number;
+          created_at: number;
+        }>(
+          `
           SELECT f.id,f.expires_at,f.created_at FROM runtime_confirmations f
           JOIN runtime_invocations i ON i.id=f.invocation_id
           WHERE i.conversation_id=$1 ORDER BY f.id LIMIT $2 FOR UPDATE OF f`,
-        [conversation.id, remaining + 1]);
-        if (confirmations.rows.length > remaining ||
-          confirmations.rows.some((confirmation) =>
-            confirmation.expires_at > now || confirmation.created_at >= cutoff))
+          [conversation.id, remaining + 1],
+        );
+        if (
+          confirmations.rows.length > remaining ||
+          confirmations.rows.some(
+            (confirmation) =>
+              confirmation.expires_at > now ||
+              confirmation.created_at >= cutoff,
+          )
+        )
           continue;
-        const turns = await client.query<{ id: string; created_at: number }>(`
+        const turns = await client.query<{ id: string; created_at: number }>(
+          `
           SELECT id,created_at FROM runtime_turns WHERE conversation_id=$1
-          ORDER BY id LIMIT $2 FOR UPDATE`, [conversation.id, remaining + 1]);
-        const rows = 1 + invocations.rows.length + confirmations.rows.length + turns.rows.length;
-        if (rows > remaining || turns.rows.some((turn) => turn.created_at >= cutoff))
+          ORDER BY id LIMIT $2 FOR UPDATE`,
+          [conversation.id, remaining + 1],
+        );
+        const rows =
+          1 +
+          invocations.rows.length +
+          confirmations.rows.length +
+          turns.rows.length;
+        if (
+          rows > remaining ||
+          turns.rows.some((turn) => turn.created_at >= cutoff)
+        )
           continue;
         const fences = [
-          ["c", conversation.id], ["e", conversation.execution_id],
+          ["c", conversation.id],
+          ["e", conversation.execution_id],
           ...invocations.rows.flatMap((invocation) => [
-            ["i", invocation.id], ["k", invocation.idempotency_key],
+            ["i", invocation.id],
+            ["k", invocation.idempotency_key],
           ]),
         ];
         let identitiesLocked = true;
         for (const [kind, id] of fences) {
-          if (!(await client.query(`SELECT pg_try_advisory_xact_lock(
-            hashtextextended($1,0)) locked`, [
-            `servinexa.retention:${kind}:${id}`,
-          ])).rows[0].locked) {
+          if (
+            !(
+              await client.query(
+                `SELECT pg_try_advisory_xact_lock(
+            hashtextextended($1,0)) locked`,
+                [`servinexa.retention:${kind}:${id}`],
+              )
+            ).rows[0].locked
+          ) {
             identitiesLocked = false;
             break;
           }
         }
         if (!identitiesLocked) continue;
         const authorizationTime = this.clock();
-        if (!Number.isFinite(authorizationTime) || authorizationTime < now ||
-          authorizationTime >= market.approval.expiresAt) break;
-        const capacity = await client.query(`
+        if (
+          !Number.isFinite(authorizationTime) ||
+          authorizationTime < now ||
+          authorizationTime >= market.approval.expiresAt
+        )
+          break;
+        const capacity = await client.query(
+          `
           UPDATE servinexa_runtime_retention_capacity SET used=used+$1
           WHERE singleton=true AND used+$1<=$2 RETURNING used`,
-        [fences.length, this.catalog.tombstoneCapacity]);
+          [fences.length, this.catalog.tombstoneCapacity],
+        );
         if (capacity.rowCount !== 1) {
           result.capacityReached = true;
           break;
         }
-        await client.query(`
+        await client.query(
+          `
           INSERT INTO servinexa_runtime_replay_fences(kind,id)
           SELECT * FROM unnest($1::char(1)[],$2::varchar(64)[])`,
-        [fences.map(([kind]) => kind), fences.map(([, id]) => id)]);
-        await client.query(`DELETE FROM runtime_confirmations
-          WHERE invocation_id=ANY($1::varchar[])`, [invocations.rows.map(({ id }) => id)]);
-        await client.query("DELETE FROM runtime_turns WHERE conversation_id=$1", [conversation.id]);
-        await client.query("DELETE FROM runtime_invocations WHERE conversation_id=$1", [conversation.id]);
-        await client.query("DELETE FROM runtime_conversations WHERE id=$1", [conversation.id]);
+          [fences.map(([kind]) => kind), fences.map(([, id]) => id)],
+        );
+        await client.query(
+          `DELETE FROM runtime_confirmations
+          WHERE invocation_id=ANY($1::varchar[])`,
+          [invocations.rows.map(({ id }) => id)],
+        );
+        await client.query(
+          "DELETE FROM runtime_turns WHERE conversation_id=$1",
+          [conversation.id],
+        );
+        await client.query(
+          "DELETE FROM runtime_invocations WHERE conversation_id=$1",
+          [conversation.id],
+        );
+        await client.query("DELETE FROM runtime_conversations WHERE id=$1", [
+          conversation.id,
+        ]);
         result.purged++;
         result.deletedRows += rows;
         result.replayFences += fences.length;
       }
       await client.query("COMMIT");
-      if (candidates.rows.length < this.catalog.batchSize) this.cursors.delete(selected);
+      if (candidates.rows.length < this.catalog.batchSize)
+        this.cursors.delete(selected);
       else if (nextCursor) this.cursors.set(selected, nextCursor);
       return result;
     } catch (error) {

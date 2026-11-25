@@ -5,6 +5,7 @@ import type { CommercialOffer } from "@servinexa/contracts";
 import type { ProductionConfig } from "../../apps/api/src/config/production.js";
 import type { ApprovedCommercialPolicy } from "../../apps/api/src/application/commercial-policy.js";
 import { commercialPolicyConfiguration } from "../../apps/api/dist/config/commercial-policy.js";
+import { commercialBrowserInvoiceBasis } from "../http/billing-invoice-fixture.ts";
 
 function syntheticBrowserPolicies() {
   const now = Math.floor(Date.now() / 1000);
@@ -15,8 +16,12 @@ function syntheticBrowserPolicies() {
     expires_at: now + 86400,
   };
   const scope = {
-    country: "CD", sector: "synthetic-sector", channel: "web_chat", provider: "none",
-    runtime_placement: "managed_gcp" as const, processing_region: "synthetic-region",
+    country: "CD",
+    sector: "synthetic-sector",
+    channel: "web_chat",
+    provider: "none",
+    runtime_placement: "managed_gcp" as const,
+    processing_region: "synthetic-region",
   };
   const commercial: ApprovedCommercialPolicy = {
     ...approval,
@@ -33,7 +38,8 @@ function syntheticBrowserPolicies() {
         jurisdiction: "Synthetic configurable jurisdiction",
         currency: "JPY",
         minor_unit_exponent: 0,
-        tax_treatment: "Synthetic explicit treatment; not an actual tax assessment",
+        tax_treatment:
+          "Synthetic explicit treatment; not an actual tax assessment",
         payment_terms: "Synthetic negotiated invoice-first terms",
         runtime_placement: "managed_gcp",
         contract_refs: ["synthetic-commercial-agreement-v1"],
@@ -49,15 +55,32 @@ function syntheticBrowserPolicies() {
       offboarding_ref: "synthetic-browser-offboarding",
     })),
   };
-  // The journey creates no invoices; tax/identity snapshot authorization stays absent.
-  return commercialPolicyConfiguration({ schema_version: 1, invoice: null, commercial });
+  const basis = commercialBrowserInvoiceBasis();
+  return commercialPolicyConfiguration({
+    schema_version: 1,
+    commercial,
+    invoice: {
+      ...approval,
+      version: "synthetic-owned-financial-browser-v1",
+      sellers: [basis.seller],
+      buyer_jurisdictions: [basis.buyer.jurisdiction],
+      currencies: [{ currency: "JPY", minor_unit_exponent: 0 }],
+      fx_sources: [basis.fx.source_ref],
+      assessments: [{ ...approval, tenant_id: "default", basis }],
+    },
+  });
 }
 
 // Raw, source-hashed fixture DDL is deliberately separate from production provisioning.
 export async function provisionCommercialBrowser(
   pool: Pool,
 ): Promise<
-  Required<Pick<ProductionConfig, "billing" | "commercialOnboarding" | "commercialPolicies">>
+  Required<
+    Pick<
+      ProductionConfig,
+      "billing" | "commercialOnboarding" | "commercialPolicies"
+    >
+  >
 > {
   const client = await pool.connect();
   try {
@@ -97,6 +120,7 @@ export async function provisionCommercialBrowser(
       "billing/0002_period_indexes",
       "billing/0003_runtime_usage",
       "billing/0004_invoice_snapshots",
+      "billing/0005_commercial_reconciliation",
       "commercial/0001_workspace_commercial",
     ])
       await client.query(source(migration));
@@ -110,7 +134,12 @@ export async function provisionCommercialBrowser(
     await client.query(
       "CREATE TABLE servinexa_billing_migrations(version text PRIMARY KEY,digest text NOT NULL)",
     );
-    for (const version of ["0002_period_indexes", "0003_runtime_usage", "0004_invoice_snapshots"])
+    for (const version of [
+      "0002_period_indexes",
+      "0003_runtime_usage",
+      "0004_invoice_snapshots",
+      "0005_commercial_reconciliation",
+    ])
       await client.query(
         "INSERT INTO servinexa_billing_migrations VALUES($1,$2)",
         [version, digest("billing/" + version)],
@@ -157,7 +186,8 @@ export async function assertCommercialBrowserEvidence(pool: Pool) {
     rows.filter((row) => row.kind === kind).length;
   const offered = commercial.rows.find((row) => row.kind === "offer");
   const offer = offered
-    ? (JSON.parse(offered.document) as { data: { offer: CommercialOffer } }).data.offer
+    ? (JSON.parse(offered.document) as { data: { offer: CommercialOffer } })
+        .data.offer
     : undefined;
   const qualification = offer?.eligibility_approval;
   const scope = qualification?.scope[0];
@@ -193,11 +223,17 @@ export async function assertCommercialBrowserEvidence(pool: Pool) {
   if (
     count(commercial.rows, "offer") !== 1 ||
     qualification?.policy_version !== "synthetic-owned-commercial-browser-v1" ||
-    !["synthetic-owned-commercial-desktop", "synthetic-owned-commercial-mobile"].includes(qualification.qualification_ref) ||
+    ![
+      "synthetic-owned-commercial-desktop",
+      "synthetic-owned-commercial-mobile",
+    ].includes(qualification.qualification_ref) ||
     qualification.scope.length !== 1 ||
-    scope?.country !== "CD" || scope.sector !== "synthetic-sector" ||
-    scope.channel !== "web_chat" || scope.provider !== "none" ||
-    scope.runtime_placement !== "managed_gcp" || scope.processing_region !== "synthetic-region" ||
+    scope?.country !== "CD" ||
+    scope.sector !== "synthetic-sector" ||
+    scope.channel !== "web_chat" ||
+    scope.provider !== "none" ||
+    scope.runtime_placement !== "managed_gcp" ||
+    scope.processing_region !== "synthetic-region" ||
     qualification.requirements.provider_asset_ownership !== "not_applicable" ||
     count(commercial.rows, "acceptance") !== 1 ||
     completions.length !== 2 ||
@@ -205,14 +241,23 @@ export async function assertCommercialBrowserEvidence(pool: Pool) {
     completions[0]?.data.state !== "active" ||
     completions[1]?.data.state !== "suspended" ||
     completions[0].data.period.id !== completions[1].data.period.id ||
-    count(billing.rows, "plan") !== 1 ||
-    count(billing.rows, "period") !== 1 ||
-    entitlements.length !== 2 ||
-    entitlements[1]?.data.state !== "suspended" ||
-    entitlements.some(
-      (row) => row.data.period.id !== completions[0]!.data.period.id,
-    ) ||
-    count(billing.rows, "invoice") !== 0 ||
+    count(billing.rows, "plan") !== 2 ||
+    count(billing.rows, "period") !== 2 ||
+    entitlements.length !== 3 ||
+    entitlements[2]?.data.state !== "suspended" ||
+    entitlements
+      .slice(1)
+      .some((row) => row.data.period.id !== completions[0]!.data.period.id) ||
+    entitlements[0]?.data.period.id !== "synthetic-financial-period" ||
+    entitlements[0]?.data.state !== "suspended" ||
+    count(billing.rows, "invoice") !== 1 ||
+    count(billing.rows, "invoice_issue") !== 1 ||
+    count(billing.rows, "payment") !== 1 ||
+    count(billing.rows, "payment_allocation") !== 2 ||
+    count(billing.rows, "allocation_reversal") !== 1 ||
+    count(billing.rows, "credit_note") !== 1 ||
+    count(billing.rows, "payment_refund") !== 1 ||
+    count(billing.rows, "billing_reconciliation") !== 3 ||
     !profiles.includes("Synthetic server-only commercial business metadata") ||
     audit.includes("server-only") ||
     !head ||
@@ -224,13 +269,15 @@ export async function assertCommercialBrowserEvidence(pool: Pool) {
     immutable_offers: 1,
     exact_acceptances: 1,
     completed_operations: 2,
-    immutable_plans: 1,
-    billing_periods: 1,
-    entitlement_changes: 2,
+    immutable_plans: 2,
+    billing_periods: 2,
+    entitlement_changes: 3,
     final_state: "suspended" as const,
     private_metadata_retained: true,
     audit_private_metadata_absent: true,
-    invoices_created: 0,
+    invoices_created: 1,
+    issued_invoices: 1,
+    reconciled_refunds: 1,
     pending_operations: 0,
   };
 }

@@ -3,7 +3,7 @@ limit_req_zone $binary_remote_addr zone=servinexa_demo_api:10m rate=5r/s;
 
 server {
     listen 80;
-    server_name servinexa.honestytech.cd;
+    server_name servinexa.com;
     location /.well-known/acme-challenge/ {
         root /var/lib/servinexa-demo-acme;
     }
@@ -12,9 +12,9 @@ server {
 
 server {
     listen 443 ssl;
-    server_name servinexa.honestytech.cd;
-    ssl_certificate /etc/letsencrypt/live/servinexa.honestytech.cd/fullchain.pem;
-    ssl_certificate_key /etc/letsencrypt/live/servinexa.honestytech.cd/privkey.pem;
+    server_name servinexa.com;
+    ssl_certificate /etc/letsencrypt/live/servinexa.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/servinexa.com/privkey.pem;
     ssl_protocols TLSv1.2 TLSv1.3;
     auth_basic "Private Servinexa demonstration";
     auth_basic_user_file /etc/nginx/servinexa-demo.htpasswd;

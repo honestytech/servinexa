@@ -9,6 +9,20 @@ import type {
   InvoiceRequest,
   InvoiceBasis,
   InvoiceSnapshotRequest,
+  InvoiceIssueRequest,
+  ManualPayment,
+  PaymentAllocation,
+  AllocationReversal,
+  InvoiceCreditNote,
+  BillingReconciliationRequest,
+  PaymentRefund,
+  OperatorBillingKind,
+  OperatorTariff,
+  OperatorCostPeriod,
+  OperatorCostUsage,
+  OperatorStatement,
+  OperatorReconciliationRequest,
+  OperatorStatementPayment,
 } from "@servinexa/contracts";
 import type { BillingService } from "../application/billing.js";
 import { ControlRejected } from "../application/control-plane.js";
@@ -92,5 +106,136 @@ export async function registerBilling(
       params(request).tenant,
       request.body as InvoiceSnapshotRequest,
     ),
+  );
+  app.post(root + "/invoice-issues", options, (request) =>
+    billing.issue(
+      actor(request),
+      params(request).tenant,
+      request.body as InvoiceIssueRequest,
+    ),
+  );
+  app.get(root + "/invoice-issues/:id/balance", (request) =>
+    billing.balance(actor(request), params(request).tenant, params(request).id),
+  );
+  app.post(root + "/payments", options, (request) =>
+    billing.payment(
+      actor(request),
+      params(request).tenant,
+      request.body as ManualPayment,
+    ),
+  );
+  app.post(root + "/payment-allocations", options, (request) =>
+    billing.allocate(
+      actor(request),
+      params(request).tenant,
+      request.body as PaymentAllocation,
+    ),
+  );
+  app.post(root + "/allocation-reversals", options, (request) =>
+    billing.reverseAllocation(
+      actor(request),
+      params(request).tenant,
+      request.body as AllocationReversal,
+    ),
+  );
+  app.post(root + "/credit-notes", options, (request) =>
+    billing.creditNote(
+      actor(request),
+      params(request).tenant,
+      request.body as InvoiceCreditNote,
+    ),
+  );
+  app.post(root + "/reconciliations", options, (request) =>
+    billing.reconcile(
+      actor(request),
+      params(request).tenant,
+      request.body as BillingReconciliationRequest,
+    ),
+  );
+  app.post(root + "/payment-refunds", options, (request) =>
+    billing.refund(
+      actor(request),
+      params(request).tenant,
+      request.body as PaymentRefund,
+    ),
+  );
+  app.get(root + "/payments/:id/balance", (request) =>
+    billing.paymentBalance(
+      actor(request),
+      params(request).tenant,
+      params(request).id,
+    ),
+  );
+  const costs = billing.operatorCosts;
+  if (!costs) return;
+  const operatorRoot = "/control/api/billing/operators/:operator";
+  const operator = (request: FastifyRequest) =>
+    (request.params as { operator: string }).operator;
+  app.get(operatorRoot + "/records/:kind", (request) => {
+    const query = request.query as Record<string, string>;
+    if (
+      Object.keys(query).some((key) => !["offset", "limit"].includes(key)) ||
+      Object.values(query).some((value) => !/^[0-9]{1,10}$/.test(value))
+    )
+      throw new ControlRejected(422, "INVALID_BILLING_INPUT");
+    return costs.list(
+      actor(request),
+      operator(request),
+      (request.params as { kind: OperatorBillingKind }).kind,
+      Number(query.offset ?? 0),
+      Number(query.limit ?? 50),
+    );
+  });
+  app.post(operatorRoot + "/tariffs", options, (request) =>
+    costs.tariff(
+      actor(request),
+      operator(request),
+      request.body as OperatorTariff,
+    ),
+  );
+  app.post(operatorRoot + "/periods", options, (request) =>
+    costs.period(
+      actor(request),
+      operator(request),
+      request.body as OperatorCostPeriod,
+    ),
+  );
+  app.post(operatorRoot + "/usage", options, (request) =>
+    costs.usage(
+      actor(request),
+      operator(request),
+      request.body as OperatorCostUsage,
+    ),
+  );
+  app.post(operatorRoot + "/cost-snapshots", options, (request) =>
+    costs.snapshot(
+      actor(request),
+      operator(request),
+      request.body as { id: string; period_id: string },
+    ),
+  );
+  app.post(operatorRoot + "/statements", options, (request) =>
+    costs.statement(
+      actor(request),
+      operator(request),
+      request.body as OperatorStatement,
+    ),
+  );
+  app.post(operatorRoot + "/reconciliations", options, (request) =>
+    costs.reconcile(
+      actor(request),
+      operator(request),
+      request.body as OperatorReconciliationRequest,
+    ),
+  );
+  app.post(operatorRoot + "/payments", options, (request) =>
+    costs.payment(
+      actor(request),
+      operator(request),
+      request.body as OperatorStatementPayment,
+    ),
+  );
+  app.get(operatorRoot + "/statements/:id/balance", (request) =>
+    costs.balance(actor(request), operator(request), params(request).id),
   );
 }
