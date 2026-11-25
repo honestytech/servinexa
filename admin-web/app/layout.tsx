@@ -6,7 +6,7 @@ export const metadata: Metadata = {
   title: "Servinexa · Administration",
   description:
     process.env.NEXT_PUBLIC_SERVINEXA_SINGLE_HOST === "true"
-      ? "Servinexa service workflows. Simulation mode; no real provider calls."
+      ? "Restricted Servinexa operator administration. Optional real test tools require explicit confirmation."
       : "Restricted customer verification and AI credit administration.",
 };
 export default function RootLayout({

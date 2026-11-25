@@ -1,0 +1,17 @@
+.page {
+  display: grid;
+  gap: 1rem;
+  max-width: 52rem;
+  margin-inline: auto;
+  padding: 1.5rem;
+  overflow-wrap: anywhere;
+}
+.header,
+.form {
+  display: grid;
+  gap: 1rem;
+}
+.page button {
+  min-height: 44px;
+  white-space: normal;
+}

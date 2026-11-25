@@ -1,0 +1,13 @@
+# Optional, separately approved operator test tool. Never include by default.
+services:
+  api:
+    environment:
+      SERVINEXA_WHATSAPP_REVIEW: meta_test_sender
+      SERVINEXA_WHATSAPP_REVIEW_CONFIG_FILE: /run/servinexa/whatsapp-review.json
+    volumes:
+      - type: bind
+        source: ${SERVINEXA_WHATSAPP_REVIEW_CONFIG_HOST:?Select an approved protected Meta test-sender configuration}
+        target: /run/servinexa/whatsapp-review.json
+        read_only: true
+        bind:
+          create_host_path: false

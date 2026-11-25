@@ -1,7 +1,7 @@
 # Servinexa product organization and deployment boundaries
 
-**Current operating boundary:** Servinexa is deployed at
-https://servinexa.honestytech.cd with Google authentication and restricted,
+**Operating boundary:** Servinexa's canonical portal origin is
+https://servinexa.com, with Google authentication and restricted,
 capability-free production Web Chat. The [OS guide](../deployment.md) owns the
 accepted release and exact infrastructure identities.
 Studio remains on GCP; optional customer-premises placement concerns only Runtime,

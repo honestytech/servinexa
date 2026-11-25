@@ -3,7 +3,10 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import path from "node:path";
 import net from "node:net";
 import { Pool } from "pg";
-import { createOwnedRetentionCluster, type OwnedRetentionCluster } from "./owned-retention-cluster.ts";
+import {
+  createOwnedRetentionCluster,
+  type OwnedRetentionCluster,
+} from "./owned-retention-cluster.ts";
 
 if (
   process.env.SERVINEXA_TEST_DATABASE_URL ||
@@ -24,9 +27,9 @@ const storage = scaleRun
   ? path.resolve("test-results/postgres-scale")
   : sandboxHttpRun
     ? path.resolve("test-results/postgres-sandbox-http")
-  : browserRun
-    ? path.resolve("test-results/postgres-studio")
-  : path.resolve("test-results/postgres-owned");
+    : browserRun
+      ? path.resolve("test-results/postgres-studio")
+      : path.resolve("test-results/postgres-owned");
 mkdirSync(storage, { recursive: true });
 const directory = mkdtempSync(path.join(storage, "servinexa-phase2-"));
 const data = path.join(directory, "data"),
@@ -132,71 +135,94 @@ try {
     );
     if (local.status !== 0) throw new Error("Owned Studio fixture failed");
   } else {
-    const selected = process.argv.includes("--email-auth")
-      ? ["tests/postgres/email-auth.test.ts", "tests/postgres/google-auth.test.ts"]
-      : process.argv.includes("--hybrid-business")
-      ? ["tests/postgres/hybrid-business.test.ts"]
-      : process.argv.includes("--hybrid-usage")
-      ? ["tests/postgres/hybrid-usage.test.ts"]
-      : process.argv.includes("--offboarding")
-      ? ["tests/postgres/offboarding.test.ts", "tests/postgres/lifecycle.test.ts", "tests/postgres/sandbox-limits.test.ts"]
-      : process.argv.includes("--phone-verification")
-      ? ["tests/postgres/phone-verification.test.ts", "tests/postgres/channels.test.ts", "tests/postgres/ussd.test.ts"]
-      : process.argv.includes("--providers")
-      ? ["tests/postgres/provider-onboarding.test.ts"]
-      : process.argv.includes("--storage")
+    const selected = process.argv.includes("--privacy")
       ? [
-          "tests/postgres/database-capacity.test.ts",
-          "tests/postgres/runtime-indexes.test.ts",
-          "tests/postgres/billing.test.ts",
-          "tests/postgres/runtime-metering.test.ts",
+          "tests/postgres/privacy.test.ts",
+          "tests/postgres/runtime-retention.test.ts",
         ]
-      : process.argv.includes("--sandbox-http")
-        ? ["tests/postgres/sandbox-http.test.ts", ...(process.argv.includes("--http-regressions") ? ["tests/postgres/http.test.ts"] : [])]
-      : process.argv.includes("--sandbox")
-        ? ["tests/postgres/sandbox-limits.test.ts"]
-        : process.argv.includes("--billing")
+      : process.argv.includes("--whatsapp-review")
+        ? ["tests/postgres/whatsapp-review.test.ts"]
+        : process.argv.includes("--email-auth")
           ? [
-              "tests/postgres/billing.test.ts",
-              "tests/postgres/runtime-metering.test.ts",
-              "tests/postgres/commercial-onboarding.test.ts",
+              "tests/postgres/email-auth.test.ts",
+              "tests/postgres/google-auth.test.ts",
             ]
-          : process.argv.includes("--production")
-            ? [
-                "tests/postgres/production.test.ts",
-                "tests/postgres/platform.test.ts",
-                "tests/postgres/google-auth.test.ts",
-                "tests/postgres/channels.test.ts",
-                "tests/postgres/private-demo.test.ts",
-              ]
-            : process.argv.includes("--google")
-              ? [
-                  "tests/postgres/google-auth.test.ts",
-                  "tests/postgres/private-demo.test.ts",
-                ]
-              : process.argv.includes("--private-demo")
-                ? ["tests/postgres/private-demo.test.ts"]
-                : process.argv.includes("--channels")
+          : process.argv.includes("--hybrid-business")
+            ? ["tests/postgres/hybrid-business.test.ts"]
+            : process.argv.includes("--hybrid-usage")
+              ? ["tests/postgres/hybrid-usage.test.ts"]
+              : process.argv.includes("--offboarding")
+                ? [
+                    "tests/postgres/offboarding.test.ts",
+                    "tests/postgres/lifecycle.test.ts",
+                    "tests/postgres/sandbox-limits.test.ts",
+                  ]
+                : process.argv.includes("--phone-verification")
                   ? [
+                      "tests/postgres/phone-verification.test.ts",
                       "tests/postgres/channels.test.ts",
                       "tests/postgres/ussd.test.ts",
-                      "tests/postgres/meta-whatsapp.test.ts",
                     ]
-                  : process.argv.includes("--platform")
-                    ? [
-                        "tests/postgres/control.test.ts",
-                        "tests/postgres/ussd.test.ts",
-                        "tests/postgres/platform.test.ts",
-                      ]
-                    : process.argv.includes("--control")
+                  : process.argv.includes("--providers")
+                    ? ["tests/postgres/provider-onboarding.test.ts"]
+                    : process.argv.includes("--storage")
                       ? [
-                          "tests/postgres/control.test.ts",
-                          "tests/postgres/lifecycle.test.ts",
-                          "tests/postgres/environments.test.ts",
-                          "tests/postgres/sandbox-limits.test.ts",
+                          "tests/postgres/database-capacity.test.ts",
+                          "tests/postgres/runtime-indexes.test.ts",
+                          "tests/postgres/billing.test.ts",
+                          "tests/postgres/runtime-metering.test.ts",
                         ]
-                      : [];
-    if (!selected.length)
+                      : process.argv.includes("--sandbox-http")
+                        ? [
+                            "tests/postgres/sandbox-http.test.ts",
+                            ...(process.argv.includes("--http-regressions")
+                              ? ["tests/postgres/http.test.ts"]
+                              : []),
+                          ]
+                        : process.argv.includes("--sandbox")
+                          ? ["tests/postgres/sandbox-limits.test.ts"]
+                          : process.argv.includes("--billing")
+                            ? [
+                                "tests/postgres/billing.test.ts",
+                                "tests/postgres/runtime-metering.test.ts",
+                                "tests/postgres/commercial-onboarding.test.ts",
+                              ]
+                            : process.argv.includes("--production")
+                              ? [
+                                  "tests/postgres/production.test.ts",
+                                  "tests/postgres/platform.test.ts",
+                                  "tests/postgres/google-auth.test.ts",
+                                  "tests/postgres/channels.test.ts",
+                                  "tests/postgres/private-demo.test.ts",
+                                ]
+                              : process.argv.includes("--google")
+                                ? [
+                                    "tests/postgres/google-auth.test.ts",
+                                    "tests/postgres/private-demo.test.ts",
+                                  ]
+                                : process.argv.includes("--private-demo")
+                                  ? ["tests/postgres/private-demo.test.ts"]
+                                  : process.argv.includes("--channels")
+                                    ? [
+                                        "tests/postgres/channels.test.ts",
+                                        "tests/postgres/ussd.test.ts",
+                                        "tests/postgres/meta-whatsapp.test.ts",
+                                      ]
+                                    : process.argv.includes("--platform")
+                                      ? [
+                                          "tests/postgres/control.test.ts",
+                                          "tests/postgres/ussd.test.ts",
+                                          "tests/postgres/platform.test.ts",
+                                        ]
+                                      : process.argv.includes("--control")
+                                        ? [
+                                            "tests/postgres/control.test.ts",
+                                            "tests/postgres/lifecycle.test.ts",
+                                            "tests/postgres/environments.test.ts",
+                                            "tests/postgres/sandbox-limits.test.ts",
+                                          ]
+                                        : [];
+    if (!selected.length || process.argv.includes("--privacy"))
       retentionFixture = await createOwnedRetentionCluster();
     const tests = spawnSync(
       "pnpm",
@@ -211,16 +237,23 @@ try {
       {
         env: {
           ...env,
-          ...(retentionFixture ? {
-            SERVINEXA_RETENTION_SCHEMA_DATABASE_URL: retentionFixture.schemaDatabaseUrl,
-          } : {}),
+          ...(retentionFixture
+            ? {
+                SERVINEXA_RETENTION_SCHEMA_DATABASE_URL:
+                  retentionFixture.schemaDatabaseUrl,
+              }
+            : {}),
         },
         stdio: "inherit",
       },
     );
     if (tests.status !== 0)
       throw new Error("TypeScript PostgreSQL tests failed");
-    if (!process.argv.includes("--private-demo")) {
+    if (
+      !process.argv.includes("--private-demo") &&
+      !process.argv.includes("--whatsapp-review") &&
+      !process.argv.includes("--privacy")
+    ) {
       const reference = spawnSync(
         ".venv/bin/python",
         [

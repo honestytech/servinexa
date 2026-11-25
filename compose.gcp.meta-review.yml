@@ -1,0 +1,13 @@
+# Dedicated, separately approved review access; never included by default.
+services:
+  api:
+    environment:
+      SERVINEXA_META_REVIEW: password_sandbox
+      SERVINEXA_META_REVIEW_CONFIG_FILE: /run/servinexa/meta-review.json
+    volumes:
+      - type: bind
+        source: ${SERVINEXA_META_REVIEW_CONFIG_HOST:?Select an approved protected review-sandbox configuration}
+        target: /run/servinexa/meta-review.json
+        read_only: true
+        bind:
+          create_host_path: false

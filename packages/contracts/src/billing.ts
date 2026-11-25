@@ -2,8 +2,22 @@
 // A sponsor is an explicitly contracted third-party payer, not Servinexa or a carrier by implication.
 export type BillingParty = "customer" | "sponsor";
 export type BillingKind =
-  "plan" | "period" | "entitlement" | "usage" | "invoice" | "adjustment"
-  | "invoice_identity" | "invoice_basis" | "invoice_snapshot";
+  | "plan"
+  | "period"
+  | "entitlement"
+  | "usage"
+  | "invoice"
+  | "adjustment"
+  | "invoice_identity"
+  | "invoice_basis"
+  | "invoice_snapshot"
+  | "invoice_issue"
+  | "payment"
+  | "payment_allocation"
+  | "allocation_reversal"
+  | "credit_note"
+  | "payment_refund"
+  | "billing_reconciliation";
 export interface CommercialPlan {
   // Immutable workspace-scoped plan-version key; a new version uses a new id.
   id: string;
@@ -26,6 +40,8 @@ export interface CommercialPlan {
   usage_owner: BillingParty;
   sponsor_ref?: string;
   provider_fee_policy?: "customer_direct" | "included_in_subscription";
+  // Financial treatment only; this never authorizes real-SIM Trial execution.
+  service_tier?: "live" | "trial";
   terms: string;
   tax_terms: string;
 }
@@ -233,4 +249,94 @@ export interface BillingPage {
   items: BillingRecord[];
   offset: number;
   limit: number;
+}
+
+export interface InvoiceIssueRequest {
+  id: string;
+  snapshot_id: string;
+  issuer_ref: string;
+  legal_number: string;
+  issued_at: number;
+  due_at: number;
+  approval_ref: string;
+}
+export interface IssuedInvoice extends InvoiceIssueRequest {
+  invoice_id: string;
+  snapshot: BillingRecord<InvoiceSnapshot>;
+  status: "issued";
+  collection: "manual";
+}
+export interface ManualPayment {
+  id: string;
+  payer: BillingParty;
+  account_ref: string;
+  reference: string;
+  currency: string;
+  minor_unit_exponent: number;
+  amount_minor: string;
+  received_at: number;
+  evidence_ref: string;
+}
+export interface PaymentAllocation {
+  id: string;
+  payment_id: string;
+  issue_id: string;
+  amount_minor: string;
+  approval_ref: string;
+}
+export interface PaymentRefund {
+  id: string;
+  payment_id: string;
+  account_ref: string;
+  reference: string;
+  amount_minor: string;
+  refunded_at: number;
+  evidence_ref: string;
+}
+export interface PaymentBalance {
+  payment_id: string;
+  currency: string;
+  minor_unit_exponent: number;
+  amount_minor: string;
+  allocated_minor: string;
+  refunded_minor: string;
+  available_minor: string;
+}
+export interface AllocationReversal {
+  id: string;
+  allocation_id: string;
+  reason: string;
+  approval_ref: string;
+}
+export interface InvoiceCreditNote {
+  id: string;
+  issue_id: string;
+  legal_number: string;
+  amount_minor: string;
+  reason: string;
+  approval_ref: string;
+  issued_at: number;
+}
+export interface InvoiceBalance {
+  issue_id: string;
+  currency: string;
+  minor_unit_exponent: number;
+  invoice_minor: string;
+  credits_minor: string;
+  allocated_minor: string;
+  due_minor: string;
+  outstanding_minor: string;
+  overpayment_minor: string;
+  status: "unpaid" | "partially_paid" | "paid" | "credit_balance";
+  overdue: boolean;
+}
+export interface BillingReconciliationRequest {
+  id: string;
+  issue_id: string;
+  evidence_ref: string;
+  approval_ref: string;
+}
+export interface BillingReconciliation extends BillingReconciliationRequest {
+  balance: InvoiceBalance;
+  status: "matched" | "open";
 }

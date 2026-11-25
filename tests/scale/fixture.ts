@@ -80,6 +80,7 @@ export async function prepareSchema(pool: Pool) {
       "billing/0002_period_indexes",
       "billing/0003_runtime_usage",
       "billing/0004_invoice_snapshots",
+      "billing/0005_commercial_reconciliation",
     ].map((migration) => `apps/api/migrations/${migration}.sql`),
   ];
   for (const file of files) await pool.query(readFileSync(file, "utf8"));
@@ -94,6 +95,7 @@ export async function prepareSchema(pool: Pool) {
     "0002_period_indexes",
     "0003_runtime_usage",
     "0004_invoice_snapshots",
+    "0005_commercial_reconciliation",
   ]) {
     const digest = createHash("sha256")
       .update(

@@ -23,6 +23,7 @@ import {
 
 import { useEffect, useRef, useState } from "react";
 import CreditManagement from "./credit-management";
+import WhatsAppReviewScreen from "./whatsapp-review";
 import LanguageSwitcher from "../../web/components/language-switcher";
 import CustomerReview from "./customer-review";
 import { Api, errorMessage, type DocumentApi } from "@servinexa/api-client";
@@ -62,6 +63,7 @@ export default function OperatorPortal() {
   const [sso, setSso] = useState(false),
     [development, setDevelopment] = useState(false);
   const [authReady, setAuthReady] = useState(false);
+  const [whatsAppReviewOpen, setWhatsAppReviewOpen] = useState(false);
   const [ssoProvider, setSsoProvider] = useState("");
   const [sessionExpires, setSessionExpires] = useState<number>();
   const generation = useRef(0);
@@ -146,6 +148,7 @@ export default function OperatorPortal() {
     if (api instanceof OperatorApi) api.invalidate();
     setBusy(false);
     setApi(null);
+    setWhatsAppReviewOpen(false);
     setSessionExpires(undefined);
     setCustomers([]);
     setSelected(null);
@@ -169,7 +172,7 @@ export default function OperatorPortal() {
   }, [sessionExpires]);
   useEffect(() => {
     document.getElementById("page-title")?.focus();
-  }, [selected?.customer_id, api, creating]);
+  }, [selected?.customer_id, api, creating, whatsAppReviewOpen]);
   useEffect(() => {
     if (!dirty) return;
     const warn = (event: BeforeUnloadEvent) => {
@@ -192,6 +195,19 @@ export default function OperatorPortal() {
     setCustomers(response.items);
     setOffset(page);
   }
+
+  if (api && whatsAppReviewOpen)
+    return (
+      <main id="main-content">
+        <LanguageSwitcher />
+        <Button onClick={() => setWhatsAppReviewOpen(false)}>
+          {interfaceLanguage === "fr"
+            ? "Retour à l’administration"
+            : "Back to administration"}
+        </Button>
+        <WhatsAppReviewScreen api={api} />
+      </main>
+    );
 
   if (!api)
     return (
@@ -310,6 +326,17 @@ export default function OperatorPortal() {
         </div>
       </header>
       <div className="catalogue-content">
+        {canonical && api instanceof OperatorApi && (
+          <Button
+            onClick={() => {
+              if (confirmLeave()) setWhatsAppReviewOpen(true);
+            }}
+          >
+            {interfaceLanguage === "fr"
+              ? "Test WhatsApp pour l’examen Meta"
+              : "WhatsApp App Review test"}
+          </Button>
+        )}
         <div className="section-heading">
           <h1 id="page-title" tabIndex={-1}>
             {selected

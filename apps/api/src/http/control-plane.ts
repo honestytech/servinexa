@@ -33,6 +33,7 @@ import { registerApplicationOffboarding } from "./application-offboarding.js";
 import { registerHybridUsage } from "./hybrid-usage.js";
 import { registerHybridOffline } from "./hybrid-offline.js";
 import { registerEmailAuth } from "./email-auth.js";
+import { registerWhatsAppReview } from "./whatsapp-review.js";
 import { BrowserSessions } from "./browser-session.js";
 
 const root = "/control/api";
@@ -256,6 +257,7 @@ export async function registerControlPlane(
       );
     });
     const actor = (request: FastifyRequest) => identities.get(request)!;
+    registerWhatsAppReview(scoped, actor, local.whatsAppReview);
     await registerHybridUsage(scoped, actor, local.hybridUsage);
     await registerHybridOffline(scoped, actor, local.hybridOffline);
     registerApplicationOffboarding(scoped, actor, local.applicationOffboarding);
@@ -284,6 +286,8 @@ export async function registerControlPlane(
       configured: !!local.billing,
       collection_enabled: false,
       metering_enabled: local.billing?.meteringEnabled ?? false,
+      manual_settlement_enabled: !!local.billing,
+      operator_costs_configured: !!local.billing?.operatorCosts,
     }));
     await registerWebsiteSettings(scoped, local.websiteChat, actor);
     scoped.get(

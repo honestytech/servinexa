@@ -35,19 +35,31 @@ activation that the server did not confirm.
 
 ## Public identity
 
-The Servinexa mark is a routed workflow connector forming an "S", from a start
-node to a signal-teal end node. `web/components/brand-mark.tsx` owns it for
-the website, auth pages and Studio brand tiles; `web/app/icon.svg` and
-`apple-icon.png` are its favicon renderings. `web/lib/public-theme.ts` owns the
-public Servinexa Indigo ramp, cool neutrals and system-native type stacks
-(display/text plus monospace for eyebrows, statuses and step numbers); public
-icons are Lucide glyphs in shared tinted tiles. Use signal teal only as
-decoration, never as the only status cue, and keep the mark decorative inside
-labelled brand links. Do not imitate other platforms' or providers' marks.
+The approved Nexus mark joins violet and teal shapes in an X with an open seam.
+Use the supplied outlined SVG masters through `web/components/brand-mark.tsx`,
+not a redrawn mark or a gradient tile. The horizontal lockup belongs in public
+navigation; compact product placements use the mark and outlined wordmark.
+Use a 24 px minimum standalone mark, a 32 px minimum beside the wordmark, and
+clear space of at least one-quarter of the mark width. Light/dark variants
+follow the selected public theme without changing accessible brand-link names.
+
+The supplied [Nexus design guide](docs/Servinexa-Design-Guide.pdf) is the identity
+reference. `web/lib/design-tokens.json` and
+`web/app/styles/foundation/design-kit.css` retain its supplied tokens.
+`web/lib/public-theme.ts` maps these into genuine Fluent themes shared by the
+website, Studio and Admin; foundation compatibility variables preserve existing
+feature styles and cascade order. Primary violet is `#5142B9`, detail/focus violet
+is `#6455D7`, and signal teal is `#2FD3BD`. Use signal teal only as decoration,
+never as the only status cue. Keep system-native typography, localized labels,
+visible focus, 44 px controls and semantic state labels. Public icons remain
+Lucide glyphs in shared tinted tiles; do not copy the kit's HTML demo controls
+over Fluent controls or imitate other platforms' or providers' marks.
 
 Reusable SVG assets live in `web/public/brand/`: `servinexa-mark.svg`,
 `servinexa-logo.svg` for light backgrounds and `servinexa-logo-dark.svg` for dark
-backgrounds. The wordmarks use the same system-native font stack as the website.
+backgrounds, with separate mark and wordmark variants. `web/app/icon.svg` and
+`apple-icon.png` use the kit's app-icon assets. Preserve the masters' colors,
+aspect ratios and outlined lettering.
 
 ## Sources of truth
 

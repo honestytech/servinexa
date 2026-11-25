@@ -1,13 +1,13 @@
 :root {
-  --bg: #f6f7fb;
-  --surface: #ffffff;
-  --ink: #19213a;
-  --muted: #667085;
-  --border: #e5e8f1;
-  --primary: #6455d7;
-  --primary-dark: #5142b9;
-  --violet-soft: #eeebff;
-  --green: #167657;
+  --bg: var(--sx-color-canvas);
+  --surface: var(--sx-color-surface);
+  --ink: var(--sx-color-ink);
+  --muted: var(--sx-color-muted);
+  --border: var(--sx-color-line);
+  --primary: var(--sx-color-primary);
+  --primary-dark: #38308e;
+  --violet-soft: var(--sx-color-violet-soft);
+  --green: var(--sx-color-success);
   --shadow: 0 3px 16px rgba(23, 30, 64, 0.035);
   --text-sm: 0.875rem;
   --text-base: 1rem;

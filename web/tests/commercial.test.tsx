@@ -1,7 +1,11 @@
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { ApiError, type JsonApi } from "@servinexa/api-client";
-import type { BillingStatus, CommercialPlan, SandboxUsage } from "@servinexa/contracts";
+import type {
+  BillingStatus,
+  CommercialPlan,
+  SandboxUsage,
+} from "@servinexa/contracts";
 import BillingUsageView from "../components/billing-usage";
 import SandboxUsageView from "../components/sandbox-usage";
 import LanguageSwitcher from "../components/language-switcher";
@@ -56,7 +60,11 @@ function commercialTransport({
   configured = true,
   count = 1,
   status = {},
-}: { configured?: boolean; count?: number; status?: Partial<BillingStatus> } = {}) {
+}: {
+  configured?: boolean;
+  count?: number;
+  status?: Partial<BillingStatus>;
+} = {}) {
   const request = vi.fn(async (path: string) => {
     if (path === "/billing/config")
       return { configured, collection_enabled: false };
@@ -98,22 +106,161 @@ const usage: SandboxUsage = {
 };
 
 describe("workspace commercial read-only view", () => {
+  it("loads current invoice and payment balances without treating historical reconciliation as current settlement", async () => {
+    const request = vi.fn(async (path: string) => {
+      if (path === "/billing/config")
+        return { configured: true, collection_enabled: false };
+      if (path.endsWith("/invoice-issues/issued/balance"))
+        return {
+          issue_id: "issued",
+          currency: "JPY",
+          minor_unit_exponent: 0,
+          invoice_minor: "2",
+          credits_minor: "1",
+          allocated_minor: "2",
+          due_minor: "1",
+          outstanding_minor: "0",
+          overpayment_minor: "1",
+          status: "credit_balance",
+          overdue: false,
+        };
+      if (path.endsWith("/payments/received/balance"))
+        return {
+          payment_id: "received",
+          currency: "JPY",
+          minor_unit_exponent: 0,
+          amount_minor: "2",
+          allocated_minor: "1",
+          refunded_minor: "1",
+          available_minor: "0",
+        };
+      if (path.includes("/records/invoice_issue?"))
+        return {
+          items: [
+            {
+              kind: "invoice_issue",
+              id: "issued",
+              created_at: 150,
+              data: {
+                legal_number: "SYNTHETIC-ISSUED",
+                due_at: 200,
+                approval_ref: "synthetic-approval",
+                snapshot: {
+                  data: {
+                    currency: "JPY",
+                    minor_unit_exponent: 0,
+                    total_minor: "2",
+                  },
+                },
+              },
+            },
+          ],
+        };
+      if (path.includes("/records/payment?"))
+        return {
+          items: [
+            {
+              kind: "payment",
+              id: "received",
+              created_at: 150,
+              data: {
+                reference: "synthetic-received",
+                amount_minor: "2",
+                currency: "JPY",
+                minor_unit_exponent: 0,
+                received_at: 150,
+              },
+            },
+          ],
+        };
+      if (path.includes("/records/billing_reconciliation?"))
+        return {
+          items: [
+            {
+              kind: "billing_reconciliation",
+              id: "review",
+              created_at: 150,
+              data: { status: "matched", evidence_ref: "synthetic-history" },
+            },
+          ],
+        };
+      if (path.includes("/records/")) return { items: [] };
+      return {
+        entitlement: null,
+        production_allowed: false,
+        blocker: "BILLING_ENTITLEMENT_REQUIRED",
+      };
+    });
+    render(
+      <BillingUsageView api={{ request } as JsonApi} tenant="workspace" />,
+    );
+    fireEvent.change(await screen.findByLabelText("Commercial record type"), {
+      target: { value: "invoice_issue" },
+    });
+    expect(
+      await screen.findByText("Overpayment / credit balance"),
+    ).toBeVisible();
+    expect(screen.getByText("Issued invoice: SYNTHETIC-ISSUED")).toBeVisible();
+    fireEvent.change(screen.getByLabelText("Commercial record type"), {
+      target: { value: "payment" },
+    });
+    expect(
+      await screen.findByText("Unallocated funds available"),
+    ).toBeVisible();
+    expect(
+      screen.getByText("Recorded refunds", { selector: "dt" }),
+    ).toBeVisible();
+    fireEvent.change(screen.getByLabelText("Commercial record type"), {
+      target: { value: "billing_reconciliation" },
+    });
+    expect(
+      await screen.findByText(/This is a historical review/),
+    ).toBeVisible();
+    expect(
+      screen.queryByText("Current outstanding balance"),
+    ).not.toBeInTheDocument();
+    expect(
+      request.mock.calls.some(([path]) => path.includes("/operators/")),
+    ).toBe(false);
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+  });
   it("shows authoritative period totals and budget without deriving them from a page of invoices", async () => {
-    const { api } = commercialTransport({ status: {
-      metering_enabled: true, production_allowed: false, blocker: "BILLING_ALLOWANCE_EXHAUSTED",
-      allowance: { quantity: "1000", managed_quantity: "999", positive_adjustments_minor: "0",
-        included_remaining: "0", overage_quantity: "0", estimated_overage_minor: "0",
-        remaining_spend_minor: "0", blocker: "BILLING_ALLOWANCE_EXHAUSTED" },
-    } });
-    render(<><LanguageSwitcher /><BillingUsageView api={api} tenant="tenant-alpha" /></>);
-    const region = await screen.findByRole("region", { name: "Current period Runtime usage" });
+    const { api } = commercialTransport({
+      status: {
+        metering_enabled: true,
+        production_allowed: false,
+        blocker: "BILLING_ALLOWANCE_EXHAUSTED",
+        allowance: {
+          quantity: "1000",
+          managed_quantity: "999",
+          positive_adjustments_minor: "0",
+          included_remaining: "0",
+          overage_quantity: "0",
+          estimated_overage_minor: "0",
+          remaining_spend_minor: "0",
+          blocker: "BILLING_ALLOWANCE_EXHAUSTED",
+        },
+      },
+    });
+    render(
+      <>
+        <LanguageSwitcher />
+        <BillingUsageView api={api} tenant="tenant-alpha" />
+      </>,
+    );
+    const region = await screen.findByRole("region", {
+      name: "Current period Runtime usage",
+    });
     expect(region).toHaveTextContent("Recorded conversations this period1,000");
     expect(region).toHaveTextContent("Automatically metered conversations999");
     expect(region).toHaveTextContent("Included conversations remaining0");
     expect(region).toHaveTextContent("Included conversations exhausted.");
     fireEvent.click(screen.getByRole("button", { name: /^Français/ }));
-    expect(await screen.findByRole("region", { name: "Consommation du Runtime pour la période" }))
-      .toHaveTextContent("Conversations incluses épuisées.");
+    expect(
+      await screen.findByRole("region", {
+        name: "Consommation du Runtime pour la période",
+      }),
+    ).toHaveTextContent("Conversations incluses épuisées.");
   });
   it("uses accepted currency/scale losslessly and never offers payment or purchasing", async () => {
     const { api, request } = commercialTransport();

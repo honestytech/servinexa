@@ -1,13 +1,7 @@
 .page {
-  --sx-font-display:
-    system-ui, -apple-system, "Segoe UI Variable Display", "Segoe UI", Roboto,
-    "Helvetica Neue", "Noto Sans", Arial, sans-serif;
-  --sx-font-mono:
-    ui-monospace, "SF Mono", "Cascadia Mono", "Segoe UI Mono", "Roboto Mono",
-    Menlo, Consolas, monospace;
-  --sx-radius-sm: 0.625rem;
-  --sx-radius-md: 0.875rem;
-  --sx-radius-lg: 1.25rem;
+  --sx-radius-sm: var(--sx-radius-field);
+  --sx-radius-md: var(--sx-radius-card);
+  --sx-radius-lg: var(--sx-radius-panel);
   --sx-tile: 2.75rem;
   background: var(--colorNeutralBackground1);
   color: var(--colorNeutralForeground1);
@@ -22,6 +16,8 @@
 
 .light {
   color-scheme: light;
+  --servinexa-logo-light: block;
+  --servinexa-logo-dark: none;
   --sx-signal: #0f9d8c;
   --servinexa-signal: #2fd3bd;
   --sx-glow: rgb(74 69 207 / 14%);
@@ -29,6 +25,8 @@
 
 .dark {
   color-scheme: dark;
+  --servinexa-logo-light: none;
+  --servinexa-logo-dark: block;
   --sx-signal: #2fd3bd;
   --servinexa-signal: #2fd3bd;
   --sx-glow: rgb(143 140 240 / 16%);
@@ -57,17 +55,6 @@
   font-size: 1.3125rem;
   font-weight: 700;
   letter-spacing: -0.035em;
-}
-
-.page :global(.brand-icon) {
-  width: 2.25rem;
-  height: 2.25rem;
-  border-radius: 0.625rem;
-  color: #ffffff;
-  background: linear-gradient(145deg, #5d59d9, #3631a0);
-  box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 18%),
-    0 4px 12px var(--sx-glow);
 }
 
 .iconTile {
@@ -1660,11 +1647,6 @@
 
   .headerInner > :global(.brand) {
     font-size: 1.125rem;
-  }
-
-  .page :global(.brand-icon) {
-    width: 2rem;
-    height: 2rem;
   }
 
   .hero {

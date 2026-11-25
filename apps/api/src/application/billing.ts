@@ -19,7 +19,19 @@ import {
   type InvoiceSnapshotRequest,
   type WorkspaceEntitlement,
   type WorkspaceInvoice,
+  type InvoiceIssueRequest,
+  type IssuedInvoice,
+  type ManualPayment,
+  type PaymentAllocation,
+  type AllocationReversal,
+  type InvoiceCreditNote,
+  type InvoiceBalance,
+  type BillingReconciliationRequest,
+  type BillingReconciliation,
+  type PaymentRefund,
+  type PaymentBalance,
 } from "@servinexa/contracts";
+import type { OperatorBillingService } from "./operator-billing.js";
 import { ControlRejected, requireRole } from "./control-policy.js";
 import { assertPublicContent } from "./public-content.js";
 import { billingAllowance, roundedUsageMinor } from "./billing-allowance.js";
@@ -31,6 +43,12 @@ import {
 } from "./billing-invoice-snapshot.js";
 
 export interface BillingReader {
+  invoiceIssued?(invoice: string): Promise<boolean>;
+  settlementTotals?(
+    issue: string,
+  ): Promise<{ credits_minor: string; allocated_minor: string }>;
+  paymentAllocated?(payment: string): Promise<string>;
+  paymentRefunded?(payment: string): Promise<string>;
   usageTotals?(period: string): Promise<BillingUsageTotals>;
   get<T>(kind: BillingKind, id: string): Promise<BillingRecord<T> | undefined>;
   latestEntitlement(): Promise<WorkspaceEntitlement | null>;
@@ -167,6 +185,7 @@ function validatePlan(plan: CommercialPlan) {
       "provider_fee_policy",
       "unit_divisor",
       "rounding_policy",
+      "service_tier",
     ],
   );
   id(plan.id);
@@ -181,6 +200,8 @@ function validatePlan(plan: CommercialPlan) {
     (plan.rounding_policy !== undefined &&
       plan.rounding_policy !== "period_half_up") ||
     plan.usage_metric !== "conversation" ||
+    (plan.service_tier !== undefined &&
+      !["live", "trial"].includes(plan.service_tier)) ||
     (plan.overage_enabled !== undefined &&
       typeof plan.overage_enabled !== "boolean") ||
     (plan.provider_fee_policy !== undefined &&
@@ -209,6 +230,16 @@ function validatePlan(plan: CommercialPlan) {
     !plan.sponsor_ref
   )
     invalid();
+  if (
+    plan.service_tier === "trial" &&
+    (plan.subscription_minor !== "0" ||
+      plan.usage_unit_minor !== "0" ||
+      plan.included_usage_quantity === "0" ||
+      plan.overage_enabled ||
+      plan.overage_spend_cap_minor !== "0" ||
+      plan.provider_fee_policy !== "included_in_subscription")
+  )
+    invalid();
 }
 function normalizedPlan(source: CommercialPlan): CommercialPlan {
   return {
@@ -228,6 +259,7 @@ export class BillingService {
     readonly isCredential: (value: string) => boolean,
     readonly meteringEnabled = false,
     readonly invoicePolicy?: InvoicePolicy,
+    readonly operatorCosts?: OperatorBillingService,
   ) {}
   #safe(value: unknown): void {
     assertPublicContent(
@@ -257,7 +289,9 @@ export class BillingService {
   ) {
     this.#authorize(actor, tenant, write);
     return this.repository.transaction(tenant, async (tx) => {
-      await (tx.revalidateActor ? tx.revalidateActor(actor) : this.validateActor(actor));
+      await (tx.revalidateActor
+        ? tx.revalidateActor(actor)
+        : this.validateActor(actor));
       return work(tx);
     });
   }
@@ -317,12 +351,23 @@ export class BillingService {
     return this.#read(actor, tenant, async (tx) => {
       const status = this.#status(await tx.latestEntitlement());
       if (!this.meteringEnabled || !status.entitlement) return status;
-      const plan = (await tx.get<CommercialPlan>("plan", status.entitlement.period.plan_id))?.data;
+      const plan = (
+        await tx.get<CommercialPlan>("plan", status.entitlement.period.plan_id)
+      )?.data;
       if (!plan || !tx.usageTotals)
         throw new ControlRejected(503, "BILLING_CONFIGURATION_INVALID");
-      const allowance = billingAllowance(plan, await tx.usageTotals(status.entitlement.period.id));
+      const allowance = billingAllowance(
+        plan,
+        await tx.usageTotals(status.entitlement.period.id),
+      );
       const blocker = status.blocker ?? allowance.blocker;
-      return { ...status, metering_enabled: true, allowance, blocker, production_allowed: blocker === null };
+      return {
+        ...status,
+        metering_enabled: true,
+        allowance,
+        blocker,
+        production_allowed: blocker === null,
+      };
     });
   }
   // Local persistent admission only. There are deliberately no payment/provider effects.
@@ -354,6 +399,13 @@ export class BillingService {
         "invoice_identity",
         "invoice_basis",
         "invoice_snapshot",
+        "invoice_issue",
+        "payment",
+        "payment_allocation",
+        "allocation_reversal",
+        "credit_note",
+        "payment_refund",
+        "billing_reconciliation",
       ].includes(kind) ||
       !Number.isSafeInteger(offset) ||
       offset < 0 ||
@@ -382,6 +434,13 @@ export class BillingService {
         "invoice_identity",
         "invoice_basis",
         "invoice_snapshot",
+        "invoice_issue",
+        "payment",
+        "payment_allocation",
+        "allocation_reversal",
+        "credit_note",
+        "payment_refund",
+        "billing_reconciliation",
       ].includes(kind)
     )
       invalid();
@@ -567,7 +626,10 @@ export class BillingService {
       if (!period) throw new ControlRejected(404, "BILLING_PERIOD_NOT_FOUND");
       const storedPlan = (await tx.get<CommercialPlan>("plan", period.plan_id))!
         .data;
-      if (BigInt((await tx.usageTotals?.(period.id))?.reserved_quantity ?? "0") > 0n)
+      if (
+        BigInt((await tx.usageTotals?.(period.id))?.reserved_quantity ?? "0") >
+        0n
+      )
         throw new ControlRejected(409, "BILLING_OFFLINE_RESERVATIONS_PENDING");
       validatePlan(storedPlan);
       const plan = normalizedPlan(storedPlan);
@@ -686,11 +748,19 @@ export class BillingService {
     this.#safe(source);
     validateInvoiceBasis(source, this.clock());
     return this.#run(actor, tenant, true, async (tx) => {
-      const existing = await this.#existing<InvoiceBasis>(tx, "invoice_basis", source.id, source);
+      const existing = await this.#existing<InvoiceBasis>(
+        tx,
+        "invoice_basis",
+        source.id,
+        source,
+      );
       if (existing) return existing;
-      if (billingCurrencyExponent(source.currency) !== source.minor_unit_exponent)
+      if (
+        billingCurrencyExponent(source.currency) !== source.minor_unit_exponent
+      )
         invalid();
-      const period = (await tx.get<BillingPeriod>("period", source.period_id))?.data;
+      const period = (await tx.get<BillingPeriod>("period", source.period_id))
+        ?.data;
       if (!period) throw new ControlRejected(404, "BILLING_PERIOD_NOT_FOUND");
       const plan = (await tx.get<CommercialPlan>("plan", period.plan_id))!.data;
       assertInvoiceBasisCurrency(source, plan);
@@ -698,21 +768,43 @@ export class BillingService {
         throw new ControlRejected(503, "BILLING_POLICY_UNCONFIGURED");
       this.invoicePolicy.assertApproved(tenant, source, plan, this.clock());
       for (const identity of [source.seller, source.buyer]) {
-        const stored = await tx.get<InvoiceIdentity>("invoice_identity", identity.version_ref);
+        const stored = await tx.get<InvoiceIdentity>(
+          "invoice_identity",
+          identity.version_ref,
+        );
         if (stored) {
           if (canonicalJson(stored.data) !== canonicalJson(identity))
             throw new ControlRejected(409, "BILLING_IDENTITY_VERSION_CONFLICT");
         } else {
-          await tx.append(this.#record(actor, tenant, "invoice_identity", identity.version_ref,
-            { identity, approval_ref: source.approval_ref }, identity));
+          await tx.append(
+            this.#record(
+              actor,
+              tenant,
+              "invoice_identity",
+              identity.version_ref,
+              { identity, approval_ref: source.approval_ref },
+              identity,
+            ),
+          );
         }
       }
-      const record = this.#record(actor, tenant, "invoice_basis", source.id, source, source);
+      const record = this.#record(
+        actor,
+        tenant,
+        "invoice_basis",
+        source.id,
+        source,
+        source,
+      );
       await tx.append(record);
       return record;
     });
   }
-  invoiceSnapshot(actor: ControlIdentity, tenant: string, source: InvoiceSnapshotRequest) {
+  invoiceSnapshot(
+    actor: ControlIdentity,
+    tenant: string,
+    source: InvoiceSnapshotRequest,
+  ) {
     this.#authorize(actor, tenant, true);
     fields(source, ["id", "invoice_id", "basis_id"]);
     id(source.id);
@@ -720,13 +812,28 @@ export class BillingService {
     id(source.basis_id);
     this.#safe(source);
     return this.#run(actor, tenant, true, async (tx) => {
-      const existing = await this.#existing<InvoiceSnapshot>(tx, "invoice_snapshot", source.id, source);
+      const existing = await this.#existing<InvoiceSnapshot>(
+        tx,
+        "invoice_snapshot",
+        source.id,
+        source,
+      );
       if (existing) return existing;
-      const invoice = await tx.get<WorkspaceInvoice>("invoice", source.invoice_id);
+      const invoice = await tx.get<WorkspaceInvoice>(
+        "invoice",
+        source.invoice_id,
+      );
       if (!invoice) throw new ControlRejected(404, "BILLING_INVOICE_NOT_FOUND");
-      const basis = await tx.get<InvoiceBasis>("invoice_basis", source.basis_id);
-      if (!basis) throw new ControlRejected(409, "BILLING_INVOICE_BASIS_REQUIRED");
-      if (basis.data.period_id !== invoice.data.period.id || basis.data.payer !== invoice.data.payer)
+      const basis = await tx.get<InvoiceBasis>(
+        "invoice_basis",
+        source.basis_id,
+      );
+      if (!basis)
+        throw new ControlRejected(409, "BILLING_INVOICE_BASIS_REQUIRED");
+      if (
+        basis.data.period_id !== invoice.data.period.id ||
+        basis.data.payer !== invoice.data.payer
+      )
         throw new ControlRejected(409, "BILLING_INVOICE_BASIS_SCOPE_MISMATCH");
       if (basis.data.tax?.status !== "assessed")
         throw new ControlRejected(409, "BILLING_TAX_ASSESSMENT_REQUIRED");
@@ -734,10 +841,27 @@ export class BillingService {
       validateInvoiceBasis(basis.data, this.clock());
       if (!this.invoicePolicy)
         throw new ControlRejected(503, "BILLING_POLICY_UNCONFIGURED");
-      const approval = this.invoicePolicy.assertApproved(tenant, basis.data, invoice.data.plan, this.clock());
-      const data = calculateInvoiceSnapshot(source.id, invoice, basis, await tx.adjustmentTotal(invoice.id));
+      const approval = this.invoicePolicy.assertApproved(
+        tenant,
+        basis.data,
+        invoice.data.plan,
+        this.clock(),
+      );
+      const data = calculateInvoiceSnapshot(
+        source.id,
+        invoice,
+        basis,
+        await tx.adjustmentTotal(invoice.id),
+      );
       data.policy_approval = approval;
-      const record = this.#record(actor, tenant, "invoice_snapshot", source.id, source, data);
+      const record = this.#record(
+        actor,
+        tenant,
+        "invoice_snapshot",
+        source.id,
+        source,
+        data,
+      );
       await tx.append(record);
       return record;
     });
@@ -770,6 +894,8 @@ export class BillingService {
         await tx.get<WorkspaceInvoice>("invoice", source.invoice_id)
       )?.data;
       if (!invoice) throw new ControlRejected(404, "BILLING_INVOICE_NOT_FOUND");
+      if (await tx.invoiceIssued?.(source.invoice_id))
+        throw new ControlRejected(409, "BILLING_ISSUED_INVOICE_IMMUTABLE");
       if (BigInt(source.amount_minor) > 0n) {
         validatePlan(invoice.plan);
         if (!invoice.plan.overage_enabled)
@@ -777,11 +903,14 @@ export class BillingService {
         const consumption = await tx.periodConsumption(invoice.period.id);
         const totals = await tx.usageTotals?.(invoice.period.id);
         const recorded = totals
-          ? BigInt(billingAllowance(invoice.plan, totals).estimated_overage_minor) +
-            BigInt(totals.positive_adjustments_minor)
+          ? BigInt(
+              billingAllowance(invoice.plan, totals).estimated_overage_minor,
+            ) + BigInt(totals.positive_adjustments_minor)
           : 0n;
-        const spent = BigInt(consumption.overage_minor) > recorded
-          ? BigInt(consumption.overage_minor) : recorded;
+        const spent =
+          BigInt(consumption.overage_minor) > recorded
+            ? BigInt(consumption.overage_minor)
+            : recorded;
         if (
           spent + BigInt(source.amount_minor) >
           BigInt(invoice.plan.overage_spend_cap_minor)
@@ -805,4 +934,468 @@ export class BillingService {
       return record;
     });
   }
+  issue(actor: ControlIdentity, tenant: string, source: InvoiceIssueRequest) {
+    this.#authorize(actor, tenant, true);
+    fields(source, [
+      "id",
+      "snapshot_id",
+      "issuer_ref",
+      "legal_number",
+      "issued_at",
+      "due_at",
+      "approval_ref",
+    ]);
+    for (const key of [
+      source.id,
+      source.snapshot_id,
+      source.issuer_ref,
+      source.approval_ref,
+    ])
+      id(key);
+    text(source.legal_number, 128);
+    if (source.legal_number.trim() !== source.legal_number) invalid();
+    epoch(source.issued_at);
+    epoch(source.due_at);
+    if (source.issued_at > this.clock() || source.due_at < source.issued_at)
+      invalid();
+    return this.#run(actor, tenant, true, async (tx) => {
+      const existing = await this.#existing<IssuedInvoice>(
+        tx,
+        "invoice_issue",
+        source.id,
+        source,
+      );
+      if (existing) return existing;
+      const snapshot = await tx.get<InvoiceSnapshot>(
+        "invoice_snapshot",
+        source.snapshot_id,
+      );
+      if (!snapshot)
+        throw new ControlRejected(404, "BILLING_SNAPSHOT_NOT_FOUND");
+      if (await tx.invoiceIssued?.(snapshot.data.invoice.id))
+        throw new ControlRejected(409, "BILLING_INVOICE_ALREADY_ISSUED");
+      if (
+        (await tx.adjustmentTotal(snapshot.data.invoice.id)) !==
+        snapshot.data.adjustments_minor
+      )
+        throw new ControlRejected(409, "BILLING_SNAPSHOT_STALE");
+      if (!this.invoicePolicy)
+        throw new ControlRejected(503, "BILLING_POLICY_UNCONFIGURED");
+      this.invoicePolicy.assertApproved(
+        tenant,
+        snapshot.data.basis.data,
+        snapshot.data.invoice.data.plan,
+        this.clock(),
+      );
+      await tx.claim(
+        "issued:" + snapshot.data.invoice.id,
+        snapshot.data.invoice.id,
+      );
+      const record = this.#record(
+        actor,
+        tenant,
+        "invoice_issue",
+        source.id,
+        source,
+        {
+          ...source,
+          invoice_id: snapshot.data.invoice.id,
+          snapshot,
+          status: "issued" as const,
+          collection: "manual" as const,
+        },
+      );
+      await tx.append(record);
+      return record;
+    });
+  }
+  payment(actor: ControlIdentity, tenant: string, source: ManualPayment) {
+    this.#authorize(actor, tenant, true);
+    fields(source, [
+      "id",
+      "payer",
+      "account_ref",
+      "reference",
+      "currency",
+      "minor_unit_exponent",
+      "amount_minor",
+      "received_at",
+      "evidence_ref",
+    ]);
+    for (const key of [source.id, source.account_ref, source.evidence_ref])
+      id(key);
+    text(source.reference, 128);
+    if (source.reference.trim() !== source.reference) invalid();
+    unsigned(source.amount_minor);
+    epoch(source.received_at);
+    if (
+      source.amount_minor === "0" ||
+      source.received_at > this.clock() ||
+      !["customer", "sponsor"].includes(source.payer) ||
+      billingCurrencyExponent(source.currency) !== source.minor_unit_exponent
+    )
+      invalid();
+    return this.#run(actor, tenant, true, async (tx) => {
+      const existing = await this.#existing<ManualPayment>(
+        tx,
+        "payment",
+        source.id,
+        source,
+      );
+      if (existing) return existing;
+      const record = this.#record(
+        actor,
+        tenant,
+        "payment",
+        source.id,
+        source,
+        source,
+      );
+      await tx.append(record);
+      return record;
+    });
+  }
+  async #balance(
+    tx: BillingReader,
+    issue: BillingRecord<IssuedInvoice>,
+  ): Promise<InvoiceBalance> {
+    if (!tx.settlementTotals)
+      throw new ControlRejected(503, "BILLING_LEDGER_UNAVAILABLE");
+    const totals = await tx.settlementTotals(issue.id);
+    const total = BigInt(issue.data.snapshot.data.total_minor);
+    const credits = BigInt(totals.credits_minor),
+      allocated = BigInt(totals.allocated_minor);
+    const due = total - credits;
+    if (due < 0n)
+      throw new ControlRejected(409, "BILLING_CREDIT_EXCEEDS_INVOICE");
+    return {
+      issue_id: issue.id,
+      currency: issue.data.snapshot.data.currency,
+      minor_unit_exponent: issue.data.snapshot.data.minor_unit_exponent,
+      invoice_minor: total.toString(),
+      ...totals,
+      due_minor: due.toString(),
+      outstanding_minor: (due > allocated ? due - allocated : 0n).toString(),
+      overpayment_minor: (allocated > due ? allocated - due : 0n).toString(),
+      status:
+        allocated > due
+          ? "credit_balance"
+          : allocated === due
+            ? "paid"
+            : allocated > 0n
+              ? "partially_paid"
+              : "unpaid",
+      overdue: due > allocated && this.clock() > issue.data.due_at,
+    };
+  }
+  balance(actor: ControlIdentity, tenant: string, issueId: string) {
+    id(issueId);
+    return this.#read(actor, tenant, async (tx) => {
+      const issue = await tx.get<IssuedInvoice>("invoice_issue", issueId);
+      if (!issue)
+        throw new ControlRejected(404, "BILLING_ISSUED_INVOICE_NOT_FOUND");
+      return this.#balance(tx, issue);
+    });
+  }
+  allocate(actor: ControlIdentity, tenant: string, source: PaymentAllocation) {
+    this.#authorize(actor, tenant, true);
+    fields(source, [
+      "id",
+      "payment_id",
+      "issue_id",
+      "amount_minor",
+      "approval_ref",
+    ]);
+    for (const key of [
+      source.id,
+      source.payment_id,
+      source.issue_id,
+      source.approval_ref,
+    ])
+      id(key);
+    unsigned(source.amount_minor);
+    if (source.amount_minor === "0") invalid();
+    return this.#run(actor, tenant, true, async (tx) => {
+      const existing = await this.#existing<PaymentAllocation>(
+        tx,
+        "payment_allocation",
+        source.id,
+        source,
+      );
+      if (existing) return existing;
+      const payment = await tx.get<ManualPayment>("payment", source.payment_id);
+      const issue = await tx.get<IssuedInvoice>(
+        "invoice_issue",
+        source.issue_id,
+      );
+      if (!payment || !issue)
+        throw new ControlRejected(404, "BILLING_SETTLEMENT_SOURCE_NOT_FOUND");
+      const snapshot = issue.data.snapshot.data;
+      if (
+        payment.data.payer !== snapshot.invoice.data.payer ||
+        payment.data.currency !== snapshot.currency ||
+        payment.data.minor_unit_exponent !== snapshot.minor_unit_exponent
+      )
+        throw new ControlRejected(409, "BILLING_PAYMENT_SCOPE_MISMATCH");
+      if (!tx.paymentAllocated)
+        throw new ControlRejected(503, "BILLING_LEDGER_UNAVAILABLE");
+      if (!tx.paymentRefunded)
+        throw new ControlRejected(503, "BILLING_LEDGER_UNAVAILABLE");
+      const remaining =
+        BigInt(payment.data.amount_minor) -
+        BigInt(await tx.paymentAllocated(payment.id)) -
+        BigInt(await tx.paymentRefunded(payment.id));
+      const balance = await this.#balance(tx, issue);
+      if (
+        BigInt(source.amount_minor) > remaining ||
+        BigInt(source.amount_minor) > BigInt(balance.outstanding_minor)
+      )
+        throw new ControlRejected(409, "BILLING_ALLOCATION_EXCEEDS_BALANCE");
+      const record = this.#record(
+        actor,
+        tenant,
+        "payment_allocation",
+        source.id,
+        source,
+        source,
+      );
+      await tx.append(record);
+      return record;
+    });
+  }
+  reverseAllocation(
+    actor: ControlIdentity,
+    tenant: string,
+    source: AllocationReversal,
+  ) {
+    this.#authorize(actor, tenant, true);
+    fields(source, ["id", "allocation_id", "reason", "approval_ref"]);
+    for (const key of [source.id, source.allocation_id, source.approval_ref])
+      id(key);
+    text(source.reason);
+    return this.#run(actor, tenant, true, async (tx) => {
+      const existing = await this.#existing<AllocationReversal>(
+        tx,
+        "allocation_reversal",
+        source.id,
+        source,
+      );
+      if (existing) return existing;
+      if (!(await tx.get("payment_allocation", source.allocation_id)))
+        throw new ControlRejected(404, "BILLING_ALLOCATION_NOT_FOUND");
+      const record = this.#record(
+        actor,
+        tenant,
+        "allocation_reversal",
+        source.id,
+        source,
+        source,
+      );
+      await tx.append(record);
+      return record;
+    });
+  }
+  creditNote(
+    actor: ControlIdentity,
+    tenant: string,
+    source: InvoiceCreditNote,
+  ) {
+    this.#authorize(actor, tenant, true);
+    fields(source, [
+      "id",
+      "issue_id",
+      "legal_number",
+      "amount_minor",
+      "reason",
+      "approval_ref",
+      "issued_at",
+    ]);
+    for (const key of [source.id, source.issue_id, source.approval_ref])
+      id(key);
+    text(source.legal_number, 128);
+    text(source.reason);
+    if (source.legal_number.trim() !== source.legal_number) invalid();
+    unsigned(source.amount_minor);
+    epoch(source.issued_at);
+    if (source.amount_minor === "0" || source.issued_at > this.clock())
+      invalid();
+    return this.#run(actor, tenant, true, async (tx) => {
+      const existing = await this.#existing<InvoiceCreditNote>(
+        tx,
+        "credit_note",
+        source.id,
+        source,
+      );
+      if (existing) return existing;
+      const issue = await tx.get<IssuedInvoice>(
+        "invoice_issue",
+        source.issue_id,
+      );
+      if (!issue)
+        throw new ControlRejected(404, "BILLING_ISSUED_INVOICE_NOT_FOUND");
+      const balance = await this.#balance(tx, issue);
+      if (BigInt(source.amount_minor) > BigInt(balance.due_minor))
+        throw new ControlRejected(409, "BILLING_CREDIT_EXCEEDS_INVOICE");
+      const record = this.#record(
+        actor,
+        tenant,
+        "credit_note",
+        source.id,
+        source,
+        {
+          ...source,
+          issuer_ref: issue.data.issuer_ref,
+          currency: balance.currency,
+          minor_unit_exponent: balance.minor_unit_exponent,
+        },
+      );
+      await tx.append(record);
+      return record;
+    });
+  }
+  reconcile(
+    actor: ControlIdentity,
+    tenant: string,
+    source: BillingReconciliationRequest,
+  ) {
+    this.#authorize(actor, tenant, true);
+    fields(source, ["id", "issue_id", "evidence_ref", "approval_ref"]);
+    for (const key of [
+      source.id,
+      source.issue_id,
+      source.evidence_ref,
+      source.approval_ref,
+    ])
+      id(key);
+    return this.#run(actor, tenant, true, async (tx) => {
+      const existing = await this.#existing<BillingReconciliation>(
+        tx,
+        "billing_reconciliation",
+        source.id,
+        source,
+      );
+      if (existing) return existing;
+      const issue = await tx.get<IssuedInvoice>(
+        "invoice_issue",
+        source.issue_id,
+      );
+      if (!issue)
+        throw new ControlRejected(404, "BILLING_ISSUED_INVOICE_NOT_FOUND");
+      const balance = await this.#balance(tx, issue);
+      const record = this.#record(
+        actor,
+        tenant,
+        "billing_reconciliation",
+        source.id,
+        source,
+        {
+          ...source,
+          balance,
+          status:
+            balance.outstanding_minor === "0" &&
+            balance.overpayment_minor === "0"
+              ? ("matched" as const)
+              : ("open" as const),
+        },
+      );
+      await tx.append(record);
+      return record;
+    });
+  }
+  paymentBalance(actor: ControlIdentity, tenant: string, paymentId: string) {
+    id(paymentId);
+    return this.#read(actor, tenant, async (tx) => {
+      const payment = await tx.get<ManualPayment>("payment", paymentId);
+      if (!payment) throw new ControlRejected(404, "BILLING_PAYMENT_NOT_FOUND");
+      if (!tx.paymentAllocated || !tx.paymentRefunded)
+        throw new ControlRejected(503, "BILLING_LEDGER_UNAVAILABLE");
+      const allocated = await tx.paymentAllocated(paymentId),
+        refunded = await tx.paymentRefunded(paymentId);
+      const data: PaymentBalance = {
+        payment_id: paymentId,
+        currency: payment.data.currency,
+        minor_unit_exponent: payment.data.minor_unit_exponent,
+        amount_minor: payment.data.amount_minor,
+        allocated_minor: allocated,
+        refunded_minor: refunded,
+        available_minor: bounded(
+          BigInt(payment.data.amount_minor) -
+            BigInt(allocated) -
+            BigInt(refunded),
+        ),
+      };
+      return data;
+    });
+  }
+  refund(actor: ControlIdentity, tenant: string, source: PaymentRefund) {
+    this.#authorize(actor, tenant, true);
+    fields(source, [
+      "id",
+      "payment_id",
+      "account_ref",
+      "reference",
+      "amount_minor",
+      "refunded_at",
+      "evidence_ref",
+    ]);
+    for (const key of [
+      source.id,
+      source.payment_id,
+      source.account_ref,
+      source.evidence_ref,
+    ])
+      id(key);
+    text(source.reference, 128);
+    unsigned(source.amount_minor);
+    epoch(source.refunded_at);
+    if (
+      source.reference.trim() !== source.reference ||
+      source.amount_minor === "0" ||
+      source.refunded_at > this.clock()
+    )
+      invalid();
+    return this.#run(actor, tenant, true, async (tx) => {
+      const existing = await this.#existing<PaymentRefund>(
+        tx,
+        "payment_refund",
+        source.id,
+        source,
+      );
+      if (existing) return existing;
+      const payment = await tx.get<ManualPayment>("payment", source.payment_id);
+      if (!payment) throw new ControlRejected(404, "BILLING_PAYMENT_NOT_FOUND");
+      if (!tx.paymentAllocated || !tx.paymentRefunded)
+        throw new ControlRejected(503, "BILLING_LEDGER_UNAVAILABLE");
+      const remaining =
+        BigInt(payment.data.amount_minor) -
+        BigInt(await tx.paymentAllocated(payment.id)) -
+        BigInt(await tx.paymentRefunded(payment.id));
+      if (BigInt(source.amount_minor) > remaining)
+        throw new ControlRejected(409, "BILLING_REFUND_EXCEEDS_BALANCE");
+      const record = this.#record(
+        actor,
+        tenant,
+        "payment_refund",
+        source.id,
+        source,
+        {
+          ...source,
+          currency: payment.data.currency,
+          minor_unit_exponent: payment.data.minor_unit_exponent,
+        },
+      );
+      await tx.append(record);
+      return record;
+    });
+  }
 }
+
+export {
+  fields as billingFields,
+  id as billingId,
+  unsigned as billingUnsigned,
+  epoch as billingEpoch,
+  text as billingText,
+  bounded as billingBounded,
+  invalid as invalidBillingInput,
+};

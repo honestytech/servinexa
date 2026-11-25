@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, expect, it } from "vitest";
@@ -117,4 +117,24 @@ it("requires explicit public-origin acceptance without silently changing Nginx o
   );
   expect(invoke()).not.toContain("check-public-origin.sh");
   expect(() => invoke("rollback", {}, ["--public-homepage"])).toThrow();
+});
+it("includes the review overlay only with an explicitly protected configuration", () => {
+  const review = join(directory, "review.json");
+  const secret = "synthetic-review-secret-not-output";
+  writeFileSync(review, JSON.stringify({ accessToken: secret }), {
+    mode: 0o600,
+  });
+  expect(invoke()).not.toContain("compose.gcp.whatsapp-review.yml");
+  const output = invoke("deploy", {}, ["--whatsapp-review-config", review]);
+  expect(output).toContain("compose.gcp.whatsapp-review.yml");
+  expect(output).toContain("verifyWhatsAppReviewSchema");
+  expect(output).toContain("c.whatsAppReview");
+  expect(output).not.toContain(secret);
+  chmodSync(review, 0o644);
+  expect(() =>
+    invoke("deploy", {}, ["--whatsapp-review-config", review]),
+  ).toThrow();
+  expect(() =>
+    invoke("deploy", {}, ["--whatsapp-review-config", "relative.json"]),
+  ).toThrow();
 });

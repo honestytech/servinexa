@@ -5,11 +5,12 @@ import {
 import type { ReactElement, ReactNode } from "react";
 import { LocaleProvider } from "../lib/i18n";
 import { NotificationProvider } from "../components/ui";
+import { publicLightTheme } from "../lib/public-theme";
 
 function TestProvider({ children }: { children: ReactNode }) {
   return (
     <LocaleProvider>
-      <FluentProvider theme={webLightTheme}>
+      <FluentProvider theme={publicLightTheme}>
         <NotificationProvider>{children}</NotificationProvider>
       </FluentProvider>
     </LocaleProvider>
@@ -19,4 +20,4 @@ function TestProvider({ children }: { children: ReactNode }) {
 export function render(element: ReactElement, options?: RenderOptions) {
   return renderReact(element, { wrapper: TestProvider, ...options });
 }
-import { FluentProvider, webLightTheme } from "@fluentui/react-components";
+import { FluentProvider } from "@fluentui/react-components";

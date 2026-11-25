@@ -18,6 +18,7 @@ import { Badge, Button, Card, Label, Select } from "./ui";
 import styles from "./commercial.module.css";
 import RuntimeAllowance from "./runtime-allowance";
 import InvoiceSnapshotDetails from "./invoice-snapshot-details";
+import SettlementDetails from "./settlement-details";
 
 export default function BillingUsageView({
   api,
@@ -188,9 +189,14 @@ export default function BillingUsageView({
               )}
             </p>
           )}
-          {value.status?.metering_enabled && value.status.allowance && value.plan && (
-            <RuntimeAllowance allowance={value.status.allowance} plan={value.plan} />
-          )}
+          {value.status?.metering_enabled &&
+            value.status.allowance &&
+            value.plan && (
+              <RuntimeAllowance
+                allowance={value.status.allowance}
+                plan={value.plan}
+              />
+            )}
           <Label htmlFor="commercial-record-kind">
             {t("Commercial record type")}
           </Label>
@@ -202,9 +208,24 @@ export default function BillingUsageView({
             }
           >
             <option value="invoice">{t("Draft invoices")}</option>
-            <option value="invoice_snapshot">{t("Assessed draft snapshots")}</option>
+            <option value="invoice_snapshot">
+              {t("Assessed draft snapshots")}
+            </option>
             <option value="usage">{t("Conversation usage")}</option>
             <option value="adjustment">{t("Invoice adjustments")}</option>
+            <option value="invoice_issue">{t("Issued invoices")}</option>
+            <option value="payment">{t("Recorded payments")}</option>
+            <option value="payment_allocation">
+              {t("Payment allocations")}
+            </option>
+            <option value="allocation_reversal">
+              {t("Allocation reversals")}
+            </option>
+            <option value="credit_note">{t("Credit notes")}</option>
+            <option value="payment_refund">{t("Recorded refunds")}</option>
+            <option value="billing_reconciliation">
+              {t("Historical reconciliations")}
+            </option>
           </Select>
           <p>
             {t("Records are paginated, not a complete period usage total.")}
@@ -220,7 +241,17 @@ export default function BillingUsageView({
               return (
                 <li key={record.id}>
                   <p>{date(record.created_at)}</p>
-                  {kind === "invoice_snapshot" && <InvoiceSnapshotDetails snapshot={record.data as InvoiceSnapshot} recordedBy={record.actor_id} recordedAt={record.created_at} />}
+                  <SettlementDetails
+                    record={record}
+                    balance={value.balances?.[record.id]}
+                  />
+                  {kind === "invoice_snapshot" && (
+                    <InvoiceSnapshotDetails
+                      snapshot={record.data as InvoiceSnapshot}
+                      recordedBy={record.actor_id}
+                      recordedAt={record.created_at}
+                    />
+                  )}
                   {kind === "invoice" && (
                     <>
                       <Badge>{t("Draft · not collected")}</Badge>

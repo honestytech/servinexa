@@ -1,13 +1,13 @@
 # Production billing and usage policy
 
-**Status: managed metering and workspace commercial onboarding implemented in local source; rollout and remaining billing lifecycle gates open.**
+**Status: independent customer pricing/operator costs and manual billing/reconciliation implemented in local source; production activation and automation remain gated.**
 
 DR Congo is the initial market; the product must expand across Africa and
 internationally. The launch offer below is not a worldwide tariff or tax rule.
 
 Existing per-user AI credit accounting remains separate. Tenant conversation/
-channel allowances have their own ledger and admission path; provider invoice
-reconciliation remains separate work, not `ai_credit_wallets` behavior.
+channel allowances have their own ledger and admission path. Operator expense
+reconciliation uses a separate company ledger, not `ai_credit_wallets` behavior.
 
 ## Production commercial account
 
@@ -25,9 +25,10 @@ are enforced before admitting another managed conversation.
 immutable offers, exact-version Developer acceptance and auditable activation.
 EN/FR customer/operator surfaces use typed APIs; disabled configurations remain
 explicitly unavailable, without invented prices or payment forms.
-These changes are not deployed or a complete subscription/payment system.
-Payment settlement, statutory invoicing, provider reconciliation, full renewal/
-amendment/proration automation and general remote Runtime usage evidence remain gates.
+The new manual settlement and operator expense features are not deployed or
+activated. Automated collection, legally approved numbering/tax configuration,
+automatic carrier receipt ingestion, full renewal/amendment/proration automation
+and general remote Runtime usage evidence remain gates.
 Operational counters alone are not invoice evidence; provider charging has its
 own contractual units and reconciliation requirements.
 
@@ -44,6 +45,68 @@ independent security, verification and release revocations remain enforced.
 Read-only status/admission does not take the finance write lock; publication
 admission reuses the guarded database client. Period/invoice accounting uses
 scoped queries and additive indexes rather than scanning all-time tenant history.
+
+## Manual settlement and independent operator expenses
+
+Customer `CommercialPlan` versions never derive their prices from operator
+tariffs. A financial `service_tier: trial` requires zero subscription and usage
+rates, a positive bounded included allowance, no overage, a zero spend cap and
+provider fees included in the subscription. This does not implement real-SIM
+admission or allowlisting. Trial operator usage can still incur company expenses.
+
+Customer billing APIs add Operator-only issuance, incoming payment evidence,
+payment allocations, whole-allocation reversals, credit notes, external refund
+evidence and reconciliation. Issuance requires a current assessed snapshot,
+rechecks configured invoice approval and freezes the invoice source. The issuer,
+legal number, approval, issue date and due date must be supplied explicitly.
+The platform does not grant legal approval or invent statutory numbers.
+Post-issue corrections use approved credit notes, not edits to the invoice.
+
+Payments must match the invoice payer, currency and minor-unit exponent.
+Allocations are transactionally bounded by both the invoice debt and available
+receipt funds. Reversals release allocated funds; refunds are bounded to
+unallocated, unrefunded funds. Credits after payment expose a credit balance;
+credits/refunds do not restore Runtime budgets. These records document external
+transactions and never initiate a payment or refund.
+
+The separately stored `servinexa_operator_billing_records` ledger and
+`/control/api/billing/operators/:operator/...` APIs are Operator-only. Wholesale
+tariffs carry their own agreement, currency, effective window, fixed period fee,
+included units and explicitly supplied flat, graduated or all-volume bands.
+Periods aggregate attributed receipts across workspaces, applying one period
+fee and one exact half-up rounding calculation. No cost is automatically passed
+through to customers; no FX rate or margin is inferred.
+
+Receipt entry is **manual audited ingestion**, not an automatic gateway/CDR
+feed. Each receipt names an existing workspace/application and evidence; an
+optional managed customer-usage link must match its workspace, application,
+quantity and occurrence time. Duplicate receipt/source references reject.
+Ended periods close into immutable snapshots and reject later new usage.
+Late discrepancies remain explicit statement/reconciliation evidence.
+Statements record operator tax independently of customer tax. Reviews report
+`matched`, `open` or `variance_approved`; approval requires the exact signed
+subtotal difference, an explicit quantity-discrepancy acknowledgement when
+needed, and approval/reason evidence. Approved variance is never labeled a match.
+Outgoing payment evidence cannot exceed the operator statement total.
+
+The Operator commercial panel provides structured EN/FR forms for these
+workflows and a separate internal operator-ledger selector. Customer billing
+shows only workspace-scoped issued documents, receipts, allocations, credits,
+refunds and reviews. Invoice/payment balances are refreshed from the server;
+historical reconciliation is not presented as current settlement. All writes
+revalidate the actor inside the ledger transaction. Immutable document/source,
+external receipt and reversal indexes fence duplicate concurrent requests.
+
+`billing/0005_commercial_reconciliation.sql` is an additive, explicitly
+provisioned migration; earlier migrations remain unchanged. Existing billing
+schema verification requires its matching digest when billing is enabled.
+The new source does not apply migrations at startup or change protected
+production configuration. `/billing/config` advertises
+`manual_settlement_enabled` and `operator_costs_configured`; the existing
+`collection_enabled: false` continues to mean no automated collection.
+Deployment must provision/verify the approved schema before starting a
+billing-enabled build. No live migration, billing activation, payment provider
+or production business-data change is included in this implementation.
 
 ## Assessed invoice snapshots (local source, not issued invoices)
 
@@ -98,7 +161,11 @@ The parent configuration/composition must explicitly connect those properties:
 const policies = commercialPolicies(env);
 // Existing repository, validation and metering parameters are unchanged.
 const billing = new BillingService(
-  repository, clock, validateActor, isCredential, meteringEnabled,
+  repository,
+  clock,
+  validateActor,
+  isCredential,
+  meteringEnabled,
   policies?.invoicePolicy,
 );
 const onboarding = createCommercialOnboarding({
@@ -194,11 +261,14 @@ For app-aware provider/release/operations code, use
 `CommercialMarketContext`:
 
 ```ts
-const selected = config.commercialPolicies?.marketCatalog?.select({
-  tenant_id: trustedTenant,
-  application_id: storedApplication.id,
-  environment: storedApplication.environment,
-}, clock());
+const selected = config.commercialPolicies?.marketCatalog?.select(
+  {
+    tenant_id: trustedTenant,
+    application_id: storedApplication.id,
+    environment: storedApplication.environment,
+  },
+  clock(),
+);
 // Resolve selected.defaults.retention_profile_ref through operations retention.
 ```
 

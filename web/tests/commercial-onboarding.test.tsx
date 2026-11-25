@@ -12,11 +12,133 @@ import CommercialReview from "../components/commercial-review";
 import CommercialSetup from "../../admin-web/components/commercial-setup";
 import WorkspaceCommercial from "../components/workspace-commercial";
 import { languagePreference } from "../lib/locale";
+import BillingSettlementSetup from "../../admin-web/components/billing-settlement";
 
 vi.mock("@servinexa/api-client", async (original) => ({
   ...(await original<typeof import("@servinexa/api-client")>()),
   ...(await import("../../packages/api-client/src/commercial-onboarding")),
 }));
+
+describe("operator financial evidence workflows", () => {
+  const configuration = {
+    configured: true,
+    collection_enabled: false,
+    manual_settlement_enabled: true,
+    operator_costs_configured: true,
+  };
+  it("keeps company expenses Operator-only and retries an uncertain incoming payment with the same ID", async () => {
+    let failure = true;
+    const request = vi.fn(async (path: string, body?: object) => {
+      if (path === "/billing/config") return configuration;
+      if (body) {
+        if (failure) {
+          failure = false;
+          throw new Error("Synthetic lost response");
+        }
+        return { kind: "payment", id: (body as { id: string }).id, data: body };
+      }
+      return { items: [], offset: 0, limit: 10 };
+    });
+    const api = { request } as JsonApi;
+    const view = render(
+      <BillingSettlementSetup api={api} tenant="workspace" role="viewer" />,
+    );
+    expect(request).not.toHaveBeenCalled();
+    view.rerender(
+      <BillingSettlementSetup api={api} tenant="workspace" role="operator" />,
+    );
+    fireEvent.change(await screen.findByLabelText("Financial operation"), {
+      target: { value: "1" },
+    });
+    await screen.findByLabelText("Received date (local time)");
+    for (const [label, value] of [
+      [
+        "Approved ledger account reference (not bank details)",
+        "synthetic-ledger-account",
+      ],
+      [
+        "External transaction / statement reference",
+        "synthetic-incoming-evidence",
+      ],
+      ["Currency (ISO code)", "JPY"],
+      ["Amount (minor units)", "9007199254740993"],
+      ["Received date (local time)", "2020-01-01T12:00"],
+      ["Evidence reference (not a URL or credential)", "synthetic-evidence"],
+    ])
+      fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Record approved evidence" }),
+    );
+    await screen.findByRole("alert");
+    fireEvent.click(
+      screen.getByRole("button", { name: "Record approved evidence" }),
+    );
+    await screen.findByText(/Recorded ID/);
+    const writes = request.mock.calls.filter(([, body]) => body !== undefined);
+    expect(writes).toHaveLength(2);
+    expect(writes[0]).toEqual(writes[1]);
+    expect(writes[0]?.[1]).toMatchObject({
+      currency: "JPY",
+      minor_unit_exponent: 0,
+      amount_minor: "9007199254740993",
+      payer: "customer",
+    });
+    expect(
+      request.mock.calls.some(([path]) => path.includes("/operators/")),
+    ).toBe(false);
+  });
+  it("fences an old transport response and does not strand the new Operator session in a busy state", async () => {
+    let resolve!: (value: unknown) => void;
+    const old = {
+      request: vi.fn(async (path: string, body?: object) =>
+        path === "/billing/config"
+          ? configuration
+          : body
+            ? new Promise((result) => {
+                resolve = result;
+              })
+            : { items: [], offset: 0, limit: 10 },
+      ),
+    } as JsonApi;
+    const next = {
+      request: vi.fn(async (path: string) =>
+        path === "/billing/config"
+          ? configuration
+          : { items: [], offset: 0, limit: 10 },
+      ),
+    } as JsonApi;
+    const view = render(
+      <BillingSettlementSetup api={old} tenant="workspace" role="operator" />,
+    );
+    await screen.findByLabelText("Financial operation");
+    for (const [label, value] of [
+      ["Assessed draft snapshot record ID", "synthetic-snapshot"],
+      ["Approved issuer reference", "synthetic-issuer"],
+      ["Externally approved legal document number", "SYNTHETIC-LEGAL-NUMBER"],
+      ["Issue date (local time)", "2020-01-01T12:00"],
+      ["Due date (local time)", "2020-01-02T12:00"],
+      ["Approval reference", "synthetic-approval"],
+    ])
+      fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Record approved evidence" }),
+    );
+    await waitFor(() => expect(resolve).toBeDefined());
+    view.rerender(
+      <BillingSettlementSetup api={next} tenant="workspace" role="operator" />,
+    );
+    expect(
+      await screen.findByRole("button", { name: "Record approved evidence" }),
+    ).toBeEnabled();
+    await act(async () => {
+      resolve({ kind: "invoice_issue", id: "stale-private-record", data: {} });
+    });
+    expect(screen.queryByText(/stale-private-record/)).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Record approved evidence" }),
+    ).toBeEnabled();
+  });
+});
 
 const profile: CommercialProfile = {
   revision: 1,

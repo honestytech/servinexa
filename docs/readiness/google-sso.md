@@ -109,12 +109,12 @@ been performed for this module.
 
 The HTTP surface is deliberately narrow:
 
-| Caller | Endpoint | Authority |
-| --- | --- | --- |
-| Current Google Developer (`admin`) | `POST /control/api/service-access/apps/:appId/credentials` | Body: exact `environment`, `audience: "application.metadata.read"`, integer `ttl_seconds` from 300 to 86400. Returns the random bearer **once**, alongside non-secret metadata. |
-| Same current issuing Developer | `GET /control/api/service-access/apps/:appId/credentials?environment=...` | Own app/environment-scoped metadata only, at most 100 records; never token/hash/subject. |
-| Same current issuing Developer | `POST /control/api/service-access/apps/:appId/credentials/:id/revoke` | Body: exact `environment`. Idempotent, one immutable revocation audit event. |
-| Scoped service bearer only | `GET /control/service-api/apps/:appId/metadata?environment=...` | Only application ID, environment, active/archived status and version. No names, authored documents, integrations, secrets or business/customer records. |
+| Caller                             | Endpoint                                                                  | Authority                                                                                                                                                                       |
+| ---------------------------------- | ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Current Google Developer (`admin`) | `POST /control/api/service-access/apps/:appId/credentials`                | Body: exact `environment`, `audience: "application.metadata.read"`, integer `ttl_seconds` from 300 to 86400. Returns the random bearer **once**, alongside non-secret metadata. |
+| Same current issuing Developer     | `GET /control/api/service-access/apps/:appId/credentials?environment=...` | Own app/environment-scoped metadata only, at most 100 records; never token/hash/subject.                                                                                        |
+| Same current issuing Developer     | `POST /control/api/service-access/apps/:appId/credentials/:id/revoke`     | Body: exact `environment`. Idempotent, one immutable revocation audit event.                                                                                                    |
+| Scoped service bearer only         | `GET /control/service-api/apps/:appId/metadata?environment=...`           | Only application ID, environment, active/archived status and version. No names, authored documents, integrations, secrets or business/customer records.                         |
 
 The explicit environment is mandatory; legacy apps without environment metadata
 retain their Production default. A credential authorizes exactly one tenant,
@@ -239,16 +239,40 @@ Admin restrictions.
 
 ## Google console and protected configuration
 
-Create a **Web application** OAuth client for the Servinexa consent screen. Use
+Edit the existing **Web application** OAuth client for the Servinexa consent
+screen; keep its client ID and secret when changing callback origins. Use
 the **External** audience, with specifically approved test users while in
 Testing. Do not select Internal for the shared Studio/Admin client.
 Request only `openid email profile`. Register these exact
 authorized redirect URIs, without trailing slashes:
 
 ```text
-https://servinexa.honestytech.cd/studio
-https://servinexa.honestytech.cd/admin
+https://servinexa.com/studio
+https://servinexa.com/admin
 ```
+
+Use `https://servinexa.com` as the authorized JavaScript origin and
+`servinexa.com` as the consent screen's authorized domain. The public website
+and Privacy Policy use `https://www.servinexa.com`; portal links on that host
+redirect to the apex origin. Repository changes do not update GCP: the account
+owner must configure the OAuth client and consent screen to match. Keep the
+verified `honestytech.cd` Operator email-domain requirement and explicit subject
+allowlist; the website domain does not replace either access-control rule.
+
+Release `20261124T203252Z-meta-review` uses a separate protected Google file
+with these apex callbacks and unchanged credentials, session settings and
+allowlists. The original protected file is retained. The subsequent
+`20261124T213502Z-design-kit` release retains this exact API container and
+configuration. Live signed-out desktop/mobile portal checks passed. The owner
+also confirmed fresh production Admin sign-in using the existing approved
+corporate Workspace account. A different account returned `OPERATOR_REQUIRED`;
+this is the backend's Operator permission gate, not a redirect/client mismatch.
+No domain/subject restriction was loosened. Studio real-account sign-in remains
+unverified; console settings remain owner-managed.
+The later approved `20261124T220849Z-whatsapp-diagnostics` API/Admin update
+preserves the production-configuration fingerprint, Google files, credentials
+and all Operator access rules. Its live checks were signed out, not an additional
+real-account authentication claim.
 
 The client ID can be public; the client secret must never enter frontend build
 variables, source control, command arguments, chat, logs or release archives.
@@ -260,8 +284,8 @@ values below are not usable account assignments or credentials:
   "clientId": "REPLACE_WITH_WEB_CLIENT.apps.googleusercontent.com",
   "clientSecret": "REPLACE_WITH_GOOGLE_CLIENT_SECRET",
   "redirects": {
-    "customer": "https://servinexa.honestytech.cd/studio",
-    "operator": "https://servinexa.honestytech.cd/admin"
+    "customer": "https://servinexa.com/studio",
+    "operator": "https://servinexa.com/admin"
   },
   "operatorSubjects": ["REPLACE_WITH_VERIFIED_OPERATOR_SUBJECT"],
   "operatorDomains": ["honestytech.cd"],

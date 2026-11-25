@@ -1,4 +1,5 @@
 export const publicFrench: Record<string, string> = {
+  "Privacy Policy": "Politique de confidentialité",
   "CREDITS & LICENSES": "CRÉDITS ET LICENCES",
   "LOOKING AHEAD": "PERSPECTIVES",
   "Future channel integrations": "Intégrations de canaux futures",

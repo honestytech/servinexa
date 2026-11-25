@@ -278,7 +278,7 @@ This is not a claim that the new adapter image has been rolled back on GCP.
 4. Add and verify only the consenting authorized test recipient(s) in Meta's
    test-number setup. Configure exactly the same allowlist server-side.
 5. After approved deployment and callback exposure, configure:
-   `https://servinexa.honestytech.cd/webhooks/meta/whatsapp/honestytech-test`.
+   `https://<approved-public-origin>/webhooks/meta/whatsapp/<approved-connection-id>`.
    Enter the independent verification token privately. GET must return Meta's
    challenge verbatim with valid public TLS and no Basic-auth challenge.
 6. Subscribe the app to `messages` for the authorized WABA/Messaging Account;

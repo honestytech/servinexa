@@ -1,4 +1,8 @@
 import Fastify from "fastify";
+import {
+  registerMetaReview,
+  type MetaReviewPortal,
+} from "./http/meta-review.js";
 import { ContractError } from "@servinexa/contracts";
 import {
   ControlPlane,
@@ -30,9 +34,14 @@ import type { HybridUsageService } from "./application/hybrid-usage.js";
 import type { HybridOfflineService } from "./infrastructure/hybrid-offline.js";
 import type { HybridWebChatBroker } from "./infrastructure/hybrid-web-chat.js";
 import { registerHybridWebChat } from "./http/hybrid-web-chat.js";
-import { registerNativeWhatsApp, type NativeWhatsAppIngress } from "./http/native-whatsapp.js";
+import {
+  registerNativeWhatsApp,
+  type NativeWhatsAppIngress,
+} from "./http/native-whatsapp.js";
 
 export interface LocalPlatformOptions {
+  metaReview?: MetaReviewPortal;
+  whatsAppReview?: import("./application/whatsapp-review.js").WhatsAppReview;
   emailAuth?: import("./infrastructure/email-auth.js").EmailAuth;
   hybridWebChat?: HybridWebChatBroker;
   nativeWhatsApp?: NativeWhatsAppIngress;
@@ -127,6 +136,7 @@ export function createApp(
     status: "ok",
     phase: "migration-foundation",
   }));
+  registerMetaReview(app, local.metaReview);
   if (control)
     void app.register(async (scoped) =>
       registerControlPlane(scoped, control, local),
@@ -135,7 +145,8 @@ export function createApp(
     void registerUssd(app, local.ussd, local.carrier);
   if (local.channels && local.whatsapp)
     void registerWhatsAppWebhook(app, local.channels, local.whatsapp);
-  if (local.nativeWhatsApp) void registerNativeWhatsApp(app, local.nativeWhatsApp);
+  if (local.nativeWhatsApp)
+    void registerNativeWhatsApp(app, local.nativeWhatsApp);
   if (local.hybridWebChat) void registerHybridWebChat(app, local.hybridWebChat);
   if (local.websiteChat) void registerPublicWebsiteChat(app, local.websiteChat);
   return app;

@@ -1,22 +1,51 @@
-.mark {
-  display: block;
+.mark,
+.logo,
+.wordmark {
+  display: inline-grid;
   flex-shrink: 0;
-  overflow: visible;
+  vertical-align: middle;
+  line-height: 0;
 }
 
-.start {
-  fill: currentColor;
+.mark img,
+.logo img,
+.wordmark img {
+  grid-area: 1 / 1;
+  max-width: 100%;
+  height: auto;
 }
 
-.end {
-  fill: var(--servinexa-signal, #2fd3bd);
-  stroke: currentColor;
-  stroke-width: 1.25;
+.light {
+  display: var(--servinexa-logo-light, block);
+}
+
+.dark {
+  display: var(--servinexa-logo-dark, none);
+}
+
+.label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 @media (forced-colors: active) {
-  .end {
-    fill: currentColor;
-    stroke: none;
+  .logo img,
+  .wordmark img {
+    display: none;
+  }
+
+  .logo .label,
+  .wordmark .label {
+    position: static;
+    width: auto;
+    height: auto;
+    overflow: visible;
+    clip-path: none;
+    color: CanvasText;
+    font: 750 1.3125rem / 1.2 var(--sx-font-body);
   }
 }

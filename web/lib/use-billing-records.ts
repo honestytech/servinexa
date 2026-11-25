@@ -6,14 +6,28 @@ import type {
   BillingRecord,
   BillingStatus,
   CommercialPlan,
+  InvoiceBalance,
+  PaymentBalance,
 } from "@servinexa/contracts";
 
-export type CommercialRecordKind = "usage" | "invoice" | "adjustment" | "invoice_snapshot";
+export type CommercialRecordKind =
+  | "usage"
+  | "invoice"
+  | "adjustment"
+  | "invoice_snapshot"
+  | "invoice_issue"
+  | "payment"
+  | "payment_allocation"
+  | "allocation_reversal"
+  | "credit_note"
+  | "payment_refund"
+  | "billing_reconciliation";
 interface Snapshot {
   configured: boolean;
   status?: BillingStatus;
   plan?: CommercialPlan;
   records: BillingRecord[];
+  balances?: Record<string, InvoiceBalance | PaymentBalance>;
 }
 
 export function useBillingRecords(api: JsonApi, tenant: string) {
@@ -52,7 +66,29 @@ export function useBillingRecords(api: JsonApi, tenant: string) {
                 )
               ).data as CommercialPlan)
             : undefined;
-          value = { configured: true, status, plan, records: page.items };
+          const balances =
+            kind === "invoice_issue" || kind === "payment"
+              ? Object.fromEntries(
+                  await Promise.all(
+                    page.items.map(
+                      async (record) =>
+                        [
+                          record.id,
+                          kind === "invoice_issue"
+                            ? await billing.balance(tenant, record.id)
+                            : await billing.paymentBalance(tenant, record.id),
+                        ] as const,
+                    ),
+                  ),
+                )
+              : undefined;
+          value = {
+            configured: true,
+            status,
+            plan,
+            records: page.items,
+            balances,
+          };
         }
         if (active) setState({ key, api, value });
       } catch {

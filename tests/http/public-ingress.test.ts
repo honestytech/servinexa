@@ -11,7 +11,8 @@ writeFileSync(
 const fs = require("node:fs");
 const args = process.argv.slice(2);
 const url = new URL(args.at(-1));
-if (url.origin !== "https://servinexa.honestytech.cd") process.exit(90);
+const expectedOrigin = url.pathname === "/" ? "https://www.servinexa.com" : "https://servinexa.com";
+if (url.origin !== expectedOrigin) process.exit(90);
 const privateApi = url.pathname.endsWith("/platform/me");
 let status = privateApi ? "401" : "200";
 let headers = "HTTP/1.1 " + status + "\\r\\n";

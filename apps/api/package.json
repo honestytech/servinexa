@@ -20,7 +20,9 @@
     "migrate:native-whatsapp": "node dist/bootstrap/provision-native-whatsapp.js",
     "migrate:hybrid-usage": "node dist/bootstrap/provision-hybrid-usage.js",
     "migrate:hybrid-settlement": "node dist/bootstrap/provision-hybrid-settlement.js",
-    "migrate:hybrid-web-chat": "node dist/bootstrap/provision-hybrid-web-chat.js"
+    "migrate:hybrid-web-chat": "node dist/bootstrap/provision-hybrid-web-chat.js",
+    "migrate:privacy": "node dist/bootstrap/provision-privacy.js",
+    "privacy": "node dist/bootstrap/privacy.js"
   },
   "dependencies": {
     "@servinexa/contracts": "workspace:*",

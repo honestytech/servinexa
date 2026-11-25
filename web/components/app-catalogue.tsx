@@ -37,7 +37,7 @@ import {
   type Identity,
   type MenuConfig,
 } from "../lib/menu";
-import { ServinexaMark } from "./brand-mark";
+import { ServinexaMark, ServinexaWordmark } from "./brand-mark";
 import { TemplateText } from "./template-text";
 import type { ApplicationEnvironment } from "@servinexa/contracts";
 import {
@@ -538,10 +538,10 @@ export default function AppCatalogue({
       <header className="catalogue-topbar">
         <div className="brand">
           <span className="brand-icon">
-            <ServinexaMark size={23} />
+            <ServinexaMark size={32} />
           </span>
           <span>
-            servinexa
+            <ServinexaWordmark />
             <small>{ui("CUSTOMER-OWNED USSD APPLICATIONS")}</small>
           </span>
         </div>

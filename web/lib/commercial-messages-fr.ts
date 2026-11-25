@@ -1,37 +1,53 @@
 export const commercialFrench: Record<string, string> = {
-  "Invoice identity and assessed drafts": "Identités de facturation et projets évalués",
+  "Issued invoices": "Factures émises",
+  "Recorded payments": "Paiements enregistrés",
+  "Payment allocations": "Affectations de paiement",
+  "Allocation reversals": "Annulations d’affectation",
+  "Credit notes": "Avoirs",
+  "Recorded refunds": "Remboursements enregistrés",
+  "Historical reconciliations": "Rapprochements historiques",
+  "Invoice identity and assessed drafts":
+    "Identités de facturation et projets évalués",
   "Record externally approved identity, tax and FX decisions only. Nothing here issues a statutory invoice, approves legal treatment, collects payment or changes accepted commercial terms.":
     "Enregistrez uniquement les décisions d’identité, de fiscalité et de change approuvées à l’extérieur. Aucune facture légale n’est émise, aucun traitement juridique n’est approuvé, aucun paiement n’est encaissé et aucune condition commerciale acceptée n’est modifiée ici.",
   "Refresh invoice configuration": "Actualiser la configuration des factures",
-  "Loading invoice configuration…": "Chargement de la configuration des factures…",
+  "Loading invoice configuration…":
+    "Chargement de la configuration des factures…",
   "Invoice configuration failed or conflicted. Review references and supplied assessment; retrying unchanged input reuses the same request ID.":
     "La configuration de facture a échoué ou présente un conflit. Vérifiez les références et l’évaluation fournies ; une nouvelle tentative avec les mêmes données réutilise le même ID de requête.",
   "Source unassessed draft": "Projet source sans évaluation fiscale",
   "Choose an existing draft": "Choisir un projet existant",
   "Newer source drafts": "Projets sources plus récents",
   "Older source drafts": "Projets sources plus anciens",
-  "Record a new externally approved basis": "Enregistrer une nouvelle base approuvée à l’extérieur",
+  "Record a new externally approved basis":
+    "Enregistrer une nouvelle base approuvée à l’extérieur",
   "All decision fields are explicit. Ratios are exact integers, not decimal prices. Same-currency FX must be 1 / 1. Zero tax still requires an external assessment. This form supports one optional supplied tax identifier per party.":
     "Toutes les décisions doivent être renseignées explicitement. Les rapports sont des entiers exacts, pas des prix décimaux. Le change dans une même devise doit être de 1 / 1. Une taxe nulle exige aussi une évaluation externe. Ce formulaire permet un identifiant fiscal fourni facultatif par partie.",
   "Versioned invoice basis": "Base de facture versionnée",
   "Approved seller identity": "Identité du vendeur approuvée",
-  "Approved buyer / payer identity": "Identité de l’acheteur / payeur approuvée",
-  "Seller identity version reference": "Référence de version de l’identité du vendeur",
-  "Buyer identity version reference": "Référence de version de l’identité de l’acheteur",
+  "Approved buyer / payer identity":
+    "Identité de l’acheteur / payeur approuvée",
+  "Seller identity version reference":
+    "Référence de version de l’identité du vendeur",
+  "Buyer identity version reference":
+    "Référence de version de l’identité de l’acheteur",
   "Seller legal name": "Raison sociale du vendeur",
   "Buyer legal name": "Raison sociale de l’acheteur",
   "Seller billing address": "Adresse de facturation du vendeur",
   "Buyer billing address": "Adresse de facturation de l’acheteur",
   "Seller jurisdiction": "Juridiction du vendeur",
   "Buyer jurisdiction": "Juridiction de l’acheteur",
-  "Seller supplied tax identifier scheme": "Type d’identifiant fiscal fourni du vendeur",
-  "Buyer supplied tax identifier scheme": "Type d’identifiant fiscal fourni de l’acheteur",
+  "Seller supplied tax identifier scheme":
+    "Type d’identifiant fiscal fourni du vendeur",
+  "Buyer supplied tax identifier scheme":
+    "Type d’identifiant fiscal fourni de l’acheteur",
   "Seller supplied tax identifier": "Identifiant fiscal fourni du vendeur",
   "Buyer supplied tax identifier": "Identifiant fiscal fourni de l’acheteur",
   "Finance approval reference": "Référence d’approbation financière",
   "Payment terms": "Conditions de paiement",
   "Invoice currency (ISO code)": "Devise de facturation (code ISO)",
-  "Invoice minor-unit exponent": "Exposant des unités monétaires mineures de la facture",
+  "Invoice minor-unit exponent":
+    "Exposant des unités monétaires mineures de la facture",
   "FX numerator": "Numérateur du taux de change",
   "FX denominator": "Dénominateur du taux de change",
   "FX source reference": "Référence de la source du taux de change",
@@ -43,9 +59,12 @@ export const commercialFrench: Record<string, string> = {
   "Tax denominator": "Dénominateur du taux fiscal",
   "I am recording an externally reviewed tax assessment, including any explicit zero rate; this action does not approve it.":
     "J’enregistre une évaluation fiscale examinée à l’extérieur, y compris tout taux nul explicite ; cette action ne l’approuve pas.",
-  "Record externally approved basis": "Enregistrer la base approuvée à l’extérieur",
-  "External approval basis recorded. No invoice issued.": "Base d’approbation externe enregistrée. Aucune facture émise.",
-  "Approved basis for this period and payer": "Base approuvée pour cette période et ce payeur",
+  "Record externally approved basis":
+    "Enregistrer la base approuvée à l’extérieur",
+  "External approval basis recorded. No invoice issued.":
+    "Base d’approbation externe enregistrée. Aucune facture émise.",
+  "Approved basis for this period and payer":
+    "Base approuvée pour cette période et ce payeur",
   "Choose an existing approved basis": "Choisir une base approuvée existante",
   "Only bases matching the selected draft's period and payer are selectable. Records are paginated.":
     "Seules les bases correspondant à la période et au payeur du projet sélectionné sont proposées. Les registres sont paginés.",
@@ -54,19 +73,23 @@ export const commercialFrench: Record<string, string> = {
   "Create assessed draft snapshot": "Créer l’instantané du projet évalué",
   "Assessed draft snapshots": "Instantanés de projets évalués",
   "Assessed draft snapshot": "Instantané du projet évalué",
-  "Assessed draft · not issued · not collected": "Projet évalué · non émis · non encaissé",
+  "Assessed draft · not issued · not collected":
+    "Projet évalué · non émis · non encaissé",
   "Recorded external assessment only. No statutory invoice, payment or legal approval is created.":
     "Enregistrement d’une évaluation externe uniquement. Aucune facture légale, aucun paiement ni aucune approbation juridique n’est créé.",
   "Invoice subtotal": "Sous-total de la facture",
   "Assessed tax": "Taxe évaluée",
   "Assessed draft total": "Total du projet évalué",
-  "Invoice currency / minor-unit exponent": "Devise de facturation / exposant des unités mineures",
+  "Invoice currency / minor-unit exponent":
+    "Devise de facturation / exposant des unités mineures",
   "Original draft subtotal": "Sous-total du projet initial",
   "As-of source adjustments": "Corrections sources à la date de l’instantané",
   "Adjusted source subtotal": "Sous-total source corrigé",
-  "Source currency / minor-unit exponent": "Devise source / exposant des unités mineures",
+  "Source currency / minor-unit exponent":
+    "Devise source / exposant des unités mineures",
   "Invoice payer": "Payeur de la facture",
-  "FX ratio (invoice major units per source major unit)": "Rapport de change (unités principales de facturation par unité principale source)",
+  "FX ratio (invoice major units per source major unit)":
+    "Rapport de change (unités principales de facturation par unité principale source)",
   "FX effective time": "Date d’effet du taux de change",
   "Tax assessment time": "Date de l’évaluation fiscale",
   "Tax ratio (tax-exclusive)": "Rapport fiscal (hors taxes)",
@@ -74,7 +97,8 @@ export const commercialFrench: Record<string, string> = {
   "Basis recorded at": "Date d’enregistrement de la base",
   "Round the converted subtotal half up to invoice minor units, then calculate and round the assessed tax half up. Source usage lines remain in source currency.":
     "Arrondir le sous-total converti à l’unité mineure de facturation (demi vers le haut), puis calculer et arrondir la taxe évaluée de la même façon. Les lignes de consommation sources restent dans leur devise d’origine.",
-  "No tax identifier supplied; no registration claim.": "Aucun identifiant fiscal fourni ; aucune immatriculation n’est affirmée.",
+  "No tax identifier supplied; no registration claim.":
+    "Aucun identifiant fiscal fourni ; aucune immatriculation n’est affirmée.",
   "Identity version reference": "Référence de version de l’identité",
   "Billing jurisdiction": "Juridiction de facturation",
   "Snapshot ID": "ID de l’instantané",
@@ -87,8 +111,10 @@ export const commercialFrench: Record<string, string> = {
   "Only a single tax-exclusive, invoice-wide externally assessed ratio is supported. Mixed, inclusive, withholding or compound taxes need separate qualification.":
     "Seul un rapport fiscal unique, hors taxes, évalué à l’extérieur pour toute la facture est pris en charge. Les taxes mixtes, incluses, retenues à la source ou composées nécessitent une qualification distincte.",
   "Current period Runtime usage": "Consommation du Runtime pour la période",
-  "Recorded conversations this period": "Conversations enregistrées pour la période",
-  "Automatically metered conversations": "Conversations comptabilisées automatiquement",
+  "Recorded conversations this period":
+    "Conversations enregistrées pour la période",
+  "Automatically metered conversations":
+    "Conversations comptabilisées automatiquement",
   "Included conversations remaining": "Conversations incluses restantes",
   "Estimated conversation overage": "Dépassement de conversations estimé",
   "Remaining overage budget": "Budget de dépassement restant",
