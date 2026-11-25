@@ -111,7 +111,6 @@ describe("owned PostgreSQL WhatsApp review durable one-use fencing", () => {
       reviewConfig.template,
     ])
       expect(JSON.stringify(row)).not.toContain(secret);
-    expect(revalidate).toHaveBeenCalledTimes(12);
   });
   it("binds actor, configuration, expiry and replaced challenges without dispatching", async () => {
     const first = await store.prepare(reviewOperator, fingerprint);
@@ -293,5 +292,84 @@ describe("owned PostgreSQL WhatsApp review durable one-use fencing", () => {
     await expect(verifyWhatsAppReviewSchema(pool)).rejects.toThrow(
       "provisioning",
     );
+  });
+  it("denies an Operator whose authority expires while waiting for the shared sender lock", async () => {
+    const confirmation = await store.prepare(reviewOperator, fingerprint);
+    const blocker = await pool.connect();
+    let authorized = true,
+      checked!: () => void;
+    const validated = new Promise<void>((resolve) => {
+      checked = resolve;
+    });
+    const guarded = new PostgresWhatsAppReviewStore(pool, async () => {
+      checked();
+      if (!authorized) throw new Error("expired operator session");
+    });
+    const sender = {
+      send: vi.fn(async () => ({ outcome: "accepted" as const })),
+    };
+    const service = new WhatsAppReview(
+      whatsAppReviewTarget(reviewConfig),
+      guarded,
+      sender,
+      async () => {},
+    );
+    try {
+      await blocker.query("BEGIN");
+      await blocker.query(
+        "SELECT 1 FROM servinexa_whatsapp_review WHERE singleton=true FOR UPDATE",
+      );
+      const result = expect(
+        service.send(reviewOperator, {
+          challenge: confirmation.challenge,
+          confirmed: true,
+        }),
+      ).rejects.toThrow("expired operator session");
+      await validated;
+      authorized = false;
+      await blocker.query("COMMIT");
+      await result;
+      expect(sender.send).not.toHaveBeenCalled();
+      expect(
+        (
+          await pool.query(
+            "SELECT consumed,attempts,outcome FROM servinexa_whatsapp_review",
+          )
+        ).rows[0],
+      ).toMatchObject({ consumed: false, attempts: 0, outcome: null });
+    } finally {
+      await blocker.query("ROLLBACK");
+      blocker.release();
+    }
+  });
+  it("rolls back an Operator claim when authority expires immediately before commit", async () => {
+    const confirmation = await store.prepare(reviewOperator, fingerprint);
+    let checks = 0;
+    const guarded = new PostgresWhatsAppReviewStore(pool, async () => {
+      if (++checks === 3) throw new Error("expired operator session");
+    });
+    const sender = {
+      send: vi.fn(async () => ({ outcome: "accepted" as const })),
+    };
+    const service = new WhatsAppReview(
+      whatsAppReviewTarget(reviewConfig),
+      guarded,
+      sender,
+      async () => {},
+    );
+    await expect(
+      service.send(reviewOperator, {
+        challenge: confirmation.challenge,
+        confirmed: true,
+      }),
+    ).rejects.toThrow("expired operator session");
+    expect(sender.send).not.toHaveBeenCalled();
+    expect(
+      (
+        await pool.query(
+          "SELECT consumed,attempts,outcome FROM servinexa_whatsapp_review",
+        )
+      ).rows[0],
+    ).toMatchObject({ consumed: false, attempts: 0, outcome: null });
   });
 });

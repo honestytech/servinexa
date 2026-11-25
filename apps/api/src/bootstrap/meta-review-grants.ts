@@ -16,6 +16,7 @@ export async function provisionMetaReviewGrant(
   pool: Pool,
   issuedAt: string,
   persist: (credential: ReviewCredential) => Promise<void>,
+  discard?: () => Promise<void>,
 ) {
   if (
     !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.000Z$/.test(issuedAt) ||
@@ -31,6 +32,7 @@ export async function provisionMetaReviewGrant(
     "hex",
   );
   const client = await pool.connect();
+  let commitAttempted = false;
   try {
     await client.query("BEGIN");
     await client.query("SET LOCAL lock_timeout='3s'");
@@ -78,9 +80,15 @@ export async function provisionMetaReviewGrant(
       password,
       valid_until: new Date(until * 1000).toISOString(),
     });
+    commitAttempted = true;
     await client.query("COMMIT");
   } catch (error) {
-    await client.query("ROLLBACK");
+    try {
+      await client.query("ROLLBACK");
+    } finally {
+      // ROLLBACK cannot disprove a committed write after a lost COMMIT response.
+      if (!commitAttempted) await discard?.();
+    }
     throw error;
   } finally {
     client.release();

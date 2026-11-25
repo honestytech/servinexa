@@ -974,8 +974,7 @@
 @media (min-width: 761px) and (pointer: fine) {
   .fui-FluentProvider .api-workspace .fui-Input,
   .fui-FluentProvider .api-workspace .fui-Select,
-  .fui-FluentProvider .api-workspace .fui-Select__select,
-  .fui-FluentProvider .api-workspace .fui-Button {
+  .fui-FluentProvider .api-workspace .fui-Select__select {
     min-height: 36px;
     height: 36px;
   }
@@ -985,14 +984,6 @@
   .fui-FluentProvider .api-workspace .fui-Checkbox {
     min-height: 36px;
     min-width: 32px;
-  }
-  .fui-FluentProvider .api-workspace button.action-button--icon {
-    inline-size: 36px;
-    block-size: 36px;
-    min-inline-size: 36px;
-    max-inline-size: 36px;
-    min-block-size: 36px;
-    flex-basis: 36px;
   }
 }
 .api-request-actions .action-tooltip-target:has(.api-request-download) {

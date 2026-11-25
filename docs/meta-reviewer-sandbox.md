@@ -123,11 +123,13 @@ Output must be a canonical absolute path outside the module's source/workspace
 root (independent of the caller's working directory), in an owner-only
 directory; symlink paths, an existing output file and in-source output are
 refused. The exclusive 0600 file and containing directory are fsynced before
-commit. Failure removes only the file created by that invocation. No username,
-password or token is printed. A lost commit response may leave an inaccessible
-grant; investigate/revoke it rather than automatically overwrite or reissue.
-For an ambiguous COMMIT, find the nonsecret account UUID in the private database
-and explicitly revoke that grant; never automatically rewrite or reissue credentials.
+commit. A failure before attempting COMMIT removes only the file created by that
+invocation. If the COMMIT response is lost, the protected file is retained even
+if a subsequent ROLLBACK succeeds: that does not prove that the grant was not
+committed. No username, password or token is printed. Reconcile using the file's
+`account_id` against the private database before using or explicitly removing it.
+If the grant exists, retain the credentials or explicitly revoke it; never
+automatically overwrite or reissue after an ambiguous commit.
 
 Successful logout deletes only that review session. Grant revocation disables
 the account and removes its sessions, preserving all shared send history,

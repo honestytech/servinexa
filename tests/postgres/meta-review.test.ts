@@ -1,5 +1,8 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { Pool } from "pg";
+import { mkdtemp, mkdir, readFile, realpath, rm, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Pool, type PoolClient } from "pg";
 import {
   afterAll,
   beforeAll,
@@ -24,6 +27,7 @@ import {
   type ReviewCredential,
 } from "../../apps/api/src/bootstrap/meta-review-grants.js";
 import { provisionWhatsAppReviewSchema } from "../../apps/api/src/bootstrap/whatsapp-review-schema.js";
+import { MetaReviewCredentialFile } from "../../apps/api/src/bootstrap/meta-review-credential-file.js";
 import {
   GuardedWhatsAppReviewStore,
   PostgresWhatsAppReviewStore,
@@ -517,6 +521,99 @@ describe("owned PostgreSQL isolated Meta reviewer grant and shared send fencing"
       ),
     ).rejects.toThrow("within five minutes");
   });
+  it.each([
+    "persistence-failed",
+    "commit-response-lost",
+    "rollback-response-lost",
+  ])(
+    "keeps recoverable credentials only when grant commit is uncertain (%s)",
+    async (failure) => {
+      await revokeMetaReviewGrant(pool, credential.account_id);
+      const directory = await realpath(
+        await mkdtemp(join(tmpdir(), "servinexa-review-grant-")),
+      );
+      const source = join(directory, "source");
+      const owner = join(directory, "owner");
+      await mkdir(source);
+      await mkdir(owner, { mode: 0o700 });
+      const path = join(owner, "reviewer.json");
+      const output = await MetaReviewCredentialFile.destination(path, source);
+      const client = await pool.connect();
+      let issued: ReviewCredential | undefined;
+      const query = (async (sql: string, values?: unknown[]) => {
+        const result = await client.query(sql, values);
+        if (
+          sql === "COMMIT" ||
+          (sql === "ROLLBACK" && failure === "rollback-response-lost")
+        )
+          throw new Error("synthetic transaction response lost");
+        return result;
+      }) as PoolClient["query"];
+      const connection = new Proxy(client, {
+        get(target, key) {
+          if (key === "query") return query;
+          const value = Reflect.get(target, key);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      });
+      const uncertain = {
+        query: pool.query.bind(pool),
+        connect: async () => connection,
+      } as unknown as Pool;
+      try {
+        await expect(
+          provisionMetaReviewGrant(
+            uncertain,
+            new Date(Math.floor(Date.now() / 1000) * 1000).toISOString(),
+            async (value) => {
+              issued = value;
+              await output.persist(value);
+              if (failure === "persistence-failed")
+                throw new Error("synthetic persistence failure");
+            },
+            () => output.discard(),
+          ),
+        ).rejects.toThrow("synthetic");
+        expect(issued).toBeDefined();
+        const row = (
+          await pool.query(
+            "SELECT id,username FROM servinexa_meta_review_account WHERE id=$1",
+            [issued!.account_id],
+          )
+        ).rows[0];
+        if (failure === "persistence-failed") {
+          await expect(stat(path)).rejects.toMatchObject({ code: "ENOENT" });
+          expect(row).toBeUndefined();
+        } else {
+          expect(JSON.parse(await readFile(path, "utf8"))).toEqual(issued);
+          expect((await stat(path)).mode & 0o777).toBe(0o600);
+          expect(row).toMatchObject({
+            id: issued!.account_id,
+            username: issued!.username,
+          });
+          await clearThrottle();
+          await expect(
+            auth.login({
+              username: issued!.username,
+              password: issued!.password,
+            }),
+          ).resolves.toMatch(/^mr1_/);
+        }
+      } finally {
+        if (issued) {
+          await pool.query(
+            "DELETE FROM servinexa_meta_review_session WHERE account_id=$1",
+            [issued.account_id],
+          );
+          await pool.query(
+            "DELETE FROM servinexa_meta_review_account WHERE id=$1",
+            [issued.account_id],
+          );
+        }
+        await rm(directory, { recursive: true, force: true });
+      }
+    },
+  );
   it("rolls the claim back when the session expires immediately before commit, without consuming quota", async () => {
     const confirmation = await store.prepare(principal, target.fingerprint);
     await pool.query(

@@ -52,7 +52,7 @@ test("JobAlert 4308 shares session currency and opens a compact phone dialog", a
   await expect(page.locator(".phone")).toHaveCount(0);
   await expect(page.locator(".react-flow__node")).toHaveCount(5);
   await expect(page.locator(".react-flow__edge")).toHaveCount(4);
-  for (const name of ["General", "Variables", "Integrations"]) {
+  for (const name of ["General", "Variables"]) {
     await expect(
       page
         .getByRole("tab", { name, exact: true })

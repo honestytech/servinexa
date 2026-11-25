@@ -8,7 +8,7 @@ import {
 } from "./meta-review-grants.js";
 import { MetaReviewCredentialFile } from "./meta-review-credential-file.js";
 
-let pool: Pool | undefined, output: MetaReviewCredentialFile | undefined;
+let pool: Pool | undefined;
 try {
   const config = productionConfig(process.env);
   if (
@@ -38,9 +38,12 @@ try {
     args[1] === "--issued-at" &&
     args[3] === "--output"
   ) {
-    output = await MetaReviewCredentialFile.destination(args[4]!);
-    await provisionMetaReviewGrant(pool, args[2]!, (credential) =>
-      output!.persist(credential),
+    const output = await MetaReviewCredentialFile.destination(args[4]!);
+    await provisionMetaReviewGrant(
+      pool,
+      args[2]!,
+      (credential) => output.persist(credential),
+      () => output.discard(),
     );
   } else if (args.length === 2 && args[0] === "--revoke") {
     await revokeMetaReviewGrant(pool, args[1]!);
@@ -50,7 +53,6 @@ try {
     JSON.stringify({ event: "servinexa.meta_review_provision_verified" }),
   );
 } catch {
-  await output?.discard().catch(() => {});
   console.error(
     JSON.stringify({ event: "servinexa.meta_review_provision_rejected" }),
   );

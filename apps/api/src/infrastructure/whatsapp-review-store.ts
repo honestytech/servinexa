@@ -152,10 +152,14 @@ export class PostgresWhatsAppReviewStore extends GuardedWhatsAppReviewStore<Cont
     pool: Pool,
     revalidate: (actor: ControlIdentity, client: PoolClient) => Promise<void>,
   ) {
-    super(pool, async (actor, client) => {
-      requireReviewOperator(actor);
-      await revalidate(actor, client);
-      return actor.actor_id;
-    });
+    super(
+      pool,
+      async (actor, client) => {
+        requireReviewOperator(actor);
+        await revalidate(actor, client);
+        return actor.actor_id;
+      },
+      revalidate,
+    );
   }
 }
