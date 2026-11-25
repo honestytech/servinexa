@@ -56,9 +56,10 @@ permission to inspect or export real customer records for UAT.
 ## Controls and activation boundaries
 
 The optional controls below remain disabled in the accepted installation.
-The latest website and Studio release preserves the approved Sandbox usage,
-HTTP-test schemas and Runtime indexes. It activates no additional schema,
-protected configuration, listener or provider.
+The separately approved operator-only WhatsApp App Review sender is the exception,
+documented under [Accepted installation](#accepted-installation). The release
+preserves the approved Sandbox usage, HTTP-test schemas and Runtime indexes;
+customer providers, private documents and anonymous website chat remain disabled.
 
 ### Browser login restoration (deployed)
 
@@ -292,7 +293,210 @@ The actual installation is **Debian 12 / Linux AMD64** on GCP VM `airtel-4308`,
 project `airtel-vas`, zone `africa-south1-b`. It is not the proposed Cloud Run
 architecture and is not a Git checkout.
 
-**Accepted release:** `20261113T174820Z-managed-gateway` (2026-11-13 UTC),
+**Latest deployed application release:** `20261125T035244Z-meta-reviewer`
+(2026-11-25 UTC). API, Studio and Admin use the qualified Node 26 / Linux AMD64
+images. The dedicated password portal is public at
+`https://servinexa.com/admin/meta-review`; login grants only its isolated,
+synthetic, read-only review scope and explicitly confirmed fixed-recipient send.
+Existing Google Operator/customer authorization is unchanged.
+
+A fresh backup restored with exact original record/key/fence fingerprints.
+The packaged API rehearsed schema creation, a 365-day grant, login, logout and
+revocation against an owned internal-network/tmpfs restoration, never production
+storage. Separate approved production CLIs created only three independent review
+tables and one grant. The production-only deployer then updated the three app
+containers; the database container/volume, original records, signing keys,
+protected files, Nginx/certificates and unrelated services were retained.
+The installed base composition was carried forward from the accepted VM, with
+only its old Studio image pin removed; the two explicit review overlays enable
+the existing sender and separate reviewer portal. The generic source composition
+is not substituted for the accepted VM's installed environment.
+
+Fresh-browser reviewer login, direct load/refresh, denial of the Operator send
+endpoint, Secure/HttpOnly/SameSite Strict cookie and logout passed. English/French
+desktop/mobile checks covered public pages, overflow, selected/persisted language,
+expanded mobile navigation, automated accessibility, privacy footer and the
+visible deletion anchor. The grant expires at `2027-11-25T05:23:02.833Z`;
+one-hour sessions can be renewed using the same credentials. This does not
+guarantee one-year Meta token/permission, certificate or hosting availability.
+
+**External send acceptance verified:** after the owner restated the full reviewer
+task, one explicitly confirmed real send using the latest token returned
+`outcome: accepted`. A fresh reviewer browser visibly showed Meta acceptance,
+with direct load/refresh, sign-in, scope isolation, secure cookie, logout and
+desktop/mobile checks passing in the same run. No automatic retry was made.
+This does not establish delivery, inbound processing, template creation or
+App Review approval; the recordings themselves were not provided for inspection.
+
+**Earlier token failure:** the first explicitly confirmed real
+Cloud API attempt returned Servinexa HTTP 200 with `outcome: rejected`, not Meta
+acceptance or delivery. The verifier did not retain its immediate diagnostic.
+The owner subsequently supplied a rejected result with `diagnostic: { code: 190 }`,
+confirming Meta rejected the access token, without distinguishing expiration,
+revocation or another invalid-token condition. No automatic retry was made.
+The owner then supplied subcode `463` and explicit expiration at
+2026-11-25 05:00 UTC, confirming the earlier token had expired.
+After the owner confirmed replacement in the existing protected local JSON,
+operation `20261125T055055Z-meta-reviewer` restored a fresh backup including the
+review grants, validated a token-only snapshot in the identical Node 26 API image
+with networking disabled, and reloaded only that API using the production-only
+deployer and both review overlays. The latest active sender configuration is
+`/opt/servinexa/shared/whatsapp-review-20261125T055055Z.json`; the separate reviewer
+configuration remains `/opt/servinexa/shared/meta-review-20261125T035244Z.json`.
+Same-credential reviewer login, refresh/logout and all four services remain
+healthy. Original configuration, permissions, storage, keys, counters/fences and
+other containers were retained; the owned plaintext staging duplicate was removed.
+No provider call was made during renewal. The owner subsequently saved a token
+described as valid for 60 days and approved API-only activation.
+Operation `20261125T055809Z-meta-reviewer` repeated the fresh-backup restoration,
+strict token-only comparison, exact-image validation and production-only reload.
+The **latest active sender configuration** is now
+`/opt/servinexa/shared/whatsapp-review-20261125T055809Z.json`; the reviewer
+configuration and application release are unchanged. Same-credential reviewer
+login, synthetic scope, refresh/logout and all four services passed; other
+configuration, storage, permissions, keys/counters/fences and containers were
+retained. No provider call was made, and the owned plaintext staging duplicate
+was removed. The exact provider expiry was not independently queried; renew
+before Meta's stated expiry to maintain the one-year reviewer-access window.
+The subsequent separately confirmed real send established current Meta
+acceptance as recorded above. No permanent token lifetime or one-year provider
+availability is assumed; the 60-day token must be renewed before Meta's stated
+expiry.
+See [reviewer instructions](whatsapp-app-review-test.md#dedicated-reviewer-flow).
+
+**Preceding accepted release:** `20261124T220849Z-whatsapp-diagnostics` (2026-11-24 UTC),
+a separately approved API/Admin update for immediate, allowlisted Meta rejection
+diagnostics. Six source/test files were qualified from the accepted design-kit
+snapshot; no unrelated local implementation was included. Known rejected sends
+may return only `diagnostic: { code }`, with fixed English/French explanations.
+Subcodes, provider messages/bodies, credentials, full phone numbers and provider IDs
+are not exposed. Accepted, unknown and replayed outcomes remain generic; failed
+persistence returns unknown without diagnostics. Earlier rejected attempts
+cannot retrospectively acquire a diagnostic.
+
+Node 26 / Linux AMD64 API/Admin builds, 61 focused behavior tests, relevant types,
+lint and formatting passed. The packaged API passed an injected-transport probe
+with networking disabled. Four exact-image English/French desktop/mobile browser
+cases covered diagnostics, sensitive-field exclusion, refresh/replay, explicit
+confirmation, unknown fencing, keyboard/focus, reflow and accessibility.
+Four live signed-out portal checks and canonical/public/private route checks
+passed; the public policy still returns 200 with its deletion anchor/contact.
+
+A fresh backup restored with exact fingerprints. The new API verified existing
+schema and keys against that isolated restoration without DDL. The production-only
+deployer replaced only API/Admin; the exact public Studio and database containers
+and images were retained. Production-configuration fingerprints, credentials,
+protected files, permissions, quotas, review fences/state, schema, Nginx/certificates
+and unrelated services were unchanged. No Meta call was made by implementation,
+deployment or verification. `/opt/servinexa/current` was atomically promoted after
+live acceptance. The actual Meta rejection cause and delivery remain unverified
+until the owner explicitly confirms a new test.
+
+The installed composition restores the variable API image and pins Studio to
+`servinexa-studio:20261124T213502Z-design-kit`; the new Studio-tag alias exists
+only for the deployer's three-image preflight. Future Studio releases must update
+or remove that pin rather than assuming `APP_VERSION` replaces Studio. The review
+overlay, credentials and feature settings are unchanged.
+
+**Approved token maintenance:** operation `20261124T225051Z-token-rotation`
+subsequently installed the owner's replacement Meta token after the owner
+reported diagnostic `190` and explicitly approved installation/API restart.
+The active read-only review configuration is now
+`/opt/servinexa/shared/whatsapp-review-20261124T225051Z.json`.
+The original `whatsapp-review.json` is retained unchanged for rollback and is
+**not** the active mount. Future approved deploys must select the active path.
+A fresh backup restored with exact data/quota/fence fingerprints. Only the API
+container was recreated, using its identical diagnostic-release image;
+all other effective configuration, Google credentials/roles, frontends/database,
+records, quotas, fences and unrelated services were retained.
+The replacement passed production configuration validation with networking
+disabled. No Meta call was made, so provider acceptance/delivery of the new token
+still requires the owner's next explicit test confirmation.
+
+**Subsequent reviewer-task token update:** the owner supplied another replacement
+through the protected local configuration. Operation
+`20261125T035244Z-meta-reviewer` proved a fresh backup restores, validated the
+replacement in the exact Node 26 image with networking disabled, and used the
+existing production-only deployer to activate
+`/opt/servinexa/shared/whatsapp-review-20261125T035244Z.json`.
+Only the API was recreated, with its identical diagnostic-release image.
+All other effective configuration, Google restrictions, original protected
+files, containers, records, counters and unknown fences were retained.
+No provider request was made. This is the active test-sender configuration for
+the subsequent reviewer release; the earlier protected files are rollback
+copies, not active mounts.
+
+**Preceding design release:** `20261124T213502Z-design-kit` (2026-11-24 UTC),
+a separately approved, frontend-only Nexus design-kit release based on the
+accepted Meta feature baseline below. Website, Studio and Admin use the supplied
+brand assets, foundation tokens and Fluent theme. The isolated snapshot contains
+29 explicitly whitelisted visual/source-test files; unrelated local API
+integrations, commercial, maintenance and asynchronous WhatsApp work was excluded.
+Both frontend images were built on Node 26 / Linux AMD64. Qualification passed
+35 focused UI tests, configured frontend lint, 20 exact-image browser cases,
+and 20 live public/portal browser cases, including English/French, themes,
+privacy, mobile reflow and accessibility. All six served SVG assets match the
+qualified source bytes.
+
+A fresh backup restored with matching record fingerprints. The production-only
+deployer initially stopped at its spare-memory gate before changing services;
+the same unmodified gate passed after transient memory use subsided. The exact
+API and database containers/images, schema, protected files, credentials,
+permissions, Nginx/certificates and unrelated services were retained.
+Only the two frontend containers changed. Concurrent owner-confirmed review
+attempts explain changes to the review-state row, not a deployment data rewrite.
+No provider call was made by deployment or automated verification.
+`/opt/servinexa/current` was atomically promoted after live acceptance.
+
+That frontend-only release pinned the API to the accepted Meta image and retained
+its container. The diagnostic release above deliberately removes that API pin;
+it does not change the protected review setup or enable other features.
+
+**Meta feature baseline:** `20261124T203252Z-meta-review` (2026-11-24 UTC),
+an isolated source snapshot based on accepted commit
+`7ad468cc3d1ac7511db540936b3d11f8893f62ed`, with only the final public Privacy
+Policy, operator-only WhatsApp App Review sender and canonical portal routing.
+API, Studio and Operator images were built and qualified on Node 26 / Linux
+AMD64. This baseline excluded the branding subsequently shipped above;
+commercial and asynchronous WhatsApp work remains unshipped.
+The preceding Meta and `20261124T190500Z-privacy-policy` releases remain available.
+
+A fresh protected backup was restored in an owned isolated container. The
+actual API image provisioned and verified the review schema against that
+restored database before the two additive review tables were installed live.
+The production-only deployer, Nginx syntax checks and public-origin acceptance
+passed. Existing records, database container/volume, signing keys, original
+protected files, certificates, DNS and unrelated services were retained.
+The installed base composition was carried forward unchanged; only the explicit
+review overlay enables the operator tool. No customer provider or worker was
+activated, and no real Meta call was made by the deployment.
+
+The canonical public website is **https://www.servinexa.com**. The final,
+non-draft policy is public at `/privacy`, with deletion instructions at
+`/privacy#data-deletion`. Four signed-out live desktop/mobile browser checks
+covered English/French, light/dark, full no-JavaScript rendering, refresh,
+footer navigation, the deletion anchor and automated accessibility checks.
+
+Authenticated portals use **https://servinexa.com/admin** and
+**https://servinexa.com/studio**; `www` portal paths redirect to the apex,
+while apex public content redirects to `www`. Four additional live browser
+checks verified desktop/mobile Google sign-in controls, hydration, reflow and
+automated accessibility without signing in. Anonymous private APIs return
+401/403. A separate protected Google configuration preserves credentials and
+allowlists while selecting the two apex callbacks; the original file is retained.
+The owner subsequently confirmed a successful production Admin Google sign-in
+using the existing approved corporate Workspace account; rejection of a different
+account was `OPERATOR_REQUIRED`, not an OAuth redirect failure. Studio real-account
+sign-in was not verified. Owner-triggered WhatsApp tests currently record
+`rejected`, not provider acceptance or delivery. HTTP 200 on the review endpoint
+only confirms processing of its safe outcome. The earlier attempts retained no
+specific provider error; the new diagnostic release can show an allowlisted code
+only for a fresh, explicitly confirmed rejected send. Check that result and the
+current Meta setup before recording a successful messaging demonstration.
+See [Google SSO](readiness/google-sso.md) and
+[recording instructions](whatsapp-app-review-test.md).
+
+**Preceding accepted application release:** `20261113T174820Z-managed-gateway` (2026-11-13 UTC),
 from qualified application source `76927c3842af8fc85f59eac436516367b24bf3ae`.
 All three CI gates passed in run `43471376794` against that exact commit.
 API, Studio and Operator were all rebuilt for Linux AMD64 from a pristine
@@ -464,10 +668,11 @@ authentication; public UI access does not grant access to private APIs.
 
 ### Public homepage and access
 
-The installed Servinexa site matches the reviewed
-[public ingress template](../ops/nginx.servinexa.conf): Basic authentication
-is disabled only on this origin and `/` proxies to the public homepage.
-`/login` and `/signup` are public entry points. Google authentication,
+The installed canonical site matches the reviewed
+[www/apex ingress template](../ops/nginx.servinexa-com.conf): Basic authentication
+is disabled on these origins, `www` serves the public homepage and the apex
+serves the authenticated portals. Apex `/login` and `/signup` are public entry
+points. Google authentication,
 workspace isolation and the separate operator domain/subject allowlist
 continue to protect application actions.
 
@@ -502,16 +707,21 @@ ingress change, not a bypass of application authentication.
     deployment-acceptance.json
     public-acceptance.json
   shared/
-    .env.servinexa             # owner-only production configuration
-    google-auth.json          # protected; read-only API bind mount
+    .env.servinexa             # original protected configuration; retained
+    .env.servinexa-public      # current configuration; canonical Google file path
+    google-auth.json          # original protected Google file; retained
+    google-auth-servinexa-com.json # current callbacks; original credentials/allowlists
+    whatsapp-review.json      # protected; optional read-only API file mount
     access.json               # protected perimeter/recovery credentials
     servinexa-pre-<tag>.dump
     servinexa-pre-<tag>.dump.sha256
 
 /etc/nginx/sites-available/servinexa
 /etc/nginx/sites-enabled/servinexa
+/etc/nginx/sites-available/servinexa-com-tls
+/etc/nginx/sites-enabled/servinexa-com
 /etc/nginx/servinexa.htpasswd
-/etc/letsencrypt/live/servinexa.honestytech.cd/
+/etc/letsencrypt/live/servinexa.com/
 /etc/letsencrypt/renewal-hooks/deploy/servinexa-nginx
 ```
 
@@ -524,12 +734,16 @@ their presence does not mean they are enabled live. The protected configuration
 shape is [`.env.servinexa.example`](../.env.servinexa.example).
 Do not copy example placeholders over the installed configuration.
 
-The current release manifest, `source-snapshot.tar.gz`, `qualification.json` and
-`deployment-acceptance.json` retain the pristine `76927c3` build context, actual
-image qualification and rollout evidence. `public-acceptance.json` records the
-live browser checks. Historical homepage manifests retain their original
-narrow build contexts. New billing, phone, provider and hybrid source is shipped
-but its optional activation gates remain disabled.
+The current release manifest and `source-snapshot.tar.gz` retain the isolated
+accepted-base build context and archive digests. `qualification.json` and
+`images-qualified.json` record actual image qualification, byte-identical exported
+image configuration, layer digests and the retained installed composition.
+Docker image-inspection IDs can differ between image stores; the archive's
+configuration bytes and filesystem-layer digests were independently verified.
+`deployment-acceptance.json` records rollout preservation evidence and
+`public-acceptance.json` records live browser checks. Historical release
+manifests retain their original contexts. Billing, phone, customer-provider
+and hybrid activation gates remain disabled.
 
 The **database and role `servinexa_demo`, existing volume, immutable deployment
 ID and signing-key bytes remain unchanged**. Their names are persistent
@@ -587,9 +801,18 @@ are rollback assets, not disposable staging directories.
 
 ```bash
 bash /opt/servinexa/current/scripts/deploy-production.sh deploy \
-  --env-file /opt/servinexa/shared/.env.servinexa \
+  --env-file /opt/servinexa/shared/.env.servinexa-public \
   --version <qualified-tag> --dry-run
 ```
+
+For an explicitly approved review-enabled release, also pass
+`--whatsapp-review-config /opt/servinexa/shared/whatsapp-review-20261124T225051Z.json`.
+This is the active approved token snapshot, not the retained old JSON. Omitting
+that flag disables the review tool; do not activate it implicitly. Preserve its
+durable state and unknown-send fence even when rolling back without the overlay.
+The original environment and Google files remain available for the preceding
+origin's rollback; changing callback origins also requires reviewed Nginx and
+matching owner-managed Google console configuration.
 
 Actual deploy/rollback also requires `--confirm-project servinexa-honestytech`
 and `--backup-confirmed`; the latter is an attestation, not a backup operation.
@@ -685,8 +908,14 @@ curl --fail --silent --show-error http://127.0.0.1:8120/ready
 ```
 
 The three image tags, healthy services and acceptance record must agree.
-Open https://servinexa.honestytech.cd/studio, sign in, open **Menu Studio** and
+Open https://servinexa.com/studio, sign in, open **Menu Studio** and
 hard-refresh (`Cmd+Shift+R` / `Ctrl+Shift+R`). Existing/new menus open directly
 on the modern canvas, with **Flow settings** on the right and a separate
 **Simulator**. No permanent left inspector, opt-in design button or React Flow
 attribution should appear. Opening a menu must not save or publish it.
+
+## Optional WhatsApp App Review test
+
+The disabled-by-default [operator test-sender tool](whatsapp-app-review-test.md)
+has a separate optional Compose overlay and explicit schema provisioning.
+Its source implementation does not authorize deployment or provider traffic.

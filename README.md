@@ -3,8 +3,8 @@
 Configurable conversational workflows with a visual Studio, a TypeScript
 Runtime and an operator console.
 
-- **Studio:** https://servinexa.honestytech.cd/studio
-- **Admin:** https://servinexa.honestytech.cd/admin
+- **Studio:** https://servinexa.com/studio
+- **Admin:** https://servinexa.com/admin
 - **Source:** https://github.com/honestytech/servinexa
 - **Operations:** [actual Linux deployment, diagram and recovery](docs/deployment.md)
 
@@ -45,14 +45,14 @@ In **Create app > Menu source > Experience template**, choose an English `(EN)`
 or French `(FR)` starter. Six journeys are available in both languages
 (12 templates):
 
-| Starter                                            | Included flow                                                                                                                   |
-| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| Job alerts / Alertes emploi                        | CDF/USD selection, five job domains, daily/weekly/monthly/yearly validity, review and confirmation                              |
-| Customer support request / Demande d'assistance    | Issue category, private description and request review                                                                          |
-| Appointment request / Demande de rendez-vous       | Service selection, preferred date/time, review, change date and confirmation                                                    |
-| Order status lookup / Suivi de commande            | Private order reference, status-routing branches and an explicit API-not-connected fallback                                     |
-| Offers and subscriptions / Offres et souscriptions | Currency, activate/deactivate, one editable item list, daily/weekly/monthly/yearly periods, payment method and confirmation    |
-| Utility bill payment / Paiement de factures        | Electricity/water/internet, private billing reference, API lookup routing and payment review; no invented invoice               |
+| Starter                                            | Included flow                                                                                                               |
+| -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| Job alerts / Alertes emploi                        | CDF/USD selection, five job domains, daily/weekly/monthly/yearly validity, review and confirmation                          |
+| Customer support request / Demande d'assistance    | Issue category, private description and request review                                                                      |
+| Appointment request / Demande de rendez-vous       | Service selection, preferred date/time, review, change date and confirmation                                                |
+| Order status lookup / Suivi de commande            | Private order reference, status-routing branches and an explicit API-not-connected fallback                                 |
+| Offers and subscriptions / Offres et souscriptions | Currency, activate/deactivate, one editable item list, daily/weekly/monthly/yearly periods, payment method and confirmation |
+| Utility bill payment / Paiement de factures        | Electricity/water/internet, private billing reference, API lookup routing and payment review; no invented invoice           |
 
 Each creates an independent editable Sandbox draft, not an activated service.
 JobAlert prices are deliberately **unconfigured**: set `cdf_daily_price`,

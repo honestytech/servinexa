@@ -5,25 +5,32 @@ behavior; dated proposals are not evidence of deployment or provider approval.
 
 ## Current guides
 
-| Guide                                                                                | Purpose                                                                              |
-| ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------ |
-| [Project README](../README.md)                                                       | Local startup, checks and source map                                                 |
-| [Architecture](../ARCHITECTURE.md)                                                   | Runtime/application boundaries and publication model                                 |
-| [UI design](../DESIGN.md)                                                            | Canvas and interaction invariants                                                    |
-| [OS deployment](deployment.md)                                                       | Actual Linux services, diagram, storage, acceptance and recovery                     |
-| [Legacy retirement](legacy-retirement.md)                                            | What is removed from production and what cannot yet be deleted                       |
-| [Google SSO](readiness/google-sso.md)                                                | Identity model and acceptance limits                                                 |
-| [Production activation](readiness/production-activation.md)                          | Separate publication, evidence and production authorization gates                    |
-| [Commercial team requirements](readiness/commercial-team-requirements.md)            | Discovery, offers, approval responsibilities, billing and customer handover          |
-| [Developer account model](product/personas-and-use-cases.md)                         | One customer Developer account; separate internal Servinexa Operator access          |
-| [Enterprise scale and persistence](architecture/enterprise-scale-and-persistence.md) | Storage choices, bounded concurrency, durability and measured capacity gates         |
-| [Environments and Runtime placement](environments-and-runtime-placement.md)          | No-document sandbox, governed promotion, GCP Studio and optional on-premises Runtime |
-| [Sandbox API integrations](sandbox-http-integrations.md)                            | Real bounded HTTPS tests, isolated credentials, preflight and unsupported channel scope |
-| [Native USSD Production](native-ussd-production.md)                                 | Market-scoped carrier authentication, exact approvals, confirmed HTTPS actions and session metering |
-| [Native Twilio WhatsApp](native-whatsapp-production.md)                              | Signed BSP ingress, exact market/publication approval, bound confirmation and durable replay |
-| [Runtime journal retention](runtime-journal-retention.md)                           | Explicit market policies, holds, bounded terminal-preview deletion and permanent replay fences |
+| Guide                                                                                | Purpose                                                                                             |
+| ------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------- |
+| [Project README](../README.md)                                                       | Local startup, checks and source map                                                                |
+| [Architecture](../ARCHITECTURE.md)                                                   | Runtime/application boundaries and publication model                                                |
+| [UI design](../DESIGN.md)                                                            | Canvas and interaction invariants                                                                   |
+| [OS deployment](deployment.md)                                                       | Actual Linux services, diagram, storage, acceptance and recovery                                    |
+| [Legacy retirement](legacy-retirement.md)                                            | What is removed from production and what cannot yet be deleted                                      |
+| [Google SSO](readiness/google-sso.md)                                                | Identity model and acceptance limits                                                                |
+| [Production activation](readiness/production-activation.md)                          | Separate publication, evidence and production authorization gates                                   |
+| [Commercial team requirements](readiness/commercial-team-requirements.md)            | Discovery, offers, approval responsibilities, billing and customer handover                         |
+| [Developer account model](product/personas-and-use-cases.md)                         | One customer Developer account; separate internal Servinexa Operator access                         |
+| [Enterprise scale and persistence](architecture/enterprise-scale-and-persistence.md) | Storage choices, bounded concurrency, durability and measured capacity gates                        |
+| [Environments and Runtime placement](environments-and-runtime-placement.md)          | No-document sandbox, governed promotion, GCP Studio and optional on-premises Runtime                |
+| [Sandbox API integrations](sandbox-http-integrations.md)                             | Real bounded HTTPS tests, isolated credentials, preflight and unsupported channel scope             |
+| [Native USSD Production](native-ussd-production.md)                                  | Market-scoped carrier authentication, exact approvals, confirmed HTTPS actions and session metering |
+| [Native Twilio WhatsApp](native-whatsapp-production.md)                              | Signed BSP ingress, exact market/publication approval, bound confirmation and durable replay        |
+| [Runtime journal retention](runtime-journal-retention.md)                            | Explicit market policies, holds, bounded terminal-preview deletion and permanent replay fences      |
+| [Production privacy operations](privacy-operations.md)                               | Retention criteria, guarded backup expiry, deletion evidence and restore reconciliation limits      |
 
 ## Repository-only acceptance testing
+
+Optional source-only operator tooling:
+[WhatsApp App Review test](whatsapp-app-review-test.md) (disabled by default;
+separate activation/send approval required).
+The separate [dedicated Meta reviewer sandbox](meta-reviewer-sandbox.md)
+documents password grants and isolated reviewer access (also disabled by default).
 
 - **Start here: [business UAT quick checklist](uat-quick-checklist.md)**: twelve checks, one app and reusable evidence.
 - [Full-system human UAT plan](uat-test-plan.md): coverage reference for product QA and specialist owners, not one tester's workload.

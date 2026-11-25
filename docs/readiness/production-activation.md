@@ -181,8 +181,8 @@ increment; no CRM/ERP roles or modules are introduced.
 The dated records below describe earlier rollout states, not the current live
 inventory. The OS deployment guide is authoritative for the accepted installation.
 
-Release `20261109T212500Z-production-guidance` is deployed at
-https://servinexa.honestytech.cd with the additive activation schema and scoped
+Release `20261109T212500Z-production-guidance` was deployed on the previous
+portal origin with the additive activation schema and scoped
 production composition. No tenant was activated. Google SSO, HTTP Basic, signing
 keys, existing business records and shared resources are preserved.
 
@@ -284,7 +284,7 @@ allow the Servinexa origin. Example after the connection is saved:
 
 ```html
 <script
-  src="https://servinexa.honestytech.cd/servinexa-widget.js"
+  src="https://servinexa.com/servinexa-widget.js"
   data-binding="REPLACE_WITH_THE_SAVED_CONNECTION_ID"
   data-language="fr"
   defer
