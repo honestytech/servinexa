@@ -1081,11 +1081,13 @@ export default function Dashboard({
       await refreshData(api);
     });
   }
+  const accountControl =
+    emailCodeEnabled && identity && api instanceof ControlWorkspace ? (
+      <EmailSignInSetup client={api} />
+    ) : null;
   const languageControl = (
     <>
-      {emailCodeEnabled && identity && api instanceof ControlWorkspace && (
-        <EmailSignInSetup client={api} />
-      )}
+      {accountControl}
       <LanguageSwitcher />
     </>
   );
@@ -1429,10 +1431,10 @@ export default function Dashboard({
               className="selected-app-bar"
               aria-label={ui("Selected app workspace")}
             >
-              <Label className="sr-only" htmlFor="workspace-app-switcher">
-                {ui("App")}
-              </Label>
               <div className="header-app-title">
+                <Label htmlFor="workspace-app-switcher">
+                  {ui("App")}
+                </Label>
                 <Select
                   id="workspace-app-switcher"
                   className="workspace-app-select"
@@ -1465,22 +1467,33 @@ export default function Dashboard({
                     ))}
                 </Select>
               </div>
-              <div className="workspace-app-meta">
-                {canonical && (
-                  <div className="workspace-environment">
-                    <EnvironmentSelect
-                      compact
-                      value={environment}
-                      disabled={!!busy}
-                      onChange={switchEnvironment}
-                    />
-                  </div>
-                )}
-                <StatusBadge className="app-status" status={application.status}>
-                  {application.status === "draft"
-                    ? ui("Draft")
-                    : ui(application.status.replace(/_/g, " "))}
-                </StatusBadge>
+              {canonical && (
+                <div className="workspace-environment">
+                  <EnvironmentSelect
+                    value={environment}
+                    disabled={!!busy}
+                    onChange={switchEnvironment}
+                  />
+                </div>
+              )}
+              <div
+                className="workspace-app-state"
+                role="group"
+                aria-labelledby="workspace-app-status-label"
+              >
+                <span
+                  id="workspace-app-status-label"
+                  className="workspace-field-label"
+                >
+                  {ui("Status")}
+                </span>
+                <div className="workspace-status-value">
+                  <StatusBadge className="app-status" status={application.status}>
+                    {application.status === "draft"
+                      ? ui("Draft")
+                      : ui(application.status.replace(/_/g, " "))}
+                  </StatusBadge>
+                </div>
               </div>
             </section>
             <div className="topbar-right">
@@ -1488,20 +1501,29 @@ export default function Dashboard({
                 <span className="role-badge">
                   {ui(identity.role === "admin" ? "Developer" : identity.role)}
                 </span>
-                <StatusBadge
-                  className="api-badge"
-                  status="connected"
-                  title={ui("API authenticated")}
-                >
-                  {ui("Connected")}
-                </StatusBadge>
+                <div className="workspace-status-value">
+                  <StatusBadge
+                    className="api-badge"
+                    status="connected"
+                    title={ui("API authenticated")}
+                  >
+                    {ui("Connected")}
+                  </StatusBadge>
+                </div>
               </div>
-              {languageControl}
+              {accountControl}
+              <div className="workspace-language">
+                <span className="workspace-field-label">{ui("Language")}</span>
+                <LanguageSwitcher />
+              </div>
             </div>
           </div>
         </header>
         {(canonical || application.status !== "active") && (
-          <div className="app-availability-notice" role="status">
+          <section
+            className="app-availability-notice"
+            aria-label={ui("Application availability")}
+          >
             {canonical && application.status === "paused" && (
               <>
                 {ui(
@@ -1541,7 +1563,7 @@ export default function Dashboard({
                 {ui("Production access")}
               </Button>
             )}
-          </div>
+          </section>
         )}
         <main
           id="main-content"
@@ -1574,7 +1596,7 @@ export default function Dashboard({
                   className={
                     page === "studio" && modernStudio ? "sr-only" : undefined
                   }
-                  lang={page === "overview" ? "en" : language}
+                  lang={language}
                 >
                   {page === "overview"
                     ? ui(

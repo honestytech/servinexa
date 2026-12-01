@@ -21,6 +21,23 @@ import { studioProxy } from "./proxy.ts";
 
 const browserGrep = process.env.SERVINEXA_STUDIO_GREP;
 const browserProject = process.env.SERVINEXA_STUDIO_PROJECT;
+const qualifiedFrontends = process.env.SERVINEXA_QUALIFIED_FRONTENDS
+  ? (JSON.parse(process.env.SERVINEXA_QUALIFIED_FRONTENDS) as {
+      web: string;
+      "admin-web": string;
+    })
+  : undefined;
+if (
+  qualifiedFrontends &&
+  (!["test", "development"].includes(process.env.NODE_ENV ?? "") ||
+    !process.argv.includes("--browser") ||
+    !["web", "admin-web"].every((name) =>
+      /^http:\/\/127\.0\.0\.1:[0-9]+$/.test(
+        qualifiedFrontends[name as keyof typeof qualifiedFrontends] ?? "",
+      ),
+    ))
+)
+  throw new Error("Qualified frontends require owned loopback browser fixtures");
 if (browserGrep) {
   if (browserGrep.length > 1000) throw new Error("Browser selector is too long");
   new RegExp(browserGrep);
@@ -169,6 +186,16 @@ async function port() {
 let diagnostics = "";
 let proxy: Awaited<ReturnType<typeof studioProxy>> | undefined;
 async function next(name: string, port: number, api: string) {
+  if (qualifiedFrontends) {
+    const address = qualifiedFrontends[name as keyof typeof qualifiedFrontends];
+    if (
+      !(await fetch(address + (name === "web" ? "/studio" : "/admin"), {
+        signal: AbortSignal.timeout(10000),
+      })).ok
+    )
+      throw new Error("Qualified frontend readiness failed");
+    return address;
+  }
   const require = createRequire(path.resolve(name, "package.json"));
   const child = spawn(
     process.execPath,
@@ -299,7 +326,11 @@ try {
     next("web", webPort, api),
     next("admin-web", operatorPort, api),
   ]);
-  proxy = await studioProxy(webServer, operatorServer);
+  proxy = await studioProxy(
+    webServer,
+    operatorServer,
+    qualifiedFrontends ? api : undefined,
+  );
   const web = proxy.url,
     operator = proxy.url;
   console.log(

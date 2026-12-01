@@ -382,6 +382,59 @@ describe("canonical operator compatibility transport", () => {
 });
 
 describe("canonical operator uses the legacy screen", () => {
+  it("keeps guarded registration and confirmed sign-out through the shared review navigation", async () => {
+    vi.stubEnv("NEXT_PUBLIC_SERVINEXA_SINGLE_HOST", "true");
+    vi.stubGlobal("ResizeObserver", class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    });
+    const fetcher = transport();
+    const original = fetcher.getMockImplementation()!;
+    fetcher.mockImplementation(async (url, init) => {
+      if (url.endsWith("/platform/me")) return reply({
+        role: "operator",
+        session_expires_at: Date.now() / 1000 + 300,
+      });
+      if (url.endsWith("/operator/whatsapp-review")) return reply({ configured: false });
+      return original(url, init);
+    });
+    const signOut = vi.spyOn(OperatorApi.prototype, "signOut")
+      .mockRejectedValueOnce(new Error("Fixture logout failure"))
+      .mockResolvedValueOnce(undefined);
+    render(<OperatorPortal />);
+    fireEvent.change(await screen.findByLabelText("Development operator token"), {
+      target: { value: "operator-fixture" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Connect operator portal" }));
+    await screen.findByRole("heading", { name: "Customer onboarding" });
+    fireEvent.click(screen.getByRole("button", { name: "Onboard new customer" }));
+    fireEvent.change(screen.getByLabelText("Business name"), { target: { value: "Unsaved customer" } });
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    fireEvent.click(screen.getByRole("button", { name: "Back to customers" }));
+    fireEvent.click(screen.getByRole("button", { name: "WhatsApp App Review test" }));
+    expect(screen.getByLabelText("Business name")).toHaveValue("Unsaved customer");
+    expect(fetcher.mock.calls.some(([url]) => url.endsWith("/operator/whatsapp-review"))).toBe(false);
+    confirm.mockReturnValue(true);
+    fireEvent.click(screen.getByRole("button", { name: "WhatsApp App Review test" }));
+    await screen.findByText("Disabled. Protected server configuration and separate operational approval are required.");
+    expect(screen.getByText("servinexa")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Français — Passer l’interface en français" }));
+    expect(screen.getByRole("button", { name: "Retour à l’administration" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "English — Switch interface to English" }));
+    fireEvent.click(screen.getByRole("button", { name: "Back to administration" }));
+    expect(screen.getByLabelText("Business name")).toHaveValue("Unsaved customer");
+    fireEvent.click(screen.getByRole("button", { name: "WhatsApp App Review test" }));
+    await screen.findByText("Disabled. Protected server configuration and separate operational approval are required.");
+    fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Sign out could not be confirmed.");
+    expect(screen.getByRole("button", { name: "Back to administration" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    await screen.findByLabelText("Development operator token");
+    expect(signOut).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("button", { name: "Back to administration" })).not.toBeInTheDocument();
+  });
+
   it("signs in and shows both directory tenants when one business profile does not exist", async () => {
     vi.stubEnv("NEXT_PUBLIC_SERVINEXA_SINGLE_HOST", "true");
     transport(true);
@@ -395,11 +448,10 @@ describe("canonical operator uses the legacy screen", () => {
     );
     await screen.findByRole("heading", { name: "Customer onboarding" });
     expect(
-      screen.getByRole("heading", { name: "Reviewed business" }),
+      screen.getByRole("row", { name: /Reviewed business/ }),
     ).toBeInTheDocument();
     const unavailable = screen
-      .getByRole("heading", { name: "Directory-only business" })
-      .closest("article")!;
+      .getByRole("row", { name: /Directory-only business/ });
     expect(unavailable).toHaveTextContent("Onboarding record unavailable");
     expect(unavailable).toHaveTextContent(
       "Business profile metadata is unavailable.",
@@ -434,9 +486,9 @@ describe("canonical operator uses the legacy screen", () => {
     await screen.findByRole("heading", { name: "Customer onboarding" });
     expect(
       screen
-        .getByRole("heading", { name: "Reviewed business" })
-        .closest("article"),
-    ).toHaveClass("app-card");
+        .getByRole("row", { name: /Reviewed business/ })
+        .closest("table"),
+    ).toHaveAccessibleName("Customer verification queue");
     fireEvent.click(
       screen.getByRole("button", { name: "Review Reviewed business" }),
     );
@@ -458,6 +510,8 @@ describe("canonical operator uses the legacy screen", () => {
       screen.getByText("admin@example.test · Developer", { selector: "p" }),
     ).toBeInTheDocument();
     expect(screen.getByText("Production blocked")).toBeInTheDocument();
+    expect(screen.getByText("Production blocked").closest(".catalogue-note")).not.toHaveAttribute("role", "status");
+    expect(screen.getByText("tenant.alpha-1").closest("details")).not.toHaveAttribute("open");
     expect(
       screen.queryByText("No verification activity recorded."),
     ).not.toBeInTheDocument();

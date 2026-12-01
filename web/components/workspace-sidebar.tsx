@@ -132,7 +132,7 @@ export default function WorkspaceSidebar({
           </span>
           <span>
             <ServinexaWordmark />
-            <small>{ui("USSD EXPERIENCE PLATFORM")}</small>
+            <small>{ui("Workflow orchestration")}</small>
           </span>
         </div>
         <Button

@@ -18,13 +18,19 @@ import {
   ChevronLeft,
   ChevronRight,
   ArrowLeft,
+  Table,
+  TableBody,
+  TableCell,
+  TableHeader,
+  TableHeaderCell,
+  TableRow,
   useNotification,
 } from "../../web/components/ui";
 
 import { useEffect, useRef, useState } from "react";
 import CreditManagement from "./credit-management";
 import WhatsAppReviewScreen from "./whatsapp-review";
-import LanguageSwitcher from "../../web/components/language-switcher";
+import OperatorHeader from "./operator-header";
 import CustomerReview from "./customer-review";
 import { Api, errorMessage, type DocumentApi } from "@servinexa/api-client";
 import { beginSso, completeSso, ssoConfiguration } from "@servinexa/api-client";
@@ -53,6 +59,32 @@ interface Invite {
   email: string;
   role: string;
   token: string | null;
+}
+
+function CustomerTechnicalDetails({
+  customerId,
+  name,
+  onCopy,
+}: {
+  customerId: string;
+  name: string;
+  onCopy: () => void;
+}) {
+  const { t } = useLocale();
+  return (
+    <details className="operator-technical">
+      <summary>{t("Technical details")}</summary>
+      <code>{customerId}</code>
+      <Button
+        icon={<Copy />}
+        className="secondary"
+        aria-label={t("Copy {0} for {1}", { 0: t("Customer ID"), 1: name })}
+        onClick={onCopy}
+      >
+        {t("Copy ID")}
+      </Button>
+    </details>
+  );
 }
 
 export default function OperatorPortal() {
@@ -195,149 +227,180 @@ export default function OperatorPortal() {
     setCustomers(response.items);
     setOffset(page);
   }
+  function copyCustomerId(id: string) {
+    void run(async () => {
+      await navigator.clipboard.writeText(id);
+      setNotice("ID copied.");
+    });
+  }
+
+  function signOut() {
+    if (!confirmLeave()) return;
+    if (sessionExpires === undefined) {
+      clearSession();
+      return;
+    }
+    void run(async () => {
+      const attempt = generation.current;
+      if (api instanceof OperatorApi) {
+        try {
+          await api.signOut();
+        } catch {
+          throw new Error(
+            "Sign out could not be confirmed. Retry before closing this page.",
+          );
+        }
+      }
+      if (attempt === generation.current) clearSession();
+    });
+  }
+  const header = (
+    <OperatorHeader>
+      {api && (selected || creating || whatsAppReviewOpen) && (
+        <Button
+          icon={<ArrowLeft />}
+          className="secondary"
+          disabled={busy}
+          onClick={() => {
+            if (whatsAppReviewOpen) {
+              setWhatsAppReviewOpen(false);
+              return;
+            }
+            if (!confirmLeave()) return;
+            setSelected(null);
+            setCreating(false);
+            setProfile(emptyProfile);
+            setInvite(null);
+          }}
+        >
+          {ui(
+            whatsAppReviewOpen ? "Back to administration" : "Back to customers",
+          )}
+        </Button>
+      )}
+      {canonical && api instanceof OperatorApi && !whatsAppReviewOpen && (
+        <Button
+          icon={<ClipboardCheck />}
+          className="secondary"
+          disabled={busy}
+          onClick={() => {
+            if (confirmLeave()) setWhatsAppReviewOpen(true);
+          }}
+        >
+          {ui("WhatsApp App Review test")}
+        </Button>
+      )}
+      {api && (
+        <Button
+          icon={<LogOut />}
+          className="secondary"
+          disabled={busy}
+          onClick={signOut}
+        >
+          {ui("Sign out")}
+        </Button>
+      )}
+    </OperatorHeader>
+  );
 
   if (api && whatsAppReviewOpen)
     return (
-      <main id="main-content">
-        <LanguageSwitcher />
-        <Button onClick={() => setWhatsAppReviewOpen(false)}>
-          {interfaceLanguage === "fr"
-            ? "Retour à l’administration"
-            : "Back to administration"}
-        </Button>
-        <WhatsAppReviewScreen api={api} />
-      </main>
-    );
-
-  if (!api)
-    return (
-      <main id="main-content" className="catalogue-page">
-        <section className="login-form onboarding-login">
-          <LanguageSwitcher />
-          <span className="eyebrow">{ui("SERVINEXA · OPERATOR")}</span>
-          <h1 id="page-title" tabIndex={-1}>
-            {ui("Customer administration")}
-          </h1>
-          <p>
-            {ui(
-              "Restricted operator deployment. Customer credentials cannot grant operator access.",
-            )}
-          </p>
-          {!authReady && !busy && (
-            <p role="status">{ui("Checking your session...")}</p>
-          )}
-          {busy && (
-            <p role="status">{ui("Connecting to the operator portal...")}</p>
-          )}
+      <div className="operator-page">
+        {header}
+        <main id="main-content" className="operator-content" tabIndex={-1}>
+          {busy && <p role="status">{ui("Processing operator request...")}</p>}
           {error && (
             <MessageBar className="alert error" role="alert">
               {ui(error)}
             </MessageBar>
           )}
-          {authReady && sso && (
-            <Button
-              icon={<LogIn />}
-              className="primary full"
-              disabled={busy}
-              onClick={() => void run(canonical ? beginOperatorSso : beginSso)}
-            >
-              {ssoProvider === "google"
-                ? ui("Sign in with Google")
-                : ui("Sign in with operator SSO")}
-            </Button>
-          )}
-          {authReady && canonical && !sso && !development && !busy && (
+          <WhatsAppReviewScreen api={api} />
+        </main>
+      </div>
+    );
+
+  if (!api)
+    return (
+      <div className="operator-page">
+        {header}
+        <main id="main-content" className="operator-content" tabIndex={-1}>
+          <section className="login-form onboarding-login">
+            <span className="eyebrow">{ui("SERVINEXA · OPERATOR")}</span>
+            <h1 id="page-title" tabIndex={-1}>
+              {ui("Customer administration")}
+            </h1>
             <p>
               {ui(
-                "Operator sign-in is unavailable. Configure a canonical identity provider before continuing.",
+                "Restricted operator deployment. Customer credentials cannot grant operator access.",
               )}
             </p>
-          )}
-          {authReady && development && (
-            <form
-              onSubmit={(event) => {
-                event.preventDefault();
-                void run(async () => connect(token));
-              }}
-            >
-              <Label>
-                {ui("Development operator token")}
-                <Input
-                  type="password"
-                  value={token}
-                  onChange={(event) => setToken(event.target.value)}
-                  autoComplete="off"
-                  required
-                />
-              </Label>
+            {!authReady && !busy && (
+              <p role="status">{ui("Checking your session...")}</p>
+            )}
+            {busy && (
+              <p role="status">{ui("Connecting to the operator portal...")}</p>
+            )}
+            {error && (
+              <MessageBar className="alert error" role="alert">
+                {ui(error)}
+              </MessageBar>
+            )}
+            {authReady && sso && (
               <Button
                 icon={<LogIn />}
                 className="primary full"
-                disabled={busy || !token.trim()}
+                disabled={busy}
+                onClick={() =>
+                  void run(canonical ? beginOperatorSso : beginSso)
+                }
               >
-                {ui("Connect operator portal")}
+                {ssoProvider === "google"
+                  ? ui("Sign in with Google")
+                  : ui("Sign in with operator SSO")}
               </Button>
-            </form>
-          )}
-        </section>
-      </main>
+            )}
+            {authReady && canonical && !sso && !development && !busy && (
+              <p>
+                {ui(
+                  "Operator sign-in is unavailable. Configure a canonical identity provider before continuing.",
+                )}
+              </p>
+            )}
+            {authReady && development && (
+              <form
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void run(async () => connect(token));
+                }}
+              >
+                <Label>
+                  {ui("Development operator token")}
+                  <Input
+                    type="password"
+                    value={token}
+                    onChange={(event) => setToken(event.target.value)}
+                    autoComplete="off"
+                    required
+                  />
+                </Label>
+                <Button
+                  icon={<LogIn />}
+                  className="primary full"
+                  disabled={busy || !token.trim()}
+                >
+                  {ui("Connect operator portal")}
+                </Button>
+              </form>
+            )}
+          </section>
+        </main>
+      </div>
     );
   return (
-    <main id="main-content" className="catalogue-page">
-      <header className="catalogue-topbar">
-        <strong>{ui("Servinexa · Administration")}</strong>
-        <div className="button-row">
-          <LanguageSwitcher />
-          <Button
-            icon={<RefreshCw />}
-            className="secondary"
-            disabled={busy}
-            onClick={() => void run(async () => refresh())}
-          >
-            {ui("Refresh customers")}
-          </Button>
-          <Button
-            icon={<LogOut />}
-            className="secondary"
-            disabled={busy}
-            onClick={() => {
-              if (!confirmLeave()) return;
-              if (sessionExpires === undefined) {
-                clearSession();
-                return;
-              }
-              void run(async () => {
-                const attempt = generation.current;
-                if (api instanceof OperatorApi) {
-                  try {
-                    await api.signOut();
-                  } catch {
-                    throw new Error(
-                      "Sign out could not be confirmed. Retry before closing this page.",
-                    );
-                  }
-                }
-                if (attempt === generation.current) clearSession();
-              });
-            }}
-          >
-            {ui("Sign out")}
-          </Button>
-        </div>
-      </header>
-      <div className="catalogue-content">
-        {canonical && api instanceof OperatorApi && (
-          <Button
-            onClick={() => {
-              if (confirmLeave()) setWhatsAppReviewOpen(true);
-            }}
-          >
-            {interfaceLanguage === "fr"
-              ? "Test WhatsApp pour l’examen Meta"
-              : "WhatsApp App Review test"}
-          </Button>
-        )}
-        <div className="section-heading">
+    <div className="operator-page">
+      {header}
+      <main id="main-content" className="operator-content" tabIndex={-1}>
+        <div className="operator-heading">
           <h1 id="page-title" tabIndex={-1}>
             {selected
               ? selected.profile.name
@@ -345,21 +408,39 @@ export default function OperatorPortal() {
                 ? ui("Register customer")
                 : ui("Customer onboarding")}
           </h1>
-          <Button
-            icon={<UserPlus />}
-            className="primary"
-            disabled={busy || creating}
-            onClick={() => {
-              setSelected(null);
-              setCreating(true);
-              setProfile(emptyProfile);
-              setInvite(null);
-            }}
-          >
-            {ui("Onboard new customer")}
-          </Button>
+          <div className="operator-actions">
+            <Button
+              icon={<RefreshCw />}
+              className="secondary"
+              disabled={busy}
+              onClick={() =>
+                void run(async () =>
+                  selected
+                    ? adopt(
+                        await api.request(`/customers/${selected.customer_id}`),
+                      )
+                    : refresh(),
+                )
+              }
+            >
+              {ui(selected ? "Refresh customer" : "Refresh customers")}
+            </Button>
+            <Button
+              icon={<UserPlus />}
+              className="primary"
+              disabled={busy || creating}
+              onClick={() => {
+                setSelected(null);
+                setCreating(true);
+                setProfile(emptyProfile);
+                setInvite(null);
+              }}
+            >
+              {ui("Onboard new customer")}
+            </Button>
+          </div>
         </div>
-        <p>
+        <p className="operator-description">
           {ui(
             canonical
               ? "This portal records external workspace approval, configures commercial terms and controls scoped Production releases when configured. Sandbox signup is self-service."
@@ -503,106 +584,154 @@ export default function OperatorPortal() {
         {!selected && !creating && (
           <>
             {!customers.length && (
-              <p className="empty-state" role="status">
-                {ui("No customers on this page.")}
-              </p>
-            )}
-            <section
-              className="app-card-grid"
-              aria-label={ui("Customer verification queue")}
-            >
-              {customers.map((customer) => (
-                <Card
-                  as="article"
-                  className="app-card"
-                  key={customer.customer_id}
-                >
-                  {customer.status ? (
-                    <StatusBadge status={customer.status} />
-                  ) : (
-                    <p>{ui("Onboarding record unavailable")}</p>
+              <section
+                className="operator-empty"
+                aria-labelledby="queue-empty-title"
+              >
+                <ClipboardCheck aria-hidden="true" size={32} />
+                <h2 id="queue-empty-title">
+                  {ui(
+                    offset === 0
+                      ? "No customers to review yet"
+                      : "No customers on this page.",
                   )}
-                  <h2>{customer.name}</h2>
-                  <p>
-                    {customer.onboarding_missing
-                      ? ui("Business profile metadata is unavailable.")
-                      : customer.country ||
-                        ui("Deployment-managed customer")}{" "}
-                    {customer.legacy && ui("· Existing access preserved")}
-                  </p>
-                  <code className="integration-id">{customer.customer_id}</code>
-                  <Button
-                    icon={<ClipboardCheck />}
-                    className="secondary"
-                    disabled={busy}
-                    onClick={() =>
-                      void run(async () =>
-                        adopt(
-                          await api.request(
-                            `/customers/${customer.customer_id}`,
-                          ),
-                        ),
-                      )
-                    }
-                  >
-                    {ui("Review ")}
-                    {customer.name}
-                  </Button>
-                </Card>
-              ))}
-            </section>
-            <div className="button-row">
-              <Button
-                icon={<ChevronLeft />}
-                className="secondary"
-                disabled={busy || offset === 0}
-                onClick={() =>
-                  void run(async () => refresh(Math.max(0, offset - 50)))
-                }
+                </h2>
+                <p>
+                  {ui(
+                    offset === 0
+                      ? "Refresh to check for new customers, or register a customer. Registration does not grant Production access."
+                      : "Return to the previous page to see earlier customers.",
+                  )}
+                </p>
+              </section>
+            )}
+            {!!customers.length && (
+              <Table
+                role="table"
+                className="operator-queue"
+                aria-label={ui("Customer verification queue")}
+                size="medium"
               >
-                {ui("Previous customers")}
-              </Button>
-              <Button
-                icon={<ChevronRight />}
-                className="secondary"
-                disabled={busy || customers.length < 50}
-                onClick={() => void run(async () => refresh(offset + 50))}
+                <TableHeader role="rowgroup">
+                  <TableRow role="row">
+                    <TableHeaderCell role="columnheader" scope="col">
+                      {ui("Customer")}
+                    </TableHeaderCell>
+                    <TableHeaderCell role="columnheader" scope="col">
+                      {ui("Verification")}
+                    </TableHeaderCell>
+                    <TableHeaderCell role="columnheader" scope="col">
+                      {ui("Business profile")}
+                    </TableHeaderCell>
+                    <TableHeaderCell role="columnheader" scope="col">
+                      {ui("Actions")}
+                    </TableHeaderCell>
+                  </TableRow>
+                </TableHeader>
+                <TableBody role="rowgroup">
+                  {customers.map((customer) => (
+                    <TableRow role="row" key={customer.customer_id}>
+                      <TableCell role="cell">
+                        <span
+                          className="operator-cell-label"
+                          aria-hidden="true"
+                        >
+                          {ui("Customer")}
+                        </span>
+                        <strong>{customer.name}</strong>
+                        <CustomerTechnicalDetails
+                          customerId={customer.customer_id}
+                          name={customer.name}
+                          onCopy={() => copyCustomerId(customer.customer_id)}
+                        />
+                      </TableCell>
+                      <TableCell role="cell">
+                        <span
+                          className="operator-cell-label"
+                          aria-hidden="true"
+                        >
+                          {ui("Verification")}
+                        </span>
+                        {customer.status ? (
+                          <StatusBadge status={customer.status} />
+                        ) : (
+                          <span>{ui("Onboarding record unavailable")}</span>
+                        )}
+                      </TableCell>
+                      <TableCell role="cell">
+                        <span
+                          className="operator-cell-label"
+                          aria-hidden="true"
+                        >
+                          {ui("Business profile")}
+                        </span>
+                        <span>
+                          {customer.onboarding_missing
+                            ? ui("Business profile metadata is unavailable.")
+                            : customer.country ||
+                              ui("Deployment-managed customer")}{" "}
+                          {customer.legacy && ui("· Existing access preserved")}
+                        </span>
+                      </TableCell>
+                      <TableCell role="cell">
+                        <span
+                          className="operator-cell-label"
+                          aria-hidden="true"
+                        >
+                          {ui("Actions")}
+                        </span>
+                        <Button
+                          icon={<ClipboardCheck />}
+                          className="secondary"
+                          disabled={busy}
+                          onClick={() =>
+                            void run(async () =>
+                              adopt(
+                                await api.request(
+                                  `/customers/${customer.customer_id}`,
+                                ),
+                              ),
+                            )
+                          }
+                        >
+                          {ui("Review {0}", { 0: customer.name })}
+                        </Button>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            )}
+            {(offset > 0 || customers.length >= 50) && (
+              <nav
+                className="operator-pagination"
+                aria-label={ui("Customer pages")}
               >
-                {ui("Next customers")}
-              </Button>
-            </div>
+                <Button
+                  icon={<ChevronLeft />}
+                  className="secondary"
+                  disabled={busy || offset === 0}
+                  onClick={() =>
+                    void run(async () => refresh(Math.max(0, offset - 50)))
+                  }
+                >
+                  {ui("Previous customers")}
+                </Button>
+                <Button
+                  icon={<ChevronRight />}
+                  className="secondary"
+                  disabled={busy || customers.length < 50}
+                  onClick={() => void run(async () => refresh(offset + 50))}
+                >
+                  {ui("Next customers")}
+                </Button>
+              </nav>
+            )}
           </>
         )}
         {selected && (
           <>
-            <div className="section-heading">
-              <Button
-                icon={<ArrowLeft />}
-                className="secondary"
-                disabled={busy}
-                onClick={() => {
-                  setSelected(null);
-                  setInvite(null);
-                }}
-              >
-                {ui("Back to customers")}
-              </Button>
-              <Button
-                icon={<RefreshCw />}
-                className="secondary"
-                disabled={busy}
-                onClick={() =>
-                  void run(async () =>
-                    adopt(
-                      await api.request(`/customers/${selected.customer_id}`),
-                    ),
-                  )
-                }
-              >
-                {ui("Refresh customer")}
-              </Button>
-            </div>
-            <div className="catalogue-note" role="status">
+            <div className="catalogue-note">
               <div className="verification-summary">
                 <StatusBadge status={selected.status} /> ·{" "}
                 <StatusBadge
@@ -612,8 +741,12 @@ export default function OperatorPortal() {
                   {selected.production_allowed ? ui("allowed") : ui("blocked")}
                 </StatusBadge>{" "}
                 {ui(" · Next review ")}
-                {uiDate(selected.review_due_at, true)} ·{" "}
-                <code className="integration-id">{selected.customer_id}</code>
+                {uiDate(selected.review_due_at, true)}
+                <CustomerTechnicalDetails
+                  customerId={selected.customer_id}
+                  name={selected.profile.name}
+                  onCopy={() => copyCustomerId(selected.customer_id)}
+                />
               </div>
             </div>
             <CustomerReview
@@ -664,7 +797,7 @@ export default function OperatorPortal() {
             </Card>
           </>
         )}
-      </div>
-    </main>
+      </main>
+    </div>
   );
 }

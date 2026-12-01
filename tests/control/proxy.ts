@@ -2,13 +2,26 @@ import http from "node:http";
 import net from "node:net";
 import { once } from "node:events";
 
-export async function studioProxy(web: string, operator: string) {
+export async function studioProxy(web: string, operator: string, api?: string) {
   const sockets = new Set<net.Socket>();
   const destination = (url: string) => {
-    const pathname = new URL(url, web).pathname;
-    return new URL(
-      pathname === "/admin" || pathname.startsWith("/admin/") ? operator : web,
-    );
+    const parsed = new URL(url, web);
+    let pathname = parsed.pathname;
+    let base =
+      pathname === "/admin" || pathname.startsWith("/admin/") ? operator : web;
+    if (api) {
+      const prefix = ["/admin/servinexa-api/", "/servinexa-api/"].find(
+        (value) => parsed.pathname.startsWith(value),
+      );
+      if (prefix) {
+        base = api;
+        pathname = parsed.pathname.slice(prefix.length - 1);
+      }
+    }
+    const target = new URL(base);
+    target.pathname = pathname;
+    target.search = parsed.search;
+    return target;
   };
   const server = http.createServer((request, response) => {
     const target = destination(request.url ?? "/");
@@ -17,7 +30,7 @@ export async function studioProxy(web: string, operator: string) {
         hostname: target.hostname,
         port: target.port,
         method: request.method,
-        path: request.url,
+        path: target.pathname + target.search,
         headers: request.headers,
       },
       (result) => {

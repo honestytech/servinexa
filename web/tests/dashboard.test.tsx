@@ -63,6 +63,33 @@ function navigate(name: string) {
 const mutations = (mock: ReturnType<typeof mockBackend>) => mock.mock.calls.filter(([, init]) => init.method !== "GET");
 
 describe("authenticated dashboard workflows", () => {
+  it("separates labeled app context from session and language controls without changing the selected app", async () => {
+    const fetchMock = mockBackend();
+    render(<Dashboard />);
+    await signIn();
+    const header = within(screen.getByRole("banner"));
+    const context = within(header.getByRole("region", { name: "Selected app workspace" }));
+    expect(context.getByText("App", { exact: true })).toBeVisible();
+    expect(context.getByRole("group", { name: "Status" })).toHaveTextContent("active");
+    expect(context.queryByText("Connected", { exact: true })).not.toBeInTheDocument();
+    expect(context.queryByRole("group", { name: "Interface language" })).not.toBeInTheDocument();
+    expect(header.getByText("Language", { exact: true })).toBeVisible();
+    fireEvent.click(header.getByRole("button", { name: "Français — Passer l’interface en français" }));
+    expect(header.getByText("Langue", { exact: true })).toBeVisible();
+    expect(header.getByRole("group", { name: "État" })).toBeVisible();
+    expect(context.getByRole("combobox")).toHaveValue("fixture-app");
+    expect(mutations(fetchMock)).toHaveLength(0);
+  });
+  it("announces the translated Overview subtitle in the selected language", async () => {
+    mockBackend();
+    render(<Dashboard />);
+    await signIn();
+    const heading = screen.getByRole("heading", { name: /^Overview/ });
+    expect(heading.parentElement?.querySelector("p")).toHaveAttribute("lang", "en");
+    fireEvent.click(screen.getByRole("button", { name: "Français — Passer l’interface en français" }));
+    expect(heading.parentElement?.querySelector("p")).toHaveAttribute("lang", "fr");
+    expect(heading.parentElement?.querySelector("p")).toHaveTextContent("Les sessions");
+  });
   it("opens the phone only in a compact dialog and restores focus on close", async () => {
     mockBackend();
     render(<Dashboard />);

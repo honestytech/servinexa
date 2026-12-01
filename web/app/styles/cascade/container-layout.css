@@ -40,47 +40,6 @@
     padding-top: var(--space-6);
   }
 }
-@container workspace-header (max-width: 56rem) {
-  .workspace-header-content {
-    gap: var(--space-3);
-  }
-}
-@container workspace-header (max-width: 36rem) {
-  .workspace-header-content {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .workspace-header .topbar-right {
-    grid-column: 1 / -1;
-    justify-self: stretch;
-    justify-content: space-between;
-    flex-wrap: wrap;
-    padding-top: var(--space-2);
-    border-top: 1px solid var(--border);
-  }
-}
-@container workspace-header (max-width: 26rem) {
-  .workspace-header .topbar-right {
-    gap: var(--space-2);
-  }
-}
-@media (max-width: 760px) {
-  .workspace-header-content {
-    grid-template-columns: auto minmax(0, 1fr);
-  }
-  .workspace-header .mobile-menu {
-    grid-column: 1;
-    grid-row: 1;
-  }
-  .workspace-header .selected-app-bar {
-    grid-column: 2;
-    grid-row: 1;
-  }
-  .workspace-header .topbar-right {
-    grid-column: 1 / -1;
-    justify-self: stretch;
-    justify-content: space-between;
-  }
-}
 @container workspace (max-width: 42rem) {
   .studio-grid.modern-studio {
     --studio-panel-height: clamp(36rem, 82dvh, 64rem);

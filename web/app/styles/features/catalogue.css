@@ -1,16 +1,21 @@
 .catalogue-page {
   min-height: 100dvh;
   background:
-    radial-gradient(ellipse at 85% 0%, #eeebff 0%, transparent 45%), var(--bg);
+    radial-gradient(
+      ellipse at 85% 0%,
+      var(--colorBrandBackground2) 0%,
+      transparent 45%
+    ),
+    var(--bg);
 }
 .catalogue-topbar {
-  padding: 24px 5%;
+  padding: 18px max(20px, calc((100% - 1280px) / 2));
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 20px;
   border-bottom: 1px solid var(--border);
-  background: #ffffffdc;
+  background: var(--surface);
 }
 .catalogue-content {
   max-width: 1360px;
@@ -25,9 +30,12 @@
   margin-bottom: 29px;
 }
 .catalogue-hero h1 {
-  font-size: 2.6875rem;
-  margin: 16px 0;
+  font-size: clamp(2rem, 3.5vw, 2.75rem);
+  margin: 12px 0 16px;
   font-weight: 650;
+  line-height: 1.15;
+  letter-spacing: -0.04em;
+  text-wrap: balance;
 }
 .catalogue-hero p {
   color: var(--muted);
@@ -47,11 +55,11 @@
   align-items: center;
   gap: 13px;
   padding: 15px 19px;
-  background: #eeebf8;
-  border: 1px solid #e2ddf0;
-  border-radius: 10px;
+  background: var(--colorBrandBackground2);
+  border: 1px solid var(--colorBrandStroke2);
+  border-radius: var(--sx-radius-card);
   margin-bottom: 29px;
-  color: #73658a;
+  color: var(--colorNeutralForeground2);
 }
 .catalogue-note svg {
   flex-shrink: 0;
@@ -67,11 +75,11 @@
   gap: 24px;
 }
 .app-card {
-  border: 1px solid #e3e4ef;
-  border-radius: 15px;
+  border: 1px solid var(--border);
+  border-radius: var(--sx-radius-card);
   padding: 25px;
-  background: #fff;
-  box-shadow: 0 5px 25px #20234504;
+  background: var(--surface);
+  box-shadow: var(--shadow);
   display: flex;
   flex-direction: column;
   transition:
@@ -79,8 +87,8 @@
     border-color 0.2s;
 }
 .app-card:hover {
-  box-shadow: 0 10px 30px #5543890d;
-  border-color: #c9bfed;
+  box-shadow: var(--shadow8);
+  border-color: var(--colorBrandStroke2);
 }
 .app-card-top {
   display: flex;
@@ -91,11 +99,11 @@
 .app-icon {
   display: grid;
   place-items: center;
-  color: #8872c4;
-  background: #eee8fb;
+  color: var(--colorBrandForeground1);
+  background: var(--colorBrandBackground2);
   width: 48px;
   height: 48px;
-  border-radius: 13px;
+  border-radius: var(--sx-radius-card);
 }
 .app-status {
   flex-shrink: 0;
@@ -104,12 +112,12 @@
   font-size: 1.3125rem;
   margin-bottom: 8px;
   overflow-wrap: anywhere;
-  color: #3d365b;
+  color: var(--ink);
 }
 .app-description {
   font-size: var(--text-sm);
   line-height: 1.7;
-  color: #768096;
+  color: var(--muted);
   margin-bottom: 22px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -121,20 +129,20 @@
   align-items: center;
   justify-content: space-between;
   padding: 15px 0;
-  border-top: 1px solid #edf0f6;
-  border-bottom: 1px solid #edf0f6;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
   margin-top: auto;
   gap: 12px;
 }
 .app-code span {
   font-size: var(--text-sm);
-  color: #798399;
+  color: var(--muted);
 }
 .app-code strong {
   font-family: "SFMono-Regular", Consolas, monospace;
   font-size: 1.5rem;
   letter-spacing: 1px;
-  color: #7360a8;
+  color: var(--colorBrandForeground1);
   max-width: 100%;
   overflow-wrap: anywhere;
 }
@@ -146,10 +154,10 @@
   gap: 8px;
   padding: 13px 0;
   font-size: var(--text-sm);
-  color: #727d91;
+  color: var(--muted);
 }
 .app-card-meta strong {
-  color: #7765a3;
+  color: var(--colorNeutralForeground2);
   font-weight: 600;
 }
 .app-open {
@@ -157,22 +165,22 @@
   justify-content: space-between;
   align-items: center;
   width: 100%;
-  border: 1px solid #e3dcf5;
-  border-radius: 8px;
-  background: #f6f2fe;
-  color: #7660ad;
+  border: 1px solid var(--colorBrandStroke2);
+  border-radius: var(--sx-radius-field);
+  background: var(--colorBrandBackground2);
+  color: var(--colorBrandForeground1);
   padding: 11px 13px;
   font-size: var(--text-sm);
   font-weight: 600;
   margin-top: 8px;
 }
 .app-open:hover:not(:disabled) {
-  background: #ece4fd;
+  background: var(--colorBrandBackground2Hover);
 }
 .catalogue-footer {
   padding-top: 30px;
   font-size: var(--text-sm);
-  color: #757f94;
+  color: var(--muted);
   overflow-wrap: anywhere;
 }
 .catalogue-footer strong {
@@ -184,27 +192,27 @@
 }
 .catalogue-empty {
   text-align: center;
-  background: #ffffffc9;
-  border: 1px dashed #d2cae8;
-  border-radius: 16px;
-  padding: 60px 30px;
+  background: var(--surface);
+  border: 1px dashed var(--colorBrandStroke2);
+  border-radius: var(--sx-radius-panel);
+  padding: clamp(32px, 5vw, 60px) 24px;
 }
 .empty-app-icon {
   display: grid;
   place-items: center;
   width: 80px;
   height: 80px;
-  border-radius: 22px;
-  background: #eee8fb;
-  color: #8a75c0;
+  border-radius: var(--sx-radius-panel);
+  background: var(--colorBrandBackground2);
+  color: var(--colorBrandForeground1);
   margin: 0 auto 22px;
 }
 .catalogue-empty h2 {
   font-size: 1.5rem;
-  color: #63517e;
+  color: var(--ink);
 }
 .catalogue-empty p {
-  color: #797088;
+  color: var(--muted);
   max-width: 440px;
   margin: 0 auto 23px;
   font-size: var(--text-sm);

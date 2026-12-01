@@ -126,76 +126,69 @@
 .workspace-header {
   display: block;
   min-height: 0;
-  padding-block: 0.625rem;
+  padding-block: var(--space-3);
   container: workspace-header / inline-size;
 }
 .workspace-header-content {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
+  align-items: end;
   gap: var(--space-4);
 }
 .workspace-header .selected-app-bar {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(8.5rem, 10rem) auto;
+  align-items: start;
   min-width: 0;
   padding: 0;
   border: 0;
   background: transparent;
+  gap: var(--space-3);
+}
+.header-app-title,
+.workspace-environment,
+.workspace-app-state,
+.workspace-language,
+.workspace-session {
+  display: grid;
+  align-content: start;
+  min-width: 0;
   gap: 0.375rem;
 }
-.header-app-title {
-  display: flex;
-  align-items: center;
-  width: 100%;
-  min-width: 0;
-  gap: var(--space-2);
-}
-.workspace-environment {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-.workspace-app-meta {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-}
 .workspace-app-select {
-  max-width: 32rem;
+  width: 100%;
 }
 .workspace-header .workspace-app-select select {
   font-size: var(--text-base);
   font-weight: var(--fontWeightSemibold);
 }
 .workspace-header .selected-app-bar .workspace-environment > label {
+  display: grid;
+  gap: 0.375rem;
+}
+.workspace-status-value {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-2);
+  min-height: 44px;
 }
-.header-app-title > .fui-Select {
-  flex: 1;
-  min-width: 0;
-}
-.workspace-app-meta .app-status {
-  flex-shrink: 0;
-  white-space: nowrap;
+.workspace-field-label,
+.workspace-header .selected-app-bar label,
+.workspace-header .role-badge {
+  color: var(--muted);
   font-size: var(--text-sm);
+  font-weight: var(--fontWeightRegular);
+  line-height: 1.4;
 }
 .workspace-header .selected-app-bar label {
   display: block;
-  white-space: nowrap;
   margin: 0;
-  width: auto;
+  width: 100%;
   min-width: 0;
   max-width: none;
 }
-.workspace-header .selected-app-bar > .sr-only {
-  position: absolute;
-  width: 1px;
+.workspace-header .selected-app-bar .fui-Select {
+  width: 100%;
+  min-width: 0;
 }
 .workspace-header .selected-app-bar select {
   flex: auto;
@@ -203,25 +196,77 @@
   min-width: 0;
 }
 .workspace-header .topbar-right {
+  align-items: end;
   flex-wrap: nowrap;
   margin: 0;
-  gap: var(--space-3);
+  gap: var(--space-4);
+  padding-inline-start: var(--space-4);
+  border-inline-start: 1px solid var(--border);
 }
 .workspace-header .api-badge {
   display: inline-flex;
 }
-.workspace-header .role-badge {
-  flex-shrink: 0;
-  color: var(--ink);
-  font-size: var(--text-sm);
-  font-weight: var(--fontWeightSemibold);
+.workspace-header .app-status {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .workspace-session {
-  display: grid;
-  justify-items: start;
-  gap: 0.25rem;
-  padding-inline-end: var(--space-3);
-  border-inline-end: 1px solid var(--border);
+  flex-shrink: 0;
+}
+@container workspace-header (max-width: 56rem) {
+  .workspace-header-content {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-3);
+  }
+  .workspace-header .topbar-right {
+    grid-column: 1 / -1;
+    justify-self: stretch;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    padding-block-start: var(--space-3);
+    padding-inline-start: 0;
+    border-block-start: 1px solid var(--border);
+    border-inline-start: 0;
+  }
+}
+@container workspace-header (max-width: 36rem) {
+  .workspace-header .selected-app-bar {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .header-app-title {
+    grid-column: 1 / -1;
+  }
+}
+@media (max-width: 760px) {
+  .workspace-header-content {
+    grid-template-columns: 2.75rem minmax(0, 1fr);
+    align-items: start;
+  }
+  .workspace-header .mobile-menu {
+    grid-column: 1;
+    grid-row: 1;
+    margin-block-start: 1.625rem;
+  }
+  .workspace-header .selected-app-bar {
+    grid-column: 2;
+    grid-row: 1;
+  }
+}
+@container workspace-header (max-width: 14rem) {
+  .workspace-header-content {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .workspace-header .mobile-menu {
+    margin-block-start: 0;
+  }
+  .workspace-header .selected-app-bar {
+    grid-column: 1 / -1;
+    grid-row: auto;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .workspace-header .workspace-session {
+    flex-shrink: 1;
+  }
 }
 .workspace-header .role-badge,
 .catalogue-topbar strong,

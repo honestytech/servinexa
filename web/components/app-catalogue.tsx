@@ -542,7 +542,7 @@ export default function AppCatalogue({
           </span>
           <span>
             <ServinexaWordmark />
-            <small>{ui("CUSTOMER-OWNED USSD APPLICATIONS")}</small>
+            <small>{ui("Workflow orchestration")}</small>
           </span>
         </div>
         <div className="topbar-right">
@@ -553,6 +553,7 @@ export default function AppCatalogue({
           <Button
             className="icon-button"
             aria-label={ui("Sign out")}
+            title={ui("Sign out")}
             disabled={busy}
             onClick={onLogout}
           >

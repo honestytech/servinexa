@@ -58,13 +58,18 @@
 }
 .empty-state {
   display: flex;
+  flex-wrap: wrap;
   justify-content: center;
   align-items: center;
   gap: 10px;
-  padding: 32px 20px;
+  padding: clamp(24px, 3vw, 40px) 20px;
+  border: 1px dashed var(--colorNeutralStroke1);
+  border-radius: var(--sx-radius-card);
+  background: var(--colorNeutralBackground2);
   color: var(--muted);
   font-size: var(--text-sm);
   text-align: center;
+  line-height: 1.7;
 }
 .spin {
   animation: spin 1s linear infinite;

@@ -35,6 +35,7 @@
 @import "./styles/features/preview-layout.css";
 @import "./styles/cascade/feature-spacing.css";
 @import "./styles/features/onboarding.css";
+@import "./styles/features/operator.css";
 @import "./styles/cascade/container-layout.css";
 @import "./styles/foundation/system-preferences.css";
 @import "./styles/features/studio-properties.css";

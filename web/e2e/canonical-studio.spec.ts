@@ -963,6 +963,51 @@ test("Studio actions keep contextual icons, readable names and comfortable touch
   }
 });
 
+test("workspace header separates labeled app context from session and language controls at every screen size", async ({
+  page,
+}, info) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/studio");
+  await connect(page);
+  await create(page, `Header organization ${info.project.name}`);
+  const header = page.locator(".workspace-header");
+  const context = header.getByRole("region", { name: "Selected app workspace" });
+  const selector = context.getByRole("combobox", { name: "Switch app", exact: true });
+  const application = await selector.inputValue();
+  await expect(context.getByText("App", { exact: true })).toBeVisible();
+  await expect(context.locator(".workspace-environment label")).toContainText("Environment");
+  await expect(context.getByRole("group", { name: "Status", exact: true })).toContainText("Draft");
+  await expect(context.getByRole("group", { name: "Interface language" })).toHaveCount(0);
+  await expect(header.getByRole("group", { name: "Interface language" })).toBeVisible();
+  await expect(header.locator(".workspace-session")).toContainText("Connected");
+  for (const width of [1440, 1024, 760, 390, 320]) {
+    await page.setViewportSize({ width, height: 1000 });
+    expect(await header.evaluate((element) => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+    if ([1440, 390].includes(width))
+      await header.screenshot({ path: info.outputPath(`workspace-header-${width}-en.png`) });
+  }
+  await header.getByRole("button", { name: "Français — Passer l’interface en français" }).click();
+  await expect(header.getByText("Langue", { exact: true })).toBeVisible();
+  await expect(header.getByRole("group", { name: "État", exact: true })).toContainText("Brouillon");
+  await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
+  expect(await header.evaluate((element) => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+  const controlsFit = await header.evaluate((element) => {
+    const frame = element.getBoundingClientRect();
+    const boxes = Array.from(element.querySelectorAll("button,select"))
+      .map((control) => control.getBoundingClientRect())
+      .filter((box) => box.width && box.height);
+    return boxes.every((box) => box.left >= frame.left - 1 && box.right <= frame.right + 1) &&
+      !boxes.some((a, index) => boxes.slice(index + 1).some((b) =>
+        Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 &&
+        Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1));
+  });
+  expect(controlsFit).toBe(true);
+  await expect(header.locator("#workspace-app-switcher")).toHaveValue(application);
+  await header.screenshot({ path: info.outputPath("workspace-header-320-fr-enlarged.png") });
+  await page.emulateMedia({ forcedColors: "active" });
+  await expect(header.getByRole("group", { name: "État", exact: true })).toBeVisible();
+});
+
 test("canvas node types use accessible icons instead of text badges", async ({
   page,
 }, info) => {
@@ -976,7 +1021,7 @@ test("canvas node types use accessible icons instead of text badges", async ({
   await expect(
     header.locator(".workspace-environment .studio-badge"),
   ).toHaveCount(0);
-  await expect(header.locator(".workspace-app-meta .app-status")).toHaveText(
+  await expect(header.getByRole("group", { name: "Status", exact: true })).toContainText(
     "Draft",
   );
   await expect(header.locator(".workspace-session")).toContainText("Developer");
@@ -2758,8 +2803,8 @@ test("single-origin portal, Studio and base-path administration survive navigati
   expect(tenants.items.length).toBeGreaterThan(0);
   await expect(
     page
-      .getByRole("region", { name: "Customer verification queue", exact: true })
-      .getByRole("heading", { name: tenants.items[0]!.name, exact: true }),
+      .getByRole("table", { name: "Customer verification queue", exact: true })
+      .getByText(tenants.items[0]!.name, { exact: true }),
   ).toBeVisible();
   await page
     .getByRole("button", { name: "Onboard new customer", exact: true })
@@ -2831,8 +2876,8 @@ test("single-origin portal, Studio and base-path administration survive navigati
     .click();
   await expect(
     page
-      .getByRole("region", { name: "Customer verification queue", exact: true })
-      .getByRole("heading", { name: tenantName, exact: true }),
+      .getByRole("table", { name: "Customer verification queue", exact: true })
+      .getByText(tenantName, { exact: true }),
   ).toBeVisible();
   await page.getByRole("button", { name: "Sign out", exact: true }).click();
   await expect(

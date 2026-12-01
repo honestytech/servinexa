@@ -97,6 +97,7 @@ export const frenchMessages: Record<string, string> = {
   "Read-only access. Connector and workflow changes require write permission.":
     "Accès en lecture seule. La modification des connecteurs et workflows nécessite une autorisation d’écriture.",
   Environment: "Environnement",
+  Language: "Langue",
   Sandbox: "Bac à sable",
   Preview: "Aperçu",
   "No business documents required for sandbox testing":
@@ -1647,6 +1648,21 @@ export const frenchMessages: Record<string, string> = {
     "Abandonner les informations non enregistrées du nouveau client ?",
   "SERVINEXA · OPERATOR": "SERVINEXA · OPÉRATEUR",
   "Customer administration": "Administration des clients",
+  "Application availability": "Disponibilité de l’application",
+  Administration: "Administration",
+  "Operator navigation": "Navigation de l’opérateur",
+  "Back to administration": "Retour à l’administration",
+  "WhatsApp App Review test": "Test WhatsApp pour l’examen Meta",
+  Customer: "Client",
+  Verification: "Vérification",
+  Actions: "Actions",
+  "Customer pages": "Pages de clients",
+  "Review {0}": "Examiner {0}",
+  "No customers to review yet": "Aucun client à examiner pour le moment",
+  "Refresh to check for new customers, or register a customer. Registration does not grant Production access.":
+    "Actualisez pour rechercher de nouveaux clients ou inscrivez un client. L’inscription ne donne pas accès à la Production.",
+  "Return to the previous page to see earlier customers.":
+    "Revenez à la page précédente pour retrouver les clients précédents.",
   "Restricted operator deployment. Customer credentials cannot grant operator access.":
     "Déploiement réservé aux opérateurs. Les identifiants des clients ne donnent pas accès à l’administration.",
   "Connecting to the operator portal...": "Connexion au portail opérateur…",

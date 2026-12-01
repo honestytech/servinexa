@@ -87,6 +87,7 @@
   z-index: 20;
   border-bottom: 1px solid var(--colorNeutralStroke2);
   background: var(--colorNeutralBackground1);
+  box-shadow: var(--shadow2);
 }
 
 .headerInner {
@@ -131,8 +132,8 @@
   align-items: center;
   min-height: 44px;
   text-underline-offset: 5px;
-  padding-inline: 0.5rem;
-  border-radius: 0.5rem;
+  padding-inline: 0.75rem;
+  border-radius: var(--sx-radius-sm);
   font-size: 0.875rem;
   font-weight: 600;
   white-space: nowrap;
@@ -410,6 +411,13 @@
   max-width: 56rem;
 }
 
+.subpageIntro > p:last-child {
+  max-width: 44rem;
+  color: var(--colorNeutralForeground2);
+  font-size: 1.125rem;
+  line-height: 1.8;
+}
+
 .subpageIntro h1 {
   margin-block: 0.75rem 1.25rem;
   font-size: clamp(2rem, 4.5vw, 3.75rem);
@@ -431,12 +439,14 @@
   padding: 1.5rem;
   border: 1px solid var(--colorNeutralStroke2);
   border-radius: var(--sx-radius-md);
-  background: var(--colorNeutralBackground2);
+  background: var(--colorNeutralBackground1);
   color: var(--colorNeutralForeground1);
   text-decoration: none;
+  box-shadow: var(--shadow2);
 }
 
-.exploreGrid > a:hover {
+.exploreGrid > a:hover,
+.exploreGrid > a:focus-visible {
   border-color: var(--colorBrandStroke1);
   background: var(--colorBrandBackground2);
 }
@@ -1203,7 +1213,7 @@
   padding: 1.75rem;
   min-width: 0;
   height: 100%;
-  box-shadow: none;
+  box-shadow: var(--shadow2);
   border: 1px solid var(--colorNeutralStroke2);
   border-radius: var(--sx-radius-lg);
 }

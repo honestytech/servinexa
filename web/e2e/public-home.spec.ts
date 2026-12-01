@@ -2,6 +2,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 
 async function openMobileNavigation(page: Page) {
+  await page.waitForLoadState("load");
   const menu = page.getByRole("button", {
     name: /^(Open navigation|Ouvrir la navigation)$/,
   });

@@ -17,25 +17,33 @@
   position: relative;
   overflow: hidden;
   background:
-    radial-gradient(ellipse at 55% 75%, #ece9ff 0%, transparent 60%), #f0f1f9;
+    radial-gradient(
+      ellipse at 55% 75%,
+      var(--colorBrandBackground2) 0%,
+      transparent 60%
+    ),
+    var(--bg);
   display: flex;
   flex-direction: column;
 }
 .login-story > .eyebrow {
   margin-top: 100px;
-  color: #6b6396;
+  color: var(--colorBrandForeground1);
 }
 .login-story h1 {
   font-size: clamp(2.5rem, 4vw, 4rem);
   max-width: 470px;
   margin: 24px 0 22px;
   font-weight: 700;
-  color: #2a294f;
+  color: var(--ink);
+  letter-spacing: -0.035em;
+  line-height: 1.15;
+  text-wrap: balance;
 }
 .login-story > p {
   max-width: 380px;
   font-size: var(--text-base);
-  color: #72708a;
+  color: var(--muted);
   line-height: 1.8;
 }
 .login-visual {
@@ -99,18 +107,18 @@
   bottom: 8px;
 }
 .login-foot {
-  color: #8b879d;
+  color: var(--muted);
   font-size: var(--text-sm);
   margin-top: auto;
 }
 .login-form-area {
   display: grid;
   place-items: center;
-  background: white;
+  background: var(--surface);
   padding: 85px 40px;
 }
 .login-form {
-  max-width: 360px;
+  max-width: 400px;
   width: 100%;
 }
 .login-symbol {
@@ -209,7 +217,7 @@
   gap: 9px;
   font-size: var(--text-sm);
   line-height: 1.7;
-  color: #81889b;
+  color: var(--muted);
   margin-top: 19px;
 }
 .token-note svg {
@@ -222,10 +230,10 @@
   padding-top: 20px;
   display: flex;
   justify-content: space-between;
-  color: #949aac;
+  color: var(--muted);
   font-size: var(--text-sm);
 }
 .login-api code {
-  color: #747d94;
+  color: var(--colorNeutralForeground2);
   font-size: var(--text-sm);
 }

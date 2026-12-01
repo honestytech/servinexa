@@ -3,34 +3,35 @@
   justify-content: space-between;
   position: relative;
   overflow: hidden;
-  border-radius: 13px;
-  background: linear-gradient(110deg, #eeebff, #f1efff 55%, #e5e0fb);
-  border: 1px solid #e6e0f8;
-  padding: 27px 31px;
+  border-radius: var(--sx-radius-panel);
+  background: var(--colorBrandBackground2);
+  border: 1px solid var(--colorBrandStroke2);
+  padding: 28px 32px;
   min-height: 202px;
   margin-bottom: 25px;
 }
 .overview-banner .eyebrow {
-  color: #887ab5;
+  color: var(--colorBrandForeground1);
   font-size: var(--text-sm);
 }
 .overview-banner h2 {
   font-size: 1.5625rem;
-  color: #423668;
+  color: var(--ink);
   margin: 10px 0 9px;
   max-width: 550px;
   overflow-wrap: anywhere;
 }
 .overview-banner p {
-  color: #9185ae;
+  color: var(--muted);
+  line-height: 1.7;
   font-size: var(--text-sm);
   margin-bottom: 20px;
   max-width: 500px;
 }
 .fui-FluentProvider .banner-button {
-  color: #7462ac;
-  background: #ffffffb0;
-  border: 1px solid #7b8396;
+  color: var(--colorBrandForeground1);
+  background: var(--surface);
+  border: 1px solid var(--colorNeutralStroke1);
   font-size: var(--text-sm);
   padding: 8px 12px;
 }
@@ -90,9 +91,9 @@
 }
 .metric-card {
   border: 1px solid var(--border);
-  background: white;
+  background: var(--surface);
   box-shadow: var(--shadow);
-  border-radius: 11px;
+  border-radius: var(--sx-radius-card);
   padding: 19px 21px;
 }
 .metric-card > div {
@@ -104,7 +105,7 @@
 }
 .metric-card > div > span {
   font-size: var(--text-sm);
-  color: #80899d;
+  color: var(--muted);
 }
 .metric-icon {
   display: grid;
@@ -140,7 +141,7 @@
 }
 .metric-card small {
   font-size: var(--text-sm);
-  color: #98a0b1;
+  color: var(--muted);
 }
 .overview-grid {
   display: grid;
@@ -156,23 +157,23 @@
   justify-content: space-between;
   align-items: center;
   gap: 15px;
-  border-bottom: 1px solid #f1f2f7;
+  border-bottom: 1px solid var(--border);
   padding: 10px 0;
 }
 .details-list dt {
   font-size: var(--text-sm);
-  color: #828ba0;
+  color: var(--muted);
 }
 .details-list dd {
   margin: 0;
-  color: #525d79;
+  color: var(--ink);
   font-size: var(--text-sm);
   text-align: right;
   overflow-wrap: anywhere;
 }
 .details-list code {
-  background: #f4f3fb;
-  color: #7b6baf;
+  background: var(--colorNeutralBackground2);
+  color: var(--colorBrandForeground1);
   padding: 3px 6px;
   border-radius: 4px;
   font-size: var(--text-sm);
@@ -197,7 +198,7 @@
   align-items: flex-start;
   gap: 11px;
   padding: 15px 0;
-  border-bottom: 1px solid #f2f3f8;
+  border-bottom: 1px solid var(--border);
 }
 .activity-item:last-child {
   border-bottom: 0;
@@ -207,8 +208,8 @@
   height: 29px;
   display: grid;
   place-items: center;
-  background: #f0eef9;
-  color: #9687c4;
+  background: var(--colorBrandBackground2);
+  color: var(--colorBrandForeground1);
   border-radius: 50%;
   flex: 0 0 29px;
 }
@@ -219,21 +220,21 @@
 }
 .activity-item p {
   font-size: var(--text-sm);
-  color: #989fb0;
+  color: var(--muted);
   margin: 3px 0 0;
   overflow-wrap: anywhere;
 }
 .activity-item time {
   font-size: var(--text-sm);
-  color: #a2a8b7;
+  color: var(--muted);
   margin-left: auto;
   text-align: right;
   max-width: 150px;
 }
 .workflow-card {
-  background: #f0eef9;
-  border: 1px solid #e8e3f4;
-  border-radius: 10px;
+  background: var(--colorBrandBackground2);
+  border: 1px solid var(--colorBrandStroke2);
+  border-radius: var(--sx-radius-card);
   display: flex;
   align-items: center;
   gap: 16px;
@@ -246,17 +247,17 @@
   border-radius: 12px;
   display: grid;
   place-items: center;
-  background: #e5def7;
-  color: #9180be;
+  background: var(--surface);
+  color: var(--colorBrandForeground1);
 }
 .workflow-card h3 {
   font-size: var(--text-sm);
-  color: #635584;
+  color: var(--ink);
   margin-bottom: 4px;
 }
 .workflow-card p {
   font-size: var(--text-sm);
-  color: #9487ab;
+  color: var(--muted);
   margin: 0;
 }
 .workflow-card button {
