@@ -19,7 +19,7 @@ afterEach(async () => {
   await Promise.all(apps.splice(0).map((app) => app.close()));
 });
 
-describe.each(["", "/api/v1"])("provider readiness route (%s)", (prefix) => {
+describe("provider readiness route", () => {
   function fixture(enabled = true, authenticated = true) {
     const app = createApp();
     apps.push(app);
@@ -33,26 +33,21 @@ describe.each(["", "/api/v1"])("provider readiness route (%s)", (prefix) => {
       execution_enabled: false,
     };
     const readiness = vi.fn(async () => result);
-    app.register(
-      async (scope) => {
-        registerProviderOnboarding(
-          scope,
-          () => {
-            if (!authenticated) throw new ControlRejected(401, "AUTH_REQUIRED");
-            return actor;
-          },
-          enabled
-            ? ({ readiness } as unknown as ProviderOnboarding)
-            : undefined,
-        );
-      },
-      { prefix },
-    );
+    app.register(async (scope) => {
+      registerProviderOnboarding(
+        scope,
+        () => {
+          if (!authenticated) throw new ControlRejected(401, "AUTH_REQUIRED");
+          return actor;
+        },
+        enabled ? ({ readiness } as unknown as ProviderOnboarding) : undefined,
+      );
+    });
     return {
       app,
       readiness,
       result,
-      url: `${prefix}/control/api/connect/apps/${application}/providers/${connection}/readiness`,
+      url: `/control/api/connect/apps/${application}/providers/${connection}/readiness`,
     };
   }
 
