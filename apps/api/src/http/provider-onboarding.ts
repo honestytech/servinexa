@@ -64,14 +64,14 @@ export function registerProviderOnboarding(
         ids.id,
         request.body as ProviderConnectionChange,
       );
-      app.get(
-        root + "/apps/:appId/providers/:id/readiness",
-        { schema: { params } },
-        (request) => {
-          const ids = request.params as { appId: string; id: string };
-          return selected().readiness(actor(request), ids.appId, ids.id);
-        },
-      );
+    },
+  );
+  app.get(
+    root + "/apps/:appId/providers/:id/readiness",
+    { schema: { params } },
+    (request) => {
+      const ids = request.params as { appId: string; id: string };
+      return selected().readiness(actor(request), ids.appId, ids.id);
     },
   );
   app.put(
