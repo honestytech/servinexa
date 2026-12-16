@@ -6,7 +6,7 @@ import {
   randomBytes,
 } from "node:crypto";
 import { readFileSync } from "node:fs";
-import type { Pool } from "pg";
+import type { Pool, PoolClient } from "pg";
 import { canonicalJson } from "@servinexa/contracts";
 import type { ChannelSession } from "../application/channels.js";
 import type { CanonicalChannels } from "../application/channels.js";
@@ -23,6 +23,7 @@ type EventRow = {
   response: string | null;
   claim: string;
   lease_until: string;
+  abandoned?: boolean;
 };
 const migration = () =>
   readFileSync(
@@ -93,15 +94,30 @@ export async function provisionNativeWhatsAppSchema(
 }
 export class PostgresNativeWhatsAppStore {
   readonly #key: Buffer;
+  readonly #peers: string;
+  readonly #events: string;
   constructor(
     private readonly pool: Pool,
     key: Uint8Array,
     private readonly clock: () => number,
+    protocol: "twilio" | "meta" = "twilio",
   ) {
-    if (key.length !== 32)
+    if (key.length !== 32 || !["twilio", "meta"].includes(protocol))
       throw new Error("Durable native WhatsApp key required");
+    const prefix =
+      protocol === "meta" ? "servinexa_meta_workflow" : "native_whatsapp";
+    this.#peers = prefix + "_peers";
+    this.#events = prefix + "_events";
     this.#key = Buffer.from(
-      hkdfSync("sha256", key, "", "servinexa.native-whatsapp.v1", 32),
+      hkdfSync(
+        "sha256",
+        key,
+        "",
+        protocol === "meta"
+          ? "servinexa.meta-workflow.v1"
+          : "servinexa.native-whatsapp.v1",
+        32,
+      ),
     );
   }
   private seal(purpose: string, value: unknown) {
@@ -144,6 +160,7 @@ export class PostgresNativeWhatsAppStore {
     prepare(
       session: ChannelSession | undefined,
     ): Omit<Prepared, "conversation" | "owner">;
+    restart?: boolean;
   }): Promise<{ response: string } | { payload: Prepared; claim: string }> {
     const client = await this.pool.connect();
     const purpose = source.connection + ":" + source.message;
@@ -165,7 +182,7 @@ export class PostgresNativeWhatsAppStore {
           conversation,
         );
       await client.query(
-        `INSERT INTO native_whatsapp_peers(connection_id,peer_hash,conversation_id,session_id)
+        `INSERT INTO ${this.#peers}(connection_id,peer_hash,conversation_id,session_id)
          VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING`,
         [source.connection, source.peer, initial, sessionId(initial)],
       );
@@ -175,19 +192,20 @@ export class PostgresNativeWhatsAppStore {
           session_id: string;
           pending_message: string | null;
         }>(
-          "SELECT * FROM native_whatsapp_peers WHERE connection_id=$1 AND peer_hash=$2 FOR UPDATE",
+          `SELECT * FROM ${this.#peers} WHERE connection_id=$1 AND peer_hash=$2 FOR UPDATE`,
           [source.connection, source.peer],
         )
       ).rows[0]!;
       const previous = (
         await client.query<EventRow>(
-          "SELECT * FROM native_whatsapp_events WHERE connection_id=$1 AND message_id=$2 FOR UPDATE",
+          `SELECT * FROM ${this.#events} WHERE connection_id=$1 AND message_id=$2 FOR UPDATE`,
           [source.connection, source.message],
         )
       ).rows[0];
       if (
         previous &&
-        (previous.peer_hash !== source.peer ||
+        (previous.abandoned ||
+          previous.peer_hash !== source.peer ||
           previous.scope_digest !== source.scope ||
           previous.request_digest !== source.request)
       )
@@ -224,11 +242,12 @@ export class PostgresNativeWhatsAppStore {
             session.version.id !== source.version);
         if (
           session &&
-          (changed || session.expires_at <= this.clock()) &&
+          (source.restart || changed || session.expires_at <= this.clock()) &&
           (session.prepared || session.last?.interaction.type === "pending")
         )
           fail(409, "NATIVE_WHATSAPP_RECOVERY_REQUIRED");
         if (
+          source.restart ||
           changed ||
           session?.last?.interaction.type === "end" ||
           (session && session.expires_at <= this.clock())
@@ -245,7 +264,7 @@ export class PostgresNativeWhatsAppStore {
       }
       const claim = randomIdentifier();
       await client.query(
-        `INSERT INTO native_whatsapp_events
+        `INSERT INTO ${this.#events}
          (connection_id,message_id,peer_hash,scope_digest,request_digest,payload,claim,lease_until)
          VALUES($1,$2,$3,$4,$5,$6,$7,$8)
          ON CONFLICT(connection_id,message_id)
@@ -262,7 +281,7 @@ export class PostgresNativeWhatsAppStore {
         ],
       );
       await client.query(
-        `UPDATE native_whatsapp_peers SET conversation_id=$3,session_id=$4,pending_message=$5
+        `UPDATE ${this.#peers} SET conversation_id=$3,session_id=$4,pending_message=$5
          WHERE connection_id=$1 AND peer_hash=$2`,
         [
           source.connection,
@@ -286,24 +305,25 @@ export class PostgresNativeWhatsAppStore {
     message: string,
     claim: string,
     response: string,
+    commit?: (client: PoolClient) => Promise<void>,
   ) {
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
       const peer = (
         await client.query<{ peer_hash: string }>(
-          "SELECT peer_hash FROM native_whatsapp_events WHERE connection_id=$1 AND message_id=$2",
+          `SELECT peer_hash FROM ${this.#events} WHERE connection_id=$1 AND message_id=$2`,
           [connection, message],
         )
       ).rows[0];
       if (!peer) fail(409, "NATIVE_WHATSAPP_LEASE_LOST");
       await client.query(
-        "SELECT 1 FROM native_whatsapp_peers WHERE connection_id=$1 AND peer_hash=$2 FOR UPDATE",
+        `SELECT 1 FROM ${this.#peers} WHERE connection_id=$1 AND peer_hash=$2 FOR UPDATE`,
         [connection, peer!.peer_hash],
       );
       const row = (
         await client.query<{ peer_hash: string }>(
-          `UPDATE native_whatsapp_events SET response=$4,lease_until=0
+          `UPDATE ${this.#events} SET response=$4,lease_until=0
          WHERE connection_id=$1 AND message_id=$2 AND claim=$3 AND response IS NULL
          RETURNING peer_hash`,
           [
@@ -315,8 +335,9 @@ export class PostgresNativeWhatsAppStore {
         )
       ).rows[0];
       if (!row) return fail(409, "NATIVE_WHATSAPP_LEASE_LOST");
+      await commit?.(client);
       await client.query(
-        `UPDATE native_whatsapp_peers SET pending_message=NULL
+        `UPDATE ${this.#peers} SET pending_message=NULL
          WHERE connection_id=$1 AND peer_hash=$2 AND pending_message=$3`,
         [connection, row.peer_hash, message],
       );
@@ -330,9 +351,67 @@ export class PostgresNativeWhatsAppStore {
   }
   async release(connection: string, message: string, claim: string) {
     await this.pool.query(
-      `UPDATE native_whatsapp_events SET lease_until=0
+      `UPDATE ${this.#events} SET lease_until=0
        WHERE connection_id=$1 AND message_id=$2 AND claim=$3 AND response IS NULL`,
       [connection, message, claim],
     );
+  }
+  async abandon(
+    client: PoolClient,
+    connection: string,
+    message: string,
+  ): Promise<
+    | { state: "abandoned" }
+    | { state: "busy"; dueAt: number }
+    | { state: "recovery_required" }
+  > {
+    if (this.#events !== "servinexa_meta_workflow_events")
+      throw new Error("Meta workflow recovery requires its isolated store");
+    const pending = (
+      await client.query<{
+        session_id: string;
+        lease_until: string;
+        payload: string;
+      }>(
+        `SELECT p.session_id,e.lease_until,e.payload FROM ${this.#peers} p
+        JOIN ${this.#events} e USING(connection_id,peer_hash)
+        WHERE p.connection_id=$1 AND p.pending_message=$2 AND e.message_id=$2
+        FOR UPDATE OF p,e`,
+        [connection, message],
+      )
+    ).rows[0];
+    if (!pending) return { state: "abandoned" };
+    if (Number(pending.lease_until) > this.clock())
+      return { state: "busy", dueAt: Number(pending.lease_until) };
+    const document = (
+      await client.query<{ document: string }>(
+        "SELECT document FROM connect_channel_sessions WHERE id=$1",
+        [pending.session_id],
+      )
+    ).rows[0]?.document;
+    const session = document
+      ? (JSON.parse(document) as ChannelSession)
+      : undefined;
+    const prepared = this.open<Prepared>(
+      connection + ":" + message + ":payload",
+      pending.payload,
+    );
+    if (
+      session?.prepared ||
+      session?.last?.interaction.type === "pending" ||
+      (session && session.last_sequence >= prepared.sequence)
+    )
+      return { state: "recovery_required" };
+    await client.query(
+      `UPDATE ${this.#events} SET abandoned=true,claim=$3,lease_until=0
+      WHERE connection_id=$1 AND message_id=$2 AND response IS NULL`,
+      [connection, message, randomIdentifier()],
+    );
+    await client.query(
+      `UPDATE ${this.#peers} SET pending_message=NULL
+      WHERE connection_id=$1 AND pending_message=$2`,
+      [connection, message],
+    );
+    return { state: "abandoned" };
   }
 }

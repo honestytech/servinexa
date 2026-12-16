@@ -1,0 +1,14 @@
+# Independently approved Studio execution and replies; shared ingress is required.
+services:
+  api:
+    environment:
+      SERVINEXA_META_WORKFLOW: approved
+      SERVINEXA_META_WORKFLOW_APPROVED: ${DEPLOY_ID:?Retain the immutable deployment identity}
+      SERVINEXA_META_WORKFLOW_CONFIG_FILE: /run/servinexa/meta-workflow.json
+    volumes:
+      - type: bind
+        source: ${SERVINEXA_META_WORKFLOW_CONFIG_HOST:?Select an approved protected Meta workflow configuration}
+        target: /run/servinexa/meta-workflow.json
+        read_only: true
+        bind:
+          create_host_path: false

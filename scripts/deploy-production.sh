@@ -14,6 +14,7 @@ Usage: bash scripts/deploy-production.sh status|deploy|rollback [OPTIONS]
   --meta-review-config PATH      Explicitly enable the isolated password review sandbox
   --meta-webhook-config PATH     Enable callback verification only; message ingress stays inactive
   --meta-webhook-ingress-config PATH  Enable the approved durable own/partner inbox; no sends
+  --meta-workflow-config PATH    Separately enable governed Studio execution and Meta replies
   --dry-run             Validate configuration and print commands without mutations
 
 Production-only: Google authentication, retained images and existing storage.
@@ -26,11 +27,11 @@ action="${1:-}"
 if [[ "$action" == --help || "$action" == -h ]]; then usage; exit 0; fi
 [[ $# -gt 0 ]] || { usage; exit 1; }
 shift
-env_file="$root/.env.servinexa" version="" confirmation="" review_config="" meta_review_config="" meta_webhook_config="" meta_webhook_ingress_config=""
+env_file="$root/.env.servinexa" version="" confirmation="" review_config="" meta_review_config="" meta_webhook_config="" meta_webhook_ingress_config="" meta_workflow_config=""
 backup=false dry_run=false public_homepage=false
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --env-file|--version|--confirm-project|--whatsapp-review-config|--meta-review-config|--meta-webhook-config|--meta-webhook-ingress-config)
+    --env-file|--version|--confirm-project|--whatsapp-review-config|--meta-review-config|--meta-webhook-config|--meta-webhook-ingress-config|--meta-workflow-config)
       [[ $# -ge 2 && -n "$2" && "$2" != --* ]] || fail "Missing option value."
       case "$1" in
         --env-file) env_file="$2" ;;
@@ -40,6 +41,7 @@ while [[ $# -gt 0 ]]; do
         --meta-review-config) meta_review_config="$2" ;;
         --meta-webhook-config) meta_webhook_config="$2" ;;
         --meta-webhook-ingress-config) meta_webhook_ingress_config="$2" ;;
+        --meta-workflow-config) meta_workflow_config="$2" ;;
       esac
       shift 2 ;;
     --backup-confirmed) backup=true; shift ;;
@@ -139,6 +141,13 @@ if [[ -n "$meta_webhook_ingress_config" ]]; then
   export SERVINEXA_META_WEBHOOK_CONFIG_HOST="$meta_webhook_ingress_config"
   compose+=(-f "$root/compose.gcp.meta-webhook-ingress.yml")
 fi
+if [[ -n "$meta_workflow_config" ]]; then
+  [[ -n "$meta_webhook_ingress_config" && "$meta_workflow_config" == /* ]] ||
+    fail "Meta workflow execution requires shared ingress and an absolute protected configuration."
+  protected "$meta_workflow_config"
+  export SERVINEXA_META_WORKFLOW_CONFIG_HOST="$meta_workflow_config"
+  compose+=(-f "$root/compose.gcp.meta-workflow.yml")
+fi
 "${compose[@]}" config --quiet >/dev/null 2>&1 || fail "Invalid production composition."
 run() {
   if [[ "$dry_run" == true ]]; then printf '[dry-run]'; printf ' %q' "$@"; printf '\n'
@@ -167,6 +176,10 @@ for service in api studio operator; do run docker image inspect "servinexa-$serv
 if [[ -n "$meta_webhook_ingress_config" ]]; then
   run "${compose[@]}" run --rm -T --no-deps --pull never api node --input-type=module -e \
     "import{Pool}from'pg';import{productionConfig}from'./dist/config/production.js';import{verifyProviderSchema}from'./dist/bootstrap/provider-schema.js';import{verifyMetaWebhookSchema}from'./dist/infrastructure/meta-webhook-ingress.js';const c=productionConfig(process.env),p=new Pool(c.database);try{await verifyProviderSchema(p,c.executionKey);await verifyMetaWebhookSchema(p,c.executionKey)}finally{await p.end()}"
+fi
+if [[ -n "$meta_workflow_config" ]]; then
+  run "${compose[@]}" run --rm -T --no-deps --pull never api node --input-type=module -e \
+    "import{Pool}from'pg';import{productionConfig}from'./dist/config/production.js';import{verifyMetaWorkflowSchema}from'./dist/infrastructure/meta-workflow-schema.js';const c=productionConfig(process.env),p=new Pool(c.database);try{await verifyMetaWorkflowSchema(p,c.executionKey)}finally{await p.end()}"
 fi
 run "${compose[@]}" run --rm -T --no-deps --pull never api node --input-type=module -e \
   "import{Pool}from'pg';import{productionConfig,productionKeyDigest}from'./dist/config/production.js';import{verifyDeploymentSchema}from'./dist/bootstrap/schema.js';import{verifyGoogleSchema}from'./dist/bootstrap/google-schema.js';import{verifyProductionSchema}from'./dist/bootstrap/production-schema.js';const c=productionConfig(process.env),p=new Pool(c.database);try{await verifyDeploymentSchema(p,c.deployment,productionKeyDigest(c));await verifyGoogleSchema(p);await verifyProductionSchema(p);if(c.sandboxLimits)await(await import('./dist/bootstrap/sandbox-schema.js')).verifySandboxSchema(p);if(c.runtimeIndexesRequired)await(await import('./dist/bootstrap/runtime-index-schema.js')).verifyRuntimeIndexSchema(p);if(c.phoneVerification)await(await import('./dist/bootstrap/phone-verification-schema.js')).verifyPhoneVerificationSchema(p,c.executionKey);if(c.billing)await(await import('./dist/bootstrap/billing-schema.js')).verifyBillingSchema(p);if(c.commercialOnboarding)await(await import('./dist/infrastructure/commercial-onboarding-schema.js')).verifyCommercialOnboardingSchema(p);if(c.whatsAppReview)await(await import('./dist/bootstrap/whatsapp-review-schema.js')).verifyWhatsAppReviewSchema(p);if(c.metaReview)await(await import('./dist/bootstrap/meta-review-schema.js')).verifyMetaReviewSchema(p)}finally{await p.end()}"

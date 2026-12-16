@@ -1,0 +1,518 @@
+import type { Pool, PoolClient } from "pg";
+import {
+  canonicalJson,
+  parseJson,
+  type JsonObject,
+} from "@servinexa/contracts";
+import type { CanonicalChannels } from "../application/channels.js";
+import { ControlRejected } from "../application/control-policy.js";
+import {
+  nativeWhatsAppInput,
+  nativeWhatsAppText,
+} from "../application/native-whatsapp-presentation.js";
+import type { MetaWebhookIngressConfiguration } from "../config/meta-webhook.js";
+import type { MetaWorkflowConnection } from "../config/meta-workflow.js";
+import type { ProductionService } from "../application/production.js";
+import {
+  MetaProtection,
+  sendMetaGraphMessage,
+  type MetaSendResult,
+} from "./meta-graph.js";
+import type { MetaWorkflowRuntime } from "./meta-workflow-runtime.js";
+import { PostgresNativeWhatsAppStore } from "./native-whatsapp-store.js";
+import { advisoryLockId } from "./postgres-journal.js";
+import type { AcceptedMetaWebhookEvent } from "./meta-webhook-ingress.js";
+
+type Inbox = {
+  event_key: string;
+  payload: string;
+  content_digest: string;
+  received_at: number;
+  peer_hash: string;
+};
+type Outbox = Inbox & {
+  scope_digest: string;
+  state: string;
+  peer_hash: string;
+  attempts: number;
+};
+export type MetaWorkflowSender = (
+  item: MetaWorkflowConnection,
+  payload: Record<string, unknown>,
+  token: string,
+  signal: AbortSignal,
+) => Promise<MetaSendResult>;
+const object = (value: unknown): JsonObject => {
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    throw new ControlRejected(422, "META_WORKFLOW_UNSUPPORTED_MESSAGE");
+  return value as JsonObject;
+};
+export class MetaWorkflowWorker {
+  private readonly protection: MetaProtection;
+  private readonly turns: PostgresNativeWhatsAppStore;
+  constructor(
+    private readonly options: {
+      pool: Pool;
+      key: Uint8Array;
+      clock: () => number;
+      ingress: MetaWebhookIngressConfiguration;
+      runtime: MetaWorkflowRuntime;
+      channels: CanonicalChannels;
+      production: ProductionService;
+      sender?: MetaWorkflowSender;
+    },
+  ) {
+    if (options.sender && process.env.NODE_ENV !== "test")
+      throw new Error("Owned Meta sender fixture only");
+    this.protection = new MetaProtection(options.key);
+    this.turns = new PostgresNativeWhatsAppStore(
+      options.pool,
+      options.key,
+      options.clock,
+      "meta",
+    );
+  }
+  private scope(item: MetaWorkflowConnection) {
+    return [
+      this.options.ingress.appSlot,
+      item.tenant_id,
+      item.application_id,
+      item.provider_connection_id,
+    ];
+  }
+  private fingerprint(item: MetaWorkflowConnection) {
+    return this.protection.identify(
+      "meta.workflow.scope.v1",
+      canonicalJson(
+        Object.fromEntries(
+          Object.entries(item).filter(
+            ([key]) =>
+              !["approved_at", "expires_at", "approval_ref"].includes(key),
+          ),
+        ),
+      ),
+    );
+  }
+  async enqueue(client: PoolClient, source: AcceptedMetaWebhookEvent) {
+    const account = source.event.account;
+    const item = this.options.runtime.connections.find(
+      (item) =>
+        item.tenant_id === account.tenantId &&
+        item.application_id === account.applicationId &&
+        item.provider_connection_id === account.connectionId &&
+        item.provider_revision === account.revision,
+    );
+    if (
+      !item ||
+      source.event.kind !== "message" ||
+      source.receivedAt < item.approved_at
+    )
+      return;
+    const record = object(parseJson(source.event.record));
+    const event = object(record.event);
+    const peer = this.protection.identify(
+      "meta.workflow.peer.v1",
+      canonicalJson([
+        ...this.scope(item),
+        event.from_user_id ?? event.from ?? source.eventKey,
+      ]),
+    );
+    await client.query(
+      `INSERT INTO servinexa_meta_workflow_queue
+      (app_slot,tenant_id,application_id,connection_id,event_key,peer_hash,state,due_at)
+      VALUES($1,$2,$3,$4,$5,$6,'pending',$7) ON CONFLICT DO NOTHING`,
+      [...this.scope(item), source.eventKey, peer, source.receivedAt],
+    );
+  }
+  async runOnce() {
+    const result = { processed: 0, accepted: 0, unknown: 0, failed: 0 };
+    for (const item of this.options.runtime.connections) {
+      const lock = await this.options.pool.connect();
+      const id = advisoryLockId(
+        "meta.workflow.connection:" + item.provider_connection_id,
+      ).toString();
+      let held = false;
+      try {
+        held =
+          (await lock.query("SELECT pg_try_advisory_lock($1) held", [id]))
+            .rows[0].held === true;
+        if (!held) continue;
+        const scope = this.scope(item);
+        const rows = (
+          await lock.query<Inbox>(
+            `SELECT i.event_key,i.payload,i.content_digest,i.received_at,q.peer_hash
+          FROM (SELECT DISTINCT ON(peer_hash) * FROM servinexa_meta_workflow_queue
+            WHERE app_slot=$1 AND tenant_id=$2 AND application_id=$3 AND connection_id=$4 AND state='pending'
+            ORDER BY peer_hash,ordinal) q
+          JOIN servinexa_meta_webhook_inbox i USING(app_slot,tenant_id,application_id,connection_id,event_key)
+          WHERE q.due_at <= $5 ORDER BY q.ordinal LIMIT 20`,
+            [...scope, this.options.clock()],
+          )
+        ).rows;
+        for (const row of rows) {
+          try {
+            await this.process(item, row);
+            result.processed++;
+          } catch (error) {
+            const code =
+              error instanceof ControlRejected
+                ? error.code
+                : "META_WORKFLOW_PROCESSING_INTERRUPTED";
+            if (
+              [
+                "META_WORKFLOW_REPLY_UNRESOLVED",
+                "META_WORKFLOW_RESTART_REQUIRED",
+                "NATIVE_WHATSAPP_RECOVERY_REQUIRED",
+              ].includes(code)
+            )
+              await lock.query(
+                `UPDATE servinexa_meta_workflow_queue SET state='blocked',code=$3
+                WHERE connection_id=$1 AND peer_hash=$2 AND state='pending'
+                  AND ($4::text IS NULL OR event_key=$4)`,
+                [
+                  item.provider_connection_id,
+                  row.peer_hash,
+                  code,
+                  code === "META_WORKFLOW_RESTART_REQUIRED"
+                    ? row.event_key
+                    : null,
+                ],
+              );
+            else {
+              const permanent = [
+                "META_WORKFLOW_UNSUPPORTED_MESSAGE",
+                "META_WORKFLOW_ROUTE_CHANGED",
+                "META_PROTECTED_RECORD_INVALID",
+                "NATIVE_WHATSAPP_REPLAY_CONFLICT",
+                "META_WORKFLOW_CONVERSATION_CHANGED",
+              ].includes(code);
+              if (permanent) {
+                await lock.query("BEGIN");
+                try {
+                  const recovery = await this.turns.abandon(
+                    lock,
+                    item.provider_connection_id,
+                    row.event_key,
+                  );
+                  await lock.query(
+                    `UPDATE servinexa_meta_workflow_queue SET state=$6,code=$7,due_at=$8
+                    WHERE app_slot=$1 AND tenant_id=$2 AND application_id=$3 AND connection_id=$4 AND event_key=$5`,
+                    [
+                      ...scope,
+                      row.event_key,
+                      recovery.state === "abandoned"
+                        ? "quarantined"
+                        : recovery.state === "busy"
+                          ? "pending"
+                          : "blocked",
+                      recovery.state === "abandoned"
+                        ? code
+                        : recovery.state === "busy"
+                          ? "NATIVE_WHATSAPP_BUSY"
+                          : "NATIVE_WHATSAPP_RECOVERY_REQUIRED",
+                      recovery.state === "busy"
+                        ? recovery.dueAt
+                        : this.options.clock(),
+                    ],
+                  );
+                  await lock.query("COMMIT");
+                } catch (error) {
+                  await lock.query("ROLLBACK");
+                  throw error;
+                }
+                continue;
+              }
+              await lock.query(
+                `UPDATE servinexa_meta_workflow_queue SET state=$6,code=$7,due_at=$8
+                WHERE app_slot=$1 AND tenant_id=$2 AND application_id=$3 AND connection_id=$4 AND event_key=$5`,
+                [
+                  ...scope,
+                  row.event_key,
+                  "pending",
+                  code,
+                  this.options.clock() +
+                    (code === "NATIVE_WHATSAPP_BUSY" ? 2 : 30),
+                ],
+              );
+            }
+          }
+        }
+        const queued = (
+          await lock.query<Outbox>(
+            `SELECT event_key,payload,scope_digest,state,peer_hash,received_at,attempts
+          FROM servinexa_meta_workflow_outbox
+          WHERE app_slot=$1 AND tenant_id=$2 AND application_id=$3 AND connection_id=$4 AND state='queued' AND due_at <= $5
+          ORDER BY ordinal LIMIT 1`,
+            [...scope, this.options.clock()],
+          )
+        ).rows;
+        for (const row of queued) {
+          try {
+            const state = await this.dispatch(item, row);
+            if (state) result[state]++;
+          } catch {
+            // Approval/credential failures leave queued work fenced for explicit recovery.
+          }
+        }
+      } finally {
+        try {
+          if (held) await lock.query("SELECT pg_advisory_unlock($1)", [id]);
+        } finally {
+          lock.release();
+        }
+      }
+    }
+    return result;
+  }
+  private async process(item: MetaWorkflowConnection, row: Inbox) {
+    const { pool, runtime, channels, clock } = this.options;
+    const scope = this.scope(item);
+    if (clock() - Number(row.received_at) >= 86400)
+      throw new ControlRejected(422, "META_WORKFLOW_UNSUPPORTED_MESSAGE");
+    const stored = object(
+      parseJson(
+        this.protection.open<string>(
+          "webhook-ingress.payload.v1:" +
+            canonicalJson([...scope, row.event_key]),
+          row.payload,
+        ),
+      ),
+    );
+    const account = this.options.ingress.accounts.find(
+      (account) => account.connectionId === item.provider_connection_id,
+    );
+    const record = object(stored.record);
+    if (
+      !account ||
+      stored.app_id !== item.app_id ||
+      canonicalJson(stored.account) !== canonicalJson(account) ||
+      record.waba_id !== item.waba_id ||
+      record.phone_number_id !== item.phone_number_id ||
+      record.kind !== "message" ||
+      row.content_digest !==
+        this.protection.identify(
+          "webhook-ingress.content.v1",
+          canonicalJson(record),
+        )
+    )
+      throw new ControlRejected(403, "META_WORKFLOW_ROUTE_CHANGED");
+    const event = object(record.event);
+    const body = event.type === "text" ? object(event.text).body : undefined;
+    const phone = event.from;
+    const bsuid = event.from_user_id;
+    if (
+      typeof event.timestamp !== "string" ||
+      !/^[0-9]{1,12}$/.test(event.timestamp) ||
+      typeof body !== "string" ||
+      !body.isWellFormed() ||
+      Array.from(body).length > 2048 ||
+      (phone !== undefined &&
+        (typeof phone !== "string" || !/^[1-9][0-9]{7,14}$/.test(phone))) ||
+      (bsuid !== undefined &&
+        (typeof bsuid !== "string" ||
+          !/^[A-Z]{2}\.[A-Za-z0-9]{1,128}$/.test(bsuid))) ||
+      (!phone && !bsuid)
+    )
+      throw new ControlRejected(422, "META_WORKFLOW_UNSUPPORTED_MESSAGE");
+    const at = Number(event.timestamp);
+    if (
+      at > clock() + 30 ||
+      clock() - at >= 86400 ||
+      at < Math.floor(item.approved_at)
+    )
+      throw new ControlRejected(422, "META_WORKFLOW_UNSUPPORTED_MESSAGE");
+    const peer = this.protection.identify(
+      "meta.workflow.peer.v1",
+      canonicalJson([...scope, bsuid ?? phone]),
+    );
+    const recovery = await pool.query(
+      `SELECT 1 FROM servinexa_meta_workflow_queue
+      WHERE connection_id=$1 AND peer_hash=$2 AND state='blocked'
+        AND code='NATIVE_WHATSAPP_RECOVERY_REQUIRED' LIMIT 1`,
+      [item.provider_connection_id, peer],
+    );
+    if (recovery.rowCount)
+      throw new ControlRejected(409, "NATIVE_WHATSAPP_RECOVERY_REQUIRED");
+    const previous = (
+      await pool.query<{ state: string }>(
+        `SELECT state FROM servinexa_meta_workflow_outbox
+      WHERE connection_id=$1 AND peer_hash=$2 ORDER BY ordinal DESC LIMIT 1`,
+        [item.provider_connection_id, peer],
+      )
+    ).rows[0];
+    const restart =
+      previous?.state === "failed" &&
+      ["START", "RESTART", "RECOMMENCER"].includes(body.trim().toUpperCase());
+    if (previous?.state === "queued")
+      throw new ControlRejected(409, "META_WORKFLOW_REPLY_WAITING");
+    if (previous?.state === "failed" && !restart)
+      throw new ControlRejected(409, "META_WORKFLOW_RESTART_REQUIRED");
+    if (previous && previous.state !== "accepted" && !restart)
+      throw new ControlRejected(409, "META_WORKFLOW_REPLY_UNRESOLVED");
+    const pinned = await runtime.publication(item);
+    const confirmation = (view: Parameters<typeof runtime.confirmation>[1]) =>
+      runtime.confirmation(item, view);
+    const pending = await this.turns.claim({
+      connection: item.provider_connection_id,
+      peer,
+      message: row.event_key,
+      scope: this.fingerprint(item),
+      request: row.content_digest,
+      binding: item.binding_id,
+      version: item.version_id,
+      restart,
+      identify: channels.options.identify,
+      prepare: (session) => {
+        if (
+          session &&
+          (session.tenant_id !== item.tenant_id ||
+            session.application_id !== item.application_id ||
+            session.binding.id !== item.binding_id ||
+            session.version.id !== item.version_id)
+        )
+          throw new ControlRejected(403, "META_WORKFLOW_CONVERSATION_CHANGED");
+        const input = nativeWhatsAppInput(session?.last, body, confirmation);
+        return {
+          message: row.event_key,
+          locale: item.locale,
+          sequence: (session?.last_sequence ?? -1) + 1,
+          sent_at: at,
+          ...(phone ? { phone: "+" + phone } : {}),
+          ...(bsuid ? { provider_user: bsuid as string } : {}),
+          ...(input ? { input } : {}),
+          ...(session
+            ? {
+                reply_to: channels.options.identify(
+                  "channel.outbound",
+                  session.id + ":" + session.last_sequence,
+                ),
+              }
+            : {}),
+        };
+      },
+    });
+    if ("response" in pending)
+      throw new ControlRejected(409, "NATIVE_WHATSAPP_RECOVERY_REQUIRED");
+    try {
+      const view = await channels.publishedNativeTurn(pinned, pending.payload);
+      const payload = {
+        messaging_product: "whatsapp",
+        recipient_type: "individual",
+        messaging_account_id: item.waba_id,
+        ...(phone ? { to: phone } : bsuid ? { recipient: bsuid } : {}),
+        type: "text",
+        text: { body: nativeWhatsAppText(view, item.locale, confirmation) },
+      };
+      await this.turns.complete(
+        item.provider_connection_id,
+        row.event_key,
+        pending.claim,
+        canonicalJson(payload),
+        async (client) => {
+          await client.query(
+            `INSERT INTO servinexa_meta_workflow_outbox
+          (app_slot,tenant_id,application_id,connection_id,event_key,peer_hash,scope_digest,payload,state,received_at)
+          VALUES($1,$2,$3,$4,$5,$6,$7,$8,'queued',$9)`,
+            [
+              ...scope,
+              row.event_key,
+              peer,
+              this.fingerprint(item),
+              this.protection.seal(
+                "meta.workflow.outbox.v1:" +
+                  canonicalJson([...scope, row.event_key]),
+                payload,
+              ),
+              at,
+            ],
+          );
+          await client.query(
+            `UPDATE servinexa_meta_workflow_queue SET state='done',code=NULL
+            WHERE app_slot=$1 AND tenant_id=$2 AND application_id=$3 AND connection_id=$4 AND event_key=$5`,
+            [...scope, row.event_key],
+          );
+        },
+      );
+    } catch (error) {
+      await this.turns.release(
+        item.provider_connection_id,
+        row.event_key,
+        pending.claim,
+      );
+      throw error;
+    }
+  }
+  private async dispatch(
+    item: MetaWorkflowConnection,
+    row: Outbox,
+  ): Promise<"accepted" | "unknown" | "failed" | undefined> {
+    const { pool, runtime, production, clock } = this.options;
+    if (
+      row.scope_digest !== this.fingerprint(item) ||
+      clock() - Number(row.received_at) >= 86400
+    ) {
+      await pool.query(
+        `UPDATE servinexa_meta_workflow_outbox SET state='failed',code='META_WORKFLOW_SEND_SCOPE_OR_WINDOW_EXPIRED'
+        WHERE app_slot=$1 AND tenant_id=$2 AND application_id=$3 AND connection_id=$4 AND event_key=$5 AND state='queued'`,
+        [...this.scope(item), row.event_key],
+      );
+      return;
+    }
+    const pinned = await runtime.publication(item);
+    const token = await runtime.credential(item);
+    const payload = this.protection.open<Record<string, unknown>>(
+      "meta.workflow.outbox.v1:" +
+        canonicalJson([...this.scope(item), row.event_key]),
+      row.payload,
+    );
+    return production.executeApprovedPublication(
+      pinned,
+      async () => {
+        const changed = await pool.query(
+          `UPDATE servinexa_meta_workflow_outbox SET state='unknown',attempts=attempts+1
+        WHERE app_slot=$1 AND tenant_id=$2 AND application_id=$3 AND connection_id=$4 AND event_key=$5
+          AND state='queued' RETURNING event_key`,
+          [...this.scope(item), row.event_key],
+        );
+        if (changed.rowCount !== 1) return undefined;
+        let result: MetaSendResult = { kind: "unknown" };
+        try {
+          result = await (this.options.sender ?? sendMetaGraphMessage)(
+            item,
+            payload,
+            token,
+            AbortSignal.timeout(5000),
+          );
+        } catch {
+          // The committed unknown fence forbids redispatch after an ambiguous provider write.
+        }
+        const state =
+          result.kind === "accepted"
+            ? "accepted"
+            : result.kind === "rejected"
+              ? result.retry_after && row.attempts + 1 < 3
+                ? "queued"
+                : "failed"
+              : "unknown";
+        await pool.query(
+          `UPDATE servinexa_meta_workflow_outbox SET state=$6,provider_id=$7,due_at=$8,code=$9
+        WHERE app_slot=$1 AND tenant_id=$2 AND application_id=$3 AND connection_id=$4 AND event_key=$5 AND state='unknown'`,
+          [
+            ...this.scope(item),
+            row.event_key,
+            state,
+            result.kind === "accepted" ? result.provider_id : null,
+            clock() +
+              (result.kind === "rejected" && result.retry_after
+                ? result.retry_after
+                : 0),
+            state === "failed" ? "META_WORKFLOW_PROVIDER_REJECTED" : null,
+          ],
+        );
+        return state === "queued" ? undefined : state;
+      },
+      undefined,
+      "admitted_conversation",
+    );
+  }
+}

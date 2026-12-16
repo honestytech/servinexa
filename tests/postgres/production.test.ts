@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { Pool } from "pg";
 import {
@@ -63,6 +63,18 @@ import { BillingService } from "../../apps/api/src/application/billing.js";
 import { PostgresBillingRepository } from "../../apps/api/src/infrastructure/billing-repository.js";
 import { managedConversationMeter } from "../../apps/api/src/infrastructure/runtime-meter.js";
 import { fixtureUrl } from "./support.js";
+import { createMetaWorkflowRuntime } from "../../apps/api/src/infrastructure/meta-workflow-runtime.js";
+import { MetaWorkflowWorker } from "../../apps/api/src/infrastructure/meta-workflow-worker.js";
+import {
+  provisionMetaWorkflowSchema,
+  verifyMetaWorkflowSchema,
+} from "../../apps/api/src/infrastructure/meta-workflow-schema.js";
+import {
+  PostgresMetaWebhookIngress,
+  provisionMetaWebhookSchema,
+} from "../../apps/api/src/infrastructure/meta-webhook-ingress.js";
+import type { MetaWorkflowConfiguration } from "../../apps/api/src/config/meta-workflow.js";
+import type { MetaWebhookIngressConfiguration } from "../../apps/api/src/config/meta-webhook.js";
 
 describe("scoped production Web Chat on owned PostgreSQL", () => {
   let fixture: Awaited<ReturnType<typeof controlSystem>>,
@@ -1237,6 +1249,621 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
       vi.stubEnv("CONNECTOR_NATIVE_OWNED_TEST", previousSecret);
       await Promise.all(nativeApps.map((app) => app.close()));
       await http.pool.end();
+      await server.close();
+    }
+  });
+  it("runs the published Studio flow from the signed Meta inbox, with exact approval, confirmation, encrypted replies and no uncertain redispatch", async () => {
+    const server = await httpsFixture(true);
+    const http = httpSystem(fixture.schema, server.origin, "POST", "bearer", {
+      fixtureCertificate: server.certificate!,
+    });
+    const savedSecret = process.env.CONNECTOR_META_OWNED_TEST;
+    let metaNow = now + 0.125;
+    const clock = () => metaNow;
+    try {
+      vi.stubEnv("NODE_ENV", "test");
+      vi.stubEnv("CONNECTOR_META_OWNED_TEST", HTTPS_SECRET);
+      const admin = await system.control.options.identity.verify(tokens.admin);
+      const definition = parseExperience(
+        http.bundles["service-request"]!.experience,
+      );
+      definition.messages.meta_entry = "Choose an owned service.";
+      definition.nodes.meta_entry = {
+        type: "menu",
+        message: "meta_entry",
+        choices: [
+          {
+            id: "request_authored_id",
+            label: "Start request",
+            target: definition.entry,
+          },
+        ],
+      };
+      definition.entry = "meta_entry";
+      const draft = await fixture.control.saveDraft(seedActor, appId, {
+        definition: canonicalJson(definition),
+        capabilities: canonicalJson(http.capabilities),
+        title: "Owned Meta workflow",
+        canvas: { positions: {}, names: {} },
+        base_version: await fixture.control.workspace(
+          seedActor,
+          appId,
+          (workspace) => workspace.app.version,
+        ),
+      });
+      const version = await fixture.control.publish(
+        seedActor,
+        appId,
+        draft.id,
+        draft.revision,
+      );
+      if (
+        !(
+          await fixture.pool.query(
+            "SELECT to_regclass('servinexa_provider_connections') present",
+          )
+        ).rows[0].present
+      )
+        await fixture.pool.query(
+          readFileSync(
+            "apps/api/migrations/providers/0001_onboarding.sql",
+            "utf8",
+          ),
+        );
+      await provisionMetaWebhookSchema(
+        fixture.pool,
+        executionKey,
+        "meta-webhook-ingress-additive-v1",
+      );
+      await provisionMetaWorkflowSchema(
+        fixture.pool,
+        executionKey,
+        "meta-studio-workflow-additive-v1",
+      );
+      await verifyMetaWorkflowSchema(fixture.pool, executionKey);
+      const provider = new ProviderOnboarding(
+        fixture.pool,
+        executionKey,
+        clock,
+        async () => {},
+        () => false,
+      );
+      const connection = randomBytes(16).toString("hex");
+      const assets = {
+        app_id: "100000001",
+        waba_id: "200000001",
+        phone_number_id: "300000001",
+        graph_version: "v27.0" as const,
+      };
+      await provider.save(admin, appId, connection, {
+        revision: 0,
+        name: "Owned Meta",
+        provider: "meta_cloud",
+        assets,
+        provider_reference: "owned-meta-test",
+        provider_approved: true,
+        expires_at: now + 1000,
+      });
+      await provider.credential(
+        admin,
+        appId,
+        connection,
+        1,
+        "access_token",
+        "owned-meta-token-not-a-real-credential",
+      );
+      const channelsFor = (
+        runtime: ReturnType<typeof createMetaWorkflowRuntime>,
+      ) =>
+        new CanonicalChannels({
+          control: system.control,
+          store: new PostgresChannelStore(fixture.pool, "production"),
+          clock,
+          identify: (purpose, value) =>
+            createHash("sha256")
+              .update(purpose + "\0" + value)
+              .digest("hex")
+              .slice(0, 32),
+          isCredential: runtime.isCredential,
+          accounts: new Map(),
+          provider: {
+            localOnly: true,
+            send: async () => {
+              throw new Error("No manual send");
+            },
+          },
+          production: {
+            service: system.production,
+            nativeWhatsApp: runtime.port,
+            runtime: new ProductionRuntime(
+              new PostgresInvocationJournal(fixture.pool),
+              executionKey,
+              clock,
+            ),
+          },
+        });
+      const empty = createMetaWorkflowRuntime({
+        pool: fixture.pool,
+        control: system.control,
+        production: system.production,
+        configuration: { schema_version: 1, connections: [] },
+        key: executionKey,
+        clock,
+      });
+      const candidate = await channelsFor(empty).bind(admin, appId, {
+        channel: "whatsapp",
+        account_id: connection,
+        version_id: version.id,
+        name: "Owned Meta candidate",
+      });
+      const eligibility = {
+        country: "CD",
+        sector: "service",
+        channel: "whatsapp" as const,
+        provider: "meta_cloud" as const,
+        runtime_placement: "managed_gcp" as const,
+        processing_region: "owned-region",
+      };
+      const approval = {
+        status: "approved",
+        approval_ref: "owned-meta-test",
+        approved_at: now - 60,
+        expires_at: now + 500,
+      };
+      const marketCatalog = commercialPolicyConfiguration({
+        schema_version: 2,
+        assignments: [
+          {
+            tenant_id: "default",
+            application_id: appId,
+            environment: "production",
+            profile_id: "owned-meta",
+          },
+        ],
+        profiles: [
+          {
+            ...approval,
+            id: "owned-meta",
+            defaults: {
+              seller: null,
+              buyer_jurisdiction: "CD",
+              currency: "CDF",
+              minor_unit_exponent: 2,
+              fx: null,
+              tax: null,
+              payment_terms: "Owned fixture",
+              eligibility: [eligibility],
+              retention_profile_ref: "owned-retention",
+            },
+            invoice: null,
+            commercial: {
+              ...approval,
+              version: "owned-meta-v1",
+              markets: [{ ...approval, ...eligibility }],
+              qualifications: [],
+            },
+          },
+        ],
+      }).marketCatalog!;
+      const configuration: MetaWorkflowConfiguration = {
+        schema_version: 1,
+        connections: [
+          {
+            ...assets,
+            graph_addresses: ["157.240.1.1"],
+            locale: "en",
+            market_id: "owned-meta",
+            eligibility,
+            tenant_id: "default",
+            application_id: appId,
+            binding_id: candidate.id,
+            version_id: version.id,
+            fingerprint: digest({ binding: candidate, version }),
+            approval_ref: "owned-meta-workflow",
+            approved_at: now - 1,
+            expires_at: now + 500,
+            provider_connection_id: connection,
+            provider_revision: 2,
+            integrations: http.integrations,
+            grants: [
+              {
+                capability_id: "demo.submit",
+                version: "1.0",
+                permission: "request.submit",
+                risks: ["R1"],
+              },
+            ],
+            secrets: ["fixture.lookup", "fixture.submit"].map((revision) => ({
+              revision,
+              reference: "CONNECTOR_FIXTURE_HTTP",
+              environment: "CONNECTOR_META_OWNED_TEST",
+            })),
+          },
+        ],
+      };
+      const ingressConfig: MetaWebhookIngressConfiguration = {
+        purpose: "meta-webhook-ingress",
+        appSlot: "owned-meta",
+        appId: assets.app_id,
+        appSecret: "a".repeat(32),
+        verifyToken: "b".repeat(64),
+        accounts: [
+          {
+            tenantId: "default",
+            applicationId: appId,
+            connectionId: connection,
+            revision: 2,
+            wabaId: assets.waba_id,
+            phoneNumberId: assets.phone_number_id,
+          },
+        ],
+      };
+      const ingress = new PostgresMetaWebhookIngress(
+        fixture.pool,
+        ingressConfig,
+        executionKey,
+        clock,
+        (client, source) => worker.enqueue(client, source),
+      );
+      const replies: string[] = [];
+      let unknown = false;
+      let reject = false;
+      let throttle = false;
+      const make = () => {
+        const runtime = createMetaWorkflowRuntime({
+          pool: fixture.pool,
+          control: system.control,
+          production: system.production,
+          configuration,
+          key: executionKey,
+          clock,
+          marketCatalog,
+          fixtureCertificate: server.certificate!,
+        });
+        const channels = channelsFor(runtime);
+        const worker = new MetaWorkflowWorker({
+          pool: fixture.pool,
+          key: executionKey,
+          clock,
+          ingress: ingressConfig,
+          runtime,
+          channels,
+          production: system.production,
+          sender: async (_item, payload, token) => {
+            expect(token).toBe("owned-meta-token-not-a-real-credential");
+            expect(payload.messaging_account_id).toBe(assets.waba_id);
+            if (payload.recipient) expect(payload.to).toBeUndefined();
+            replies.push((payload.text as { body: string }).body);
+            return unknown
+              ? { kind: "unknown" }
+              : reject
+                ? { kind: "rejected" }
+                : throttle
+                  ? { kind: "rejected", retry_after: 5 }
+                  : {
+                      kind: "accepted",
+                      provider_id: "wamid.owned." + replies.length,
+                    };
+          },
+        });
+        return { runtime, worker, channels };
+      };
+      let { runtime, worker } = make();
+      let message = 0;
+      let lastBody: Buffer;
+      const receive = async (
+        text: string,
+        from: string | null = "243000000081",
+        bsuid?: string,
+      ) => {
+        metaNow++;
+        lastBody = Buffer.from(
+          JSON.stringify({
+            object: "whatsapp_business_account",
+            entry: [
+              {
+                id: assets.waba_id,
+                changes: [
+                  {
+                    field: "messages",
+                    value: {
+                      messaging_product: "whatsapp",
+                      metadata: { phone_number_id: assets.phone_number_id },
+                      messages: [
+                        {
+                          id: "wamid.owned.inbound." + message++,
+                          ...(from ? { from } : {}),
+                          ...(bsuid ? { from_user_id: bsuid } : {}),
+                          timestamp: String(Math.floor(metaNow)),
+                          type: "text",
+                          text: { body: text },
+                        },
+                      ],
+                    },
+                  },
+                ],
+              },
+            ],
+          }),
+        );
+        await ingress.receive(
+          "sha256=" +
+            createHmac("sha256", ingressConfig.appSecret)
+              .update(lastBody)
+              .digest("hex"),
+          lastBody,
+        );
+      };
+      await receive("hello");
+      await worker.runOnce();
+      expect(replies).toHaveLength(0);
+      expect(
+        (
+          await activate({
+            grants: [{ binding_id: candidate.id, version_id: version.id }],
+          })
+        ).statusCode,
+      ).toBe(200);
+      metaNow += 31;
+      await runtime.ready();
+      await worker.runOnce();
+      expect(replies.at(-1)).toContain("1. Start request");
+      await ingress.receive(
+        "sha256=" +
+          createHmac("sha256", ingressConfig.appSecret)
+            .update(lastBody!)
+            .digest("hex"),
+        lastBody!,
+      );
+      await worker.runOnce();
+      expect(replies).toHaveLength(1);
+      ({ runtime, worker } = make());
+      await receive("1");
+      await worker.runOnce();
+      expect(replies.at(-1)).toContain("category");
+      await receive("synthetic");
+      await worker.runOnce();
+      await receive("Owned Meta request");
+      await worker.runOnce();
+      expect(replies.at(-1)).toContain("CONFIRM ");
+      expect(server.requests).toHaveLength(0);
+      const stale = replies.at(-1)!.match(/CONFIRM [a-f0-9]{24}/)![0];
+      await receive("1");
+      await worker.runOnce();
+      await receive(stale);
+      await worker.runOnce();
+      expect(server.requests).toHaveLength(0);
+      await receive(replies.at(-1)!.match(/CONFIRM [a-f0-9]{24}/)![0]);
+      await worker.runOnce();
+      expect(server.requests).toHaveLength(1);
+      expect(replies.at(-1)).toContain("http-reference-001");
+      await receive("hello", null, "US.13491208655302741918");
+      await worker.runOnce();
+      expect(replies.at(-1)).toContain("1. Start request");
+      ({ worker } = make());
+      await worker.runOnce();
+      expect(server.requests).toHaveLength(1);
+      reject = true;
+      await receive("hello", "243000000082");
+      await worker.runOnce();
+      reject = false;
+      await receive("hello", "243000000082");
+      await receive("RESTART", "243000000082");
+      await worker.runOnce();
+      const beforeRestart = replies.length;
+      await worker.runOnce();
+      expect(replies).toHaveLength(beforeRestart + 1);
+      expect(replies.at(-1)).toContain("1. Start request");
+      const recovering = make();
+      vi.spyOn(
+        recovering.channels,
+        "publishedNativeTurn",
+      ).mockRejectedValueOnce(new Error("Owned pre-execution interruption"));
+      await receive("hello", "243000000087");
+      await recovering.worker.runOnce();
+      const leaseUntil = metaNow + 120;
+      await fixture.pool.query(
+        "UPDATE servinexa_meta_workflow_events SET lease_until=$1 WHERE connection_id=$2 AND response IS NULL",
+        [leaseUntil, connection],
+      );
+      configuration.connections[0]!.locale = "fr";
+      metaNow += 31;
+      await make().worker.runOnce();
+      expect(
+        (
+          await fixture.pool.query(
+            "SELECT count(*)::int count FROM servinexa_meta_workflow_queue WHERE state='pending' AND code='NATIVE_WHATSAPP_BUSY' AND due_at=$1",
+            [leaseUntil],
+          )
+        ).rows[0].count,
+      ).toBe(1);
+      metaNow = leaseUntil + 1;
+      await make().worker.runOnce();
+      expect(
+        (
+          await fixture.pool.query(
+            "SELECT count(*)::int count FROM servinexa_meta_workflow_events WHERE abandoned=true",
+          )
+        ).rows[0].count,
+      ).toBe(1);
+      configuration.connections[0]!.locale = "en";
+      await receive("hello", "243000000087");
+      await recovering.worker.runOnce();
+      expect(replies.at(-1)).toContain("1. Start request");
+      await receive("hello", "243000000088");
+      await recovering.worker.runOnce();
+      vi.spyOn(
+        recovering.channels,
+        "publishedNativeTurn",
+      ).mockRejectedValueOnce(new Error("Owned interrupted prepared turn"));
+      await receive("1", "243000000088");
+      await recovering.worker.runOnce();
+      await fixture.pool.query(
+        `UPDATE connect_channel_sessions SET document=jsonb_set(document::jsonb,'{prepared}','{}'::jsonb)::text
+        WHERE id IN (SELECT session_id FROM servinexa_meta_workflow_peers WHERE pending_message IS NOT NULL)`,
+      );
+      configuration.connections[0]!.locale = "fr";
+      metaNow += 31;
+      await make().worker.runOnce();
+      configuration.connections[0]!.locale = "en";
+      const beforeRecovery = replies.length;
+      await receive("START", "243000000088");
+      await receive("hello", "243000000089");
+      await recovering.worker.runOnce();
+      expect(replies).toHaveLength(beforeRecovery + 1);
+      expect(
+        (
+          await fixture.pool.query(
+            "SELECT count(*)::int count FROM servinexa_meta_workflow_queue WHERE state='blocked' AND code='NATIVE_WHATSAPP_RECOVERY_REQUIRED'",
+          )
+        ).rows[0].count,
+      ).toBe(2);
+      const completed = make();
+      const turn = completed.channels.publishedNativeTurn.bind(
+        completed.channels,
+      );
+      vi.spyOn(
+        completed.channels,
+        "publishedNativeTurn",
+      ).mockImplementationOnce(async (...args) => {
+        await turn(...args);
+        throw new Error("Owned interruption after canonical turn commit");
+      });
+      await receive("hello", "243000000090");
+      await completed.worker.runOnce();
+      configuration.connections[0]!.locale = "fr";
+      metaNow += 31;
+      await make().worker.runOnce();
+      configuration.connections[0]!.locale = "en";
+      const beforeCommittedRecovery = replies.length;
+      await receive("START", "243000000090");
+      await completed.worker.runOnce();
+      expect(replies).toHaveLength(beforeCommittedRecovery);
+      expect(
+        (
+          await fixture.pool.query(
+            "SELECT count(*)::int count FROM servinexa_meta_workflow_queue WHERE state='blocked' AND code='NATIVE_WHATSAPP_RECOVERY_REQUIRED'",
+          )
+        ).rows[0].count,
+      ).toBe(4);
+      throttle = true;
+      await receive("hello", "243000000083");
+      await worker.runOnce();
+      const throttledCount = replies.length;
+      await worker.runOnce();
+      expect(replies).toHaveLength(throttledCount);
+      configuration.connections[0]!.approved_at--;
+      configuration.connections[0]!.expires_at++;
+      configuration.connections[0]!.approval_ref = "owned-meta-renewal";
+      throttle = false;
+      metaNow += 6;
+      ({ worker } = make());
+      await worker.runOnce();
+      expect(replies).toHaveLength(throttledCount + 1);
+      expect(
+        (
+          await fixture.pool.query(
+            "SELECT count(*)::int count FROM servinexa_meta_workflow_outbox WHERE connection_id=$1 AND attempts=2 AND state='accepted'",
+            [connection],
+          )
+        ).rows[0].count,
+      ).toBe(1);
+      unknown = true;
+      await receive("new conversation");
+      await worker.runOnce();
+      const count = replies.length;
+      ({ worker } = make());
+      await worker.runOnce();
+      for (let index = 0; index < 25; index++) await receive("1");
+      unknown = false;
+      await receive("hello", "243000000085");
+      await worker.runOnce();
+      expect(replies).toHaveLength(count + 1);
+      expect(replies.at(-1)).toContain("1. Start request");
+      expect(
+        (
+          await fixture.pool.query(
+            "SELECT count(*)::int count FROM servinexa_meta_workflow_outbox WHERE connection_id=$1 AND state='unknown'",
+            [connection],
+          )
+        ).rows[0].count,
+      ).toBe(1);
+      expect(
+        (
+          await fixture.pool.query(
+            "SELECT count(*)::int count FROM servinexa_meta_workflow_outbox WHERE payload LIKE '%Owned Meta request%'",
+          )
+        ).rows[0].count,
+      ).toBe(0);
+      await fixture.pool.query(`CREATE TABLE servinexa_provider_metadata(
+        singleton boolean PRIMARY KEY CHECK(singleton),digest text NOT NULL,key_digest text NOT NULL)`);
+      await fixture.pool.query(
+        "INSERT INTO servinexa_provider_metadata VALUES(true,$1,$2)",
+        [
+          createHash("sha256")
+            .update(
+              readFileSync(
+                "apps/api/migrations/providers/0001_onboarding.sql",
+                "utf8",
+              ),
+            )
+            .digest("hex"),
+          createHash("sha256")
+            .update("providers.v1\0")
+            .update(executionKey)
+            .digest("hex"),
+        ],
+      );
+      const boot = createProductionPlatform(fixture.pool, {
+        ...config,
+        metaWebhookIngress: ingressConfig,
+        metaWorkflow: {
+          schema_version: 1,
+          connections: configuration.connections.map((item) => ({
+            ...item,
+            approved_at: now - 120,
+            expires_at: now - 60,
+          })),
+        },
+      });
+      try {
+        await boot.app.ready();
+        expect(
+          (await boot.app.inject("/control/api/auth/config")).json()
+            .native_meta_whatsapp_configured,
+        ).toBe(true);
+      } finally {
+        await boot.app.close();
+      }
+      throttle = true;
+      await receive("hello", "243000000086");
+      await worker.runOnce();
+      const beforeExpiry = replies.length;
+      metaNow += 86401;
+      await worker.runOnce();
+      expect(replies).toHaveLength(beforeExpiry);
+      expect(
+        (
+          await fixture.pool.query(
+            "SELECT count(*)::int count FROM servinexa_meta_workflow_outbox WHERE connection_id=$1 AND state='queued'",
+            [connection],
+          )
+        ).rows[0].count,
+      ).toBe(0);
+      metaNow = now + 600;
+      await expect(runtime.ready()).rejects.toMatchObject({
+        code: "META_WORKFLOW_APPROVAL_EXPIRED",
+      });
+      await worker.runOnce();
+      expect(replies).toHaveLength(beforeExpiry);
+      await expect(
+        verifyMetaWorkflowSchema(fixture.pool, randomBytes(32)),
+      ).rejects.toMatchObject({ code: "META_WORKFLOW_SCHEMA_NOT_APPROVED" });
+    } finally {
+      if (savedSecret === undefined)
+        delete process.env.CONNECTOR_META_OWNED_TEST;
+      else process.env.CONNECTOR_META_OWNED_TEST = savedSecret;
+      vi.stubEnv("NODE_ENV", "production");
       await server.close();
     }
   });

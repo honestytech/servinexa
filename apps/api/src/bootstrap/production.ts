@@ -86,6 +86,8 @@ import {
   PostgresMetaWebhookIngress,
   verifyMetaWebhookSchema,
 } from "../infrastructure/meta-webhook-ingress.js";
+import { createMetaWorkflowRuntime } from "../infrastructure/meta-workflow-runtime.js";
+import { MetaWorkflowWorker } from "../infrastructure/meta-workflow-worker.js";
 
 export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
   if (
@@ -275,6 +277,19 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
           : {}),
       })
     : undefined;
+  const metaWorkflow = config.metaWorkflow
+    ? createMetaWorkflowRuntime({
+        pool,
+        control,
+        production,
+        configuration: config.metaWorkflow,
+        key: config.executionKey,
+        clock,
+        ...(config.commercialPolicies?.marketCatalog
+          ? { marketCatalog: config.commercialPolicies.marketCatalog }
+          : {}),
+      })
+    : undefined;
   const channels = new CanonicalChannels({
     control,
     ...(sandboxHttp ? { sandboxHttp: sandboxHttp.channel } : {}),
@@ -295,7 +310,9 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
         .digest("hex")
         .slice(0, 32),
     isCredential: (value) =>
-      identity.isCredential(value) || !!nativeWhatsApp?.isCredential(value),
+      identity.isCredential(value) ||
+      !!nativeWhatsApp?.isCredential(value) ||
+      !!metaWorkflow?.isCredential(value),
     accounts: new Map(),
     provider: {
       localOnly: true,
@@ -305,7 +322,9 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
     },
     production: {
       service: production,
-      ...(nativeWhatsApp ? { nativeWhatsApp: nativeWhatsApp.port } : {}),
+      ...(metaWorkflow || nativeWhatsApp
+        ? { nativeWhatsApp: (metaWorkflow ?? nativeWhatsApp)!.port }
+        : {}),
       sandboxRuntime: new ChannelSandboxRuntime(
         new PostgresInvocationJournal(pool),
         config.executionKey,
@@ -318,6 +337,17 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
       ),
     },
   });
+  const metaWorker = metaWorkflow
+    ? new MetaWorkflowWorker({
+        pool,
+        key: config.executionKey,
+        clock,
+        ingress: config.metaWebhookIngress!,
+        runtime: metaWorkflow,
+        channels,
+        production,
+      })
+    : undefined;
   const websiteStore = new PostgresWebsiteChatStore(
     pool,
     config.executionKey,
@@ -381,6 +411,7 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
       })
     : undefined;
   const app = createApp(control, {
+    ...(config.metaWorkflow ? { metaWorkflow: config.metaWorkflow } : {}),
     ...(config.metaWebhookVerification
       ? { metaWebhookVerification: config.metaWebhookVerification }
       : {}),
@@ -391,6 +422,9 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
             config.metaWebhookIngress,
             config.executionKey,
             clock,
+            metaWorker
+              ? (client, source) => metaWorker.enqueue(client, source)
+              : undefined,
           ),
         }
       : {}),
@@ -565,6 +599,32 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
     app.addHook("onReady", () => verifyCommercialOnboardingSchema(pool));
   if (nativeUssd) app.addHook("onReady", () => nativeUssd.ready());
   if (nativeWhatsApp) app.addHook("onReady", () => nativeWhatsApp.ready());
+  if (metaWorkflow && metaWorker) {
+    let timer: ReturnType<typeof setInterval> | undefined;
+    let cycle: Promise<unknown> | undefined;
+    app.addHook("onReady", async () => {
+      await metaWorkflow.schemaReady();
+      if (!metaWorkflow.connections.length) return;
+      timer = setInterval(() => {
+        if (cycle) return;
+        cycle = metaWorker
+          .runOnce()
+          .catch(() => {
+            console.error(
+              JSON.stringify({ event: "servinexa.meta_workflow_pending" }),
+            );
+          })
+          .finally(() => {
+            cycle = undefined;
+          });
+      }, 1000);
+      timer.unref();
+    });
+    app.addHook("preClose", async () => {
+      if (timer) clearInterval(timer);
+      await cycle;
+    });
+  }
   {
     let timer: ReturnType<typeof setInterval> | undefined;
     let maintenance: Promise<unknown> | undefined;

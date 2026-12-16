@@ -1,4 +1,12 @@
 export const providerFrench: Record<string, string> = {
+  "Production WhatsApp · Meta": "WhatsApp en production · Meta",
+  "Meta provider connection": "Connexion fournisseur Meta",
+  "Configure a Production Meta provider first":
+    "Configurez d’abord un fournisseur Meta en production",
+  "Save a candidate for an immutable published version. Market policy, protected Meta configuration, workspace approval, provider access token and separate Operator activation are still required. Saving never sends a message or activates a provider.":
+    "Enregistrez un candidat pour une version publiée immuable. La politique du marché, la configuration Meta protégée, l’approbation de l’espace, le jeton d’accès du fournisseur et l’activation distincte par l’opérateur restent nécessaires. L’enregistrement n’envoie aucun message et n’active aucun fournisseur.",
+  "The saved candidate does not grant execution. The approved shared Meta callback, saved provider access token and separate Operator activation are required; Production simulation and manual sends are not available.":
+    "Le candidat enregistré n’accorde aucun droit d’exécution. Le callback Meta partagé approuvé, le jeton d’accès du fournisseur enregistré et l’activation distincte par l’opérateur sont nécessaires ; la simulation en production et les envois manuels ne sont pas disponibles.",
   "Approved channels only": "Canaux approuvés uniquement",
   "Only explicitly approved channel publications can run in production.":
     "Seules les publications de canaux explicitement approuvées peuvent s’exécuter en production.",

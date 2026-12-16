@@ -8,6 +8,7 @@ export interface ControlIdentity {
   session_expires_at?: number;
   native_ussd_configured?: true;
   native_whatsapp_configured?: true;
+  native_meta_whatsapp_configured?: true;
 }
 export interface ProductionGrant {
   binding_id: string;

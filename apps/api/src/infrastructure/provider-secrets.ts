@@ -38,7 +38,11 @@ export class PostgresProviderSecrets {
   async resolve(
     scope: ProviderSecretScope,
     slot: string,
-    expected: { provider: ChannelProvider; assets: Record<string, string> },
+    expected: {
+      provider: ChannelProvider;
+      assets: Record<string, string>;
+      requiredSlots?: readonly string[];
+    },
   ): Promise<string> {
     if (
       !/^[A-Za-z0-9_-]{1,64}$(?![\s\S])/.test(scope.tenant) ||
@@ -49,7 +53,12 @@ export class PostgresProviderSecrets {
       !Number.isSafeInteger(scope.revision) ||
       scope.revision < 1 ||
       !Object.hasOwn(providerSlots, expected.provider) ||
-      !providerSlots[expected.provider].includes(slot)
+      !providerSlots[expected.provider].includes(slot) ||
+      (expected.requiredSlots !== undefined &&
+        (!expected.requiredSlots.includes(slot) ||
+          expected.requiredSlots.some(
+            (name) => !providerSlots[expected.provider].includes(name),
+          )))
     )
       throw new ControlRejected(403, "PROVIDER_RUNTIME_SCOPE_DENIED");
     const row = (
@@ -81,8 +90,8 @@ export class PostgresProviderSecrets {
       canonicalJson(document.assets) !== canonicalJson(expected.assets) ||
       !document.provider_approved ||
       document.expires_at <= this.clock() ||
-      !requiredProviderSlots(document).every((name) =>
-        document.credential_slots.includes(name),
+      !(expected.requiredSlots ?? requiredProviderSlots(document)).every(
+        (name) => document.credential_slots.includes(name),
       )
     )
       throw new ControlRejected(403, "PROVIDER_RUNTIME_SCOPE_DENIED");

@@ -17,6 +17,7 @@ import { verifyCommercialOnboardingSchema } from "../infrastructure/commercial-o
 import { verifySandboxHttpSchema } from "./sandbox-http-schema.js";
 import { verifyProviderSchema } from "./provider-schema.js";
 import { verifyMetaWebhookSchema } from "../infrastructure/meta-webhook-ingress.js";
+import { verifyMetaWorkflowSchema } from "../infrastructure/meta-workflow-schema.js";
 
 async function main() {
   const selected =
@@ -73,6 +74,8 @@ async function main() {
       await verifyProviderSchema(pool, selected.config.executionKey);
     if (selected.mode === "production" && selected.config.metaWebhookIngress)
       await verifyMetaWebhookSchema(pool, selected.config.executionKey);
+    if (selected.mode === "production" && selected.config.metaWorkflow)
+      await verifyMetaWorkflowSchema(pool, selected.config.executionKey);
     app =
       selected.mode === "production"
         ? createProductionPlatform(pool, selected.config).app
@@ -128,12 +131,18 @@ async function main() {
           selected.config.metaWebhookIngress
         )
           await verifyMetaWebhookSchema(pool, selected.config.executionKey);
+        if (selected.mode === "production" && selected.config.metaWorkflow)
+          await verifyMetaWorkflowSchema(pool, selected.config.executionKey);
         return {
           status: "ok",
           mode: selected.mode,
           production_enabled: selected.mode === "production",
           ...(selected.mode === "production"
-            ? { production_scope: "web_chat_capability_free" }
+            ? {
+                production_scope: selected.config.metaWorkflow?.connections.length
+                  ? "native_meta_whatsapp"
+                  : "web_chat_capability_free",
+              }
             : {}),
           ...(selected.mode === "production" && selected.config.websiteChat
             ? { website_chat_enabled: true }

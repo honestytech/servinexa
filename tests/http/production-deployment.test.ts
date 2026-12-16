@@ -185,3 +185,31 @@ it("selects shared ingress only explicitly and preflights its schema without pro
     ]),
   ).toThrow();
 });
+it("requires a separate protected workflow configuration and shared ingress before selecting Studio execution", () => {
+  const ingress = join(directory, "meta-workflow-ingress.json");
+  const workflow = join(directory, "meta-workflow.json");
+  writeFileSync(ingress, "{}", { mode: 0o600 });
+  writeFileSync(workflow, "{}", { mode: 0o600 });
+  expect(() =>
+    invoke("deploy", {}, ["--meta-workflow-config", workflow]),
+  ).toThrow();
+  const output = invoke("deploy", {}, [
+    "--meta-webhook-ingress-config",
+    ingress,
+    "--meta-workflow-config",
+    workflow,
+  ]);
+  expect(output).toContain("compose.gcp.meta-workflow.yml");
+  expect(output).toContain("verifyMetaWorkflowSchema");
+  expect(output).not.toContain("provisionMetaWorkflowSchema");
+  expect(output).not.toContain("MetaWorkflowWorker");
+  chmodSync(workflow, 0o644);
+  expect(() =>
+    invoke("deploy", {}, [
+      "--meta-webhook-ingress-config",
+      ingress,
+      "--meta-workflow-config",
+      workflow,
+    ]),
+  ).toThrow();
+});

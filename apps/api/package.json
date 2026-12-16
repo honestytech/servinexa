@@ -19,6 +19,7 @@
     "migrate:sandbox-http": "node dist/bootstrap/sandbox-http-provision.js",
     "migrate:native-whatsapp": "node dist/bootstrap/provision-native-whatsapp.js",
     "migrate:meta-webhook": "node dist/bootstrap/provision-meta-webhook.js",
+    "migrate:meta-workflow": "node dist/bootstrap/provision-meta-workflow.js",
     "migrate:hybrid-usage": "node dist/bootstrap/provision-hybrid-usage.js",
     "migrate:hybrid-settlement": "node dist/bootstrap/provision-hybrid-settlement.js",
     "migrate:hybrid-web-chat": "node dist/bootstrap/provision-hybrid-web-chat.js",

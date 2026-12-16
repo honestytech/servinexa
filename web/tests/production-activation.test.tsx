@@ -134,6 +134,177 @@ describe("native Twilio candidate authoring", () => {
 afterEach(() => {
   vi.restoreAllMocks();
 });
+describe("native Meta candidate authoring", () => {
+  const provider = {
+    id: "8".repeat(32),
+    name: "Owned Meta",
+    provider: "meta_cloud",
+    assets: {
+      app_id: "123456789",
+      waba_id: "234567890",
+      phone_number_id: "345678901",
+      graph_version: "v27.0",
+    },
+    environment: "production",
+  };
+  const versions = [
+    { id: "6".repeat(32), version: 2 },
+    { id: "9".repeat(32), version: 1 },
+  ] as StudioVersion[];
+  it("saves only the chosen immutable publication and Meta provider, without activation or credential gates, and reloads in French", async () => {
+    const items: unknown[] = [];
+    const bindChannel = vi.fn(
+      async (_app, _channel, version_id, _mapping, account_id) => {
+        const saved = {
+          id: "7".repeat(32),
+          channel: "whatsapp",
+          execution_mode: "production",
+          account_id,
+          version_id,
+        };
+        items.push(saved);
+        return saved;
+      },
+    );
+    const request = vi.fn(async () => ({
+      items: [
+        {
+          ...provider,
+          id: "a".repeat(32),
+          name: "Sandbox Meta",
+          environment: "sandbox",
+        },
+        {
+          ...provider,
+          id: "b".repeat(32),
+          name: "Owned Twilio",
+          provider: "whatsapp_bsp",
+          assets: { provider_id: "twilio" },
+        },
+        provider,
+      ],
+    }));
+    const client = {
+      request,
+      bindings: vi.fn(async () => ({ items })),
+      bindChannel,
+    } as unknown as ControlClient;
+    const view = render(
+      <NativeWhatsAppCandidate
+        client={client}
+        appId="owned"
+        versions={versions}
+        publisher
+        providerKind="meta_cloud"
+      />,
+    );
+    const save = await screen.findByRole("button", {
+      name: "Save WhatsApp candidate",
+    });
+    await waitFor(() => expect(save).toBeEnabled());
+    expect(
+      screen.queryByRole("option", { name: "Owned Twilio" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("option", { name: "Sandbox Meta" }),
+    ).not.toBeInTheDocument();
+    fireEvent.change(
+      screen.getByRole("combobox", { name: "WhatsApp published version" }),
+      { target: { value: versions[1]!.id } },
+    );
+    fireEvent.click(save);
+    await screen.findByRole("button", { name: "WhatsApp candidate saved" });
+    expect(bindChannel).toHaveBeenCalledWith(
+      "owned",
+      "whatsapp",
+      versions[1]!.id,
+      {},
+      provider.id,
+      "Production WhatsApp Meta",
+    );
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(request).toHaveBeenCalledWith("/connect/apps/owned/providers");
+    expect(
+      screen.getByText(
+        /saved provider access token and separate Operator activation/,
+      ),
+    ).toBeVisible();
+    view.unmount();
+    render(
+      <>
+        <LanguageSwitcher />
+        <NativeWhatsAppCandidate
+          client={client}
+          appId="owned"
+          versions={[versions[1]!]}
+          publisher
+          providerKind="meta_cloud"
+        />
+      </>,
+    );
+    expect(
+      await screen.findByRole("button", { name: "WhatsApp candidate saved" }),
+    ).toBeDisabled();
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Français — Passer l’interface en français",
+      }),
+    );
+    expect(
+      screen.getByRole("heading", { name: "WhatsApp en production · Meta" }),
+    ).toBeVisible();
+    expect(
+      screen.getByText(
+        /Le candidat enregistré n’accorde aucun droit d’exécution/,
+      ),
+    ).toBeVisible();
+    expect(bindChannel).toHaveBeenCalledTimes(1);
+  });
+  it("blocks saving without a Production Meta provider or Developer permissions", async () => {
+    const bindChannel = vi.fn();
+    const client = {
+      request: vi.fn(async () => ({ items: [] })),
+      bindings: vi.fn(async () => ({ items: [] })),
+      bindChannel,
+    } as unknown as ControlClient;
+    const view = render(
+      <NativeWhatsAppCandidate
+        client={client}
+        appId="owned"
+        versions={versions}
+        publisher
+        providerKind="meta_cloud"
+      />,
+    );
+    expect(
+      await screen.findByRole("button", { name: "Save WhatsApp candidate" }),
+    ).toBeDisabled();
+    expect(
+      screen.getByRole("option", {
+        name: "Configure a Production Meta provider first",
+      }),
+    ).toBeInTheDocument();
+    view.unmount();
+    vi.mocked(client.request).mockResolvedValue({ items: [provider] });
+    render(
+      <NativeWhatsAppCandidate
+        client={client}
+        appId="owned"
+        versions={versions}
+        publisher={false}
+        providerKind="meta_cloud"
+      />,
+    );
+    await screen.findByRole("option", { name: "Owned Meta" });
+    expect(
+      screen.getByRole("combobox", { name: "Meta provider connection" }),
+    ).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "Save WhatsApp candidate" }),
+    ).toBeDisabled();
+    expect(bindChannel).not.toHaveBeenCalled();
+  });
+});
 describe("production activation controls", () => {
   it("explains independent commercial admission blockers in English and French", async () => {
     const request = vi.fn(async () => ({

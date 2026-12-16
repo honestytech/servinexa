@@ -151,6 +151,7 @@ export async function registerControlPlane(
     const result: Record<string, unknown> = await config;
     return {
       ...result,
+      ...(local.metaWorkflow ? { native_meta_whatsapp_configured: true } : {}),
       ...(!control.options.identity.development &&
       result.flow === "server_transaction"
         ? { session_restore: true }
@@ -373,7 +374,10 @@ export async function registerControlPlane(
       ...(local.ussd?.options.production
         ? { native_ussd_configured: true }
         : {}),
-      ...(local.nativeWhatsApp ? { native_whatsapp_configured: true } : {}),
+      ...(local.nativeWhatsApp && !local.metaWorkflow
+        ? { native_whatsapp_configured: true }
+        : {}),
+      ...(local.metaWorkflow ? { native_meta_whatsapp_configured: true } : {}),
     }));
     scoped.get(root + "/platform/tenants", async (request) => {
       if (actor(request).role !== "operator")

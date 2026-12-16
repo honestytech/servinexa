@@ -15,13 +15,16 @@ export default function NativeWhatsAppCandidate({
   appId,
   versions,
   publisher,
+  providerKind = "twilio",
 }: {
   client: ControlClient;
   appId: string;
   versions: StudioVersion[];
   publisher: boolean;
+  providerKind?: "twilio" | "meta_cloud";
 }) {
   const { t } = useLocale();
+  const meta = providerKind === "meta_cloud";
   const [connections, setConnections] = useState<ProviderConnection[]>([]);
   const [bindings, setBindings] = useState<ChannelBinding[]>([]);
   const [provider, setProvider] = useState("");
@@ -46,8 +49,10 @@ export default function NativeWhatsAppCandidate({
         setConnections(
           providers.items.filter(
             (item) =>
-              item.provider === "whatsapp_bsp" &&
-              item.assets.provider_id === "twilio" &&
+              (meta
+                ? item.provider === "meta_cloud"
+                : item.provider === "whatsapp_bsp" &&
+                  item.assets.provider_id === "twilio") &&
               item.environment === "production",
           ),
         );
@@ -65,7 +70,7 @@ export default function NativeWhatsAppCandidate({
     return () => {
       active = false;
     };
-  }, [client, appId]);
+  }, [client, appId, meta]);
   const selected = provider || connections[0]?.id || "";
   const selectedVersion = version || versions[0]?.id || "";
   const existing = bindings.find(
@@ -79,18 +84,22 @@ export default function NativeWhatsAppCandidate({
       aria-labelledby={"native-whatsapp-title-" + appId}
     >
       <h2 id={"native-whatsapp-title-" + appId}>
-        {t("Production WhatsApp · Twilio")}
+        {t(
+          meta ? "Production WhatsApp · Meta" : "Production WhatsApp · Twilio",
+        )}
       </h2>
       <p>
         {t(
-          "Save a candidate for an immutable published version. Market policy, protected Twilio configuration, workspace approval and separate Operator activation are still required. Saving never sends a message or activates a provider.",
+          meta
+            ? "Save a candidate for an immutable published version. Market policy, protected Meta configuration, workspace approval, provider access token and separate Operator activation are still required. Saving never sends a message or activates a provider."
+            : "Save a candidate for an immutable published version. Market policy, protected Twilio configuration, workspace approval and separate Operator activation are still required. Saving never sends a message or activates a provider.",
         )}
       </p>
       {error && (
         <MessageBar>{t("The control plane is unavailable.")}</MessageBar>
       )}
       <Label htmlFor={"native-whatsapp-provider-" + appId}>
-        {t("Twilio provider connection")}
+        {t(meta ? "Meta provider connection" : "Twilio provider connection")}
       </Label>
       <Select
         id={"native-whatsapp-provider-" + appId}
@@ -100,7 +109,11 @@ export default function NativeWhatsAppCandidate({
       >
         {!connections.length && (
           <option value="">
-            {t("Configure a Production Twilio provider first")}
+            {t(
+              meta
+                ? "Configure a Production Meta provider first"
+                : "Configure a Production Twilio provider first",
+            )}
           </option>
         )}
         {connections.map((item) => (
@@ -138,10 +151,10 @@ export default function NativeWhatsAppCandidate({
             .bindChannel(
               appId,
               "whatsapp",
-              version || versions[0]!.id,
+              selectedVersion,
               {},
               selected,
-              "Production WhatsApp Twilio",
+              meta ? "Production WhatsApp Meta" : "Production WhatsApp Twilio",
             )
             .then((saved) => setBindings((current) => [saved, ...current]))
             .catch(() => setError(true))
@@ -153,7 +166,9 @@ export default function NativeWhatsAppCandidate({
       {existing && (
         <p>
           {t(
-            "The saved candidate does not grant execution. Use the approved Twilio webhook; Production simulation and manual sends are not available.",
+            meta
+              ? "The saved candidate does not grant execution. The approved shared Meta callback, saved provider access token and separate Operator activation are required; Production simulation and manual sends are not available."
+              : "The saved candidate does not grant execution. Use the approved Twilio webhook; Production simulation and manual sends are not available.",
           )}
         </p>
       )}

@@ -40,6 +40,10 @@ import {
 } from "./hybrid-delivery.js";
 import { nativeUssd, type NativeUssdConfiguration } from "./native-ussd.js";
 import {
+  metaWorkflow,
+  type MetaWorkflowConfiguration,
+} from "./meta-workflow.js";
+import {
   nativeWhatsApp,
   type NativeWhatsAppConfiguration,
 } from "./native-whatsapp.js";
@@ -64,6 +68,7 @@ import {
 } from "./google-auth.js";
 
 export interface ProductionConfig {
+  metaWorkflow?: MetaWorkflowConfiguration;
   metaWebhookVerification?: MetaWebhookVerificationConfiguration;
   metaWebhookIngress?: MetaWebhookIngressConfiguration;
   metaReview?: MetaReviewConfiguration;
@@ -155,6 +160,7 @@ export function productionConfig(env: NodeJS.ProcessEnv): ProductionConfig {
   const hybridOffline = hybridOfflineConfiguration(env);
   const native = nativeUssd(env);
   const nativeWhatsAppConfig = nativeWhatsApp(env);
+  const metaWorkflowConfig = metaWorkflow(env);
   const runtimeRetention = loadRuntimeRetentionCatalog(
     env,
     Math.floor(Date.now() / 1000),
@@ -183,6 +189,33 @@ export function productionConfig(env: NodeJS.ProcessEnv): ProductionConfig {
   const commercialMode = env.SERVINEXA_COMMERCIAL_ONBOARDING ?? "disabled";
   const providerMode = env.SERVINEXA_PROVIDER_ONBOARDING ?? "disabled";
   const phoneVerificationMode = env.SERVINEXA_PHONE_VERIFICATION ?? "disabled";
+  if (metaWorkflowConfig) {
+    if (!metaWebhookIngress || providerMode !== "workspace")
+      throw new Error(
+        "Meta workflow execution requires durable Meta ingress and provider onboarding",
+      );
+    if (nativeWhatsAppConfig)
+      throw new Error(
+        "Concurrent native Meta and Twilio WhatsApp workflow execution is not yet qualified",
+      );
+    for (const connection of metaWorkflowConfig.connections) {
+      if (
+        connection.app_id !== metaWebhookIngress.appId ||
+        !metaWebhookIngress.accounts.some(
+          (account) =>
+            account.tenantId === connection.tenant_id &&
+            account.applicationId === connection.application_id &&
+            account.connectionId === connection.provider_connection_id &&
+            account.revision === connection.provider_revision &&
+            account.wabaId === connection.waba_id &&
+            account.phoneNumberId === connection.phone_number_id,
+        )
+      )
+        throw new Error(
+          "Meta workflow requires an exact durable-ingress mapping",
+        );
+    }
+  }
   const retentionDays = Number(env.DOCUMENT_RETENTION_DAYS ?? "365");
   const sandboxLimits = validateSandboxLimits({
     applications: Number(
@@ -233,6 +266,7 @@ export function productionConfig(env: NodeJS.ProcessEnv): ProductionConfig {
     ...(emailAuth ? { emailAuth } : {}),
     ...(native ? { nativeUssd: native } : {}),
     ...(nativeWhatsAppConfig ? { nativeWhatsApp: nativeWhatsAppConfig } : {}),
+    ...(metaWorkflowConfig ? { metaWorkflow: metaWorkflowConfig } : {}),
     ...(runtimeRetention ? { runtimeRetention } : {}),
     ...(policies ? { commercialPolicies: policies } : {}),
     ...(hybridDelivery ? { hybridDelivery } : {}),

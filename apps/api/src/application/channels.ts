@@ -530,8 +530,13 @@ export class CanonicalChannels {
       runtime_placement?: "hybrid";
     },
   ) {
-    if (source.runtime_placement !== undefined &&
-      (source.runtime_placement !== "hybrid" || source.channel !== "web_chat" || source.sandbox_http || !this.options.production))
+    if (
+      source.runtime_placement !== undefined &&
+      (source.runtime_placement !== "hybrid" ||
+        source.channel !== "web_chat" ||
+        source.sandbox_http ||
+        !this.options.production)
+    )
       reject(422, "INVALID_BINDING");
     if (this.options.production) {
       if (
@@ -640,7 +645,9 @@ export class CanonicalChannels {
         }
         validateChannelPresentation(version, translations);
         const binding: ChannelBinding = {
-          ...(source.runtime_placement ? { runtime_placement: source.runtime_placement } : {}),
+          ...(source.runtime_placement
+            ? { runtime_placement: source.runtime_placement }
+            : {}),
           id: this.options.control.options.newId(),
           name: source.name,
           channel: source.channel,
@@ -1347,7 +1354,8 @@ export class CanonicalChannels {
       locale: ChannelLocale;
       sequence: number;
       sent_at: number;
-      phone: string;
+      phone?: string;
+      provider_user?: string;
       input?: ChannelInput;
       reply_to?: string;
     },
@@ -1360,7 +1368,10 @@ export class CanonicalChannels {
       publication.binding.local_active ||
       publication.binding.sandbox_test_routing ||
       !publication.binding.account_id ||
-      !/^\+[1-9][0-9]{7,14}$/.test(source.phone)
+      (source.phone !== undefined &&
+        !/^\+[1-9][0-9]{7,14}$/.test(source.phone)) ||
+      (!source.phone &&
+        !/^[A-Z]{2}\.[A-Za-z0-9]{1,128}$/.test(source.provider_user ?? ""))
     )
       reject(403, "NATIVE_EXECUTION_DENIED");
     return this.#turn(
@@ -1376,7 +1387,7 @@ export class CanonicalChannels {
       undefined,
       source.reply_to,
       undefined,
-      source.phone.slice(1),
+      source.phone?.slice(1),
     );
   }
   async #authorized(actor: ControlIdentity, appId: string, sessionId: string) {
