@@ -273,6 +273,7 @@ export function createMetaWorkflowRuntime(options: {
       runtimes.get(binding)?.runtime ?? fail(403, "NATIVE_EXECUTION_DENIED"),
     authorize: async (candidate, work, admitted) => {
       if (!candidate.binding.account_id) return fail(403, "NATIVE_EXECUTION_DENIED");
+      const originalFence = turnAuthorization.getStore();
       const item = connections.find(
         (item) => item.binding_id === candidate.binding.id,
       ) ?? await options.managed?.connection({
@@ -280,15 +281,16 @@ export function createMetaWorkflowRuntime(options: {
         applicationId: candidate.application_id,
         connectionId: candidate.binding.account_id,
       });
-      if (!item || digest(await publication(item)) !== digest(candidate))
-        return fail(403, "NATIVE_EXECUTION_DENIED");
-      const currentFence = executionFence(item);
-      const originalFence = turnAuthorization.getStore();
-      if (currentFence && (!originalFence ||
+      const currentFence = item ? executionFence(item) : undefined;
+      if (originalFence && (!currentFence ||
         originalFence.source !== currentFence.source ||
         originalFence.provider_connection_id !== currentFence.provider_connection_id ||
         originalFence.provider_revision !== currentFence.provider_revision ||
         originalFence.configuration_digest !== currentFence.configuration_digest))
+        return fail(409, "META_WORKFLOW_EXECUTION_CHANGED");
+      if (!item || digest(await publication(item)) !== digest(candidate))
+        return fail(403, "NATIVE_EXECUTION_DENIED");
+      if (currentFence && !originalFence)
         return fail(409, "META_WORKFLOW_EXECUTION_CHANGED");
       await credential(item);
       return production.executeApprovedPublication(

@@ -220,7 +220,7 @@ export class MetaWorkflowWorker {
                   await lock.query(
                     `UPDATE servinexa_meta_workflow_queue SET state=$6,code=$7,due_at=$8
                     WHERE app_slot=$1 AND tenant_id=$2 AND application_id=$3 AND connection_id=$4 AND event_key=$5
-                      AND (state='pending' OR (state='quarantined' AND code='META_WORKFLOW_EXECUTION_CHANGED' AND $6<>'pending'))`,
+                      AND (state='pending' OR (state='quarantined' AND code='META_WORKFLOW_EXECUTION_CHANGED' AND $6='blocked'))`,
                     [
                       ...scope,
                       row.event_key,

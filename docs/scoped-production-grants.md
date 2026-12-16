@@ -285,6 +285,10 @@ Cancelled claimed turns use the native store's abandonment proof before releasin
 the peer: only a released, unstarted preparation may be abandoned. An advanced
 session or uncertain prepared/pending turn instead becomes durably blocked for
 recovery. Ordinary input and restored approval alone do not release that fence.
+Missing or replaced originally fenced connections are classified as cancelled
+before generic native authorization rejection, including while a grant remains
+revoked. Later terminal/expiry handling preserves an existing cancellation row's
+reason and due time; only a required recovery transition may advance it to blocked.
 With scoped activation enabled, the same sender may explicitly send `START`,
 `RESTART` or `RECOMMENCER` to restart a **proven completed** cancelled turn:
 current exact-publication admission must succeed, the old claim must be released,

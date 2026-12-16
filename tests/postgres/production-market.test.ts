@@ -839,6 +839,8 @@ describe("owned PostgreSQL workspace market and managed Production integration",
   it.each([
     ["revoke/reapprove", "START"],
     ["revoke/reapprove", "hello"],
+    ["revoke/authorize/reapprove", "START"],
+    ["revoke/authorize/reapprove", "hello"],
     ["suspend/resume", "START"],
     ["suspend/resume", "hello"],
   ] as const)(
@@ -851,29 +853,35 @@ describe("owned PostgreSQL workspace market and managed Production integration",
       const authorize = runtime.port.authorize;
       const gate = Promise.withResolvers<void>();
       let reached = false;
+      let failure: unknown;
       runtime.port.authorize = async (publication, work, admitted) => {
         reached = true;
         await gate.promise;
-        return authorize(publication, work, admitted);
+        try { return await authorize(publication, work, admitted); }
+        catch (error) { failure = error; throw error; }
       };
       const running = worker.runOnce();
       try {
         await expect.poll(() => reached, {timeout: 2500, interval: 10}).toBe(true);
         expect(await count("runtime_conversations")).toBe(0);
         expect(await count("connect_channel_sessions")).toBe(0);
-        if (change === "revoke/reapprove") {
+        if (change !== "suspend/resume") {
           expect((await grant(item, {expected_revision: 1}, "revoke")).json()).toMatchObject({outcome: "revoked"});
-          expect((await grant(item, {expected_revision: 2}, "approve")).json()).toMatchObject({outcome: "active"});
+          if (change === "revoke/reapprove")
+            expect((await grant(item, {expected_revision: 2}, "approve")).json()).toMatchObject({outcome: "active"});
         } else {
           expect((await suspension("suspended", 0)).statusCode).toBe(200);
           expect((await suspension("active", 1)).statusCode).toBe(200);
         }
-        expect(await assertAdmitted(item)).toBe("admitted");
+        if (change === "revoke/authorize/reapprove")
+          await expect(assertAdmitted(item)).rejects.toMatchObject({code: "PRODUCTION_NOT_ALLOWED"});
+        else expect(await assertAdmitted(item)).toBe("admitted");
       } finally {
         gate.resolve();
         try { await running; }
         finally { runtime.port.authorize = authorize; }
       }
+      expect(failure).toMatchObject({code: "META_WORKFLOW_EXECUTION_CHANGED"});
       expect(sends).toEqual([]);
       for (const table of [
         "runtime_conversations", "runtime_turns", "connect_channel_sessions",
@@ -885,6 +893,8 @@ describe("owned PostgreSQL workspace market and managed Production integration",
         .toEqual([{response: null, abandoned: true, lease_until: 0}]);
       expect((await fixture.pool.query("SELECT pending_message FROM servinexa_meta_workflow_peers")).rows)
         .toEqual([{pending_message: null}]);
+      if (change === "revoke/authorize/reapprove")
+        expect((await grant(item, {expected_revision: 2}, "approve")).json()).toMatchObject({outcome: "active"});
       time += 10;
       await receive(item, followup);
       expect(await worker.runOnce()).toMatchObject({processed: 1, accepted: 1});
@@ -895,6 +905,53 @@ describe("owned PostgreSQL workspace market and managed Production integration",
           {state: "quarantined", code: "META_WORKFLOW_EXECUTION_CHANGED"},
           {state: "done", code: null},
         ]);
+    },
+  );
+
+  it.each(["revoke/reapprove", "suspend/resume"] as const)(
+    "preserves the original durable cancellation when a selected turn expires after %s",
+    async (change) => {
+      await approved();
+      const item = await candidate();
+      expect((await grant(item)).json()).toMatchObject({outcome: "active"});
+      const original = await managed.connection({
+        tenantId: "default", applicationId: item.target.application_id, connectionId: item.account.connectionId,
+      });
+      await receive(item);
+      const publication = runtime.publication;
+      const gate = Promise.withResolvers<void>();
+      let reached = false, failure: unknown;
+      runtime.publication = async (connection) => {
+        reached = true;
+        await gate.promise;
+        try { return await publication(connection); }
+        catch (error) { failure = error; throw error; }
+      };
+      const running = worker.runOnce();
+      let cancelled: unknown;
+      try {
+        await expect.poll(() => reached, {timeout: 2500, interval: 10}).toBe(true);
+        if (change === "revoke/reapprove") {
+          expect((await grant(item, {expected_revision: 1}, "revoke")).json()).toMatchObject({outcome: "revoked"});
+          expect((await grant(item, {expected_revision: 2}, "approve")).json()).toMatchObject({outcome: "active"});
+        } else {
+          expect((await suspension("suspended", 0)).statusCode).toBe(200);
+          expect((await suspension("active", 1)).statusCode).toBe(200);
+        }
+        cancelled = (await fixture.pool.query("SELECT * FROM servinexa_meta_workflow_queue")).rows;
+        expect(cancelled).toMatchObject([{state: "quarantined", code: "META_WORKFLOW_EXECUTION_CHANGED"}]);
+        time = original!.expires_at;
+      } finally {
+        gate.resolve();
+        try { await running; }
+        finally { runtime.publication = publication; }
+      }
+      expect(failure).toMatchObject({code: "META_WORKFLOW_APPROVAL_EXPIRED"});
+      expect((await fixture.pool.query("SELECT * FROM servinexa_meta_workflow_queue")).rows).toEqual(cancelled);
+      expect(sends).toEqual([]);
+      for (const table of ["runtime_conversations", "connect_channel_sessions", "servinexa_meta_workflow_events",
+        "servinexa_meta_workflow_outbox", "servinexa_managed_meta_work"])
+        expect(await count(table)).toBe(0);
     },
   );
 
