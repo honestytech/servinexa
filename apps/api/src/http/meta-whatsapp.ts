@@ -4,21 +4,14 @@ import { ControlRejected } from "../application/control-plane.js";
 import {
   decodeMetaEnvelope,
   metaFail,
-  metaObject,
   type MetaConnection,
   type MetaSecretResolver,
 } from "../application/meta-whatsapp.js";
 import type { PostgresMetaStore } from "../infrastructure/meta-whatsapp-store.js";
-
-const equal = (left: string, right: string) => {
-  const a = createHmac("sha256", "servinexa.meta.verification")
-    .update(left)
-    .digest();
-  const b = createHmac("sha256", "servinexa.meta.verification")
-    .update(right)
-    .digest();
-  return timingSafeEqual(a, b);
-};
+import {
+  equalMetaToken,
+  metaWebhookChallenge,
+} from "./meta-webhook-challenge.js";
 async function appSecret(
   connections: MetaConnection[],
   secrets: MetaSecretResolver,
@@ -29,7 +22,10 @@ async function appSecret(
       secrets.resolve(connection, connection.secrets[kind]),
     ),
   );
-  if (!values.length || values.some((value) => !equal(value, values[0]!)))
+  if (
+    !values.length ||
+    values.some((value) => !equalMetaToken(value, values[0]!))
+  )
     return metaFail(503, "META_APP_CONFIGURATION_CONFLICT");
   return values[0]!;
 }
@@ -58,18 +54,10 @@ export function registerNativeMeta(
       path,
       async (request, reply) => {
         const connections = await store.connections(request.params.appSlot);
-        const query = metaObject(request.query);
-        const token = query["hub.verify_token"],
-          challenge = query["hub.challenge"];
-        if (
-          query["hub.mode"] !== "subscribe" ||
-          typeof token !== "string" ||
-          token.length > 4096 ||
-          typeof challenge !== "string" ||
-          !/^[A-Za-z0-9_-]{1,512}$/.test(challenge) ||
-          !equal(token, await appSecret(connections, secrets, "verify_token"))
-        )
-          metaFail(403, "META_VERIFICATION_DENIED");
+        const challenge = metaWebhookChallenge(
+          request.query,
+          await appSecret(connections, secrets, "verify_token"),
+        );
         return reply
           .header("cache-control", "no-store")
           .type("text/plain")

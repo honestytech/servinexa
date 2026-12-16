@@ -16,6 +16,7 @@ import { verifyRuntimeIndexSchema } from "./runtime-index-schema.js";
 import { verifyCommercialOnboardingSchema } from "../infrastructure/commercial-onboarding-schema.js";
 import { verifySandboxHttpSchema } from "./sandbox-http-schema.js";
 import { verifyProviderSchema } from "./provider-schema.js";
+import { verifyMetaWebhookSchema } from "../infrastructure/meta-webhook-ingress.js";
 
 async function main() {
   const selected =
@@ -65,8 +66,13 @@ async function main() {
       await verifyCommercialOnboardingSchema(pool);
     if (selected.mode === "production" && selected.config.sandboxHttp)
       await verifySandboxHttpSchema(pool, selected.config.sandboxHttp.key);
-    if (selected.mode === "production" && selected.config.providerOnboarding)
+    if (
+      selected.mode === "production" &&
+      (selected.config.providerOnboarding || selected.config.metaWebhookIngress)
+    )
       await verifyProviderSchema(pool, selected.config.executionKey);
+    if (selected.mode === "production" && selected.config.metaWebhookIngress)
+      await verifyMetaWebhookSchema(pool, selected.config.executionKey);
     app =
       selected.mode === "production"
         ? createProductionPlatform(pool, selected.config).app
@@ -113,9 +119,15 @@ async function main() {
           await verifySandboxHttpSchema(pool, selected.config.sandboxHttp.key);
         if (
           selected.mode === "production" &&
-          selected.config.providerOnboarding
+          (selected.config.providerOnboarding ||
+            selected.config.metaWebhookIngress)
         )
           await verifyProviderSchema(pool, selected.config.executionKey);
+        if (
+          selected.mode === "production" &&
+          selected.config.metaWebhookIngress
+        )
+          await verifyMetaWebhookSchema(pool, selected.config.executionKey);
         return {
           status: "ok",
           mode: selected.mode,

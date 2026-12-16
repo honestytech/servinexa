@@ -1,0 +1,14 @@
+# Shared own/partner account inbox only; no workflow or outbound worker.
+services:
+  api:
+    environment:
+      SERVINEXA_META_WEBHOOK: durable_ingress
+      SERVINEXA_META_WEBHOOK_APPROVED: ${DEPLOY_ID:?Retain the immutable deployment identity}
+      SERVINEXA_META_WEBHOOK_CONFIG_FILE: /run/servinexa/meta-webhook.json
+    volumes:
+      - type: bind
+        source: ${SERVINEXA_META_WEBHOOK_CONFIG_HOST:?Select an approved protected shared webhook configuration}
+        target: /run/servinexa/meta-webhook.json
+        read_only: true
+        bind:
+          create_host_path: false

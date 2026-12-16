@@ -55,6 +55,14 @@ permission to inspect or export real customer records for UAT.
 
 ## Controls and activation boundaries
 
+The optional [shared Meta callback](meta-webhook-setup.md) supports separate
+verification-only and durable own/partner account inbox modes. Neither is
+installed by this source change. Durable ingress requires separately approved
+additive schema provisioning, protected tenant/account mappings and the exact
+Nginx callback exception. Neither mode starts a workflow or outbound worker;
+production release, account subscription and privacy/processing approvals remain
+separate.
+
 The optional controls below remain disabled in the accepted installation.
 The separately approved operator-only WhatsApp App Review sender is the exception,
 documented under [Accepted installation](#accepted-installation). The release

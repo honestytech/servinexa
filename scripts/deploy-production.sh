@@ -12,6 +12,8 @@ Usage: bash scripts/deploy-production.sh status|deploy|rollback [OPTIONS]
   --public-homepage     Require public UI without Basic auth and protected APIs
   --whatsapp-review-config PATH  Explicitly enable the operator review tool with a protected file
   --meta-review-config PATH      Explicitly enable the isolated password review sandbox
+  --meta-webhook-config PATH     Enable callback verification only; message ingress stays inactive
+  --meta-webhook-ingress-config PATH  Enable the approved durable own/partner inbox; no sends
   --dry-run             Validate configuration and print commands without mutations
 
 Production-only: Google authentication, retained images and existing storage.
@@ -24,11 +26,11 @@ action="${1:-}"
 if [[ "$action" == --help || "$action" == -h ]]; then usage; exit 0; fi
 [[ $# -gt 0 ]] || { usage; exit 1; }
 shift
-env_file="$root/.env.servinexa" version="" confirmation="" review_config="" meta_review_config=""
+env_file="$root/.env.servinexa" version="" confirmation="" review_config="" meta_review_config="" meta_webhook_config="" meta_webhook_ingress_config=""
 backup=false dry_run=false public_homepage=false
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --env-file|--version|--confirm-project|--whatsapp-review-config|--meta-review-config)
+    --env-file|--version|--confirm-project|--whatsapp-review-config|--meta-review-config|--meta-webhook-config|--meta-webhook-ingress-config)
       [[ $# -ge 2 && -n "$2" && "$2" != --* ]] || fail "Missing option value."
       case "$1" in
         --env-file) env_file="$2" ;;
@@ -36,6 +38,8 @@ while [[ $# -gt 0 ]]; do
         --confirm-project) confirmation="$2" ;;
         --whatsapp-review-config) review_config="$2" ;;
         --meta-review-config) meta_review_config="$2" ;;
+        --meta-webhook-config) meta_webhook_config="$2" ;;
+        --meta-webhook-ingress-config) meta_webhook_ingress_config="$2" ;;
       esac
       shift 2 ;;
     --backup-confirmed) backup=true; shift ;;
@@ -122,6 +126,19 @@ if [[ -n "$meta_review_config" ]]; then
   export SERVINEXA_META_REVIEW_CONFIG_HOST="$meta_review_config"
   compose+=(-f "$root/compose.gcp.meta-review.yml")
 fi
+if [[ -n "$meta_webhook_config" ]]; then
+  [[ -z "$meta_webhook_ingress_config" ]] || fail "Choose one Meta webhook mode."
+  [[ "$meta_webhook_config" == /* ]] || fail "Select an absolute protected webhook configuration."
+  protected "$meta_webhook_config"
+  export SERVINEXA_META_WEBHOOK_CONFIG_HOST="$meta_webhook_config"
+  compose+=(-f "$root/compose.gcp.meta-webhook.yml")
+fi
+if [[ -n "$meta_webhook_ingress_config" ]]; then
+  [[ "$meta_webhook_ingress_config" == /* ]] || fail "Select an absolute protected shared webhook configuration."
+  protected "$meta_webhook_ingress_config"
+  export SERVINEXA_META_WEBHOOK_CONFIG_HOST="$meta_webhook_ingress_config"
+  compose+=(-f "$root/compose.gcp.meta-webhook-ingress.yml")
+fi
 "${compose[@]}" config --quiet >/dev/null 2>&1 || fail "Invalid production composition."
 run() {
   if [[ "$dry_run" == true ]]; then printf '[dry-run]'; printf ' %q' "$@"; printf '\n'
@@ -147,6 +164,10 @@ if [[ "$dry_run" == false ]]; then
 fi
 run docker volume inspect "$POSTGRES_VOLUME"
 for service in api studio operator; do run docker image inspect "servinexa-$service:$version"; done
+if [[ -n "$meta_webhook_ingress_config" ]]; then
+  run "${compose[@]}" run --rm -T --no-deps --pull never api node --input-type=module -e \
+    "import{Pool}from'pg';import{productionConfig}from'./dist/config/production.js';import{verifyProviderSchema}from'./dist/bootstrap/provider-schema.js';import{verifyMetaWebhookSchema}from'./dist/infrastructure/meta-webhook-ingress.js';const c=productionConfig(process.env),p=new Pool(c.database);try{await verifyProviderSchema(p,c.executionKey);await verifyMetaWebhookSchema(p,c.executionKey)}finally{await p.end()}"
+fi
 run "${compose[@]}" run --rm -T --no-deps --pull never api node --input-type=module -e \
   "import{Pool}from'pg';import{productionConfig,productionKeyDigest}from'./dist/config/production.js';import{verifyDeploymentSchema}from'./dist/bootstrap/schema.js';import{verifyGoogleSchema}from'./dist/bootstrap/google-schema.js';import{verifyProductionSchema}from'./dist/bootstrap/production-schema.js';const c=productionConfig(process.env),p=new Pool(c.database);try{await verifyDeploymentSchema(p,c.deployment,productionKeyDigest(c));await verifyGoogleSchema(p);await verifyProductionSchema(p);if(c.sandboxLimits)await(await import('./dist/bootstrap/sandbox-schema.js')).verifySandboxSchema(p);if(c.runtimeIndexesRequired)await(await import('./dist/bootstrap/runtime-index-schema.js')).verifyRuntimeIndexSchema(p);if(c.phoneVerification)await(await import('./dist/bootstrap/phone-verification-schema.js')).verifyPhoneVerificationSchema(p,c.executionKey);if(c.billing)await(await import('./dist/bootstrap/billing-schema.js')).verifyBillingSchema(p);if(c.commercialOnboarding)await(await import('./dist/infrastructure/commercial-onboarding-schema.js')).verifyCommercialOnboardingSchema(p);if(c.whatsAppReview)await(await import('./dist/bootstrap/whatsapp-review-schema.js')).verifyWhatsAppReviewSchema(p);if(c.metaReview)await(await import('./dist/bootstrap/meta-review-schema.js')).verifyMetaReviewSchema(p)}finally{await p.end()}"
 run "${compose[@]}" up -d --no-deps --no-build --pull never api studio operator

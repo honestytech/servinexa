@@ -222,6 +222,12 @@ try {
                                             "tests/postgres/sandbox-limits.test.ts",
                                           ]
                                         : [];
+    if (process.argv.includes("--meta-webhook"))
+      selected.splice(
+        0,
+        selected.length,
+        "tests/postgres/meta-webhook.test.ts",
+      );
     if (!selected.length || process.argv.includes("--privacy"))
       retentionFixture = await createOwnedRetentionCluster();
     const tests = spawnSync(
@@ -252,6 +258,7 @@ try {
     if (
       !process.argv.includes("--private-demo") &&
       !process.argv.includes("--whatsapp-review") &&
+      !process.argv.includes("--meta-webhook") &&
       !process.argv.includes("--privacy")
     ) {
       const reference = spawnSync(
