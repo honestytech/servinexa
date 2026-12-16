@@ -247,10 +247,16 @@ export function createMetaWorkflowRuntime(options: {
     return runtime;
   };
   for (const item of connections) runtimeFor(item);
-  const executionFence = (item: MetaWorkflowConnection): ProductionExecutionFence | undefined =>
-    options.managed && !connections.some((source) => source.provider_connection_id === item.provider_connection_id)
-      ? {provider_connection_id: item.provider_connection_id, provider_revision: item.provider_revision, configuration_digest: digest(item)}
-      : undefined;
+  const executionFence = (item: MetaWorkflowConnection): ProductionExecutionFence | undefined => {
+    const fixed = connections.some((source) => source.provider_connection_id === item.provider_connection_id);
+    if (fixed ? !production.scopedAdmission : !options.managed) return undefined;
+    return {
+      ...(fixed ? {source: "static" as const} : {}),
+      provider_connection_id: item.provider_connection_id,
+      provider_revision: item.provider_revision,
+      configuration_digest: digest(item),
+    };
+  };
   const port: NonNullable<ChannelsOptions["production"]>["nativeWhatsApp"] = {
     validateCandidate: async (tenant, application, connection) => {
       const row = (
@@ -279,6 +285,7 @@ export function createMetaWorkflowRuntime(options: {
       const currentFence = executionFence(item);
       const originalFence = turnAuthorization.getStore();
       if (currentFence && (!originalFence ||
+        originalFence.source !== currentFence.source ||
         originalFence.provider_connection_id !== currentFence.provider_connection_id ||
         originalFence.provider_revision !== currentFence.provider_revision ||
         originalFence.configuration_digest !== currentFence.configuration_digest))

@@ -32,6 +32,7 @@ export function createScopedActivation(options: {
   ) : undefined;
   const authority = new PostgresProductionGrantAuthority({
     pool, catalog, staticConnections: config.metaWorkflow?.connections ?? [], clock, revalidate,
+    ...(config.metaWorkflow ? {staticAppSlot: config.metaWebhookIngress!.appSlot} : {}),
     ...(managed ? {managed: {configuration: config.managedMeta!, registry: managed}} : {}),
   });
   const grants = new ScopedProductionGrantService(
@@ -73,6 +74,7 @@ export function createScopedActivation(options: {
   ) : undefined;
   return {
     grants, markets, managed, onboarding,
-    admission: scopedProductionAdmission(grants, options.legacy, (actor, client) => revalidate(actor, client), managed),
+    admission: scopedProductionAdmission(grants, options.legacy, (actor, client) => revalidate(actor, client), managed,
+      config.metaWorkflow ? {appSlot: config.metaWebhookIngress!.appSlot, connections: config.metaWorkflow.connections} : undefined),
   };
 }

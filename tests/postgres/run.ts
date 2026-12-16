@@ -239,6 +239,7 @@ try {
     if (process.argv.includes("--scoped-activation"))
       selected.splice(0, selected.length,
         "tests/postgres/scoped-production-grants.test.ts",
+        "tests/postgres/static-meta-authority.test.ts",
         "tests/postgres/meta-onboarding.test.ts",
         "tests/postgres/provider-onboarding.test.ts",
         "tests/postgres/managed-meta.test.ts",

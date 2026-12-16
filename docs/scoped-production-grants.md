@@ -248,6 +248,16 @@ so concurrent work cannot escape cancellation. Active routing cannot be rebound
 to another binding without an explicit pause/revocation. Unknown sends and
 immutable history are never rewritten or automatically retried.
 
+With scoped activation enabled, static Meta turns also retain their original
+full protected approval digest, including approval reference and timestamps.
+Admission validates it against the exact configured tenant/app/binding/publication
+and checks that an executing input is still pending under the shared grant guard.
+Static grant changes and workspace suspension/resume transactionally quarantine
+old pending inputs and fail queued replies, even without managed routing enabled.
+Reapproval or resume cannot revive that work; unknown sends remain untouched.
+Feature-disabled static execution retains its legacy path and does not require
+managed-registry or scoped-grant schema.
+
 These are bounded-data-access foundations, not measured evidence for a million
 concurrent customers or an availability guarantee. Capacity, fairness and recovery
 must be measured with owned fixtures before making service commitments. No new

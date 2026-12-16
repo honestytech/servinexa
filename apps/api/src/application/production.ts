@@ -64,6 +64,7 @@ export interface ProductionRepository {
 }
 export type ProductionAdmission = "new_conversation" | "admitted_conversation";
 export interface ProductionExecutionFence {
+  source?: "static";
   provider_connection_id: string;
   provider_revision: number;
   configuration_digest: string;

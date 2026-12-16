@@ -434,7 +434,8 @@ export class MetaWorkflowWorker {
         pending.claim,
         canonicalJson(payload),
         async (client) => {
-          if (runtime.executionFence(item)) {
+          const fence = runtime.executionFence(item);
+          if (fence && fence.source !== "static") {
             const current = await this.options.managed?.connection({
               tenantId: item.tenant_id, applicationId: item.application_id, connectionId: item.provider_connection_id,
             }, client);

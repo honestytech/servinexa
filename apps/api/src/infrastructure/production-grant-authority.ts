@@ -23,6 +23,7 @@ export class PostgresProductionGrantAuthority implements ScopedProductionGrantAu
     pool: Pool;
     catalog: CommercialMarketPolicyCatalog;
     staticConnections: readonly MetaWorkflowConnection[];
+    staticAppSlot?: string;
     managed?: {configuration: ManagedMetaConfiguration; registry: PostgresManagedMetaRegistry};
     revalidate(actor: ControlIdentity, client?: PoolClient): Promise<void>;
     clock(): number;
@@ -187,14 +188,46 @@ export class PostgresProductionGrantAuthority implements ScopedProductionGrantAu
     return (await this.resolved(target, tx)).context;
   }
   async commitWorkspaceSuspension(suspension: {tenant_id: string}, tx: ScopedGrantTransaction) {
+    if (this.options.staticConnections.length)
+      await this.invalidateStatic(clientFor(tx.authority), suspension.tenant_id);
     await this.options.managed?.registry.invalidateWorkspace(clientFor(tx.authority), suspension.tenant_id);
+  }
+  private async invalidateStatic(client: PoolClient, tenant: string, item?: MetaWorkflowConnection) {
+    const slot = this.options.staticAppSlot;
+    if (!slot) return fail("META_WORKFLOW_EXECUTION_SCOPE_REQUIRED");
+    const connections = item ? [item] : this.options.staticConnections
+      .filter((source) => source.tenant_id === tenant)
+      .sort((a, b) => a.application_id.localeCompare(b.application_id) ||
+        a.provider_connection_id.localeCompare(b.provider_connection_id));
+    // Static ingress holds these rows FOR SHARE until its queue insert commits.
+    for (const connection of connections) await client.query(
+      `SELECT id FROM servinexa_provider_connections
+       WHERE tenant_id=$1 AND application_id=$2 AND id=$3 FOR UPDATE`,
+      [tenant, connection.application_id, connection.provider_connection_id],
+    );
+    const scope = item ? [slot, tenant, item.application_id, item.provider_connection_id] : [slot, tenant];
+    const where = "app_slot=$1 AND tenant_id=$2" +
+      (item ? " AND application_id=$3 AND connection_id=$4" : "");
+    await client.query(
+      `UPDATE servinexa_meta_workflow_queue SET state='quarantined',code='META_WORKFLOW_EXECUTION_CHANGED'
+       WHERE ${where} AND state='pending'`, scope,
+    );
+    await client.query(
+      `UPDATE servinexa_meta_workflow_outbox SET state='failed',code='META_WORKFLOW_EXECUTION_CHANGED'
+       WHERE ${where} AND state='queued'`, scope,
+    );
   }
   async commitGrant(grant: ScopedProductionGrant, tx: ScopedGrantTransaction) {
     const managed = this.options.managed;
-    if (!managed || this.options.staticConnections.some((item) =>
-      item.tenant_id === grant.tenant_id && item.application_id === grant.application_id && item.binding_id === grant.binding_id))
-      return;
     const client = clientFor(tx.authority);
+    const fixed = this.options.staticConnections.find((item) =>
+      item.tenant_id === grant.tenant_id && item.application_id === grant.application_id &&
+      item.binding_id === grant.binding_id && item.version_id === grant.publication_id);
+    if (fixed) {
+      await this.invalidateStatic(client, grant.tenant_id, fixed);
+      return;
+    }
+    if (!managed) return;
     if (grant.state !== "active") {
       await managed.registry.revoke(client, grant);
       return;
