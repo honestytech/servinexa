@@ -813,9 +813,11 @@ describe("durable onboarding credential commit", () => {
     });
     expect(writer.commitVerified).toHaveBeenCalledTimes(1);
     expect(statements.at(-1)).toBe("COMMIT");
-    expect(statements.some((sql) => sql.includes("phase='connected'"))).toBe(
-      true,
-    );
+    expect(
+      statements.some((sql) =>
+        sql.includes("SET phase='connected',encrypted_credential=NULL"),
+      ),
+    ).toBe(true);
   });
 });
 describe("approved disabled-by-default configuration", () => {

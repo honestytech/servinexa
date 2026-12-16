@@ -407,6 +407,40 @@ describe("owned PostgreSQL workspace market and managed Production integration",
     expect(await count("runtime_conversations")).toBe(1);
   });
 
+  it("blocks stored managed Graph pins after template rotation until explicit reapproval replaces the binding", async () => {
+    await approved();
+    const item = await candidate();
+    expect((await grant(item)).json()).toMatchObject({outcome: "active", grant: {revision: 1}});
+    const scope = {
+      tenantId: item.target.tenant_id, applicationId: item.target.application_id,
+      connectionId: item.account.connectionId,
+    };
+    const original = await managed.connection(scope);
+    expect(original?.graph_addresses).toEqual(["157.240.1.1"]);
+    expect(await assertAdmitted(item)).toBe("admitted");
+    throttled = true;
+    await receive(item);
+    expect(await worker.runOnce()).toMatchObject({processed: 1});
+    expect(sends).toHaveLength(1);
+    config.managedMeta!.graph_addresses = ["157.240.1.2"];
+    expect((await managed.connection(scope))?.graph_addresses).toEqual(["157.240.1.1"]);
+    await expect(assertAdmitted(item)).rejects.toMatchObject({code: "PRODUCTION_NOT_ALLOWED"});
+    time += 10;
+    throttled = false;
+    await worker.runOnce();
+    expect(sends).toHaveLength(1);
+    expect((await grant(item, {expected_revision: 1}, "approve")).json())
+      .toMatchObject({outcome: "active", grant: {revision: 2}});
+    const renewed = await managed.connection(scope);
+    expect(renewed?.graph_addresses).toEqual(["157.240.1.2"]);
+    expect(digest(renewed)).not.toBe(digest(original));
+    expect(await assertAdmitted(item)).toBe("admitted");
+    expect((await fixture.pool.query("SELECT state FROM servinexa_meta_workflow_outbox")).rows)
+      .toEqual([{state: "failed"}]);
+    await receive(item, "START");
+    expect(await worker.runOnce()).toMatchObject({processed: 1, accepted: 1});
+    expect(sends).toHaveLength(2);
+  });
   it("resolves an approved workspace qualification against a static workflow's region without managed configuration", async () => {
     await approved();
     const item = await candidate();

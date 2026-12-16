@@ -68,6 +68,16 @@ const migration = () =>
     ),
     "utf8",
   );
+const retentionMigration = () =>
+  readFileSync(
+    new URL(
+      "../../migrations/meta-onboarding/0002_credential_retention.sql",
+      import.meta.url,
+    ),
+    "utf8",
+  );
+const retentionDigest = () =>
+  createHash("sha256").update(retentionMigration()).digest("hex");
 const digests = (key: Uint8Array) => ({
   schema: createHash("sha256").update(migration()).digest("hex"),
   key: createHash("sha256")
@@ -75,7 +85,7 @@ const digests = (key: Uint8Array) => ({
     .update(key)
     .digest("hex"),
 });
-export async function verifyMetaOnboardingSchema(
+async function verifyBaseSchema(
   pool: Pick<Pool, "query">,
   key: Uint8Array,
 ) {
@@ -93,12 +103,26 @@ export async function verifyMetaOnboardingSchema(
     "SELECT id,tenant_id,application_id,actor_id,configuration_digest,state_digest,code_digest,idempotency_key,phase,created_at,expires_at,assets,encrypted_credential FROM servinexa_meta_onboarding LIMIT 0",
   );
 }
+async function verifyRetentionSchema(pool: Pick<Pool, "query">) {
+  const result = await pool.query(
+    "SELECT digest FROM servinexa_meta_onboarding_retention_metadata WHERE singleton=true",
+  );
+  if (result.rows.length !== 1 || result.rows[0].digest !== retentionDigest())
+    onboardingFail(503, "META_ONBOARDING_SCHEMA_NOT_APPROVED");
+}
+export async function verifyMetaOnboardingSchema(
+  pool: Pick<Pool, "query">,
+  key: Uint8Array,
+) {
+  await verifyBaseSchema(pool, key);
+  await verifyRetentionSchema(pool);
+}
 export async function provisionMetaOnboardingSchema(
   pool: Pool,
   key: Uint8Array,
   approval: string,
 ) {
-  if (key.length !== 32 || approval !== "meta-onboarding-additive-v1")
+  if (key.length !== 32 || approval !== "meta-onboarding-additive-v2")
     throw new Error(
       "Explicit additive Meta onboarding schema approval required",
     );
@@ -116,13 +140,26 @@ export async function provisionMetaOnboardingSchema(
         "SELECT to_regclass('servinexa_meta_onboarding_metadata') marker",
       )
     ).rows[0].marker;
-    if (marker) await verifyMetaOnboardingSchema(client, key);
+    if (marker) await verifyBaseSchema(client, key);
     else {
       await client.query(migration());
       const expected = digests(key);
       await client.query(
         "INSERT INTO servinexa_meta_onboarding_metadata VALUES(true,$1,$2)",
         [expected.schema, expected.key],
+      );
+    }
+    const retention = (
+      await client.query(
+        "SELECT to_regclass('servinexa_meta_onboarding_retention_metadata') marker",
+      )
+    ).rows[0].marker;
+    if (retention) await verifyRetentionSchema(client);
+    else {
+      await client.query(retentionMigration());
+      await client.query(
+        "INSERT INTO servinexa_meta_onboarding_retention_metadata VALUES(true,$1)",
+        [retentionDigest()],
       );
     }
     await client.query("COMMIT");
@@ -297,8 +334,21 @@ export class PostgresMetaOnboardingRepository implements MetaOnboardingRepositor
       { token, assets },
     );
     const result = await this.query(
-      `UPDATE servinexa_meta_onboarding
-      SET phase='subscription_claimed',assets=$6,encrypted_credential=$7 WHERE ${where} AND phase='exchange_claimed'`,
+      // Share the application fence with offboarding so a late exchange cannot restore a swept token.
+      `WITH active_application AS MATERIALIZED (
+        SELECT id FROM studio_applications
+        WHERE tenant_id=$1 AND id=$2
+          AND document::jsonb->>'id'=$2
+          AND document::jsonb->>'tenant_id'=$1
+          AND document::jsonb->>'status'='active'
+          AND COALESCE(document::jsonb->>'environment','production')='production'
+          AND COALESCE(document::jsonb->'offboarding','null'::jsonb)='null'::jsonb
+        FOR SHARE
+      )
+      UPDATE servinexa_meta_onboarding
+      SET phase='subscription_claimed',assets=$6,encrypted_credential=$7
+      WHERE ${where} AND phase='exchange_claimed'
+        AND EXISTS(SELECT 1 FROM active_application)`,
       [...values(binding, id), JSON.stringify(assets), encrypted],
     );
     if (result.rowCount !== 1)
@@ -410,7 +460,8 @@ export class PostgresMetaOnboardingRepository implements MetaOnboardingRepositor
       }
       if (!terminal) {
         await client.query(
-          `UPDATE servinexa_meta_onboarding SET phase='connected' WHERE ${where}`,
+          `UPDATE servinexa_meta_onboarding
+           SET phase='connected',encrypted_credential=NULL WHERE ${where}`,
           values(binding, id),
         );
       }

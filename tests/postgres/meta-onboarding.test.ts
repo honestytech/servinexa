@@ -1,4 +1,4 @@
-import { createDecipheriv, hkdfSync, randomBytes } from "node:crypto";
+import { createDecipheriv, createHash, hkdfSync, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { Pool } from "pg";
 import {
@@ -20,6 +20,7 @@ import {
   verifyMetaOnboardingSchema,
   type MetaOnboardingConnectionWriter,
   metaOnboardingCryptography,
+  metaOnboardingCredentialScope,
 } from "../../apps/api/src/infrastructure/meta-onboarding.js";
 import { MetaProtection } from "../../apps/api/src/infrastructure/meta-graph.js";
 import {
@@ -114,7 +115,7 @@ describe("owned PostgreSQL customer Meta onboarding claims", () => {
     await provisionMetaOnboardingSchema(
       pool,
       key,
-      "meta-onboarding-additive-v1",
+      "meta-onboarding-additive-v2",
     );
     await pool.query("INSERT INTO customers VALUES($1,$2)", [
       binding.tenantId,
@@ -305,7 +306,16 @@ describe("owned PostgreSQL customer Meta onboarding claims", () => {
     ).toEqual([{ connection_id: f.session.id }]);
     expect(await f.store.get(binding, f.session.id)).toMatchObject({
       phase: "connected",
+      assets,
     });
+    expect(
+      (
+        await pool.query(
+          "SELECT encrypted_credential FROM servinexa_meta_onboarding WHERE id=$1",
+          [f.session.id],
+        )
+      ).rows,
+    ).toEqual([{ encrypted_credential: null }]);
     await expect(
       new PostgresProviderSecrets(pool, key, () => 1000.25).resolve(
         {
@@ -650,7 +660,7 @@ describe("owned PostgreSQL customer Meta onboarding claims", () => {
     await provisionMetaOnboardingSchema(
       pool,
       key,
-      "meta-onboarding-additive-v1",
+      "meta-onboarding-additive-v2",
     );
     await verifyMetaOnboardingSchema(pool, key);
     await expect(
@@ -666,6 +676,167 @@ describe("owned PostgreSQL customer Meta onboarding claims", () => {
         "UPDATE servinexa_meta_onboarding_metadata SET digest='invalid'",
       ),
     ).rejects.toThrow("immutable");
+  });
+  it("upgrades immutable v1 metadata and scrubs transferred or previously offboarded envelopes without losing proof", async () => {
+    const schema = "meta_retention_" + randomBytes(16).toString("hex");
+    await pool.query(`CREATE SCHEMA ${schema}`);
+    const upgrade = new Pool({
+      connectionString: cluster.databaseUrl,
+      options: "-csearch_path=" + schema,
+      max: 1,
+    });
+    try {
+      for (const migration of [
+        "demo/0000_baseline",
+        "0001_control_plane",
+        "meta-onboarding/0001_customer_embedded_signup",
+      ])
+        await upgrade.query(
+          readFileSync(`apps/api/migrations/${migration}.sql`, "utf8"),
+        );
+      const metadata = {
+        singleton: true,
+        digest: createHash("sha256")
+          .update(
+            readFileSync(
+              "apps/api/migrations/meta-onboarding/0001_customer_embedded_signup.sql",
+            ),
+          )
+          .digest("hex"),
+        key_digest: createHash("sha256")
+          .update("meta.onboarding.v1\0")
+          .update(key)
+          .digest("hex"),
+      };
+      await upgrade.query(
+        "INSERT INTO servinexa_meta_onboarding_metadata VALUES(true,$1,$2)",
+        [metadata.digest, metadata.key_digest],
+      );
+      await upgrade.query("INSERT INTO customers VALUES($1,'Synthetic')", [
+        binding.tenantId,
+      ]);
+      for (const [id, offboarding] of [
+        [binding.applicationId, undefined],
+        ["c".repeat(32), { credentials_revoked_at: 1001 }],
+      ] as const)
+        await upgrade.query("INSERT INTO studio_applications VALUES($1,$2,$3)", [
+          id,
+          binding.tenantId,
+          JSON.stringify({ ...application, id, offboarding }),
+        ]);
+      for (const [app, phase] of [
+        [binding.applicationId, "connected"],
+        [binding.applicationId, "ready_to_commit"],
+        ["c".repeat(32), "recovery_required"],
+      ]) {
+        const session = record();
+        await upgrade.query(
+          `INSERT INTO servinexa_meta_onboarding
+           (id,tenant_id,application_id,actor_id,configuration_digest,state_digest,
+            idempotency_key,phase,created_at,expires_at,assets,encrypted_credential)
+           VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'synthetic-old-envelope')`,
+          [
+            session.id, binding.tenantId, app, binding.actorId,
+            binding.configurationDigest, session.stateDigest,
+            session.idempotencyKey, phase, session.createdAt, session.expiresAt,
+            assets,
+          ],
+        );
+      }
+      await expect(verifyMetaOnboardingSchema(upgrade, key)).rejects.toThrow();
+      await provisionMetaOnboardingSchema(
+        upgrade, key, "meta-onboarding-additive-v2",
+      );
+      await verifyMetaOnboardingSchema(upgrade, key);
+      expect(
+        (await upgrade.query("SELECT * FROM servinexa_meta_onboarding_metadata"))
+          .rows,
+      ).toEqual([metadata]);
+      expect(
+        (
+          await upgrade.query(
+            "SELECT phase,assets,encrypted_credential FROM servinexa_meta_onboarding ORDER BY phase",
+          )
+        ).rows,
+      ).toEqual([
+        { phase: "connected", assets, encrypted_credential: null },
+        { phase: "ready_to_commit", assets, encrypted_credential: "synthetic-old-envelope" },
+        { phase: "recovery_required", assets, encrypted_credential: null },
+      ]);
+      await expect(
+        upgrade.query(
+          "UPDATE servinexa_meta_onboarding SET encrypted_credential='forbidden-second-copy' WHERE phase='connected'",
+        ),
+      ).rejects.toMatchObject({ code: "23514" });
+      await expect(
+        upgrade.query(
+          "UPDATE servinexa_meta_onboarding SET expires_at=created_at WHERE phase='connected'",
+        ),
+      ).rejects.toMatchObject({ code: "23514" });
+      await expect(
+        upgrade.query(
+          "UPDATE servinexa_meta_onboarding_retention_metadata SET digest='invalid'",
+        ),
+      ).rejects.toThrow("immutable");
+    } finally {
+      await upgrade.end();
+      await pool.query(`DROP SCHEMA ${schema} CASCADE`);
+    }
+  });
+  it("does not restore an exchanged token after offboarding wins the application fence", async () => {
+    const session = record();
+    await repository.create(session);
+    await repository.claim(
+      binding, session.id, session.stateDigest,
+      randomBytes(32).toString("hex"), 1000.25,
+    );
+    const exit = await pool.connect();
+    try {
+      await exit.query("BEGIN");
+      await exit.query(
+        "UPDATE studio_applications SET document=$2 WHERE id=$1",
+        [
+          binding.applicationId,
+          JSON.stringify({
+            ...application,
+            status: "archived",
+            offboarding: { credentials_revoked_at: 1001 },
+          }),
+        ],
+      );
+      const preparation = repository.prepareSubscription(
+        binding, session.id, assets, "synthetic-customer-business-token",
+      );
+      await vi.waitFor(async () => {
+        expect(
+          (
+            await pool.query(
+              `SELECT count(*)::int blocked FROM pg_stat_activity
+               WHERE datname=current_database() AND wait_event_type='Lock'
+                 AND query LIKE 'WITH active_application AS%'`,
+            )
+          ).rows[0].blocked,
+        ).toBe(1);
+      }, { timeout: 1000, interval: 10 });
+      // The uncommitted offboarding fence must be visible after its row lock is released.
+      await exit.query("COMMIT");
+      await expect(preparation).rejects.toMatchObject({
+        code: "META_ONBOARDING_STATE_CONSUMED",
+      });
+      expect(
+        (
+          await pool.query(
+            "SELECT phase,assets,encrypted_credential FROM servinexa_meta_onboarding WHERE id=$1",
+            [session.id],
+          )
+        ).rows,
+      ).toEqual([
+        { phase: "exchange_claimed", assets: null, encrypted_credential: null },
+      ]);
+    } finally {
+      await exit.query("ROLLBACK");
+      exit.release();
+    }
   });
   it("bounds indexed start queries and fences duplicate idempotency keys", async () => {
     const first = record();
@@ -819,6 +990,18 @@ describe("owned PostgreSQL customer Meta onboarding claims", () => {
     expect(await repository.get(binding, session.id)).toMatchObject({
       phase: "ready_to_commit",
     });
+    const retained = (
+      await pool.query(
+        "SELECT encrypted_credential FROM servinexa_meta_onboarding WHERE id=$1",
+        [session.id],
+      )
+    ).rows[0].encrypted_credential;
+    expect(
+      new MetaProtection(key).open(
+        metaOnboardingCredentialScope(binding, session.id),
+        retained,
+      ),
+    ).toEqual({ token: "synthetic-customer-business-token", assets });
     await repository.commit(binding, session.id, 1003, authorize);
     await repository.commit(binding, session.id, 1004, authorize);
     expect(

@@ -167,6 +167,7 @@ export class PostgresProductionGrantAuthority implements ScopedProductionGrantAu
             approved_at: window.approved_at, expires_at: window.expires_at},
           provider: {revision: provider.revision, assets, expires_at: provider.expires_at, approved: provider.provider_approved},
           fixed: fixed ?? null,
+          ...(fixed ? {} : {managed_template: this.options.managed?.configuration ?? null}),
         }),
         tenant_suspended: (await tx.suspension(target.tenant_id))?.state === "suspended",
         application_active: application.status === "active" && !application.offboarding &&

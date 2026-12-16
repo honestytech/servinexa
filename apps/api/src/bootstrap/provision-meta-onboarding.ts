@@ -28,7 +28,7 @@ try {
   await provisionMetaOnboardingSchema(
     pool,
     config.executionKey,
-    "meta-onboarding-additive-v1",
+    "meta-onboarding-additive-v2",
   );
   await verifyMetaOnboardingSchema(pool, config.executionKey);
   console.log(

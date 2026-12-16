@@ -233,6 +233,12 @@ at most 20 ready connections per pass; it does not enumerate every customer.
 Runtime instances are lazily constructed with a 128-entry cache. The protected
 configuration retains the shared app, Graph version, public IPv4 pins and approved
 processing region; no customer token belongs in it.
+Managed eligibility digests bind that entire protected template. Rotating or
+removing Graph pins invalidates existing managed grants even while their stored
+bindings retain the old pins. Only an explicit activation decision can replace
+the binding with the current template; configuration changes never auto-approve.
+Static grants remain bound to their own protected configuration, not the managed
+template.
 
 Verified onboarding routes are receive-only until provider, workspace, market
 and exact-publication approval all succeed. Shared callback acceptance is not

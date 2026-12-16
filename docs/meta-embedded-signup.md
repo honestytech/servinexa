@@ -38,6 +38,9 @@ encryptedCredential)` only in trusted server-side credential resolution.
   rejects offboarding. All DB statements use the supplied client, without another
   transaction. Connection/credential/event/route insertion and onboarding
   completion either commit together or remain pending local reconciliation.
+  Successful transfer clears the temporary onboarding token envelope in that same
+  transaction, retaining safe asset proof and onboarding status. A rolled-back
+  local transfer retains its envelope for explicitly authorized local retry.
   The cryptographic session ID becomes the connection ID. Stored metadata has
   `provider_approved:false`, `execution_enabled:false`, only `access_token` in
   credential slots and no workspace approval/grant. Graph version is carried in
@@ -149,11 +152,24 @@ bounds. Secrets and provider payloads are never returned or logged.
 Run the separately built `bootstrap/provision-meta-onboarding.js` only with
 `SERVINEXA_META_ONBOARDING_SCHEMA_APPROVED=<DEPLOY_ID>` and normal production
 database/identity configuration. It checks existing deployment/provider identity
-and applies only the new additive schema, recording schema/key digests.
+and applies additive onboarding migrations and their credential-retention
+cleanup, recording schema/key digests.
 This includes a unique tenant/app index supporting a scoped application foreign
 key. Compose with a bounded pool acquisition timeout (for example 3 seconds);
 repository transactions enforce 2-second lock and 5-second statement deadlines.
 No automatic provisioning is installed.
+The current provisioner requires `meta-onboarding-additive-v2`. Its additive
+`0002_credential_retention.sql` preserves the immutable v1 migration and
+schema/key metadata, records a separate immutable migration digest, and removes
+old temporary envelopes for connected or already-offboarded applications.
+Apply it to existing onboarding installations even if onboarding is now disabled.
+Application offboarding atomically clears remaining scoped onboarding envelopes
+with provider credentials before recording local credentials revoked; safe
+assets, phases and audit evidence remain. A failed sweep stays pending. Older
+installations without any onboarding schema remain supported; an installed but
+not yet upgraded onboarding schema fails cleanup closed. The application row
+fence prevents a late code exchange from persisting a token after offboarding.
+This clears current local credential records, not backups or remote Meta tokens.
 Provision the shared Meta webhook schema before enabling onboarding: its
 indexed route-ownership table is also required for the pre-subscription
 re-onboarding check.
