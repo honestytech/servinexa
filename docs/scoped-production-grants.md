@@ -276,6 +276,14 @@ immutable history are never rewritten or automatically retried.
 
 With scoped activation enabled, static Meta turns also retain their original
 full protected approval digest, including approval reference and timestamps.
+Ingress atomically records that trusted configuration digest on each new static
+queue entry. Before claiming a turn or reconciling a cancelled peer, workers
+compare the persisted proof with the current protected configuration, including
+Graph address pins. A restart cannot assign replacement authority to an older
+input, even when its exact scoped grant is absent and legacy admission applies.
+Missing or mismatched proof quarantines the input; known terminal approval expiry
+retains its expiry classification. Duplicate webhook delivery never replaces
+the original proof.
 Admission validates it against the exact configured tenant/app/binding/publication
 and checks that an executing input is still pending under the shared grant guard.
 Static grant changes and workspace suspension/resume transactionally quarantine
@@ -364,6 +372,16 @@ wrong-shaped named index is never silently replaced. A failed suspension rolls
 back its state, audit and transport mutations together. The existing statement
 deadline remains: these indexes avoid unrelated-workspace/history scans, not
 guarantee cancellation of arbitrarily large workspaces within a fixed latency.
+
+The same explicit provisioners also apply
+`meta-workflow/0002_input_authority.sql` and qualify its independent immutable
+digest before scoped execution starts. It adds a nullable queue proof field;
+it does not rewrite existing migration/key metadata or backfill current authority
+onto old inputs. Previously queued static inputs without proof are quarantined
+when scoped workers encounter them. Send a genuinely new message after current
+approval rather than replaying those entries. Existing native recovery fences
+still apply to any previously claimed/uncertain work. Feature-disabled static
+workers retain the v1 schema/read path and do not require this extension.
 
 Use the production-only deployer and the [OS guide](deployment.md).
 `--scoped-activation-policy PATH` selects the approved owner-only reusable

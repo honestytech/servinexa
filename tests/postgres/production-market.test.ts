@@ -17,6 +17,8 @@ import { PostgresInvocationJournal } from "../../apps/api/src/infrastructure/pos
 import { ProductionRuntime } from "../../apps/api/src/infrastructure/production-runtime.js";
 import { PostgresProductionGrantAuthority } from "../../apps/api/src/infrastructure/production-grant-authority.js";
 import { ProductionService } from "../../apps/api/src/application/production.js";
+import { ScopedProductionGrantService } from "../../apps/api/src/application/scoped-production-grants.js";
+import { scopedProductionAdmission } from "../../apps/api/src/infrastructure/scoped-production-admission.js";
 import { PostgresProductionRepository } from "../../apps/api/src/infrastructure/production-repository.js";
 import type { MetaWorkflowConnection } from "../../apps/api/src/config/meta-workflow.js";
 import { ProviderOnboarding } from "../../apps/api/src/infrastructure/provider-onboarding.js";
@@ -32,7 +34,7 @@ import {
 import {
   PostgresMetaWebhookIngress, provisionMetaWebhookSchema,
 } from "../../apps/api/src/infrastructure/meta-webhook-ingress.js";
-import { provisionMetaWorkflowSchema } from "../../apps/api/src/infrastructure/meta-workflow-schema.js";
+import { provisionMetaWorkflowSchema, verifyMetaWorkflowSchema } from "../../apps/api/src/infrastructure/meta-workflow-schema.js";
 import { createMetaWorkflowRuntime } from "../../apps/api/src/infrastructure/meta-workflow-runtime.js";
 import { MetaWorkflowWorker } from "../../apps/api/src/infrastructure/meta-workflow-worker.js";
 import { PostgresNativeWhatsAppStore } from "../../apps/api/src/infrastructure/native-whatsapp-store.js";
@@ -120,9 +122,9 @@ describe("owned PostgreSQL workspace market and managed Production integration",
   const assertAdmitted = (candidate: Candidate) =>
     system.production.executeApprovedPublication(candidate.publication, async () => "admitted");
   const count = async (table: string) => Number((await fixture.pool.query(`SELECT count(*) n FROM ${table}`)).rows[0].n);
-  const makeWorker = (pool = fixture.pool) => new MetaWorkflowWorker({
+  const makeWorker = (pool = fixture.pool, production = system.production) => new MetaWorkflowWorker({
     pool, key, clock: () => time, ingress: webhook,
-    runtime, channels, production: system.production, managed,
+    runtime, channels, production, managed,
     sender: async (_item, payload, token) => {
       sends.push({text: (payload.text as {body: string}).body, token});
       if (uncertain) return {kind: "unknown"};
@@ -678,6 +680,113 @@ describe("owned PostgreSQL workspace market and managed Production integration",
     });
     expect(await count("servinexa_managed_meta_bindings")).toBe(0);
   });
+
+  it.each(["pins", "approval", "unchanged", "unproven", "legacy"] as const)(
+    "retains enqueue-time static authority across restart with %s configuration and an absent scoped grant",
+    async (change) => {
+      await approved();
+      const item = await candidate();
+      await system.production.change(operator, "default", {
+        revision: 0, state: "active", reason: "Synthetic grandfathered publication review",
+        evidence_ref: "synthetic-legacy-decision", expires_at: now + 300,
+        grants: [{binding_id: item.target.binding_id, version_id: item.target.publication_id}],
+      });
+      const originalMetadata = (await fixture.pool.query("SELECT * FROM servinexa_meta_workflow_metadata")).rows;
+      const legacy = change === "unproven" || change === "legacy";
+      if (legacy) await fixture.pool.query(
+        `DROP TABLE servinexa_meta_workflow_input_authority_metadata;
+         ALTER TABLE servinexa_meta_workflow_queue DROP COLUMN input_configuration_digest`,
+      );
+      const catalog = config.commercialPolicies!.marketCatalog!.forAssignment!(
+        {tenant_id: "default", application_id: item.target.application_id, environment: "production"}, "owned-market",
+      );
+      const fixed: MetaWorkflowConnection = {
+        tenant_id: "default", application_id: item.target.application_id,
+        provider_connection_id: item.account.connectionId, provider_revision: item.account.revision,
+        binding_id: item.target.binding_id, version_id: item.target.publication_id,
+        fingerprint: digest({binding: item.publication.binding, version: item.publication.version}),
+        market_id: "owned-market", eligibility: market,
+        approval_ref: "synthetic-static-approval", approved_at: now - 1, expires_at: now + 500,
+        app_id: webhook.appId, waba_id: item.account.wabaId, phone_number_id: item.account.phoneNumberId,
+        graph_version: "v27.0", graph_addresses: ["157.240.1.1"], locale: "en",
+        integrations: [], grants: [], secrets: [],
+      };
+      const identity = system.control.options.identity as CustomerControlIdentity;
+      const makeStatic = (connection: MetaWorkflowConnection, enabled: boolean) => {
+        const authority = new PostgresProductionGrantAuthority({
+          pool: fixture.pool, catalog, clock: () => time, staticConnections: [connection], staticAppSlot: webhook.appSlot,
+          revalidate: (actor, client) => identity.revalidate(actor, client),
+        });
+        const grants = new ScopedProductionGrantService(
+          new PostgresScopedProductionGrantRepository(fixture.pool), authority, () => time,
+          {enabled: true, schema_qualified: true},
+        );
+        const base = system.production;
+        const production = new ProductionService(
+          base.repository, () => time, base.requirements, base.validateActor, base.billingAdmission, base.isCredential,
+          enabled ? scopedProductionAdmission(grants, base.repository as PostgresProductionRepository,
+            (actor, client) => identity.revalidate(actor, client), undefined,
+            {appSlot: webhook.appSlot, connections: [connection]}) : undefined,
+        );
+        runtime = createMetaWorkflowRuntime({
+          pool: fixture.pool, control: system.control, production, key, clock: () => time, marketCatalog: catalog,
+          configuration: {schema_version: 1, connections: [connection]},
+        });
+        channels = new CanonicalChannels({...channels.options, production: {
+          ...channels.options.production!, service: production, nativeWhatsApp: runtime.port,
+        }});
+        worker = makeWorker(fixture.pool, production);
+      };
+      makeStatic(fixed, !legacy);
+      const bytes = await receive(item);
+      expect(await count("servinexa_meta_workflow_events")).toBe(0);
+      const original = (await fixture.pool.query(
+        "SELECT event_key,to_jsonb(q)->>'input_configuration_digest' proof FROM servinexa_meta_workflow_queue q",
+      )).rows[0];
+      expect(original.proof).toBe(legacy ? null : digest(fixed));
+      if (change === "unproven") {
+        await verifyMetaWorkflowSchema(fixture.pool, key);
+        await expect(verifyScopedProductionGrantSchema(fixture.pool))
+          .rejects.toMatchObject({code: "META_WORKFLOW_SCHEMA_NOT_APPROVED"});
+        await provisionScopedProductionGrantSchema(fixture.pool, "scoped-production-grants-additive-v1");
+        await verifyScopedProductionGrantSchema(fixture.pool);
+      }
+      const replacement = {
+        ...fixed,
+        ...(change === "pins" ? {graph_addresses: ["157.240.1.2"]} : {}),
+        ...(["approval", "legacy"].includes(change) ? {approval_ref: "synthetic-replacement-approval"} : {}),
+      };
+      makeStatic(replacement, change !== "legacy");
+      await runtime.schemaReady();
+      const turn = vi.spyOn(channels, "publishedNativeTurn");
+      await ingress.receive(metaWebhookSignature(webhook, bytes), bytes);
+      expect((await fixture.pool.query(
+        "SELECT event_key,to_jsonb(q)->>'input_configuration_digest' proof FROM servinexa_meta_workflow_queue q",
+      )).rows).toEqual([original]);
+      const denied = ["pins", "approval", "unproven"].includes(change);
+      expect(await worker.runOnce()).toMatchObject(
+        denied ? {processed: 0, accepted: 0} : {processed: 1, accepted: 1},
+      );
+      if (denied) {
+        expect(turn).not.toHaveBeenCalled();
+        expect(sends).toHaveLength(0);
+        for (const table of ["servinexa_meta_workflow_events", "servinexa_meta_workflow_peers",
+          "servinexa_meta_workflow_outbox", "connect_channel_sessions", "runtime_conversations"])
+          expect(await count(table)).toBe(0);
+        expect((await fixture.pool.query(
+          "SELECT state,code FROM servinexa_meta_workflow_queue WHERE event_key=$1", [original.event_key],
+        )).rows).toEqual([{state: "quarantined", code: "META_WORKFLOW_EXECUTION_CHANGED"}]);
+        await receive(item);
+        expect(await worker.runOnce()).toMatchObject({processed: 1, accepted: 1});
+      }
+      expect(turn).toHaveBeenCalledTimes(1);
+      expect(sends).toHaveLength(1);
+      expect(await count("servinexa_production_scoped_grants")).toBe(0);
+      expect(await count("servinexa_managed_meta_bindings")).toBe(0);
+      expect((await fixture.pool.query("SELECT * FROM servinexa_meta_workflow_metadata")).rows).toEqual(originalMetadata);
+      turn.mockRestore();
+    },
+  );
 
   it("requires requalification and another explicit request after workspace profile or verification evidence changes", async () => {
     await approved();

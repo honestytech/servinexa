@@ -30,6 +30,7 @@ type Inbox = {
   content_digest: string;
   received_at: number;
   peer_hash: string;
+  input_configuration_digest?: string | null;
 };
 type Outbox = Inbox & {
   scope_digest: string;
@@ -129,7 +130,14 @@ export class MetaWorkflowWorker {
         event.from_user_id ?? event.from ?? source.eventKey,
       ]),
     );
-    await client.query(
+    const fence = this.options.runtime.executionFence(item);
+    if (fence?.source === "static") await client.query(
+      `INSERT INTO servinexa_meta_workflow_queue
+      (app_slot,tenant_id,application_id,connection_id,event_key,peer_hash,state,due_at,input_configuration_digest)
+      VALUES($1,$2,$3,$4,$5,$6,'pending',$7,$8) ON CONFLICT DO NOTHING`,
+      [...this.scope(item), source.eventKey, peer, source.receivedAt, fence.configuration_digest],
+    );
+    else await client.query(
       `INSERT INTO servinexa_meta_workflow_queue
       (app_slot,tenant_id,application_id,connection_id,event_key,peer_hash,state,due_at)
       VALUES($1,$2,$3,$4,$5,$6,'pending',$7) ON CONFLICT DO NOTHING`,
@@ -157,9 +165,11 @@ export class MetaWorkflowWorker {
             .rows[0].held === true;
         if (!held) continue;
         const scope = this.scope(item);
+        const proof = this.options.runtime.executionFence(item)?.source === "static"
+          ? "q.input_configuration_digest" : "NULL::text";
         const rows = (
           await lock.query<Inbox>(
-            `SELECT i.event_key,i.payload,i.content_digest,i.received_at,q.peer_hash
+            `SELECT i.event_key,i.payload,i.content_digest,i.received_at,q.peer_hash,${proof} input_configuration_digest
           FROM (SELECT DISTINCT ON(peer_hash) * FROM servinexa_meta_workflow_queue
             WHERE app_slot=$1 AND tenant_id=$2 AND application_id=$3 AND connection_id=$4 AND state='pending'
             ORDER BY peer_hash,ordinal) q
@@ -301,6 +311,12 @@ export class MetaWorkflowWorker {
   private async process(item: MetaWorkflowConnection, row: Inbox) {
     const { pool, runtime, channels, clock } = this.options;
     const scope = this.scope(item);
+    const fence = runtime.executionFence(item);
+    if (fence?.source === "static" && row.input_configuration_digest !== fence.configuration_digest) {
+      if (clock() < item.approved_at || clock() >= item.expires_at)
+        await runtime.publication(item);
+      throw new ControlRejected(409, "META_WORKFLOW_EXECUTION_CHANGED");
+    }
     if (clock() - Number(row.received_at) >= 86400)
       throw new ControlRejected(422, "META_WORKFLOW_UNSUPPORTED_MESSAGE");
     const stored = object(

@@ -18,7 +18,8 @@ import type {
 } from "../application/scoped-production-grants.js";
 import { ControlRejected } from "../application/control-policy.js";
 import { productionTransactionError } from "./production-transaction.js";
-import { provisionProductionWorkspaceIndexes, verifyProductionWorkspaceIndexes } from "./scoped-production-indexes.js";
+import { lockProductionWorkspaceSchema, provisionProductionWorkspaceIndexes, verifyProductionWorkspaceIndexes } from "./scoped-production-indexes.js";
+import { provisionMetaWorkflowInputAuthority, verifyMetaWorkflowInputAuthority } from "./meta-workflow-schema.js";
 export { ProductionTransactionRetryRequired as ScopedProductionGrantRetryRequired } from "./production-transaction.js";
 
 const migration = () =>
@@ -89,6 +90,7 @@ export async function verifyScopedProductionGrantSchema(
     FROM servinexa_production_global_standing_rules r
     CROSS JOIN servinexa_production_global_standing_rule_events e LIMIT 0`);
   await verifyProductionWorkspaceIndexes(pool);
+  await verifyMetaWorkflowInputAuthority(pool);
 }
 
 async function verifyGrantSchema(pool: Pick<Pool, "query">) {
@@ -122,6 +124,7 @@ export async function provisionScopedProductionGrantSchema(
     await client.query(
       "SET LOCAL lock_timeout = '8s'; SET LOCAL statement_timeout = '10s'",
     );
+    await lockProductionWorkspaceSchema(client);
     await client.query(
       "SELECT pg_advisory_xact_lock(hashtextextended('scoped.production.schema',770621))",
     );
@@ -150,6 +153,7 @@ export async function provisionScopedProductionGrantSchema(
       }
     }
     await provisionProductionWorkspaceIndexes(client);
+    await provisionMetaWorkflowInputAuthority(client);
     await verifyScopedProductionGrantSchema(client);
     await client.query("COMMIT");
   } catch (error) {

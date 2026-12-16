@@ -42,8 +42,11 @@ export async function verifyProductionWorkspaceIndexes(pool: Pick<Pool, "query">
 }
 
 // Called only inside an explicitly approved schema-provisioning transaction.
-export async function provisionProductionWorkspaceIndexes(client: Pick<Pool, "query">) {
+export async function lockProductionWorkspaceSchema(client: Pick<Pool, "query">) {
   await client.query("SELECT pg_advisory_xact_lock(hashtextextended('production.workspace.indexes',770621))");
+}
+export async function provisionProductionWorkspaceIndexes(client: Pick<Pool, "query">) {
+  await lockProductionWorkspaceSchema(client);
   await client.query(readFileSync(
     new URL("../../migrations/scoped-production/0004_workspace_transport_indexes.sql", import.meta.url), "utf8",
   ));

@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import type { Pool } from "pg";
 import { ControlRejected } from "../application/control-policy.js";
 import { advisoryLockId } from "./postgres-journal.js";
-import { provisionProductionWorkspaceIndexes } from "./scoped-production-indexes.js";
+import { lockProductionWorkspaceSchema, provisionProductionWorkspaceIndexes } from "./scoped-production-indexes.js";
 
 const migration = () =>
   readFileSync(
@@ -20,6 +20,39 @@ const digests = (key: Uint8Array) => ({
     .update(key)
     .digest("hex"),
 });
+const inputAuthorityMigration = () => readFileSync(
+  new URL("../../migrations/meta-workflow/0002_input_authority.sql", import.meta.url), "utf8",
+);
+export async function verifyMetaWorkflowInputAuthority(pool: Pick<Pool, "query">) {
+  const tables = (await pool.query(
+    `SELECT to_regclass('servinexa_meta_workflow_queue') queue,
+       to_regclass('servinexa_meta_workflow_input_authority_metadata') marker`,
+  )).rows[0];
+  if (!tables.queue) return;
+  if (!tables.marker) throw new ControlRejected(503, "META_WORKFLOW_SCHEMA_NOT_APPROVED");
+  const rows = (await pool.query(
+    "SELECT digest FROM servinexa_meta_workflow_input_authority_metadata WHERE singleton=true",
+  )).rows;
+  if (rows.length !== 1 || rows[0].digest !== createHash("sha256").update(inputAuthorityMigration()).digest("hex"))
+    throw new ControlRejected(503, "META_WORKFLOW_SCHEMA_NOT_APPROVED");
+  await pool.query("SELECT input_configuration_digest FROM servinexa_meta_workflow_queue LIMIT 0");
+}
+export async function provisionMetaWorkflowInputAuthority(client: Pick<Pool, "query">) {
+  await lockProductionWorkspaceSchema(client);
+  const tables = (await client.query(
+    `SELECT to_regclass('servinexa_meta_workflow_queue') queue,
+       to_regclass('servinexa_meta_workflow_input_authority_metadata') marker`,
+  )).rows[0];
+  if (!tables.queue) return;
+  if (!tables.marker) {
+    const sql = inputAuthorityMigration();
+    await client.query(sql);
+    await client.query("INSERT INTO servinexa_meta_workflow_input_authority_metadata VALUES(true,$1)", [
+      createHash("sha256").update(sql).digest("hex"),
+    ]);
+  }
+  await verifyMetaWorkflowInputAuthority(client);
+}
 export async function verifyMetaWorkflowSchema(
   pool: Pick<Pool, "query">,
   key: Uint8Array,
@@ -58,6 +91,7 @@ export async function provisionMetaWorkflowSchema(
   try {
     await client.query("BEGIN");
     await client.query("SET LOCAL lock_timeout='8s'; SET LOCAL statement_timeout='30s'");
+    await lockProductionWorkspaceSchema(client);
     await client.query("SELECT pg_advisory_xact_lock($1)", [
       advisoryLockId("meta.workflow.schema").toString(),
     ]);
@@ -76,6 +110,7 @@ export async function provisionMetaWorkflowSchema(
       );
     }
     await provisionProductionWorkspaceIndexes(client);
+    await provisionMetaWorkflowInputAuthority(client);
     await client.query("COMMIT");
   } catch (error) {
     await client.query("ROLLBACK");

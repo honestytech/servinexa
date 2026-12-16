@@ -36,7 +36,7 @@ import {
   EnvironmentSecrets,
   HttpCapabilityExecutor,
 } from "./http-capabilities.js";
-import { verifyMetaWorkflowSchema } from "./meta-workflow-schema.js";
+import { verifyMetaWorkflowInputAuthority, verifyMetaWorkflowSchema } from "./meta-workflow-schema.js";
 import type { ManagedMetaRegistry } from "../application/managed-meta.js";
 
 const fail = (status: number, code: string): never => {
@@ -334,9 +334,13 @@ export function createMetaWorkflowRuntime(options: {
     isCredential: (value: string) =>
       credentials.has(createHash("sha256").update(value).digest("hex")) ||
       recentCredentials.has(createHash("sha256").update(value).digest("hex")),
-    schemaReady: () => verifyMetaWorkflowSchema(pool, key),
+    schemaReady: async () => {
+      await verifyMetaWorkflowSchema(pool, key);
+      if (production.scopedAdmission) await verifyMetaWorkflowInputAuthority(pool);
+    },
     ready: async () => {
       await verifyMetaWorkflowSchema(pool, key);
+      if (production.scopedAdmission) await verifyMetaWorkflowInputAuthority(pool);
       for (const item of connections) {
         const pinned = await publication(item);
         executorFor(item, pinned);
