@@ -1,6 +1,6 @@
 import { createDecipheriv, createHash, hkdfSync, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { Pool } from "pg";
+import type { Pool } from "pg";
 import {
   afterAll,
   beforeAll,
@@ -33,12 +33,14 @@ import { ControlRejected } from "../../apps/api/src/application/control-policy.j
 import { provisionMetaWebhookSchema } from "../../apps/api/src/infrastructure/meta-webhook-ingress.js";
 import {
   createOwnedRetentionCluster,
+  createOwnedRetentionPool,
   type OwnedRetentionCluster,
 } from "./owned-retention-cluster.js";
 
 describe("owned PostgreSQL customer Meta onboarding claims", () => {
   let cluster: OwnedRetentionCluster;
   let pool: Pool;
+  let ownedPool: ReturnType<typeof createOwnedRetentionPool>;
   let repository: PostgresMetaOnboardingRepository;
   const key = randomBytes(32);
   const authorize = async (_transaction: unknown) => {};
@@ -95,12 +97,13 @@ describe("owned PostgreSQL customer Meta onboarding claims", () => {
   }
   beforeAll(async () => {
     cluster = await createOwnedRetentionCluster();
-    pool = new Pool({
+    ownedPool = createOwnedRetentionPool({
       connectionString: cluster.databaseUrl,
       max: 4,
       connectionTimeoutMillis: 3000,
       options: "-c statement_timeout=5000 -c lock_timeout=2000",
     });
+    pool = ownedPool.pool;
     for (const path of [
       "apps/api/migrations/demo/0000_baseline.sql",
       "apps/api/migrations/0001_control_plane.sql",
@@ -136,7 +139,7 @@ describe("owned PostgreSQL customer Meta onboarding claims", () => {
       actor_id text PRIMARY KEY,tenant_id text NOT NULL,role text NOT NULL,expires_at double precision NOT NULL)`);
   });
   afterAll(async () => {
-    await pool?.end();
+    await ownedPool?.close();
     cluster?.close();
   });
   beforeEach(async () => {
@@ -154,6 +157,33 @@ describe("owned PostgreSQL customer Meta onboarding claims", () => {
     );
     vi.mocked(writer.commitVerified).mockClear();
     repository = new PostgresMetaOnboardingRepository(pool, key, writer);
+  });
+  it("awaits every owned pool client disconnection before teardown completes", async () => {
+    const owned = createOwnedRetentionPool({
+      connectionString: cluster.databaseUrl,
+      max: 2,
+    });
+    const clients = await Promise.all([
+      owned.pool.connect(),
+      owned.pool.connect(),
+    ]);
+    const ended = vi.fn();
+    const disconnected = clients.map(
+      (client) =>
+        new Promise<void>((resolve) => {
+          client.once("end", () => {
+            ended();
+            resolve();
+          });
+        }),
+    );
+    for (const client of clients) client.release();
+    try {
+      await owned.close();
+      expect(ended).toHaveBeenCalledTimes(clients.length);
+    } finally {
+      await Promise.all(disconnected);
+    }
   });
   async function hostWriter(registryOverride?: MetaOnboardingRouteWriter) {
     const registry =
@@ -680,11 +710,12 @@ describe("owned PostgreSQL customer Meta onboarding claims", () => {
   it("upgrades immutable v1 metadata and scrubs transferred or previously offboarded envelopes without losing proof", async () => {
     const schema = "meta_retention_" + randomBytes(16).toString("hex");
     await pool.query(`CREATE SCHEMA ${schema}`);
-    const upgrade = new Pool({
+    const ownedUpgrade = createOwnedRetentionPool({
       connectionString: cluster.databaseUrl,
       options: "-csearch_path=" + schema,
       max: 1,
     });
+    const upgrade = ownedUpgrade.pool;
     try {
       for (const migration of [
         "demo/0000_baseline",
@@ -779,7 +810,7 @@ describe("owned PostgreSQL customer Meta onboarding claims", () => {
         ),
       ).rejects.toThrow("immutable");
     } finally {
-      await upgrade.end();
+      await ownedUpgrade.close();
       await pool.query(`DROP SCHEMA ${schema} CASCADE`);
     }
   });
