@@ -1,5 +1,10 @@
 import { createHash } from "node:crypto";
 import {
+  metaWebhookConfiguration,
+  type MetaWebhookVerificationConfiguration,
+  type MetaWebhookIngressConfiguration,
+} from "./meta-webhook.js";
+import {
   metaReviewConfiguration,
   metaReviewSenderConfiguration,
   type MetaReviewConfiguration,
@@ -59,6 +64,8 @@ import {
 } from "./google-auth.js";
 
 export interface ProductionConfig {
+  metaWebhookVerification?: MetaWebhookVerificationConfiguration;
+  metaWebhookIngress?: MetaWebhookIngressConfiguration;
   metaReview?: MetaReviewConfiguration;
   whatsAppReview?: WhatsAppReviewConfiguration;
   emailAuth?: EmailAuthConfiguration;
@@ -115,6 +122,11 @@ export function productionConfig(env: NodeJS.ProcessEnv): ProductionConfig {
   const google = googleAuthentication(env);
   if (!google) throw new Error("Google authentication required");
   const whatsAppReview = whatsAppReviewConfiguration(env);
+  const webhook = metaWebhookConfiguration(env);
+  const metaWebhookVerification =
+    webhook?.purpose === "meta-webhook-verification" ? webhook : undefined;
+  const metaWebhookIngress =
+    webhook?.purpose === "meta-webhook-ingress" ? webhook : undefined;
   const metaReview = metaReviewConfiguration(env, !!whatsAppReview);
   if (metaReview && whatsAppReview)
     metaReviewSenderConfiguration(metaReview, whatsAppReview);
@@ -156,6 +168,13 @@ export function productionConfig(env: NodeJS.ProcessEnv): ProductionConfig {
   );
   if (keys[0]!.equals(keys[1]!))
     throw new Error("Independent signing keys required");
+  if (
+    webhook &&
+    [env.SERVINEXA_EXECUTION_KEY, env.SERVINEXA_WHATSAPP_KEY].includes(
+      webhook.verifyToken,
+    )
+  )
+    throw new Error("Independent Meta webhook verification token required");
   const documentMode = env.SERVINEXA_DOCUMENTS ?? "disabled";
   const websiteMode = env.SERVINEXA_WEBSITE_CHAT ?? "disabled";
   const billingMode = env.SERVINEXA_BILLING ?? "disabled";
@@ -207,6 +226,8 @@ export function productionConfig(env: NodeJS.ProcessEnv): ProductionConfig {
     );
   return {
     google,
+    ...(metaWebhookVerification ? { metaWebhookVerification } : {}),
+    ...(metaWebhookIngress ? { metaWebhookIngress } : {}),
     ...(metaReview ? { metaReview } : {}),
     ...(whatsAppReview ? { whatsAppReview } : {}),
     ...(emailAuth ? { emailAuth } : {}),

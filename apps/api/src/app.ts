@@ -1,5 +1,10 @@
 import Fastify from "fastify";
 import {
+  registerMetaWebhook,
+  type MetaWebhookIngress,
+} from "./http/meta-webhook.js";
+import type { MetaWebhookVerificationConfiguration } from "./config/meta-webhook.js";
+import {
   registerMetaReview,
   type MetaReviewPortal,
 } from "./http/meta-review.js";
@@ -40,6 +45,8 @@ import {
 } from "./http/native-whatsapp.js";
 
 export interface LocalPlatformOptions {
+  metaWebhookVerification?: MetaWebhookVerificationConfiguration;
+  metaWebhookIngress?: MetaWebhookIngress;
   metaReview?: MetaReviewPortal;
   whatsAppReview?: import("./application/whatsapp-review.js").WhatsAppReview;
   emailAuth?: import("./infrastructure/email-auth.js").EmailAuth;
@@ -137,6 +144,16 @@ export function createApp(
     phase: "migration-foundation",
   }));
   registerMetaReview(app, local.metaReview);
+  if (local.metaWebhookVerification && local.metaWebhookIngress)
+    throw new Error("Choose exactly one Meta webhook mode");
+  if (local.metaWebhookVerification)
+    registerMetaWebhook(app, local.metaWebhookVerification);
+  if (local.metaWebhookIngress)
+    registerMetaWebhook(
+      app,
+      local.metaWebhookIngress,
+      local.metaWebhookIngress,
+    );
   if (control)
     void app.register(async (scoped) =>
       registerControlPlane(scoped, control, local),

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { productionConfig } from "../../apps/api/src/config/production.js";
+import { metaWebhookFixture } from "../fixtures/meta-webhook.js";
 
 describe("explicit production composition configuration", () => {
   const directory = mkdtempSync(join(tmpdir(), "servinexa-production-config-"));
@@ -46,6 +47,50 @@ describe("explicit production composition configuration", () => {
       env.SERVINEXA_EXECUTION_KEY,
     );
     expect(config.google.operatorDomains).toEqual(["honestytech.cd"]);
+  });
+  it("opts into Meta callback verification without enabling customer messaging or provider onboarding", () => {
+    const configPath = join(directory, "synthetic-webhook.json");
+    const webhook = {
+      purpose: "meta-webhook-verification",
+      appSlot: "servinexa-connect",
+      verifyToken: randomBytes(32).toString("hex"),
+    };
+    writeFileSync(configPath, JSON.stringify(webhook), { mode: 0o600 });
+    expect(productionConfig(env).metaWebhookVerification).toBeUndefined();
+    const selected = productionConfig({
+      ...env,
+      SERVINEXA_META_WEBHOOK: "verification_only",
+      SERVINEXA_META_WEBHOOK_APPROVED: env.DEPLOY_ID,
+      SERVINEXA_META_WEBHOOK_CONFIG_FILE: configPath,
+    });
+    expect(selected.metaWebhookVerification).toEqual(webhook);
+    expect(selected.providerOnboarding).toBeUndefined();
+    expect(selected.nativeWhatsApp).toBeUndefined();
+    expect(selected.whatsAppReview).toBeUndefined();
+  });
+  it("selects a shared own/partner inbox independently from verification-only mode and outbound execution", () => {
+    const configPath = join(directory, "synthetic-shared-webhook.json");
+    const webhook = metaWebhookFixture();
+    writeFileSync(configPath, JSON.stringify(webhook), { mode: 0o600 });
+    const selected = {
+      ...env,
+      SERVINEXA_META_WEBHOOK: "durable_ingress",
+      SERVINEXA_META_WEBHOOK_APPROVED: env.DEPLOY_ID,
+      SERVINEXA_META_WEBHOOK_CONFIG_FILE: configPath,
+    };
+    const result = productionConfig(selected);
+    expect(result.metaWebhookIngress).toEqual(webhook);
+    expect(result.metaWebhookVerification).toBeUndefined();
+    expect(result.providerOnboarding).toBeUndefined();
+    expect(result.nativeWhatsApp).toBeUndefined();
+    expect(result.whatsAppReview).toBeUndefined();
+    writeFileSync(
+      configPath,
+      JSON.stringify({ ...webhook, verifyToken: env.SERVINEXA_EXECUTION_KEY }),
+    );
+    expect(() => productionConfig(selected)).toThrow(
+      "Independent Meta webhook",
+    );
   });
   it("enables only explicit isolated Studio signup without changing operator policy", () => {
     expect(productionConfig(env).customerSignup).toBe(false);

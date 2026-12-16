@@ -21,6 +21,7 @@ behavior; dated proposals are not evidence of deployment or provider approval.
 | [Sandbox API integrations](sandbox-http-integrations.md)                             | Real bounded HTTPS tests, isolated credentials, preflight and unsupported channel scope             |
 | [Native USSD Production](native-ussd-production.md)                                  | Market-scoped carrier authentication, exact approvals, confirmed HTTPS actions and session metering |
 | [Native Twilio WhatsApp](native-whatsapp-production.md)                              | Signed BSP ingress, exact market/publication approval, bound confirmation and durable replay        |
+| [Shared Meta callback](meta-webhook-setup.md)                                        | Own/partner account routing and encrypted durable inbox; separate verification-only and activation gates |
 | [Runtime journal retention](runtime-journal-retention.md)                            | Explicit market policies, holds, bounded terminal-preview deletion and permanent replay fences      |
 | [Production privacy operations](privacy-operations.md)                               | Retention criteria, guarded backup expiry, deletion evidence and restore reconciliation limits      |
 

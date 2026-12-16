@@ -138,3 +138,50 @@ it("includes the review overlay only with an explicitly protected configuration"
     invoke("deploy", {}, ["--whatsapp-review-config", "relative.json"]),
   ).toThrow();
 });
+it("includes callback verification only with an explicitly selected protected configuration", () => {
+  const webhook = join(directory, "webhook.json");
+  const secret = randomBytes(32).toString("hex");
+  writeFileSync(
+    webhook,
+    JSON.stringify({
+      purpose: "meta-webhook-verification",
+      appSlot: "servinexa-connect",
+      verifyToken: secret,
+    }),
+    { mode: 0o600 },
+  );
+  expect(invoke()).not.toContain("compose.gcp.meta-webhook.yml");
+  const output = invoke("deploy", {}, ["--meta-webhook-config", webhook]);
+  expect(output).toContain("compose.gcp.meta-webhook.yml");
+  expect(output).not.toContain("compose.gcp.meta-pilot");
+  expect(output).not.toContain(secret);
+  chmodSync(webhook, 0o644);
+  expect(() =>
+    invoke("deploy", {}, ["--meta-webhook-config", webhook]),
+  ).toThrow();
+  expect(() =>
+    invoke("deploy", {}, ["--meta-webhook-config", "relative.json"]),
+  ).toThrow();
+});
+it("selects shared ingress only explicitly and preflights its schema without provisioning or enabling a worker", () => {
+  const webhook = join(directory, "shared-webhook.json");
+  writeFileSync(webhook, "{}", { mode: 0o600 });
+  expect(invoke()).not.toContain("compose.gcp.meta-webhook-ingress.yml");
+  const output = invoke("deploy", {}, [
+    "--meta-webhook-ingress-config",
+    webhook,
+  ]);
+  expect(output).toContain("compose.gcp.meta-webhook-ingress.yml");
+  expect(output).toContain("verifyMetaWebhookSchema");
+  expect(output).toContain("verifyProviderSchema");
+  expect(output).not.toContain("meta-server");
+  expect(output).not.toContain("provisionMetaWebhookSchema");
+  expect(() =>
+    invoke("deploy", {}, [
+      "--meta-webhook-config",
+      webhook,
+      "--meta-webhook-ingress-config",
+      webhook,
+    ]),
+  ).toThrow();
+});

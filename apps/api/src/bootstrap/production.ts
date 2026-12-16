@@ -82,6 +82,10 @@ import { HybridWebChatBroker } from "../infrastructure/hybrid-web-chat.js";
 import { verifyHybridWebChatSchema } from "./hybrid-web-chat-schema.js";
 import { verifyHybridUsageSchema } from "./hybrid-usage-schema.js";
 import { customerExperienceTemplates } from "../application/experience-templates.js";
+import {
+  PostgresMetaWebhookIngress,
+  verifyMetaWebhookSchema,
+} from "../infrastructure/meta-webhook-ingress.js";
 
 export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
   if (
@@ -377,6 +381,19 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
       })
     : undefined;
   const app = createApp(control, {
+    ...(config.metaWebhookVerification
+      ? { metaWebhookVerification: config.metaWebhookVerification }
+      : {}),
+    ...(config.metaWebhookIngress
+      ? {
+          metaWebhookIngress: new PostgresMetaWebhookIngress(
+            pool,
+            config.metaWebhookIngress,
+            config.executionKey,
+            clock,
+          ),
+        }
+      : {}),
     ...(config.metaReview && config.whatsAppReview
       ? {
           metaReview: (() => {
@@ -517,7 +534,16 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
     app.addHook("onReady", () => verifyWhatsAppReviewSchema(pool));
   if (config.metaReview)
     app.addHook("onReady", () => verifyMetaReviewSchema(pool));
-  if (config.providerOnboarding || nativeUssd || nativeWhatsApp)
+  if (config.metaWebhookIngress)
+    app.addHook("onReady", () =>
+      verifyMetaWebhookSchema(pool, config.executionKey),
+    );
+  if (
+    config.providerOnboarding ||
+    nativeUssd ||
+    nativeWhatsApp ||
+    config.metaWebhookIngress
+  )
     app.addHook("onReady", () =>
       verifyProviderSchema(pool, config.executionKey),
     );
