@@ -4,6 +4,7 @@ import type { JsonApi, ControlClient } from "@servinexa/api-client";
 import type {
   ScopedProductionGrant,
   StudioVersion,
+  ProductionStatus,
 } from "@servinexa/contracts";
 import ScopedProductionGrants from "../components/scoped-production-grants";
 import NativeWhatsAppCandidate from "../components/native-whatsapp-candidate";
@@ -11,8 +12,14 @@ import GlobalProductionPolicy, {
   type ApprovedMarketProfile,
 } from "../../admin-web/components/global-production-policy";
 import ScopedProduction from "../../admin-web/components/scoped-production";
+import CustomerReview from "../../admin-web/components/customer-review";
 import LanguageSwitcher from "../components/language-switcher";
-import { OperatorApi } from "../../admin-web/lib/operator-api";
+import {
+  OperatorApi,
+  type OperatorCase,
+} from "../../admin-web/lib/operator-api";
+import type { DocumentApi } from "../lib/api";
+import { emptyProfile } from "../lib/onboarding";
 import { render } from "./render";
 
 const market = {
@@ -695,6 +702,216 @@ describe("independent publication decisions", () => {
 });
 
 describe("global policy and workspace boundaries", () => {
+  it.each([
+    { state: "inactive", revision: 0, scoped: true },
+    { state: "active", revision: 4, scoped: true },
+    { state: "inactive", revision: 0, scoped: false },
+  ] as const)(
+    "preserves explicit Web Chat activation/renewal from $state with scoped feature $scoped without changing Meta grants",
+    async ({ state, revision, scoped }) => {
+      const webChatGrant = {
+        binding_id: "owned-web-chat-binding",
+        version_id: "owned-web-chat-publication",
+        fingerprint: "d".repeat(64),
+      };
+      let production: ProductionStatus = {
+        approval_mode: "external",
+        workspace_approval_current: true,
+        workspace_approval: {
+          revision: 2,
+          state: "approved",
+          reference: "owned-workspace-review",
+          approved_by: "owned-operator",
+          approved_at: 1700000000,
+          expires_at: 4102444800,
+          changed_by: "owned-operator",
+          changed_at: 1700000000,
+          reason: "Synthetic approved workspace",
+        },
+        configured: true,
+        state,
+        revision,
+        production_allowed: false,
+        expires_at: state === "active" ? 1700000000 : null,
+        blockers: state === "active" ? ["ACTIVATION_EXPIRED"] : [],
+        grants: state === "active" ? [webChatGrant] : [],
+        candidates: [{ ...webChatGrant, name: "Owned member Web Chat" }],
+      };
+      const selected: OperatorCase = {
+        customer_id: grant.tenant_id,
+        profile: { ...emptyProfile, name: "Owned workspace" },
+        status: "approved",
+        revision: 7,
+        production_allowed: false,
+        review_due_at: null,
+        requirements: [],
+        documents: [],
+        members: [],
+        workspace_approval: production.workspace_approval,
+        workspace_approval_current: true,
+      };
+      const request = vi.fn(async (path: string, body?: unknown) => {
+        if (path === `/customers/${grant.tenant_id}/production`) {
+          if (body) {
+            production = {
+              ...production,
+              ...(body as Partial<ProductionStatus>),
+              revision: revision + 1,
+              production_allowed: true,
+            };
+          }
+          return production;
+        }
+        if (path === "/commercial/config" || path === "/billing/config")
+          return { configured: false, collection_enabled: false };
+        if (path === "/operator/production-market-profiles")
+          return { items: [profile] };
+        if (path.includes("production-market-qualification"))
+          return { qualification: null };
+        if (path.includes("production-suspension")) return { suspension: null };
+        if (path.includes("production-grants"))
+          return {
+            grants: [{ ...grant, state: "active" }],
+            next_cursor: null,
+            state_basis: "recorded",
+          };
+        throw new Error("Unexpected synthetic request: " + path);
+      });
+      const confirmation = vi.spyOn(window, "confirm").mockReturnValue(false);
+      const refresh = vi.fn(async () => undefined);
+      const adopt = vi.fn();
+      render(
+        <>
+          <LanguageSwitcher />
+          <CustomerReview
+            api={{ request } as unknown as DocumentApi}
+            selected={selected}
+            canonical
+            scopedProduction={scoped}
+            busy={false}
+            run={async (work) => work()}
+            adopt={adopt}
+            refresh={refresh}
+            setNotice={vi.fn()}
+            setInvite={vi.fn()}
+          />
+        </>,
+      );
+      if (scoped) {
+        await screen.findByRole("heading", {
+          name: "Independent Production decisions",
+        });
+        fireEvent.change(screen.getByLabelText("Existing app ID"), {
+          target: { value: grant.application_id },
+        });
+        fireEvent.click(
+          screen.getByRole("button", {
+            name: "Load app publication grants",
+          }),
+        );
+        await screen.findByText(
+          "Recorded grant active · current admission unverified",
+        );
+      }
+      const heading = await screen.findByRole("heading", {
+        name: scoped ? "Legacy Production activation" : "Production activation",
+      });
+      const release = within(heading.closest("section")!);
+      await release.findByText("Production " + state);
+      expect(
+        release.getByRole("combobox", {
+          name: "Published production Web Chat",
+        }),
+      ).toHaveValue(webChatGrant.binding_id);
+      expect(request.mock.calls.filter(([, body]) => body)).toHaveLength(0);
+      const reason =
+        state === "active" ? "Renew expired Web Chat" : "Release Web Chat";
+      fireEvent.change(release.getByLabelText("Release review reference"), {
+        target: { value: "owned-web-chat-review" },
+      });
+      fireEvent.change(release.getByLabelText("Activation expiry"), {
+        target: { value: activationExpiry },
+      });
+      fireEvent.change(release.getByLabelText("Reason"), {
+        target: { value: reason },
+      });
+      const activate = release.getByRole("button", {
+        name: "Activate selected publication",
+      });
+      expect(activate).toBeEnabled();
+      fireEvent.click(activate);
+      await waitFor(() => expect(confirmation).toHaveBeenCalledOnce());
+      expect(request.mock.calls.filter(([, body]) => body)).toHaveLength(0);
+      confirmation.mockReturnValue(true);
+      fireEvent.click(activate);
+      await waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+      expect(request.mock.calls.filter(([, body]) => body)).toEqual([
+        [
+          `/customers/${grant.tenant_id}/production`,
+          {
+            revision,
+            state: "active",
+            reason,
+            evidence_ref: "owned-web-chat-review",
+            expires_at: new Date(activationExpiry).getTime() / 1000,
+            grants: [
+              {
+                binding_id: webChatGrant.binding_id,
+                version_id: webChatGrant.version_id,
+              },
+            ],
+          },
+        ],
+      ]);
+      expect(adopt).toHaveBeenCalledWith({
+        ...selected,
+        production_allowed: true,
+      });
+      expect(release.getByText("Production active")).toBeInTheDocument();
+      expect(release.getByLabelText("Release review reference")).toHaveValue(
+        "",
+      );
+      if (scoped) {
+        expect(
+          screen.getByText(
+            "Recorded grant active · current admission unverified",
+          ),
+        ).toBeInTheDocument();
+        expect(
+          release.getByText(
+            "Activating replaces only the workspace's legacy publication grants, not its scoped Meta grants.",
+          ),
+        ).toBeInTheDocument();
+        fireEvent.click(
+          screen.getByRole("button", {
+            name: "Français — Passer l’interface en français",
+          }),
+        );
+        expect(
+          release.getByRole("heading", {
+            name: "Activation de production historique",
+          }),
+        ).toBeInTheDocument();
+        expect(
+          release.getByText(
+            "L’activation remplace uniquement les autorisations de publication historiques de l’espace de travail, et non ses autorisations Meta ciblées.",
+          ),
+        ).toBeInTheDocument();
+      } else {
+        expect(
+          screen.queryByRole("heading", {
+            name: "Independent Production decisions",
+          }),
+        ).toBeNull();
+        expect(
+          request.mock.calls.some(([path]) =>
+            path.includes("production-grants"),
+          ),
+        ).toBe(false);
+      }
+    },
+  );
+
   it("uses the reusable global endpoint, exact canonical market and independently approved profile", async () => {
     const request = vi.fn(async (_path: string, body?: unknown) =>
       body ? { ...body, revision: 1 } : { rule: null },

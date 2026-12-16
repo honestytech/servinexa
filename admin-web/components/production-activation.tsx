@@ -22,6 +22,7 @@ export default function ProductionActivation({
   run,
   refresh,
   onStatus,
+  scopedProduction = false,
 }: {
   api: DocumentApi;
   tenant: string;
@@ -30,6 +31,7 @@ export default function ProductionActivation({
   run: (operation: () => Promise<void>) => Promise<void>;
   refresh: () => Promise<void>;
   onStatus?: (status: ProductionStatus) => void;
+  scopedProduction?: boolean;
 }) {
   const { t, date } = useLocale();
   const [status, setStatus] = useState<ProductionStatus | null>(null);
@@ -67,7 +69,9 @@ export default function ProductionActivation({
           t(
             state === "active"
               ? "Confirm technical release for this exact publication? Workspace approval and commercial admission remain separate."
-              : "Suspend production? New and existing conversations will be blocked.",
+              : scopedProduction
+                ? "Suspend legacy Production? Scoped Meta grants and independent workspace suspension remain separate."
+                : "Suspend production? New and existing conversations will be blocked.",
           ),
         )
       )
@@ -103,10 +107,18 @@ export default function ProductionActivation({
     });
   return (
     <Card as="section" className="card">
-      <h2>{t("Production activation")}</h2>
+      <h2>
+        {t(
+          scopedProduction
+            ? "Legacy Production activation"
+            : "Production activation",
+        )}
+      </h2>
       <p>
         {t(
-          "Production supports member Web Chat and separately configured anonymous website chat without external capabilities. Carrier, WhatsApp, external connectors and paid credits are not enabled.",
+          scopedProduction
+            ? "This legacy release form remains available for Web Chat and other legacy-supported channels. Scoped Meta grants are separate and are not changed here."
+            : "Production supports member Web Chat and separately configured anonymous website chat without external capabilities. Carrier, WhatsApp, external connectors and paid credits are not enabled.",
         )}
       </p>
       {failed ? (
@@ -154,7 +166,11 @@ export default function ProductionActivation({
               t("None")}
           </p>
           <p>
-            {t("Activating replaces the tenant's existing publication grants.")}
+            {t(
+              scopedProduction
+                ? "Activating replaces only the workspace's legacy publication grants, not its scoped Meta grants."
+                : "Activating replaces the tenant's existing publication grants.",
+            )}
           </p>
           {status.candidates.find(
             (item) =>

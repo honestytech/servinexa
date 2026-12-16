@@ -109,29 +109,29 @@ export default function CustomerReview({
           api={api}
           tenant={selected.customer_id}
         />
-        {scopedProduction ? (
+        {scopedProduction && (
           <ScopedProduction
             key={"scoped." + selected.customer_id}
             api={api}
             tenant={selected.customer_id}
           />
-        ) : (
-          <ProductionActivation
-            key={`release-${selected.customer_id}-${selected.workspace_approval?.revision ?? 0}`}
-            api={api}
-            tenant={selected.customer_id}
-            revision={selected.revision}
-            busy={busy}
-            run={run}
-            refresh={refresh}
-            onStatus={(status) =>
-              adopt({
-                ...selected,
-                production_allowed: status.production_allowed,
-              })
-            }
-          />
         )}
+        <ProductionActivation
+          key={`release-${selected.customer_id}-${selected.workspace_approval?.revision ?? 0}`}
+          api={api}
+          tenant={selected.customer_id}
+          revision={selected.revision}
+          scopedProduction={scopedProduction}
+          busy={busy}
+          run={run}
+          refresh={refresh}
+          onStatus={(status) =>
+            adopt({
+              ...selected,
+              production_allowed: status.production_allowed,
+            })
+          }
+        />
         <Card as="section" className="card">
           <details>
             <summary>{ui("Historical verification details")}</summary>

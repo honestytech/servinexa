@@ -34,6 +34,11 @@ missing or inapplicable, explicit Operator approval is required, or an optional
 workspace standing rule restricts the request. These are separate gates, not
 automatic approval or an invitation to retry an unconfirmed write.
 
+Operator scoped controls supplement rather than replace the legacy release
+form: Web Chat and other legacy-supported channels retain explicit activation
+and renewal. Legacy release/suspension does not mutate scoped Meta grants;
+independent workspace suspension remains a separate control.
+
 Meta signup loads the SDK only after explicit customer preparation, launches
 only on a separate click, and requires another confirmation for server-side code
 exchange, verification and subscription. Only exact Meta message origins provide

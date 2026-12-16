@@ -431,6 +431,13 @@ export const frenchMessages: Record<string, string> = {
     "Connexion suspendue. Les visiteurs en cours sont bloqués.",
   "Production supports member Web Chat and separately configured anonymous website chat without external capabilities. Carrier, WhatsApp, external connectors and paid credits are not enabled.":
     "La production prend en charge le Web Chat des membres et les discussions anonymes de site Web configurées séparément, sans capacités externes. Les opérateurs télécoms, WhatsApp, les connecteurs externes et les crédits payants ne sont pas activés.",
+  "Legacy Production activation": "Activation de production historique",
+  "This legacy release form remains available for Web Chat and other legacy-supported channels. Scoped Meta grants are separate and are not changed here.":
+    "Ce formulaire de mise en production historique reste disponible pour Web Chat et les autres canaux pris en charge par le mode historique. Les autorisations Meta ciblées sont distinctes et ne sont pas modifiées ici.",
+  "Activating replaces only the workspace's legacy publication grants, not its scoped Meta grants.":
+    "L’activation remplace uniquement les autorisations de publication historiques de l’espace de travail, et non ses autorisations Meta ciblées.",
+  "Suspend legacy Production? Scoped Meta grants and independent workspace suspension remain separate.":
+    "Suspendre la production historique ? Les autorisations Meta ciblées et la suspension indépendante de l’espace de travail restent distinctes.",
   "This publication serves anonymous website visitors. Review its public content and privacy notice before activation.":
     "Cette publication accueille des visiteurs anonymes. Examinez son contenu public et sa politique de confidentialité avant l’activation.",
   "MEET YOUR CUSTOMERS WHERE THEY ARE": "RENCONTREZ VOS CLIENTS LÀ OÙ ILS SONT",
