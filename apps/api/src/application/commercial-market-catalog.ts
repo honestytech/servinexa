@@ -3,6 +3,7 @@ import {
   type CommercialMarketScope,
   type InvoiceBasis,
   type InvoiceIdentity,
+  type ProductionMarketProfile,
 } from "@servinexa/contracts";
 import {
   ConfiguredCommercialPolicy, ConfiguredInvoicePolicy,
@@ -63,6 +64,11 @@ export interface CommercialMarketPolicyCatalog {
     scope: CommercialMarketScope, now: number,
   ): SelectedCommercialMarket;
   workspacePolicies(): { invoicePolicy: InvoicePolicy; commercialPolicy: CommercialPolicy };
+  profiles?(now: number): ProductionMarketProfile[];
+  forAssignment?(
+    context: CommercialMarketContext,
+    profileId: string,
+  ): CommercialMarketPolicyCatalog;
 }
 const equal = (left: unknown, right: unknown) => canonicalJson(left) === canonicalJson(right);
 const denied = (code: string): never => { throw new ControlRejected(409, code); };
@@ -71,6 +77,32 @@ export class CommercialMarketCatalog implements CommercialMarketPolicyCatalog {
   readonly #document: CommercialMarketCatalogDocument;
   constructor(document: CommercialMarketCatalogDocument) {
     this.#document = structuredClone(document);
+  }
+  profiles(now: number): ProductionMarketProfile[] {
+    return this.#document.profiles.flatMap((profile) => {
+      if (profile.status !== "approved" || !profile.approval_ref.trim() ||
+        now < profile.approved_at || now >= profile.expires_at || !profile.commercial) return [];
+      const scopes = profile.defaults.eligibility.filter((scope) => {
+        try { approvedCommercialMarketWindow(profile.commercial!, scope, now); return true; }
+        catch (error) { if (error instanceof ControlRejected) return false; throw error; }
+      });
+      return scopes.length ? [{
+        id: profile.id, approval_ref: profile.approval_ref,
+        approved_at: profile.approved_at, expires_at: profile.expires_at,
+        scopes: structuredClone(scopes),
+      }] : [];
+    });
+  }
+  forAssignment(
+    context: CommercialMarketContext,
+    profileId: string,
+  ): CommercialMarketPolicyCatalog {
+    if (!this.#document.profiles.some((profile) => profile.id === profileId))
+      return denied("COMMERCIAL_MARKET_PROFILE_REQUIRED");
+    return new CommercialMarketCatalog({
+      ...this.#document,
+      assignments: [{ ...structuredClone(context), profile_id: profileId }],
+    });
   }
   select(context: CommercialMarketContext, now: number): SelectedCommercialMarket {
     context = structuredClone(context);

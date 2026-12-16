@@ -18,6 +18,7 @@ import { verifySandboxHttpSchema } from "./sandbox-http-schema.js";
 import { verifyProviderSchema } from "./provider-schema.js";
 import { verifyMetaWebhookSchema } from "../infrastructure/meta-webhook-ingress.js";
 import { verifyMetaWorkflowSchema } from "../infrastructure/meta-workflow-schema.js";
+import { verifyProductionActivationSchemas } from "./production-activation-schema.js";
 
 async function main() {
   const selected =
@@ -76,6 +77,8 @@ async function main() {
       await verifyMetaWebhookSchema(pool, selected.config.executionKey);
     if (selected.mode === "production" && selected.config.metaWorkflow)
       await verifyMetaWorkflowSchema(pool, selected.config.executionKey);
+    if (selected.mode === "production")
+      await verifyProductionActivationSchemas(pool, selected.config);
     app =
       selected.mode === "production"
         ? createProductionPlatform(pool, selected.config).app
@@ -133,13 +136,15 @@ async function main() {
           await verifyMetaWebhookSchema(pool, selected.config.executionKey);
         if (selected.mode === "production" && selected.config.metaWorkflow)
           await verifyMetaWorkflowSchema(pool, selected.config.executionKey);
+        if (selected.mode === "production")
+          await verifyProductionActivationSchemas(pool, selected.config);
         return {
           status: "ok",
           mode: selected.mode,
           production_enabled: selected.mode === "production",
           ...(selected.mode === "production"
             ? {
-                production_scope: selected.config.metaWorkflow?.connections.length
+                production_scope: selected.config.managedMeta || selected.config.metaWorkflow?.connections.length
                   ? "native_meta_whatsapp"
                   : "web_chat_capability_free",
               }

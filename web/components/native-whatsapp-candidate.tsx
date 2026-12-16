@@ -9,6 +9,8 @@ import type {
 } from "@servinexa/contracts";
 import { useLocale } from "../lib/i18n";
 import { Button, Card, Label, MessageBar, Select } from "./ui";
+import ScopedProductionGrants from "./scoped-production-grants";
+import MetaEmbeddedSignup from "./meta-embedded-signup";
 
 export default function NativeWhatsAppCandidate({
   client,
@@ -16,12 +18,20 @@ export default function NativeWhatsAppCandidate({
   versions,
   publisher,
   providerKind = "twilio",
+  tenant,
+  actor,
+  scopedProduction = false,
+  metaOnboarding = false,
 }: {
   client: ControlClient;
   appId: string;
   versions: StudioVersion[];
   publisher: boolean;
   providerKind?: "twilio" | "meta_cloud";
+  tenant?: string;
+  actor?: string;
+  scopedProduction?: boolean;
+  metaOnboarding?: boolean;
 }) {
   const { t } = useLocale();
   const meta = providerKind === "meta_cloud";
@@ -31,6 +41,7 @@ export default function NativeWhatsAppCandidate({
   const [version, setVersion] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
+  const [connectionRevision, setConnectionRevision] = useState(0);
   useEffect(() => {
     let active = true;
     setConnections([]);
@@ -71,6 +82,30 @@ export default function NativeWhatsAppCandidate({
       active = false;
     };
   }, [client, appId, meta]);
+  useEffect(() => {
+    if (!connectionRevision) return;
+    let active = true;
+    void client
+      .request<{ items: ProviderConnection[] }>(
+        `/connect/apps/${appId}/providers`,
+      )
+      .then(({ items }) => {
+        if (active)
+          setConnections(
+            items.filter(
+              (item) =>
+                item.provider === "meta_cloud" &&
+                item.environment === "production",
+            ),
+          );
+      })
+      .catch(() => {
+        if (active) setError(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [client, appId, connectionRevision]);
   const selected = provider || connections[0]?.id || "";
   const selectedVersion = version || versions[0]?.id || "";
   const existing = bindings.find(
@@ -96,7 +131,20 @@ export default function NativeWhatsAppCandidate({
         )}
       </p>
       {error && (
-        <MessageBar>{t("The control plane is unavailable.")}</MessageBar>
+        <MessageBar intent="error">
+          {t("The control plane is unavailable.")}
+        </MessageBar>
+      )}
+      {meta && metaOnboarding && tenant && actor && (
+        <MetaEmbeddedSignup
+          key={`${tenant}.${appId}.${actor}`}
+          api={client}
+          tenant={tenant}
+          app={appId}
+          actor={actor}
+          developer={publisher}
+          onConnected={() => setConnectionRevision((value) => value + 1)}
+        />
       )}
       <Label htmlFor={"native-whatsapp-provider-" + appId}>
         {t(meta ? "Meta provider connection" : "Twilio provider connection")}
@@ -171,6 +219,25 @@ export default function NativeWhatsAppCandidate({
               : "The saved candidate does not grant execution. Use the approved Twilio webhook; Production simulation and manual sends are not available.",
           )}
         </p>
+      )}
+      {meta && scopedProduction && tenant && existing?.version_id && (
+        <ScopedProductionGrants
+          key={`${tenant}.${appId}.${existing.id}`}
+          api={client}
+          tenant={tenant}
+          app={appId}
+          developer={publisher}
+          candidate={{
+            binding: existing.id,
+            publication: existing.version_id,
+            name: t("Version {0}", {
+              0: String(
+                versions.find((item) => item.id === existing.version_id)
+                  ?.version ?? "",
+              ),
+            }),
+          }}
+        />
       )}
     </Card>
   );

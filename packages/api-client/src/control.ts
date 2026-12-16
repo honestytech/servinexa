@@ -1,7 +1,6 @@
 import {
   canonicalJson,
   type ConnectIntegration,
-  type ControlIdentity,
   type ExperienceDocument,
   type InputEvent,
   type Page,
@@ -33,9 +32,20 @@ import {
   type SandboxTestRoutingChange,
 } from "@servinexa/contracts";
 import { ApiError } from "./api.js";
+import type { ScopedControlIdentity } from "./scoped-production.js";
 
 export function controlMessage(code: string): string {
   const messages: Record<string, string> = {
+    PROVIDER_RETRY_REQUIRED:
+      "The change was not confirmed. Refresh and retry after the current operation finishes.",
+    SCOPED_PRODUCTION_RETRY_REQUIRED:
+      "The change was not confirmed. Retry after the current operation finishes.",
+    OPERATOR_REVOKED:
+      "Revoked by a Servinexa Operator; explicit Operator approval is required.",
+    MARKET_QUALIFICATION_REQUIRED:
+      "An Operator must qualify this workspace against an approved market profile and current verification before Production activation.",
+    PRODUCTION_ELIGIBILITY_WINDOW_EXCEEDED:
+      "Choose an expiry within 30 days and no later than the current policy, workspace qualification and provider approval. No activation was granted.",
     OPENAPI_REQUIRED:
       "Import an OpenAPI contract before configuring this endpoint.",
     INVALID_OPENAPI_CONTRACT:
@@ -226,7 +236,7 @@ export class ControlClient {
     return result;
   }
   identity() {
-    return this.request<ControlIdentity>("/platform/me");
+    return this.request<ScopedControlIdentity>("/platform/me");
   }
   sandboxUsage() {
     return this.request<SandboxUsage | null>("/studio/sandbox-usage");

@@ -88,6 +88,8 @@ import {
 } from "../infrastructure/meta-webhook-ingress.js";
 import { createMetaWorkflowRuntime } from "../infrastructure/meta-workflow-runtime.js";
 import { MetaWorkflowWorker } from "../infrastructure/meta-workflow-worker.js";
+import { createScopedActivation } from "./scoped-activation.js";
+import { verifyProductionActivationSchemas } from "./production-activation-schema.js";
 
 export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
   if (
@@ -182,14 +184,21 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
   const requirements = {
     default: ["business_registration", "representative_authorization"],
   };
-  const production = new ProductionService(
-    new PostgresProductionRepository(
+  const productionRepository = new PostgresProductionRepository(
       pool,
       clock,
       newId,
       !!config.documents,
       (actor, client) => identity.revalidate(actor, client),
-    ),
+      !!config.scopedActivation,
+    );
+  const activation = createScopedActivation({
+    pool, config, legacy: productionRepository, clock,
+    revalidate: (actor, client) => identity.revalidate(actor, client),
+    isCredential: (value) => identity.isCredential(value),
+  });
+  const production = new ProductionService(
+    productionRepository,
     clock,
     requirements,
     (actor, record) =>
@@ -200,6 +209,7 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
       ? (tenant, scoped) => billing!.assertEntitled(tenant, scoped)
       : undefined,
     (value) => identity.isCredential(value),
+    activation?.admission,
   );
   const documents = config.documents
     ? new PostgresPrivateDocuments(
@@ -285,6 +295,7 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
         configuration: config.metaWorkflow,
         key: config.executionKey,
         clock,
+        ...(activation?.managed ? {managed: activation.managed} : {}),
         ...(config.commercialPolicies?.marketCatalog
           ? { marketCatalog: config.commercialPolicies.marketCatalog }
           : {}),
@@ -346,6 +357,7 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
         runtime: metaWorkflow,
         channels,
         production,
+        ...(activation?.managed ? {managed: activation.managed} : {}),
       })
     : undefined;
   const websiteStore = new PostgresWebsiteChatStore(
@@ -411,6 +423,10 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
       })
     : undefined;
   const app = createApp(control, {
+    ...(activation ? {scopedProduction: activation.grants, productionMarket: activation.markets} : {}),
+    ...(activation?.onboarding ? {
+      metaOnboarding: {origin: config.metaOnboarding!.studioOrigin, service: activation.onboarding},
+    } : {}),
     ...(config.metaWorkflow ? { metaWorkflow: config.metaWorkflow } : {}),
     ...(config.metaWebhookVerification
       ? { metaWebhookVerification: config.metaWebhookVerification }
@@ -425,6 +441,7 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
             metaWorker
               ? (client, source) => metaWorker.enqueue(client, source)
               : undefined,
+            activation?.managed,
           ),
         }
       : {}),
@@ -560,6 +577,7 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
       : {}),
     ...(commercialOnboarding ? { commercialOnboarding } : {}),
   });
+  app.addHook("onReady", () => verifyProductionActivationSchemas(pool, config));
   if (config.sandboxHttp)
     app.addHook("onReady", () =>
       verifySandboxHttpSchema(pool, config.sandboxHttp!.key),
@@ -604,7 +622,7 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
     let cycle: Promise<unknown> | undefined;
     app.addHook("onReady", async () => {
       await metaWorkflow.schemaReady();
-      if (!metaWorkflow.connections.length) return;
+      if (!metaWorkflow.connections.length && !activation?.managed) return;
       timer = setInterval(() => {
         if (cycle) return;
         cycle = metaWorker

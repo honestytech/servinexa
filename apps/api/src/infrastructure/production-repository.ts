@@ -24,6 +24,7 @@ export class PostgresProductionRepository implements ProductionRepository {
       actor: ControlIdentity,
       client: PoolClient,
     ) => Promise<void>,
+    private readonly scopedActivation = false,
   ) {}
   async transaction<T>(
     tenant: string,
@@ -132,6 +133,12 @@ export class PostgresProductionRepository implements ProductionRepository {
           approval: JSON.parse(event.document as string).workspace_approval,
         })) as WorkspaceApprovalEvent[];
       const record: ProductionRecord = {
+        ...(this.scopedActivation ? {
+          workspace_suspended: (await client.query(
+            "SELECT state FROM servinexa_production_workspace_suspensions WHERE tenant_id=$1 FOR SHARE",
+            [tenant],
+          )).rows[0]?.state === "suspended",
+        } : {}),
         ...(document.workspace_approval
           ? { workspace_approval: document.workspace_approval }
           : {}),

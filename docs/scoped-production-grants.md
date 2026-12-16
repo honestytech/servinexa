@@ -1,0 +1,262 @@
+# Independent scoped Production grants (source-only)
+
+This additive engine is disabled until explicitly configured **and** its schema
+is qualified. It is not deployed, does not call providers and does not change
+legacy activation records or authoring/publication behavior.
+
+## Integration
+
+Export `packages/contracts/src/scoped-production-grants.ts` through the contracts
+entrypoint, then compose:
+
+- `PostgresScopedProductionGrantRepository(pool)`;
+- `ScopedProductionGrantService(repository, authority, clock, qualification)`;
+- `registerScopedProductionGrants(authenticatedScope, service, resolveIdentity)`
+  inside the existing authenticated/CSRF-protected human HTTP scope.
+
+The HTTP adapter exposes workspace/app-scoped paginated grant reads, explicit
+exact-publication `request`, `approve`, `revoke` operations and an independently
+Operator-authorized global standing-rule read/update. Global rule GET uses
+`market_profile_id` plus the six exact market fields as required query parameters
+and returns `{ rule: null | rule }`, including its CAS revision. PUT takes
+`market_profile_id`, `market` and `expected_revision`, `state`, `expires_at`,
+`max_grant_seconds`, `reason`. The shared global path is
+`/control/api/operator/production-standing-rule`.
+`globalStandingRule(actor, profileId, market)` and
+`setGlobalRule(actor, profileId, market, input)` are the application methods.
+Rules are reusable across workspaces, are keyed by independently approved
+profile ID plus exact market and are never enabled automatically. Optional
+workspace rules at
+`/control/api/operator/workspaces/:tenantId/production-standing-rule` can only
+narrow or revoke this permission; they never replace or widen global approval.
+Their existing `setRule`/`standingRule` methods remain optional.
+Exact grant reads use
+`GET /control/api/workspaces/:tenantId/apps/:appId/production-grants/bindings/:bindingId/publications/:publicationId`
+and return `{ grant: null | grant, admission: "absent" | "allowed" | "denied" }`.
+Use `inspectGrant(actor, target)` for effective health and CAS revision without
+scanning pages. Recorded `state: "active"` is not healthy when admission is
+`"denied"`. `getGrant` remains a recorded-state compatibility read. Paginated
+lists are explicitly `state_basis: "recorded"` and do not perform N+1 eligibility
+lookups. HTTP `limit` is a validated decimal string in `1..100`, then converted
+to a number; coercion is not required and repeated/array values are rejected.
+Customer requests require the existing
+customer Developer (`admin`) identity. Tenant path values are not authority:
+current membership and independent Operator identity must be validated.
+
+`authority` must implement transaction-aware `validateActor`, `validateOperator`,
+`validateWorkspace`, `validateGlobalOperator(actor, transaction)`,
+`validateMarketProfile(profileId, market, transaction)` and bounded
+`context(target, transaction)`. Global Operator validation must revalidate the
+current session and independent allowlist, without a fabricated tenant wildcard.
+The parent/catalog integration owns validation that the selected profile is
+approved and matches the exact market; this engine never invents profiles.
+Throw `ProductionGrantEligibilityUnavailable(code)` for a known unresolved or
+expired current publication/profile/provider. Admission and inspection translate
+that condition into `"denied"` while preserving the recorded grant. They also
+recognize the engine's known invalid-publication/context/market/provider codes.
+Unexpected errors and schema/database failures always propagate; they never
+become `"absent"`.
+Optional `authority.commitGrant(grant, transaction)` runs after the CAS grant
+write and before its append-only decision, for active, denied and revoked grants.
+Use it only for transaction-bound managed binding/projection updates; any failure
+rolls the whole operation back. Never make provider/network calls from this hook.
+Historical revoke requires an existing exact grant but deliberately does not
+resolve its current publication/profile/provider. It preserves the stored proof,
+CAS, actor/workspace validation and idempotent audit. Binding projection hooks
+must match both binding and publication, so revoking a previous publication
+cannot disable the binding's new publication.
+Operator revocation is sticky: subsequent customer requests are audited as
+denied with `OPERATOR_REVOKED`, retaining `operator_revoked: true` even when the
+recorded state becomes denied. Only a successful explicit Operator approval
+clears the marker; failed approval cannot reopen customer activation.
+The PostgreSQL
+transaction is available as `transaction.authority` (a `PoolClient`).
+Workspace/suspension/verification rows and exact publication/market/provider
+authority must be locked through callback completion. Use a consistent locking
+order across workspace verification, admission, binding and provider updates.
+Do not use the legacy all-publications/member/document workspace loader.
+
+The exact resolver returns the target, fingerprint, current exact market,
+workspace verification identity/expiry, current eligibility flags and an
+`market_profile_id` and `eligibility_digest`. That digest must cover authoritative country, sector,
+provider revision/assets and market-policy identity/revision. Changes invalidate
+even independently Operator-approved grants. Standing rules cannot bypass
+workspace verification, suspension, provider or market eligibility. They permit
+only capability-free, low-risk Developer requests. Consequential actions require
+a genuine explicit Operator approval of that exact publication.
+Grants bind the selected profile and global rule revision. A global rule's
+revision, revocation or expiry invalidates its grants without a workspace scan.
+Optional local-rule changes also invalidate their affected standing grants.
+
+`ProductionMarketScope` aliases the existing `CommercialMarketScope` exactly:
+`country`, `sector`, `channel`, `provider`, `runtime_placement`, and
+`processing_region`. Runtime placement uses `managed_gcp`, `customer_premises`,
+or `hybrid`. Sector and processing-region changes therefore select different
+standing rules. There is no added subscription, billing or commercial-acceptance
+prerequisite; this is a shared market-scope type, not a billing entitlement gate.
+
+Independent workspace suspension is durable and does not rewrite grants,
+standing rules or legacy activation records. Use
+`workspaceSuspension(actor, tenant)` to read and
+`setWorkspaceSuspension(actor, tenant, { expected_revision, state, reason })`
+for a genuine Operator to set `state: "suspended" | "active"`. The repository
+transaction provides `suspension(tenant)` and
+`saveSuspension(record, expectedRevision)`. HTTP reads use
+`GET /control/api/workspaces/:tenantId/production-suspension` and Operator writes
+use `PUT /control/api/operator/workspaces/:tenantId/production-suspension`.
+Reads return `{ suspension: null | record }`; null means no independent
+suspension, with CAS revision zero. Every successful write appends immutable
+history. Workspace-validation hooks must lock/validate the workspace's existence
+but permit suspension administration, including explicit resume.
+Optional `authority.commitWorkspaceSuspension(record, transaction)` runs after
+the suspension row and audit save, before commit, on both suspension and resume.
+Use it to invalidate stale managed queued replies/inputs using the supplied
+transaction only; a failure rolls back the suspension, audit and invalidation
+together. Never perform provider/network calls from this hook.
+
+**Admission must execute inside `service.guard(target, async (result, tx) => …)`.**
+It holds the workspace and tenant serialization guard, exact grant and policy
+locks through the admitted work. Only `absent` allows legacy fallback, and that
+fallback must run inside the same callback using the supplied transaction where
+necessary. `denied` never falls back; expired, revoked and superseded rows remain
+authoritative tombstones. Do not retain an admission result outside the callback.
+The integrating admission wrapper must also compare its caller-loaded
+publication fingerprint against the locked grant/context before `allowed` work,
+so a stale publication object cannot borrow a different current publication's
+authority.
+Schema/query errors propagate and must fail closed, never become `absent`.
+An independent tenant suspension must also govern legacy fallback.
+The guard checks its own suspension row before looking for an exact grant, so a
+suspended workspace returns `denied` even when the grant is absent.
+
+Every successful explicit mutation uses per-record CAS; request IDs are unique
+within a tenant and conflicting reuse fails. Request/decision writes and grant
+updates are atomic, and decision/rule-history tables reject update/delete.
+Retrying an identical request returns its recorded decision, not a new activation;
+admission must still check the current grant and authority.
+Read guards (including recorded grant lists) use shared workspace advisory locks
+with local `lock_timeout = '3s'`. Writes and schema provisioning use bounded
+`lock_timeout = '8s'`, allowing a five-second admitted send to finish.
+All set `statement_timeout = '10s'` before advisory locks. Global policy reads
+take a shared advisory lock with the same exact profile/market key and seed as
+the writer's exclusive lock, before taking the policy row lock; queued global
+revocation cannot be starved by new readers. Lock timeout, deadlock,
+serialization failure and statement cancellation roll back and become retryable
+409 `SCOPED_PRODUCTION_RETRY_REQUIRED`, never a successful revocation.
+Schema/database errors are not eligibility denials.
+Market qualification transactions use the same read/write limits and retryable
+conflict mapping. Provider onboarding uses those limits too, but reports
+`PROVIDER_RETRY_REQUIRED` for contention rather than a credential-write success.
+
+## Schema and qualification
+
+`apps/api/migrations/scoped-production/0001_grants.sql` and
+`0002_workspace_suspension.sql` and `0003_global_standing_rules.sql` add only new tables and
+immutable audit triggers. It requires the existing `customers` table and
+`studio_immutable_record()` function. The grant primary key is the bounded exact
+tenant/app/binding/publication lookup and tenant/app keyset-pagination index.
+Rules use a canonical exact-market digest; request deduplication and immutable
+decisions have indexed tenant/request keys.
+Suspension uses indexed tenant and tenant/revision keys. Global rules use indexed
+profile/market and profile/market/revision keys. The provisioner can add the
+second/third migrations to an already-qualified first schema, preserving the
+earlier SQL bytes and immutable metadata digests. Qualification requires all
+three separate immutable digests.
+
+After explicit live approval (not implied here), the standalone built provisioner
+`bootstrap/provision-scoped-production-grants.js` requires
+`SERVINEXA_SCOPED_PRODUCTION_SCHEMA_APPROVED` to equal the existing deployment ID.
+It verifies deployment/database signing identity, applies the additive SQL under
+a schema lock and stores/verifies its byte digest. There is deliberately no
+automatic bootstrap migration or enablement. Call
+`verifyScopedProductionGrantSchema` before setting `schema_qualified: true`;
+`enabled: true` is an additional explicit configuration gate.
+
+Focused source tests: `pnpm exec vitest run apps/api/src/http/scoped-production-grants.test.ts`.
+
+## Integrated customer and Operator workflow
+
+The composition root wires the service into the existing authenticated API,
+Studio and Admin. Public authentication configuration and `/platform/me` expose
+`scoped_production_configured`; Embedded Signup additionally requires
+`meta_onboarding_configured`. Absent flags preserve the existing activation UI.
+The customer keeps the single Developer account and explicitly requests
+activation of an already-published version; saving, previewing and publishing do
+not make that request. Studio displays effective admission separately from the
+recorded grant and never treats configured-but-unverified as active.
+
+An independent Operator selects an approved reusable market profile, qualifies
+the workspace's exact current business profile and verification revision, and
+may enable a reusable global standing rule. These are three different decisions:
+the profile is not an approval of every workspace, and workspace qualification
+does not create a publication grant. Approved-profile listing exposes only safe
+market summaries, not financial defaults or secrets. Qualification changes use
+CAS and immutable history. A profile, jurisdiction, verification or provider
+revision change invalidates the dependent grant until explicitly reconsidered.
+Operator exceptions, exact-publication revocation and workspace suspension remain
+separate actions. Suspension and resume cancel old pending inputs and queued
+replies; they do not redispatch them after access is restored.
+
+The initial managed Meta executor accepts capability-free English/French menus
+only. This is not authorization for payment, PIN, provider actions or arbitrary
+consequential integrations. New capabilities require their own approved
+implementation and policy qualification, not a new account model.
+
+## Indexed managed routing and recovery
+
+The managed registry replaces per-customer protected-file entries with indexed
+phone/account ownership, exact provider bindings and a signalled due-work set.
+Webhook route extraction is bounded to 1,000 unique asset keys. The worker claims
+at most 20 ready connections per pass; it does not enumerate every customer.
+Runtime instances are lazily constructed with a 128-entry cache. The protected
+configuration retains the shared app, Graph version, public IPv4 pins and approved
+processing region; no customer token belongs in it.
+
+Verified onboarding routes are receive-only until provider, workspace, market
+and exact-publication approval all succeed. Shared callback acceptance is not
+permission to execute or send. Static customer mappings retain their existing
+approval behavior and cannot be silently replaced by managed onboarding.
+
+Managed turns carry their original full configuration digest through the actual
+authorization callback, which also verifies the exact inbox work remains pending.
+Queued replies retain that full digest, including grant revision and window.
+Revoking, superseding or replacing a managed binding quarantines pending inputs
+and fails queued sends transactionally. Ingress and completion hold binding locks
+so concurrent work cannot escape cancellation. Active routing cannot be rebound
+to another binding without an explicit pause/revocation. Unknown sends and
+immutable history are never rewritten or automatically retried.
+
+These are bounded-data-access foundations, not measured evidence for a million
+concurrent customers or an availability guarantee. Capacity, fairness and recovery
+must be measured with owned fixtures before making service commitments. No new
+cloud services, extra operational workers or production load runs are implied.
+
+## Deployment and rollback gates
+
+There is no automatic migration or deployment. After separate live approval,
+qualify a fresh restored backup and the exact built image with retained signing
+keys and database identity. Explicit provisioners require the existing `DEPLOY_ID`
+and their respective approval variable:
+
+| Built provisioner                                 | Approval variable, equal to `DEPLOY_ID`       |
+| ------------------------------------------------- | --------------------------------------------- |
+| `bootstrap/provision-scoped-production-grants.js` | `SERVINEXA_SCOPED_PRODUCTION_SCHEMA_APPROVED` |
+| `bootstrap/provision-production-market.js`        | `SERVINEXA_PRODUCTION_MARKET_SCHEMA_APPROVED` |
+| `bootstrap/provision-managed-meta.js`             | `SERVINEXA_MANAGED_META_SCHEMA_APPROVED`      |
+| `bootstrap/provision-meta-onboarding.js`          | `SERVINEXA_META_ONBOARDING_SCHEMA_APPROVED`   |
+
+Use the production-only deployer and the [OS guide](deployment.md).
+`--scoped-activation-policy PATH` selects the approved owner-only reusable
+catalog; `--managed-meta-config PATH` additionally selects the owner-only shared
+app/transport template and requires durable shared ingress and workflow
+execution. `--meta-onboarding` separately enables already-approved customer
+signup configuration. Its credentials and Meta permissions remain subject to
+the [signup guide](meta-embedded-signup.md). None of these flags creates workspace
+qualification, provider approval, standing rules or publication grants.
+
+Startup verifies each enabled additive schema and immutable digest. Turning the
+feature off after scoped grants or an active workspace suspension exist is
+rejected rather than reopening legacy fallback. Rollback must retain and enforce
+those authority records; do not drop tables, rewrite migration bytes or deploy an
+older image that ignores tombstones. Test any recovery against restored isolated
+storage before approving it for production.

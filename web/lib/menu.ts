@@ -21,6 +21,8 @@ export interface Identity {
   native_ussd_configured?: true;
   native_whatsapp_configured?: true;
   native_meta_whatsapp_configured?: true;
+  scoped_production_configured?: true;
+  meta_onboarding_configured?: true;
   customer: { id: string; name: string };
 }
 export interface Application {

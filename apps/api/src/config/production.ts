@@ -66,8 +66,13 @@ import {
   studioSignup,
   type GoogleAuthConfiguration,
 } from "./google-auth.js";
+import { managedMeta, scopedActivation, type ManagedMetaConfiguration } from "./managed-meta.js";
+import { metaOnboardingConfiguration, type MetaOnboardingConfiguration } from "./meta-onboarding.js";
 
 export interface ProductionConfig {
+  scopedActivation?: true;
+  metaOnboarding?: MetaOnboardingConfiguration;
+  managedMeta?: ManagedMetaConfiguration;
   metaWorkflow?: MetaWorkflowConfiguration;
   metaWebhookVerification?: MetaWebhookVerificationConfiguration;
   metaWebhookIngress?: MetaWebhookIngressConfiguration;
@@ -127,7 +132,8 @@ export function productionConfig(env: NodeJS.ProcessEnv): ProductionConfig {
   const google = googleAuthentication(env);
   if (!google) throw new Error("Google authentication required");
   const whatsAppReview = whatsAppReviewConfiguration(env);
-  const webhook = metaWebhookConfiguration(env);
+  const managedMetaConfig = managedMeta(env);
+  const webhook = metaWebhookConfiguration(env, !!managedMetaConfig);
   const metaWebhookVerification =
     webhook?.purpose === "meta-webhook-verification" ? webhook : undefined;
   const metaWebhookIngress =
@@ -161,6 +167,8 @@ export function productionConfig(env: NodeJS.ProcessEnv): ProductionConfig {
   const native = nativeUssd(env);
   const nativeWhatsAppConfig = nativeWhatsApp(env);
   const metaWorkflowConfig = metaWorkflow(env);
+  const scopedActivationConfig = scopedActivation(env);
+  const metaOnboardingConfig = metaOnboardingConfiguration(env);
   const runtimeRetention = loadRuntimeRetentionCatalog(
     env,
     Math.floor(Date.now() / 1000),
@@ -189,6 +197,20 @@ export function productionConfig(env: NodeJS.ProcessEnv): ProductionConfig {
   const commercialMode = env.SERVINEXA_COMMERCIAL_ONBOARDING ?? "disabled";
   const providerMode = env.SERVINEXA_PROVIDER_ONBOARDING ?? "disabled";
   const phoneVerificationMode = env.SERVINEXA_PHONE_VERIFICATION ?? "disabled";
+  if (scopedActivationConfig && (!policies?.marketCatalog?.profiles || !policies.marketCatalog.forAssignment ||
+    providerMode !== "workspace" || google.operatorDomains.length !== 1 ||
+    google.operatorDomains[0] !== "honestytech.cd" || !google.operatorSubjects.length))
+    throw new Error("Scoped activation requires approved market policies and independent allowlisted operators");
+  if (managedMetaConfig && (!scopedActivationConfig || !metaWorkflowConfig || !metaWebhookIngress ||
+    !policies?.marketCatalog?.forAssignment || managedMetaConfig.app_slot !== metaWebhookIngress.appSlot ||
+    managedMetaConfig.app_id !== metaWebhookIngress.appId))
+    throw new Error("Managed Meta requires governed grants, approved market profiles, workflow and shared app ingress");
+  if (metaOnboardingConfig && (!managedMetaConfig || !metaWebhookIngress ||
+    metaOnboardingConfig.appId !== managedMetaConfig.app_id ||
+    metaOnboardingConfig.appSecret !== metaWebhookIngress.appSecret ||
+    metaOnboardingConfig.graphVersion !== managedMetaConfig.graph_version ||
+    metaOnboardingConfig.studioOrigin !== new URL(google.redirects.customer).origin))
+    throw new Error("Customer Meta onboarding requires the same approved app, managed routing and Studio origin");
   if (metaWorkflowConfig) {
     if (!metaWebhookIngress || providerMode !== "workspace")
       throw new Error(
@@ -259,6 +281,9 @@ export function productionConfig(env: NodeJS.ProcessEnv): ProductionConfig {
     );
   return {
     google,
+    ...(scopedActivationConfig ? { scopedActivation: scopedActivationConfig } : {}),
+    ...(metaOnboardingConfig ? { metaOnboarding: metaOnboardingConfig } : {}),
+    ...(managedMetaConfig ? { managedMeta: managedMetaConfig } : {}),
     ...(metaWebhookVerification ? { metaWebhookVerification } : {}),
     ...(metaWebhookIngress ? { metaWebhookIngress } : {}),
     ...(metaReview ? { metaReview } : {}),

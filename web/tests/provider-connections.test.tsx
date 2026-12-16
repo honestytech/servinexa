@@ -1,6 +1,6 @@
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import type { ControlClient } from "@servinexa/api-client";
+import { ApiError, type ControlClient } from "@servinexa/api-client";
 import type { ProviderConnection } from "@servinexa/contracts";
 import ProviderConnections from "../components/provider-connections";
 import { render } from "./render";
@@ -65,6 +65,108 @@ function fixture(configured = true, canConfigure = true) {
   };
 }
 describe("provider onboarding", () => {
+  it.each(["en", "fr"])(
+    "explains credential contention in %s without saving, retaining credentials or retrying",
+    async (language) => {
+      localStorage.setItem(languagePreference, language);
+      const { request, client, connection } = fixture();
+      const original = request.getMockImplementation()!;
+      request.mockImplementation(async (path, data, method) => {
+        if (method === "PUT")
+          throw new ApiError(409, "PROVIDER_RETRY_REQUIRED");
+        return original(path, data, method);
+      });
+      const label = (english: string, french: string) =>
+        language === "fr" ? french : english;
+      render(
+        <ProviderConnections
+          client={client}
+          application="owned-app"
+          editable
+        />,
+      );
+      fireEvent.change(
+        await screen.findByLabelText(
+          label("Provider connection", "Connexion fournisseur"),
+        ),
+        {
+          target: { value: connection.id },
+        },
+      );
+      await screen.findByText(
+        language === "fr"
+          ? /Configuration incomplète/
+          : /Configuration is incomplete/,
+      );
+      fireEvent.change(
+        screen.getByLabelText(
+          label("Credential slot", "Emplacement d’identifiant"),
+        ),
+        {
+          target: { value: "gateway_secret" },
+        },
+      );
+      const credential = screen.getByLabelText(
+        label("New provider credential", "Nouvel identifiant fournisseur"),
+      );
+      fireEvent.change(credential, {
+        target: { value: "synthetic-contended-credential" },
+      });
+      const before = request.mock.calls.length;
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: label(
+            "Rotate provider credential",
+            "Remplacer l’identifiant fournisseur",
+          ),
+        }),
+      );
+      await screen.findByText(
+        label(
+          "The change was not confirmed. Refresh and retry after the current operation finishes.",
+          "La modification n’a pas été confirmée. Actualisez puis réessayez une fois l’opération en cours terminée.",
+        ),
+      );
+      expect(credential).toHaveValue("");
+      expect(document.body).not.toHaveTextContent(
+        "synthetic-contended-credential",
+      );
+      expect(
+        screen.queryByText(
+          label(
+            "Provider configuration saved. No channel has been activated.",
+            "Configuration du fournisseur enregistrée. Aucun canal n’a été activé.",
+          ),
+        ),
+      ).toBeNull();
+      expect(request).toHaveBeenCalledTimes(before + 1);
+    },
+  );
+
+  it.each(["en", "fr"])(
+    "explains read contention in %s without automatically retrying",
+    async (language) => {
+      localStorage.setItem(languagePreference, language);
+      const { request, client } = fixture();
+      request.mockRejectedValueOnce(
+        new ApiError(409, "PROVIDER_RETRY_REQUIRED"),
+      );
+      render(
+        <ProviderConnections
+          client={client}
+          application="owned-app"
+          editable
+        />,
+      );
+      await screen.findByText(
+        language === "fr"
+          ? "La modification n’a pas été confirmée. Actualisez puis réessayez une fois l’opération en cours terminée."
+          : "The change was not confirmed. Refresh and retry after the current operation finishes.",
+      );
+      expect(request).toHaveBeenCalledTimes(1);
+    },
+  );
+
   it("does not offer write access to restricted legacy memberships", async () => {
     const { request, client } = fixture(true, false);
     render(
@@ -187,7 +289,9 @@ describe("provider onboarding", () => {
       await pending;
     });
     expect(screen.getByLabelText("Provider connection")).toHaveValue("");
-    expect(screen.queryByLabelText("New provider credential")).not.toBeInTheDocument();
+    expect(
+      screen.queryByLabelText("New provider credential"),
+    ).not.toBeInTheDocument();
     expect(
       screen.queryByText(
         "Provider configuration saved. No channel has been activated.",

@@ -35,6 +35,9 @@ import { registerHybridOffline } from "./hybrid-offline.js";
 import { registerEmailAuth } from "./email-auth.js";
 import { registerWhatsAppReview } from "./whatsapp-review.js";
 import { BrowserSessions } from "./browser-session.js";
+import { registerScopedProductionGrants } from "./scoped-production-grants.js";
+import { registerProductionMarket } from "./production-market.js";
+import { registerMetaOnboarding } from "./meta-onboarding.js";
 
 const root = "/control/api";
 const text = (maxLength: number, minLength = 1) => ({
@@ -152,6 +155,8 @@ export async function registerControlPlane(
     return {
       ...result,
       ...(local.metaWorkflow ? { native_meta_whatsapp_configured: true } : {}),
+      ...(local.scopedProduction ? {scoped_production_configured: true} : {}),
+      ...(local.metaOnboarding ? {meta_onboarding_configured: true} : {}),
       ...(!control.options.identity.development &&
       result.flow === "server_transaction"
         ? { session_restore: true }
@@ -258,6 +263,12 @@ export async function registerControlPlane(
       );
     });
     const actor = (request: FastifyRequest) => identities.get(request)!;
+    if (local.scopedProduction)
+      await registerScopedProductionGrants(scoped, local.scopedProduction, async (request) => actor(request));
+    if (local.productionMarket) await registerProductionMarket(scoped, local.productionMarket, actor);
+    if (local.metaOnboarding) registerMetaOnboarding(scoped, {
+      ...local.metaOnboarding, principal: async (request) => actor(request),
+    });
     registerWhatsAppReview(scoped, actor, local.whatsAppReview);
     await registerHybridUsage(scoped, actor, local.hybridUsage);
     await registerHybridOffline(scoped, actor, local.hybridOffline);
@@ -378,6 +389,8 @@ export async function registerControlPlane(
         ? { native_whatsapp_configured: true }
         : {}),
       ...(local.metaWorkflow ? { native_meta_whatsapp_configured: true } : {}),
+      ...(local.scopedProduction ? {scoped_production_configured: true} : {}),
+      ...(local.metaOnboarding ? {meta_onboarding_configured: true} : {}),
     }));
     scoped.get(root + "/platform/tenants", async (request) => {
       if (actor(request).role !== "operator")

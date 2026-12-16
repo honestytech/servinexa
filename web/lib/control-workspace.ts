@@ -292,6 +292,12 @@ export class ControlWorkspace extends Api {
         ai_configured: false,
         production_allowed: onboarding.production_allowed === true,
         production_configured: onboarding.production_configured === true,
+        ...(identity.scoped_production_configured === true
+          ? { scoped_production_configured: true }
+          : {}),
+        ...(identity.meta_onboarding_configured === true
+          ? { meta_onboarding_configured: true }
+          : {}),
         ...(identity.native_ussd_configured === true
           ? { native_ussd_configured: true }
           : {}),

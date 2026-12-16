@@ -15,6 +15,9 @@ Usage: bash scripts/deploy-production.sh status|deploy|rollback [OPTIONS]
   --meta-webhook-config PATH     Enable callback verification only; message ingress stays inactive
   --meta-webhook-ingress-config PATH  Enable the approved durable own/partner inbox; no sends
   --meta-workflow-config PATH    Separately enable governed Studio execution and Meta replies
+  --scoped-activation-policy PATH  Enable independently governed grants using the shared approved catalog
+  --managed-meta-config PATH      Enable indexed customer Meta routes using the shared app/pin template
+  --meta-onboarding               Separately enable approved customer Embedded Signup
   --dry-run             Validate configuration and print commands without mutations
 
 Production-only: Google authentication, retained images and existing storage.
@@ -28,10 +31,11 @@ if [[ "$action" == --help || "$action" == -h ]]; then usage; exit 0; fi
 [[ $# -gt 0 ]] || { usage; exit 1; }
 shift
 env_file="$root/.env.servinexa" version="" confirmation="" review_config="" meta_review_config="" meta_webhook_config="" meta_webhook_ingress_config="" meta_workflow_config=""
+scoped_policy="" managed_meta_config="" meta_onboarding=false
 backup=false dry_run=false public_homepage=false
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --env-file|--version|--confirm-project|--whatsapp-review-config|--meta-review-config|--meta-webhook-config|--meta-webhook-ingress-config|--meta-workflow-config)
+    --env-file|--version|--confirm-project|--whatsapp-review-config|--meta-review-config|--meta-webhook-config|--meta-webhook-ingress-config|--meta-workflow-config|--scoped-activation-policy|--managed-meta-config)
       [[ $# -ge 2 && -n "$2" && "$2" != --* ]] || fail "Missing option value."
       case "$1" in
         --env-file) env_file="$2" ;;
@@ -42,9 +46,12 @@ while [[ $# -gt 0 ]]; do
         --meta-webhook-config) meta_webhook_config="$2" ;;
         --meta-webhook-ingress-config) meta_webhook_ingress_config="$2" ;;
         --meta-workflow-config) meta_workflow_config="$2" ;;
+        --scoped-activation-policy) scoped_policy="$2" ;;
+        --managed-meta-config) managed_meta_config="$2" ;;
       esac
       shift 2 ;;
     --backup-confirmed) backup=true; shift ;;
+    --meta-onboarding) meta_onboarding=true; shift ;;
     --public-homepage) public_homepage=true; shift ;;
     --dry-run) dry_run=true; shift ;;
     *) fail "Unknown production option." ;;
@@ -148,6 +155,30 @@ if [[ -n "$meta_workflow_config" ]]; then
   export SERVINEXA_META_WORKFLOW_CONFIG_HOST="$meta_workflow_config"
   compose+=(-f "$root/compose.gcp.meta-workflow.yml")
 fi
+if [[ -n "$scoped_policy" ]]; then
+  [[ "$scoped_policy" == /* ]] || fail "Select an absolute protected reusable policy catalog."
+  protected "$scoped_policy"
+  export SERVINEXA_PRODUCTION_MARKET_CONFIG_HOST="$scoped_policy"
+  compose+=(-f "$root/compose.gcp.scoped-activation.yml")
+fi
+if [[ -n "$managed_meta_config" ]]; then
+  [[ -n "$scoped_policy" && -n "$meta_workflow_config" && "$managed_meta_config" == /* ]] ||
+    fail "Managed Meta requires scoped policy approval, durable ingress and workflow execution."
+  protected "$managed_meta_config"
+  export SERVINEXA_MANAGED_META_CONFIG_HOST="$managed_meta_config"
+  compose+=(-f "$root/compose.gcp.managed-meta.yml")
+fi
+if [[ "$meta_onboarding" == true ]]; then
+  [[ -n "$managed_meta_config" ]] || fail "Embedded Signup requires explicitly managed Meta routing."
+  for key in SERVINEXA_META_ONBOARDING_APPROVAL_REFERENCE SERVINEXA_META_ONBOARDING_APP_ID \
+    SERVINEXA_META_ONBOARDING_LOGIN_CONFIGURATION_ID SERVINEXA_META_ONBOARDING_APP_SECRET \
+    SERVINEXA_META_ONBOARDING_DEBUG_TOKEN SERVINEXA_META_ONBOARDING_GRAPH_VERSION \
+    SERVINEXA_META_ONBOARDING_GRAPH_ADDRESSES SERVINEXA_META_ONBOARDING_STUDIO_ORIGIN; do
+    value="$(read_value "$key")"
+    export "$key=$value"
+  done
+  compose+=(-f "$root/compose.gcp.meta-onboarding.yml")
+fi
 "${compose[@]}" config --quiet >/dev/null 2>&1 || fail "Invalid production composition."
 run() {
   if [[ "$dry_run" == true ]]; then printf '[dry-run]'; printf ' %q' "$@"; printf '\n'
@@ -173,6 +204,8 @@ if [[ "$dry_run" == false ]]; then
 fi
 run docker volume inspect "$POSTGRES_VOLUME"
 for service in api studio operator; do run docker image inspect "servinexa-$service:$version"; done
+run "${compose[@]}" run --rm -T --no-deps --pull never api node --input-type=module -e \
+  "import{Pool}from'pg';import{productionConfig}from'./dist/config/production.js';import{verifyProductionActivationSchemas}from'./dist/bootstrap/production-activation-schema.js';const c=productionConfig(process.env),p=new Pool(c.database);try{await verifyProductionActivationSchemas(p,c)}finally{await p.end()}"
 if [[ -n "$meta_webhook_ingress_config" ]]; then
   run "${compose[@]}" run --rm -T --no-deps --pull never api node --input-type=module -e \
     "import{Pool}from'pg';import{productionConfig}from'./dist/config/production.js';import{verifyProviderSchema}from'./dist/bootstrap/provider-schema.js';import{verifyMetaWebhookSchema}from'./dist/infrastructure/meta-webhook-ingress.js';const c=productionConfig(process.env),p=new Pool(c.database);try{await verifyProviderSchema(p,c.executionKey);await verifyMetaWebhookSchema(p,c.executionKey)}finally{await p.end()}"

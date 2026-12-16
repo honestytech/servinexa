@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import type { ControlClient } from "@servinexa/api-client";
+import { controlMessage, type ControlClient } from "@servinexa/api-client";
 import type {
   ChannelProvider,
   ProviderConnection,
@@ -21,6 +21,11 @@ const initialAssets: Record<ChannelProvider, Record<string, string>> = {
   },
   whatsapp_bsp: { provider_id: "", account_id: "" },
 };
+function providerFailure(error: unknown, fallback: string): string {
+  return error instanceof Error && error.message === "PROVIDER_RETRY_REQUIRED"
+    ? controlMessage("PROVIDER_RETRY_REQUIRED")
+    : fallback;
+}
 
 export default function ProviderConnections({
   client,
@@ -64,8 +69,14 @@ export default function ProviderConnections({
             if (active && value.revision === selected.revision)
               setReadiness(value);
           },
-          () => {
-            if (active) setFailure("Provider configuration is unavailable.");
+          (error: unknown) => {
+            if (active)
+              setFailure(
+                providerFailure(
+                  error,
+                  "Provider configuration is unavailable.",
+                ),
+              );
           },
         );
     return () => {
@@ -102,8 +113,11 @@ export default function ProviderConnections({
           setConnections(page.items);
         }
       })
-      .catch(() => {
-        if (active) setFailure("Provider configuration is unavailable.");
+      .catch((error: unknown) => {
+        if (active)
+          setFailure(
+            providerFailure(error, "Provider configuration is unavailable."),
+          );
       });
     return () => {
       active = false;
@@ -142,11 +156,14 @@ export default function ProviderConnections({
         saved,
       ]);
       setNotice("Provider configuration saved. No channel has been activated.");
-    } catch {
+    } catch (error) {
       if (current !== generation.current) return;
       setSecret("");
       setFailure(
-        "Provider configuration could not be saved. Refresh before retrying.",
+        providerFailure(
+          error,
+          "Provider configuration could not be saved. Refresh before retrying.",
+        ),
       );
     } finally {
       if (current === generation.current) setBusy(false);

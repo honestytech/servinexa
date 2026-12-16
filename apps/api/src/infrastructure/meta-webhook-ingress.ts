@@ -11,11 +11,13 @@ import {
 import { ControlRejected } from "../application/control-policy.js";
 import {
   routeMetaWebhook,
+  metaWebhookRouteKeys,
   type MetaWebhookAccount,
   type RoutedMetaWebhookEvent,
 } from "../application/meta-webhook-ingress.js";
 import type { MetaWebhookIngressConfiguration } from "../config/meta-webhook.js";
 import { MetaProtection } from "./meta-graph.js";
+import type { ManagedMetaRegistry } from "../application/managed-meta.js";
 
 const migration = () =>
   readFileSync(
@@ -114,6 +116,7 @@ export class PostgresMetaWebhookIngress {
       client: PoolClient,
       source: AcceptedMetaWebhookEvent,
     ) => Promise<void>,
+    private readonly managed?: ManagedMetaRegistry<PoolClient>,
   ) {
     if (key.length !== 32) throw new Error("Durable Meta webhook key required");
     this.config = structuredClone(configuration);
@@ -142,6 +145,10 @@ export class PostgresMetaWebhookIngress {
     if (!row) return fail(403, "META_ACCOUNT_DENIED");
     const provider = row.provider;
     const app = JSON.parse(row.application) as StudioApplication;
+    const configured = this.config.accounts.find(source =>
+      source.wabaId === account.wabaId && source.phoneNumberId === account.phoneNumberId);
+    const receiveOnly = !configured && !!this.managed &&
+      provider.provider_approved === false && provider.execution_enabled === false;
     if (
       app.id !== account.applicationId ||
       app.tenant_id !== account.tenantId ||
@@ -153,7 +160,8 @@ export class PostgresMetaWebhookIngress {
       provider.provider !== "meta_cloud" ||
       provider.environment !== "production" ||
       provider.revision !== account.revision ||
-      provider.provider_approved !== true ||
+      (provider.provider_approved !== true && !receiveOnly) ||
+      (configured !== undefined && canonicalJson(configured) !== canonicalJson(account)) ||
       !Number.isFinite(provider.expires_at) ||
       provider.expires_at <= now ||
       provider.assets.app_id !== this.config.appId ||
@@ -161,6 +169,11 @@ export class PostgresMetaWebhookIngress {
       provider.assets.phone_number_id !== account.phoneNumberId
     )
       fail(403, "META_ACCOUNT_DENIED");
+    if (!configured) {
+      if (!this.managed) return fail(403, "META_ACCOUNT_DENIED");
+      await this.managed.assertRoute(client, account);
+    }
+    return { receiveOnly };
   }
   async receive(signature: unknown, bytes: Buffer): Promise<void> {
     if (
@@ -179,7 +192,21 @@ export class PostgresMetaWebhookIngress {
     let items: RoutedMetaWebhookEvent[];
     try {
       const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-      items = routeMetaWebhook(parseJson(text), this.config.accounts);
+      const source = parseJson(text);
+      const accounts = [...this.config.accounts];
+      if (this.managed) {
+        const fixed = new Map(accounts.map((account) => [account.wabaId + ":" + account.phoneNumberId, account]));
+        for (const account of await this.managed.routes(metaWebhookRouteKeys(source))) {
+          const current = fixed.get(account.wabaId + ":" + account.phoneNumberId);
+          if (current && (
+            current.tenantId !== account.tenantId || current.applicationId !== account.applicationId ||
+            current.connectionId !== account.connectionId
+          )) fail(409, "META_ROUTE_OWNERSHIP_CONFLICT");
+          fixed.set(account.wabaId + ":" + account.phoneNumberId, account);
+        }
+        accounts.splice(0, accounts.length, ...fixed.values());
+      }
+      items = routeMetaWebhook(source, accounts);
     } catch (error) {
       if (error instanceof ControlRejected) throw error;
       return fail(422, "META_INVALID_PAYLOAD");
@@ -213,7 +240,7 @@ export class PostgresMetaWebhookIngress {
           account.applicationId,
           account.connectionId,
         ];
-        await this.account(client, account, now);
+        const { receiveOnly } = await this.account(client, account, now);
         await client.query(
           `INSERT INTO servinexa_meta_webhook_accounts(app_id,waba_id,tenant_id)
            VALUES($1,$2,$3) ON CONFLICT DO NOTHING`,
@@ -333,7 +360,8 @@ export class PostgresMetaWebhookIngress {
               payload,
             ],
           );
-          await this.accepted?.(client, { event, eventKey, receivedAt: now });
+          if (!receiveOnly)
+            await this.accepted?.(client, { event, eventKey, receivedAt: now });
         }
       }
       await client.query("COMMIT");

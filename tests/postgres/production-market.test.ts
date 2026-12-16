@@ -1,0 +1,728 @@
+import { createHash, randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
+import type { PoolClient } from "pg";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+  canonicalJson, digest,
+  type ChannelBinding, type ControlIdentity, type ScopedProductionTarget, type StudioVersion,
+} from "@servinexa/contracts";
+import { createProductionPlatform } from "../../apps/api/src/bootstrap/production.js";
+import type { ProductionConfig } from "../../apps/api/src/config/production.js";
+import { CommercialMarketCatalog } from "../../apps/api/src/application/commercial-market-catalog.js";
+import { CanonicalChannels, type ChannelPublication } from "../../apps/api/src/application/channels.js";
+import { PostgresChannelStore } from "../../apps/api/src/infrastructure/channel-store.js";
+import { PostgresGoogleAuthStore, googleIssuer } from "../../apps/api/src/infrastructure/google-auth-store.js";
+import type { CustomerControlIdentity } from "../../apps/api/src/infrastructure/customer-control-identity.js";
+import { PostgresInvocationJournal } from "../../apps/api/src/infrastructure/postgres-journal.js";
+import { ProductionRuntime } from "../../apps/api/src/infrastructure/production-runtime.js";
+import { ProviderOnboarding } from "../../apps/api/src/infrastructure/provider-onboarding.js";
+import {
+  PostgresProductionMarketRepository, provisionProductionMarketSchema, verifyProductionMarketSchema,
+} from "../../apps/api/src/infrastructure/production-market-repository.js";
+import { provisionScopedProductionGrantSchema } from "../../apps/api/src/infrastructure/scoped-production-grants.js";
+import {
+  PostgresManagedMetaRegistry, provisionManagedMetaSchema,
+} from "../../apps/api/src/infrastructure/managed-meta-registry.js";
+import {
+  PostgresMetaWebhookIngress, provisionMetaWebhookSchema,
+} from "../../apps/api/src/infrastructure/meta-webhook-ingress.js";
+import { provisionMetaWorkflowSchema } from "../../apps/api/src/infrastructure/meta-workflow-schema.js";
+import { createMetaWorkflowRuntime } from "../../apps/api/src/infrastructure/meta-workflow-runtime.js";
+import { MetaWorkflowWorker } from "../../apps/api/src/infrastructure/meta-workflow-worker.js";
+import { controlSystem } from "../control/support.js";
+import { CONTROL_TOKENS } from "../control/fixture-data.js";
+import { metaWebhookBody, metaWebhookFixture, metaWebhookSignature } from "../fixtures/meta-webhook.js";
+
+describe("owned PostgreSQL workspace market and managed Production integration", () => {
+  let fixture: Awaited<ReturnType<typeof controlSystem>>;
+  let system: ReturnType<typeof createProductionPlatform>;
+  let admin: ControlIdentity, operator: ControlIdentity, seed: ControlIdentity;
+  let providers: ProviderOnboarding, managed: PostgresManagedMetaRegistry;
+  let channels: CanonicalChannels, runtime: ReturnType<typeof createMetaWorkflowRuntime>;
+  let worker: MetaWorkflowWorker, ingress: PostgresMetaWebhookIngress;
+  let config: ProductionConfig, webhook: ReturnType<typeof metaWebhookFixture>;
+  let now: number, time: number, message: number;
+  let throttled: boolean, uncertain: boolean;
+  let sends: { text: string; token: string }[];
+  const key = randomBytes(32);
+  const tokens = {
+    admin: "svx_session_" + randomBytes(32).toString("base64url"),
+    operator: "svx_session_" + randomBytes(32).toString("base64url"),
+  };
+  const market = {
+    country: "CD", sector: "generic", channel: "whatsapp", provider: "meta_cloud",
+    runtime_placement: "managed_gcp" as const, processing_region: "owned-region",
+  };
+  const profile = {
+    name: "Synthetic workspace", country: "CD", registration_number: "synthetic-registration",
+    business_address: "Synthetic address", representative_name: "Synthetic representative",
+    representative_email: "representative@example.test", service_description: "Synthetic intake",
+  };
+  const definition = {
+    schema_version: "1.1", id: "synthetic.market.menu", name: "Owned authored menu",
+    default_locale: "en", entry: "start",
+    messages: {start: "Choose your synthetic request.", end: "Synthetic request recorded."},
+    variables: {}, capability_refs: {},
+    nodes: {
+      start: {type: "menu", message: "start", choices: [{id: "1", label: "Record request", target: "end"}]},
+      end: {type: "end", message: "end"},
+    },
+  };
+  type Candidate = {
+    target: ScopedProductionTarget;
+    publication: ChannelPublication;
+    account: ReturnType<typeof metaWebhookFixture>["accounts"][number];
+  };
+  const request = (
+    url: string, role: keyof typeof tokens = "operator",
+    payload?: object, method?: "PUT" | "POST",
+  ) => system.app.inject({
+    url: "/control/api" + url,
+    method: method ?? (payload ? "POST" : "GET"),
+    headers: {authorization: "Bearer " + tokens[role]},
+    ...(payload ? {payload} : {}),
+  });
+  const qualification = (changes: object = {}, role: keyof typeof tokens = "operator") =>
+    request("/operator/workspaces/default/production-market-qualification", role, {
+      expected_revision: 0, profile_id: "owned-market", sector: "generic",
+      state: "approved", expires_at: now + 600, reason: "Synthetic market evidence reviewed",
+      ...changes,
+    }, "PUT");
+  const rule = (changes: object = {}) => request("/operator/production-standing-rule", "operator", {
+    market_profile_id: "owned-market", market, expected_revision: 0, state: "approved",
+    expires_at: now + 900, max_grant_seconds: 900, reason: "Synthetic reusable market approval",
+    ...changes,
+  }, "PUT");
+  const suspension = (state: "active" | "suspended", expected_revision: number) =>
+    request("/operator/workspaces/default/production-suspension", "operator", {
+      expected_revision, state, reason: "Synthetic Operator workspace decision",
+    }, "PUT");
+  const grant = (candidate: Candidate, changes: object = {}, operation = "request") => {
+    const target = candidate.target;
+    return request(
+      `/workspaces/default/apps/${target.application_id}/production-grants/bindings/${target.binding_id}/publications/${target.publication_id}/${operation}`,
+      operation === "request" ? "admin" : "operator",
+      {request_id: randomBytes(16).toString("hex"), expected_revision: 0,
+        expires_at: now + 300, reason: "Synthetic explicit activation request", ...changes},
+    );
+  };
+  const approved = async () => {
+    expect((await qualification()).statusCode).toBe(200);
+    expect((await rule()).statusCode).toBe(200);
+  };
+  const assertAdmitted = (candidate: Candidate) =>
+    system.production.executeApprovedPublication(candidate.publication, async () => "admitted");
+  const count = async (table: string) => Number((await fixture.pool.query(`SELECT count(*) n FROM ${table}`)).rows[0].n);
+
+  beforeEach(async () => {
+    now = Math.floor(Date.now() / 1000);
+    time = now;
+    message = 0;
+    throttled = false;
+    uncertain = false;
+    sends = [];
+    fixture = await controlSystem();
+    for (const migration of [
+      "auth/0001_google_sessions", "production/0001_activation", "providers/0001_onboarding",
+    ]) await fixture.pool.query(readFileSync(`apps/api/migrations/${migration}.sql`, "utf8"));
+    await provisionProductionMarketSchema(fixture.pool, key, "production-market-qualifications-additive-v1");
+    await provisionScopedProductionGrantSchema(fixture.pool, "scoped-production-grants-additive-v1");
+    await provisionMetaWebhookSchema(fixture.pool, key, "meta-webhook-ingress-additive-v1");
+    await provisionMetaWorkflowSchema(fixture.pool, key, "meta-studio-workflow-additive-v1");
+    await provisionManagedMetaSchema(fixture.pool, key, "managed-meta-registry-additive-v1");
+    await fixture.pool.query(
+      "INSERT INTO customer_members(id,customer_id,email,role,identity,created_at) VALUES($1,'default','developer@example.test','admin',$2,$3)",
+      ["1".repeat(32), googleIssuer + "|91001", now],
+    );
+    await fixture.pool.query(
+      "INSERT INTO customer_onboarding(customer_id,profile,status,revision,updated_at) VALUES('default',$1,'draft',1,$2)",
+      [JSON.stringify(profile), now],
+    );
+    const approval = {
+      revision: 1, state: "approved", reference: "synthetic-external-decision",
+      approved_by: "google.90001", approved_at: now - 60, expires_at: now + 1200,
+      reason: "Synthetic independent evidence reviewed",
+    };
+    await fixture.pool.query("INSERT INTO servinexa_production_activations VALUES('default',$1)", [
+      JSON.stringify({workspace_approval: approval}),
+    ]);
+    const store = new PostgresGoogleAuthStore(fixture.pool);
+    for (const role of ["admin", "operator"] as const) await store.issue({
+      token_hash: createHash("sha256").update(tokens[role]).digest("hex"),
+      member_id: role === "admin" ? "1".repeat(32) : null,
+      subject: role === "admin" ? "91001" : "90001",
+      operator_domain: role === "operator" ? "honestytech.cd" : null,
+      created_at: now, expires_at: now + 3600,
+    });
+    const window = {
+      status: "approved" as const, approval_ref: "synthetic-market-approval",
+      approved_at: now - 60, expires_at: now + 1000,
+    };
+    const catalog = new CommercialMarketCatalog({
+      schema_version: 2, assignments: [], profiles: [{
+        id: "owned-market", ...window,
+        defaults: {
+          seller: null, buyer_jurisdiction: "CD", currency: "CDF", minor_unit_exponent: 2,
+          fx: null, tax: null, payment_terms: "Owned fixture", eligibility: [market],
+          retention_profile_ref: "synthetic-retention",
+        },
+        invoice: null,
+        commercial: {...window, version: "owned-policy", markets: [{...window, ...market}], qualifications: []},
+      }],
+    });
+    webhook = {...metaWebhookFixture(), accounts: []};
+    config = {
+      scopedActivation: true, commercialPolicies: {marketCatalog: catalog},
+      managedMeta: {
+        schema_version: 1, app_slot: webhook.appSlot, app_id: webhook.appId,
+        graph_version: "v27.0", graph_addresses: ["157.240.1.1"], processing_region: market.processing_region,
+      },
+      google: {
+        clientId: "owned.apps.googleusercontent.com", clientSecret: "synthetic-unused-secret",
+        redirects: {customer: "https://studio.example.test", operator: "https://admin.example.test"},
+        operatorSubjects: ["90001"], operatorDomains: ["honestytech.cd"], sessionSeconds: 300,
+      },
+      executionKey: key, whatsappKey: randomBytes(32), deployment: "owned-market-fixture",
+      database: {host: "database", port: 5432, database: "servinexa_demo", user: "servinexa_demo", password: "synthetic-unused"},
+    };
+    // The production bootstrap's real sender is deliberately not started.
+    // All serving adapters below are real; only the final provider write is replaced.
+    system = createProductionPlatform(fixture.pool, config);
+    const identity = system.control.options.identity as CustomerControlIdentity;
+    admin = await identity.verify(tokens.admin);
+    operator = await identity.verify(tokens.operator);
+    seed = await fixture.identity.verify(CONTROL_TOKENS.admin);
+    providers = new ProviderOnboarding(
+      fixture.pool, key, () => time, (actor, client) => identity.revalidate(actor, client),
+      (value) => identity.isCredential(value),
+    );
+    managed = new PostgresManagedMetaRegistry(fixture.pool, webhook.appSlot, webhook.appId, catalog, () => time);
+    runtime = createMetaWorkflowRuntime({
+      pool: fixture.pool, control: system.control, production: system.production,
+      configuration: {schema_version: 1, connections: []}, key, clock: () => time, managed,
+    });
+    channels = new CanonicalChannels({
+      control: system.control, store: new PostgresChannelStore(fixture.pool, "production"),
+      clock: () => time, identify: (purpose, value) => digest([purpose, value]).slice(0, 32),
+      isCredential: runtime.isCredential, accounts: new Map(),
+      provider: {localOnly: true, send: async () => { throw new Error("Manual provider send forbidden"); }},
+      production: {
+        service: system.production, nativeWhatsApp: runtime.port,
+        runtime: new ProductionRuntime(new PostgresInvocationJournal(fixture.pool), key, () => time),
+      },
+    });
+    worker = new MetaWorkflowWorker({
+      pool: fixture.pool, key, clock: () => time, ingress: webhook,
+      runtime, channels, production: system.production, managed,
+      sender: async (_item, payload, token) => {
+        sends.push({text: (payload.text as {body: string}).body, token});
+        if (uncertain) return {kind: "unknown"};
+        return throttled ? {kind: "rejected", retry_after: 5} :
+          {kind: "accepted", provider_id: "wamid.synthetic.reply." + sends.length};
+      },
+    });
+    ingress = new PostgresMetaWebhookIngress(
+      fixture.pool, webhook, key, () => time, (client, source) => worker.enqueue(client, source), managed,
+    );
+  });
+  afterEach(async () => {
+    await system?.app.close();
+    await fixture?.app.close();
+    await fixture?.pool.end();
+  });
+
+  async function transaction<T>(work: (client: PoolClient) => Promise<T>) {
+    const client = await fixture.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const value = await work(client);
+      await client.query("COMMIT");
+      return value;
+    } catch (error) { await client.query("ROLLBACK"); throw error; }
+    finally { client.release(); }
+  }
+  async function candidate(): Promise<Candidate> {
+    const app = await fixture.control.createApplication(seed, "Owned Production menu", "", "production");
+    const draft = await fixture.control.saveDraft(seed, app.id, {
+      definition: canonicalJson(definition), capabilities: "[]", canvas: {positions: {}, names: {}},
+      title: "Synthetic authored menu", base_version: 0,
+    });
+    const version = await fixture.control.publish(seed, app.id, draft.id, draft.revision);
+    const connection = randomBytes(16).toString("hex");
+    const asset = () => String(BigInt("0x" + randomBytes(8).toString("hex")) + 1n);
+    const account = {
+      tenantId: "default", applicationId: app.id, connectionId: connection,
+      revision: 2, wabaId: asset(), phoneNumberId: asset(),
+    };
+    await providers.save(admin, app.id, connection, {
+      revision: 0, name: "Owned Meta fixture", provider: "meta_cloud",
+      assets: {app_id: webhook.appId, waba_id: account.wabaId, phone_number_id: account.phoneNumberId, graph_version: "v27.0"},
+      provider_reference: "synthetic-provider-review", provider_approved: true, expires_at: now + 1000,
+    });
+    await providers.credential(admin, app.id, connection, 1, "access_token", "synthetic-owned-meta-token");
+    await transaction((client) => managed.registerRoute(client, account));
+    const binding = await channels.bind(admin, app.id, {
+      channel: "whatsapp", account_id: connection, version_id: version.id, name: "Owned WhatsApp menu",
+    });
+    return {
+      target: {tenant_id: "default", application_id: app.id, binding_id: binding.id, publication_id: version.id},
+      publication: {tenant_id: "default", application_id: app.id, binding, version}, account,
+    };
+  }
+  async function receive(item: Candidate, text = "START", peer = "15550000123") {
+    time = Math.max(time, Math.ceil(Date.now() / 1000));
+    const value = JSON.parse(metaWebhookBody([item.account], {
+      id: "wamid.synthetic." + ++message, text,
+    }).toString());
+    const event = value.entry[0].changes[0].value.messages[0];
+    event.timestamp = String(time);
+    event.from = peer;
+    const bytes = Buffer.from(JSON.stringify(value));
+    await ingress.receive(metaWebhookSignature(webhook, bytes), bytes);
+    return bytes;
+  }
+  async function pauseAt(stage: "enqueue" | "completion") {
+    const lock = randomBytes(8).readBigInt64BE().toString();
+    const holder = await fixture.pool.connect();
+    await holder.query("SELECT pg_advisory_lock($1)", [lock]);
+    const pid = Number((await holder.query("SELECT pg_backend_pid() pid")).rows[0].pid);
+    try {
+      await fixture.pool.query(`
+        CREATE FUNCTION fixture_pause_meta() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN PERFORM pg_advisory_xact_lock(${lock}::bigint); RETURN NEW; END $$;
+        CREATE TRIGGER fixture_pause_meta ${stage === "enqueue"
+          ? "BEFORE INSERT ON servinexa_meta_workflow_queue FOR EACH ROW"
+          : "BEFORE UPDATE OF response ON servinexa_meta_workflow_events FOR EACH ROW WHEN (NEW.response IS NOT NULL AND OLD.response IS NULL)"}
+        EXECUTE FUNCTION fixture_pause_meta()`);
+    } catch (error) {
+      await holder.query("SELECT pg_advisory_unlock($1)", [lock]);
+      holder.release();
+      throw error;
+    }
+    let released = false;
+    return {
+      pid,
+      async release() {
+        if (released) return;
+        released = true;
+        try { await holder.query("SELECT pg_advisory_unlock($1)", [lock]); }
+        finally { holder.release(); }
+      },
+    };
+  }
+  async function blockedBy(pid: number, query: string) {
+    const waiting = async () => (await fixture.pool.query<{pid: number}>(
+      `SELECT pid FROM pg_stat_activity WHERE datname=current_database()
+       AND $1::integer=ANY(pg_blocking_pids(pid)) AND query LIKE $2`,
+      [pid, "%" + query + "%"],
+    )).rows;
+    await expect.poll(async () => (await waiting()).length, {timeout: 2500, interval: 10}).toBe(1);
+    return (await waiting())[0]!.pid;
+  }
+
+  it("uses live Operator and verification authority, concurrent CAS, immutable evidence and original schema key", async () => {
+    expect((await qualification({}, "admin")).statusCode).toBe(403);
+    await fixture.pool.query("UPDATE customer_members SET identity=NULL WHERE customer_id='default'");
+    expect((await qualification()).json()).toMatchObject({error: "MARKET_QUALIFICATION_PREREQUISITES_REQUIRED"});
+    await fixture.pool.query("UPDATE customer_members SET identity=$1 WHERE customer_id='default'", [googleIssuer + "|91001"]);
+    await fixture.pool.query(
+      "UPDATE servinexa_production_activations SET document=jsonb_set(document::jsonb,'{workspace_approval,state}','\"revoked\"')::text",
+    );
+    expect((await qualification()).statusCode).toBe(409);
+    await fixture.pool.query(
+      "UPDATE servinexa_production_activations SET document=jsonb_set(document::jsonb,'{workspace_approval,state}','\"approved\"')::text",
+    );
+    const results = await Promise.all([qualification(), qualification()]);
+    expect(results.map((result) => result.statusCode).sort()).toEqual([200, 409]);
+    const stored = await new PostgresProductionMarketRepository(fixture.pool).transaction(
+      "default", false, (tx) => tx.current(),
+    );
+    expect(stored).toMatchObject({
+      revision: 1, profile_digest: digest(profile), verification_revision: 1,
+      approved_by: operator.actor_id, country: "CD", sector: "generic",
+    });
+    expect(await count("servinexa_production_market_events")).toBe(1);
+    await expect(fixture.pool.query("DELETE FROM servinexa_production_market_events")).rejects.toThrow("immutable");
+    await expect(verifyProductionMarketSchema(fixture.pool, randomBytes(32))).rejects.toMatchObject({
+      code: "PRODUCTION_MARKET_SCHEMA_NOT_APPROVED",
+    });
+    await provisionProductionMarketSchema(fixture.pool, key, "production-market-qualifications-additive-v1");
+    await fixture.pool.query("DELETE FROM servinexa_auth_sessions WHERE member_id IS NULL");
+    expect((await qualification({expected_revision: 1, state: "revoked"})).statusCode).toBe(401);
+    expect(await count("servinexa_production_market_events")).toBe(1);
+  });
+
+  it("requires both a reusable rule and explicit request, projects atomically and keeps grants independent", async () => {
+    expect((await qualification()).statusCode).toBe(200);
+    const first = await candidate(), second = await candidate();
+    const denied = await grant(first);
+    expect(denied.json()).toMatchObject({outcome: "denied", blockers: ["STANDING_RULE_REQUIRED"]});
+    expect(await count("servinexa_managed_meta_bindings")).toBe(0);
+    expect((await rule()).statusCode).toBe(200);
+    await expect(assertAdmitted(first)).rejects.toMatchObject({code: "PRODUCTION_NOT_ALLOWED"});
+    const requestId = randomBytes(16).toString("hex");
+    const decision = await grant(first, {request_id: requestId, expected_revision: 1});
+    expect(decision.json()).toMatchObject({outcome: "active", grant: {revision: 2}});
+    expect((await grant(first, {request_id: requestId, expected_revision: 1})).json()).toEqual(decision.json());
+    expect(await count("servinexa_managed_meta_bindings")).toBe(1);
+    expect(await assertAdmitted(first)).toBe("admitted");
+    await expect(assertAdmitted(second)).rejects.toMatchObject({code: "PRODUCTION_NOT_ALLOWED"});
+    const failed = await grant(second, {expires_at: now + 700});
+    expect(failed.json()).toMatchObject({error: "PRODUCTION_ELIGIBILITY_WINDOW_EXCEEDED"});
+    expect(await count("servinexa_production_scoped_grants")).toBe(1);
+    expect(await count("servinexa_managed_meta_bindings")).toBe(1);
+    expect((await grant(second)).json()).toMatchObject({outcome: "active", grant: {revision: 1}});
+    expect((await grant(first, {expected_revision: 2}, "revoke")).json()).toMatchObject({outcome: "revoked"});
+    await expect(assertAdmitted(first)).rejects.toMatchObject({code: "PRODUCTION_NOT_ALLOWED"});
+    expect(await assertAdmitted(second)).toBe("admitted");
+    expect(await managed.connection({
+      tenantId: "default", applicationId: second.target.application_id, connectionId: second.account.connectionId,
+    })).toMatchObject({version_id: second.target.publication_id, fingerprint: digest({
+      binding: second.publication.binding, version: second.publication.version,
+    })});
+  });
+
+  it("routes an actual signed managed event through the worker to the authored menu and next reply without a static customer map", async () => {
+    await approved();
+    const item = await candidate();
+    expect((await grant(item)).json()).toMatchObject({outcome: "active"});
+    const invalid = metaWebhookBody([item.account]);
+    await expect(ingress.receive("sha256=" + "0".repeat(64), invalid)).rejects.toMatchObject({status: 401});
+    expect(await count("servinexa_meta_webhook_inbox")).toBe(0);
+    const bytes = await receive(item);
+    await ingress.receive(metaWebhookSignature(webhook, bytes), bytes);
+    expect(await count("servinexa_meta_workflow_queue")).toBe(1);
+    const result = await worker.runOnce();
+    const queue = (await fixture.pool.query("SELECT state,code FROM servinexa_meta_workflow_queue")).rows;
+    expect({result, queue}).toMatchObject({result: {processed: 1, accepted: 1}, queue: [{state: "done", code: null}]});
+    expect(sends).toEqual([{text: "Choose your synthetic request.\n1. Record request", token: "synthetic-owned-meta-token"}]);
+    time += 2;
+    await receive(item, "1");
+    expect(await worker.runOnce()).toMatchObject({processed: 1, accepted: 1});
+    expect(sends[1]?.text).toBe("Synthetic request recorded.");
+    expect(await count("runtime_conversations")).toBe(1);
+  });
+
+  it("requires requalification and another explicit request after workspace profile or verification evidence changes", async () => {
+    await approved();
+    const item = await candidate();
+    expect((await grant(item)).json()).toMatchObject({outcome: "active"});
+    expect(await assertAdmitted(item)).toBe("admitted");
+    const changedProfile = {...profile, business_address: "Changed synthetic address"};
+    await fixture.pool.query("UPDATE customer_onboarding SET profile=$1 WHERE customer_id='default'", [
+      JSON.stringify(changedProfile),
+    ]);
+    await expect(assertAdmitted(item)).rejects.toMatchObject({code: "PRODUCTION_NOT_ALLOWED"});
+    expect((await qualification({expected_revision: 1})).json()).toMatchObject({
+      qualification: {revision: 2, profile_digest: digest(changedProfile)},
+    });
+    await expect(assertAdmitted(item)).rejects.toMatchObject({code: "PRODUCTION_NOT_ALLOWED"});
+    expect((await grant(item, {expected_revision: 1})).json()).toMatchObject({outcome: "active"});
+    expect(await assertAdmitted(item)).toBe("admitted");
+    await fixture.pool.query(
+      "UPDATE servinexa_production_activations SET document=jsonb_set(document::jsonb,'{workspace_approval,revision}','2')::text",
+    );
+    await expect(assertAdmitted(item)).rejects.toMatchObject({code: "PRODUCTION_NOT_ALLOWED"});
+    expect((await qualification({expected_revision: 2})).json()).toMatchObject({
+      qualification: {revision: 3, verification_revision: 2},
+    });
+    await expect(assertAdmitted(item)).rejects.toMatchObject({code: "PRODUCTION_NOT_ALLOWED"});
+    expect((await grant(item, {expected_revision: 2})).json()).toMatchObject({outcome: "active"});
+    expect(await assertAdmitted(item)).toBe("admitted");
+    await fixture.pool.query("UPDATE customer_members SET role='viewer' WHERE customer_id='default'");
+    await expect(assertAdmitted(item)).rejects.toMatchObject({code: "PRODUCTION_NOT_ALLOWED"});
+    expect((await qualification({expected_revision: 3})).statusCode).toBe(409);
+  });
+
+  it.each(["suspend", "revoke", "rotate", "provider", "policy", "profile", "verification", "qualification"] as const)(
+    "fences both a new turn and an already queued send after %s changes",
+    async (change) => {
+      await approved();
+      const item = await candidate();
+      expect((await grant(item)).json()).toMatchObject({outcome: "active"});
+      throttled = true;
+      await receive(item);
+      const initial = await worker.runOnce();
+      expect({initial, queue: (await fixture.pool.query("SELECT state,code FROM servinexa_meta_workflow_queue")).rows})
+        .toMatchObject({initial: {processed: 1}, queue: [{state: "done", code: null}]});
+      expect(sends).toHaveLength(1);
+      expect((await fixture.pool.query("SELECT state,attempts FROM servinexa_meta_workflow_outbox")).rows)
+        .toEqual([{state: "queued", attempts: 1}]);
+      await receive(item, "START", "15550000456");
+      if (change === "suspend") expect((await request("/operator/workspaces/default/production-suspension", "operator", {
+        expected_revision: 0, state: "suspended", reason: "Synthetic Operator suspension",
+      }, "PUT")).statusCode).toBe(200);
+      if (change === "revoke") expect((await grant(item, {expected_revision: 1}, "revoke")).statusCode).toBe(200);
+      if (change === "rotate") await providers.credential(
+        admin, item.target.application_id, item.account.connectionId, 2, "access_token", "synthetic-rotated-token",
+      );
+      if (change === "provider") await fixture.pool.query(
+        "UPDATE servinexa_provider_connections SET document=document || '{\"provider_approved\":false}'::jsonb",
+      );
+      if (change === "policy") expect((await rule({expected_revision: 1, state: "revoked"})).statusCode).toBe(200);
+      if (change === "profile") await fixture.pool.query(
+        "UPDATE customer_onboarding SET profile=$1 WHERE customer_id='default'",
+        [JSON.stringify({...profile, business_address: "Changed synthetic address"})],
+      );
+      if (change === "verification") await fixture.pool.query(
+        "UPDATE servinexa_production_activations SET document=jsonb_set(document::jsonb,'{workspace_approval,revision}','2')::text",
+      );
+      if (change === "qualification") expect((await qualification({
+        expected_revision: 1, state: "revoked",
+      })).statusCode).toBe(200);
+      await expect(assertAdmitted(item)).rejects.toBeDefined();
+      throttled = false;
+      time += 10;
+      await worker.runOnce();
+      expect(sends).toHaveLength(1);
+      expect(await count("runtime_conversations")).toBe(1);
+      expect(await count("servinexa_meta_workflow_outbox")).toBe(1);
+      expect((await fixture.pool.query("SELECT attempts,state FROM servinexa_meta_workflow_outbox")).rows)
+        .toEqual([{attempts: 1, state: ["revoke", "suspend"].includes(change) ? "failed" : "queued"}]);
+    },
+  );
+
+  it("never revives queued replies after revoke/reapproval, retains unknown fences and refuses customer requests against Operator revocation", async () => {
+    await approved();
+    const item = await candidate();
+    expect((await grant(item)).json()).toMatchObject({outcome: "active"});
+    const scope = {
+      tenantId: "default", applicationId: item.target.application_id, connectionId: item.account.connectionId,
+    };
+    const previous = await managed.connection(scope);
+    throttled = true;
+    await receive(item);
+    expect(await worker.runOnce()).toMatchObject({processed: 1});
+    expect(sends).toHaveLength(1);
+    time++;
+    uncertain = true;
+    await receive(item, "START", "15550000456");
+    expect(await worker.runOnce()).toMatchObject({processed: 1, unknown: 1});
+    expect(sends).toHaveLength(2);
+    await receive(item, "START", "15550000789");
+    expect((await grant(item, {expected_revision: 1}, "revoke")).json()).toMatchObject({outcome: "revoked"});
+    for (const expected_revision of [2, 3]) {
+      expect((await grant(item, {expected_revision})).json()).toMatchObject({
+        outcome: "denied", blockers: ["OPERATOR_REVOKED"],
+        grant: {operator_revoked: true, revision: expected_revision + 1},
+      });
+      await expect(assertAdmitted(item)).rejects.toMatchObject({code: "PRODUCTION_NOT_ALLOWED"});
+    }
+    expect((await fixture.pool.query(
+      "SELECT state,attempts,code FROM servinexa_meta_workflow_outbox ORDER BY ordinal",
+    )).rows).toEqual([
+      {state: "failed", attempts: 1, code: "META_WORKFLOW_EXECUTION_CHANGED"},
+      {state: "unknown", attempts: 1, code: null},
+    ]);
+    expect((await fixture.pool.query(
+      "SELECT state,code FROM servinexa_meta_workflow_queue ORDER BY ordinal DESC LIMIT 1",
+    )).rows).toEqual([{state: "quarantined", code: "META_WORKFLOW_EXECUTION_CHANGED"}]);
+    expect((await grant(item, {expected_revision: 4, expires_at: now + 310}, "approve")).json())
+      .toMatchObject({outcome: "active", grant: {revision: 5}});
+    expect(digest(await managed.connection(scope))).not.toBe(digest(previous));
+    expect(await assertAdmitted(item)).toBe("admitted");
+    throttled = false;
+    uncertain = false;
+    time += 10;
+    expect(await worker.runOnce()).toMatchObject({processed: 0, accepted: 0});
+    expect(sends).toHaveLength(2);
+    await receive(item, "START", "15550000999");
+    expect(await worker.runOnce()).toMatchObject({processed: 1, accepted: 1});
+    expect(sends).toHaveLength(3);
+    expect((await fixture.pool.query("SELECT state,attempts FROM servinexa_meta_workflow_outbox ORDER BY ordinal")).rows)
+      .toEqual([{state: "failed", attempts: 1}, {state: "unknown", attempts: 1}, {state: "accepted", attempts: 1}]);
+  });
+
+  it.each(["revocation", "workspace suspension"] as const)(
+    "serializes in-flight signed ingress with %s and quarantines its committed event",
+    async (change) => {
+      await approved();
+      const item = await candidate();
+      expect((await grant(item)).json()).toMatchObject({outcome: "active"});
+      const pause = await pauseAt("enqueue");
+      const incoming = receive(item);
+      let changing: Promise<Awaited<ReturnType<typeof grant>>> | undefined;
+      try {
+        const ingressPid = await blockedBy(pause.pid, "INSERT INTO servinexa_meta_workflow_queue");
+        changing = (change === "revocation"
+          ? grant(item, {expected_revision: 1}, "revoke")
+          : suspension("suspended", 0)).then((response) => response);
+        await blockedBy(ingressPid, change === "revocation"
+          ? "UPDATE servinexa_managed_meta_bindings"
+          : "FROM servinexa_managed_meta_bindings");
+        expect(await count("servinexa_meta_workflow_queue")).toBe(0);
+      } finally {
+        await pause.release();
+        await incoming;
+        if (changing) expect((await changing).json()).toMatchObject(
+          change === "revocation" ? {outcome: "revoked"} : {state: "suspended"},
+        );
+      }
+      expect((await fixture.pool.query("SELECT state,code FROM servinexa_meta_workflow_queue")).rows)
+        .toEqual([{state: "quarantined", code: "META_WORKFLOW_EXECUTION_CHANGED"}]);
+      if (change === "revocation")
+        expect((await grant(item, {expected_revision: 2}, "approve")).json()).toMatchObject({outcome: "active"});
+      else expect((await suspension("active", 1)).statusCode).toBe(200);
+      time += 10;
+      expect(await worker.runOnce()).toMatchObject({processed: 0, accepted: 0});
+      expect(sends).toEqual([]);
+      await receive(item, "START", "15550000456");
+      expect(await worker.runOnce()).toMatchObject({processed: 1, accepted: 1});
+    },
+  );
+
+  it("cannot complete or resurrect an old turn after revocation and reapproval commit ahead of its reply", async () => {
+    await approved();
+    const item = await candidate();
+    expect((await grant(item)).json()).toMatchObject({outcome: "active"});
+    await receive(item);
+    const pause = await pauseAt("completion");
+    const running = worker.runOnce();
+    try {
+      await blockedBy(pause.pid, "UPDATE servinexa_meta_workflow_events SET response=");
+      expect(await count("runtime_conversations")).toBe(1);
+      expect(await count("servinexa_meta_workflow_outbox")).toBe(0);
+      expect((await grant(item, {expected_revision: 1}, "revoke")).json()).toMatchObject({outcome: "revoked"});
+      expect((await grant(item, {expected_revision: 2}, "approve")).json()).toMatchObject({outcome: "active"});
+    } finally {
+      await pause.release();
+      await running;
+    }
+    expect(sends).toEqual([]);
+    expect(await count("servinexa_meta_workflow_outbox")).toBe(0);
+    expect((await fixture.pool.query("SELECT response FROM servinexa_meta_workflow_events")).rows)
+      .toEqual([{response: null}]);
+    expect((await fixture.pool.query("SELECT state,code FROM servinexa_meta_workflow_queue")).rows)
+      .toEqual([{state: "quarantined", code: "META_WORKFLOW_EXECUTION_CHANGED"}]);
+    time += 10;
+    expect(await worker.runOnce()).toMatchObject({processed: 0, accepted: 0});
+    await receive(item, "START", "15550000456");
+    expect(await worker.runOnce()).toMatchObject({processed: 1, accepted: 1});
+    expect(sends).toHaveLength(1);
+  });
+
+  it.each(["revoke/reapprove", "suspend/resume"] as const)(
+    "rejects a stale worker before its first native authorization after %s",
+    async (change) => {
+      await approved();
+      const item = await candidate();
+      expect((await grant(item)).json()).toMatchObject({outcome: "active"});
+      await receive(item);
+      const authorize = runtime.port.authorize;
+      const gate = Promise.withResolvers<void>();
+      let reached = false;
+      runtime.port.authorize = async (publication, work, admitted) => {
+        reached = true;
+        await gate.promise;
+        return authorize(publication, work, admitted);
+      };
+      const running = worker.runOnce();
+      try {
+        await expect.poll(() => reached, {timeout: 2500, interval: 10}).toBe(true);
+        expect(await count("runtime_conversations")).toBe(0);
+        expect(await count("connect_channel_sessions")).toBe(0);
+        if (change === "revoke/reapprove") {
+          expect((await grant(item, {expected_revision: 1}, "revoke")).json()).toMatchObject({outcome: "revoked"});
+          expect((await grant(item, {expected_revision: 2}, "approve")).json()).toMatchObject({outcome: "active"});
+        } else {
+          expect((await suspension("suspended", 0)).statusCode).toBe(200);
+          expect((await suspension("active", 1)).statusCode).toBe(200);
+        }
+        expect(await assertAdmitted(item)).toBe("admitted");
+      } finally {
+        gate.resolve();
+        try { await running; }
+        finally { runtime.port.authorize = authorize; }
+      }
+      expect(sends).toEqual([]);
+      for (const table of [
+        "runtime_conversations", "runtime_turns", "connect_channel_sessions",
+        "connect_channel_outbound", "servinexa_meta_workflow_outbox",
+      ]) expect(await count(table)).toBe(0);
+      expect((await fixture.pool.query("SELECT state,code FROM servinexa_meta_workflow_queue")).rows)
+        .toEqual([{state: "quarantined", code: "META_WORKFLOW_EXECUTION_CHANGED"}]);
+      expect((await fixture.pool.query("SELECT response FROM servinexa_meta_workflow_events")).rows)
+        .toEqual([{response: null}]);
+      time += 10;
+      await receive(item, "START", "15550000456");
+      expect(await worker.runOnce()).toMatchObject({processed: 1, accepted: 1});
+      expect(sends).toHaveLength(1);
+      expect(await count("runtime_conversations")).toBe(1);
+    },
+  );
+
+  it("does not revive a stale queued reply or pending ingress after suspend/resume", async () => {
+    await approved();
+    const item = await candidate();
+    expect((await grant(item)).json()).toMatchObject({outcome: "active"});
+    throttled = true;
+    await receive(item);
+    expect(await worker.runOnce()).toMatchObject({processed: 1});
+    expect(sends).toHaveLength(1);
+    await receive(item, "START", "15550000456");
+    expect((await suspension("suspended", 0)).statusCode).toBe(200);
+    await expect(assertAdmitted(item)).rejects.toMatchObject({code: "PRODUCTION_NOT_ALLOWED"});
+    expect((await fixture.pool.query("SELECT state,attempts,code FROM servinexa_meta_workflow_outbox")).rows)
+      .toEqual([{state: "failed", attempts: 1, code: "META_WORKFLOW_EXECUTION_CHANGED"}]);
+    expect((await fixture.pool.query(
+      "SELECT state,code FROM servinexa_meta_workflow_queue ORDER BY ordinal DESC LIMIT 1",
+    )).rows).toEqual([{state: "quarantined", code: "META_WORKFLOW_EXECUTION_CHANGED"}]);
+    expect((await suspension("active", 1)).statusCode).toBe(200);
+    expect(await assertAdmitted(item)).toBe("admitted");
+    throttled = false;
+    time += 10;
+    expect(await worker.runOnce()).toMatchObject({processed: 0, accepted: 0});
+    expect(sends).toHaveLength(1);
+    expect(await count("runtime_conversations")).toBe(1);
+    await receive(item, "START", "15550000789");
+    expect(await worker.runOnce()).toMatchObject({processed: 1, accepted: 1});
+    expect(sends).toHaveLength(2);
+    expect((await fixture.pool.query("SELECT state,attempts FROM servinexa_meta_workflow_outbox ORDER BY ordinal")).rows)
+      .toEqual([{state: "failed", attempts: 1}, {state: "accepted", attempts: 1}]);
+  });
+
+  it("does not let revoking an old publication disable a replacement on the same connection", async () => {
+    await approved();
+    const old = await candidate();
+    expect((await grant(old)).json()).toMatchObject({outcome: "active"});
+    const draft = await fixture.control.saveDraft(seed, old.target.application_id, {
+      definition: canonicalJson({...definition, messages: {...definition.messages, end: "New authored ending."}}),
+      capabilities: "[]", canvas: {positions: {}, names: {}}, title: "Replacement publication", base_version: 1,
+    });
+    const version: StudioVersion = await fixture.control.publish(seed, old.target.application_id, draft.id, draft.revision);
+    const binding: ChannelBinding = {...old.publication.binding, version_id: version.id};
+    await fixture.pool.query("UPDATE connect_bindings SET version_id=$1,document=$2 WHERE id=$3", [
+      version.id, JSON.stringify(binding), old.target.binding_id,
+    ]);
+    const replacement: Candidate = {
+      target: {...old.target, publication_id: version.id}, account: old.account,
+      publication: {...old.publication, binding, version},
+    };
+    expect((await grant(replacement)).json()).toMatchObject({outcome: "active"});
+    expect((await grant(old, {expected_revision: 1}, "revoke")).json()).toMatchObject({outcome: "revoked"});
+    expect(await assertAdmitted(replacement)).toBe("admitted");
+    expect(await managed.connection({
+      tenantId: "default", applicationId: old.target.application_id, connectionId: old.account.connectionId,
+    })).toMatchObject({version_id: version.id});
+  });
+
+  it("uses legacy authorization only when the exact scoped grant is absent, never for a denied or revoked tombstone", async () => {
+    const first = await candidate(), second = await candidate();
+    await system.production.change(operator, "default", {
+      revision: 0, state: "active", reason: "Synthetic grandfathered publication review",
+      evidence_ref: "synthetic-legacy-decision", expires_at: now + 300,
+      grants: [first, second].map((item) => ({
+        binding_id: item.target.binding_id, version_id: item.target.publication_id,
+      })),
+    });
+    expect(await assertAdmitted(first)).toBe("admitted");
+    expect(await assertAdmitted(second)).toBe("admitted");
+    expect((await qualification()).statusCode).toBe(200);
+    expect((await grant(first)).json()).toMatchObject({outcome: "denied", blockers: ["STANDING_RULE_REQUIRED"]});
+    await expect(assertAdmitted(first)).rejects.toMatchObject({code: "PRODUCTION_NOT_ALLOWED"});
+    expect(await assertAdmitted(second)).toBe("admitted");
+    expect((await grant(first, {expected_revision: 1}, "revoke")).json()).toMatchObject({outcome: "revoked"});
+    await expect(assertAdmitted(first)).rejects.toMatchObject({code: "PRODUCTION_NOT_ALLOWED"});
+    expect(await assertAdmitted(second)).toBe("admitted");
+  });
+});

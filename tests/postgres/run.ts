@@ -236,6 +236,17 @@ try {
         "tests/postgres/meta-webhook.test.ts",
         "tests/postgres/meta-whatsapp.test.ts",
       );
+    if (process.argv.includes("--scoped-activation"))
+      selected.splice(0, selected.length,
+        "tests/postgres/scoped-production-grants.test.ts",
+        "tests/postgres/meta-onboarding.test.ts",
+        "tests/postgres/provider-onboarding.test.ts",
+        "tests/postgres/managed-meta.test.ts",
+        "tests/postgres/production-market.test.ts",
+        "tests/postgres/production.test.ts",
+        "tests/postgres/meta-webhook.test.ts",
+        "tests/postgres/meta-whatsapp.test.ts",
+      );
     if (!selected.length || process.argv.includes("--privacy"))
       retentionFixture = await createOwnedRetentionCluster();
     const tests = spawnSync(
@@ -268,6 +279,7 @@ try {
       !process.argv.includes("--whatsapp-review") &&
       !process.argv.includes("--meta-webhook") &&
       !process.argv.includes("--meta-workflow") &&
+      !process.argv.includes("--scoped-activation") &&
       !process.argv.includes("--privacy")
     ) {
       const reference = spawnSync(

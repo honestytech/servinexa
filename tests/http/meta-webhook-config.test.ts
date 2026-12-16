@@ -132,4 +132,12 @@ describe("protected Meta webhook verification configuration", () => {
     );
     expect(() => metaWebhookConfiguration(selected)).toThrow("owner-only");
   });
+  it("allows an empty static mapping only after trusted managed configuration is selected", () => {
+    const {env, path} = fixture();
+    const config = {...metaWebhookFixture(), accounts: []};
+    writeFileSync(path, JSON.stringify(config));
+    const selected = {...env, SERVINEXA_META_WEBHOOK: "durable_ingress"};
+    expect(() => metaWebhookConfiguration(selected)).toThrow();
+    expect(metaWebhookConfiguration(selected, true)).toEqual(config);
+  });
 });

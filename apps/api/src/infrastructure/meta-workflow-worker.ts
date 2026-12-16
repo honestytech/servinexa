@@ -22,6 +22,7 @@ import type { MetaWorkflowRuntime } from "./meta-workflow-runtime.js";
 import { PostgresNativeWhatsAppStore } from "./native-whatsapp-store.js";
 import { advisoryLockId } from "./postgres-journal.js";
 import type { AcceptedMetaWebhookEvent } from "./meta-webhook-ingress.js";
+import type { ManagedMetaRegistry } from "../application/managed-meta.js";
 
 type Inbox = {
   event_key: string;
@@ -60,6 +61,7 @@ export class MetaWorkflowWorker {
       channels: CanonicalChannels;
       production: ProductionService;
       sender?: MetaWorkflowSender;
+      managed?: ManagedMetaRegistry<PoolClient, MetaWorkflowConnection>;
     },
   ) {
     if (options.sender && process.env.NODE_ENV !== "test")
@@ -81,6 +83,8 @@ export class MetaWorkflowWorker {
     ];
   }
   private fingerprint(item: MetaWorkflowConnection) {
+    const fence = this.options.runtime.executionFence(item);
+    if (fence) return fence.configuration_digest;
     return this.protection.identify(
       "meta.workflow.scope.v1",
       canonicalJson(
@@ -95,13 +99,18 @@ export class MetaWorkflowWorker {
   }
   async enqueue(client: PoolClient, source: AcceptedMetaWebhookEvent) {
     const account = source.event.account;
-    const item = this.options.runtime.connections.find(
+    const fixed = this.options.runtime.connections.find(
       (item) =>
         item.tenant_id === account.tenantId &&
         item.application_id === account.applicationId &&
         item.provider_connection_id === account.connectionId &&
         item.provider_revision === account.revision,
     );
+    const item = fixed ?? await this.options.managed?.connection({
+      tenantId: account.tenantId,
+      applicationId: account.applicationId,
+      connectionId: account.connectionId,
+    }, client);
     if (
       !item ||
       source.event.kind !== "message" ||
@@ -123,10 +132,17 @@ export class MetaWorkflowWorker {
       VALUES($1,$2,$3,$4,$5,$6,'pending',$7) ON CONFLICT DO NOTHING`,
       [...this.scope(item), source.eventKey, peer, source.receivedAt],
     );
+    if (!fixed) await this.options.managed?.wake(client, {
+      tenantId: account.tenantId, applicationId: account.applicationId, connectionId: account.connectionId,
+    }, source.receivedAt);
   }
   async runOnce() {
     const result = { processed: 0, accepted: 0, unknown: 0, failed: 0 };
-    for (const item of this.options.runtime.connections) {
+    const fixed = this.options.runtime.connections;
+    const managed = (await this.options.managed?.ready(20) ?? []).filter(
+      (item) => !fixed.some((source) => source.provider_connection_id === item.provider_connection_id),
+    );
+    for (const item of [...fixed, ...managed]) {
       const lock = await this.options.pool.connect();
       const id = advisoryLockId(
         "meta.workflow.connection:" + item.provider_connection_id,
@@ -199,7 +215,7 @@ export class MetaWorkflowWorker {
                   );
                   await lock.query(
                     `UPDATE servinexa_meta_workflow_queue SET state=$6,code=$7,due_at=$8
-                    WHERE app_slot=$1 AND tenant_id=$2 AND application_id=$3 AND connection_id=$4 AND event_key=$5`,
+                    WHERE app_slot=$1 AND tenant_id=$2 AND application_id=$3 AND connection_id=$4 AND event_key=$5 AND state='pending'`,
                     [
                       ...scope,
                       row.event_key,
@@ -227,7 +243,7 @@ export class MetaWorkflowWorker {
               }
               await lock.query(
                 `UPDATE servinexa_meta_workflow_queue SET state=$6,code=$7,due_at=$8
-                WHERE app_slot=$1 AND tenant_id=$2 AND application_id=$3 AND connection_id=$4 AND event_key=$5`,
+                WHERE app_slot=$1 AND tenant_id=$2 AND application_id=$3 AND connection_id=$4 AND event_key=$5 AND state='pending'`,
                 [
                   ...scope,
                   row.event_key,
@@ -263,6 +279,9 @@ export class MetaWorkflowWorker {
         } finally {
           lock.release();
         }
+        if (managed.includes(item)) await this.options.managed?.settle({
+          tenantId: item.tenant_id, applicationId: item.application_id, connectionId: item.provider_connection_id,
+        });
       }
     }
     return result;
@@ -283,7 +302,7 @@ export class MetaWorkflowWorker {
     );
     const account = this.options.ingress.accounts.find(
       (account) => account.connectionId === item.provider_connection_id,
-    );
+    ) ?? await this.options.managed?.route(item.waba_id, item.phone_number_id);
     const record = object(stored.record);
     if (
       !account ||
@@ -399,7 +418,8 @@ export class MetaWorkflowWorker {
     if ("response" in pending)
       throw new ControlRejected(409, "NATIVE_WHATSAPP_RECOVERY_REQUIRED");
     try {
-      const view = await channels.publishedNativeTurn(pinned, pending.payload);
+      const view = await runtime.runTurn(item, row.event_key, () =>
+        channels.publishedNativeTurn(pinned, pending.payload));
       const payload = {
         messaging_product: "whatsapp",
         recipient_type: "individual",
@@ -414,6 +434,13 @@ export class MetaWorkflowWorker {
         pending.claim,
         canonicalJson(payload),
         async (client) => {
+          if (runtime.executionFence(item)) {
+            const current = await this.options.managed?.connection({
+              tenantId: item.tenant_id, applicationId: item.application_id, connectionId: item.provider_connection_id,
+            }, client);
+            if (!current || this.fingerprint(current) !== this.fingerprint(item))
+              throw new ControlRejected(409, "META_WORKFLOW_EXECUTION_CHANGED");
+          }
           await client.query(
             `INSERT INTO servinexa_meta_workflow_outbox
           (app_slot,tenant_id,application_id,connection_id,event_key,peer_hash,scope_digest,payload,state,received_at)
@@ -518,6 +545,8 @@ export class MetaWorkflowWorker {
       },
       undefined,
       "admitted_conversation",
+      undefined,
+      runtime.executionFence(item),
     );
   }
 }

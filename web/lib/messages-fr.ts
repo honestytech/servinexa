@@ -5,8 +5,10 @@ import { sandboxHttpFrench } from "./sandbox-http-messages-fr";
 import { providerFrench } from "./provider-messages-fr";
 import { flowSettingsFrench } from "./flow-settings-messages-fr";
 import { studioGuideFrench } from "./studio-guide-messages-fr";
+import { scopedProductionFrench } from "./scoped-production-messages-fr";
 
 export const frenchMessages: Record<string, string> = {
+  ...scopedProductionFrench,
   "Continue with email": "Continuer avec une adresse e-mail",
   "Email sign-in": "Connexion par e-mail",
   "Email address": "Adresse e-mail",
