@@ -156,6 +156,7 @@ export class PostgresNativeWhatsAppStore {
     request: string;
     binding: string;
     version: string;
+    locale?: string;
     identify: CanonicalChannels["options"]["identify"];
     prepare(
       session: ChannelSession | undefined,
@@ -239,7 +240,8 @@ export class PostgresNativeWhatsAppStore {
         const changed =
           session &&
           (session.binding.id !== source.binding ||
-            session.version.id !== source.version);
+            session.version.id !== source.version ||
+            (source.locale !== undefined && session.locale !== source.locale));
         if (
           session &&
           (source.restart || changed || session.expires_at <= this.clock()) &&

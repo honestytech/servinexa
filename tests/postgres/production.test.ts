@@ -1647,6 +1647,10 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
       await receive(HTTPS_SECRET);
       await worker.runOnce();
       expect(replies).toHaveLength(beforeSecret);
+      ({ runtime, worker } = make());
+      await receive("owned-meta-token-not-a-real-credential");
+      await worker.runOnce();
+      expect(replies).toHaveLength(beforeSecret);
       expect(
         (
           await fixture.pool.query(
@@ -1658,10 +1662,17 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
       expect(
         (
           await fixture.pool.query(
+            "SELECT count(*)::int count FROM connect_channel_sessions WHERE document LIKE '%owned-meta-token-not-a-real-credential%'",
+          )
+        ).rows[0].count,
+      ).toBe(0);
+      expect(
+        (
+          await fixture.pool.query(
             "SELECT count(*)::int count FROM servinexa_meta_workflow_queue WHERE state='quarantined' AND code IN ('CHANNEL_EVENT_ORDER','INVALID_CHANNEL_INPUT')",
           )
         ).rows[0].count,
-      ).toBe(2);
+      ).toBe(3);
       await receive("synthetic");
       await worker.runOnce();
       await receive("Owned Meta request");
@@ -1684,6 +1695,22 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
       ({ worker } = make());
       await worker.runOnce();
       expect(server.requests).toHaveLength(1);
+      await receive("hello", "243000000092");
+      await worker.runOnce();
+      const beforeLocale = replies.length;
+      configuration.connections[0]!.locale = "fr";
+      await receive("1", "243000000092");
+      await make().worker.runOnce();
+      expect(replies).toHaveLength(beforeLocale + 1);
+      expect(replies.at(-1)).toContain("1. Start request");
+      expect(
+        (
+          await fixture.pool.query(
+            "SELECT count(*)::int count FROM connect_channel_sessions WHERE document::jsonb->>'locale'='fr'",
+          )
+        ).rows[0].count,
+      ).toBe(1);
+      configuration.connections[0]!.locale = "en";
       reject = true;
       await receive("hello", "243000000082");
       await worker.runOnce();

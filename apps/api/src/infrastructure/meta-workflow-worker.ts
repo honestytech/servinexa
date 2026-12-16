@@ -353,6 +353,7 @@ export class MetaWorkflowWorker {
     if (previous && previous.state !== "accepted" && !restart)
       throw new ControlRejected(409, "META_WORKFLOW_REPLY_UNRESOLVED");
     const pinned = await runtime.publication(item);
+    await runtime.credential(item);
     const confirmation = (view: Parameters<typeof runtime.confirmation>[1]) =>
       runtime.confirmation(item, view);
     const pending = await this.turns.claim({
@@ -363,6 +364,7 @@ export class MetaWorkflowWorker {
       request: row.content_digest,
       binding: item.binding_id,
       version: item.version_id,
+      locale: item.locale,
       restart,
       identify: channels.options.identify,
       prepare: (session) => {
