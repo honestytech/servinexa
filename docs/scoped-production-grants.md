@@ -110,9 +110,15 @@ history. Workspace-validation hooks must lock/validate the workspace's existence
 but permit suspension administration, including explicit resume.
 Optional `authority.commitWorkspaceSuspension(record, transaction)` runs after
 the suspension row and audit save, before commit, on both suspension and resume.
-Use it to invalidate stale managed queued replies/inputs using the supplied
-transaction only; a failure rolls back the suspension, audit and invalidation
-together. Never perform provider/network calls from this hook.
+It cancels persisted static and managed pending inputs/queued replies, across
+stored app slots, using the supplied transaction only. Cancellation does not
+depend on either transport currently being enabled: disabling transports,
+suspending/resuming and restoring identical configuration cannot revive old
+work. Unknown sends remain untouched. Genuinely absent optional transport tables
+are skipped; a partial workflow schema or database failure rejects the change.
+Provider and managed-binding locks preserve ingress ordering. A failure rolls
+back the suspension, audit and invalidation together. Never perform
+provider/network calls from this hook.
 
 **Admission must execute inside `service.guard(target, async (result, tx) => …)`.**
 It holds the workspace and tenant serialization guard, exact grant and policy

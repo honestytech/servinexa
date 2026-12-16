@@ -189,9 +189,43 @@ export class PostgresProductionGrantAuthority implements ScopedProductionGrantAu
     return (await this.resolved(target, tx)).context;
   }
   async commitWorkspaceSuspension(suspension: {tenant_id: string}, tx: ScopedGrantTransaction) {
-    if (this.options.staticConnections.length)
-      await this.invalidateStatic(clientFor(tx.authority), suspension.tenant_id);
-    await this.options.managed?.registry.invalidateWorkspace(clientFor(tx.authority), suspension.tenant_id);
+    const client = clientFor(tx.authority), scope = [suspension.tenant_id];
+    const tables = (await client.query(
+      `SELECT to_regclass('servinexa_meta_workflow_queue') queue,
+         to_regclass('servinexa_meta_workflow_outbox') outbox,
+         to_regclass('servinexa_provider_connections') providers,
+         to_regclass('servinexa_managed_meta_bindings') bindings,
+         to_regclass('servinexa_managed_meta_work') work`,
+    )).rows[0];
+    if (!!tables.queue !== !!tables.outbox)
+      throw new ControlRejected(503, "META_WORKFLOW_SCHEMA_NOT_APPROVED");
+    if (!tables.queue && !tables.bindings && !tables.work) return;
+    // Match ingress ordering: provider, managed binding, then pending/queued work.
+    if (tables.providers) await client.query(
+      `SELECT count(*) FROM (
+         SELECT id FROM servinexa_provider_connections WHERE tenant_id=$1
+         ORDER BY application_id,id FOR UPDATE
+       ) locked`, scope,
+    );
+    if (tables.bindings) await client.query(
+      `SELECT count(*) FROM (
+         SELECT connection_id FROM servinexa_managed_meta_bindings WHERE tenant_id=$1
+         ORDER BY app_slot,application_id,connection_id FOR UPDATE
+       ) locked`, scope,
+    );
+    if (tables.queue) {
+      await client.query(
+        `UPDATE servinexa_meta_workflow_queue SET state='quarantined',code='META_WORKFLOW_EXECUTION_CHANGED'
+         WHERE tenant_id=$1 AND state='pending'`, scope,
+      );
+      await client.query(
+        `UPDATE servinexa_meta_workflow_outbox SET state='failed',code='META_WORKFLOW_EXECUTION_CHANGED'
+         WHERE tenant_id=$1 AND state='queued'`, scope,
+      );
+    }
+    if (tables.work) await client.query(
+      "DELETE FROM servinexa_managed_meta_work WHERE tenant_id=$1", scope,
+    );
   }
   private async invalidateStatic(client: PoolClient, tenant: string, item?: MetaWorkflowConnection) {
     const slot = this.options.staticAppSlot;

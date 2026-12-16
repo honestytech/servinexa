@@ -636,7 +636,7 @@ describe("owned PostgreSQL workspace market and managed Production integration",
           : suspension("suspended", 0)).then((response) => response);
         await blockedBy(ingressPid, change === "revocation"
           ? "UPDATE servinexa_managed_meta_bindings"
-          : "FROM servinexa_managed_meta_bindings");
+          : "FROM servinexa_provider_connections");
         expect(await count("servinexa_meta_workflow_queue")).toBe(0);
       } finally {
         await pause.release();
@@ -814,6 +814,66 @@ describe("owned PostgreSQL workspace market and managed Production integration",
     expect(sends).toHaveLength(2);
     expect((await fixture.pool.query("SELECT state,attempts FROM servinexa_meta_workflow_outbox ORDER BY ordinal")).rows)
       .toEqual([{state: "failed", attempts: 1}, {state: "accepted", attempts: 1}]);
+  });
+
+  it("cancels persisted managed work during transport-disabled suspension/resume without reviving unknown sends", async () => {
+    await approved();
+    const item = await candidate();
+    expect((await grant(item)).json()).toMatchObject({outcome: "active"});
+    const scope = {
+      tenantId: "default", applicationId: item.target.application_id, connectionId: item.account.connectionId,
+    };
+    const previous = await managed.connection(scope);
+    throttled = true;
+    await receive(item);
+    expect(await worker.runOnce()).toMatchObject({processed: 1});
+    time++;
+    uncertain = true;
+    await receive(item, "START", "15550000456");
+    expect(await worker.runOnce()).toMatchObject({processed: 1, unknown: 1});
+    await receive(item, "START", "15550000789");
+    const unknown = (await fixture.pool.query(
+      "SELECT * FROM servinexa_meta_workflow_outbox WHERE state='unknown'",
+    )).rows;
+    expect(unknown).toHaveLength(1);
+    const disabledConfig = {...config};
+    delete disabledConfig.managedMeta;
+    delete disabledConfig.metaWorkflow;
+    delete disabledConfig.metaOnboarding;
+    const disabled = createProductionPlatform(fixture.pool, disabledConfig);
+    try {
+      for (const [expected_revision, state] of ["suspended", "active"].entries()) {
+        const response = await disabled.app.inject({
+          url: "/control/api/operator/workspaces/default/production-suspension",
+          method: "PUT", headers: {authorization: "Bearer " + tokens.operator},
+          payload: {expected_revision, state, reason: "Synthetic transport-disabled decision"},
+        });
+        expect(response.statusCode).toBe(200);
+      }
+    } finally { await disabled.app.close(); }
+    expect(await managed.connection(scope)).toEqual(previous);
+    expect(await assertAdmitted(item)).toBe("admitted");
+    expect((await fixture.pool.query(
+      "SELECT state,attempts,code FROM servinexa_meta_workflow_outbox ORDER BY ordinal",
+    )).rows).toEqual([
+      {state: "failed", attempts: 1, code: "META_WORKFLOW_EXECUTION_CHANGED"},
+      {state: "unknown", attempts: 1, code: null},
+    ]);
+    expect((await fixture.pool.query(
+      "SELECT state,code FROM servinexa_meta_workflow_queue ORDER BY ordinal DESC LIMIT 1",
+    )).rows).toEqual([{state: "quarantined", code: "META_WORKFLOW_EXECUTION_CHANGED"}]);
+    expect(await count("servinexa_managed_meta_work")).toBe(0);
+    throttled = false;
+    uncertain = false;
+    time += 10;
+    expect(await worker.runOnce()).toMatchObject({processed: 0, accepted: 0});
+    expect(sends).toHaveLength(2);
+    await receive(item, "START", "15550000999");
+    expect(await worker.runOnce()).toMatchObject({processed: 1, accepted: 1});
+    expect(sends).toHaveLength(3);
+    expect((await fixture.pool.query(
+      "SELECT * FROM servinexa_meta_workflow_outbox WHERE state='unknown'",
+    )).rows).toEqual(unknown);
   });
 
   it("does not let revoking an old publication disable a replacement on the same connection", async () => {

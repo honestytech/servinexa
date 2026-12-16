@@ -21,6 +21,7 @@ import {
 import {
   ScopedProductionGrantService,
   type ProductionGrantContext,
+  type ScopedGrantTransaction,
 } from "../../apps/api/src/application/scoped-production-grants.js";
 import type { MetaWorkflowConnection } from "../../apps/api/src/config/meta-workflow.js";
 import { PostgresProductionGrantAuthority } from "../../apps/api/src/infrastructure/production-grant-authority.js";
@@ -384,6 +385,71 @@ describe("static Meta scoped authority without managed routing", () => {
     });
     await assertCancelled(events, unknown);
   });
+  it("cancels persisted static work while both transports are disabled, before identical configuration is restored", async () => {
+    const events = await seed(),
+      unknown = (await rows("outbox"))[1];
+    const disabledAuthority = new PostgresProductionGrantAuthority({
+      pool,
+      clock,
+      catalog: {} as CommercialMarketPolicyCatalog,
+      staticConnections: [],
+      revalidate: async () => {},
+    });
+    const disabled = new ScopedProductionGrantService(
+      grants.repository,
+      {
+        ...grants.authority,
+        commitWorkspaceSuspension: (record, tx) =>
+          disabledAuthority.commitWorkspaceSuspension(record, tx),
+      },
+      clock,
+      { enabled: true, schema_qualified: true },
+    );
+    for (const [expected_revision, state] of (["suspended", "active"] as const).entries())
+      await disabled.setWorkspaceSuspension(operator, item.tenant_id, {
+        expected_revision,
+        state,
+        reason: "Owned transport-disabled workspace decision",
+      });
+    await assertCancelled(events, unknown);
+  });
+  it.each([false, true])(
+    "permits absent transport schemas but fails closed for a partial workflow schema: %s",
+    async (partial) => {
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        if (partial) {
+          const schema = "owned_" + id();
+          await client.query(`CREATE SCHEMA "${schema}"`);
+          await client.query(`SET LOCAL search_path="${schema}"`);
+          await client.query(
+            "CREATE TABLE servinexa_meta_workflow_queue(tenant_id text)",
+          );
+        } else await client.query("SET LOCAL search_path=pg_catalog");
+        const authority = new PostgresProductionGrantAuthority({
+          pool,
+          clock,
+          catalog: {} as CommercialMarketPolicyCatalog,
+          staticConnections: [],
+          revalidate: async () => {},
+        });
+        const cancellation = authority.commitWorkspaceSuspension(
+          { tenant_id: item.tenant_id },
+          { authority: client } as ScopedGrantTransaction,
+        );
+        if (partial)
+          await expect(cancellation).rejects.toMatchObject({
+            status: 503,
+            code: "META_WORKFLOW_SCHEMA_NOT_APPROVED",
+          });
+        else await cancellation;
+      } finally {
+        await client.query("ROLLBACK");
+        client.release();
+      }
+    },
+  );
   it.each(["revoke", "suspend"])(
     "rolls back static cancellation with the %s decision",
     async (operation) => {
