@@ -364,8 +364,18 @@ export class MetaWorkflowWorker {
         AND code='NATIVE_WHATSAPP_RECOVERY_REQUIRED' LIMIT 1`,
       [item.provider_connection_id, peer],
     );
-    if (recovery.rowCount)
-      throw new ControlRejected(409, "NATIVE_WHATSAPP_RECOVERY_REQUIRED");
+    const explicitRestart = ["START", "RESTART", "RECOMMENCER"].includes(body.trim().toUpperCase());
+    if (recovery.rowCount) {
+      if (!explicitRestart || !this.options.production.scopedAdmission)
+        throw new ControlRejected(409, "NATIVE_WHATSAPP_RECOVERY_REQUIRED");
+      const publication = await runtime.publication(item);
+      await runtime.runTurn(item, row.event_key, () => runtime.port.authorize(publication, () =>
+        this.turns.restartCompleted({
+          appSlot: this.options.ingress.appSlot, tenant: item.tenant_id, application: item.application_id,
+          connection: item.provider_connection_id, peer, binding: item.binding_id,
+          message: row.event_key, identify: channels.options.identify,
+        }), false));
+    }
     const previous = (
       await pool.query<{ state: string }>(
         `SELECT state FROM servinexa_meta_workflow_outbox
@@ -375,7 +385,7 @@ export class MetaWorkflowWorker {
     ).rows[0];
     const restart =
       previous?.state === "failed" &&
-      ["START", "RESTART", "RECOMMENCER"].includes(body.trim().toUpperCase());
+      explicitRestart;
     if (previous?.state === "queued")
       throw new ControlRejected(409, "META_WORKFLOW_REPLY_WAITING");
     if (previous?.state === "failed" && !restart)

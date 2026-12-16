@@ -283,9 +283,20 @@ old pending inputs and fail queued replies, even without managed routing enabled
 Reapproval or resume cannot revive that work; unknown sends remain untouched.
 Cancelled claimed turns use the native store's abandonment proof before releasing
 the peer: only a released, unstarted preparation may be abandoned. An advanced
-session or uncertain prepared/pending turn instead remains explicitly blocked
-for recovery; neither the same sender's `START` nor restored approval bypasses
-that fence. An unstarted cancellation does not prevent fresh same-sender input.
+session or uncertain prepared/pending turn instead becomes durably blocked for
+recovery. Ordinary input and restored approval alone do not release that fence.
+With scoped activation enabled, the same sender may explicitly send `START`,
+`RESTART` or `RECOMMENCER` to restart a **proven completed** cancelled turn:
+current exact-publication admission must succeed, the old claim must be released,
+the exact immutable canonical receipt must match the completed session/sequence,
+and no preparation, pending interaction or unresolved/unknown send may remain.
+One transaction preserves the old session and applied turn, records an encrypted
+cancellation tombstone (not a provider reply), fences the old claim, quarantines
+blocked inputs and allocates a fresh peer conversation. It never replays the
+applied turn or sends its cancelled reply. Uncertain work remains recovery-blocked
+for separately authorized investigation/reconciliation; explicit restart is not
+an override for unknown outcomes. An unstarted cancellation does not prevent
+fresh same-sender input.
 Feature-disabled static execution retains its legacy path and does not require
 managed-registry or scoped-grant schema.
 

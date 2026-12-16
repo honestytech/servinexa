@@ -35,6 +35,7 @@ import {
 import { provisionMetaWorkflowSchema } from "../../apps/api/src/infrastructure/meta-workflow-schema.js";
 import { createMetaWorkflowRuntime } from "../../apps/api/src/infrastructure/meta-workflow-runtime.js";
 import { MetaWorkflowWorker } from "../../apps/api/src/infrastructure/meta-workflow-worker.js";
+import { PostgresNativeWhatsAppStore } from "../../apps/api/src/infrastructure/native-whatsapp-store.js";
 import { controlSystem } from "../control/support.js";
 import { CONTROL_TOKENS } from "../control/fixture-data.js";
 import { metaWebhookBody, metaWebhookFixture, metaWebhookSignature } from "../fixtures/meta-webhook.js";
@@ -683,12 +684,18 @@ describe("owned PostgreSQL workspace market and managed Production integration",
       .toEqual([{state: "blocked", code: "NATIVE_WHATSAPP_RECOVERY_REQUIRED"}]);
     time += 10;
     expect(await worker.runOnce()).toMatchObject({processed: 0, accepted: 0});
-    await receive(item, "START", "15550000456");
+    await receive(item, "START");
     expect(await worker.runOnce()).toMatchObject({processed: 1, accepted: 1});
     expect(sends).toHaveLength(1);
+    expect(await count("runtime_conversations")).toBe(2);
   });
 
-  it("rejects completion after a returned native turn spans suspend/resume without a binding fingerprint change", async () => {
+  it.each([
+    ["START", "complete"], ["RESTART", "complete"],
+    ["START", "prepared"], ["START", "unknown"],
+    ["START", "suspended"], ["START", "receipt_mismatch"],
+    ["START", "leased"],
+  ] as const)("recovers a cancelled applied turn only through explicit %s with proof=%s", async (command, proof) => {
     await approved();
     const item = await candidate();
     expect((await grant(item)).json()).toMatchObject({outcome: "active"});
@@ -729,7 +736,7 @@ describe("owned PostgreSQL workspace market and managed Production integration",
     expect((await fixture.pool.query("SELECT state,code FROM servinexa_meta_workflow_queue")).rows)
       .toEqual([{state: "blocked", code: "NATIVE_WHATSAPP_RECOVERY_REQUIRED"}]);
     const pending = (await fixture.pool.query(
-      "SELECT message_id,abandoned,response,payload FROM servinexa_meta_workflow_events",
+      "SELECT message_id,claim,abandoned,response,payload FROM servinexa_meta_workflow_events",
     )).rows;
     expect(pending).toHaveLength(1);
     expect(pending[0]).toMatchObject({abandoned: false, response: null});
@@ -738,7 +745,7 @@ describe("owned PostgreSQL workspace market and managed Production integration",
     time += 10;
     expect(await worker.runOnce()).toMatchObject({processed: 0, accepted: 0});
     expect(await count("runtime_conversations")).toBe(1);
-    await receive(item, "START");
+    await receive(item, "1");
     expect(await worker.runOnce()).toMatchObject({processed: 0, accepted: 0});
     expect((await fixture.pool.query("SELECT state,code FROM servinexa_meta_workflow_queue ORDER BY ordinal")).rows)
       .toEqual([
@@ -746,13 +753,87 @@ describe("owned PostgreSQL workspace market and managed Production integration",
         {state: "blocked", code: "NATIVE_WHATSAPP_RECOVERY_REQUIRED"},
       ]);
     expect((await fixture.pool.query(
-      "SELECT message_id,abandoned,response,payload FROM servinexa_meta_workflow_events",
+      "SELECT message_id,claim,abandoned,response,payload FROM servinexa_meta_workflow_events",
     )).rows).toEqual(pending);
     expect(await count("runtime_conversations")).toBe(1);
     expect(await count("servinexa_meta_workflow_outbox")).toBe(0);
+    if (proof === "prepared") await fixture.pool.query(
+      "UPDATE connect_channel_sessions SET document=jsonb_set(document::jsonb,'{prepared}','{}'::jsonb)::text",
+    );
+    if (proof === "unknown") await fixture.pool.query(
+      `INSERT INTO servinexa_meta_workflow_outbox
+       (app_slot,tenant_id,application_id,connection_id,event_key,peer_hash,scope_digest,payload,state,received_at)
+       SELECT q.app_slot,q.tenant_id,q.application_id,q.connection_id,q.event_key,q.peer_hash,
+         e.scope_digest,'owned-uncertain-send','unknown',$1
+       FROM servinexa_meta_workflow_queue q JOIN servinexa_meta_workflow_events e
+         ON e.connection_id=q.connection_id AND e.message_id=q.event_key WHERE e.message_id=$2`,
+      [time, pending[0].message_id],
+    );
+    if (proof === "suspended") expect((await suspension("suspended", 2)).statusCode).toBe(200);
+    if (proof === "receipt_mismatch") await fixture.pool.query(
+      "UPDATE connect_channel_sessions SET document=jsonb_set(document::jsonb,'{last,fixture_mismatch}','true')::text",
+    );
+    if (proof === "leased") await fixture.pool.query(
+      "UPDATE servinexa_meta_workflow_events SET lease_until=$1 WHERE message_id=$2",
+      [time + 100, pending[0].message_id],
+    );
+    const sessions = (await fixture.pool.query("SELECT * FROM connect_channel_sessions")).rows;
+    const unknown = (await fixture.pool.query(
+      "SELECT * FROM servinexa_meta_workflow_outbox WHERE state='unknown'",
+    )).rows;
+    await receive(item, command);
+    expect(await worker.runOnce()).toMatchObject(
+      proof === "complete" ? {processed: 1, accepted: 1} : {processed: 0, accepted: 0},
+    );
+    if (proof === "complete") {
+      expect(sends).toHaveLength(1);
+      expect(await count("runtime_conversations")).toBe(2);
+      expect(await count("servinexa_meta_workflow_outbox")).toBe(1);
+      expect((await fixture.pool.query(
+        "SELECT * FROM connect_channel_sessions WHERE id=$1", [sessions[0].id],
+      )).rows).toEqual(sessions);
+      const retired = (await fixture.pool.query(
+        "SELECT * FROM servinexa_meta_workflow_events WHERE message_id=$1", [pending[0].message_id],
+      )).rows[0];
+      expect(retired).toMatchObject({abandoned: false, payload: pending[0].payload, lease_until: 0});
+      expect(retired.claim).not.toBe(pending[0].claim);
+      const store = new PostgresNativeWhatsAppStore(fixture.pool, key, () => time, "meta");
+      const replay = await store.claim({
+        connection: item.account.connectionId, peer: retired.peer_hash, message: retired.message_id,
+        scope: retired.scope_digest, request: retired.request_digest,
+        binding: item.target.binding_id, version: item.target.publication_id,
+        identify: channels.options.identify,
+        prepare: () => { throw new Error("A cancelled applied turn must never be prepared again"); },
+      });
+      if (!("response" in replay)) throw new Error("Durable cancellation tombstone expected");
+      expect(JSON.parse(replay.response)).toMatchObject({kind: "cancelled_applied_turn"});
+      await expect(store.complete(item.account.connectionId, pending[0].message_id, pending[0].claim, "stale"))
+        .rejects.toMatchObject({code: "NATIVE_WHATSAPP_LEASE_LOST"});
+      expect((await fixture.pool.query("SELECT state FROM servinexa_meta_workflow_queue ORDER BY ordinal")).rows)
+        .toEqual([{state: "quarantined"}, {state: "quarantined"}, {state: "done"}]);
+    } else {
+      expect(sends).toEqual([]);
+      expect(await count("runtime_conversations")).toBe(1);
+      expect((await fixture.pool.query("SELECT * FROM connect_channel_sessions")).rows).toEqual(sessions);
+      expect((await fixture.pool.query(
+        "SELECT message_id,claim,abandoned,response,payload FROM servinexa_meta_workflow_events",
+      )).rows).toEqual(pending);
+      expect((await fixture.pool.query("SELECT state,code FROM servinexa_meta_workflow_queue ORDER BY ordinal")).rows)
+        .toEqual([
+          {state: "blocked", code: "NATIVE_WHATSAPP_RECOVERY_REQUIRED"},
+          {state: "blocked", code: "NATIVE_WHATSAPP_RECOVERY_REQUIRED"},
+          proof === "suspended"
+            ? {state: "pending", code: "PRODUCTION_NOT_ALLOWED"}
+            : {state: "blocked", code: "NATIVE_WHATSAPP_RECOVERY_REQUIRED"},
+        ]);
+    }
+    expect((await fixture.pool.query(
+      "SELECT * FROM servinexa_meta_workflow_outbox WHERE state='unknown'",
+    )).rows).toEqual(unknown);
+    if (proof === "suspended") expect((await suspension("active", 3)).statusCode).toBe(200);
     await receive(item, "START", "15550000456");
     expect(await worker.runOnce()).toMatchObject({processed: 1, accepted: 1});
-    expect(sends).toHaveLength(1);
+    expect(sends).toHaveLength(proof === "complete" ? 2 : 1);
   });
 
   it.each([
