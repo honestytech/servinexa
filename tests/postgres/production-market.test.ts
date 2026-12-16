@@ -16,6 +16,8 @@ import type { CustomerControlIdentity } from "../../apps/api/src/infrastructure/
 import { PostgresInvocationJournal } from "../../apps/api/src/infrastructure/postgres-journal.js";
 import { ProductionRuntime } from "../../apps/api/src/infrastructure/production-runtime.js";
 import { PostgresProductionGrantAuthority } from "../../apps/api/src/infrastructure/production-grant-authority.js";
+import { ProductionService } from "../../apps/api/src/application/production.js";
+import { PostgresProductionRepository } from "../../apps/api/src/infrastructure/production-repository.js";
 import type { MetaWorkflowConnection } from "../../apps/api/src/config/meta-workflow.js";
 import { ProviderOnboarding } from "../../apps/api/src/infrastructure/provider-onboarding.js";
 import {
@@ -822,6 +824,63 @@ describe("owned PostgreSQL workspace market and managed Production integration",
     })).toMatchObject({version_id: version.id});
   });
 
+  it("holds first-time suspension behind a paused direct hybrid callback through final recheck and commit, ahead of later readers", async () => {
+    const item = await candidate();
+    item.publication.binding = {...item.publication.binding, channel: "web_chat", runtime_placement: "hybrid"};
+    await fixture.pool.query("UPDATE connect_bindings SET document=$2 WHERE id=$1", [
+      item.target.binding_id, canonicalJson(item.publication.binding),
+    ]);
+    await system.production.change(operator, "default", {
+      revision: 0, state: "active", reason: "Synthetic hybrid publication approval",
+      evidence_ref: "synthetic-hybrid-review", expires_at: now + 300,
+      grants: [{binding_id: item.target.binding_id, version_id: item.target.publication_id}],
+    });
+    expect(await count("servinexa_production_workspace_suspensions")).toBe(0);
+    const repository = system.production.repository as PostgresProductionRepository;
+    const reader = await fixture.pool.connect(), later = await fixture.pool.connect();
+    const entered = Promise.withResolvers<void>(), resume = Promise.withResolvers<void>();
+    let callback: Promise<unknown> | undefined, changing: ReturnType<typeof suspension> | undefined;
+    let following: Promise<boolean | undefined> | undefined;
+    try {
+      await reader.query("BEGIN; SET LOCAL lock_timeout='3s'");
+      await later.query("BEGIN; SET LOCAL lock_timeout='3s'");
+      const readerPid = Number((await reader.query("SELECT pg_backend_pid() pid")).rows[0].pid);
+      callback = repository.withClient(reader, "default", async (record) => {
+        // Hybrid broker/offline/settlement reconstruct a service around this transaction-bound snapshot.
+        const hybrid = new ProductionService({
+          guard: async (_tenant, work) => work(record),
+          transaction: async () => { throw new Error("Read-only hybrid authority"); },
+        }, system.production.clock, system.production.requirements, system.production.validateActor);
+        expect(record.workspace_suspended).toBe(false);
+        entered.resolve();
+        await resume.promise;
+        return hybrid.executeApprovedPublication(item.publication, async () => "admitted", undefined, "admitted_conversation");
+      });
+      await entered.promise;
+      changing = suspension("suspended", 0);
+      const writerPid = await blockedBy(readerPid, "pg_advisory_xact_lock(");
+      following = repository.withClient(later, "default", async (record) => record.workspace_suspended);
+      await blockedBy(writerPid, "pg_advisory_xact_lock_shared(");
+      expect(await count("servinexa_production_workspace_suspensions")).toBe(0);
+      resume.resolve();
+      expect(await callback).toBe("admitted");
+      await blockedBy(readerPid, "pg_advisory_xact_lock(");
+      await reader.query("COMMIT");
+      expect((await changing).json()).toMatchObject({state: "suspended", revision: 1});
+      expect(await following).toBe(true);
+      await later.query("COMMIT");
+      await expect(assertAdmitted(item)).rejects.toMatchObject({code: "PRODUCTION_NOT_ALLOWED"});
+    } finally {
+      resume.resolve();
+      try { await callback; } catch { /* The owning transaction is rolled back below. */ }
+      await reader.query("ROLLBACK");
+      try { await changing; } catch { /* A failed assertion must not retain the waiting writer. */ }
+      try { await following; } catch { /* The later reader is rolled back below. */ }
+      await later.query("ROLLBACK");
+      reader.release();
+      later.release();
+    }
+  });
   it("uses legacy authorization only when the exact scoped grant is absent, never for a denied or revoked tombstone", async () => {
     const first = await candidate(), second = await candidate();
     await system.production.change(operator, "default", {

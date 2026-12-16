@@ -13,6 +13,7 @@ import { ControlRejected } from "../application/control-plane.js";
 import type { OnboardingCase } from "../application/platform.js";
 import type { ChannelPublication } from "../application/channels.js";
 import { scopedBillingEntitlementReader } from "./billing-repository.js";
+import { productionTransactionError } from "./production-transaction.js";
 
 export class PostgresProductionRepository implements ProductionRepository {
   constructor(
@@ -64,6 +65,16 @@ export class PostgresProductionRepository implements ProductionRepository {
     work: Parameters<ProductionRepository["transaction"]>[1],
     shared = true,
   ): Promise<T> {
+      if (this.scopedActivation) {
+        try {
+          await client.query(
+            "SELECT pg_advisory_xact_lock_shared(hashtextextended($1,770622))",
+            ["scoped.production:" + tenant],
+          );
+        } catch (error) {
+          throw productionTransactionError(error);
+        }
+      }
       const row = (
         await client.query(
           `SELECT profile,status,revision,review_due_at FROM customer_onboarding WHERE customer_id=$1 FOR ${shared ? "SHARE" : "UPDATE"}`,

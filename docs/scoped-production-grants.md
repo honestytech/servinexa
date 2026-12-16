@@ -144,6 +144,12 @@ revocation cannot be starved by new readers. Lock timeout, deadlock,
 serialization failure and statement cancellation roll back and become retryable
 409 `SCOPED_PRODUCTION_RETRY_REQUIRED`, never a successful revocation.
 Schema/database errors are not eligibility denials.
+Scoped-enabled legacy `withClient` authority reads acquire the same shared
+workspace advisory lock before reading any authority rows and retain it through
+the caller's transaction. This also fences direct hybrid broker, offline and
+settlement callbacks when the first suspension row does not yet exist. New
+readers queue behind a waiting suspension writer; caller transaction lock limits
+remain in effect and contention is reported as retryable, never as success.
 
 The production deployer's host-supplied preflight also protects retained-image
 rollback independently of the new module inside that image. A feature-off
