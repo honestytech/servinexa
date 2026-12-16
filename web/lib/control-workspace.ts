@@ -298,6 +298,9 @@ export class ControlWorkspace extends Api {
         ...(identity.native_whatsapp_configured === true
           ? { native_whatsapp_configured: true }
           : {}),
+        ...(identity.native_meta_whatsapp_configured === true
+          ? { native_meta_whatsapp_configured: true }
+          : {}),
         ...(identity.session_expires_at !== undefined
           ? { session_expires_at: identity.session_expires_at }
           : {}),

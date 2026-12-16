@@ -2531,13 +2531,19 @@ export default function Dashboard({
                     publisher={publishable}
                   />
                   {production &&
-                    identity.native_whatsapp_configured === true && (
+                    (identity.native_whatsapp_configured === true ||
+                      identity.native_meta_whatsapp_configured === true) && (
                       <NativeWhatsAppCandidate
                         key={"whatsapp." + application.id}
                         client={api.control}
                         appId={application.id}
                         versions={controlVersions}
                         publisher={publishable}
+                        providerKind={
+                          identity.native_meta_whatsapp_configured === true
+                            ? "meta_cloud"
+                            : "twilio"
+                        }
                       />
                     )}
                 </>

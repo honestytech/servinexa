@@ -97,6 +97,11 @@ export async function provisionMetaWebhookSchema(
   }
 }
 
+export interface AcceptedMetaWebhookEvent {
+  event: RoutedMetaWebhookEvent;
+  eventKey: string;
+  receivedAt: number;
+}
 export class PostgresMetaWebhookIngress {
   private readonly protection: MetaProtection;
   private readonly config: MetaWebhookIngressConfiguration;
@@ -105,6 +110,10 @@ export class PostgresMetaWebhookIngress {
     configuration: MetaWebhookIngressConfiguration,
     key: Uint8Array,
     private readonly clock: () => number,
+    private readonly accepted?: (
+      client: PoolClient,
+      source: AcceptedMetaWebhookEvent,
+    ) => Promise<void>,
   ) {
     if (key.length !== 32) throw new Error("Durable Meta webhook key required");
     this.config = structuredClone(configuration);
@@ -324,6 +333,7 @@ export class PostgresMetaWebhookIngress {
               payload,
             ],
           );
+          await this.accepted?.(client, { event, eventKey, receivedAt: now });
         }
       }
       await client.query("COMMIT");

@@ -84,6 +84,94 @@ and 64 MiB of encrypted payload. Replays consume no extra quota; a full inbox
 returns a retryable failure and does not consume another account's allowance.
 These are safety bounds, not a capacity or delivery guarantee.
 
+### Executing the published Studio flow
+
+Source includes a separate, disabled-by-default Meta workflow adapter. Receiving
+an event, publishing a flow and saving provider metadata do not activate it.
+This section describes implementation and release requirements, not a claim that
+the feature is installed or authorized on a particular deployment.
+
+After qualifying the release, use authenticated Studio **Production WhatsApp ·
+Meta** to save a candidate for an existing Production `meta_cloud` connection
+and an immutable published version. The native worker uses the canonical engine;
+it does not copy the flow, use mock capability results or run the review bot.
+The first text message opens the flow; subsequent numeric replies select the
+displayed choices, preserving authored IDs and history-based Return.
+Collect steps retain typed validation. HTTP actions require their configured,
+conversation/sequence-bound `CONFIRM` or `CONFIRMER` challenge; a bare number,
+stale challenge or another conversation's token does not authorize an action.
+
+Live operation additionally requires:
+
+- The customer-saved `access_token` credential, current provider approval and
+  exact provider revision/assets. The shared app secret and verification token
+  remain owned by the protected ingress configuration, not customer credentials.
+- A current independently approved market profile for `whatsapp`, `meta_cloud`
+  and `managed_gcp`, with the actual configurable country/sector/region.
+- Workspace verification and an independent Operator activation grant for the
+  exact binding/version fingerprint. Do not impersonate either account to
+  manufacture these records.
+- An owner-private canonical `SERVINEXA_META_WORKFLOW_CONFIG_FILE`, parsed by
+  `apps/api/src/config/meta-workflow.ts`, with `schema_version: 1` and
+  `connections`. Every connection pins the market, publication, provider,
+  Graph API version/public IPv4 addresses, locale, explicit grants and HTTPS
+  integration/secret references. It must match an existing shared-ingress mapping.
+
+An empty `connections` list permits candidate authoring without a processing
+worker. Following fresh backup/restore proof and explicit additive schema
+approval, set `SERVINEXA_META_WORKFLOW_SCHEMA_APPROVED` to the retained
+`DEPLOY_ID` and run `pnpm --filter @servinexa/api migrate:meta-workflow`.
+Startup never provisions tables or repairs missing approvals.
+
+Select `SERVINEXA_META_WORKFLOW=approved` and
+`SERVINEXA_META_WORKFLOW_APPROVED=DEPLOY_ID` only for the reviewed protected
+configuration. The production-only deployer accepts `--meta-workflow-config`
+together with `--meta-webhook-ingress-config`; its overlay mounts the new file
+read-only, and deployment/readiness verify the original key and immutable schema.
+This qualification supports Meta or the existing native Twilio adapter per
+process, not both simultaneously; ambiguous combined configuration is rejected.
+Both frontends and API must advertise/support the same reviewed feature.
+
+The bounded worker processes only text messages received at or after its
+explicit approval, within the 24-hour service window. Earlier queued messages
+are retained but never automatically replayed into the newly activated flow.
+After activation, send a fresh controlled message. Unsupported/media events
+are quarantined in the processing queue; no media, proactive messages or templates are sent. Phone-less
+BSUID conversations do not invent a phone number or receive a phone-verification
+exemption.
+
+Encrypted prepared turns, fencing claims and the canonical invocation journal
+preserve recovery. An encrypted reply is committed atomically with turn
+completion, then a durable `unknown` send fence is committed before the Graph
+request. Ambiguous writes are never automatically redispatched and block later
+turns for that peer pending authorized recovery. A Graph acceptance is not a
+delivery/read receipt. Status events remain in the receive-only inbox; this
+adapter does not implement delivery reconciliation or a Studio inbox viewer.
+Keep testing monitored and bounded; do not enable unattended customer traffic.
+
+The transactional processing projection preserves arrival order and selects at
+most one ready event per peer in each bounded scan. Blocked peers do not starve
+other senders. Expired or changed-scope queued replies become terminal without
+being sent. Explicit rate-limit rejections use bounded delayed retries (three
+attempts maximum); unknown responses never retry. After a definitive terminal
+send failure, a fresh `START`, `RESTART` or `RECOMMENCER` message may open a new
+conversation only when no prepared/pending Runtime work needs recovery. It does
+not reset unknown sends or bypass uncertain actions.
+Quarantining an interrupted turn atomically fences its event and releases the
+peer only when no active lease or prepared/pending Runtime work remains.
+An active lease is deferred until expiry, not permanently blocked. A committed
+turn without its atomic reply also requires recovery rather than advancing
+from a screen the customer never received.
+Otherwise the peer stays blocked for authorized recovery; newer messages never
+automatically restart that uncertain work.
+
+Boot/readiness verify schema and original key, while connection-specific
+approval/credential checks gate every turn and send without taking down unrelated
+APIs after one approval expires. The original 10,000-event/64-MiB inbox quota
+still includes retained messages and status events. This worker does not reset
+that budget or authorize a purge. Approved retention/budget release and
+unknown-delivery reconciliation remain prerequisites for unattended rollout.
+
 ### Provisioning and release
 
 The shared-ingress file may be at most 64 KiB; the same owner-only file and

@@ -1,4 +1,5 @@
 import Fastify from "fastify";
+import type { MetaWorkflowConfiguration } from "./config/meta-workflow.js";
 import {
   registerMetaWebhook,
   type MetaWebhookIngress,
@@ -45,6 +46,7 @@ import {
 } from "./http/native-whatsapp.js";
 
 export interface LocalPlatformOptions {
+  metaWorkflow?: MetaWorkflowConfiguration;
   metaWebhookVerification?: MetaWebhookVerificationConfiguration;
   metaWebhookIngress?: MetaWebhookIngress;
   metaReview?: MetaReviewPortal;
