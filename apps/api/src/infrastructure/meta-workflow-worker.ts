@@ -199,6 +199,7 @@ export class MetaWorkflowWorker {
               );
             else {
               const permanent = terminalAuthorityFailure(error) || [
+                "META_WORKFLOW_EXECUTION_CHANGED",
                 "META_WORKFLOW_UNSUPPORTED_MESSAGE",
                 "META_WORKFLOW_ROUTE_CHANGED",
                 "META_PROTECTED_RECORD_INVALID",
@@ -218,7 +219,8 @@ export class MetaWorkflowWorker {
                   );
                   await lock.query(
                     `UPDATE servinexa_meta_workflow_queue SET state=$6,code=$7,due_at=$8
-                    WHERE app_slot=$1 AND tenant_id=$2 AND application_id=$3 AND connection_id=$4 AND event_key=$5 AND state='pending'`,
+                    WHERE app_slot=$1 AND tenant_id=$2 AND application_id=$3 AND connection_id=$4 AND event_key=$5
+                      AND (state='pending' OR (state='quarantined' AND code='META_WORKFLOW_EXECUTION_CHANGED' AND $6<>'pending'))`,
                     [
                       ...scope,
                       row.event_key,

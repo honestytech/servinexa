@@ -281,6 +281,11 @@ and checks that an executing input is still pending under the shared grant guard
 Static grant changes and workspace suspension/resume transactionally quarantine
 old pending inputs and fail queued replies, even without managed routing enabled.
 Reapproval or resume cannot revive that work; unknown sends remain untouched.
+Cancelled claimed turns use the native store's abandonment proof before releasing
+the peer: only a released, unstarted preparation may be abandoned. An advanced
+session or uncertain prepared/pending turn instead remains explicitly blocked
+for recovery; neither the same sender's `START` nor restored approval bypasses
+that fence. An unstarted cancellation does not prevent fresh same-sender input.
 Feature-disabled static execution retains its legacy path and does not require
 managed-registry or scoped-grant schema.
 

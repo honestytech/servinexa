@@ -680,7 +680,7 @@ describe("owned PostgreSQL workspace market and managed Production integration",
     expect((await fixture.pool.query("SELECT response FROM servinexa_meta_workflow_events")).rows)
       .toEqual([{response: null}]);
     expect((await fixture.pool.query("SELECT state,code FROM servinexa_meta_workflow_queue")).rows)
-      .toEqual([{state: "quarantined", code: "META_WORKFLOW_EXECUTION_CHANGED"}]);
+      .toEqual([{state: "blocked", code: "NATIVE_WHATSAPP_RECOVERY_REQUIRED"}]);
     time += 10;
     expect(await worker.runOnce()).toMatchObject({processed: 0, accepted: 0});
     await receive(item, "START", "15550000456");
@@ -727,18 +727,42 @@ describe("owned PostgreSQL workspace market and managed Production integration",
     expect((await fixture.pool.query("SELECT response FROM servinexa_meta_workflow_events")).rows)
       .toEqual([{response: null}]);
     expect((await fixture.pool.query("SELECT state,code FROM servinexa_meta_workflow_queue")).rows)
-      .toEqual([{state: "quarantined", code: "META_WORKFLOW_EXECUTION_CHANGED"}]);
+      .toEqual([{state: "blocked", code: "NATIVE_WHATSAPP_RECOVERY_REQUIRED"}]);
+    const pending = (await fixture.pool.query(
+      "SELECT message_id,abandoned,response,payload FROM servinexa_meta_workflow_events",
+    )).rows;
+    expect(pending).toHaveLength(1);
+    expect(pending[0]).toMatchObject({abandoned: false, response: null});
+    expect((await fixture.pool.query("SELECT pending_message FROM servinexa_meta_workflow_peers")).rows)
+      .toEqual([{pending_message: pending[0].message_id}]);
     time += 10;
     expect(await worker.runOnce()).toMatchObject({processed: 0, accepted: 0});
     expect(await count("runtime_conversations")).toBe(1);
+    await receive(item, "START");
+    expect(await worker.runOnce()).toMatchObject({processed: 0, accepted: 0});
+    expect((await fixture.pool.query("SELECT state,code FROM servinexa_meta_workflow_queue ORDER BY ordinal")).rows)
+      .toEqual([
+        {state: "blocked", code: "NATIVE_WHATSAPP_RECOVERY_REQUIRED"},
+        {state: "blocked", code: "NATIVE_WHATSAPP_RECOVERY_REQUIRED"},
+      ]);
+    expect((await fixture.pool.query(
+      "SELECT message_id,abandoned,response,payload FROM servinexa_meta_workflow_events",
+    )).rows).toEqual(pending);
+    expect(await count("runtime_conversations")).toBe(1);
+    expect(await count("servinexa_meta_workflow_outbox")).toBe(0);
     await receive(item, "START", "15550000456");
     expect(await worker.runOnce()).toMatchObject({processed: 1, accepted: 1});
     expect(sends).toHaveLength(1);
   });
 
-  it.each(["revoke/reapprove", "suspend/resume"] as const)(
-    "rejects a stale worker before its first native authorization after %s",
-    async (change) => {
+  it.each([
+    ["revoke/reapprove", "START"],
+    ["revoke/reapprove", "hello"],
+    ["suspend/resume", "START"],
+    ["suspend/resume", "hello"],
+  ] as const)(
+    "abandons an unstarted cancelled claim after %s and accepts the same sender's %s",
+    async (change, followup) => {
       await approved();
       const item = await candidate();
       expect((await grant(item)).json()).toMatchObject({outcome: "active"});
@@ -776,13 +800,20 @@ describe("owned PostgreSQL workspace market and managed Production integration",
       ]) expect(await count(table)).toBe(0);
       expect((await fixture.pool.query("SELECT state,code FROM servinexa_meta_workflow_queue")).rows)
         .toEqual([{state: "quarantined", code: "META_WORKFLOW_EXECUTION_CHANGED"}]);
-      expect((await fixture.pool.query("SELECT response FROM servinexa_meta_workflow_events")).rows)
-        .toEqual([{response: null}]);
+      expect((await fixture.pool.query("SELECT response,abandoned,lease_until FROM servinexa_meta_workflow_events")).rows)
+        .toEqual([{response: null, abandoned: true, lease_until: 0}]);
+      expect((await fixture.pool.query("SELECT pending_message FROM servinexa_meta_workflow_peers")).rows)
+        .toEqual([{pending_message: null}]);
       time += 10;
-      await receive(item, "START", "15550000456");
+      await receive(item, followup);
       expect(await worker.runOnce()).toMatchObject({processed: 1, accepted: 1});
       expect(sends).toHaveLength(1);
       expect(await count("runtime_conversations")).toBe(1);
+      expect((await fixture.pool.query("SELECT state,code FROM servinexa_meta_workflow_queue ORDER BY ordinal")).rows)
+        .toEqual([
+          {state: "quarantined", code: "META_WORKFLOW_EXECUTION_CHANGED"},
+          {state: "done", code: null},
+        ]);
     },
   );
 
