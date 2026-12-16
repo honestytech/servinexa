@@ -589,11 +589,15 @@ test("service examples, real Studio capture and Production planning work in both
     await page.goto("/");
     if (language === "fr") {
       await openMobileNavigation(page);
-      await page
-        .getByRole("button", {
-          name: "Français — Passer l’interface en français",
-        })
-        .click();
+      const french = page.getByRole("button", {
+        name: "Français — Passer l’interface en français",
+      });
+      // Hard navigation can expose the switch before hydration.
+      await expect(async () => {
+        await french.click();
+        await expect(french).toHaveAttribute("aria-pressed", "true");
+        await expect(page.locator("html")).toHaveAttribute("lang", "fr");
+      }).toPass({ timeout: 15000 });
       const close = page.getByRole("button", {
         name: "Fermer la navigation",
         exact: true,
