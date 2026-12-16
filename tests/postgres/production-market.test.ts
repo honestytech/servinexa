@@ -15,11 +15,15 @@ import { PostgresGoogleAuthStore, googleIssuer } from "../../apps/api/src/infras
 import type { CustomerControlIdentity } from "../../apps/api/src/infrastructure/customer-control-identity.js";
 import { PostgresInvocationJournal } from "../../apps/api/src/infrastructure/postgres-journal.js";
 import { ProductionRuntime } from "../../apps/api/src/infrastructure/production-runtime.js";
+import { PostgresProductionGrantAuthority } from "../../apps/api/src/infrastructure/production-grant-authority.js";
+import type { MetaWorkflowConnection } from "../../apps/api/src/config/meta-workflow.js";
 import { ProviderOnboarding } from "../../apps/api/src/infrastructure/provider-onboarding.js";
 import {
   PostgresProductionMarketRepository, provisionProductionMarketSchema, verifyProductionMarketSchema,
 } from "../../apps/api/src/infrastructure/production-market-repository.js";
-import { provisionScopedProductionGrantSchema } from "../../apps/api/src/infrastructure/scoped-production-grants.js";
+import {
+  PostgresScopedProductionGrantRepository, provisionScopedProductionGrantSchema,
+} from "../../apps/api/src/infrastructure/scoped-production-grants.js";
 import {
   PostgresManagedMetaRegistry, provisionManagedMetaSchema,
 } from "../../apps/api/src/infrastructure/managed-meta-registry.js";
@@ -403,6 +407,36 @@ describe("owned PostgreSQL workspace market and managed Production integration",
     expect(await count("runtime_conversations")).toBe(1);
   });
 
+  it("resolves an approved workspace qualification against a static workflow's region without managed configuration", async () => {
+    await approved();
+    const item = await candidate();
+    time = Math.max(time, Math.ceil(Date.now() / 1000));
+    const fixed: MetaWorkflowConnection = {
+      tenant_id: "default", application_id: item.target.application_id,
+      provider_connection_id: item.account.connectionId, provider_revision: item.account.revision,
+      binding_id: item.target.binding_id, version_id: item.target.publication_id,
+      fingerprint: digest({binding: item.publication.binding, version: item.publication.version}),
+      market_id: "owned-market", eligibility: market,
+      approval_ref: "synthetic-static-workflow", approved_at: now - 1, expires_at: now + 500,
+      app_id: webhook.appId, waba_id: item.account.wabaId, phone_number_id: item.account.phoneNumberId,
+      graph_version: "v27.0", graph_addresses: ["157.240.1.1"], locale: "en",
+      integrations: [], grants: [], secrets: [],
+    };
+    const identity = system.control.options.identity as CustomerControlIdentity;
+    const authority = new PostgresProductionGrantAuthority({
+      pool: fixture.pool, catalog: config.commercialPolicies!.marketCatalog!, staticConnections: [fixed],
+      clock: () => time, revalidate: (actor, client) => identity.revalidate(actor, client),
+    });
+    const repository = new PostgresScopedProductionGrantRepository(fixture.pool);
+    const context = await repository.guard("default", (tx) => authority.context(item.target, tx));
+    expect(context).toMatchObject({
+      target: item.target, market_profile_id: "owned-market", market,
+      workspace_verified: true, market_eligible: true, provider_eligible: true,
+      verification_revision: 1, capability_free: true, publication_current: true,
+    });
+    expect(await count("servinexa_managed_meta_bindings")).toBe(0);
+  });
+
   it("requires requalification and another explicit request after workspace profile or verification evidence changes", async () => {
     await approved();
     const item = await candidate();
@@ -596,6 +630,54 @@ describe("owned PostgreSQL workspace market and managed Production integration",
       .toEqual([{state: "quarantined", code: "META_WORKFLOW_EXECUTION_CHANGED"}]);
     time += 10;
     expect(await worker.runOnce()).toMatchObject({processed: 0, accepted: 0});
+    await receive(item, "START", "15550000456");
+    expect(await worker.runOnce()).toMatchObject({processed: 1, accepted: 1});
+    expect(sends).toHaveLength(1);
+  });
+
+  it("rejects completion after a returned native turn spans suspend/resume without a binding fingerprint change", async () => {
+    await approved();
+    const item = await candidate();
+    expect((await grant(item)).json()).toMatchObject({outcome: "active"});
+    const scope = {
+      tenantId: "default", applicationId: item.target.application_id, connectionId: item.account.connectionId,
+    };
+    const original = await managed.connection(scope);
+    await receive(item);
+    const nativeTurn = channels.publishedNativeTurn.bind(channels);
+    const gate = Promise.withResolvers<void>();
+    let returned = false;
+    channels.publishedNativeTurn = async (...arguments_) => {
+      const view = await nativeTurn(...arguments_);
+      returned = true;
+      await gate.promise;
+      return view;
+    };
+    const running = worker.runOnce();
+    try {
+      await expect.poll(() => returned, {timeout: 2500, interval: 10}).toBe(true);
+      expect(await count("runtime_conversations")).toBe(1);
+      expect(await count("connect_channel_sessions")).toBe(1);
+      expect(await count("servinexa_meta_workflow_outbox")).toBe(0);
+      expect((await suspension("suspended", 0)).statusCode).toBe(200);
+      expect((await suspension("active", 1)).statusCode).toBe(200);
+      expect(await managed.connection(scope)).toEqual(original);
+      expect((await fixture.pool.query("SELECT state,code FROM servinexa_meta_workflow_queue")).rows)
+        .toEqual([{state: "quarantined", code: "META_WORKFLOW_EXECUTION_CHANGED"}]);
+    } finally {
+      gate.resolve();
+      try { await running; }
+      finally { channels.publishedNativeTurn = nativeTurn; }
+    }
+    expect(sends).toEqual([]);
+    expect(await count("servinexa_meta_workflow_outbox")).toBe(0);
+    expect((await fixture.pool.query("SELECT response FROM servinexa_meta_workflow_events")).rows)
+      .toEqual([{response: null}]);
+    expect((await fixture.pool.query("SELECT state,code FROM servinexa_meta_workflow_queue")).rows)
+      .toEqual([{state: "quarantined", code: "META_WORKFLOW_EXECUTION_CHANGED"}]);
+    time += 10;
+    expect(await worker.runOnce()).toMatchObject({processed: 0, accepted: 0});
+    expect(await count("runtime_conversations")).toBe(1);
     await receive(item, "START", "15550000456");
     expect(await worker.runOnce()).toMatchObject({processed: 1, accepted: 1});
     expect(sends).toHaveLength(1);

@@ -122,7 +122,7 @@ export class PostgresProductionGrantAuthority implements ScopedProductionGrantAu
     const market = fixed && !qualification ? fixed.eligibility : selected.defaults.eligibility.find((scope) =>
       scope.country === workspace.country && scope.sector === qualification?.sector &&
       scope.channel === "whatsapp" && scope.provider === "meta_cloud" && scope.runtime_placement === "managed_gcp" &&
-      scope.processing_region === this.options.managed?.configuration.processing_region);
+      scope.processing_region === (fixed?.eligibility.processing_region ?? this.options.managed?.configuration.processing_region));
     if (!market) return fail("MARKET_QUALIFICATION_REQUIRED");
     const window = catalog.assertEligible(assigned, marketId, market, now);
     const qualificationCurrent = !qualification ? !!fixed : qualification.state === "approved" &&

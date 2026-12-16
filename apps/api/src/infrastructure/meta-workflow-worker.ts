@@ -441,6 +441,14 @@ export class MetaWorkflowWorker {
             if (!current || this.fingerprint(current) !== this.fingerprint(item))
               throw new ControlRejected(409, "META_WORKFLOW_EXECUTION_CHANGED");
           }
+          const pendingInput = await client.query(
+            `SELECT event_key FROM servinexa_meta_workflow_queue
+             WHERE app_slot=$1 AND tenant_id=$2 AND application_id=$3 AND connection_id=$4
+               AND event_key=$5 AND state='pending' FOR UPDATE`,
+            [...scope, row.event_key],
+          );
+          if (pendingInput.rowCount !== 1)
+            throw new ControlRejected(409, "META_WORKFLOW_EXECUTION_CHANGED");
           await client.query(
             `INSERT INTO servinexa_meta_workflow_outbox
           (app_slot,tenant_id,application_id,connection_id,event_key,peer_hash,scope_digest,payload,state,received_at)
@@ -460,7 +468,7 @@ export class MetaWorkflowWorker {
           );
           await client.query(
             `UPDATE servinexa_meta_workflow_queue SET state='done',code=NULL
-            WHERE app_slot=$1 AND tenant_id=$2 AND application_id=$3 AND connection_id=$4 AND event_key=$5`,
+            WHERE app_slot=$1 AND tenant_id=$2 AND application_id=$3 AND connection_id=$4 AND event_key=$5 AND state='pending'`,
             [...scope, row.event_key],
           );
         },

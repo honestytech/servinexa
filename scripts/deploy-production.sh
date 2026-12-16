@@ -204,8 +204,74 @@ if [[ "$dry_run" == false ]]; then
 fi
 run docker volume inspect "$POSTGRES_VOLUME"
 for service in api studio operator; do run docker image inspect "servinexa-$service:$version"; done
+current_authority=unknown
+if [[ "$dry_run" == false ]]; then
+  current_api="$("${compose[@]}" ps -q api)" ||
+    fail "Cannot inspect the current API authority."
+  current_authority=disabled
+  if [[ -n "$current_api" ]]; then
+    [[ "$current_api" != *$'\n'* ]] || fail "Expected one current API container."
+    current_authority="$(docker exec "$current_api" node --input-type=module -e \
+      "import{productionConfig}from'./dist/config/production.js';const c=productionConfig(process.env);process.stdout.write([c.scopedActivation,c.managedMeta,c.metaOnboarding].some(Boolean)?'enabled':'disabled')" 2>/dev/null)" ||
+      fail "Cannot inspect the current API authority."
+    [[ "$current_authority" == enabled || "$current_authority" == disabled ]] ||
+      fail "Invalid current API authority inspection."
+  fi
+fi
+activation_preflight="$(cat <<'SERVINEXA_ACTIVATION_PREFLIGHT'
+import { statSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { Pool } from 'pg';
+import { productionConfig } from './dist/config/production.js';
+const selected = process.argv.slice(1);
+if (selected.length !== 4 || selected.slice(0, 3).some(value => value !== 'true' && value !== 'false') ||
+    !['enabled', 'disabled'].includes(selected[3]))
+  throw new Error('Explicit activation preflight requirements required');
+const config = productionConfig(process.env);
+const fields = ['scopedActivation', 'managedMeta', 'metaOnboarding'];
+const modes = ['SERVINEXA_SCOPED_ACTIVATION', 'SERVINEXA_MANAGED_META', 'SERVINEXA_META_ONBOARDING'];
+const requested = fields.map((field, index) => selected[index] === 'true' ||
+  (process.env[modes[index]] ?? 'disabled') !== 'disabled' || Boolean(config[field]));
+requested[0] ||= Boolean(process.env.SERVINEXA_SCOPED_ACTIVATION_APPROVED);
+requested[1] ||= Boolean(process.env.SERVINEXA_MANAGED_META_APPROVED || process.env.SERVINEXA_MANAGED_META_CONFIG_FILE);
+requested[2] ||= Object.entries(process.env).some(([key, value]) =>
+  key.startsWith('SERVINEXA_META_ONBOARDING_') && key !== 'SERVINEXA_META_ONBOARDING_SCHEMA_APPROVED' && Boolean(value));
+if (requested[2]) requested[1] = true;
+if (requested[1]) requested[0] = true;
+const verifierUrl = pathToFileURL(resolve('dist/bootstrap/production-activation-schema.js'));
+const verifierFile = statSync(verifierUrl, { throwIfNoEntry: false });
+const supported = verifierFile !== undefined;
+if (supported && !verifierFile.isFile())
+  throw new Error('Target activation schema verifier is not a regular file');
+if (requested.some(Boolean) && (!supported || fields.some((field, index) => requested[index] && !config[field])))
+  throw new Error('Target image cannot qualify the requested production authority');
+if (selected[3] === 'enabled' && (!supported || !config.scopedActivation))
+  throw new Error('Current API authority must be quiesced before selecting a non-enforcing target');
+const pool = new Pool({ ...config.database, max: 1, connectionTimeoutMillis: 3000, statement_timeout: 10000, query_timeout: 10000 });
+try {
+  if (!config.scopedActivation) {
+    const grants = (await pool.query("SELECT to_regclass('servinexa_production_scoped_grants') grants")).rows[0].grants;
+    if (grants && (await pool.query('SELECT 1 FROM servinexa_production_scoped_grants LIMIT 1')).rows.length)
+      throw new Error('Persisted scoped authority cannot be bypassed by the target image');
+    const suspensions = (await pool.query("SELECT to_regclass('servinexa_production_workspace_suspensions') suspensions")).rows[0].suspensions;
+    if (suspensions && (await pool.query("SELECT 1 FROM servinexa_production_workspace_suspensions WHERE state='suspended' LIMIT 1")).rows.length)
+      throw new Error('A suspended workspace requires its scoped authority gate');
+  }
+  if (supported) {
+    const target = await import(verifierUrl.href);
+    if (typeof target.verifyProductionActivationSchemas !== 'function')
+      throw new Error('Target activation schema verifier is invalid');
+    await target.verifyProductionActivationSchemas(pool, config);
+  }
+} finally { await pool.end(); }
+SERVINEXA_ACTIVATION_PREFLIGHT
+)"
+scoped_required=false managed_required=false
+[[ -z "$scoped_policy" ]] || scoped_required=true
+[[ -z "$managed_meta_config" ]] || managed_required=true
 run "${compose[@]}" run --rm -T --no-deps --pull never api node --input-type=module -e \
-  "import{Pool}from'pg';import{productionConfig}from'./dist/config/production.js';import{verifyProductionActivationSchemas}from'./dist/bootstrap/production-activation-schema.js';const c=productionConfig(process.env),p=new Pool(c.database);try{await verifyProductionActivationSchemas(p,c)}finally{await p.end()}"
+  "$activation_preflight" "$scoped_required" "$managed_required" "$meta_onboarding" "$current_authority"
 if [[ -n "$meta_webhook_ingress_config" ]]; then
   run "${compose[@]}" run --rm -T --no-deps --pull never api node --input-type=module -e \
     "import{Pool}from'pg';import{productionConfig}from'./dist/config/production.js';import{verifyProviderSchema}from'./dist/bootstrap/provider-schema.js';import{verifyMetaWebhookSchema}from'./dist/infrastructure/meta-webhook-ingress.js';const c=productionConfig(process.env),p=new Pool(c.database);try{await verifyProviderSchema(p,c.executionKey);await verifyMetaWebhookSchema(p,c.executionKey)}finally{await p.end()}"

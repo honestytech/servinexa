@@ -144,6 +144,28 @@ revocation cannot be starved by new readers. Lock timeout, deadlock,
 serialization failure and statement cancellation roll back and become retryable
 409 `SCOPED_PRODUCTION_RETRY_REQUIRED`, never a successful revocation.
 Schema/database errors are not eligibility denials.
+
+The production deployer's host-supplied preflight also protects retained-image
+rollback independently of the new module inside that image. A feature-off
+pre-PR image without the activation verifier is accepted only when no scoped
+grant/tombstone exists, no workspace is suspended, and the running API's inspected
+configuration enables no scoped, managed Meta or onboarding authority. The host
+passes only that inspection's enabled/disabled result, never credentials, into
+the target preflight. Unknown or failed inspection fails closed. An enabled
+current API blocks a non-enforcing target even with empty tables: it could create
+authority after the database check. Explicitly resumed
+workspace records alone do not prohibit rollback. Any requested new authority
+requires the target's config parser and verifier to support it. An existing
+verifier's missing dependency, invalid export or schema/database error is never
+treated as an old-image fallback. Returning from an authority-enabled deployment
+to a pre-PR/non-enforcing image requires separately approved quiescence/recovery:
+disable authority using an enforcing release, drain in-flight authority writes,
+and verify the persisted-authority conditions before attempting rollback.
+Persisted grants/tombstones and suspended workspaces still prohibit bypass;
+quiescence does not authorize deleting them. The deployer does not stop workers,
+drain requests or perform this recovery automatically. Never-enabled, empty
+deployments retain rollback compatibility. This does not provision schema or authorize a
+deployment.
 Market qualification transactions use the same read/write limits and retryable
 conflict mapping. Provider onboarding uses those limits too, but reports
 `PROVIDER_RETRY_REQUIRED` for contention rather than a credential-write success.
