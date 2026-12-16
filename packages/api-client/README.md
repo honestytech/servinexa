@@ -23,6 +23,12 @@ explicitly not current eligibility checks. Customer grant expiry is bounded to
 30 days and remains subject to earlier policy, qualification and provider expiry.
 Recorded authorization-method labels describe the decision method, not approval
 of a denied, revoked or currently blocked grant.
+When scoped Meta activation is configured, read-only customers may select a
+provider and published version to inspect an existing binding's exact status and
+Technical IDs, including older bound versions when the latest is unbound.
+Selection only changes the local inspection target. Candidate creation,
+activation requests and Operator decisions retain their existing permissions;
+legacy editor/viewer memberships gain no mutation authority.
 Customer denials retain localized explanations when a global standing rule is
 missing or inapplicable, explicit Operator approval is required, or an optional
 workspace standing rule restricts the request. These are separate gates, not

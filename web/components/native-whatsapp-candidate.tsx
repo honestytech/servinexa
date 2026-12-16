@@ -35,6 +35,7 @@ export default function NativeWhatsAppCandidate({
 }) {
   const { t } = useLocale();
   const meta = providerKind === "meta_cloud";
+  const canInspectScopedGrants = meta && scopedProduction && !!tenant;
   const [connections, setConnections] = useState<ProviderConnection[]>([]);
   const [bindings, setBindings] = useState<ChannelBinding[]>([]);
   const [provider, setProvider] = useState("");
@@ -152,7 +153,7 @@ export default function NativeWhatsAppCandidate({
       <Select
         id={"native-whatsapp-provider-" + appId}
         value={selected}
-        disabled={busy || !publisher}
+        disabled={busy || (!publisher && !canInspectScopedGrants)}
         onChange={(event) => setProvider(event.target.value)}
       >
         {!connections.length && (
@@ -176,7 +177,7 @@ export default function NativeWhatsAppCandidate({
       <Select
         id={"native-whatsapp-version-" + appId}
         value={selectedVersion}
-        disabled={busy || !publisher}
+        disabled={busy || (!publisher && !canInspectScopedGrants)}
         onChange={(event) => setVersion(event.target.value)}
       >
         {!versions.length && (

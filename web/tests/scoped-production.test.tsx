@@ -527,6 +527,127 @@ describe("independent publication decisions", () => {
     expect(screen.queryByText("Connect Meta with Embedded Signup")).toBeNull();
   });
 
+  it("lets a read-only customer inspect an older bound publication when the latest is unbound without permitting mutations", async () => {
+    const request = vi.fn(async (path: string, body?: unknown) => {
+      if (body) throw new Error("Read-only fixture forbids writes");
+      if (path === "/connect/apps/owned-app/providers")
+        return {
+          items: [
+            {
+              id: "unbound-provider",
+              name: "Unbound Meta connection",
+              provider: "meta_cloud",
+              environment: "production",
+            },
+            {
+              id: "owned-provider",
+              name: "Bound Meta connection",
+              provider: "meta_cloud",
+              environment: "production",
+            },
+          ],
+        };
+      if (
+        path ===
+        "/workspaces/owned-workspace/apps/owned-app/production-grants/bindings/owned-binding/publications/owned-publication"
+      )
+        return { grant, admission: "denied" };
+      throw new Error("Unexpected read-only fixture path");
+    });
+    const bindChannel = vi.fn();
+    const client = {
+      request,
+      bindChannel,
+      bindings: vi.fn(async () => ({
+        items: [
+          {
+            id: grant.binding_id,
+            version_id: grant.publication_id,
+            account_id: "owned-provider",
+            channel: "whatsapp",
+            execution_mode: "production",
+          },
+        ],
+      })),
+    } as unknown as ControlClient;
+    const props = {
+      client,
+      appId: grant.application_id,
+      tenant: grant.tenant_id,
+      providerKind: "meta_cloud" as const,
+      publisher: false,
+      versions: [
+        { id: "unbound-latest-publication", version: 2 },
+        { id: grant.publication_id, version: 1 },
+      ] as StudioVersion[],
+    };
+    const { rerender } = render(
+      <NativeWhatsAppCandidate {...props} scopedProduction />,
+    );
+    await screen.findByRole("option", { name: "Bound Meta connection" });
+    const provider = screen.getByRole("combobox", {
+      name: "Meta provider connection",
+    });
+    const version = screen.getByRole("combobox", {
+      name: "WhatsApp published version",
+    });
+    expect(provider).toBeEnabled();
+    expect(version).toBeEnabled();
+    expect(version).toHaveValue("unbound-latest-publication");
+    fireEvent.change(provider, { target: { value: "owned-provider" } });
+    expect(screen.queryByText("Scoped Production activation")).toBeNull();
+    expect(request).toHaveBeenCalledTimes(1);
+    fireEvent.change(version, {
+      target: { value: grant.publication_id },
+    });
+    await screen.findByText("Scoped grant denied");
+    for (const [label, id] of [
+      ["Binding ID", grant.binding_id],
+      ["Publication ID", grant.publication_id],
+    ]) {
+      fireEvent.click(
+        screen.getByLabelText(`Technical details for ${label}: Version 1`),
+      );
+      const field = screen.getByRole("textbox", { name: label });
+      expect(field).toHaveValue(id);
+      expect(field).toHaveAttribute("readonly");
+      expect(
+        screen.getByRole("button", { name: `Copy ${label} for Version 1` }),
+      ).toBeEnabled();
+    }
+    expect(
+      screen.queryByRole("button", { name: /Request activation for/ }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: /Revoke activation for/ }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: /Approve activation for/ }),
+    ).toBeNull();
+    expect(
+      screen.getByText(
+        "Only a Developer can request activation. Read-only status remains available.",
+      ),
+    ).toBeInTheDocument();
+    const save = screen.getByRole("button", {
+      name: "WhatsApp candidate saved",
+    });
+    expect(save).toBeDisabled();
+    fireEvent.click(save);
+    expect(bindChannel).not.toHaveBeenCalled();
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(request.mock.calls.every(([, body]) => body === undefined)).toBe(
+      true,
+    );
+
+    rerender(<NativeWhatsAppCandidate {...props} scopedProduction={false} />);
+    expect(provider).toBeDisabled();
+    expect(version).toBeDisabled();
+    expect(screen.queryByText("Scoped Production activation")).toBeNull();
+    expect(bindChannel).not.toHaveBeenCalled();
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+
   it("never silently retries an unconfirmed decision and preserves form edits when switching language", async () => {
     const request = vi.fn(async (_path: string, body?: unknown) => {
       if (body) throw new Error("Synthetic unknown outcome");
