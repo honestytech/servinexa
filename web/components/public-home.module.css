@@ -1561,7 +1561,7 @@
   margin-bottom: 0;
 }
 
-@container (max-width: 76rem) {
+@container (max-width: 84rem) {
   .headerInner {
     flex-wrap: wrap;
   }
