@@ -9,6 +9,12 @@ export const scopedProductionFrench: Record<string, string> = {
     "Un opérateur doit qualifier cet espace selon un profil de marché approuvé et sa vérification actuelle avant toute activation Production.",
   "Choose an expiry within 30 days and no later than the current policy, workspace qualification and provider approval. No activation was granted.":
     "Choisissez une expiration dans les 30 jours, sans dépasser la politique actuelle, la qualification de l’espace et l’approbation fournisseur. Aucune activation n’a été accordée.",
+  "An approved global standing rule must cover this market scope and requested expiry. Ask a Servinexa Operator to review the policy.":
+    "Une règle globale permanente approuvée doit couvrir ce périmètre de marché et l’expiration demandée. Demandez à un opérateur Servinexa de vérifier la politique.",
+  "This publication requires explicit approval by a Servinexa Operator. A standing rule alone cannot activate it.":
+    "Cette publication nécessite l’approbation explicite d’un opérateur Servinexa. Une règle permanente seule ne peut pas l’activer.",
+  "A workspace standing rule blocks this activation request. Ask a Servinexa Operator to review its scope, status and expiry.":
+    "Une règle permanente de l’espace de travail bloque cette demande d’activation. Demandez à un opérateur Servinexa de vérifier son périmètre, son état et son expiration.",
   "Scoped grant blocked": "Autorisation ciblée bloquée",
   "Recorded grant active · current admission unverified":
     "Autorisation active enregistrée · admission actuelle non vérifiée",

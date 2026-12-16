@@ -59,9 +59,89 @@ const profile: ApprovedMarketProfile = {
   expires_at: 4102444800,
   scopes: [market],
 };
+const policyDenialMessages = [
+  [
+    "STANDING_RULE_REQUIRED",
+    "An approved global standing rule must cover this market scope and requested expiry. Ask a Servinexa Operator to review the policy.",
+    "Une règle globale permanente approuvée doit couvrir ce périmètre de marché et l’expiration demandée. Demandez à un opérateur Servinexa de vérifier la politique.",
+  ],
+  [
+    "EXACT_OPERATOR_APPROVAL_REQUIRED",
+    "This publication requires explicit approval by a Servinexa Operator. A standing rule alone cannot activate it.",
+    "Cette publication nécessite l’approbation explicite d’un opérateur Servinexa. Une règle permanente seule ne peut pas l’activer.",
+  ],
+  [
+    "WORKSPACE_RULE_RESTRICTED",
+    "A workspace standing rule blocks this activation request. Ask a Servinexa Operator to review its scope, status and expiry.",
+    "Une règle permanente de l’espace de travail bloque cette demande d’activation. Demandez à un opérateur Servinexa de vérifier son périmètre, son état et son expiration.",
+  ],
+] as const;
 afterEach(() => vi.unstubAllGlobals());
 
 describe("independent publication decisions", () => {
+  it("retains each policy denial after status refresh and presents the customer next steps in English and French", async () => {
+    let submitted = false;
+    const request = vi.fn(async (_path: string, body?: unknown) => {
+      if (body) {
+        submitted = true;
+        return {
+          outcome: "denied",
+          grant,
+          blockers: [
+            ...policyDenialMessages.map(([code]) => code),
+            "UNRECOGNIZED_INTERNAL_BLOCKER",
+          ],
+        };
+      }
+      return {
+        grant: submitted ? grant : null,
+        admission: submitted ? "denied" : "absent",
+      };
+    });
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    render(
+      <>
+        <LanguageSwitcher />
+        <ScopedProductionGrants
+          api={{ request } as JsonApi}
+          tenant={grant.tenant_id}
+          app={grant.application_id}
+          candidate={candidate}
+          developer
+        />
+      </>,
+    );
+    await screen.findByText("No scoped grant");
+    fireEvent.change(screen.getByLabelText("Activation expiry"), {
+      target: { value: activationExpiry },
+    });
+    fireEvent.change(screen.getByLabelText("Reason"), {
+      target: { value: "Synthetic policy-denied request" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Request activation for Synthetic publication",
+      }),
+    );
+    await screen.findByText("Scoped grant denied");
+    for (const [code, english] of policyDenialMessages) {
+      expect(screen.getByText(english)).toBeInTheDocument();
+      expect(screen.queryByText(code)).toBeNull();
+    }
+    expect(screen.queryByText("UNRECOGNIZED_INTERNAL_BLOCKER")).toBeNull();
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Français — Passer l’interface en français",
+      }),
+    );
+    for (const [, english, french] of policyDenialMessages) {
+      expect(screen.queryByText(english)).toBeNull();
+      expect(screen.getByText(french)).toBeInTheDocument();
+    }
+    expect(request.mock.calls.filter(([, body]) => !!body)).toHaveLength(1);
+    expect(screen.queryByText("Scoped grant active")).toBeNull();
+  });
+
   it("never reports revoke success or automatically retries after bounded database contention", async () => {
     const request = vi.fn(async (_path: string, body?: unknown) => {
       if (body) throw new Error("SCOPED_PRODUCTION_RETRY_REQUIRED");
@@ -169,6 +249,10 @@ describe("independent publication decisions", () => {
       "PRODUCTION_ELIGIBILITY_WINDOW_EXCEEDED",
       "Choose an expiry within 30 days and no later than the current policy, workspace qualification and provider approval. No activation was granted.",
     ],
+    ...policyDenialMessages.map(([code, message]): [string, string] => [
+      code,
+      message,
+    ]),
   ])(
     "explains %s without assuming or retrying activation",
     async (code, message) => {

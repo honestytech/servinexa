@@ -24,6 +24,16 @@ import {
 import TechnicalDetails from "./technical-details";
 import styles from "./scoped-production.module.css";
 
+const activationFeedbackCodes = new Set([
+  "SCOPED_PRODUCTION_RETRY_REQUIRED",
+  "OPERATOR_REVOKED",
+  "MARKET_QUALIFICATION_REQUIRED",
+  "PRODUCTION_ELIGIBILITY_WINDOW_EXCEEDED",
+  "STANDING_RULE_REQUIRED",
+  "EXACT_OPERATOR_APPROVAL_REQUIRED",
+  "WORKSPACE_RULE_RESTRICTED",
+]);
+
 export function GrantAction({
   api,
   target,
@@ -102,12 +112,7 @@ export function GrantAction({
       if (alive.current) {
         if (
           error instanceof Error &&
-          [
-            "SCOPED_PRODUCTION_RETRY_REQUIRED",
-            "OPERATOR_REVOKED",
-            "MARKET_QUALIFICATION_REQUIRED",
-            "PRODUCTION_ELIGIBILITY_WINDOW_EXCEEDED",
-          ].includes(error.message)
+          activationFeedbackCodes.has(error.message)
         )
           setFailure(controlMessage(error.message));
         setUncertain(true);
@@ -368,14 +373,7 @@ export default function ScopedProductionGrants({
     updated?: ScopedProductionGrant,
   ) => {
     setBlockers(
-      (values ?? []).filter((value) =>
-        [
-          "SCOPED_PRODUCTION_RETRY_REQUIRED",
-          "OPERATOR_REVOKED",
-          "MARKET_QUALIFICATION_REQUIRED",
-          "PRODUCTION_ELIGIBILITY_WINDOW_EXCEEDED",
-        ].includes(value),
-      ),
+      (values ?? []).filter((value) => activationFeedbackCodes.has(value)),
     );
     if (operator && updated) {
       setRecords((current) =>

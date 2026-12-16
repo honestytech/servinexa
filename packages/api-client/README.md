@@ -21,6 +21,10 @@ Exact inspection distinguishes recorded state from current admission; a recorded
 active grant with denied admission is blocked. Paginated Operator records are
 explicitly not current eligibility checks. Customer grant expiry is bounded to
 30 days and remains subject to earlier policy, qualification and provider expiry.
+Customer denials retain localized explanations when a global standing rule is
+missing or inapplicable, explicit Operator approval is required, or an optional
+workspace standing rule restricts the request. These are separate gates, not
+automatic approval or an invitation to retry an unconfirmed write.
 
 Meta signup loads the SDK only after explicit customer preparation, launches
 only on a separate click, and requires another confirmation for server-side code

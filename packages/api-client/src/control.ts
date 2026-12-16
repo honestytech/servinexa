@@ -46,6 +46,12 @@ export function controlMessage(code: string): string {
       "An Operator must qualify this workspace against an approved market profile and current verification before Production activation.",
     PRODUCTION_ELIGIBILITY_WINDOW_EXCEEDED:
       "Choose an expiry within 30 days and no later than the current policy, workspace qualification and provider approval. No activation was granted.",
+    STANDING_RULE_REQUIRED:
+      "An approved global standing rule must cover this market scope and requested expiry. Ask a Servinexa Operator to review the policy.",
+    EXACT_OPERATOR_APPROVAL_REQUIRED:
+      "This publication requires explicit approval by a Servinexa Operator. A standing rule alone cannot activate it.",
+    WORKSPACE_RULE_RESTRICTED:
+      "A workspace standing rule blocks this activation request. Ask a Servinexa Operator to review its scope, status and expiry.",
     OPENAPI_REQUIRED:
       "Import an OpenAPI contract before configuring this endpoint.",
     INVALID_OPENAPI_CONTRACT:
