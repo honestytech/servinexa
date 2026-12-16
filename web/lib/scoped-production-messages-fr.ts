@@ -35,9 +35,10 @@ export const scopedProductionFrench: Record<string, string> = {
   "Scoped grant active": "Autorisation ciblée active",
   "Scoped grant denied": "Autorisation ciblée refusée",
   "Scoped grant revoked": "Autorisation ciblée révoquée",
-  "Authorized by exact Operator decision":
-    "Autorisé par une décision précise de l’opérateur",
-  "Authorized by standing rule": "Autorisé par une règle permanente",
+  "Recorded authorization method: exact Operator decision":
+    "Mode d’autorisation enregistré : décision précise de l’opérateur",
+  "Recorded authorization method: standing rule":
+    "Mode d’autorisation enregistré : règle permanente",
   "Publication ID": "Identifiant de la publication",
   "Request activation for {0}": "Demander l’activation de {0}",
   "Approve activation for {0}": "Approuver l’activation de {0}",

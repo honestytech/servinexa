@@ -176,8 +176,8 @@ export function GrantAction({
         <p>
           {t(
             grant.authorization === "operator"
-              ? "Authorized by exact Operator decision"
-              : "Authorized by standing rule",
+              ? "Recorded authorization method: exact Operator decision"
+              : "Recorded authorization method: standing rule",
           )}
         </p>
       )}

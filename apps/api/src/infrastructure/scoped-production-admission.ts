@@ -3,7 +3,7 @@ import { digest, type ControlIdentity } from "@servinexa/contracts";
 import { ControlRejected } from "../application/control-policy.js";
 import type { MetaWorkflowConnection } from "../config/meta-workflow.js";
 import type { ProductionScopedAdmission } from "../application/production.js";
-import { grantFor } from "../application/production.js";
+import { grantFor, ProductionGrantExpired } from "../application/production.js";
 import type { ScopedProductionGrantService } from "../application/scoped-production-grants.js";
 import { scopedBillingEntitlementReader } from "./billing-repository.js";
 import type { PostgresProductionRepository } from "./production-repository.js";
@@ -25,9 +25,13 @@ export function scopedProductionAdmission(
       return grants.guard(target, async (result, tx) => {
         const client = tx.authority as PoolClient;
         const staticFence = fence?.source === "static";
+        const grant = result === "absent" ? undefined : await tx.grant(target);
+        if (fence && result === "denied" && grant?.state === "active" &&
+          grant.expires_at <= grants.clock())
+          throw new ProductionGrantExpired();
         if (fence && !staticFence && (result === "absent" || !managed)) result = "denied";
         if (result === "allowed" &&
-          (await tx.grant(target))?.fingerprint !== grantFor(publication).fingerprint)
+          grant?.fingerprint !== grantFor(publication).fingerprint)
           result = "denied";
         if (result !== "denied" && fence && staticFence) {
           const item = fixed?.connections.find((candidate) =>

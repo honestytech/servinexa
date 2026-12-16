@@ -63,6 +63,11 @@ export interface ProductionRepository {
   ): Promise<T>;
 }
 export type ProductionAdmission = "new_conversation" | "admitted_conversation";
+export class ProductionGrantExpired extends ControlRejected {
+  constructor() {
+    super(403, "PRODUCTION_NOT_ALLOWED");
+  }
+}
 export interface ProductionExecutionFence {
   source?: "static";
   provider_connection_id: string;

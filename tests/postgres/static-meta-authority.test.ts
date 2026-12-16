@@ -15,6 +15,7 @@ import type { ChannelPublication } from "../../apps/api/src/application/channels
 import type { ControlPlane } from "../../apps/api/src/application/control-plane.js";
 import {
   grantFor,
+  ProductionGrantExpired,
   type ProductionService,
 } from "../../apps/api/src/application/production.js";
 import {
@@ -408,6 +409,29 @@ describe("static Meta scoped authority without managed routing", () => {
       );
     },
   );
+  it("distinguishes a proven expired scoped grant from generic denied admission without enabling legacy fallback", async () => {
+    const expired = new ScopedProductionGrantService(
+      grants.repository,
+      grants.authority,
+      () => 4001,
+      { enabled: true, schema_qualified: true },
+    );
+    const expiredAdmission = scopedProductionAdmission(
+      expired,
+      {} as PostgresProductionRepository,
+      async () => {},
+      undefined,
+      { appSlot: config.appSlot, connections: [item] },
+    );
+    const work = vi.fn(async () => {});
+    await expect(
+      expiredAdmission.guard(publication, work, runtime().executionFence(item)),
+    ).rejects.toBeInstanceOf(ProductionGrantExpired);
+    expect(work).not.toHaveBeenCalled();
+    await expiredAdmission.guard(publication, async (result) => {
+      expect(result).toBe("denied");
+    });
+  });
   it("binds static execution to its original approval while leaving feature-disabled execution unchanged", async () => {
     const original = runtime().executionFence(item)!;
     expect(original.source).toBe("static");

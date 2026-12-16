@@ -258,6 +258,17 @@ Reapproval or resume cannot revive that work; unknown sends remain untouched.
 Feature-disabled static execution retains its legacy path and does not require
 managed-registry or scoped-grant schema.
 
+Known protected approval expiry or scoped-grant expiry proven under the admission
+lock retires queued replies as failed and sends pending inputs through the
+existing quarantine/recovery path. Generic admission denial is not proof of
+expiry: feature-disabled legacy activation and policy/profile/verification
+invalidation retain their existing fenced retry behavior.
+They do not automatically resume when approval returns. Managed scheduling drops
+the connection once no pending/queued work remains, rather than repeatedly
+rescheduling an expired reply. Static workers likewise stop retrying that work.
+Retryable contention and other transient failures retain their existing retry
+behavior; unknown sends are never changed by this cleanup.
+
 These are bounded-data-access foundations, not measured evidence for a million
 concurrent customers or an availability guarantee. Capacity, fairness and recovery
 must be measured with owned fixtures before making service commitments. No new

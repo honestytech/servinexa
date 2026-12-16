@@ -2,6 +2,10 @@ import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { Pool, type PoolClient } from "pg";
 import { beforeAll, afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { canonicalJson, digest } from "@servinexa/contracts";
+import { ControlRejected } from "../../apps/api/src/application/control-policy.js";
+import type { CanonicalChannels } from "../../apps/api/src/application/channels.js";
+import { ProductionGrantExpired, type ProductionService } from "../../apps/api/src/application/production.js";
 import { CommercialMarketCatalog } from "../../apps/api/src/application/commercial-market-catalog.js";
 import type { MetaWebhookAccount } from "../../apps/api/src/application/meta-webhook-ingress.js";
 import type { MetaWorkflowConnection } from "../../apps/api/src/config/meta-workflow.js";
@@ -10,6 +14,9 @@ import {
 } from "../../apps/api/src/infrastructure/managed-meta-registry.js";
 import { PostgresMetaWebhookIngress, provisionMetaWebhookSchema } from "../../apps/api/src/infrastructure/meta-webhook-ingress.js";
 import { provisionMetaWorkflowSchema } from "../../apps/api/src/infrastructure/meta-workflow-schema.js";
+import { MetaProtection } from "../../apps/api/src/infrastructure/meta-graph.js";
+import type { MetaWorkflowRuntime } from "../../apps/api/src/infrastructure/meta-workflow-runtime.js";
+import { MetaWorkflowWorker } from "../../apps/api/src/infrastructure/meta-workflow-worker.js";
 import { metaWebhookBody, metaWebhookFixture, metaWebhookSignature } from "../fixtures/meta-webhook.js";
 import { createOwnedRetentionCluster, type OwnedRetentionCluster } from "./owned-retention-cluster.js";
 
@@ -37,7 +44,7 @@ describe("indexed managed Meta registry", () => {
   });
   beforeAll(async () => {
     cluster = await createOwnedRetentionCluster();
-    pool = new Pool({connectionString: cluster.databaseUrl, max: 1, connectionTimeoutMillis: 3000});
+    pool = new Pool({connectionString: cluster.databaseUrl, max: 4, connectionTimeoutMillis: 3000});
     await pool.query(readFileSync("apps/api/migrations/demo/0000_baseline.sql", "utf8"));
     await pool.query(readFileSync("apps/api/migrations/0001_control_plane.sql", "utf8"));
     await pool.query(readFileSync("apps/api/migrations/providers/0001_onboarding.sql", "utf8"));
@@ -229,6 +236,121 @@ describe("indexed managed Meta registry", () => {
       "SELECT * FROM servinexa_meta_workflow_outbox WHERE app_slot=$1 AND event_key=$2", [config.appSlot, keys[1]],
     )).rows[0]).toEqual(unknownBefore);
     expect(await registry.ready(2)).toEqual([]);
+  });
+  async function deniedWork(mode: "static" | "managed", code: string, pending = false) {
+    let now = 6000;
+    const account = await install(), item = connection(account);
+    if (code !== "META_WORKFLOW_APPROVAL_EXPIRED") item.expires_at = 9000;
+    const ingressConfig = {...config, accounts: mode === "static" ? [account] : []};
+    registry = new PostgresManagedMetaRegistry(pool, config.appSlot, config.appId, catalog, () => now);
+    if (mode === "managed") await transaction(async (client) => {
+      await registry.registerRoute(client, account);
+      await registry.bind(client, item, 0);
+    });
+    const ingress = new PostgresMetaWebhookIngress(
+      pool, ingressConfig, key, () => now, undefined, mode === "managed" ? registry : undefined,
+    );
+    for (const id of ["owned-expired-work", "owned-ambiguous-work"]) {
+      const body = metaWebhookBody([account], {id});
+      await ingress.receive(metaWebhookSignature(config, body), body);
+    }
+    const keys = (await pool.query(
+      "SELECT event_key FROM servinexa_meta_webhook_inbox WHERE app_slot=$1 ORDER BY event_key", [config.appSlot],
+    )).rows.map((row) => row.event_key as string);
+    expect(keys).toHaveLength(2);
+    const protection = new MetaProtection(key);
+    const prefix = [config.appSlot, account.tenantId, account.applicationId, account.connectionId];
+    for (const [index, event] of keys.entries()) {
+      if (pending && index === 0) await pool.query(
+        `INSERT INTO servinexa_meta_workflow_queue
+         (app_slot,tenant_id,application_id,connection_id,event_key,peer_hash,state,due_at)
+         VALUES($1,$2,$3,$4,$5,$6,'pending',1000)`, [...prefix, event, "b".repeat(64)],
+      );
+      else await pool.query(
+        `INSERT INTO servinexa_meta_workflow_outbox
+         (app_slot,tenant_id,application_id,connection_id,event_key,peer_hash,scope_digest,payload,state,received_at)
+         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,1000)`,
+        [...prefix, event, "b".repeat(64), digest(item),
+          protection.seal("meta.workflow.outbox.v1:" + canonicalJson([...prefix, event]), {text: {body: "Owned reply"}}),
+          index === 0 ? "queued" : "unknown"],
+      );
+    }
+    if (mode === "managed")
+      await transaction((client) => registry.wake(client, scope(item), 1000));
+    const publication = vi.fn(async () => {
+      if (code === "META_WORKFLOW_APPROVAL_EXPIRED") throw new ControlRejected(403, code);
+      return {};
+    });
+    const runtime = {
+      connections: mode === "static" ? [item] : [],
+      publication, credential: async () => "owned-synthetic-token",
+      executionFence: () => ({
+        ...(mode === "static" ? {source: "static" as const} : {}),
+        provider_connection_id: item.provider_connection_id, provider_revision: item.provider_revision,
+        configuration_digest: digest(item),
+      }),
+    } as unknown as MetaWorkflowRuntime;
+    const sender = vi.fn();
+    const worker = new MetaWorkflowWorker({
+      pool, key, clock: () => now, ingress: ingressConfig, runtime, channels: {} as CanonicalChannels,
+      production: {executeApprovedPublication: async () => {
+        if (code === "PRODUCTION_GRANT_EXPIRED") throw new ProductionGrantExpired();
+        throw new ControlRejected(code === "SCOPED_PRODUCTION_RETRY_REQUIRED" ? 409 : 403, code);
+      }} as unknown as ProductionService,
+      sender, ...(mode === "managed" ? {managed: registry} : {}),
+    });
+    const outbox = async () => (await pool.query(
+      "SELECT * FROM servinexa_meta_workflow_outbox WHERE app_slot=$1 ORDER BY event_key", [config.appSlot],
+    )).rows;
+    const unknown = (await outbox()).find((row) => row.state === "unknown");
+    return {worker, publication, sender, outbox, unknown, advance: () => { now += 60; }};
+  }
+  it.each([
+    ["static", "META_WORKFLOW_APPROVAL_EXPIRED"],
+    ["managed", "META_WORKFLOW_APPROVAL_EXPIRED"],
+    ["static", "PRODUCTION_GRANT_EXPIRED"],
+    ["managed", "PRODUCTION_GRANT_EXPIRED"],
+  ] as const)("retires %s queued replies after %s instead of rescheduling expired authority", async (mode, code) => {
+    const fixture = await deniedWork(mode, code);
+    await fixture.worker.runOnce();
+    const rows = await fixture.outbox();
+    expect(rows[0]).toMatchObject({
+      state: "failed", code: code === "PRODUCTION_GRANT_EXPIRED" ? "PRODUCTION_NOT_ALLOWED" : code, attempts: 0,
+    });
+    expect(rows[1]).toEqual(fixture.unknown);
+    expect((await pool.query(
+      "SELECT 1 FROM servinexa_managed_meta_work WHERE app_slot=$1", [config.appSlot],
+    )).rows).toEqual([]);
+    fixture.advance();
+    await fixture.worker.runOnce();
+    expect(fixture.publication).toHaveBeenCalledTimes(1);
+    expect(fixture.sender).not.toHaveBeenCalled();
+  });
+  it.each(["static", "managed"] as const)("quarantines expired %s pending inputs instead of rescheduling them", async (mode) => {
+    const fixture = await deniedWork(mode, "META_WORKFLOW_APPROVAL_EXPIRED", true);
+    await fixture.worker.runOnce();
+    expect((await pool.query(
+      "SELECT state,code FROM servinexa_meta_workflow_queue WHERE app_slot=$1", [config.appSlot],
+    )).rows).toEqual([{state: "quarantined", code: "META_WORKFLOW_APPROVAL_EXPIRED"}]);
+    expect(await fixture.outbox()).toEqual([fixture.unknown]);
+    expect((await pool.query(
+      "SELECT 1 FROM servinexa_managed_meta_work WHERE app_slot=$1", [config.appSlot],
+    )).rows).toEqual([]);
+    fixture.advance();
+    await fixture.worker.runOnce();
+    expect(fixture.publication).toHaveBeenCalledTimes(1);
+    expect(fixture.sender).not.toHaveBeenCalled();
+  });
+  it.each(["PRODUCTION_NOT_ALLOWED", "SCOPED_PRODUCTION_RETRY_REQUIRED"])(
+    "keeps non-expiry %s queued without dispatching or rewriting unknown sends", async (code) => {
+    const fixture = await deniedWork("managed", code);
+    await fixture.worker.runOnce();
+    expect((await fixture.outbox())[0]).toMatchObject({state: "queued", attempts: 0});
+    expect((await fixture.outbox())[1]).toEqual(fixture.unknown);
+    fixture.advance();
+    await fixture.worker.runOnce();
+    expect(fixture.publication).toHaveBeenCalledTimes(2);
+    expect(fixture.sender).not.toHaveBeenCalled();
   });
   it("requires a paused or revoked route before binding another publication", async () => {
     const item = connection(await install()), replacement = {...item, binding_id: id()};

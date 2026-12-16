@@ -12,7 +12,7 @@ import {
 } from "../application/native-whatsapp-presentation.js";
 import type { MetaWebhookIngressConfiguration } from "../config/meta-webhook.js";
 import type { MetaWorkflowConnection } from "../config/meta-workflow.js";
-import type { ProductionService } from "../application/production.js";
+import { ProductionGrantExpired, type ProductionService } from "../application/production.js";
 import {
   MetaProtection,
   sendMetaGraphMessage,
@@ -48,6 +48,9 @@ const object = (value: unknown): JsonObject => {
     throw new ControlRejected(422, "META_WORKFLOW_UNSUPPORTED_MESSAGE");
   return value as JsonObject;
 };
+const terminalAuthorityFailure = (error: unknown): error is ControlRejected =>
+  error instanceof ProductionGrantExpired ||
+  (error instanceof ControlRejected && error.code === "META_WORKFLOW_APPROVAL_EXPIRED");
 export class MetaWorkflowWorker {
   private readonly protection: MetaProtection;
   private readonly turns: PostgresNativeWhatsAppStore;
@@ -195,7 +198,7 @@ export class MetaWorkflowWorker {
                 ],
               );
             else {
-              const permanent = [
+              const permanent = terminalAuthorityFailure(error) || [
                 "META_WORKFLOW_UNSUPPORTED_MESSAGE",
                 "META_WORKFLOW_ROUTE_CHANGED",
                 "META_PROTECTED_RECORD_INVALID",
@@ -269,8 +272,14 @@ export class MetaWorkflowWorker {
           try {
             const state = await this.dispatch(item, row);
             if (state) result[state]++;
-          } catch {
-            // Approval/credential failures leave queued work fenced for explicit recovery.
+          } catch (error) {
+            if (terminalAuthorityFailure(error)) await lock.query(
+              `UPDATE servinexa_meta_workflow_outbox SET state='failed',code=$6
+               WHERE app_slot=$1 AND tenant_id=$2 AND application_id=$3 AND connection_id=$4
+                 AND event_key=$5 AND state='queued'`,
+              [...scope, row.event_key, error.code],
+            );
+            // Transient authority/credential failures remain queued; ambiguous sends remain unknown.
           }
         }
       } finally {

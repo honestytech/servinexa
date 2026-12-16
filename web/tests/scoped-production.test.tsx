@@ -79,6 +79,52 @@ const policyDenialMessages = [
 afterEach(() => vi.unstubAllGlobals());
 
 describe("independent publication decisions", () => {
+  it.each([
+    [
+      "standing_rule",
+      "Recorded authorization method: standing rule",
+      "Mode d’autorisation enregistré : règle permanente",
+    ],
+    [
+      "operator",
+      "Recorded authorization method: exact Operator decision",
+      "Mode d’autorisation enregistré : décision précise de l’opérateur",
+    ],
+  ] as const)(
+    "does not imply approval for a denied %s decision in English or French",
+    async (authorization, english, french) => {
+      const request = vi.fn(async () => ({
+        grant: { ...grant, authorization },
+        admission: "denied",
+      }));
+      render(
+        <>
+          <LanguageSwitcher />
+          <ScopedProductionGrants
+            api={{ request } as JsonApi}
+            tenant={grant.tenant_id}
+            app={grant.application_id}
+            candidate={candidate}
+          />
+        </>,
+      );
+      await screen.findByText("Scoped grant denied");
+      expect(screen.getByText(english)).toBeInTheDocument();
+      expect(screen.queryByText(/^Authorized by /)).toBeNull();
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: "Français — Passer l’interface en français",
+        }),
+      );
+      expect(
+        screen.getByText("Autorisation ciblée refusée"),
+      ).toBeInTheDocument();
+      expect(screen.getByText(french)).toBeInTheDocument();
+      expect(screen.queryByText(/^Autorisé par /)).toBeNull();
+      expect(request).toHaveBeenCalledTimes(1);
+    },
+  );
+
   it("retains each policy denial after status refresh and presents the customer next steps in English and French", async () => {
     let submitted = false;
     const request = vi.fn(async (_path: string, body?: unknown) => {
