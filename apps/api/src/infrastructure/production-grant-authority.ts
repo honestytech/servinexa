@@ -15,6 +15,7 @@ import type { ScopedGrantTransaction, ScopedProductionGrantAuthority } from "../
 import type { ManagedMetaConfiguration } from "../config/managed-meta.js";
 import type { MetaWorkflowConnection } from "../config/meta-workflow.js";
 import type { PostgresManagedMetaRegistry } from "./managed-meta-registry.js";
+import { verifyProductionWorkspaceIndexes } from "./scoped-production-indexes.js";
 
 const fail = (code: string): never => { throw new ControlRejected(409, code); };
 const clientFor = (transaction: unknown) => transaction as PoolClient;
@@ -200,6 +201,7 @@ export class PostgresProductionGrantAuthority implements ScopedProductionGrantAu
     if (!!tables.queue !== !!tables.outbox)
       throw new ControlRejected(503, "META_WORKFLOW_SCHEMA_NOT_APPROVED");
     if (!tables.queue && !tables.bindings && !tables.work) return;
+    await verifyProductionWorkspaceIndexes(client);
     // Match ingress ordering: provider, managed binding, then pending/queued work.
     if (tables.providers) await client.query(
       `SELECT count(*) FROM (

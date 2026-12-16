@@ -265,6 +265,15 @@ run on the customer host, not as an implicitly exposed managed API route.
 independent root approvals, approved market/hold policies and explicit maintenance.
 No new optional schema is provisioned at startup.
 
+For optional [scoped Production activation](scoped-production-grants.md#deployment-and-rollback-gates),
+upgrading retained Meta transport schemas requires separately approved explicit
+provisioning of additive `scoped-production/0004_workspace_transport_indexes.sql`.
+The existing scoped-grant, Meta execution and managed-registry provisioners apply
+the indexes for present transport tables without rewriting immutable migrations
+or schema/key metadata. Scoped qualification rejects missing or wrong-shaped
+indexes; see the linked guide for provisioning and lease-retry behavior. This
+upgrade instruction grants no live approval or feature activation.
+
 Production constructs the optional delivery service after configuration validation,
 starts it only after schema and retention startup checks, and closes it before
 shutdown. Disabled remains the default. Signed renewal/rotation, offline leases,

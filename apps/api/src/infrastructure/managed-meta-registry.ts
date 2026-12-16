@@ -8,6 +8,7 @@ import type { MetaWebhookAccount } from "../application/meta-webhook-ingress.js"
 import type { CommercialMarketPolicyCatalog } from "../application/commercial-market-catalog.js";
 import { ControlRejected } from "../application/control-policy.js";
 import { metaWorkflowConfiguration, type MetaWorkflowConnection } from "../config/meta-workflow.js";
+import { provisionProductionWorkspaceIndexes } from "./scoped-production-indexes.js";
 
 const migration = () => readFileSync(new URL("../../migrations/managed-meta/0001_registry.sql", import.meta.url), "utf8");
 const digests = (key: Uint8Array) => ({
@@ -41,6 +42,7 @@ export async function provisionManagedMetaSchema(pool: Pool, key: Uint8Array, ap
       const expected = digests(key);
       await client.query("INSERT INTO servinexa_managed_meta_metadata VALUES(true,$1,$2)", [expected.schema, expected.key]);
     }
+    await provisionProductionWorkspaceIndexes(client);
     await client.query("COMMIT");
   } catch (error) {
     await client.query("ROLLBACK");

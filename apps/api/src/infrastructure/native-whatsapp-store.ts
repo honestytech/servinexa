@@ -16,6 +16,7 @@ import { randomIdentifier } from "./development-auth.js";
 import { advisoryLockId } from "./postgres-journal.js";
 
 type Prepared = Parameters<CanonicalChannels["publishedNativeTurn"]>[1];
+type MetaClaimScope = {appSlot: string; tenant: string; application: string};
 type EventRow = {
   peer_hash: string;
   scope_digest: string;
@@ -26,6 +27,11 @@ type EventRow = {
   lease_until: string;
   abandoned?: boolean;
 };
+export class NativeWhatsAppLeaseBusy extends ControlRejected {
+  constructor(readonly dueAt: number) {
+    super(409, "NATIVE_WHATSAPP_BUSY");
+  }
+}
 const migration = () =>
   readFileSync(
     new URL(
@@ -406,8 +412,10 @@ export class PostgresNativeWhatsAppStore {
         );
         return finish("recovery_required");
       };
-      if (pending.abandoned || pending.response !== null || pending.lease_until > this.clock())
+      if (pending.abandoned || pending.response !== null)
         return await block();
+      if (pending.lease_until > this.clock())
+        throw new NativeWhatsAppLeaseBusy(pending.lease_until);
       await client.query("SELECT pg_advisory_xact_lock($1::bigint)", [
         advisoryLockId("channel:" + pending.session_id).toString(),
       ]);
@@ -426,22 +434,18 @@ export class PostgresNativeWhatsAppStore {
         session.id !== pending.session_id || session.tenant_id !== source.tenant ||
         session.application_id !== source.application || session.binding.account_id !== source.connection ||
         session.owner !== prepared.owner))) return await block();
-      const recovery = await this.abandon(client, source.connection, pending.message_id);
+      const recovery = await this.abandon(client, source.connection, pending.message_id, source);
       if (recovery.state !== "abandoned") {
-        if (recovery.state === "busy" || !source.restart) return await block();
+        if (recovery.state === "busy") throw new NativeWhatsAppLeaseBusy(recovery.dueAt);
+        if (!source.restart) return await block();
         const receipt = (await client.query<{response: string | null}>(
           `SELECT response FROM connect_channel_receipts WHERE scope=$1 AND message_id=$2 AND session_id=$3 FOR SHARE`,
           ["whatsapp:" + source.connection, pending.message_id, pending.session_id],
         )).rows[0]?.response;
-        const unsafe = await client.query(
-          `SELECT 1 FROM servinexa_meta_workflow_outbox
-           WHERE app_slot=$1 AND tenant_id=$2 AND application_id=$3 AND connection_id=$4
-             AND (event_key=$6 OR (peer_hash=$5 AND state IN ('queued','unknown'))) LIMIT 1`,
-          [...scope, pending.message_id],
-        );
+        const unsafe = await this.unresolvedReply(client, source, source.connection, source.peer, pending.message_id);
         if (!session || session.prepared || session.last_sequence !== prepared.sequence || !session.last ||
           session.last.sequence !== prepared.sequence || session.last.interaction.type === "pending" ||
-          !receipt || canonicalJson(JSON.parse(receipt)) !== canonicalJson(session.last) || unsafe.rowCount)
+          !receipt || canonicalJson(JSON.parse(receipt)) !== canonicalJson(session.last) || unsafe)
           return await block();
         // Retire a proven applied turn, not an unstarted claim; never synthesize a provider reply.
         await client.query(
@@ -473,10 +477,27 @@ export class PostgresNativeWhatsAppStore {
       throw error;
     } finally { client.release(); }
   }
+  private async unresolvedReply(
+    client: PoolClient, scope: MetaClaimScope, connection: string, peer: string, message: string,
+  ) {
+    const row = (await client.query(
+      `SELECT EXISTS(
+         SELECT 1 FROM servinexa_meta_workflow_outbox
+         WHERE app_slot=$1 AND tenant_id=$2 AND application_id=$3 AND connection_id=$4 AND event_key=$6
+       ) OR EXISTS(
+         SELECT 1 FROM servinexa_meta_workflow_outbox
+         WHERE app_slot=$1 AND tenant_id=$2 AND application_id=$3 AND connection_id=$4 AND peer_hash=$5
+           AND state IN ('queued','unknown')
+       ) unsafe`,
+      [scope.appSlot, scope.tenant, scope.application, connection, peer, message],
+    )).rows[0];
+    return row.unsafe === true;
+  }
   async abandon(
     client: PoolClient,
     connection: string,
     message: string,
+    scope: MetaClaimScope,
   ): Promise<
     | { state: "abandoned" }
     | { state: "busy"; dueAt: number }
@@ -504,12 +525,8 @@ export class PostgresNativeWhatsAppStore {
     if (Number(pending.lease_until) > this.clock())
       return { state: "busy", dueAt: Number(pending.lease_until) };
     if (pending.response !== null) return { state: "recovery_required" };
-    const unsafe = await client.query(
-      `SELECT 1 FROM servinexa_meta_workflow_outbox WHERE connection_id=$1
-       AND (event_key=$2 OR (peer_hash=$3 AND state IN ('queued','unknown'))) LIMIT 1`,
-      [connection, message, pending.peer_hash],
-    );
-    if (unsafe.rowCount) return { state: "recovery_required" };
+    if (await this.unresolvedReply(client, scope, connection, pending.peer_hash, message))
+      return { state: "recovery_required" };
     const document = (
       await client.query<{ document: string }>(
         "SELECT document FROM connect_channel_sessions WHERE id=$1",

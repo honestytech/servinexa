@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import type { PoolClient } from "pg";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   canonicalJson, digest,
   type ChannelBinding, type ControlIdentity, type ScopedProductionTarget, type StudioVersion,
@@ -24,7 +24,7 @@ import {
   PostgresProductionMarketRepository, provisionProductionMarketSchema, verifyProductionMarketSchema,
 } from "../../apps/api/src/infrastructure/production-market-repository.js";
 import {
-  PostgresScopedProductionGrantRepository, provisionScopedProductionGrantSchema,
+  PostgresScopedProductionGrantRepository, provisionScopedProductionGrantSchema, verifyScopedProductionGrantSchema,
 } from "../../apps/api/src/infrastructure/scoped-production-grants.js";
 import {
   PostgresManagedMetaRegistry, provisionManagedMetaSchema,
@@ -120,8 +120,8 @@ describe("owned PostgreSQL workspace market and managed Production integration",
   const assertAdmitted = (candidate: Candidate) =>
     system.production.executeApprovedPublication(candidate.publication, async () => "admitted");
   const count = async (table: string) => Number((await fixture.pool.query(`SELECT count(*) n FROM ${table}`)).rows[0].n);
-  const makeWorker = () => new MetaWorkflowWorker({
-    pool: fixture.pool, key, clock: () => time, ingress: webhook,
+  const makeWorker = (pool = fixture.pool) => new MetaWorkflowWorker({
+    pool, key, clock: () => time, ingress: webhook,
     runtime, channels, production: system.production, managed,
     sender: async (_item, payload, token) => {
       sends.push({text: (payload.text as {body: string}).body, token});
@@ -327,6 +327,193 @@ describe("owned PostgreSQL workspace market and managed Production integration",
     await expect.poll(async () => (await waiting()).length, {timeout: 2500, interval: 10}).toBe(1);
     return (await waiting())[0]!.pid;
   }
+
+  it.each(["missing", "wrong-shape"])("rejects %s cancellation indexes without persisting suspension or rewriting immutable metadata", async (mode) => {
+    await approved();
+    const item = await candidate();
+    expect((await grant(item)).json()).toMatchObject({outcome: "active"});
+    await receive(item);
+    const tables = [
+      "servinexa_scoped_production_metadata", "servinexa_production_suspension_metadata",
+      "servinexa_production_global_rule_metadata", "servinexa_meta_workflow_metadata", "servinexa_managed_meta_metadata",
+    ];
+    const metadata = () => Promise.all(tables.map(async (table) => (await fixture.pool.query(`SELECT * FROM ${table}`)).rows));
+    const original = await metadata();
+    const queue = (await fixture.pool.query("SELECT * FROM servinexa_meta_workflow_queue")).rows;
+    await fixture.pool.query("DROP INDEX servinexa_meta_workflow_queue_workspace_pending");
+    if (mode === "wrong-shape") await fixture.pool.query(
+      `CREATE INDEX servinexa_meta_workflow_queue_workspace_pending
+       ON servinexa_meta_workflow_queue(connection_id) WHERE state='pending'`,
+    );
+    await expect(verifyScopedProductionGrantSchema(fixture.pool))
+      .rejects.toMatchObject({code: "SCOPED_PRODUCTION_SCHEMA_NOT_QUALIFIED"});
+    expect((await suspension("suspended", 0)).statusCode).toBe(503);
+    expect(await count("servinexa_production_workspace_suspensions")).toBe(0);
+    expect(await count("servinexa_production_workspace_suspension_events")).toBe(0);
+    expect((await fixture.pool.query("SELECT * FROM servinexa_meta_workflow_queue")).rows).toEqual(queue);
+    if (mode === "wrong-shape") {
+      await expect(provisionScopedProductionGrantSchema(fixture.pool, "scoped-production-grants-additive-v1"))
+        .rejects.toMatchObject({code: "SCOPED_PRODUCTION_SCHEMA_NOT_QUALIFIED"});
+      await fixture.pool.query("DROP INDEX servinexa_meta_workflow_queue_workspace_pending");
+    }
+    await provisionScopedProductionGrantSchema(fixture.pool, "scoped-production-grants-additive-v1");
+    await fixture.pool.query(
+      "DROP INDEX servinexa_meta_workflow_queue_peer_recovery; DROP INDEX servinexa_meta_workflow_outbox_peer_unresolved",
+    );
+    await provisionMetaWorkflowSchema(fixture.pool, key, "meta-studio-workflow-additive-v1");
+    await fixture.pool.query(
+      "DROP INDEX servinexa_managed_meta_bindings_workspace; DROP INDEX servinexa_managed_meta_work_workspace",
+    );
+    await provisionManagedMetaSchema(fixture.pool, key, "managed-meta-registry-additive-v1");
+    await verifyScopedProductionGrantSchema(fixture.pool);
+    expect(await metadata()).toEqual(original);
+    expect((await suspension("suspended", 0)).statusCode).toBe(200);
+  });
+
+  it("uses indexed workspace cancellation and native cleanup over owned cross-workspace and retained peer history", async () => {
+    await approved();
+    const item = await candidate();
+    expect((await grant(item)).json()).toMatchObject({outcome: "active"});
+    const nativeTurn = channels.publishedNativeTurn.bind(channels);
+    channels.publishedNativeTurn = async () => { throw new Error("Owned unstarted interruption"); };
+    try {
+      await receive(item);
+      expect(await worker.runOnce()).toMatchObject({processed: 0, accepted: 0});
+    } finally { channels.publishedNativeTurn = nativeTurn; }
+    const old = (await fixture.pool.query("SELECT * FROM servinexa_meta_workflow_events")).rows[0];
+    await fixture.pool.query("INSERT INTO customers VALUES('owned-index-other','Owned synthetic workspace')");
+    await fixture.pool.query(
+      "INSERT INTO studio_applications VALUES($1,'owned-index-other','{}')", ["e".repeat(32)],
+    );
+    await fixture.pool.query(
+      `INSERT INTO servinexa_provider_connections
+       SELECT 'owned-index-other',$1,md5(n::text),'{}'::jsonb FROM generate_series(1,2000) n`, ["e".repeat(32)],
+    );
+    await fixture.pool.query(
+      `INSERT INTO servinexa_meta_webhook_budgets(app_slot,tenant_id,application_id,connection_id,events)
+       SELECT 'owned-shadow-'||row_number() OVER(),'owned-index-other',application_id,id,1
+       FROM servinexa_provider_connections WHERE tenant_id='owned-index-other'`,
+    );
+    await fixture.pool.query(
+      `INSERT INTO servinexa_meta_webhook_inbox
+       SELECT app_slot,tenant_id,application_id,connection_id,repeat(md5(app_slot),2),repeat('0',64),repeat('0',64),
+         'message','pending',$1,'owned-inactive-synthetic'
+       FROM servinexa_meta_webhook_budgets WHERE tenant_id='owned-index-other'`, [time],
+    );
+    await fixture.pool.query(
+      `INSERT INTO servinexa_meta_workflow_queue
+         (app_slot,tenant_id,application_id,connection_id,event_key,peer_hash,state,due_at)
+       SELECT app_slot,tenant_id,application_id,connection_id,event_key,repeat('0',64),'pending',$1
+       FROM servinexa_meta_webhook_inbox WHERE tenant_id='owned-index-other'`, [time],
+    );
+    await fixture.pool.query(
+      `INSERT INTO servinexa_managed_meta_bindings
+       SELECT app_slot,tenant_id,application_id,connection_id,md5(app_slot),1,'active','{}'::jsonb,$1
+       FROM servinexa_meta_webhook_budgets WHERE tenant_id='owned-index-other'`, [time],
+    );
+    await fixture.pool.query(
+      `INSERT INTO servinexa_managed_meta_work SELECT app_slot,tenant_id,application_id,connection_id,$1
+       FROM servinexa_meta_webhook_budgets WHERE tenant_id='owned-index-other'`, [time],
+    );
+    await fixture.pool.query(
+      `INSERT INTO servinexa_meta_webhook_inbox
+       SELECT i.app_slot,i.tenant_id,i.application_id,i.connection_id,repeat(md5('owned-history-'||n),2),
+         i.content_digest,i.route_digest,'message','pending',i.received_at,i.payload
+       FROM servinexa_meta_webhook_inbox i CROSS JOIN generate_series(1,2000) n
+       WHERE i.tenant_id='default' AND i.event_key=$1`, [old.message_id],
+    );
+    await fixture.pool.query(
+      `INSERT INTO servinexa_meta_workflow_queue
+         (app_slot,tenant_id,application_id,connection_id,event_key,peer_hash,state,due_at)
+       SELECT app_slot,tenant_id,application_id,connection_id,event_key,$2,'done',$3
+       FROM servinexa_meta_webhook_inbox WHERE tenant_id='default' AND event_key<>$1`, [old.message_id, old.peer_hash, time],
+    );
+    await fixture.pool.query(
+      `INSERT INTO servinexa_meta_workflow_outbox
+         (app_slot,tenant_id,application_id,connection_id,event_key,peer_hash,scope_digest,payload,state,received_at)
+       SELECT app_slot,tenant_id,application_id,connection_id,event_key,peer_hash,$1,'owned-retained-reply',
+         CASE WHEN tenant_id='default' THEN 'accepted' ELSE 'queued' END,$2
+       FROM servinexa_meta_workflow_queue WHERE event_key<>$3`, [old.scope_digest, time, old.message_id],
+    );
+    await fixture.pool.query(
+      `UPDATE servinexa_meta_workflow_outbox SET peer_hash=repeat('f',64),
+         state=CASE WHEN event_key=repeat(md5('owned-history-1'),2) THEN 'queued' ELSE 'unknown' END
+       WHERE tenant_id='default' AND event_key IN (repeat(md5('owned-history-1'),2),repeat(md5('owned-history-2'),2))`,
+    );
+    await fixture.pool.query("UPDATE servinexa_meta_webhook_budgets SET events=2001 WHERE tenant_id='default'");
+    await fixture.pool.query(
+      `ANALYZE servinexa_provider_connections; ANALYZE servinexa_meta_workflow_queue;
+       ANALYZE servinexa_meta_workflow_outbox; ANALYZE servinexa_managed_meta_bindings; ANALYZE servinexa_managed_meta_work`,
+    );
+    const queries: {text: string; values: unknown[]}[] = [];
+    const observe = (client: PoolClient) => new Proxy(client, {get(target, property) {
+      if (property === "query") return (text: string, values: unknown[] = []) => {
+        queries.push({text, values});
+        return target.query(text, values);
+      };
+      const value = Reflect.get(target, property, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    }});
+    const commit = PostgresProductionGrantAuthority.prototype.commitWorkspaceSuspension;
+    const spy = vi.spyOn(PostgresProductionGrantAuthority.prototype, "commitWorkspaceSuspension")
+      .mockImplementation(function (this: PostgresProductionGrantAuthority, source, tx) {
+        return commit.call(this, source, {...tx, authority: observe(tx.authority as PoolClient)});
+      });
+    const unknown = (await fixture.pool.query("SELECT * FROM servinexa_meta_workflow_outbox WHERE state='unknown'")).rows;
+    try { expect((await suspension("suspended", 0)).statusCode).toBe(200); }
+    finally { spy.mockRestore(); }
+    expect((await fixture.pool.query(
+      `SELECT state,count(*)::int n FROM servinexa_meta_workflow_queue WHERE tenant_id='owned-index-other' GROUP BY state`,
+    )).rows).toEqual([{state: "pending", n: 2000}]);
+    expect((await fixture.pool.query(
+      `SELECT state,count(*)::int n FROM servinexa_meta_workflow_outbox WHERE tenant_id='owned-index-other' GROUP BY state`,
+    )).rows).toEqual([{state: "queued", n: 2000}]);
+    expect((await fixture.pool.query(
+      "SELECT count(*)::int n FROM servinexa_managed_meta_work WHERE tenant_id='owned-index-other'",
+    )).rows).toEqual([{n: 2000}]);
+    expect((await fixture.pool.query(
+      "SELECT state,code FROM servinexa_meta_workflow_queue WHERE event_key=$1", [old.message_id],
+    )).rows).toEqual([{state: "quarantined", code: "META_WORKFLOW_EXECUTION_CHANGED"}]);
+    expect((await fixture.pool.query(
+      "SELECT state,code FROM servinexa_meta_workflow_outbox WHERE tenant_id='default' AND state='failed'",
+    )).rows).toEqual([{state: "failed", code: "META_WORKFLOW_EXECUTION_CHANGED"}]);
+    expect((await fixture.pool.query("SELECT * FROM servinexa_meta_workflow_outbox WHERE state='unknown'")).rows).toEqual(unknown);
+    expect((await suspension("active", 1)).statusCode).toBe(200);
+    const observedPool = new Proxy(fixture.pool, {get(target, property) {
+      if (property === "connect") return async () => observe(await target.connect());
+      if (property === "query") return (text: string, values: unknown[] = []) => {
+        queries.push({text, values});
+        return target.query(text, values);
+      };
+      const value = Reflect.get(target, property, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    }});
+    worker = makeWorker(observedPool);
+    await receive(item);
+    expect(await worker.runOnce()).toMatchObject({processed: 1, accepted: 1});
+    expect(sends).toHaveLength(1);
+    type Plan = {"Index Name"?: string; "Index Cond"?: string; Plans?: Plan[]};
+    const nodes = (plan: Plan): Plan[] => [plan, ...(plan.Plans ?? []).flatMap(nodes)];
+    for (const [fragment, index, conditions] of [
+      ["SELECT id FROM servinexa_provider_connections WHERE tenant_id=$1", "servinexa_provider_connections_pkey", ["tenant_id"]],
+      ["SELECT connection_id FROM servinexa_managed_meta_bindings WHERE tenant_id=$1", "servinexa_managed_meta_bindings_workspace", ["tenant_id"]],
+      ["WHERE tenant_id=$1 AND state='pending'", "servinexa_meta_workflow_queue_workspace_pending", ["tenant_id"]],
+      ["WHERE tenant_id=$1 AND state='queued'", "servinexa_meta_workflow_outbox_workspace_queued", ["tenant_id"]],
+      ["DELETE FROM servinexa_managed_meta_work WHERE tenant_id=$1", "servinexa_managed_meta_work_workspace", ["tenant_id"]],
+      ["SELECT 1 WHERE EXISTS(", "servinexa_meta_workflow_queue_peer_recovery", ["tenant_id", "peer_hash"]],
+      ["SELECT 1 WHERE EXISTS(", "servinexa_meta_workflow_queue_pkey", ["tenant_id", "event_key"]],
+      [") unsafe", "servinexa_meta_workflow_outbox_peer_unresolved", ["tenant_id", "peer_hash"]],
+      [") unsafe", "servinexa_meta_workflow_outbox_pkey", ["tenant_id", "event_key"]],
+      ["AND peer_hash=$5 AND state='blocked'", "servinexa_meta_workflow_queue_peer_recovery", ["tenant_id", "peer_hash"]],
+    ] as const) {
+      const query = queries.find((entry) => entry.text.replace(/\s+/g, " ").includes(fragment));
+      expect(query, fragment).toBeDefined();
+      const plan = (await fixture.pool.query("EXPLAIN (FORMAT JSON) " + query!.text, query!.values)).rows[0]["QUERY PLAN"][0].Plan;
+      const access = nodes(plan).find((node) => node["Index Name"] === index);
+      expect(access, JSON.stringify(plan)).toBeDefined();
+      for (const column of conditions) expect(access!["Index Cond"]).toContain(column + " =");
+    }
+  });
 
   it("rejects recognized session credentials in composed grant, global rule and suspension reasons without persisting them", async () => {
     const item = await candidate();
@@ -774,9 +961,10 @@ describe("owned PostgreSQL workspace market and managed Production integration",
     if (proof === "receipt_mismatch") await fixture.pool.query(
       "UPDATE connect_channel_sessions SET document=jsonb_set(document::jsonb,'{last,fixture_mismatch}','true')::text",
     );
+    const leaseUntil = time + 100;
     if (proof === "leased") await fixture.pool.query(
       "UPDATE servinexa_meta_workflow_events SET lease_until=$1 WHERE message_id=$2",
-      [time + 100, pending[0].message_id],
+      [leaseUntil, pending[0].message_id],
     );
     const sessions = (await fixture.pool.query("SELECT * FROM connect_channel_sessions")).rows;
     const unknown = (await fixture.pool.query(
@@ -823,7 +1011,7 @@ describe("owned PostgreSQL workspace market and managed Production integration",
         .toEqual([
           {state: "blocked", code: "NATIVE_WHATSAPP_RECOVERY_REQUIRED"},
           {state: "blocked", code: "NATIVE_WHATSAPP_RECOVERY_REQUIRED"},
-          proof === "suspended"
+          proof === "leased" ? {state: "pending", code: "NATIVE_WHATSAPP_BUSY"} : proof === "suspended"
             ? {state: "pending", code: "PRODUCTION_NOT_ALLOWED"}
             : {state: "blocked", code: "NATIVE_WHATSAPP_RECOVERY_REQUIRED"},
         ]);
@@ -832,9 +1020,17 @@ describe("owned PostgreSQL workspace market and managed Production integration",
       "SELECT * FROM servinexa_meta_workflow_outbox WHERE state='unknown'",
     )).rows).toEqual(unknown);
     if (proof === "suspended") expect((await suspension("active", 3)).statusCode).toBe(200);
+    if (proof === "leased") {
+      expect((await fixture.pool.query(
+        "SELECT due_at FROM servinexa_meta_workflow_queue WHERE state='pending'",
+      )).rows).toEqual([{due_at: leaseUntil}]);
+      time = leaseUntil;
+      worker = makeWorker();
+      expect(await worker.runOnce()).toMatchObject({processed: 1, accepted: 1});
+    }
     await receive(item, "START", "15550000456");
     expect(await worker.runOnce()).toMatchObject({processed: 1, accepted: 1});
-    expect(sends).toHaveLength(proof === "complete" ? 2 : 1);
+    expect(sends).toHaveLength(proof === "complete" || proof === "leased" ? 2 : 1);
   });
 
   it.each([
@@ -958,10 +1154,20 @@ describe("owned PostgreSQL workspace market and managed Production integration",
            ON e.connection_id=q.connection_id AND e.message_id=q.event_key WHERE e.message_id=$2`,
         [time, old.message_id],
       );
-      const leaseUntil = time + 100;
-      if (stage === "leased") await fixture.pool.query(
-        "UPDATE servinexa_meta_workflow_events SET lease_until=$1 WHERE message_id=$2", [leaseUntil, old.message_id],
-      );
+      let leaseUntil = 0;
+      if (stage === "leased") {
+        const store = new PostgresNativeWhatsAppStore(fixture.pool, key, () => time, "meta");
+        await store.claim({
+          connection: old.connection_id, peer: old.peer_hash, message: old.message_id,
+          scope: old.scope_digest, request: old.request_digest,
+          binding: item.target.binding_id, version: item.target.publication_id,
+          identify: channels.options.identify,
+          prepare: () => { throw new Error("Crashed claim must retain its original preparation"); },
+        });
+        leaseUntil = Number((await fixture.pool.query(
+          "SELECT lease_until FROM servinexa_meta_workflow_events WHERE message_id=$1", [old.message_id],
+        )).rows[0].lease_until);
+      }
       if (change === "revoke/reapprove") {
         expect((await grant(item, {expected_revision: 1}, "revoke")).json()).toMatchObject({outcome: "revoked"});
         expect((await grant(item, {expected_revision: 2}, "approve")).json()).toMatchObject({outcome: "active"});
@@ -992,8 +1198,14 @@ describe("owned PostgreSQL workspace market and managed Production integration",
         expect((await fixture.pool.query(
           "SELECT * FROM servinexa_meta_workflow_events WHERE message_id=$1", [old.message_id],
         )).rows[0]).toEqual(pending);
-        expect((await fixture.pool.query("SELECT state,code FROM servinexa_meta_workflow_queue")).rows)
-          .toEqual(Array.from({length: 2}, () => ({state: "blocked", code: "NATIVE_WHATSAPP_RECOVERY_REQUIRED"})));
+        expect((await fixture.pool.query("SELECT state,code,due_at FROM servinexa_meta_workflow_queue ORDER BY ordinal")).rows)
+          .toEqual(stage === "leased" ? [
+            {state: "quarantined", code: "META_WORKFLOW_EXECUTION_CHANGED", due_at: cancelled.due_at},
+            {state: "pending", code: "NATIVE_WHATSAPP_BUSY", due_at: leaseUntil},
+          ] : [
+            {state: "blocked", code: "NATIVE_WHATSAPP_RECOVERY_REQUIRED", due_at: cancelled.due_at},
+            {state: "blocked", code: "NATIVE_WHATSAPP_RECOVERY_REQUIRED", due_at: time},
+          ]);
         expect((await fixture.pool.query("SELECT pending_message FROM servinexa_meta_workflow_peers")).rows)
           .toEqual([{pending_message: old.message_id}]);
       } else {
@@ -1017,10 +1229,19 @@ describe("owned PostgreSQL workspace market and managed Production integration",
         "SELECT * FROM servinexa_meta_workflow_outbox WHERE state='unknown'",
       )).rows).toEqual(unknown);
       if (stage === "leased") {
-        time = leaseUntil + 1;
-        await receive(item, "START");
+        expect((await fixture.pool.query("SELECT poll_at FROM servinexa_managed_meta_work")).rows)
+          .toEqual([{poll_at: leaseUntil}]);
+        worker = makeWorker();
+        time = leaseUntil - 1;
+        expect(await worker.runOnce()).toMatchObject({processed: 0, accepted: 0});
+        expect((await fixture.pool.query(
+          "SELECT lease_until FROM servinexa_meta_workflow_events WHERE message_id=$1", [old.message_id],
+        )).rows).toEqual([{lease_until: leaseUntil}]);
+        time = leaseUntil;
+        worker = makeWorker();
         expect(await worker.runOnce()).toMatchObject({processed: 1, accepted: 1});
         expect(sends).toHaveLength(1);
+        expect(await count("servinexa_meta_workflow_queue")).toBe(2);
         expect((await fixture.pool.query(
           "SELECT abandoned,response,lease_until FROM servinexa_meta_workflow_events WHERE message_id=$1",
           [old.message_id],

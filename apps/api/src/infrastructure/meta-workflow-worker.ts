@@ -19,7 +19,7 @@ import {
   type MetaSendResult,
 } from "./meta-graph.js";
 import type { MetaWorkflowRuntime } from "./meta-workflow-runtime.js";
-import { PostgresNativeWhatsAppStore } from "./native-whatsapp-store.js";
+import { NativeWhatsAppLeaseBusy, PostgresNativeWhatsAppStore } from "./native-whatsapp-store.js";
 import { advisoryLockId } from "./postgres-journal.js";
 import type { AcceptedMetaWebhookEvent } from "./meta-webhook-ingress.js";
 import type { ManagedMetaRegistry } from "../application/managed-meta.js";
@@ -216,6 +216,7 @@ export class MetaWorkflowWorker {
                     lock,
                     item.provider_connection_id,
                     row.event_key,
+                    {appSlot: this.options.ingress.appSlot, tenant: item.tenant_id, application: item.application_id},
                   );
                   await lock.query(
                     `UPDATE servinexa_meta_workflow_queue SET state=$6,code=$7,due_at=$8
@@ -254,8 +255,8 @@ export class MetaWorkflowWorker {
                   row.event_key,
                   "pending",
                   code,
-                  this.options.clock() +
-                    (code === "NATIVE_WHATSAPP_BUSY" ? 2 : 30),
+                  error instanceof NativeWhatsAppLeaseBusy ? error.dueAt :
+                    this.options.clock() + (code === "NATIVE_WHATSAPP_BUSY" ? 2 : 30),
                 ],
               );
             }
@@ -359,12 +360,16 @@ export class MetaWorkflowWorker {
       canonicalJson([...scope, bsuid ?? phone]),
     );
     const recovery = await pool.query(
-      `SELECT 1 FROM servinexa_meta_workflow_queue q
-      WHERE app_slot=$1 AND tenant_id=$2 AND application_id=$3 AND connection_id=$4 AND peer_hash=$5
-        AND ((state='blocked' AND code='NATIVE_WHATSAPP_RECOVERY_REQUIRED')
-          OR (state='quarantined' AND code='META_WORKFLOW_EXECUTION_CHANGED' AND event_key=(
-            SELECT pending_message FROM servinexa_meta_workflow_peers WHERE connection_id=$4 AND peer_hash=$5
-          ))) LIMIT 1`,
+      `SELECT 1 WHERE EXISTS(
+         SELECT 1 FROM servinexa_meta_workflow_queue
+         WHERE app_slot=$1 AND tenant_id=$2 AND application_id=$3 AND connection_id=$4 AND peer_hash=$5
+           AND state='blocked' AND code='NATIVE_WHATSAPP_RECOVERY_REQUIRED'
+       ) OR EXISTS(
+         SELECT 1 FROM servinexa_meta_workflow_peers p JOIN servinexa_meta_workflow_queue q
+           ON q.app_slot=$1 AND q.tenant_id=$2 AND q.application_id=$3
+             AND q.connection_id=p.connection_id AND q.event_key=p.pending_message AND q.peer_hash=p.peer_hash
+         WHERE p.connection_id=$4 AND p.peer_hash=$5 AND q.state='quarantined' AND q.code='META_WORKFLOW_EXECUTION_CHANGED'
+       )`,
       [...scope, peer],
     );
     const explicitRestart = ["START", "RESTART", "RECOMMENCER"].includes(body.trim().toUpperCase());

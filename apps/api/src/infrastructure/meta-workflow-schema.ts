@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import type { Pool } from "pg";
 import { ControlRejected } from "../application/control-policy.js";
 import { advisoryLockId } from "./postgres-journal.js";
+import { provisionProductionWorkspaceIndexes } from "./scoped-production-indexes.js";
 
 const migration = () =>
   readFileSync(
@@ -56,6 +57,7 @@ export async function provisionMetaWorkflowSchema(
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
+    await client.query("SET LOCAL lock_timeout='8s'; SET LOCAL statement_timeout='30s'");
     await client.query("SELECT pg_advisory_xact_lock($1)", [
       advisoryLockId("meta.workflow.schema").toString(),
     ]);
@@ -73,6 +75,7 @@ export async function provisionMetaWorkflowSchema(
         [expected.schema, expected.key],
       );
     }
+    await provisionProductionWorkspaceIndexes(client);
     await client.query("COMMIT");
   } catch (error) {
     await client.query("ROLLBACK");

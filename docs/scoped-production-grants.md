@@ -309,6 +309,11 @@ input may proceed only after that proof succeeds. Completed work still requires
 explicit restart and the receipt proof above. Uncertain work is durably marked
 recovery-required, and active leases are never cleared or stolen. An expired
 lease permits another proof attempt, not blind abandonment or replay.
+A fresh input encountering an active cancelled claim remains pending with
+`NATIVE_WHATSAPP_BUSY`, due at that claim's durable lease deadline. The managed
+scheduler retains that exact deadline across worker reconstruction. The same
+input retries after expiry without requiring another incoming message; all
+unstarted, completed, prepared and unknown-outcome proofs still apply.
 Feature-disabled static execution retains its legacy path and does not require
 managed-registry or scoped-grant schema.
 
@@ -341,6 +346,24 @@ and their respective approval variable:
 | `bootstrap/provision-production-market.js`        | `SERVINEXA_PRODUCTION_MARKET_SCHEMA_APPROVED` |
 | `bootstrap/provision-managed-meta.js`             | `SERVINEXA_MANAGED_META_SCHEMA_APPROVED`      |
 | `bootstrap/provision-meta-onboarding.js`          | `SERVINEXA_META_ONBOARDING_SCHEMA_APPROVED`   |
+
+The additive `scoped-production/0004_workspace_transport_indexes.sql` supplies
+tenant-leading pending-input, queued-reply, binding-lock and scheduler indexes,
+plus exact-peer recovery and unresolved-reply indexes. Native cancellation
+cleanup uses exact scoped event keys and separate indexed peer probes rather
+than scanning retained peer history. Existing migration bytes and immutable
+schema/key metadata do not change.
+
+Explicitly rerun the approved scoped-grant, Meta execution or managed-registry
+provisioner to qualify retained schemas. Each installs the indexes for currently
+present optional transport tables; a subsequently provisioned transport installs
+its own indexes. Scoped startup qualification and workspace suspension verify
+actual table binding, index validity, columns and partial predicates. Missing or
+wrong-shaped indexes fail closed; startup and suspension never run DDL, and a
+wrong-shaped named index is never silently replaced. A failed suspension rolls
+back its state, audit and transport mutations together. The existing statement
+deadline remains: these indexes avoid unrelated-workspace/history scans, not
+guarantee cancellation of arbitrarily large workspaces within a fixed latency.
 
 Use the production-only deployer and the [OS guide](deployment.md).
 `--scoped-activation-policy PATH` selects the approved owner-only reusable

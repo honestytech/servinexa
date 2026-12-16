@@ -18,6 +18,7 @@ import type {
 } from "../application/scoped-production-grants.js";
 import { ControlRejected } from "../application/control-policy.js";
 import { productionTransactionError } from "./production-transaction.js";
+import { provisionProductionWorkspaceIndexes, verifyProductionWorkspaceIndexes } from "./scoped-production-indexes.js";
 export { ProductionTransactionRetryRequired as ScopedProductionGrantRetryRequired } from "./production-transaction.js";
 
 const migration = () =>
@@ -87,6 +88,7 @@ export async function verifyScopedProductionGrantSchema(
   await pool.query(`SELECT r.market_profile_id,r.market_key,r.revision,r.document,e.revision,e.document
     FROM servinexa_production_global_standing_rules r
     CROSS JOIN servinexa_production_global_standing_rule_events e LIMIT 0`);
+  await verifyProductionWorkspaceIndexes(pool);
 }
 
 async function verifyGrantSchema(pool: Pick<Pool, "query">) {
@@ -147,6 +149,7 @@ export async function provisionScopedProductionGrantSchema(
         ]);
       }
     }
+    await provisionProductionWorkspaceIndexes(client);
     await verifyScopedProductionGrantSchema(client);
     await client.query("COMMIT");
   } catch (error) {
