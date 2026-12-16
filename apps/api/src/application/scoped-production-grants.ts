@@ -16,6 +16,7 @@ import type {
   ScopedProductionTarget,
 } from "@servinexa/contracts";
 import { ControlRejected } from "./control-policy.js";
+import { validProductionReason } from "./production-reason.js";
 
 export type GrantCursor = NonNullable<ScopedProductionGrantPage["next_cursor"]>;
 export interface ScopedGrantTransaction {
@@ -215,6 +216,7 @@ export class ScopedProductionGrantService {
       enabled: false,
       schema_qualified: false,
     },
+    private readonly isCredential: (value: string) => boolean = () => false,
   ) {
     this.qualification = { ...qualification };
   }
@@ -222,6 +224,9 @@ export class ScopedProductionGrantService {
   private enabled() {
     if (!this.qualification.enabled || !this.qualification.schema_qualified)
       fail(503, "SCOPED_PRODUCTION_GRANTS_DISABLED");
+  }
+  private reason(value: string, code: string) {
+    if (!validProductionReason(value, this.isCredential)) fail(422, code);
   }
   private target(target: ScopedProductionTarget) {
     if (
@@ -312,6 +317,7 @@ export class ScopedProductionGrantService {
       fail(422, "INVALID_PRODUCTION_REQUEST");
     return this.repository.transaction(target.tenant_id, async (tx) => {
       await this.actor(actor, target.tenant_id, tx, operation !== "request");
+      this.reason(input.reason, "INVALID_PRODUCTION_REQUEST");
       const requestDigest = digest({
         actor: actor.actor_id,
         target,
@@ -519,6 +525,7 @@ export class ScopedProductionGrantService {
       fail(422, "INVALID_STANDING_RULE");
     return this.repository.globalTransaction(profileId, market, async (tx) => {
       await this.globalActor(actor, tx);
+      this.reason(input.reason, "INVALID_STANDING_RULE");
       if (input.state === "approved")
         await this.authority.validateMarketProfile(profileId, market, tx);
       const rule: ProductionGlobalStandingRule = {
@@ -568,6 +575,7 @@ export class ScopedProductionGrantService {
       fail(422, "INVALID_STANDING_RULE");
     return this.repository.transaction(tenant, async (tx) => {
       await this.actor(actor, tenant, tx, true);
+      this.reason(input.reason, "INVALID_STANDING_RULE");
       const rule: ProductionStandingRule = {
         tenant_id: tenant,
         market,
@@ -615,6 +623,7 @@ export class ScopedProductionGrantService {
       fail(422, "INVALID_WORKSPACE_SUSPENSION");
     return this.repository.transaction(tenant, async (tx) => {
       await this.actor(actor, tenant, tx, true);
+      this.reason(input.reason, "INVALID_WORKSPACE_SUSPENSION");
       const suspension: ProductionWorkspaceSuspension = {
         tenant_id: tenant,
         revision: input.expected_revision + 1,

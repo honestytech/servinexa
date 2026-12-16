@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import Fastify from "fastify";
 import { canonicalJson, type ControlIdentity } from "@servinexa/contracts";
 import type {
@@ -177,7 +177,7 @@ class MemoryRepository implements ScopedProductionGrantRepository {
     return task;
   }
 }
-function fixture() {
+function fixture(isCredential: (value: string) => boolean = () => false) {
   let now = 1000;
   const repository = new MemoryRepository();
   let operatorValid = true,
@@ -263,6 +263,7 @@ function fixture() {
     authority,
     () => now,
     { enabled: true, schema_qualified: true },
+    isCredential,
   );
   const rule = (expected_revision = 0) =>
     service.setGlobalRule(operator, context.market_profile_id, context.market, {
@@ -311,7 +312,112 @@ function fixture() {
     },
   };
 }
+const reasonMutations = [
+  "request",
+  "approve",
+  "revoke",
+  "global-rule",
+  "workspace-rule",
+  "suspension",
+] as const;
+function mutateReason(
+  f: ReturnType<typeof fixture>,
+  mutation: (typeof reasonMutations)[number],
+  reason: string,
+) {
+  const rule = {
+    expected_revision: 0,
+    state: "approved" as const,
+    expires_at: 9000,
+    max_grant_seconds: 5000,
+    reason,
+  };
+  if (mutation === "global-rule")
+    return f.service.setGlobalRule(
+      operator,
+      f.context.market_profile_id,
+      f.context.market,
+      rule,
+    );
+  if (mutation === "workspace-rule")
+    return f.service.setRule(operator, "tenant", f.context.market, rule);
+  if (mutation === "suspension")
+    return f.service.setWorkspaceSuspension(operator, "tenant", {
+      expected_revision: 0,
+      state: "suspended",
+      reason,
+    });
+  return f.service.change(
+    mutation === "request" ? developer : operator,
+    target,
+    {
+      ...f.input(
+        "reason-request",
+        [...f.repository.grants.values()][0]?.revision ?? 0,
+      ),
+      reason,
+    },
+    mutation,
+  );
+}
 describe("scoped Production grants", () => {
+  it.each(reasonMutations)(
+    "rejects unsafe %s reasons before writing records, decisions or projections",
+    async (mutation) => {
+      const f = fixture((value) => value === "fixture-credential");
+      for (const reason of [
+        "fixture-credential",
+        "  fixture-credential  ",
+        "bEaReR synthetic",
+        "-----BEGIN PRIVATE KEY-----\nsynthetic\n-----END PRIVATE KEY-----",
+        "\ud800",
+      ])
+        await expect(mutateReason(f, mutation, reason)).rejects.toMatchObject({
+          status: 422,
+        });
+      expect([
+        ...f.repository.grants,
+        ...f.repository.requests,
+        ...f.repository.globalRules,
+        ...f.repository.rules,
+        ...f.repository.suspensions,
+        ...f.repository.suspensionEvents,
+        ...f.repository.bindingProjections,
+        ...f.repository.suspensionProjections,
+      ]).toEqual([]);
+    },
+  );
+  it.each(reasonMutations)(
+    "authorizes %s before invoking credential recognition",
+    async (mutation) => {
+      const predicate = vi.fn(() => true);
+      const f = fixture(predicate);
+      f.actorValid(false);
+      await expect(
+        mutateReason(f, mutation, "fixture-credential"),
+      ).rejects.toMatchObject({ status: 403 });
+      expect(predicate).not.toHaveBeenCalled();
+    },
+  );
+  it.each([
+    "Reviewed evidence; production access approved.",
+    "Vérification terminée — accès à la Production approuvé.",
+  ])("preserves ordinary authored reasons: %s", async (reason) => {
+    for (const mutation of reasonMutations) {
+      const f = fixture((value) => value === "fixture-credential");
+      if (mutation === "revoke")
+        await f.service.change(operator, target, f.input("seed"), "approve");
+      await mutateReason(f, mutation, reason);
+      const records = [
+        ...f.repository.grants.values(),
+        ...f.repository.globalRules.values(),
+        ...f.repository.rules.values(),
+        ...f.repository.suspensions.values(),
+      ];
+      expect(records).toHaveLength(1);
+      expect(records[0]?.reason).toBe(reason);
+    }
+  });
   it("only falls back when absent; requests are explicit, idempotent and CAS-scoped", async () => {
     const f = fixture();
     expect(await f.admission()).toBe("absent");

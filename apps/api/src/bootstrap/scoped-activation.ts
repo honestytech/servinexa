@@ -38,6 +38,7 @@ export function createScopedActivation(options: {
   const grants = new ScopedProductionGrantService(
     new PostgresScopedProductionGrantRepository(pool), authority, clock,
     {enabled: true, schema_qualified: true},
+    options.isCredential,
   );
   const markets = new ProductionMarketService(
     new PostgresProductionMarketRepository(pool), authority, (now) => catalog.profiles!(now), clock,

@@ -3,6 +3,7 @@ import type {
   ProductionMarketQualificationChange,
 } from "@servinexa/contracts";
 import { ControlRejected } from "./control-policy.js";
+import { validProductionReason } from "./production-reason.js";
 
 export interface ProductionMarketTransaction {
   authority: unknown;
@@ -55,9 +56,7 @@ export class ProductionMarketService {
       input.expected_revision >= 2147483647 || !["approved", "revoked"].includes(input.state) ||
       !/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$(?![\s\S])/.test(input.profile_id) ||
       !/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$(?![\s\S])/.test(input.sector) ||
-      typeof input.reason !== "string" || !input.reason.trim() || input.reason.length > 1000 ||
-      !input.reason.isWellFormed() || this.isCredential(input.reason) ||
-      /(?:Bearer\s|-----BEGIN .*PRIVATE KEY-----)/i.test(input.reason) ||
+      !validProductionReason(input.reason, this.isCredential) ||
       !Number.isFinite(input.expires_at))
       fail(422, "INVALID_MARKET_QUALIFICATION");
     return this.repository.transaction(tenant, true, async (tx) => {

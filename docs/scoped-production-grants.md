@@ -144,6 +144,14 @@ revocation cannot be starved by new readers. Lock timeout, deadlock,
 serialization failure and statement cancellation roll back and become retryable
 409 `SCOPED_PRODUCTION_RETRY_REQUIRED`, never a successful revocation.
 Schema/database errors are not eligibility denials.
+Production composition injects the server credential-recognition predicate into
+the scoped grant service. Every grant request/approval/revocation, global or
+workspace standing-rule change and suspension/resume validates its reason after
+actor/workspace authorization and before persistence or idempotent decision
+lookup. Shared market/grant reason validation rejects recognized credentials
+(including surrounding whitespace), Bearer tokens, private-key markers and
+malformed Unicode. Ordinary English/French authored reasons remain unchanged;
+errors never echo rejected content.
 Scoped-enabled legacy `withClient` authority reads acquire the same shared
 workspace advisory lock before reading any authority rows and retain it through
 the caller's transaction. This also fences direct hybrid broker, offline and

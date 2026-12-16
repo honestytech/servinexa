@@ -118,6 +118,8 @@ describe("workspace production market qualification policy", () => {
       {profile_id: "approved-market\n"}, {sector: "generic\n"}, {expires_at: NaN},
       {reason: " "}, {reason: "\ud800"}, {reason: "Bearer synthetic"},
       {reason: "fixture-credential"},
+      {reason: "  fixture-credential  "},
+      {reason: "-----BEGIN PRIVATE KEY-----\nsynthetic\n-----END PRIVATE KEY-----"},
     ]) {
       await expect(service.change(operator, "default", {...input, ...change})).rejects.toMatchObject({
         code: "INVALID_MARKET_QUALIFICATION",

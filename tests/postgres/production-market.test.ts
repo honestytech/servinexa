@@ -326,6 +326,23 @@ describe("owned PostgreSQL workspace market and managed Production integration",
     return (await waiting())[0]!.pid;
   }
 
+  it("rejects recognized session credentials in composed grant, global rule and suspension reasons without persisting them", async () => {
+    const item = await candidate();
+    const responses = [
+      await grant(item, {reason: tokens.admin}),
+      await rule({reason: tokens.operator}),
+      await request("/operator/workspaces/default/production-suspension", "operator", {
+        expected_revision: 0, state: "suspended", reason: tokens.admin,
+      }, "PUT"),
+    ];
+    expect(responses.map((response) => response.statusCode)).toEqual([422, 422, 422]);
+    for (const table of [
+      "servinexa_production_scoped_grants", "servinexa_production_activation_requests",
+      "servinexa_production_activation_decisions", "servinexa_production_global_standing_rules",
+      "servinexa_production_global_standing_rule_events", "servinexa_production_workspace_suspensions",
+      "servinexa_production_workspace_suspension_events",
+    ]) expect(await count(table)).toBe(0);
+  });
   it("uses live Operator and verification authority, concurrent CAS, immutable evidence and original schema key", async () => {
     expect((await qualification({}, "admin")).statusCode).toBe(403);
     await fixture.pool.query("UPDATE customer_members SET identity=NULL WHERE customer_id='default'");
