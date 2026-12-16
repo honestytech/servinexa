@@ -359,7 +359,7 @@ export class PostgresNativeWhatsAppStore {
       [connection, message, claim],
     );
   }
-  async restartCompleted(source: {
+  async reconcileCancelled(source: {
     appSlot: string;
     tenant: string;
     application: string;
@@ -367,6 +367,7 @@ export class PostgresNativeWhatsAppStore {
     peer: string;
     binding: string;
     message: string;
+    restart: boolean;
     identify: CanonicalChannels["options"]["identify"];
   }) {
     if (this.#events !== "servinexa_meta_workflow_events")
@@ -377,6 +378,10 @@ export class PostgresNativeWhatsAppStore {
       await client.query("BEGIN");
       await client.query("SET LOCAL lock_timeout='2s'");
       await client.query("SET LOCAL statement_timeout='3s'");
+      const finish = async (result: "abandoned" | "restarted" | "recovery_required") => {
+        await client.query("COMMIT");
+        return result;
+      };
       const pending = (await client.query<{
         session_id: string; conversation_id: string; message_id: string; payload: string;
         lease_until: number; response: string | null; abandoned: boolean;
@@ -387,64 +392,82 @@ export class PostgresNativeWhatsAppStore {
          JOIN servinexa_meta_workflow_queue q
            ON q.connection_id=e.connection_id AND q.peer_hash=e.peer_hash AND q.event_key=e.message_id
          WHERE q.app_slot=$1 AND q.tenant_id=$2 AND q.application_id=$3 AND p.connection_id=$4 AND p.peer_hash=$5
-           AND q.state='blocked' AND q.code='NATIVE_WHATSAPP_RECOVERY_REQUIRED'
+           AND ((q.state='blocked' AND q.code='NATIVE_WHATSAPP_RECOVERY_REQUIRED')
+             OR (q.state='quarantined' AND q.code='META_WORKFLOW_EXECUTION_CHANGED'))
          FOR UPDATE OF p,e,q`, scope,
       )).rows[0];
-      if (!pending || pending.abandoned || pending.response !== null || pending.lease_until > this.clock())
-        fail(409, "NATIVE_WHATSAPP_RECOVERY_REQUIRED");
+      if (!pending) return await finish("recovery_required");
+      const block = async () => {
+        await client.query(
+          `UPDATE servinexa_meta_workflow_queue SET state='blocked',code='NATIVE_WHATSAPP_RECOVERY_REQUIRED'
+           WHERE app_slot=$1 AND tenant_id=$2 AND application_id=$3 AND connection_id=$4 AND peer_hash=$5
+             AND event_key=$6 AND state='quarantined' AND code='META_WORKFLOW_EXECUTION_CHANGED'`,
+          [...scope, pending.message_id],
+        );
+        return finish("recovery_required");
+      };
+      if (pending.abandoned || pending.response !== null || pending.lease_until > this.clock())
+        return await block();
       await client.query("SELECT pg_advisory_xact_lock($1::bigint)", [
-        advisoryLockId("channel:" + pending!.session_id).toString(),
+        advisoryLockId("channel:" + pending.session_id).toString(),
       ]);
       const document = (await client.query<{document: string}>(
         `SELECT document FROM connect_channel_sessions
          WHERE id=$1 AND tenant_id=$2 AND application_id=$3 FOR UPDATE`,
-        [pending!.session_id, source.tenant, source.application],
+        [pending.session_id, source.tenant, source.application],
       )).rows[0]?.document;
       const session = document ? JSON.parse(document) as ChannelSession : undefined;
       const prepared = this.open<Prepared>(
-        source.connection + ":" + pending!.message_id + ":payload", pending!.payload,
+        source.connection + ":" + pending.message_id + ":payload", pending.payload,
       );
-      const receipt = (await client.query<{response: string | null}>(
-        `SELECT response FROM connect_channel_receipts WHERE scope=$1 AND message_id=$2 AND session_id=$3 FOR SHARE`,
-        ["whatsapp:" + source.connection, pending!.message_id, pending!.session_id],
-      )).rows[0]?.response;
-      const unsafe = await client.query(
-        `SELECT 1 FROM servinexa_meta_workflow_outbox
-         WHERE app_slot=$1 AND tenant_id=$2 AND application_id=$3 AND connection_id=$4
-           AND (event_key=$6 OR (peer_hash=$5 AND state IN ('queued','unknown'))) LIMIT 1`,
-        [...scope, pending!.message_id],
-      );
-      if (!session || session.sandbox || session.channel !== "whatsapp" ||
-        session.id !== pending!.session_id || session.tenant_id !== source.tenant ||
+      if (pending.conversation_id !== prepared.conversation || prepared.message !== pending.message_id ||
+        (!session && prepared.sequence !== 0) || (session && (
+        session.sandbox || session.channel !== "whatsapp" ||
+        session.id !== pending.session_id || session.tenant_id !== source.tenant ||
         session.application_id !== source.application || session.binding.account_id !== source.connection ||
-        session.owner !== prepared.owner || pending!.conversation_id !== prepared.conversation ||
-        prepared.message !== pending!.message_id || session.prepared ||
-        session.last_sequence !== prepared.sequence || !session.last ||
-        session.last.sequence !== prepared.sequence || session.last.interaction.type === "pending" ||
-        !receipt || canonicalJson(JSON.parse(receipt)) !== canonicalJson(session.last) || unsafe.rowCount)
-        fail(409, "NATIVE_WHATSAPP_RECOVERY_REQUIRED");
-      // Retire a proven applied turn, not an unstarted claim; never synthesize a provider reply.
-      await client.query(
-        `UPDATE ${this.#events} SET response=$3,claim=$4,lease_until=0
-         WHERE connection_id=$1 AND message_id=$2`,
-        [source.connection, pending!.message_id,
-          this.seal(source.connection + ":" + pending!.message_id + ":response",
-            canonicalJson({kind: "cancelled_applied_turn", restart_event: source.message})),
-          randomIdentifier()],
-      );
-      const conversation = randomIdentifier();
-      await client.query(
-        `UPDATE ${this.#peers} SET conversation_id=$3,session_id=$4,pending_message=NULL
-         WHERE connection_id=$1 AND peer_hash=$2`,
-        [source.connection, source.peer, conversation,
-          channelSessionId(source.identify, "whatsapp", source.binding, prepared.owner, conversation)],
-      );
+        session.owner !== prepared.owner))) return await block();
+      const recovery = await this.abandon(client, source.connection, pending.message_id);
+      if (recovery.state !== "abandoned") {
+        if (recovery.state === "busy" || !source.restart) return await block();
+        const receipt = (await client.query<{response: string | null}>(
+          `SELECT response FROM connect_channel_receipts WHERE scope=$1 AND message_id=$2 AND session_id=$3 FOR SHARE`,
+          ["whatsapp:" + source.connection, pending.message_id, pending.session_id],
+        )).rows[0]?.response;
+        const unsafe = await client.query(
+          `SELECT 1 FROM servinexa_meta_workflow_outbox
+           WHERE app_slot=$1 AND tenant_id=$2 AND application_id=$3 AND connection_id=$4
+             AND (event_key=$6 OR (peer_hash=$5 AND state IN ('queued','unknown'))) LIMIT 1`,
+          [...scope, pending.message_id],
+        );
+        if (!session || session.prepared || session.last_sequence !== prepared.sequence || !session.last ||
+          session.last.sequence !== prepared.sequence || session.last.interaction.type === "pending" ||
+          !receipt || canonicalJson(JSON.parse(receipt)) !== canonicalJson(session.last) || unsafe.rowCount)
+          return await block();
+        // Retire a proven applied turn, not an unstarted claim; never synthesize a provider reply.
+        await client.query(
+          `UPDATE ${this.#events} SET response=$3,claim=$4,lease_until=0
+           WHERE connection_id=$1 AND message_id=$2`,
+          [source.connection, pending.message_id,
+            this.seal(source.connection + ":" + pending.message_id + ":response",
+              canonicalJson({kind: "cancelled_applied_turn", restart_event: source.message})),
+            randomIdentifier()],
+        );
+      }
+      if (source.restart) {
+        const conversation = randomIdentifier();
+        await client.query(
+          `UPDATE ${this.#peers} SET conversation_id=$3,session_id=$4,pending_message=NULL
+           WHERE connection_id=$1 AND peer_hash=$2`,
+          [source.connection, source.peer, conversation,
+            channelSessionId(source.identify, "whatsapp", source.binding, prepared.owner, conversation)],
+        );
+      }
       await client.query(
         `UPDATE servinexa_meta_workflow_queue SET state='quarantined',code='META_WORKFLOW_EXECUTION_CHANGED'
          WHERE app_slot=$1 AND tenant_id=$2 AND application_id=$3 AND connection_id=$4 AND peer_hash=$5
            AND state='blocked' AND code='NATIVE_WHATSAPP_RECOVERY_REQUIRED'`, scope,
       );
-      await client.query("COMMIT");
+      return await finish(recovery.state === "abandoned" ? "abandoned" : "restarted");
     } catch (error) {
       await client.query("ROLLBACK");
       throw error;
@@ -464,10 +487,13 @@ export class PostgresNativeWhatsAppStore {
     const pending = (
       await client.query<{
         session_id: string;
+        conversation_id: string;
+        peer_hash: string;
         lease_until: string;
         payload: string;
+        response: string | null;
       }>(
-        `SELECT p.session_id,e.lease_until,e.payload FROM ${this.#peers} p
+        `SELECT p.session_id,p.conversation_id,p.peer_hash,e.lease_until,e.payload,e.response FROM ${this.#peers} p
         JOIN ${this.#events} e USING(connection_id,peer_hash)
         WHERE p.connection_id=$1 AND p.pending_message=$2 AND e.message_id=$2
         FOR UPDATE OF p,e`,
@@ -477,6 +503,13 @@ export class PostgresNativeWhatsAppStore {
     if (!pending) return { state: "abandoned" };
     if (Number(pending.lease_until) > this.clock())
       return { state: "busy", dueAt: Number(pending.lease_until) };
+    if (pending.response !== null) return { state: "recovery_required" };
+    const unsafe = await client.query(
+      `SELECT 1 FROM servinexa_meta_workflow_outbox WHERE connection_id=$1
+       AND (event_key=$2 OR (peer_hash=$3 AND state IN ('queued','unknown'))) LIMIT 1`,
+      [connection, message, pending.peer_hash],
+    );
+    if (unsafe.rowCount) return { state: "recovery_required" };
     const document = (
       await client.query<{ document: string }>(
         "SELECT document FROM connect_channel_sessions WHERE id=$1",
@@ -491,6 +524,10 @@ export class PostgresNativeWhatsAppStore {
       pending.payload,
     );
     if (
+      prepared.message !== message ||
+      pending.conversation_id !== prepared.conversation ||
+      (!session && prepared.sequence !== 0) ||
+      (session && (session.id !== pending.session_id || session.owner !== prepared.owner)) ||
       session?.prepared ||
       session?.last?.interaction.type === "pending" ||
       (session && session.last_sequence >= prepared.sequence)

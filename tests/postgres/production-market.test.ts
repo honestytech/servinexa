@@ -120,6 +120,16 @@ describe("owned PostgreSQL workspace market and managed Production integration",
   const assertAdmitted = (candidate: Candidate) =>
     system.production.executeApprovedPublication(candidate.publication, async () => "admitted");
   const count = async (table: string) => Number((await fixture.pool.query(`SELECT count(*) n FROM ${table}`)).rows[0].n);
+  const makeWorker = () => new MetaWorkflowWorker({
+    pool: fixture.pool, key, clock: () => time, ingress: webhook,
+    runtime, channels, production: system.production, managed,
+    sender: async (_item, payload, token) => {
+      sends.push({text: (payload.text as {body: string}).body, token});
+      if (uncertain) return {kind: "unknown"};
+      return throttled ? {kind: "rejected", retry_after: 5} :
+        {kind: "accepted", provider_id: "wamid.synthetic.reply." + sends.length};
+    },
+  });
 
   beforeEach(async () => {
     now = Math.floor(Date.now() / 1000);
@@ -218,16 +228,7 @@ describe("owned PostgreSQL workspace market and managed Production integration",
         runtime: new ProductionRuntime(new PostgresInvocationJournal(fixture.pool), key, () => time),
       },
     });
-    worker = new MetaWorkflowWorker({
-      pool: fixture.pool, key, clock: () => time, ingress: webhook,
-      runtime, channels, production: system.production, managed,
-      sender: async (_item, payload, token) => {
-        sends.push({text: (payload.text as {body: string}).body, token});
-        if (uncertain) return {kind: "unknown"};
-        return throttled ? {kind: "rejected", retry_after: 5} :
-          {kind: "accepted", provider_id: "wamid.synthetic.reply." + sends.length};
-      },
-    });
+    worker = makeWorker();
     ingress = new PostgresMetaWebhookIngress(
       fixture.pool, webhook, key, () => time, (client, source) => worker.enqueue(client, source), managed,
     );
@@ -905,6 +906,126 @@ describe("owned PostgreSQL workspace market and managed Production integration",
           {state: "quarantined", code: "META_WORKFLOW_EXECUTION_CHANGED"},
           {state: "done", code: null},
         ]);
+    },
+  );
+
+  it.each([
+    ["unstarted", "revoke/reapprove", "hello"],
+    ["unstarted", "suspend/resume", "START"],
+    ["continued", "revoke/reapprove", "1"],
+    ["completed", "revoke/reapprove", "START"],
+    ["completed", "suspend/resume", "RESTART"],
+    ["prepared", "suspend/resume", "START"],
+    ["unknown", "revoke/reapprove", "START"],
+    ["leased", "suspend/resume", "START"],
+  ] as const)(
+    "reconciles a %s claim after transient failure, between-pass %s and same-sender %s",
+    async (stage, change, followup) => {
+      await approved();
+      const item = await candidate();
+      expect((await grant(item)).json()).toMatchObject({outcome: "active"});
+      if (stage === "continued") {
+        await receive(item);
+        expect(await worker.runOnce()).toMatchObject({processed: 1, accepted: 1});
+      }
+      const beforeSends = sends.length;
+      const nativeTurn = channels.publishedNativeTurn.bind(channels);
+      channels.publishedNativeTurn = async (...arguments_) => {
+        if (stage === "completed" || stage === "prepared") await nativeTurn(...arguments_);
+        throw new Error("Owned transient claimed-turn interruption");
+      };
+      try {
+        await receive(item, stage === "continued" ? "1" : "START");
+        expect(await worker.runOnce()).toMatchObject({processed: 0, accepted: 0});
+      } finally { channels.publishedNativeTurn = nativeTurn; }
+      const old = (await fixture.pool.query(
+        `SELECT e.* FROM servinexa_meta_workflow_events e JOIN servinexa_meta_workflow_peers p
+         ON p.connection_id=e.connection_id AND p.peer_hash=e.peer_hash AND p.pending_message=e.message_id`,
+      )).rows[0];
+      expect(old).toMatchObject({abandoned: false, response: null, lease_until: 0});
+      expect((await fixture.pool.query(
+        "SELECT state,code FROM servinexa_meta_workflow_queue WHERE event_key=$1", [old.message_id],
+      )).rows).toEqual([{state: "pending", code: "META_WORKFLOW_PROCESSING_INTERRUPTED"}]);
+      if (stage === "prepared") await fixture.pool.query(
+        "UPDATE connect_channel_sessions SET document=jsonb_set(document::jsonb,'{prepared}','{}'::jsonb)::text",
+      );
+      if (stage === "unknown") await fixture.pool.query(
+        `INSERT INTO servinexa_meta_workflow_outbox
+         (app_slot,tenant_id,application_id,connection_id,event_key,peer_hash,scope_digest,payload,state,received_at)
+         SELECT q.app_slot,q.tenant_id,q.application_id,q.connection_id,q.event_key,q.peer_hash,
+           e.scope_digest,'owned-uncertain-send','unknown',$1
+         FROM servinexa_meta_workflow_queue q JOIN servinexa_meta_workflow_events e
+           ON e.connection_id=q.connection_id AND e.message_id=q.event_key WHERE e.message_id=$2`,
+        [time, old.message_id],
+      );
+      const leaseUntil = time + 100;
+      if (stage === "leased") await fixture.pool.query(
+        "UPDATE servinexa_meta_workflow_events SET lease_until=$1 WHERE message_id=$2", [leaseUntil, old.message_id],
+      );
+      if (change === "revoke/reapprove") {
+        expect((await grant(item, {expected_revision: 1}, "revoke")).json()).toMatchObject({outcome: "revoked"});
+        expect((await grant(item, {expected_revision: 2}, "approve")).json()).toMatchObject({outcome: "active"});
+      } else {
+        expect((await suspension("suspended", 0)).statusCode).toBe(200);
+        expect((await suspension("active", 1)).statusCode).toBe(200);
+      }
+      const cancelled = (await fixture.pool.query(
+        "SELECT * FROM servinexa_meta_workflow_queue WHERE event_key=$1", [old.message_id],
+      )).rows[0];
+      expect(cancelled).toMatchObject({state: "quarantined", code: "META_WORKFLOW_EXECUTION_CHANGED"});
+      const pending = (await fixture.pool.query(
+        "SELECT * FROM servinexa_meta_workflow_events WHERE message_id=$1", [old.message_id],
+      )).rows[0];
+      const sessions = (await fixture.pool.query("SELECT * FROM connect_channel_sessions")).rows;
+      const unknown = (await fixture.pool.query(
+        "SELECT * FROM servinexa_meta_workflow_outbox WHERE state='unknown'",
+      )).rows;
+      worker = makeWorker();
+      await receive(item, followup);
+      const unresolved = ["prepared", "unknown", "leased"].includes(stage);
+      expect(await worker.runOnce()).toMatchObject(
+        unresolved ? {processed: 0, accepted: 0} : {processed: 1, accepted: 1},
+      );
+      if (unresolved) {
+        expect(sends).toHaveLength(beforeSends);
+        expect((await fixture.pool.query("SELECT * FROM connect_channel_sessions")).rows).toEqual(sessions);
+        expect((await fixture.pool.query(
+          "SELECT * FROM servinexa_meta_workflow_events WHERE message_id=$1", [old.message_id],
+        )).rows[0]).toEqual(pending);
+        expect((await fixture.pool.query("SELECT state,code FROM servinexa_meta_workflow_queue")).rows)
+          .toEqual(Array.from({length: 2}, () => ({state: "blocked", code: "NATIVE_WHATSAPP_RECOVERY_REQUIRED"})));
+        expect((await fixture.pool.query("SELECT pending_message FROM servinexa_meta_workflow_peers")).rows)
+          .toEqual([{pending_message: old.message_id}]);
+      } else {
+        expect(sends).toHaveLength(beforeSends + 1);
+        expect((await fixture.pool.query(
+          "SELECT * FROM servinexa_meta_workflow_queue WHERE event_key=$1", [old.message_id],
+        )).rows[0]).toEqual(cancelled);
+        const retired = (await fixture.pool.query(
+          "SELECT * FROM servinexa_meta_workflow_events WHERE message_id=$1", [old.message_id],
+        )).rows[0];
+        expect(retired.payload).toBe(old.payload);
+        expect(retired.claim).not.toBe(old.claim);
+        expect(retired.abandoned).toBe(stage !== "completed");
+        expect(retired.response === null).toBe(stage !== "completed");
+        expect(await count("runtime_conversations")).toBe(stage === "completed" ? 2 : 1);
+        expect((await fixture.pool.query(
+          "SELECT count(*)::int n FROM servinexa_meta_workflow_outbox WHERE event_key=$1", [old.message_id],
+        )).rows).toEqual([{n: 0}]);
+      }
+      expect((await fixture.pool.query(
+        "SELECT * FROM servinexa_meta_workflow_outbox WHERE state='unknown'",
+      )).rows).toEqual(unknown);
+      if (stage === "leased") {
+        time = leaseUntil + 1;
+        await receive(item, "START");
+        expect(await worker.runOnce()).toMatchObject({processed: 1, accepted: 1});
+        expect(sends).toHaveLength(1);
+        expect((await fixture.pool.query(
+          "SELECT abandoned,response,lease_until FROM servinexa_meta_workflow_events WHERE message_id=$1",
+          [old.message_id],
+        )).rows).toEqual([{abandoned: true, response: null, lease_until: 0}]);
+      }
     },
   );
 

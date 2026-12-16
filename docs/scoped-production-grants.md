@@ -301,6 +301,14 @@ applied turn or sends its cancelled reply. Uncertain work remains recovery-block
 for separately authorized investigation/reconciliation; explicit restart is not
 an override for unknown outcomes. An unstarted cancellation does not prevent
 fresh same-sender input.
+Before claiming fresh input, scoped workers reconcile the peer's persisted
+cancelled claim from either quarantined or recovery-blocked work, including
+transient failure followed by cancellation between worker passes. They reuse
+the same unstarted-abandonment proof as in-flight cancellation; ordinary fresh
+input may proceed only after that proof succeeds. Completed work still requires
+explicit restart and the receipt proof above. Uncertain work is durably marked
+recovery-required, and active leases are never cleared or stolen. An expired
+lease permits another proof attempt, not blind abandonment or replay.
 Feature-disabled static execution retains its legacy path and does not require
 managed-registry or scoped-grant schema.
 

@@ -359,22 +359,27 @@ export class MetaWorkflowWorker {
       canonicalJson([...scope, bsuid ?? phone]),
     );
     const recovery = await pool.query(
-      `SELECT 1 FROM servinexa_meta_workflow_queue
-      WHERE connection_id=$1 AND peer_hash=$2 AND state='blocked'
-        AND code='NATIVE_WHATSAPP_RECOVERY_REQUIRED' LIMIT 1`,
-      [item.provider_connection_id, peer],
+      `SELECT 1 FROM servinexa_meta_workflow_queue q
+      WHERE app_slot=$1 AND tenant_id=$2 AND application_id=$3 AND connection_id=$4 AND peer_hash=$5
+        AND ((state='blocked' AND code='NATIVE_WHATSAPP_RECOVERY_REQUIRED')
+          OR (state='quarantined' AND code='META_WORKFLOW_EXECUTION_CHANGED' AND event_key=(
+            SELECT pending_message FROM servinexa_meta_workflow_peers WHERE connection_id=$4 AND peer_hash=$5
+          ))) LIMIT 1`,
+      [...scope, peer],
     );
     const explicitRestart = ["START", "RESTART", "RECOMMENCER"].includes(body.trim().toUpperCase());
     if (recovery.rowCount) {
-      if (!explicitRestart || !this.options.production.scopedAdmission)
+      if (!this.options.production.scopedAdmission)
         throw new ControlRejected(409, "NATIVE_WHATSAPP_RECOVERY_REQUIRED");
       const publication = await runtime.publication(item);
-      await runtime.runTurn(item, row.event_key, () => runtime.port.authorize(publication, () =>
-        this.turns.restartCompleted({
+      const outcome = await runtime.runTurn(item, row.event_key, () => runtime.port.authorize(publication, () =>
+        this.turns.reconcileCancelled({
           appSlot: this.options.ingress.appSlot, tenant: item.tenant_id, application: item.application_id,
           connection: item.provider_connection_id, peer, binding: item.binding_id,
-          message: row.event_key, identify: channels.options.identify,
+          message: row.event_key, restart: explicitRestart, identify: channels.options.identify,
         }), false));
+      if (outcome === "recovery_required")
+        throw new ControlRejected(409, "NATIVE_WHATSAPP_RECOVERY_REQUIRED");
     }
     const previous = (
       await pool.query<{ state: string }>(
