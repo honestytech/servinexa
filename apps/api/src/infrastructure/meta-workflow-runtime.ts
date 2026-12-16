@@ -59,6 +59,11 @@ export function createMetaWorkflowRuntime(options: {
     credentials.add(createHash("sha256").update(value).digest("hex"));
     return value;
   };
+  for (const item of connections)
+    for (const secret of item.secrets) {
+      const value = process.env[secret.environment];
+      if (value) secretHash(value);
+    }
   const credential = async (item: MetaWorkflowConnection) =>
     secretHash(
       await providers.resolve(

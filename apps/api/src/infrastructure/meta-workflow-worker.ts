@@ -185,6 +185,9 @@ export class MetaWorkflowWorker {
                 "META_PROTECTED_RECORD_INVALID",
                 "NATIVE_WHATSAPP_REPLAY_CONFLICT",
                 "META_WORKFLOW_CONVERSATION_CHANGED",
+                "CHANNEL_EVENT_ORDER",
+                "INVALID_CHANNEL_INPUT",
+                "CHANNEL_RENDER_LIMIT",
               ].includes(code);
               if (permanent) {
                 await lock.query("BEGIN");

@@ -13,9 +13,16 @@ export function nativeWhatsAppInput(
     const selected =
       choices.find((choice) => choice.navigation && choice.id === body) ??
       (/^[1-9][0-9]*$/.test(body) ? choices[Number(body) - 1] : undefined);
+    let invalid = "invalid_input";
+    for (
+      let index = 0;
+      choices.some((choice) => choice.id === invalid);
+      index++
+    )
+      invalid = "invalid_input_" + index;
     return {
       type: "selection",
-      choice_id: selected?.enabled ? selected.id : "invalid_input",
+      choice_id: selected?.enabled ? selected.id : invalid,
     };
   }
   if (view.interaction.type === "confirmation") {

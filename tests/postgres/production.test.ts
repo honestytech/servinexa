@@ -1277,6 +1277,16 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
             label: "Start request",
             target: definition.entry,
           },
+          {
+            id: "invalid_input",
+            label: "Alternative request",
+            target: definition.entry,
+          },
+          {
+            id: "invalid_input_0",
+            label: "Other request",
+            target: definition.entry,
+          },
         ],
       };
       definition.entry = "meta_entry";
@@ -1555,6 +1565,7 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
         text: string,
         from: string | null = "243000000081",
         bsuid?: string,
+        timestamp?: number,
       ) => {
         metaNow++;
         lastBody = Buffer.from(
@@ -1574,7 +1585,7 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
                           id: "wamid.owned.inbound." + message++,
                           ...(from ? { from } : {}),
                           ...(bsuid ? { from_user_id: bsuid } : {}),
-                          timestamp: String(Math.floor(metaNow)),
+                          timestamp: String(timestamp ?? Math.floor(metaNow)),
                           type: "text",
                           text: { body: text },
                         },
@@ -1618,9 +1629,39 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
       await worker.runOnce();
       expect(replies).toHaveLength(1);
       ({ runtime, worker } = make());
+      expect(runtime.isCredential(HTTPS_SECRET)).toBe(true);
+      await receive("999");
+      await worker.runOnce();
+      expect(replies.at(-1)).toContain("Invalid input.");
+      await receive("unrecognized selection");
+      await worker.runOnce();
+      expect(replies.at(-1)).toContain("Invalid input.");
+      const beforeStale = replies.length;
+      await receive("1", "243000000081", undefined, Math.floor(metaNow) - 5);
+      await worker.runOnce();
+      expect(replies).toHaveLength(beforeStale);
       await receive("1");
       await worker.runOnce();
       expect(replies.at(-1)).toContain("category");
+      const beforeSecret = replies.length;
+      await receive(HTTPS_SECRET);
+      await worker.runOnce();
+      expect(replies).toHaveLength(beforeSecret);
+      expect(
+        (
+          await fixture.pool.query(
+            "SELECT count(*)::int count FROM connect_channel_sessions WHERE document LIKE $1",
+            ["%" + HTTPS_SECRET + "%"],
+          )
+        ).rows[0].count,
+      ).toBe(0);
+      expect(
+        (
+          await fixture.pool.query(
+            "SELECT count(*)::int count FROM servinexa_meta_workflow_queue WHERE state='quarantined' AND code IN ('CHANNEL_EVENT_ORDER','INVALID_CHANNEL_INPUT')",
+          )
+        ).rows[0].count,
+      ).toBe(2);
       await receive("synthetic");
       await worker.runOnce();
       await receive("Owned Meta request");
@@ -1682,7 +1723,9 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
       expect(
         (
           await fixture.pool.query(
-            "SELECT count(*)::int count FROM servinexa_meta_workflow_events WHERE abandoned=true",
+            `SELECT count(*)::int count FROM servinexa_meta_workflow_events e
+            JOIN servinexa_meta_workflow_queue q ON q.connection_id=e.connection_id AND q.event_key=e.message_id
+            WHERE e.abandoned=true AND q.code='NATIVE_WHATSAPP_REPLAY_CONFLICT'`,
           )
         ).rows[0].count,
       ).toBe(1);
