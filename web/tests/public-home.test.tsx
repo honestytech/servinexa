@@ -155,11 +155,13 @@ describe("public Developer experience", () => {
     const whatsapp = within(channels).getByRole("article", {
       name: "WhatsApp",
     });
-    expect(whatsapp).toHaveTextContent("Limited approved rollout");
-    expect(whatsapp).toHaveTextContent("not general availability");
+    expect(whatsapp).toHaveTextContent("Historical App Review test");
+    expect(whatsapp).toHaveTextContent("fixed-recipient App Review send");
+    expect(whatsapp).toHaveTextContent("temporary authorization has expired");
     expect(whatsapp).toHaveTextContent(
-      "separate qualification and Servinexa activation",
+      "not a customer rollout or current Production authorization",
     );
+    expect(whatsapp).not.toHaveTextContent(/approved rollout/i);
     expect(
       within(channels).getByText("Mobile operator or USSD gateway"),
     ).toBeVisible();
@@ -207,8 +209,13 @@ describe("public Developer experience", () => {
     expect(
       within(channels).getByText("Qualification de production en attente"),
     ).toBeVisible();
-    expect(whatsapp).toHaveTextContent("Déploiement limité approuvé");
-    expect(whatsapp).toHaveTextContent("sans disponibilité générale");
+    expect(whatsapp).toHaveTextContent("Test historique pour l’examen Meta");
+    expect(whatsapp).toHaveTextContent("destinataire fixe pour l’examen Meta");
+    expect(whatsapp).toHaveTextContent("autorisation temporaire a expiré");
+    expect(whatsapp).toHaveTextContent(
+      "ni d’un déploiement client ni d’une autorisation actuelle de Production",
+    );
+    expect(whatsapp).not.toHaveTextContent(/déploiement limité approuvé/i);
     expect(within(channels).getAllByText("Non disponible")).toHaveLength(3);
   });
 

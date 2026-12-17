@@ -1351,7 +1351,7 @@ export default function PublicHome({
                   </summary>
                   <p>
                     {t(
-                      "Managed Production supports approved Web Chat releases. A limited, approved Meta WhatsApp rollout has been demonstrated, but WhatsApp is not generally available. USSD still requires Production qualification; other channels follow their listed rollout status. A Sandbox or HTTPS API test does not activate a telecom or messaging provider.",
+                      "Managed Production supports approved Web Chat releases. WhatsApp is not available for customer rollout. Only a fixed-recipient App Review send was demonstrated, under temporary authorization that has expired. USSD still requires Production qualification; other channels follow their listed rollout status. A Sandbox or HTTPS API test does not activate a telecom or messaging provider.",
                     )}
                   </p>
                 </details>

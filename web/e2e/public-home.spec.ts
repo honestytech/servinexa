@@ -83,10 +83,22 @@ test("rollout copy keeps workspace verification, provider consent and publicatio
           exact: true,
         });
         await expect(whatsapp).toContainText(
-          french ? "Déploiement limité approuvé" : "Limited approved rollout",
+          french
+            ? "Test historique pour l’examen Meta"
+            : "Historical App Review test",
         );
         await expect(whatsapp).toContainText(
-          french ? "sans disponibilité générale" : "not general availability",
+          french
+            ? "autorisation temporaire a expiré"
+            : "temporary authorization has expired",
+        );
+        await expect(whatsapp).toContainText(
+          french
+            ? "destinataire fixe pour l’examen Meta"
+            : "fixed-recipient App Review send",
+        );
+        await expect(whatsapp).not.toContainText(
+          french ? "Déploiement limité approuvé" : "Limited approved rollout",
         );
       } else if (route === "pricing") {
         await expect(page.locator("#billing")).toContainText(
@@ -107,8 +119,13 @@ test("rollout copy keeps workspace verification, provider consent and publicatio
         );
         await expect(page.locator("#channel-availability")).toContainText(
           french
-            ? "WhatsApp n’est pas disponible de manière générale"
-            : "WhatsApp is not generally available",
+            ? "WhatsApp n’est pas disponible pour un déploiement client"
+            : "WhatsApp is not available for customer rollout",
+        );
+        await expect(page.locator("#channel-availability")).toContainText(
+          french
+            ? "autorisation temporaire qui a expiré"
+            : "temporary authorization that has expired",
         );
         await expect(page.locator("#questions")).toContainText(
           french
