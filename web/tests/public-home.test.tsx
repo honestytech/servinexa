@@ -44,13 +44,13 @@ describe("public Developer experience", () => {
     vi.stubGlobal("fetch", fetcher);
     render(<PublicHome />);
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(
-      "Turn everyday requests into connected services.",
+      "Build connected customer services — visually.",
     );
     expect(
       screen.getByRole("navigation", { name: "Platform navigation" }),
     ).toBeVisible();
     for (const link of screen.getAllByRole("link", {
-      name: "Start building",
+      name: "Start free",
     }))
       expect(link).toHaveAttribute("href", "/signup");
     for (const link of screen.getAllByRole("link", { name: "Log in" }))
@@ -67,8 +67,8 @@ describe("public Developer experience", () => {
     ])
       expect(document.getElementById(id)).toBeNull();
     expect(
-      screen.getByRole("link", { name: "See what you can build" }),
-    ).toHaveAttribute("href", "/use-cases");
+      screen.getAllByRole("link", { name: "Discuss your project" })[0],
+    ).toHaveAttribute("href", "/contact");
     expect(
       screen.getByRole("link", { name: "Explore use cases" }),
     ).toHaveAttribute("href", "/use-cases");
@@ -89,15 +89,14 @@ describe("public Developer experience", () => {
       }),
     );
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(
-      "Transformez les demandes du quotidien en services connectés.",
+      "Créez des services connectés pour vos clients — visuellement.",
     );
     expect(
       screen.getByRole("link", { name: /Comprendre les tarifs/ }),
     ).toHaveAttribute("href", "/pricing");
-    expect(screen.getByRole("link", { name: "S’inscrire" })).toHaveAttribute(
-      "href",
-      "/signup",
-    );
+    expect(
+      screen.getAllByRole("link", { name: "Commencer gratuitement" })[0],
+    ).toHaveAttribute("href", "/signup");
   });
 
   it("connects bilingual starter templates to real product evidence and an explicit no-call versus real API path", () => {
@@ -110,7 +109,7 @@ describe("public Developer experience", () => {
     ])
       expect(screen.getByRole("article", { name })).toBeVisible();
     expect(
-      screen.getByText(/Templates do not send job alerts, take payments/),
+      screen.getByText(/Templates are editable starting points/),
     ).toBeVisible();
     expect(
       screen.getByRole("heading", {
@@ -155,44 +154,34 @@ describe("public Developer experience", () => {
     const whatsapp = within(channels).getByRole("article", {
       name: "WhatsApp",
     });
-    expect(whatsapp).toHaveTextContent("Historical App Review test");
-    expect(whatsapp).toHaveTextContent("fixed-recipient App Review send");
-    expect(whatsapp).toHaveTextContent("temporary authorization has expired");
+    expect(whatsapp).toHaveTextContent("Connection planning");
+    expect(whatsapp).toHaveTextContent("Meta Cloud API");
     expect(whatsapp).toHaveTextContent(
-      "not a customer rollout or current Production authorization",
+      "Production availability are confirmed during onboarding",
     );
+    expect(whatsapp).not.toHaveTextContent(/App Review|expired/);
     expect(whatsapp).not.toHaveTextContent(/approved rollout/i);
     expect(
       within(channels).getByText("Mobile operator or USSD gateway"),
     ).toBeVisible();
+    expect(within(channels).getByText("Meta Cloud API")).toBeVisible();
     expect(
-      within(channels).getByText("Meta or a WhatsApp Business provider"),
-    ).toBeVisible();
-    expect(
-      within(channels).getByText(
-        /Signup does not activate a telecom or messaging provider/,
-      ),
+      within(channels).getByText(/Provider contracts and fees are separate/),
     ).toBeVisible();
     expect(
       within(channels).getByRole("link", {
         name: "Plan a provider connection",
       }),
-    ).toHaveAttribute("href", "/faq#support-and-rollout");
-    for (const name of ["Messenger", "SMS", "Phone"]) {
-      expect(within(channels).getByRole("article", { name })).toHaveTextContent(
-        "Not available",
-      );
-    }
-    for (const [name, icon] of [
-      ["WhatsApp", "whatsapp"],
-      ["Messenger", "messenger"],
-      ["SMS", "sms"],
-      ["Phone", "phone"],
-    ]) {
+    ).toHaveAttribute("href", "/contact");
+    expect(within(channels).getAllByRole("article")).toHaveLength(3);
+    for (const name of ["Messenger", "SMS", "Phone"])
       expect(
-        within(channels).getByRole("article", { name }).querySelector("svg"),
-      ).toHaveAttribute("data-channel-icon", icon);
-    }
+        within(channels).queryByRole("article", { name }),
+      ).not.toBeInTheDocument();
+    expect(whatsapp.querySelector("svg")).toHaveAttribute(
+      "data-channel-icon",
+      "whatsapp",
+    );
     fireEvent.click(
       screen.getByRole("button", {
         name: "Français — Passer l’interface en français",
@@ -209,21 +198,34 @@ describe("public Developer experience", () => {
     expect(
       within(channels).getByText("Qualification de production en attente"),
     ).toBeVisible();
-    expect(whatsapp).toHaveTextContent("Test historique pour l’examen Meta");
-    expect(whatsapp).toHaveTextContent("destinataire fixe pour l’examen Meta");
-    expect(whatsapp).toHaveTextContent("autorisation temporaire a expiré");
+    expect(whatsapp).toHaveTextContent("Préparation de la connexion");
     expect(whatsapp).toHaveTextContent(
-      "ni d’un déploiement client ni d’une autorisation actuelle de Production",
+      "disponibilité en production sont confirmées",
     );
+    expect(whatsapp).not.toHaveTextContent(/examen Meta|expiré/);
     expect(whatsapp).not.toHaveTextContent(/déploiement limité approuvé/i);
-    expect(within(channels).getAllByText("Non disponible")).toHaveLength(3);
+    expect(
+      within(channels).queryByText("Non disponible"),
+    ).not.toBeInTheDocument();
   });
 
   it("separates planned and candidate integrations from available channels in both languages", () => {
     render(<PublicHome page="channels" />);
+    const disclosure = document.getElementById(
+      "channel-roadmap",
+    ) as HTMLDetailsElement;
+    expect(disclosure.open).toBe(false);
+    fireEvent.click(
+      within(disclosure).getByText("Future channel integrations"),
+    );
+    expect(disclosure).toHaveAttribute("open");
     const roadmap = screen.getByRole("region", {
       name: "Future channel integrations",
     });
+    for (const name of ["Messenger", "SMS", "Phone"])
+      expect(within(roadmap).getByRole("article", { name })).toHaveTextContent(
+        "Not available",
+      );
     expect(
       within(roadmap).getByRole("article", { name: "Telegram" }),
     ).toHaveTextContent("Planned adapter");
@@ -291,12 +293,16 @@ describe("public Developer experience", () => {
     expect(
       screen.getByText(/Production activation handled by Servinexa/),
     ).toBeVisible();
+    const future = screen
+      .getByText("Future deployment options")
+      .closest("details")!;
+    expect(future).not.toHaveAttribute("open");
+    expect(future).toHaveTextContent(
+      "planned option, not an available installation",
+    );
     expect(
-      screen.getByText(/^Not yet available. Enterprise delivery/),
-    ).toBeVisible();
-    expect(
-      screen.getByRole("link", { name: "Plan your deployment" }),
-    ).toHaveAttribute("href", "/faq#support-and-rollout");
+      screen.getAllByRole("link", { name: "Discuss your project" })[0],
+    ).toHaveAttribute("href", "/contact");
     expect(
       screen.getByRole("link", { name: "Platform", current: "page" }),
     ).toHaveAttribute("href", "/platform");
@@ -344,12 +350,10 @@ describe("public Developer experience", () => {
         .getAllByRole("heading", { level: 3 })
         .map((node) => node.textContent);
     expect(headings()).toEqual([
-      "Create your Developer account",
-      "Build and test in Sandbox",
-      "Verify your workspace",
-      "Connect your provider",
-      "Publish the Production version",
-      "Request activation with Servinexa",
+      "Build your service",
+      "Test in Sandbox",
+      "Connect your systems",
+      "Launch with Servinexa",
     ]);
     expect(journey).toHaveTextContent(
       "verification is reused across your apps and channels",
@@ -361,7 +365,7 @@ describe("public Developer experience", () => {
       "Your business owns its provider accounts",
     );
     expect(journey).toHaveTextContent(
-      "exact publication and qualified channel connection",
+      "qualified connection and activates the agreed workflow version",
     );
     expect(journey).toHaveTextContent(
       "A later publication needs its own release approval",
@@ -372,19 +376,41 @@ describe("public Developer experience", () => {
       }),
     );
     expect(headings().slice(2)).toEqual([
-      "Faire vérifier votre espace",
-      "Connecter votre fournisseur",
-      "Publier la version de Production",
-      "Demander l’activation à Servinexa",
+      "Connecter vos systèmes",
+      "Lancer avec Servinexa",
     ]);
     expect(journey).toHaveTextContent(
       "réutilisée pour vos applications et canaux",
     );
+    expect(journey).toHaveTextContent("version convenue du workflow");
     expect(journey).toHaveTextContent(
-      "publication exacte et la connexion de canal qualifiée",
+      "publication ultérieure nécessite sa propre autorisation",
     );
-    expect(journey).toHaveTextContent(
-      "ne donnent jamais accès à la Production",
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it("provides an explicit bilingual commercial contact without submitting data or using the privacy inbox", () => {
+    const fetcher = vi.fn();
+    vi.stubGlobal("fetch", fetcher);
+    render(<PublicHome page="contact" />);
+    const email = screen.getByRole("link", { name: "sales@servinexa.com" });
+    expect(email.getAttribute("href")).toBe(
+      "mailto:sales@servinexa.com?subject=Planning%20a%20service%20with%20Servinexa",
+    );
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("link", { name: "admin@servinexa.com" }),
+    ).not.toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Français — Passer l’interface en français",
+      }),
+    );
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(
+      "Préparons votre service connecté.",
+    );
+    expect(email.getAttribute("href")).toBe(
+      `mailto:sales@servinexa.com?subject=${encodeURIComponent("Préparer un service avec Servinexa")}`,
     );
     expect(fetcher).not.toHaveBeenCalled();
   });

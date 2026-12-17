@@ -2698,7 +2698,7 @@ test("single-origin portal, Studio and base-path administration survive navigati
 }) => {
   await page.goto("/");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(
-    "Turn everyday requests into connected services.",
+    "Build connected customer services — visually.",
   );
   await page.getByRole("link", { name: "Log in", exact: true }).first().click();
   await expect(

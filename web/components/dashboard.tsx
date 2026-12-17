@@ -140,7 +140,7 @@ import SavedDraftHistory from "./saved-draft-history";
 const copy = {
   en: {
     ...workspacePageLabels,
-    title: "Your menu. A better signal.",
+    title: "Your services. Connected.",
     subtitle:
       "Design, test and improve every conversation — with you in control.",
     signIn: "Connect to your workspace",
@@ -1108,7 +1108,7 @@ export default function Dashboard({
           </a>
           <span className="eyebrow">
             <span className="dot green" />{" "}
-            {ui(" CONFIGURABLE. CONNECTED. AI-FIRST.")}
+            {ui("VISUAL. CONNECTED. IN YOUR CONTROL.")}
           </span>
           <h1 lang={language}>
             {signup
@@ -1313,7 +1313,7 @@ export default function Dashboard({
               </Link>
             </p>
             <p>
-              <Link href="/#journey">
+              <Link href="/platform#journey">
                 {ui("Learn about Sandbox, Production and billing")}
               </Link>
             </p>

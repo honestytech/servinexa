@@ -1798,3 +1798,11 @@
     outline-offset: -2px;
   }
 }
+.futureDeployment {
+  margin-block: 1.5rem;
+}
+
+.futureDeployment summary,
+.roadmapDisclosure > summary {
+  cursor: pointer;
+}

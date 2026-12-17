@@ -18,6 +18,7 @@ export type PublicPage =
   | "faq"
   | "guide"
   | "privacy"
+  | "contact"
   | "credits";
 
 export default function PublicHeader({
