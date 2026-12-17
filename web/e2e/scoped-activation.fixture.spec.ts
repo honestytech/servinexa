@@ -218,11 +218,22 @@ async function audit(page: Page, selector: string) {
     .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
     .analyze();
   expect(result.violations).toEqual([]);
+  const reflow = await page.evaluate(() => ({
+    viewport: innerWidth,
+    document: document.documentElement.scrollWidth,
+    overflowing: Array.from(document.querySelectorAll("main *"))
+      .filter((element) => element.getBoundingClientRect().right > innerWidth)
+      .slice(0, 10)
+      .map((element) => ({
+        tag: element.tagName,
+        className: element.getAttribute("class"),
+        width: element.getBoundingClientRect().width,
+      })),
+  }));
   expect(
-    await page.evaluate(
-      () => document.documentElement.scrollWidth <= innerWidth,
-    ),
-  ).toBe(true);
+    reflow.document,
+    JSON.stringify(reflow.overflowing),
+  ).toBeLessThanOrEqual(reflow.viewport);
 }
 
 test("customer explicitly authorizes Meta and requests only an existing publication; desktop/mobile accessibility", async ({
