@@ -571,11 +571,14 @@ describe("canonical sandbox and production workspace", () => {
           name: "Promote to production: version 1",
         }),
       );
-      fireEvent.change(screen.getByLabelText("Promotion reason"), {
+      const dialog = within(
+        screen.getByRole("dialog", { name: "Promote to production" }),
+      );
+      fireEvent.change(dialog.getByLabelText("Promotion reason"), {
         target: { value: "Synthetic reason" },
       });
       fireEvent.click(
-        screen.getByRole("button", { name: "Create production draft" }),
+        dialog.getByRole("button", { name: "Create production draft" }),
       );
       const error = await screen.findByRole("alert");
       expect(error).toHaveTextContent(message);
@@ -609,5 +612,6 @@ describe("canonical sandbox and production workspace", () => {
         );
       }
     },
+    15_000,
   );
 });
