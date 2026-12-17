@@ -9,6 +9,7 @@ import { MakutaProvider } from "../infrastructure/makuta-provider.js";
 import { MerchantPaymentProvider } from "../infrastructure/merchant-payment-provider.js";
 import { PostgresPayments } from "../infrastructure/payment-store.js";
 import type { PaymentCallbacks } from "../http/payments.js";
+import { PaymentAutomation } from "../application/payment-automation.js";
 
 export function createPayments(
   pool: Pool,
@@ -63,7 +64,11 @@ export function createPayments(
       ? [...configuration.callback_addresses]
       : [],
     proxy_addresses: [...configuration.callback_proxy_addresses],
-    record: (id) => store.callback(id),
+    record: (id, reference) => store.callback(id, routes, reference),
   };
-  return { service: new PaymentService(store, routes, clock), callbacks };
+  return {
+    service: new PaymentService(store, routes, clock),
+    callbacks,
+    worker: new PaymentAutomation(store, routes, clock),
+  };
 }

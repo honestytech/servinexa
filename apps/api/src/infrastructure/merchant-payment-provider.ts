@@ -159,6 +159,16 @@ export class MerchantPaymentProvider implements PaymentProvider {
       !["pending", "paid", "failed"].includes(source.state as string)
     )
       throw new Error("Merchant payment facts do not match");
+    const fee = source.fee_minor,
+      credited = source.amount_credited_minor;
+    if (
+      typeof fee !== "string" ||
+      typeof credited !== "string" ||
+      !/^(?:0|[1-9][0-9]{0,17})$(?![\s\S])/.test(fee) ||
+      !/^(?:0|[1-9][0-9]{0,17})$(?![\s\S])/.test(credited) ||
+      BigInt(fee) + BigInt(credited) !== BigInt(amount.amount_minor)
+    )
+      throw new Error("Merchant payment deductions do not balance");
     return {
       id: source.id,
       state: source.state as ProviderPayment["state"],

@@ -12,13 +12,21 @@ import { ControlRejected, requireRole } from "../application/control-policy.js";
 import { availabilityOf } from "../application/application-lifecycle.js";
 import type {
   PaymentRecord,
+  PaymentContext,
   PaymentScope,
   PaymentStore,
+  RegisteredPaymentRoute,
 } from "../application/payment-service.js";
+import type {
+  AutomaticCallbackClaim,
+  AutomaticPaymentClaim,
+} from "../application/payment-automation.js";
 import { paymentId, type ProviderPayment } from "../application/payments.js";
 import { PaymentProtection } from "./payment-protection.js";
 
 interface PaymentRow extends QueryResultRow {
+  tenant_id: string;
+  application_id: string;
   id: string;
   connection_id: string;
   request_id: string;
@@ -32,6 +40,11 @@ interface PaymentRow extends QueryResultRow {
   check_count: number;
   check_claim: string | null;
   check_until: number | null;
+  auto_check_at: number | null;
+  callback_generation: string;
+  auto_observed_generation: string;
+  auto_poll_count: number;
+  auto_failures: number;
 }
 const identifier = () => randomBytes(16).toString("hex");
 export class PostgresPayments implements PaymentStore {
@@ -112,13 +125,13 @@ export class PostgresPayments implements PaymentStore {
   authorize(actor: ControlIdentity, app: string) {
     return this.authorized(actor, app, false, async () => {});
   }
-  private keys(scope: PaymentScope): [string, string] {
+  private keys(scope: PaymentContext): [string, string] {
     return [scope.route.tenant_id, scope.application_id];
   }
-  private aad(scope: PaymentScope, id: string) {
+  private aad(scope: PaymentContext, id: string) {
     return ["payments.v1", ...this.keys(scope), scope.route.view.id, id];
   }
-  private record(scope: PaymentScope, row: PaymentRow): PaymentRecord {
+  private record(scope: PaymentContext, row: PaymentRow): PaymentRecord {
     const record = this.protection.open<PaymentRecord>(
       this.aad(scope, row.id),
       row.payload,
@@ -126,10 +139,12 @@ export class PostgresPayments implements PaymentStore {
     if (
       record.view.id !== row.id ||
       record.view.connection_id !== row.connection_id ||
-      record.view.state !== row.state
+      record.view.state !== row.state ||
+      record.input.request_id !== row.request_id
     )
       throw new ControlRejected(503, "PAYMENT_RECORD_INVALID");
     record.view.callback_received = row.callback_received;
+    record.view.request_id = row.request_id;
     record.view.retry_eligible =
       row.state === "not_sent" &&
       row.binding === scope.route.binding &&
@@ -143,7 +158,7 @@ export class PostgresPayments implements PaymentStore {
         ]);
     return record;
   }
-  private async row(client: PoolClient, scope: PaymentScope, id: string) {
+  private async row(client: PoolClient, scope: PaymentContext, id: string) {
     const row = (
       await client.query<PaymentRow>(
         "SELECT * FROM servinexa_payments WHERE tenant_id=$1 AND application_id=$2 AND connection_id=$3 AND id=$4 FOR UPDATE",
@@ -157,37 +172,49 @@ export class PostgresPayments implements PaymentStore {
   }
   private async budget(
     client: PoolClient,
-    scope: PaymentScope,
+    scope: PaymentContext,
     creating: boolean,
+    automatic = false,
+    polling = false,
   ) {
     const now = this.clock(),
       minute = Math.floor(now / 60),
       day = Math.floor(now / 86400);
+    const table = automatic
+      ? "servinexa_payment_auto_budgets"
+      : "servinexa_payment_budgets";
     await client.query(
-      `INSERT INTO servinexa_payment_budgets VALUES($1,$2,$3,0,$4,0,0)
+      `INSERT INTO ${table} VALUES($1,$2,$3,0,$4,0,0)
       ON CONFLICT DO NOTHING`,
       [...this.keys(scope), minute, day],
     );
     const rows = await client.query(
-      `UPDATE servinexa_payment_budgets SET minute=$3,
+      `UPDATE ${table} SET minute=$3,
       minute_count=CASE WHEN minute=$3 THEN minute_count+1 ELSE 1 END,day=$4,
       day_count=CASE WHEN day=$4 THEN day_count+1 ELSE 1 END,payment_count=payment_count+$5
-      WHERE tenant_id=$1 AND application_id=$2 AND (minute<>$3 OR minute_count<10)
-      AND (day<>$4 OR day_count<100) AND payment_count+$5<=1000 RETURNING tenant_id`,
-      [...this.keys(scope), minute, day, creating ? 1 : 0],
+      WHERE tenant_id=$1 AND application_id=$2 AND (minute<>$3 OR minute_count<$6)
+      AND (day<>$4 OR day_count<$7) AND payment_count+$5<=1000 RETURNING tenant_id`,
+      [
+        ...this.keys(scope),
+        minute,
+        day,
+        creating ? 1 : 0,
+        polling ? 8 : 10,
+        polling ? 80 : 100,
+      ],
     );
     if (!rows.rowCount) throw new ControlRejected(429, "PAYMENT_TEST_LIMIT");
   }
   private async audit(
     client: PoolClient,
-    scope: PaymentScope,
+    scope: PaymentContext & { actor?: ControlIdentity },
     id: string,
     action: string,
   ) {
     const entry = {
       id: identifier(),
       action,
-      actor_id: scope.actor.actor_id,
+      actor_id: scope.actor?.actor_id ?? "system:payments",
       resource_id: id,
       created_at: this.clock(),
     };
@@ -197,7 +224,7 @@ export class PostgresPayments implements PaymentStore {
       JSON.stringify(entry),
     ]);
   }
-  async page(scope: PaymentScope, cursor?: string) {
+  async page(scope: PaymentScope, cursor?: string, request?: string) {
     return this.authorized(
       scope.actor,
       scope.application_id,
@@ -212,12 +239,14 @@ export class PostgresPayments implements PaymentStore {
             `SELECT * FROM servinexa_payments
         WHERE tenant_id=$1 AND application_id=$2 AND connection_id=$3
         AND ($4::double precision IS NULL OR (created_at,id)<($4,$5))
+        AND ($6::varchar IS NULL OR request_id=$6)
         ORDER BY created_at DESC,id DESC LIMIT 26`,
             [
               ...this.keys(scope),
               scope.route.view.id,
               marker?.[0] ?? null,
               marker?.[1] ?? null,
+              request ?? null,
             ],
           )
         ).rows;
@@ -228,8 +257,9 @@ export class PostgresPayments implements PaymentStore {
         const count = (
           await client.query(
             `SELECT count(*)::integer total FROM servinexa_payments
-        WHERE tenant_id=$1 AND application_id=$2 AND connection_id=$3`,
-            [...this.keys(scope), scope.route.view.id],
+        WHERE tenant_id=$1 AND application_id=$2 AND connection_id=$3
+        AND ($4::varchar IS NULL OR request_id=$4)`,
+            [...this.keys(scope), scope.route.view.id, request ?? null],
           )
         ).rows[0].total as number;
         return {
@@ -339,6 +369,7 @@ export class PostgresPayments implements PaymentStore {
           input,
           view: {
             id,
+            request_id: input.request_id,
             mode: scope.route.view.mode,
             connection_id: scope.route.view.id,
             business_reference: input.business_reference,
@@ -398,7 +429,7 @@ export class PostgresPayments implements PaymentStore {
   }
   private async save(
     client: PoolClient,
-    scope: PaymentScope,
+    scope: PaymentContext,
     record: PaymentRecord,
   ) {
     await client.query(
@@ -436,6 +467,15 @@ export class PostgresPayments implements PaymentStore {
       }
       record.view.retry_eligible = record.view.state === "not_sent";
       await this.save(client, scope, record);
+      await client.query(
+        `UPDATE servinexa_payments SET auto_check_at=$4
+        WHERE tenant_id=$1 AND application_id=$2 AND id=$3`,
+        [
+          ...this.keys(scope),
+          id,
+          record.view.state === "pending" ? this.clock() + 5 : null,
+        ],
+      );
       await this.audit(
         client,
         scope,
@@ -533,6 +573,15 @@ export class PostgresPayments implements PaymentStore {
     request: string,
     result: ProviderPayment | null,
   ) {
+    return this.completeCheck(scope, id, request, result);
+  }
+  private async completeCheck(
+    scope: PaymentContext & { actor?: ControlIdentity },
+    id: string,
+    request: string,
+    result: ProviderPayment | null,
+    generation?: string,
+  ) {
     return this.transaction(async (client) => {
       const row = await this.row(client, scope, id),
         record = this.record(scope, row);
@@ -554,10 +603,38 @@ export class PostgresPayments implements PaymentStore {
         }
         await this.save(client, scope, record);
       }
+      const failures = result ? 0 : Math.min(row.auto_failures + 1, 10);
+      const observed =
+        (result || failures >= 10) && generation !== undefined
+          ? BigInt(generation) > BigInt(row.auto_observed_generation)
+            ? generation
+            : row.auto_observed_generation
+          : row.auto_observed_generation;
+      const outstandingCallback =
+        BigInt(row.callback_generation) > BigInt(observed);
       await client.query(
-        `UPDATE servinexa_payments SET check_claim=NULL,check_until=NULL
+        `UPDATE servinexa_payments SET check_claim=NULL,check_until=NULL,auto_check_at=$4,
+        auto_observed_generation=$5,auto_failures=$6
         WHERE tenant_id=$1 AND application_id=$2 AND id=$3`,
-        [...this.keys(scope), id],
+        [
+          ...this.keys(scope),
+          id,
+          ["pending", "unknown"].includes(record.view.state) &&
+          failures < 10 &&
+          (outstandingCallback || row.auto_poll_count < 24)
+            ? this.clock() +
+              (generation !== undefined &&
+              generation !== row.callback_generation
+                ? 0
+                : Math.min(
+                    900,
+                    (result ? 5 : 15) *
+                      2 ** Math.min(result ? row.auto_poll_count : failures, 7),
+                  ))
+            : null,
+          observed,
+          failures,
+        ],
       );
       await client.query(
         `UPDATE servinexa_payment_checks SET state=$4
@@ -572,15 +649,420 @@ export class PostgresPayments implements PaymentStore {
           ? "payment.verify." + record.view.state
           : "payment.verify.unavailable",
       );
+      if (!result && failures >= 10)
+        await this.audit(client, scope, id, "payment.verify.automatic_paused");
       return record.view;
     });
   }
-  async callback(providerId: string) {
-    const hash = this.protection.hash(["provider", "makuta.uat", providerId]);
-    await this.pool.query(
-      `UPDATE servinexa_payments SET callback_received=true
-      WHERE provider_namespace='makuta.uat' AND provider_id_hash=$1 AND callback_received=false`,
-      [hash],
+  private async automaticAuthority(client: PoolClient, scope: PaymentContext) {
+    const now = this.clock();
+    if (
+      !Number.isFinite(now) ||
+      now < scope.route.approved_at ||
+      now >= scope.route.view.expires_at
+    )
+      return false;
+    const application = (
+      await client.query(
+        "SELECT document FROM studio_applications WHERE tenant_id=$1 AND id=$2 FOR SHARE",
+        this.keys(scope),
+      )
+    ).rows[0];
+    if (!application) return false;
+    const document = JSON.parse(application.document) as StudioApplication;
+    return (
+      applicationEnvironment(document) === "sandbox" &&
+      document.status !== "archived" &&
+      availabilityOf(document).state === "active"
     );
+  }
+  async claimAutomatic(
+    route: RegisteredPaymentRoute,
+  ): Promise<AutomaticPaymentClaim | null> {
+    const scope = { route, application_id: route.application_id };
+    return this.transaction(async (client) => {
+      if (!(await this.automaticAuthority(client, scope))) return null;
+      await client.query(
+        "SELECT pg_advisory_xact_lock(hashtextextended($1,770621))",
+        [JSON.stringify(this.keys(scope))],
+      );
+      const row = (
+        await client.query<PaymentRow>(
+          `SELECT * FROM servinexa_payments
+        WHERE tenant_id=$1 AND application_id=$2 AND connection_id=$3 AND binding=$4
+        AND state IN ('unknown','pending') AND auto_check_at<=$5
+        AND (check_claim IS NULL OR check_until<=$5)
+        ORDER BY (callback_generation>auto_observed_generation) DESC,auto_check_at,id LIMIT 1 FOR UPDATE SKIP LOCKED`,
+          [...this.keys(scope), route.view.id, route.binding, this.clock()],
+        )
+      ).rows[0];
+      if (!row) return null;
+      const record = this.record(scope, row);
+      const providerId =
+        record.view.provider_transaction_id ?? record.automation?.candidate_id;
+      const outstandingCallback =
+        BigInt(row.callback_generation) > BigInt(row.auto_observed_generation);
+      if (!providerId || (!outstandingCallback && row.auto_poll_count >= 24)) {
+        await client.query(
+          "UPDATE servinexa_payments SET auto_check_at=NULL WHERE tenant_id=$1 AND application_id=$2 AND id=$3",
+          [...this.keys(scope), row.id],
+        );
+        return null;
+      }
+      try {
+        await this.budget(client, scope, false, true, !outstandingCallback);
+      } catch (error) {
+        if (
+          !(error instanceof ControlRejected) ||
+          error.code !== "PAYMENT_TEST_LIMIT"
+        )
+          throw error;
+        const now = this.clock(),
+          day = Math.floor(now / 86400);
+        const budget = (
+          await client.query(
+            "SELECT day,day_count FROM servinexa_payment_auto_budgets WHERE tenant_id=$1 AND application_id=$2",
+            this.keys(scope),
+          )
+        ).rows[0];
+        const next =
+          Number(budget?.day) === day &&
+          Number(budget?.day_count) >= (outstandingCallback ? 100 : 80)
+            ? (day + 1) * 86400
+            : (Math.floor(now / 60) + 1) * 60;
+        await client.query(
+          "UPDATE servinexa_payments SET auto_check_at=$4 WHERE tenant_id=$1 AND application_id=$2 AND id=$3",
+          [...this.keys(scope), row.id, next],
+        );
+        return null;
+      }
+      if (row.check_claim)
+        await client.query(
+          "UPDATE servinexa_payment_checks SET state='failed' WHERE tenant_id=$1 AND application_id=$2 AND request_id=$3 AND state='started'",
+          [...this.keys(scope), row.check_claim],
+        );
+      const request = identifier();
+      await client.query(
+        `UPDATE servinexa_payments SET check_claim=$4,check_until=$5,auto_check_at=$5,
+        auto_poll_count=CASE WHEN callback_generation<=auto_observed_generation THEN least(auto_poll_count+1,24) ELSE auto_poll_count END
+        WHERE tenant_id=$1 AND application_id=$2 AND id=$3`,
+        [...this.keys(scope), row.id, request, this.clock() + 30],
+      );
+      await this.audit(
+        client,
+        scope,
+        row.id,
+        "payment.verify.automatic_requested",
+      );
+      return {
+        scope,
+        record,
+        request_id: request,
+        provider_id: providerId,
+        callback_generation: row.callback_generation,
+      };
+    });
+  }
+  async assertAutomaticDispatch(claim: AutomaticPaymentClaim) {
+    await this.transaction(async (client) => {
+      if (!(await this.automaticAuthority(client, claim.scope)))
+        throw new ControlRejected(403, "PAYMENT_ROUTE_EXPIRED");
+      const row = await this.row(client, claim.scope, claim.record.view.id);
+      if (
+        row.check_claim !== claim.request_id ||
+        (row.check_until ?? 0) <= this.clock()
+      )
+        throw new ControlRejected(409, "PAYMENT_OPERATION_SUPERSEDED");
+    });
+  }
+  finishAutomatic(
+    claim: AutomaticPaymentClaim,
+    result: ProviderPayment | null,
+  ) {
+    return this.completeCheck(
+      claim.scope,
+      claim.record.view.id,
+      claim.request_id,
+      result,
+      claim.callback_generation,
+    );
+  }
+  async callback(
+    providerId: string,
+    routes: readonly RegisteredPaymentRoute[] = [],
+    reference?: string,
+  ) {
+    await this.transaction((client) =>
+      this.recordCallback(client, providerId, routes, reference),
+    );
+  }
+  private async recordCallback(
+    client: PoolClient,
+    providerId: string,
+    routes: readonly RegisteredPaymentRoute[],
+    reference?: string,
+  ) {
+    const hash = this.protection.hash(["provider", "makuta.uat", providerId]);
+    const rows = (
+      await client.query<PaymentRow>(
+        `SELECT * FROM servinexa_payments WHERE provider_namespace='makuta.uat'
+        AND (provider_id_hash=$1 OR (id=$2 AND provider_id_hash IS NULL AND state='unknown'))
+        LIMIT 2 FOR UPDATE`,
+        [hash, reference ?? null],
+      )
+    ).rows;
+    if (rows.length !== 1) {
+      if (!rows.length && reference === undefined) {
+        const route = routes.find(
+          (entry) =>
+            entry.view.mode === "servinexa_makuta" &&
+            entry.provider.lookupReference,
+        );
+        if (route)
+          await this.enqueueCallbackLookup(client, route, providerId, routes);
+      }
+      return;
+    }
+    const row = rows[0]!;
+    if (reference !== undefined && reference !== row.id) return;
+    const route = routes.find(
+      (entry) =>
+        entry.tenant_id === row.tenant_id &&
+        entry.application_id === row.application_id &&
+        entry.view.id === row.connection_id &&
+        entry.view.mode === "servinexa_makuta" &&
+        entry.binding === row.binding,
+    );
+    if (!route) {
+      await client.query(
+        "UPDATE servinexa_payments SET callback_received=true WHERE tenant_id=$1 AND application_id=$2 AND id=$3",
+        [row.tenant_id, row.application_id, row.id],
+      );
+      return;
+    }
+    const scope = { route, application_id: route.application_id };
+    const record = this.record(scope, row);
+    const candidate =
+      record.view.provider_transaction_id ?? record.automation?.candidate_id;
+    if (candidate && candidate !== providerId) return;
+    const pending = ["pending", "unknown"].includes(record.view.state);
+    if (pending) record.automation = { candidate_id: providerId };
+    record.view.callback_received = true;
+    await this.save(client, scope, record);
+    await client.query(
+      `UPDATE servinexa_payments SET callback_received=true,callback_generation=callback_generation+1,auto_failures=0,
+        auto_check_at=CASE WHEN $4 THEN $5 ELSE auto_check_at END
+        WHERE tenant_id=$1 AND application_id=$2 AND id=$3`,
+      [...this.keys(scope), row.id, pending, this.clock()],
+    );
+    if (!row.callback_received)
+      await this.audit(client, scope, row.id, "payment.callback.received");
+  }
+  private callbackAad(binding: string, hash: string) {
+    return ["payments.callback.v2", binding, hash];
+  }
+  private async enqueueCallbackLookup(
+    client: PoolClient,
+    route: RegisteredPaymentRoute,
+    providerId: string,
+    routes: readonly RegisteredPaymentRoute[],
+  ) {
+    const binding = route.provider.binding,
+      now = this.clock();
+    const hash = this.protection.hash(["callback.lookup", binding, providerId]);
+    await client.query(
+      "SELECT pg_advisory_xact_lock(hashtextextended($1,770622))",
+      [binding],
+    );
+    await client.query(
+      `DELETE FROM servinexa_payment_callback_jobs WHERE (binding,id_hash) IN
+      (SELECT binding,id_hash FROM servinexa_payment_callback_jobs WHERE binding=$1 AND completed_at<$2 LIMIT 100)`,
+      [binding, now - 86400],
+    );
+    const previous = (
+      await client.query(
+        "SELECT * FROM servinexa_payment_callback_jobs WHERE binding=$1 AND id_hash=$2 FOR UPDATE",
+        [binding, hash],
+      )
+    ).rows[0];
+    if (previous && !previous.failed) {
+      if (previous.completed_at !== null) {
+        const cached = this.protection.open<{ reference?: string }>(
+          this.callbackAad(binding, hash),
+          previous.payload,
+        );
+        if (paymentId(cached.reference))
+          await this.recordCallback(
+            client,
+            providerId,
+            routes,
+            cached.reference,
+          );
+      } else {
+        await client.query(
+          "UPDATE servinexa_payment_callback_jobs SET generation=generation+1,next_attempt_at=least(next_attempt_at,$3) WHERE binding=$1 AND id_hash=$2",
+          [binding, hash, now],
+        );
+      }
+      return;
+    }
+    if (
+      Number(
+        (
+          await client.query(
+            "SELECT count(*) n FROM servinexa_payment_callback_jobs WHERE binding=$1 AND completed_at IS NULL",
+            [binding],
+          )
+        ).rows[0].n,
+      ) >= 1000
+    )
+      throw new ControlRejected(503, "PAYMENT_CALLBACK_BUSY");
+    await client.query(
+      `INSERT INTO servinexa_payment_callback_jobs(binding,id_hash,payload,received_at,next_attempt_at)
+      VALUES($1,$2,$3,$4,$4) ON CONFLICT(binding,id_hash) DO UPDATE SET
+      completed_at=NULL,failed=false,attempts=0,next_attempt_at=EXCLUDED.next_attempt_at,
+      generation=servinexa_payment_callback_jobs.generation+1
+      WHERE servinexa_payment_callback_jobs.failed`,
+      [
+        binding,
+        hash,
+        this.protection.seal(this.callbackAad(binding, hash), {
+          provider_id: providerId,
+        }),
+        now,
+      ],
+    );
+  }
+  async claimCallbackLookup(
+    route: RegisteredPaymentRoute,
+  ): Promise<AutomaticCallbackClaim | null> {
+    if (
+      route.view.mode !== "servinexa_makuta" ||
+      !route.provider.lookupReference
+    )
+      return null;
+    const binding = route.provider.binding;
+    return this.transaction(async (client) => {
+      const now = this.clock();
+      if (now < route.approved_at || now >= route.view.expires_at) return null;
+      const job = (
+        await client.query(
+          `SELECT * FROM servinexa_payment_callback_jobs WHERE binding=$1 AND completed_at IS NULL
+        AND next_attempt_at<=$2 AND (lease IS NULL OR lease_until<=$2)
+        ORDER BY attempts,next_attempt_at,id_hash LIMIT 1 FOR UPDATE SKIP LOCKED`,
+          [binding, now],
+        )
+      ).rows[0];
+      if (!job) return null;
+      const minute = Math.floor(now / 60),
+        day = Math.floor(now / 86400);
+      await client.query(
+        "INSERT INTO servinexa_payment_callback_budgets VALUES($1,$2,0,$3,0) ON CONFLICT DO NOTHING",
+        [binding, minute, day],
+      );
+      const budget = await client.query(
+        `UPDATE servinexa_payment_callback_budgets SET minute=$2,
+        minute_count=CASE WHEN minute=$2 THEN minute_count+1 ELSE 1 END,
+        day=$3,day_count=CASE WHEN day=$3 THEN day_count+1 ELSE 1 END
+        WHERE binding=$1 AND (minute<>$2 OR minute_count<10) AND (day<>$3 OR day_count<100)
+        RETURNING binding`,
+        [binding, minute, day],
+      );
+      if (!budget.rowCount) {
+        const used = (
+          await client.query(
+            "SELECT day,day_count FROM servinexa_payment_callback_budgets WHERE binding=$1",
+            [binding],
+          )
+        ).rows[0];
+        const next =
+          Number(used.day) === day && Number(used.day_count) >= 100
+            ? (day + 1) * 86400
+            : (minute + 1) * 60;
+        await client.query(
+          "UPDATE servinexa_payment_callback_jobs SET next_attempt_at=$3 WHERE binding=$1 AND id_hash=$2",
+          [binding, job.id_hash, next],
+        );
+        return null;
+      }
+      const request = identifier();
+      const input = this.protection.open<{ provider_id: string }>(
+        this.callbackAad(binding, job.id_hash),
+        job.payload,
+      );
+      await client.query(
+        `UPDATE servinexa_payment_callback_jobs SET lease=$3,lease_until=$4,
+        next_attempt_at=$4,attempts=least(attempts+1,10) WHERE binding=$1 AND id_hash=$2`,
+        [binding, job.id_hash, request, now + 30],
+      );
+      return {
+        route,
+        id_hash: job.id_hash as string,
+        provider_id: input.provider_id,
+        request_id: request,
+        generation: String(job.generation),
+      };
+    });
+  }
+  async assertCallbackLookup(claim: AutomaticCallbackClaim) {
+    await this.transaction(async (client) => {
+      const now = this.clock();
+      if (now < claim.route.approved_at || now >= claim.route.view.expires_at)
+        throw new ControlRejected(403, "PAYMENT_ROUTE_EXPIRED");
+      const job = (
+        await client.query(
+          "SELECT lease,lease_until FROM servinexa_payment_callback_jobs WHERE binding=$1 AND id_hash=$2",
+          [claim.route.provider.binding, claim.id_hash],
+        )
+      ).rows[0];
+      if (
+        !job ||
+        job.lease !== claim.request_id ||
+        Number(job.lease_until) <= now
+      )
+        throw new ControlRejected(409, "PAYMENT_OPERATION_SUPERSEDED");
+    });
+  }
+  async finishCallbackLookup(
+    claim: AutomaticCallbackClaim,
+    reference: string | null,
+    routes: readonly RegisteredPaymentRoute[],
+  ) {
+    await this.transaction(async (client) => {
+      const binding = claim.route.provider.binding;
+      const job = (
+        await client.query(
+          "SELECT * FROM servinexa_payment_callback_jobs WHERE binding=$1 AND id_hash=$2 FOR UPDATE",
+          [binding, claim.id_hash],
+        )
+      ).rows[0];
+      if (!job || job.lease !== claim.request_id) return;
+      const valid = paymentId(reference);
+      const newer = String(job.generation) !== claim.generation;
+      const exhausted = !valid && Number(job.attempts) >= 10 && !newer;
+      if (valid)
+        await this.recordCallback(client, claim.provider_id, routes, reference);
+      await client.query(
+        `UPDATE servinexa_payment_callback_jobs SET lease=NULL,lease_until=NULL,completed_at=$3,
+        next_attempt_at=$4,failed=$5,payload=$6,attempts=$7 WHERE binding=$1 AND id_hash=$2`,
+        [
+          binding,
+          claim.id_hash,
+          valid || exhausted ? this.clock() : null,
+          newer
+            ? this.clock()
+            : this.clock() +
+              Math.min(3600, 15 * 2 ** Math.min(Number(job.attempts), 8)),
+          exhausted,
+          valid
+            ? this.protection.seal(this.callbackAad(binding, claim.id_hash), {
+                provider_id: claim.provider_id,
+                reference,
+              })
+            : job.payload,
+          newer && !valid ? 0 : Number(job.attempts),
+        ],
+      );
+    });
   }
 }

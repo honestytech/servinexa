@@ -7,12 +7,12 @@ import {
 } from "@servinexa/contracts";
 import { ControlRejected, requireRole } from "../application/control-policy.js";
 import type { PaymentService } from "../application/payment-service.js";
-import { paymentOpaque } from "../application/payments.js";
+import { paymentId, paymentOpaque } from "../application/payments.js";
 
 export interface PaymentCallbacks {
   addresses: readonly string[];
   proxy_addresses: readonly string[];
-  record: (id: string) => Promise<void>;
+  record: (id: string, reference?: string) => Promise<void>;
 }
 export function registerPayments(
   app: FastifyInstance,
@@ -51,11 +51,23 @@ export function registerPayments(
     };
     const query = request.query as Record<string, unknown>;
     if (
-      Object.keys(query).some((key) => key !== "cursor") ||
+      Object.keys(query).some(
+        (key) => !["cursor", "request_id"].includes(key),
+      ) ||
+      (query.request_id !== undefined &&
+        (!paymentId(query.request_id) || query.cursor !== undefined)) ||
       (query.cursor !== undefined &&
         (typeof query.cursor !== "string" || query.cursor.length > 256))
     )
       throw new ControlRejected(422, "INVALID_PAGINATION");
+    if (query.request_id !== undefined)
+      return service.page(
+        actor(request),
+        appId,
+        connectionId,
+        undefined,
+        query.request_id as string,
+      );
     return service.page(
       actor(request),
       appId,
@@ -113,12 +125,10 @@ export function registerPaymentPublicRoutes(
 ) {
   app.get(MAKUTA_UAT_RETURN_PATH, (request, reply) => {
     const french = /^fr\b/i.test(request.headers["accept-language"] ?? "");
-    const title = french
-      ? "Paiement à vérifier"
-      : "Payment requires verification";
+    const title = french ? "Paiement en cours" : "Payment processing";
     const message = french
-      ? "Ce retour du navigateur ne confirme pas le paiement. Revenez dans votre conversation ; le statut doit être vérifié auprès du prestataire."
-      : "This browser return does not confirm payment. Return to your conversation; the status must be verified with the payment provider.";
+      ? "Ce retour du navigateur ne confirme pas le paiement. Le résultat est vérifié automatiquement auprès du prestataire. Revenez dans votre conversation pour consulter le statut."
+      : "This browser return does not confirm payment. The result is checked automatically with the payment provider. Return to your conversation for the status.";
     return reply
       .type("text/html; charset=utf-8")
       .header("Cache-Control", "no-store")
@@ -147,8 +157,11 @@ export function registerPaymentPublicRoutes(
       typeof body === "object" &&
       !Array.isArray(body) &&
       paymentOpaque(body.txnId)
-    )
-      await callbacks.record(body.txnId);
+    ) {
+      if (paymentId(body.thirdPartyReference))
+        await callbacks.record(body.txnId, body.thirdPartyReference);
+      else await callbacks.record(body.txnId);
+    }
     return { acknowledged: true };
   });
 }

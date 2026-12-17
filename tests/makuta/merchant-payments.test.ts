@@ -51,6 +51,8 @@ const reply = (change: Record<string, unknown> = {}) => ({
       minor_unit_exponent: 2,
       fee_mode: "DEDUCT",
       amount_debited_minor: input().amount_minor,
+      fee_minor: "0",
+      amount_credited_minor: input().amount_minor,
       state: "paid",
       checkout_url: "https://checkout.merchant.example/session/1",
       otp: "never-return-this",
@@ -173,6 +175,40 @@ describe("merchant-owned API payment route", () => {
     await expect(
       provider.create(prepared, merchantInput, "reference", async () => {}),
     ).resolves.toMatchObject({ state: "pending" });
+  });
+  it.each([
+    { fee_minor: undefined },
+    { amount_credited_minor: undefined },
+    { fee_minor: "-1" },
+    { fee_minor: "0.01" },
+    { fee_minor: "1" },
+    { amount_credited_minor: "999999999999999998" },
+    { fee_minor: "1000000000000000000", amount_credited_minor: "0" },
+  ])("rejects unverifiable merchant deductions: %j", async (change) => {
+    const provider = new MerchantPaymentProvider(route, () => 1100, {
+      request: vi.fn(async () => reply(change)),
+    });
+    await expect(
+      provider.verify("merchant-txn", input(), "reference", async () => {}),
+    ).rejects.toThrow("deductions");
+  });
+  it("verifies merchant fee and net amounts without losing large integer precision", async () => {
+    const provider = new MerchantPaymentProvider(route, () => 1100, {
+      request: vi.fn(async () =>
+        reply({
+          fee_minor: "123",
+          amount_credited_minor: "999999999999999876",
+        }),
+      ),
+    });
+    expect(
+      await provider.verify(
+        "merchant-txn",
+        input(),
+        "reference",
+        async () => {},
+      ),
+    ).toMatchObject({ state: "paid" });
   });
   it.each(["before_create", "after_authorize"])(
     "proves no dispatch when approval expires %s",

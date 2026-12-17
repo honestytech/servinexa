@@ -606,8 +606,29 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
     ...(commercialOnboarding ? { commercialOnboarding } : {}),
   });
   app.addHook("onReady", () => verifyProductionActivationSchemas(pool, config));
-  if (config.makuta)
-    app.addHook("onReady", () => verifyPaymentSchema(pool, config.executionKey));
+  if (payments) {
+    let timer: ReturnType<typeof setInterval> | undefined;
+    let cycle: Promise<unknown> | undefined;
+    app.addHook("onReady", async () => {
+      await verifyPaymentSchema(pool, config.executionKey);
+      timer = setInterval(() => {
+        if (cycle) return;
+        cycle = payments.worker
+          .runOnce()
+          .catch(() =>
+            console.error("Payment verification worker failed; durable work retained"),
+          )
+          .finally(() => {
+            cycle = undefined;
+          });
+      }, 2000);
+      timer.unref();
+    });
+    app.addHook("onClose", async () => {
+      if (timer) clearInterval(timer);
+      await cycle;
+    });
+  }
   if (config.sandboxHttp)
     app.addHook("onReady", () =>
       verifySandboxHttpSchema(pool, config.sandboxHttp!.key),

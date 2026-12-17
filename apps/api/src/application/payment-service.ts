@@ -25,14 +25,17 @@ export interface RegisteredPaymentRoute {
   binding: string;
   provider: PaymentProvider;
 }
-export interface PaymentScope {
-  actor: ControlIdentity;
+export interface PaymentContext {
   application_id: string;
   route: RegisteredPaymentRoute;
+}
+export interface PaymentScope extends PaymentContext {
+  actor: ControlIdentity;
 }
 export interface PaymentRecord {
   input: CreatePayment;
   view: PaymentView;
+  automation?: { candidate_id: string };
 }
 export interface PaymentStore {
   authorize(actor: ControlIdentity, application: string): Promise<void>;
@@ -41,7 +44,11 @@ export interface PaymentStore {
     id: string,
     check?: string,
   ): Promise<void>;
-  page(scope: PaymentScope, cursor?: string): Promise<PaymentPage>;
+  page(
+    scope: PaymentScope,
+    cursor?: string,
+    request?: string,
+  ): Promise<PaymentPage>;
   claim(
     scope: PaymentScope,
     input: CreatePayment,
@@ -115,8 +122,11 @@ export class PaymentService {
     app: string,
     connection: string,
     cursor?: string,
+    request?: string,
   ) {
-    return this.store.page(this.scope(actor, app, connection), cursor);
+    if (request !== undefined && (!paymentId(request) || cursor !== undefined))
+      throw new ControlRejected(422, "INVALID_PAGINATION");
+    return this.store.page(this.scope(actor, app, connection), cursor, request);
   }
   async create(
     actor: ControlIdentity,

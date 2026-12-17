@@ -87,6 +87,24 @@ describe("authenticated UAT payment HTTP composition", () => {
         undefined,
       );
       expect(
+        (await app.inject({ url: root + "?request_id=" + paymentId, headers }))
+          .statusCode,
+      ).toBe(200);
+      expect(page).toHaveBeenLastCalledWith(
+        identity,
+        appId,
+        connectionId,
+        undefined,
+        paymentId,
+      );
+      for (const query of [
+        "request_id=invalid",
+        "request_id=" + paymentId + "&cursor=opaque",
+      ])
+        expect(
+          (await app.inject({ url: root + "?" + query, headers })).statusCode,
+        ).toBe(422);
+      expect(
         (await app.inject({ url: root + "?tenant_id=other", headers }))
           .statusCode,
       ).toBe(422);
@@ -183,6 +201,86 @@ describe("authenticated UAT payment HTTP composition", () => {
           })
         ).body,
       ).toContain("ne confirme pas");
+    } finally {
+      await app.close();
+    }
+  });
+  it("does not acknowledge a callback when durable handoff fails", async () => {
+    const app = createApp(control, {
+      payments: {} as PaymentService,
+      paymentCallbacks: {
+        addresses: ["8.8.8.8"],
+        proxy_addresses: ["127.0.0.1"],
+        record: vi.fn(async () => {
+          throw new ControlRejected(503, "PAYMENT_CALLBACK_BUSY");
+        }),
+      },
+    });
+    try {
+      expect(
+        (
+          await app.inject({
+            method: "POST",
+            url: MAKUTA_UAT_CALLBACK_PATH,
+            headers: { "x-servinexa-payment-source-ip": "8.8.8.8" },
+            payload: { txnId: "synthetic-txn" },
+          })
+        ).statusCode,
+      ).toBe(503);
+    } finally {
+      await app.close();
+    }
+  });
+  it("durably hands off a bounded callback reference without trusting customer-supplied scope", async () => {
+    const record = vi.fn(async () => {});
+    const app = createApp(control, {
+      payments: {} as PaymentService,
+      paymentCallbacks: {
+        addresses: ["8.8.8.8"],
+        proxy_addresses: ["127.0.0.1"],
+        record,
+      },
+    });
+    const callback = (payload: Record<string, unknown>) =>
+      app.inject({
+        method: "POST",
+        url: MAKUTA_UAT_CALLBACK_PATH,
+        headers: { "x-servinexa-payment-source-ip": "8.8.8.8" },
+        payload,
+      });
+    try {
+      expect(
+        (
+          await callback({
+            txnId: "synthetic-txn",
+            thirdPartyReference: paymentId,
+            tenant_id: "attacker",
+            state: "TS",
+            amount: "do-not-store",
+          })
+        ).statusCode,
+      ).toBe(200);
+      expect(record).toHaveBeenCalledExactlyOnceWith(
+        "synthetic-txn",
+        paymentId,
+      );
+      for (const reference of [
+        "../other",
+        "",
+        "a".repeat(33),
+        "a".repeat(32) + "\n",
+      ]) {
+        await callback({
+          txnId: "synthetic-txn",
+          thirdPartyReference: reference,
+        });
+      }
+      expect(record).toHaveBeenCalledTimes(5);
+      expect(record).toHaveBeenLastCalledWith("synthetic-txn");
+      expect(
+        (await callback({ txnId: "synthetic-txn", data: "x".repeat(2048) }))
+          .statusCode,
+      ).toBe(413);
     } finally {
       await app.close();
     }

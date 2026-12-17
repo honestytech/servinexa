@@ -729,6 +729,206 @@ describe("native MAKUTA adapter", () => {
   });
 });
 
+describe("native orphan callback reference lookup", () => {
+  const serverReference = "abcdef0123456789".repeat(2);
+
+  it.each([
+    {
+      profile: "dedicated_uat",
+      auth: "https://auth-dev-pg.makuta.cash",
+      gateway: "https://dev-pg.makuta.cash",
+    },
+    {
+      profile: "shared_gateway_dev_scope",
+      auth: "https://auth-pg.makuta.cash",
+      gateway: "https://pg.makuta.cash",
+    },
+  ] as const)(
+    "returns only the server reference through signed, authorized $profile GET",
+    async ({ profile, auth, gateway }) => {
+      const { provider, calls } = fixture(
+        reply(
+          response({
+            thirdPartyReference: serverReference,
+            amount: "not-used-to-settle",
+            status: "not-used-to-settle",
+          }),
+        ),
+        () => now,
+        { ...account, endpoint_profile: profile },
+      );
+      const authorize = vi.fn(async () => {
+        expect(calls).toHaveLength(1);
+        expect(calls[0]!.request.url).toBe(auth + "/oauth2/token");
+      });
+      expect(await provider.lookupReference(providerId, authorize)).toBe(
+        serverReference,
+      );
+      expect(authorize).toHaveBeenCalledOnce();
+      expect(calls).toHaveLength(2);
+      expect(Buffer.from(calls[0]!.request.body).toString()).toBe(
+        "grant_type=client_credentials&scope=dev%2Ftxn",
+      );
+      const lookup = calls[1]!;
+      const path = "/api/transactions/opaque%3Atxn-1";
+      expect(lookup.request.url).toBe(gateway + path);
+      expect(lookup.request.method).toBe("GET");
+      expect(lookup.request.body).toHaveLength(0);
+      expect(lookup.request.headers.authorization).toBe(
+        "Bearer synthetic-token",
+      );
+      expect(lookup.request.headers["x-extension"]).toBe(account.extension);
+      expect(lookup.policy.addresses).toEqual(["1.1.1.1"]);
+      expect(lookup.signal).toBe(calls[0]!.signal);
+      expect(lookup.limit).toBe(65536);
+      expect(
+        verify(
+          "sha256",
+          Buffer.from(path),
+          {
+            key: keys.publicKey,
+            padding: constants.RSA_PKCS1_PADDING,
+          },
+          Buffer.from(lookup.request.headers["x-signature"]!, "base64"),
+        ),
+      ).toBe(true);
+    },
+  );
+
+  it.each([
+    undefined,
+    null,
+    "",
+    "a".repeat(31),
+    "a".repeat(33),
+    "A".repeat(32),
+    "g".repeat(32),
+    "a".repeat(32) + "\n",
+    "immutable-reference",
+    123,
+    {},
+  ])(
+    "rejects malformed or non-server references (%j)",
+    async (thirdPartyReference) => {
+      const { provider, calls } = fixture(
+        reply(response({ thirdPartyReference })),
+      );
+      await expect(
+        provider.lookupReference(providerId, async () => {}),
+      ).rejects.toThrow(/^Payment provider outcome unknown$/);
+      expect(calls).toHaveLength(2);
+      expect(calls[1]!.request.method).toBe("GET");
+    },
+  );
+
+  it.each([undefined, "different-provider-id"])(
+    "rejects a response for a different or missing transaction ID (%j)",
+    async (id) => {
+      const { provider } = fixture(
+        reply(
+          response({
+            id,
+            thirdPartyReference: serverReference,
+          }),
+        ),
+      );
+      await expect(
+        provider.lookupReference(providerId, async () => {}),
+      ).rejects.toThrow(/^Payment provider outcome unknown$/);
+    },
+  );
+
+  it.each(["", "../transaction", "opaque:txn-1\n"])(
+    "rejects malformed callback transaction IDs before OAuth (%j)",
+    async (id) => {
+      const { provider, calls } = fixture();
+      const authorize = vi.fn(async () => {});
+      await expect(provider.lookupReference(id, authorize)).rejects.toThrow(
+        /^Payment provider outcome unknown$/,
+      );
+      expect(calls).toHaveLength(0);
+      expect(authorize).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([now - 61, now + 60])(
+    "does not dispatch outside approved windows (%s)",
+    async (time) => {
+      const { provider, calls } = fixture(undefined, () => time);
+      const authorize = vi.fn(async () => {});
+      await expect(
+        provider.lookupReference(providerId, authorize),
+      ).rejects.toThrow(/^Payment provider outcome unknown$/);
+      expect(calls).toHaveLength(0);
+      expect(authorize).not.toHaveBeenCalled();
+    },
+  );
+
+  it("withholds GET when post-OAuth authorization fails", async () => {
+    const { provider, calls } = fixture();
+    const authorize = vi.fn(async () => {
+      expect(calls).toHaveLength(1);
+      throw new Error("Untrusted authorization detail");
+    });
+    await expect(
+      provider.lookupReference(providerId, authorize),
+    ).rejects.toThrow(/^Payment provider outcome unknown$/);
+    expect(authorize).toHaveBeenCalledOnce();
+    expect(calls).toHaveLength(1);
+  });
+
+  it("rechecks approval expiry after authorization and before GET", async () => {
+    let time = now;
+    const { provider, calls } = fixture(undefined, () => time);
+    await expect(
+      provider.lookupReference(providerId, async () => {
+        time += 60;
+      }),
+    ).rejects.toThrow(/^Payment provider outcome unknown$/);
+    expect(calls).toHaveLength(1);
+  });
+
+  it.each([
+    reply(response({ thirdPartyReference: serverReference }), 302),
+    reply(" ".repeat(65537)),
+    reply('{"id":"a","id":"b"}'),
+  ])(
+    "rejects redirects, oversized and ambiguous lookup responses",
+    async (output) => {
+      const { provider, calls } = fixture(output);
+      await expect(
+        provider.lookupReference(providerId, async () => {}),
+      ).rejects.toThrow(/^Payment provider outcome unknown$/);
+      expect(calls).toHaveLength(2);
+    },
+  );
+
+  it("bounds OAuth and lookup with one 15-second deadline without retry", async () => {
+    vi.useFakeTimers();
+    try {
+      const { provider, calls, transport } = fixture();
+      const request = transport.request.bind(transport);
+      transport.request = async (...args) => {
+        const result = await request(...args);
+        if (args[1].method === "GET") return new Promise<HttpReply>(() => {});
+        return result;
+      };
+      const result = provider
+        .lookupReference(providerId, async () => {})
+        .catch((error: unknown) => error);
+      await vi.advanceTimersByTimeAsync(15000);
+      expect(await result).toMatchObject({
+        message: "Payment provider outcome unknown",
+      });
+      expect(calls).toHaveLength(2);
+      expect(calls[1]!.signal).toBe(calls[0]!.signal);
+      expect(calls[1]!.signal.aborted).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe("payment wire validation", () => {
   it("preserves numeric response lexemes and rejects duplicate/deep/non-object JSON", () => {
     expect(

@@ -24,7 +24,7 @@ try {
   await provisionPaymentSchema(
     pool,
     config.executionKey,
-    "payments-additive-uat-v1",
+    "payments-additive-uat-v2",
   );
   console.log(JSON.stringify({ event: "servinexa.payments_schema_verified" }));
 } catch {

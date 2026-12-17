@@ -11,6 +11,7 @@ import {
   PaymentNotDispatched,
   paymentDecimal,
   paymentInput,
+  paymentId,
   paymentMinor,
   paymentOpaque,
   paymentText,
@@ -435,23 +436,12 @@ export class MakutaProvider implements PaymentProvider {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 15000);
     try {
-      this.#current();
       this.#amount(input);
-      if (!paymentOpaque(id) || !paymentOpaque(reference)) throw failure();
-      const token = await this.#token("txn", controller.signal);
-      const path = "/api/transactions/" + encodeURIComponent(id);
-      const headers = this.#headers(token, Buffer.from(path));
-      await authorize?.();
-      const response = await this.#request(
-        this.#gateway,
-        {
-          url: this.#gateway.origin + path,
-          method: "GET",
-          headers,
-          body: Buffer.alloc(0),
-        },
+      if (!paymentOpaque(reference)) throw failure();
+      const response = await this.#transaction(
+        id,
+        authorize,
         controller.signal,
-        [200],
       );
       return this.#response(response, input, reference, false, id);
     } catch {
@@ -459,5 +449,52 @@ export class MakutaProvider implements PaymentProvider {
     } finally {
       clearTimeout(timeout);
     }
+  }
+
+  async lookupReference(
+    id: string,
+    authorize: () => Promise<void>,
+  ): Promise<string> {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 15000);
+    try {
+      if (typeof authorize !== "function") throw failure();
+      const response = await this.#transaction(
+        id,
+        authorize,
+        controller.signal,
+      );
+      if (response.id !== id || !paymentId(response.thirdPartyReference))
+        throw failure();
+      return response.thirdPartyReference;
+    } catch {
+      throw failure();
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
+  async #transaction(
+    id: string,
+    authorize: (() => Promise<void>) | undefined,
+    signal: AbortSignal,
+  ): Promise<Record<string, unknown>> {
+    this.#current();
+    if (!paymentOpaque(id)) throw failure();
+    const token = await this.#token("txn", signal);
+    const path = "/api/transactions/" + encodeURIComponent(id);
+    const headers = this.#headers(token, Buffer.from(path));
+    await authorize?.();
+    return this.#request(
+      this.#gateway,
+      {
+        url: this.#gateway.origin + path,
+        method: "GET",
+        headers,
+        body: Buffer.alloc(0),
+      },
+      signal,
+      [200],
+    );
   }
 }

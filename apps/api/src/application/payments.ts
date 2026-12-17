@@ -100,6 +100,7 @@ export interface ProviderPayment {
 export interface PaymentProvider {
   readonly binding: string;
   readonly realm: string;
+  lookupReference?(id: string, authorize: () => Promise<void>): Promise<string>;
   prepare(input: CreatePayment, reference: string): PreparedPayment;
   create(
     prepared: PreparedPayment,

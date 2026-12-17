@@ -3,6 +3,9 @@
 The Applications / API actions surface has an optional, explicitly confirmed
 **UAT-only** payment panel. It is disabled by default. Configuration, saving,
 history reads, browser returns and callbacks never initiate a payment.
+After an explicitly confirmed initiation, payment status processing is automatic:
+MAKUTA handles customer acceptance or refusal, and Servinexa independently
+verifies the resulting provider status without a customer verification step.
 This module does not automatically connect existing WhatsApp carts, rental
 systems or workflow publications to payment initiation. The generic Runtime
 remains deterministic and has no provider I/O.
@@ -62,10 +65,10 @@ methods that require a customer interaction this integration does not implement.
 
 The native account can select one fixed `endpoint_profile`:
 
-| Profile | OAuth origin | Gateway origin | Scopes |
-| --- | --- | --- | --- |
-| `dedicated_uat` (default) | `https://auth-dev-pg.makuta.cash` | `https://dev-pg.makuta.cash` | `dev/ctob`, `dev/txn` |
-| `shared_gateway_dev_scope` (explicit) | `https://auth-pg.makuta.cash` | `https://pg.makuta.cash` | `dev/ctob`, `dev/txn` |
+| Profile                               | OAuth origin                      | Gateway origin               | Scopes                |
+| ------------------------------------- | --------------------------------- | ---------------------------- | --------------------- |
+| `dedicated_uat` (default)             | `https://auth-dev-pg.makuta.cash` | `https://dev-pg.makuta.cash` | `dev/ctob`, `dev/txn` |
+| `shared_gateway_dev_scope` (explicit) | `https://auth-pg.makuta.cash`     | `https://pg.makuta.cash`     | `dev/ctob`, `dev/txn` |
 
 The second profile accommodates provider-supplied shared gateway URLs. Neither
 the hostname nor a `dev/` scope proves that transactions cannot debit real funds.
@@ -79,6 +82,10 @@ installation, an approved operator separately runs `migrate:payments` with
 `SERVINEXA_MAKUTA_SCHEMA_APPROVED=$DEPLOY_ID`. The additive migration checks the
 existing deployment/key identity; startup and readiness reject absent, altered
 or differently keyed schema metadata. Startup never applies migrations.
+Schema v2 adds the durable verification schedule, separate read budgets and
+encrypted callback-discovery inbox. The original v1 SQL, digest, encryption key,
+payment payloads and references are preserved; an existing v1 installation
+requires the explicitly approved additive upgrade before running the new worker.
 This guide does not authorize deployment or change the accepted enabled features.
 
 ## Payment lifecycle and recovery
@@ -98,7 +105,7 @@ PKCS#1 v1.5 and Base64 in `X-Signature`. GET signs the endpoint path.
 `X-Extension` comes only from the platform account. Amounts retain exact minor
 units without conversion through a JavaScript floating-point number.
 
-Creation can establish only `pending`, never `paid`. Explicit authenticated
+Creation can establish only `pending`, never `paid`. Automatic authenticated
 verification must match provider reference, transaction ID, currency, gross
 amount, DEDUCT fees and customer debit. `TS` establishes paid; `TP` remains
 pending; `TF` records failure. A paid result never regresses. The merchant net
@@ -120,21 +127,56 @@ History and replay responses compute `retry_eligible` from the current
 business-reference slot, not the retained record's `not_sent` state alone;
 superseded attempts no longer offer Retry.
 Do not generate a new business reference to bypass an unknown attempt.
-MAKUTA has not supplied a reference-lookup/idempotency contract. Obtain a
-candidate transaction ID through provider reconciliation, then explicitly
-verify it. Callbacks cannot reliably recover an unknown creation.
+MAKUTA has not supplied creation idempotency or a lookup by business reference.
+An authenticated callback for a known transaction durably accelerates its
+status check; its claimed success/failure never establishes payment itself.
+If the create response was lost, a matching callback `thirdPartyReference`
+associates the candidate without marking it paid. If the callback contains only
+`txnId`, a bounded encrypted inbox first retrieves the server-generated
+reference through an authenticated, signed provider GET, then schedules the
+normal scoped amount/fee verification. Unknown or unrelated references are
+never assigned to an arbitrary customer.
+If both the create response and every callback are absent, there is no safe
+provider lookup key: the record remains `unknown`, with no fabricated result
+and no automatic financial re-submission.
 Changed account authority, credentials or endpoint profile cannot silently
 reconcile old records; preserve the approved configuration until outstanding
 payments have been reconciled.
 
-Calls are bounded to 10/minute and 100/day per application, 1,000 retained
-payments/application and 100 verification attempts/payment. The history endpoint
-returns 25 records/page, scoped accurate totals and authenticated keyset cursors.
-There is no automatic polling or retry worker.
-Replaying a running verification reports that it is still in progress.
-An expired, superseded or failed verification reports unavailable; an operator
-can then explicitly confirm a fresh verification request rather than receiving
-a stale payment state as a successful verification result.
+Explicit calls are bounded to 10/minute and 100/day per application, 1,000
+retained payments/application and 100 explicit verification attempts/payment.
+Automatic status reads use separate 10/minute, 100/day application budgets, so
+they cannot exhaust initiation capacity. Fallback polling uses at most
+8/minute and 80/day, reserving read capacity for callbacks; each payment has
+at most 24 fallback polls. A later callback can still schedule verification
+after polling stops or explicit verification reaches its lifetime cap.
+Ten consecutive unavailable reads pause that callback generation without
+claiming a payment result; a fresh provider callback automatically reactivates
+verification. This prevents permanently invalid hints from monopolizing reads.
+Orphan callback discovery has its own account-bound 10/minute, 100/day budget,
+at most 1,000 pending encrypted jobs and one-day completed-job deduplication.
+An orphan lookup also ends after ten failed attempts and can be reactivated
+by a fresh callback. Fresh jobs precede repeated failures; a full inbox rejects
+new work with 503 rather than acknowledging a hint that was not durably stored.
+No automatic read creates an unbounded per-request history table.
+
+The VM worker uses SQL leases, fencing, durable backoff and callback-generation
+watermarks. Restarts and duplicate callbacks do not lose work or resend
+creation. A callback arriving during a pending read schedules another check.
+Tenant/app, current binding, Sandbox availability and approval are rechecked
+before scoped provider reads; discovery uses separately bounded Servinexa
+account authority, never customer credentials. Completion processing continues
+after the initiating user signs out. Shutdown stops the timer and drains the
+bounded active read. This worker belongs to the accepted long-running VM model,
+not a scale-to-zero deployment promise.
+
+The history endpoint returns 25 records/page, scoped accurate totals and
+authenticated keyset cursors. The visible Studio surface refreshes history
+automatically; it does not issue provider verification requests.
+An optional validated `request_id` filter performs an indexed, read-only lookup
+within that same tenant/app/connection, without a cursor. This lets a lost-create
+response hand off automatically to its exact durable record even after newer
+payments move it beyond the first history page. It never resubmits creation.
 
 ## Merchant-owned API protocol
 
@@ -178,13 +220,17 @@ transaction independently. Both responses use:
   "minor_unit_exponent": 2,
   "fee_mode": "DEDUCT",
   "amount_debited_minor": "1250",
+  "fee_minor": "50",
+  "amount_credited_minor": "1200",
   "state": "pending",
   "checkout_url": "https://approved-merchant-checkout.example/session"
 }
 ```
 
-State is `pending`, `paid` or `failed`; checkout URL may be `null`.
-Only independent GET verification can establish paid. No unapproved URLs,
+Fee and credited amounts are canonical nonnegative integer minor-unit strings;
+their exact sum must equal the debit and expected gross amount. A `DEDUCT`
+label alone is insufficient. State is `pending`, `paid` or `failed`; checkout
+URL may be `null`. Only independent GET verification can establish paid. No unapproved URLs,
 redirects, cookies or provider response bodies are followed/forwarded.
 
 ## HTTP and callbacks
@@ -195,13 +241,22 @@ Customer routes are below `/control/api/payments/apps/:appId`:
 `POST /connections/:id/payments/:paymentId/verify`.
 Financial requests require the existing customer Developer/admin permission,
 an active Sandbox app, `confirmProviderCalls: true`, and a fresh request ID.
+Initiation confirmation covers the automatic lifecycle status checks. Neither
+the customer nor an operator needs to click Verify or submit a recovery ID
+for callback processing. The existing authenticated verification endpoint
+remains compatible for diagnostics but is not part of the normal UI flow.
 Read-only members can inspect history but cannot make provider calls.
 
 When enabled, the informational browser return is
 `/payments/makuta/uat/return`. Its query parameters never establish payment.
-The callback `/api/v1/webhooks/payments/makuta/uat` is registered only with
-approved source addresses. It marks a known transaction as having received a
-hint, never as paid, and triggers no provider calls.
+The callback URL shared with MAKUTA remains exactly
+`https://servinexa.com/api/v1/webhooks/payments/makuta/uat`.
+The route is registered only with approved source addresses. It acknowledges
+only after recording a durable bounded hint/inbox item, never marks a payment
+paid from callback fields, and performs no provider call in the HTTP handler.
+The worker performs independent verification automatically afterward.
+The agreed URL is not evidence that the route has been deployed or activated;
+live changes still require explicit deployment approval and readiness checks.
 Default `X-Forwarded-For` is ignored. Behind an explicitly trusted local proxy,
 the proxy must **overwrite**, not append/preserve, the dedicated
 `X-Servinexa-Payment-Source-IP` header with the original socket source.
