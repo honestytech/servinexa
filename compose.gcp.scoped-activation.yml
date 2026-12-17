@@ -1,0 +1,13 @@
+# Reusable policy catalog; rule/qualification approval and additive schemas remain separate.
+services:
+  api:
+    environment:
+      SERVINEXA_SCOPED_ACTIVATION: policy
+      SERVINEXA_SCOPED_ACTIVATION_APPROVED: ${DEPLOY_ID:?Retain the immutable deployment identity}
+      SERVINEXA_COMMERCIAL_POLICY_FILE: /run/servinexa/production-market.json
+    volumes:
+      - type: bind
+        source: ${SERVINEXA_PRODUCTION_MARKET_CONFIG_HOST:?Select the approved protected reusable catalog}
+        target: /run/servinexa/production-market.json
+        read_only: true
+        bind: { create_host_path: false }

@@ -99,11 +99,19 @@ export interface ApprovedCommercialPolicy extends ApprovalWindow {
   markets: (CommercialMarketScope & ApprovalWindow)[];
   qualifications: CommercialQualification[];
 }
+export interface ApprovedCommercialMarketWindow {
+  approved_at: number;
+  expires_at: number;
+  approval_identity: {
+    policy: Pick<ApprovedCommercialPolicy, "version" | "approval_ref" | "approved_at" | "expires_at">;
+    market: CommercialMarketScope & Pick<ApprovalWindow, "approval_ref" | "approved_at" | "expires_at">;
+  };
+}
 export function approvedCommercialMarketWindow(
   policy: ApprovedCommercialPolicy,
   scope: CommercialMarketScope,
   now: number,
-): { approved_at: number; expires_at: number } {
+): ApprovedCommercialMarketWindow {
   if (!approved(policy, now) || !reference(policy.version))
     throw new ControlRejected(409, "COMMERCIAL_POLICY_NOT_APPROVED");
   const markets = policy.markets.filter((market) =>
@@ -117,6 +125,16 @@ export function approvedCommercialMarketWindow(
   return {
     approved_at: Math.max(policy.approved_at, markets[0]!.approved_at),
     expires_at: Math.min(policy.expires_at, markets[0]!.expires_at),
+    approval_identity: {
+      policy: {
+        version: policy.version, approval_ref: policy.approval_ref,
+        approved_at: policy.approved_at, expires_at: policy.expires_at,
+      },
+      market: {
+        ...structuredClone(scope), approval_ref: markets[0]!.approval_ref,
+        approved_at: markets[0]!.approved_at, expires_at: markets[0]!.expires_at,
+      },
+    },
   };
 }
 export class ConfiguredCommercialPolicy implements CommercialPolicy {

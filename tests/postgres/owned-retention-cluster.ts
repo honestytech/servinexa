@@ -3,7 +3,29 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import net from "node:net";
 import path from "node:path";
-import { Pool } from "pg";
+import { Pool, type PoolConfig } from "pg";
+
+export function createOwnedRetentionPool(options: PoolConfig) {
+  const pool = new Pool(options);
+  const disconnected = new Set<Promise<void>>();
+  pool.on("connect", (client) => {
+    const closed = new Promise<void>((resolve) => {
+      client.once("end", () => {
+        disconnected.delete(closed);
+        resolve();
+      });
+    });
+    disconnected.add(closed);
+  });
+  return {
+    pool,
+    async close() {
+      // pg-pool can resolve end() before its removed clients finish disconnecting.
+      await pool.end();
+      await Promise.all(disconnected);
+    },
+  };
+}
 
 export interface OwnedRetentionCluster {
   databaseUrl: string;
@@ -41,13 +63,16 @@ export async function createOwnedRetentionCluster(): Promise<OwnedRetentionClust
       "-o", `-h 127.0.0.1 -p ${port} -k ''`, "-w", "start"], { stdio: "pipe" });
     started = true;
     const base = `postgresql://servinexa_fixture@127.0.0.1:${port}/`;
-    const pool = new Pool({ connectionString: base + "postgres", ssl: false });
+    const { pool, close: closePool } = createOwnedRetentionPool({
+      connectionString: base + "postgres",
+      ssl: false,
+    });
     try {
       await pool.query("CREATE DATABASE servinexa_phase2");
       await pool.query("CREATE ROLE servinexa_demo LOGIN");
       await pool.query("CREATE DATABASE servinexa_demo OWNER servinexa_demo");
     } finally {
-      await pool.end();
+      await closePool();
     }
     console.log(`Separate owned retention schema cluster ready on loopback port ${port}.`);
     return {

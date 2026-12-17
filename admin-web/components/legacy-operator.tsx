@@ -98,6 +98,7 @@ export default function OperatorPortal() {
   const [whatsAppReviewOpen, setWhatsAppReviewOpen] = useState(false);
   const [ssoProvider, setSsoProvider] = useState("");
   const [sessionExpires, setSessionExpires] = useState<number>();
+  const [scopedProduction, setScopedProduction] = useState(false);
   const generation = useRef(0);
   const [customers, setCustomers] = useState<CustomerRow[]>([]),
     [selected, setSelected] = useState<OperatorCase | null>(null);
@@ -136,9 +137,10 @@ export default function OperatorPortal() {
     const client = canonical
       ? new OperatorApi(credential)
       : new Api(credential);
-    const identity = await client.request<{ session_expires_at?: number }>(
-      "/operator/me",
-    );
+    const identity = await client.request<{
+      session_expires_at?: number;
+      scoped_production_configured?: true;
+    }>("/operator/me");
     const response = await client.request<{ items: CustomerRow[] }>(
       "/customers?limit=50&offset=0",
     );
@@ -148,6 +150,7 @@ export default function OperatorPortal() {
     }
     setApi(client);
     setSessionExpires(identity.session_expires_at);
+    setScopedProduction(identity.scoped_production_configured === true);
     setCustomers(response.items);
     setToken("");
     setOffset(0);
@@ -182,6 +185,7 @@ export default function OperatorPortal() {
     setApi(null);
     setWhatsAppReviewOpen(false);
     setSessionExpires(undefined);
+    setScopedProduction(false);
     setCustomers([]);
     setSelected(null);
     setCreating(false);
@@ -759,6 +763,7 @@ export default function OperatorPortal() {
               setNotice={setNotice}
               setInvite={setInvite}
               canonical={canonical}
+              scopedProduction={scopedProduction}
             />
             <CreditManagement
               api={api}

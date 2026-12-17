@@ -37,6 +37,29 @@ const opaque = (value: Json | undefined): value is string =>
   value.length <= 512 &&
   !/\p{Cc}/u.test(value);
 
+export function metaWebhookRouteKeys(source: Json): {
+  wabaId: string;
+  phoneNumberId: string;
+}[] {
+  const root = object(source);
+  if (root.object !== "whatsapp_business_account") return fail();
+  const result = new Map<string, { wabaId: string; phoneNumberId: string }>();
+  for (const rawEntry of list(root.entry)) {
+    const entry = object(rawEntry);
+    for (const rawChange of list(entry.changes)) {
+      const change = object(rawChange), value = object(change.value), metadata = object(value.metadata);
+      if (change.field !== "messages" || value.messaging_product !== "whatsapp") return fail();
+      if (typeof entry.id !== "string" || typeof metadata.phone_number_id !== "string")
+        throw new ControlRejected(403, "META_ACCOUNT_DENIED");
+      result.set(entry.id + ":" + metadata.phone_number_id, {
+        wabaId: entry.id, phoneNumberId: metadata.phone_number_id,
+      });
+      if (result.size > 1000) throw new ControlRejected(413, "META_BATCH_LIMIT");
+    }
+  }
+  return [...result.values()];
+}
+
 export function routeMetaWebhook(
   source: Json,
   accounts: readonly MetaWebhookAccount[],

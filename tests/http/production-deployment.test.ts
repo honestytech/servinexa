@@ -34,7 +34,7 @@ writeFileSync(
 afterAll(() => rmSync(directory, { recursive: true, force: true }));
 function invoke(
   action = "deploy",
-  changes: Partial<typeof values> = {},
+  changes: Partial<typeof values> & Record<string, string> = {},
   options: string[] = [],
 ) {
   writeFileSync(
@@ -90,6 +90,58 @@ it("uses neutral retained images and existing external storage without migrating
     values.SERVINEXA_WHATSAPP_KEY,
   ])
     expect(output).not.toContain(secret);
+});
+it("keeps scalable activation opt-in and preflights authoritative schema without starting another worker", () => {
+  const policy = join(directory, "owned-shared-policy.json");
+  const managed = join(directory, "owned-managed-meta.json");
+  const ingress = join(directory, "owned-managed-ingress.json");
+  const workflow = join(directory, "owned-managed-workflow.json");
+  for (const file of [policy, managed, ingress, workflow])
+    writeFileSync(file, "{}", {mode: 0o600});
+  const selected = [
+    "--scoped-activation-policy", policy, "--managed-meta-config", managed,
+    "--meta-webhook-ingress-config", ingress, "--meta-workflow-config", workflow,
+  ];
+  const output = invoke("deploy", {}, selected);
+  expect(output).toContain("compose.gcp.scoped-activation.yml");
+  expect(output).toContain("compose.gcp.managed-meta.yml");
+  expect(output).toContain("verifyProductionActivationSchemas");
+  expect(output).not.toContain("compose.gcp.meta-onboarding.yml");
+  expect(output).not.toContain("provision");
+  expect(output).not.toContain("createProductionPlatform");
+  for (const options of [
+    ["--managed-meta-config", managed], ["--meta-onboarding"],
+    ["--scoped-activation-policy", policy, "--managed-meta-config", managed],
+  ]) expect(() => invoke("deploy", {}, options)).toThrow();
+  chmodSync(managed, 0o644);
+  expect(() => invoke("deploy", {}, selected)).toThrow();
+});
+it("requires actual protected Embedded Signup settings and never prints credentials in dry-run output", () => {
+  const policy = join(directory, "signup-policy.json");
+  const managed = join(directory, "signup-template.json");
+  const ingress = join(directory, "signup-ingress.json");
+  const workflow = join(directory, "signup-workflow.json");
+  for (const file of [policy, managed, ingress, workflow])
+    writeFileSync(file, "{}", {mode: 0o600});
+  const selected = [
+    "--scoped-activation-policy", policy, "--managed-meta-config", managed,
+    "--meta-webhook-ingress-config", ingress, "--meta-workflow-config", workflow, "--meta-onboarding",
+  ];
+  expect(() => invoke("deploy", {}, selected)).toThrow();
+  const secret = randomBytes(32).toString("hex");
+  const settings = {
+    SERVINEXA_META_ONBOARDING_APPROVAL_REFERENCE: "owned-approval",
+    SERVINEXA_META_ONBOARDING_APP_ID: "123456",
+    SERVINEXA_META_ONBOARDING_LOGIN_CONFIGURATION_ID: "234567",
+    SERVINEXA_META_ONBOARDING_APP_SECRET: secret,
+    SERVINEXA_META_ONBOARDING_DEBUG_TOKEN: "synthetic-debug-" + secret,
+    SERVINEXA_META_ONBOARDING_GRAPH_VERSION: "v27.0",
+    SERVINEXA_META_ONBOARDING_GRAPH_ADDRESSES: "8.8.8.8",
+    SERVINEXA_META_ONBOARDING_STUDIO_ORIGIN: "https://owned.example.test",
+  };
+  const output = invoke("deploy", settings, selected);
+  expect(output).toContain("compose.gcp.meta-onboarding.yml");
+  expect(output).not.toContain(secret);
 });
 it("rejects foreign storage, demo project naming, duplicate ports and a wrong host", () => {
   for (const change of [

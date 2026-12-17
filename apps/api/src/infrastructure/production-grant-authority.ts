@@ -1,0 +1,296 @@
+import type { Pool, PoolClient } from "pg";
+import {
+  applicationEnvironment, canonicalJson, digest, parseExperience, parseJson,
+  type CommercialMarketScope, type ControlIdentity, type ProductionMarketQualification,
+  type ProviderConnection, type ScopedProductionGrant, type ScopedProductionTarget,
+  type StudioApplication, type WorkspaceApproval,
+} from "@servinexa/contracts";
+import type { CommercialMarketPolicyCatalog } from "../application/commercial-market-catalog.js";
+import type { ChannelPublication } from "../application/channels.js";
+import { availabilityOf } from "../application/application-lifecycle.js";
+import { ControlRejected } from "../application/control-policy.js";
+import { grantFor, productionPublication } from "../application/production.js";
+import type { ProductionMarketWorkspace } from "../application/production-market.js";
+import type { ScopedGrantTransaction, ScopedProductionGrantAuthority } from "../application/scoped-production-grants.js";
+import type { ManagedMetaConfiguration } from "../config/managed-meta.js";
+import type { MetaWorkflowConnection } from "../config/meta-workflow.js";
+import type { PostgresManagedMetaRegistry } from "./managed-meta-registry.js";
+import { verifyProductionWorkspaceIndexes } from "./scoped-production-indexes.js";
+
+const fail = (code: string): never => { throw new ControlRejected(409, code); };
+const clientFor = (transaction: unknown) => transaction as PoolClient;
+export class PostgresProductionGrantAuthority implements ScopedProductionGrantAuthority {
+  constructor(private readonly options: {
+    pool: Pool;
+    catalog: CommercialMarketPolicyCatalog;
+    staticConnections: readonly MetaWorkflowConnection[];
+    staticAppSlot?: string;
+    managed?: {configuration: ManagedMetaConfiguration; registry: PostgresManagedMetaRegistry};
+    revalidate(actor: ControlIdentity, client?: PoolClient): Promise<void>;
+    clock(): number;
+  }) {}
+  async operator(actor: ControlIdentity, transaction: unknown) {
+    if (actor.development || actor.role !== "operator") fail("OPERATOR_REQUIRED");
+    await this.options.revalidate(actor, transaction ? clientFor(transaction) : undefined);
+  }
+  async validateActor(actor: ControlIdentity, _tenant: string, tx: ScopedGrantTransaction) {
+    await this.options.revalidate(actor, clientFor(tx.authority));
+  }
+  async validateOperator(actor: ControlIdentity, _tenant: string, tx: ScopedGrantTransaction) {
+    await this.operator(actor, tx.authority);
+  }
+  async validateGlobalOperator(actor: ControlIdentity, tx: ScopedGrantTransaction) {
+    await this.operator(actor, tx.authority);
+  }
+  async validateMarketProfile(profile: string, market: CommercialMarketScope, _tx: ScopedGrantTransaction) {
+    const selected = this.options.catalog.profiles?.(this.options.clock())
+      .find((item) => item.id === profile);
+    if (!selected?.scopes.some((scope) => canonicalJson(scope) === canonicalJson(market)))
+      fail("COMMERCIAL_MARKET_PROFILE_MISMATCH");
+  }
+  async workspace(tenant: string, transaction: unknown): Promise<ProductionMarketWorkspace> {
+    const client = clientFor(transaction);
+    const source = (await client.query(
+      "SELECT profile,status FROM customer_onboarding WHERE customer_id=$1 FOR SHARE", [tenant],
+    )).rows[0];
+    if (!source) return fail("ONBOARDING_NOT_FOUND");
+    const profile = JSON.parse(source.profile) as {country: string};
+    const row = (await client.query(
+      "SELECT document FROM servinexa_production_activations WHERE customer_id=$1 FOR SHARE", [tenant],
+    )).rows[0];
+    const approval = (row ? JSON.parse(row.document).workspace_approval : undefined) as WorkspaceApproval | undefined;
+    const admin = (await client.query(
+      `SELECT id FROM customer_members WHERE customer_id=$1 AND role='admin'
+       AND identity ~ '^https://accounts[.]google[.]com[|][^|[:space:]]{1,255}$'
+       ORDER BY id LIMIT 1 FOR SHARE`, [tenant],
+    )).rows[0];
+    const now = this.options.clock();
+    return {
+      country: profile.country, profile_digest: digest(profile),
+      verification_revision: approval?.revision ?? 0,
+      verification_digest: digest({mode: "external", approval: approval ?? null}),
+      verification_expires_at: approval?.expires_at ?? 0,
+      verified: !!admin && source.status !== "suspended" && !!approval &&
+        approval.state === "approved" && Number.isSafeInteger(approval.revision) && approval.revision >= 1 &&
+        typeof approval.reference === "string" && /^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,199}$(?![\s\S])/.test(approval.reference) &&
+        !!approval.approved_by && Number.isFinite(approval.approved_at) && approval.approved_at <= now &&
+        Number.isFinite(approval.expires_at) && approval.expires_at > now,
+    };
+  }
+  async validateWorkspace(tenant: string, tx: ScopedGrantTransaction) {
+    await this.workspace(tenant, tx.authority);
+  }
+  private async publication(target: ScopedProductionTarget, client: PoolClient): Promise<{
+    publication: ChannelPublication; application: StudioApplication;
+  }> {
+    const row = (await client.query(
+      `SELECT a.document app,b.document binding,v.document version FROM studio_applications a
+       JOIN connect_bindings b ON b.application_id=a.id AND b.tenant_id=a.tenant_id
+       JOIN studio_versions v ON v.application_id=a.id AND v.id=b.version_id
+       WHERE a.tenant_id=$1 AND a.id=$2 AND b.id=$3 AND v.id=$4 FOR SHARE OF a,b,v`,
+      [target.tenant_id, target.application_id, target.binding_id, target.publication_id],
+    )).rows[0];
+    if (!row) return fail("PRODUCTION_PUBLICATION_CHANGED");
+    return {
+      application: JSON.parse(row.app),
+      publication: {
+        tenant_id: target.tenant_id, application_id: target.application_id,
+        binding: JSON.parse(row.binding), version: JSON.parse(row.version),
+      },
+    };
+  }
+  private async resolved(target: ScopedProductionTarget, tx: ScopedGrantTransaction) {
+    const client = clientFor(tx.authority), now = this.options.clock();
+    const workspace = await this.workspace(target.tenant_id, client);
+    const {publication, application} = await this.publication(target, client);
+    const fixed = this.options.staticConnections.find((item) => item.tenant_id === target.tenant_id &&
+      item.application_id === target.application_id && item.provider_connection_id === publication.binding.account_id &&
+      item.binding_id === target.binding_id && item.version_id === target.publication_id);
+    if (publication.binding.channel !== "whatsapp" || !publication.binding.account_id ||
+      publication.binding.account_mode !== "business_owned") return fail("SCOPED_PRODUCTION_CHANNEL_NOT_QUALIFIED");
+    const provider = (await client.query<{document: ProviderConnection}>(
+      "SELECT document FROM servinexa_provider_connections WHERE tenant_id=$1 AND application_id=$2 AND id=$3 FOR SHARE",
+      [target.tenant_id, target.application_id, publication.binding.account_id],
+    )).rows[0]?.document;
+    if (!provider || provider.provider !== "meta_cloud") return fail("PROVIDER_INELIGIBLE");
+    const qualification = (await client.query<{document: ProductionMarketQualification}>(
+      "SELECT document FROM servinexa_production_market_qualifications WHERE tenant_id=$1 FOR SHARE", [target.tenant_id],
+    )).rows[0]?.document;
+    const assigned = {tenant_id: target.tenant_id, application_id: target.application_id, environment: "production" as const};
+    const marketId = qualification?.profile_id ?? fixed?.market_id;
+    if (!marketId || !this.options.catalog.forAssignment) return fail("MARKET_QUALIFICATION_REQUIRED");
+    const catalog = fixed && !qualification ? this.options.catalog : this.options.catalog.forAssignment(assigned, marketId);
+    const selected = catalog.select(assigned, now);
+    const market = fixed && !qualification ? fixed.eligibility : selected.defaults.eligibility.find((scope) =>
+      scope.country === workspace.country && scope.sector === qualification?.sector &&
+      scope.channel === "whatsapp" && scope.provider === "meta_cloud" && scope.runtime_placement === "managed_gcp" &&
+      scope.processing_region === (fixed?.eligibility.processing_region ?? this.options.managed?.configuration.processing_region));
+    if (!market) return fail("MARKET_QUALIFICATION_REQUIRED");
+    const window = catalog.assertEligible(assigned, marketId, market, now);
+    if (!window.approval_identity) return fail("MARKET_QUALIFICATION_REQUIRED");
+    const qualificationCurrent = !qualification ? !!fixed : qualification.state === "approved" &&
+      qualification.country === workspace.country && qualification.profile_digest === workspace.profile_digest &&
+      qualification.verification_revision === workspace.verification_revision &&
+      qualification.verification_digest === workspace.verification_digest && qualification.approved_at <= now &&
+      qualification.expires_at > now;
+    const approvedUntil = Math.min(window.expires_at, workspace.verification_expires_at,
+      qualification?.expires_at ?? fixed!.expires_at, provider.expires_at);
+    const assets = provider.assets;
+    const expectedApp = fixed?.app_id ?? this.options.managed?.configuration.app_id;
+    const credentials = (await client.query(
+      `SELECT slot FROM servinexa_provider_credentials
+       WHERE tenant_id=$1 AND application_id=$2 AND connection_id=$3 AND slot='access_token' FOR SHARE`,
+      [target.tenant_id, target.application_id, provider.id],
+    )).rows.length === 1;
+    const route = fixed ? true : (await client.query(
+      `SELECT connection_id FROM servinexa_managed_meta_routes
+       WHERE app_slot=$1 AND app_id=$2 AND tenant_id=$3 AND application_id=$4 AND connection_id=$5
+         AND waba_id=$6 AND phone_number_id=$7 AND state='active' FOR SHARE`,
+      [this.options.managed?.configuration.app_slot, expectedApp, target.tenant_id, target.application_id,
+        provider.id, assets.waba_id, assets.phone_number_id],
+    )).rows.length === 1;
+    let supported = true;
+    try { productionPublication(publication); }
+    catch (error) { if (error instanceof ControlRejected) supported = false; else throw error; }
+    const capabilityFree = canonicalJson(parseJson(publication.version.capabilities)) === "[]" &&
+      !Object.keys(parseExperience(parseJson(publication.version.definition)).capability_refs).length;
+    return {
+      publication, fixed, workspace, marketId, market, qualification, approvedUntil,
+      provider, capabilityFree, window,
+      context: {
+        target, fingerprint: grantFor(publication).fingerprint, market, market_profile_id: marketId,
+        production: applicationEnvironment(application) === "production",
+        workspace_verified: workspace.verified,
+        verification_revision: workspace.verification_revision, verification_digest: workspace.verification_digest,
+        verification_expires_at: workspace.verification_expires_at,
+        eligibility_digest: digest({
+          workspace_profile: workspace.profile_digest, qualification: qualification ?? null,
+          market: {id: marketId, scope: market, approval_ref: window.approval_ref,
+            approved_at: window.approved_at, expires_at: window.expires_at,
+            approval_identity: window.approval_identity},
+          provider: {revision: provider.revision, assets, expires_at: provider.expires_at, approved: provider.provider_approved},
+          fixed: fixed ?? null,
+          ...(fixed ? {} : {managed_template: this.options.managed?.configuration ?? null}),
+        }),
+        tenant_suspended: (await tx.suspension(target.tenant_id))?.state === "suspended",
+        application_active: application.status === "active" && !application.offboarding &&
+          availabilityOf(application).state !== "unpublished" &&
+          availabilityOf(application, publication.version.id).state !== "unpublished",
+        publication_current: supported && !publication.binding.sandbox_test_routing,
+        provider_eligible: provider.environment === "production" && provider.provider_approved && credentials &&
+          provider.expires_at > now && assets.app_id === expectedApp && !!route &&
+          (fixed ? provider.revision === fixed.provider_revision &&
+            assets.waba_id === fixed.waba_id && assets.phone_number_id === fixed.phone_number_id &&
+            assets.graph_version === fixed.graph_version && fixed.approved_at <= now && fixed.expires_at > now
+            : assets.graph_version === this.options.managed?.configuration.graph_version && capabilityFree),
+        market_eligible: qualificationCurrent && approvedUntil > now,
+        capability_free: capabilityFree, low_risk: capabilityFree,
+      },
+    };
+  }
+  async context(target: ScopedProductionTarget, tx: ScopedGrantTransaction) {
+    return (await this.resolved(target, tx)).context;
+  }
+  async commitWorkspaceSuspension(suspension: {tenant_id: string}, tx: ScopedGrantTransaction) {
+    const client = clientFor(tx.authority), scope = [suspension.tenant_id];
+    const tables = (await client.query(
+      `SELECT to_regclass('servinexa_meta_workflow_queue') queue,
+         to_regclass('servinexa_meta_workflow_outbox') outbox,
+         to_regclass('servinexa_provider_connections') providers,
+         to_regclass('servinexa_managed_meta_bindings') bindings,
+         to_regclass('servinexa_managed_meta_work') work`,
+    )).rows[0];
+    if (!!tables.queue !== !!tables.outbox)
+      throw new ControlRejected(503, "META_WORKFLOW_SCHEMA_NOT_APPROVED");
+    if (!tables.queue && !tables.bindings && !tables.work) return;
+    await verifyProductionWorkspaceIndexes(client);
+    // Match ingress ordering: provider, managed binding, then pending/queued work.
+    if (tables.providers) await client.query(
+      `SELECT count(*) FROM (
+         SELECT id FROM servinexa_provider_connections WHERE tenant_id=$1
+         ORDER BY application_id,id FOR UPDATE
+       ) locked`, scope,
+    );
+    if (tables.bindings) await client.query(
+      `SELECT count(*) FROM (
+         SELECT connection_id FROM servinexa_managed_meta_bindings WHERE tenant_id=$1
+         ORDER BY app_slot,application_id,connection_id FOR UPDATE
+       ) locked`, scope,
+    );
+    if (tables.queue) {
+      await client.query(
+        `UPDATE servinexa_meta_workflow_queue SET state='quarantined',code='META_WORKFLOW_EXECUTION_CHANGED'
+         WHERE tenant_id=$1 AND state='pending'`, scope,
+      );
+      await client.query(
+        `UPDATE servinexa_meta_workflow_outbox SET state='failed',code='META_WORKFLOW_EXECUTION_CHANGED'
+         WHERE tenant_id=$1 AND state='queued'`, scope,
+      );
+    }
+    if (tables.work) await client.query(
+      "DELETE FROM servinexa_managed_meta_work WHERE tenant_id=$1", scope,
+    );
+  }
+  private async invalidateStatic(client: PoolClient, tenant: string, item?: MetaWorkflowConnection) {
+    const slot = this.options.staticAppSlot;
+    if (!slot) return fail("META_WORKFLOW_EXECUTION_SCOPE_REQUIRED");
+    const connections = item ? [item] : this.options.staticConnections
+      .filter((source) => source.tenant_id === tenant)
+      .sort((a, b) => a.application_id.localeCompare(b.application_id) ||
+        a.provider_connection_id.localeCompare(b.provider_connection_id));
+    // Static ingress holds these rows FOR SHARE until its queue insert commits.
+    for (const connection of connections) await client.query(
+      `SELECT id FROM servinexa_provider_connections
+       WHERE tenant_id=$1 AND application_id=$2 AND id=$3 FOR UPDATE`,
+      [tenant, connection.application_id, connection.provider_connection_id],
+    );
+    const scope = item ? [slot, tenant, item.application_id, item.provider_connection_id] : [slot, tenant];
+    const where = "app_slot=$1 AND tenant_id=$2" +
+      (item ? " AND application_id=$3 AND connection_id=$4" : "");
+    await client.query(
+      `UPDATE servinexa_meta_workflow_queue SET state='quarantined',code='META_WORKFLOW_EXECUTION_CHANGED'
+       WHERE ${where} AND state='pending'`, scope,
+    );
+    await client.query(
+      `UPDATE servinexa_meta_workflow_outbox SET state='failed',code='META_WORKFLOW_EXECUTION_CHANGED'
+       WHERE ${where} AND state='queued'`, scope,
+    );
+  }
+  async commitGrant(grant: ScopedProductionGrant, tx: ScopedGrantTransaction) {
+    const managed = this.options.managed;
+    const client = clientFor(tx.authority);
+    const fixed = this.options.staticConnections.find((item) =>
+      item.tenant_id === grant.tenant_id && item.application_id === grant.application_id &&
+      item.binding_id === grant.binding_id && item.version_id === grant.publication_id);
+    if (fixed) {
+      await this.invalidateStatic(client, grant.tenant_id, fixed);
+      return;
+    }
+    if (!managed) return;
+    if (grant.state !== "active") {
+      await managed.registry.revoke(client, grant);
+      return;
+    }
+    const source = await this.resolved(grant, tx);
+    if (grant.expires_at > source.approvedUntil || grant.expires_at - grant.updated_at > 30 * 86400)
+      return fail("PRODUCTION_ELIGIBILITY_WINDOW_EXCEEDED");
+    const locale = parseExperience(parseJson(source.publication.version.definition)).default_locale;
+    if (!["en", "fr"].includes(locale)) return fail("META_WORKFLOW_LOCALE_NOT_QUALIFIED");
+    const revision = (await client.query(
+      `SELECT revision FROM servinexa_managed_meta_bindings
+       WHERE app_slot=$1 AND tenant_id=$2 AND application_id=$3 AND connection_id=$4 FOR UPDATE`,
+      [managed.configuration.app_slot, grant.tenant_id, grant.application_id, source.provider.id],
+    )).rows[0]?.revision ?? 0;
+    await managed.registry.bind(client, {
+      market_id: source.marketId, eligibility: source.market,
+      tenant_id: grant.tenant_id, application_id: grant.application_id,
+      provider_connection_id: source.provider.id, provider_revision: source.provider.revision,
+      binding_id: grant.binding_id, version_id: grant.publication_id, fingerprint: grant.fingerprint,
+      approval_ref: "scoped-grant:" + grant.revision, approved_at: grant.updated_at, expires_at: grant.expires_at,
+      app_id: managed.configuration.app_id, waba_id: source.provider.assets.waba_id!,
+      phone_number_id: source.provider.assets.phone_number_id!, graph_version: managed.configuration.graph_version,
+      graph_addresses: managed.configuration.graph_addresses, locale: locale as "en" | "fr",
+      integrations: [], grants: [], secrets: [],
+    }, revision);
+  }
+}

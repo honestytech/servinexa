@@ -13,6 +13,7 @@ import { ControlRejected } from "../application/control-plane.js";
 import type { OnboardingCase } from "../application/platform.js";
 import type { ChannelPublication } from "../application/channels.js";
 import { scopedBillingEntitlementReader } from "./billing-repository.js";
+import { productionTransactionError } from "./production-transaction.js";
 
 export class PostgresProductionRepository implements ProductionRepository {
   constructor(
@@ -24,6 +25,7 @@ export class PostgresProductionRepository implements ProductionRepository {
       actor: ControlIdentity,
       client: PoolClient,
     ) => Promise<void>,
+    private readonly scopedActivation = false,
   ) {}
   async transaction<T>(
     tenant: string,
@@ -63,6 +65,16 @@ export class PostgresProductionRepository implements ProductionRepository {
     work: Parameters<ProductionRepository["transaction"]>[1],
     shared = true,
   ): Promise<T> {
+      if (this.scopedActivation) {
+        try {
+          await client.query(
+            "SELECT pg_advisory_xact_lock_shared(hashtextextended($1,770622))",
+            ["scoped.production:" + tenant],
+          );
+        } catch (error) {
+          throw productionTransactionError(error);
+        }
+      }
       const row = (
         await client.query(
           `SELECT profile,status,revision,review_due_at FROM customer_onboarding WHERE customer_id=$1 FOR ${shared ? "SHARE" : "UPDATE"}`,
@@ -132,6 +144,12 @@ export class PostgresProductionRepository implements ProductionRepository {
           approval: JSON.parse(event.document as string).workspace_approval,
         })) as WorkspaceApprovalEvent[];
       const record: ProductionRecord = {
+        ...(this.scopedActivation ? {
+          workspace_suspended: (await client.query(
+            "SELECT state FROM servinexa_production_workspace_suspensions WHERE tenant_id=$1 FOR SHARE",
+            [tenant],
+          )).rows[0]?.state === "suspended",
+        } : {}),
         ...(document.workspace_approval
           ? { workspace_approval: document.workspace_approval }
           : {}),

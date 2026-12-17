@@ -131,6 +131,7 @@ export class OperatorApi implements DocumentApi {
     body?: unknown,
     method = body === undefined ? "GET" : "POST",
   ): Promise<T> {
+    if (!this.active) throw new ApiError(401, "AUTH_REQUIRED");
     if (path === "/operator/me" && method === "GET") {
       this.verified = false;
       const identity = await this.canonical<{ role: string }>("/me");
@@ -141,6 +142,25 @@ export class OperatorApi implements DocumentApi {
     }
     if (!this.verified)
       throw new ApiError(403, controlMessage("OPERATOR_REQUIRED"));
+    if (
+      /^\/operator\/production-(?:market-profiles|standing-rule)(?:\?|$)/.test(
+        path,
+      ) ||
+      /^\/operator\/workspaces\/[^/]+\/production-(?:market-qualification|suspension)$/.test(
+        path,
+      ) ||
+      /^\/workspaces\/[^/]+\/(?:production-suspension|apps\/[^/]+\/production-grants(?:\/bindings\/[^/]+\/publications\/[^/]+(?:\/(?:approve|revoke))?)?)(?:\?|$)/.test(
+        path,
+      )
+    ) {
+      const result = await new ControlClient(this.token, this.base).request<T>(
+        path,
+        body,
+        method,
+      );
+      if (!this.active) throw new ApiError(401, "AUTH_REQUIRED");
+      return result;
+    }
     if (
       (path === "/operator/whatsapp-review" &&
         method === "GET" &&

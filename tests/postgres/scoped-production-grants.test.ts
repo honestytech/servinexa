@@ -1,0 +1,687 @@
+import { createHash, randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { Pool, type PoolClient } from "pg";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type {
+  ControlIdentity,
+  ScopedProductionTarget,
+} from "@servinexa/contracts";
+import {
+  ScopedProductionGrantService,
+  type ProductionGrantContext,
+} from "../../apps/api/src/application/scoped-production-grants.js";
+import {
+  PostgresScopedProductionGrantRepository,
+  provisionScopedProductionGrantSchema,
+  verifyScopedProductionGrantSchema,
+} from "../../apps/api/src/infrastructure/scoped-production-grants.js";
+import { fixtureUrl } from "./support.js";
+
+describe("owned PostgreSQL independent Production grants", () => {
+  const suffix = randomUUID().replaceAll("-", "");
+  const schema = "test_phase2_" + suffix;
+  const applicationName = "scoped_grants_" + suffix;
+  let pool: Pool, administration: Pool;
+  let service: ScopedProductionGrantService;
+  const target: ScopedProductionTarget = {
+    tenant_id: "default",
+    application_id: "app",
+    binding_id: "binding",
+    publication_id: "publication",
+  };
+  const developer: ControlIdentity = {
+    actor_id: "fixture-developer",
+    tenant_id: "default",
+    role: "admin",
+    development: false,
+    production_allowed: false,
+  };
+  const operator: ControlIdentity = {
+    ...developer,
+    tenant_id: null,
+    role: "operator",
+    actor_id: "fixture-operator",
+  };
+  const context: ProductionGrantContext = {
+    target,
+    market_profile_id: "approved-market",
+    fingerprint: "immutable-publication",
+    market: {
+      country: "CD",
+      sector: "generic",
+      channel: "web_chat",
+      provider: "none",
+      runtime_placement: "managed_gcp",
+      processing_region: "europe-west1",
+    },
+    production: true,
+    workspace_verified: true,
+    verification_revision: 1,
+    verification_digest: "workspace-1",
+    eligibility_digest: "provider-market-sector-1",
+    verification_expires_at: 9000,
+    tenant_suspended: false,
+    application_active: true,
+    publication_current: true,
+    provider_eligible: true,
+    market_eligible: true,
+    capability_free: true,
+    low_risk: true,
+  };
+  const input = (request_id: string, expected_revision = 0) => ({
+    request_id,
+    expected_revision,
+    expires_at: 4000,
+    reason: "Synthetic explicit request",
+  });
+  beforeAll(async () => {
+    administration = new Pool({ connectionString: fixtureUrl(), ssl: false });
+    await administration.query(`CREATE SCHEMA ${schema}`);
+    pool = new Pool({
+      connectionString: fixtureUrl(),
+      ssl: false,
+      options: "-csearch_path=" + schema,
+      application_name: applicationName,
+    });
+    await pool.query(
+      readFileSync("apps/api/migrations/demo/0000_baseline.sql", "utf8"),
+    );
+    await pool.query(
+      readFileSync("apps/api/migrations/0001_control_plane.sql", "utf8"),
+    );
+    await pool.query(
+      "INSERT INTO customers VALUES('default','Synthetic workspace')",
+    );
+    await provisionScopedProductionGrantSchema(
+      pool,
+      "scoped-production-grants-additive-v1",
+    );
+    await verifyScopedProductionGrantSchema(pool);
+    service = new ScopedProductionGrantService(
+      new PostgresScopedProductionGrantRepository(pool),
+      {
+        validateGlobalOperator: async (actor) => {
+          if (actor.actor_id !== operator.actor_id)
+            throw new Error("Non-fixture Operator refused");
+        },
+        validateMarketProfile: async (profileId) => {
+          if (profileId !== "approved-market")
+            throw new Error("Non-fixture profile refused");
+        },
+        validateActor: async () => {},
+        validateOperator: async (actor) => {
+          if (actor.actor_id !== operator.actor_id)
+            throw new Error("Non-fixture Operator refused");
+        },
+        validateWorkspace: async (tenant, tx) => {
+          const result = await (tx.authority as PoolClient).query(
+            "SELECT id FROM customers WHERE id=$1 FOR SHARE",
+            [tenant],
+          );
+          if (result.rowCount !== 1) throw new Error("Workspace absent");
+        },
+        context: async (scope) =>
+          structuredClone({ ...context, target: scope }),
+      },
+      () => 1000,
+      { enabled: true, schema_qualified: true },
+    );
+  });
+  afterAll(async () => {
+    await pool?.end();
+    if (administration) {
+      try {
+        await administration.query(`DROP SCHEMA ${schema} CASCADE`);
+      } finally {
+        await administration.end();
+      }
+    }
+  });
+  it("provisions additively/idempotently and rejects unapproved schema operations", async () => {
+    await expect(
+      provisionScopedProductionGrantSchema(pool, "unapproved"),
+    ).rejects.toThrow("Explicit");
+    await provisionScopedProductionGrantSchema(
+      pool,
+      "scoped-production-grants-additive-v1",
+    );
+    await expect(
+      pool.query(
+        "UPDATE servinexa_scoped_production_metadata SET digest='changed'",
+      ),
+    ).rejects.toThrow("immutable");
+    await expect(
+      pool.query(
+        "UPDATE servinexa_production_suspension_metadata SET digest='changed'",
+      ),
+    ).rejects.toThrow("immutable");
+    await expect(
+      pool.query(
+        "UPDATE servinexa_production_global_rule_metadata SET digest='changed'",
+      ),
+    ).rejects.toThrow("immutable");
+  });
+  it("adds suspension schema without rewriting the existing immutable grant-schema digest", async () => {
+    const upgradeSchema = schema + "_upgrade";
+    await administration.query(`CREATE SCHEMA ${upgradeSchema}`);
+    const upgrade = new Pool({
+      connectionString: fixtureUrl(),
+      ssl: false,
+      options: "-csearch_path=" + upgradeSchema,
+    });
+    try {
+      await upgrade.query(
+        readFileSync("apps/api/migrations/demo/0000_baseline.sql", "utf8"),
+      );
+      await upgrade.query(
+        readFileSync("apps/api/migrations/0001_control_plane.sql", "utf8"),
+      );
+      const source = readFileSync(
+        "apps/api/migrations/scoped-production/0001_grants.sql",
+        "utf8",
+      );
+      await upgrade.query(source);
+      const digest = createHash("sha256").update(source).digest("hex");
+      await upgrade.query(
+        "INSERT INTO servinexa_scoped_production_metadata VALUES(true,$1)",
+        [digest],
+      );
+      await expect(verifyScopedProductionGrantSchema(upgrade)).rejects.toThrow(
+        "does not exist",
+      );
+      await provisionScopedProductionGrantSchema(
+        upgrade,
+        "scoped-production-grants-additive-v1",
+      );
+      await verifyScopedProductionGrantSchema(upgrade);
+      expect(
+        (
+          await upgrade.query(
+            "SELECT digest FROM servinexa_scoped_production_metadata",
+          )
+        ).rows,
+      ).toEqual([{ digest }]);
+    } finally {
+      await upgrade.end();
+      await administration.query(`DROP SCHEMA ${upgradeSchema} CASCADE`);
+    }
+  });
+  it("atomically deduplicates concurrent requests, enforces CAS and retains immutable audits", async () => {
+    await service.setGlobalRule(
+      operator,
+      context.market_profile_id,
+      context.market,
+      {
+        expected_revision: 0,
+        state: "approved",
+        expires_at: 8000,
+        max_grant_seconds: 5000,
+        reason: "Synthetic market rule",
+      },
+    );
+    const [one, two] = await Promise.all([
+      service.change(developer, target, input("same")),
+      service.change(developer, target, input("same")),
+    ]);
+    expect(one).toEqual(two);
+    expect(one.outcome).toBe("active");
+    expect(
+      (
+        await pool.query(
+          "SELECT count(*)::int count FROM servinexa_production_activation_decisions",
+        )
+      ).rows[0].count,
+    ).toBe(1);
+    await expect(
+      service.change(developer, target, input("stale")),
+    ).rejects.toMatchObject({ status: 409 });
+    expect(
+      (
+        await pool.query(
+          "SELECT count(*)::int count FROM servinexa_production_activation_requests",
+        )
+      ).rows[0].count,
+    ).toBe(1);
+    await expect(
+      pool.query("DELETE FROM servinexa_production_activation_decisions"),
+    ).rejects.toThrow("immutable");
+    await expect(
+      pool.query(
+        "UPDATE servinexa_production_activation_requests SET actor_id='fabricated'",
+      ),
+    ).rejects.toThrow("immutable");
+    await expect(
+      pool.query(
+        "DELETE FROM servinexa_production_global_standing_rule_events",
+      ),
+    ).rejects.toThrow("immutable");
+    const page = await service.list(developer, "default", "app", 1);
+    expect(page.grants).toHaveLength(1);
+    expect(page.next_cursor).toBeNull();
+    expect(
+      (
+        await pool.query(
+          "SELECT count(*)::int count FROM servinexa_production_standing_rules",
+        )
+      ).rows[0].count,
+    ).toBe(0);
+  });
+  it("holds the admission callback and workspace lock against revocation then preserves tombstones", async () => {
+    let entered!: () => void, release!: () => void;
+    const enteredPromise = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    const hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const guard = service.guard(target, async (admission) => {
+      expect(admission).toBe("allowed");
+      entered();
+      await hold;
+    });
+    await enteredPromise;
+    const revoke = service.change(
+      operator,
+      target,
+      input("revoke", 1),
+      "revoke",
+    );
+    try {
+      let blocked = false;
+      for (let attempt = 0; attempt < 100; attempt++) {
+        const result = await administration.query(
+          "SELECT 1 FROM pg_stat_activity WHERE application_name=$1 AND wait_event_type='Lock' AND wait_event='advisory'",
+          [applicationName],
+        );
+        if (result.rowCount) {
+          blocked = true;
+          break;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      expect(blocked).toBe(true);
+    } finally {
+      release();
+      await guard;
+      await revoke;
+    }
+    expect(await service.guard(target, async (admission) => admission)).toBe(
+      "denied",
+    );
+    expect(
+      (
+        await pool.query(
+          "SELECT state,revision FROM servinexa_production_scoped_grants",
+        )
+      ).rows,
+    ).toEqual([{ state: "revoked", revision: 2 }]);
+  });
+  it("rolls back a grant if its append-only decision cannot be written", async () => {
+    const other = { ...target, publication_id: "rollback-publication" };
+    const repo = new PostgresScopedProductionGrantRepository(pool);
+    const current = (await service.list(developer, "default", "app"))
+      .grants[0]!;
+    await expect(
+      repo.transaction("default", async (tx) => {
+        await tx.saveGrant({ ...current, ...other, revision: 1 }, 0);
+        throw new Error("Synthetic decision-write failure");
+      }),
+    ).rejects.toThrow("Synthetic decision-write failure");
+    expect(await service.guard(other, async (admission) => admission)).toBe(
+      "absent",
+    );
+  });
+  it("atomically rolls back a failed commitGrant binding projection with its grant and decision", async () => {
+    await pool.query(
+      "CREATE TABLE scoped_fixture_binding_projection (publication_id text PRIMARY KEY, state text NOT NULL)",
+    );
+    const failing = new ScopedProductionGrantService(
+      new PostgresScopedProductionGrantRepository(pool),
+      {
+        ...service.authority,
+        commitGrant: async (grant, tx) => {
+          await (tx.authority as PoolClient).query(
+            "INSERT INTO scoped_fixture_binding_projection VALUES($1,$2)",
+            [grant.publication_id, grant.state],
+          );
+          throw new Error("Synthetic projection commit failure");
+        },
+      },
+      () => 1000,
+      { enabled: true, schema_qualified: true },
+    );
+    const other = { ...target, publication_id: "atomic-projection" };
+    const before = (
+      await pool.query(
+        "SELECT count(*)::int count FROM servinexa_production_activation_decisions",
+      )
+    ).rows[0].count;
+    await expect(
+      failing.change(operator, other, input("atomic-projection"), "approve"),
+    ).rejects.toThrow("Synthetic projection commit failure");
+    expect(await service.getGrant(developer, other)).toBeNull();
+    expect(
+      (
+        await pool.query(
+          "SELECT count(*)::int count FROM scoped_fixture_binding_projection",
+        )
+      ).rows[0].count,
+    ).toBe(0);
+    expect(
+      (
+        await pool.query(
+          "SELECT count(*)::int count FROM servinexa_production_activation_decisions",
+        )
+      ).rows[0].count,
+    ).toBe(before);
+  });
+  it("persists independent Operator suspension, CAS and immutable audit without changing exact grants", async () => {
+    const absent = { ...target, publication_id: "suspension-legacy-fallback" };
+    const grants = (
+      await pool.query(
+        "SELECT document FROM servinexa_production_scoped_grants",
+      )
+    ).rows;
+    await service.setWorkspaceSuspension(operator, "default", {
+      expected_revision: 0,
+      state: "suspended",
+      reason: "Synthetic independent suspension",
+    });
+    expect(await service.guard(absent, async (admission) => admission)).toBe(
+      "denied",
+    );
+    expect(
+      await service.workspaceSuspension(developer, "default"),
+    ).toMatchObject({ state: "suspended", revision: 1 });
+    await expect(
+      service.setWorkspaceSuspension(developer, "default", {
+        expected_revision: 1,
+        state: "active",
+        reason: "Not Operator",
+      }),
+    ).rejects.toMatchObject({ status: 403 });
+    await expect(
+      service.setWorkspaceSuspension(operator, "default", {
+        expected_revision: 0,
+        state: "active",
+        reason: "Stale",
+      }),
+    ).rejects.toMatchObject({ status: 409 });
+    await service.setWorkspaceSuspension(operator, "default", {
+      expected_revision: 1,
+      state: "active",
+      reason: "Synthetic explicit resume",
+    });
+    expect(await service.guard(absent, async (admission) => admission)).toBe(
+      "absent",
+    );
+    expect(
+      (
+        await pool.query(
+          "SELECT document FROM servinexa_production_scoped_grants",
+        )
+      ).rows,
+    ).toEqual(grants);
+    await expect(
+      pool.query(
+        "DELETE FROM servinexa_production_workspace_suspension_events",
+      ),
+    ).rejects.toThrow("immutable");
+  });
+  it("rolls back suspension, immutable audit and transaction-bound invalidation on either suspension/resume hook failure", async () => {
+    const tenant = "suspension-hook";
+    await pool.query(
+      "INSERT INTO customers VALUES($1,'Synthetic hook workspace')",
+      [tenant],
+    );
+    await pool.query(
+      "CREATE TABLE scoped_fixture_suspension_projection (tenant_id text PRIMARY KEY, state text NOT NULL)",
+    );
+    let fail = true;
+    const hooked = new ScopedProductionGrantService(
+      new PostgresScopedProductionGrantRepository(pool),
+      {
+        ...service.authority,
+        commitWorkspaceSuspension: async (record, tx) => {
+          const client = tx.authority as PoolClient;
+          expect(
+            (
+              await client.query(
+                "SELECT revision,state FROM servinexa_production_workspace_suspensions WHERE tenant_id=$1",
+                [record.tenant_id],
+              )
+            ).rows[0],
+          ).toEqual({ revision: record.revision, state: record.state });
+          await client.query(
+            "INSERT INTO scoped_fixture_suspension_projection VALUES($1,$2) ON CONFLICT(tenant_id) DO UPDATE SET state=excluded.state",
+            [record.tenant_id, record.state],
+          );
+          if (fail) throw new Error("Synthetic workspace invalidation failure");
+        },
+      },
+      () => 1000,
+      { enabled: true, schema_qualified: true },
+    );
+    const suspend = {
+      expected_revision: 0,
+      state: "suspended" as const,
+      reason: "Synthetic suspension",
+    };
+    await expect(
+      hooked.setWorkspaceSuspension(operator, tenant, suspend),
+    ).rejects.toThrow("Synthetic workspace invalidation failure");
+    expect(await hooked.workspaceSuspension(operator, tenant)).toBeNull();
+    expect(
+      (
+        await pool.query(
+          "SELECT count(*)::int count FROM scoped_fixture_suspension_projection",
+        )
+      ).rows[0].count,
+    ).toBe(0);
+    expect(
+      (
+        await pool.query(
+          "SELECT count(*)::int count FROM servinexa_production_workspace_suspension_events WHERE tenant_id=$1",
+          [tenant],
+        )
+      ).rows[0].count,
+    ).toBe(0);
+    fail = false;
+    await hooked.setWorkspaceSuspension(operator, tenant, suspend);
+    const resume = {
+      expected_revision: 1,
+      state: "active" as const,
+      reason: "Synthetic resume",
+    };
+    fail = true;
+    await expect(
+      hooked.setWorkspaceSuspension(operator, tenant, resume),
+    ).rejects.toThrow("Synthetic workspace invalidation failure");
+    expect(await hooked.workspaceSuspension(operator, tenant)).toMatchObject({
+      revision: 1,
+      state: "suspended",
+    });
+    expect(
+      (
+        await pool.query(
+          "SELECT state FROM scoped_fixture_suspension_projection WHERE tenant_id=$1",
+          [tenant],
+        )
+      ).rows,
+    ).toEqual([{ state: "suspended" }]);
+    expect(
+      (
+        await pool.query(
+          "SELECT count(*)::int count FROM servinexa_production_workspace_suspension_events WHERE tenant_id=$1",
+          [tenant],
+        )
+      ).rows[0].count,
+    ).toBe(1);
+    fail = false;
+    await hooked.setWorkspaceSuspension(operator, tenant, resume);
+    expect(await hooked.workspaceSuspension(operator, tenant)).toMatchObject({
+      revision: 2,
+      state: "active",
+    });
+    expect(
+      (
+        await pool.query(
+          "SELECT state FROM scoped_fixture_suspension_projection WHERE tenant_id=$1",
+          [tenant],
+        )
+      ).rows,
+    ).toEqual([{ state: "active" }]);
+  });
+  it("permits concurrent shared admission guards including absent legacy fallback", async () => {
+    const absent = { ...target, publication_id: "legacy-fallback" };
+    let first!: () => void, second!: () => void;
+    const firstEntered = new Promise<void>((resolve) => {
+      first = resolve;
+    });
+    const secondEntered = new Promise<void>((resolve) => {
+      second = resolve;
+    });
+    await Promise.all([
+      service.guard(absent, async (admission) => {
+        expect(admission).toBe("absent");
+        first();
+        await secondEntered;
+      }),
+      service.guard(absent, async (admission) => {
+        expect(admission).toBe("absent");
+        second();
+        await firstEntered;
+      }),
+    ]);
+    await service.guard(absent, async () => {
+      expect(await service.list(developer, "default", "app", 1)).toMatchObject({
+        state_basis: "recorded",
+      });
+    });
+  });
+  it("holds the reusable global policy lock through admitted work before revoking grants without a tenant scan", async () => {
+    const other = { ...target, publication_id: "global-policy-guard" };
+    await service.change(developer, other, input("global-policy-guard"));
+    let entered!: () => void, release!: () => void;
+    const enteredPromise = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    const hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const guard = service.guard(other, async (admission) => {
+      expect(admission).toBe("allowed");
+      entered();
+      await hold;
+    });
+    await enteredPromise;
+    const revoke = service.setGlobalRule(
+      operator,
+      context.market_profile_id,
+      context.market,
+      {
+        expected_revision: 1,
+        state: "revoked",
+        expires_at: 8000,
+        max_grant_seconds: 5000,
+        reason: "Synthetic global policy revocation",
+      },
+    );
+    let reader: Promise<"absent" | "allowed" | "denied"> | undefined;
+    try {
+      let blocked = false;
+      for (let attempt = 0; attempt < 100; attempt++) {
+        const result = await administration.query(
+          "SELECT 1 FROM pg_stat_activity WHERE application_name=$1 AND wait_event_type='Lock' AND wait_event='advisory' AND query LIKE '%pg_advisory_xact_lock(%770623%'",
+          [applicationName],
+        );
+        if (result.rowCount) {
+          blocked = true;
+          break;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      expect(blocked).toBe(true);
+      reader = service.guard(other, async (admission) => admission);
+      let queuedBehindWriter = false;
+      for (let attempt = 0; attempt < 100; attempt++) {
+        const result = await administration.query(
+          "SELECT 1 FROM pg_stat_activity WHERE application_name=$1 AND wait_event_type='Lock' AND wait_event='advisory' AND query LIKE '%pg_advisory_xact_lock_shared(%770623%'",
+          [applicationName],
+        );
+        if (result.rowCount) {
+          queuedBehindWriter = true;
+          break;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      expect(queuedBehindWriter).toBe(true);
+    } finally {
+      release();
+      await guard;
+      await revoke;
+      if (reader) expect(await reader).toBe("denied");
+    }
+    expect(await service.guard(other, async (admission) => admission)).toBe(
+      "denied",
+    );
+    expect((await service.getGrant(developer, other))?.state).toBe("active");
+    expect(await service.inspectGrant(developer, other)).toMatchObject({
+      grant: { state: "active" },
+      admission: "denied",
+    });
+  });
+  it("bounds advisory-lock contention and sets transaction-local statement limits", async () => {
+    const absent = { ...target, publication_id: "bounded-contention" };
+    const repository = new PostgresScopedProductionGrantRepository(pool);
+    let entered!: () => void,
+      release!: () => void,
+      callbackRan = false;
+    const enteredPromise = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    const hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const guard = service.guard(absent, async (_admission, tx) => {
+      expect(
+        (
+          await (tx.authority as PoolClient).query(
+            "SELECT current_setting('lock_timeout') lock_timeout,current_setting('statement_timeout') statement_timeout",
+          )
+        ).rows[0],
+      ).toEqual({ lock_timeout: "3s", statement_timeout: "10s" });
+      entered();
+      await hold;
+    });
+    await enteredPromise;
+    try {
+      await expect(
+        repository.transaction("default", async () => {
+          callbackRan = true;
+        }),
+      ).rejects.toMatchObject({
+        status: 409,
+        code: "SCOPED_PRODUCTION_RETRY_REQUIRED",
+        retryable: true,
+      });
+      expect(callbackRan).toBe(false);
+    } finally {
+      release();
+      await guard;
+    }
+    await repository.globalTransaction(
+      context.market_profile_id,
+      context.market,
+      async (tx) => {
+        expect(
+          (
+            await (tx.authority as PoolClient).query(
+              "SELECT current_setting('lock_timeout') lock_timeout,current_setting('statement_timeout') statement_timeout",
+            )
+          ).rows[0],
+        ).toEqual({ lock_timeout: "8s", statement_timeout: "10s" });
+      },
+    );
+  });
+});

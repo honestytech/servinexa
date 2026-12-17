@@ -14,6 +14,8 @@ behavior; dated proposals are not evidence of deployment or provider approval.
 | [Legacy retirement](legacy-retirement.md)                                            | What is removed from production and what cannot yet be deleted                                      |
 | [Google SSO](readiness/google-sso.md)                                                | Identity model and acceptance limits                                                                |
 | [Production activation](readiness/production-activation.md)                          | Separate publication, evidence and production authorization gates                                   |
+| [Scoped activation](scoped-production-grants.md)                                    | Source-only reusable market rules, workspace qualification, independent grants and managed routing   |
+| [Customer Meta signup](meta-embedded-signup.md)                                     | Explicit customer-authorized Embedded Signup; separate provider and execution approvals              |
 | [Commercial team requirements](readiness/commercial-team-requirements.md)            | Discovery, offers, approval responsibilities, billing and customer handover                         |
 | [Developer account model](product/personas-and-use-cases.md)                         | One customer Developer account; separate internal Servinexa Operator access                         |
 | [Enterprise scale and persistence](architecture/enterprise-scale-and-persistence.md) | Storage choices, bounded concurrency, durability and measured capacity gates                        |

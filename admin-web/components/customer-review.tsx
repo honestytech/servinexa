@@ -23,6 +23,7 @@ import ProductionActivation from "./production-activation";
 import CommercialSetup from "./commercial-setup";
 import BillingUsageView from "../../web/components/billing-usage";
 import WorkspaceApproval from "./workspace-approval";
+import ScopedProduction from "./scoped-production";
 
 export default function CustomerReview({
   api,
@@ -34,10 +35,12 @@ export default function CustomerReview({
   setNotice,
   setInvite,
   canonical = false,
+  scopedProduction = false,
 }: {
   api: DocumentApi;
   selected: OperatorCase;
   canonical?: boolean;
+  scopedProduction?: boolean;
   busy: boolean;
   run: (operation: () => Promise<void>) => Promise<void>;
   adopt: (record: OperatorCase) => void;
@@ -106,11 +109,19 @@ export default function CustomerReview({
           api={api}
           tenant={selected.customer_id}
         />
+        {scopedProduction && (
+          <ScopedProduction
+            key={"scoped." + selected.customer_id}
+            api={api}
+            tenant={selected.customer_id}
+          />
+        )}
         <ProductionActivation
           key={`release-${selected.customer_id}-${selected.workspace_approval?.revision ?? 0}`}
           api={api}
           tenant={selected.customer_id}
           revision={selected.revision}
+          scopedProduction={scopedProduction}
           busy={busy}
           run={run}
           refresh={refresh}
