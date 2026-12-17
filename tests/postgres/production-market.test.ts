@@ -749,9 +749,15 @@ describe("owned PostgreSQL workspace market and managed Production integration",
     expect(await count("servinexa_managed_meta_bindings")).toBe(0);
   });
 
-  it.each(["pins", "approval", "unchanged", "unproven", "legacy"] as const)(
-    "retains enqueue-time static authority across restart with %s configuration and an absent scoped grant",
-    async (change) => {
+  it.each([
+    ["pins", "pending"], ["approval", "pending"], ["unchanged", "pending"], ["unproven", "pending"], ["legacy", "pending"],
+    ["profile.approval_ref", "pending"], ["commercial.version", "pending"],
+    ["commercial.approval_ref", "pending"], ["market.approval_ref", "pending"],
+    ["profile.approval_ref", "queued"], ["commercial.version", "queued"],
+    ["commercial.approval_ref", "queued"], ["market.approval_ref", "queued"], ["unchanged", "queued"], ["legacy", "queued"],
+  ] as const)(
+    "retains original static authority across %s restart with %s work and an absent scoped grant",
+    async (change, phase) => {
       await approved();
       const item = await candidate();
       await system.production.change(operator, "default", {
@@ -765,7 +771,7 @@ describe("owned PostgreSQL workspace market and managed Production integration",
         `DROP TABLE servinexa_meta_workflow_input_authority_metadata;
          ALTER TABLE servinexa_meta_workflow_queue DROP COLUMN input_configuration_digest`,
       );
-      const catalog = config.commercialPolicies!.marketCatalog!.forAssignment!(
+      let catalog = config.commercialPolicies!.marketCatalog!.forAssignment!(
         {tenant_id: "default", application_id: item.target.application_id, environment: "production"}, "owned-market",
       );
       const fixed: MetaWorkflowConnection = {
@@ -794,7 +800,7 @@ describe("owned PostgreSQL workspace market and managed Production integration",
           base.repository, () => time, base.requirements, base.validateActor, base.billingAdmission, base.isCredential,
           enabled ? scopedProductionAdmission(grants, base.repository as PostgresProductionRepository,
             (actor, client) => identity.revalidate(actor, client), undefined,
-            {appSlot: webhook.appSlot, connections: [connection]}) : undefined,
+            {appSlot: webhook.appSlot, connections: [connection], catalog}) : undefined,
         );
         runtime = createMetaWorkflowRuntime({
           pool: fixture.pool, control: system.control, production, key, clock: () => time, marketCatalog: catalog,
@@ -804,14 +810,24 @@ describe("owned PostgreSQL workspace market and managed Production integration",
           ...channels.options.production!, service: production, nativeWhatsApp: runtime.port,
         }});
         worker = makeWorker(fixture.pool, production);
+        return production;
       };
       makeStatic(fixed, !legacy);
+      const originalFence = runtime.executionFence(fixed);
       const bytes = await receive(item);
       expect(await count("servinexa_meta_workflow_events")).toBe(0);
       const original = (await fixture.pool.query(
         "SELECT event_key,to_jsonb(q)->>'input_configuration_digest' proof FROM servinexa_meta_workflow_queue q",
       )).rows[0];
-      expect(original.proof).toBe(legacy ? null : digest(fixed));
+      expect(original.proof).toBe(legacy ? null : originalFence!.configuration_digest);
+      let queued: Record<string, unknown> | undefined;
+      if (phase === "queued") {
+        throttled = true;
+        expect(await worker.runOnce()).toMatchObject({processed: 1, accepted: 0});
+        expect(sends).toHaveLength(1);
+        queued = (await fixture.pool.query("SELECT * FROM servinexa_meta_workflow_outbox")).rows[0];
+        expect(queued).toMatchObject({state: "queued", attempts: 1});
+      }
       if (change === "unproven") {
         await verifyMetaWorkflowSchema(fixture.pool, key);
         await expect(verifyScopedProductionGrantSchema(fixture.pool))
@@ -824,31 +840,55 @@ describe("owned PostgreSQL workspace market and managed Production integration",
         ...(change === "pins" ? {graph_addresses: ["157.240.1.2"]} : {}),
         ...(["approval", "legacy"].includes(change) ? {approval_ref: "synthetic-replacement-approval"} : {}),
       };
-      makeStatic(replacement, change !== "legacy");
+      const replacementMarket = structuredClone(marketDocument);
+      const selected = replacementMarket.profiles[0]!;
+      if (change === "profile.approval_ref") selected.approval_ref += "-replacement";
+      if (change === "commercial.version" || change === "legacy") selected.commercial!.version += "-replacement";
+      if (change === "commercial.approval_ref") selected.commercial!.approval_ref += "-replacement";
+      if (change === "market.approval_ref") selected.commercial!.markets[0]!.approval_ref += "-replacement";
+      catalog = new CommercialMarketCatalog(replacementMarket).forAssignment(
+        {tenant_id: "default", application_id: item.target.application_id, environment: "production"}, "owned-market",
+      );
+      const production = makeStatic(replacement, change !== "legacy");
       await runtime.schemaReady();
       const turn = vi.spyOn(channels, "publishedNativeTurn");
       await ingress.receive(metaWebhookSignature(webhook, bytes), bytes);
       expect((await fixture.pool.query(
         "SELECT event_key,to_jsonb(q)->>'input_configuration_digest' proof FROM servinexa_meta_workflow_queue q",
       )).rows).toEqual([original]);
-      const denied = ["pins", "approval", "unproven"].includes(change);
+      const denied = change !== "unchanged" && change !== "legacy";
+      if (denied && originalFence) {
+        const work = vi.fn(async () => {});
+        await expect(production.executeApprovedPublication(
+          item.publication, work, undefined, "admitted_conversation", undefined, originalFence,
+        )).rejects.toMatchObject({code: "META_WORKFLOW_EXECUTION_CHANGED"});
+        expect(work).not.toHaveBeenCalled();
+      }
+      time += 10;
+      throttled = false;
       expect(await worker.runOnce()).toMatchObject(
-        denied ? {processed: 0, accepted: 0} : {processed: 1, accepted: 1},
+        denied ? {processed: 0, accepted: 0} : {processed: phase === "queued" ? 0 : 1, accepted: 1},
       );
       if (denied) {
         expect(turn).not.toHaveBeenCalled();
-        expect(sends).toHaveLength(0);
-        for (const table of ["servinexa_meta_workflow_events", "servinexa_meta_workflow_peers",
-          "servinexa_meta_workflow_outbox", "connect_channel_sessions", "runtime_conversations"])
-          expect(await count(table)).toBe(0);
-        expect((await fixture.pool.query(
-          "SELECT state,code FROM servinexa_meta_workflow_queue WHERE event_key=$1", [original.event_key],
-        )).rows).toEqual([{state: "quarantined", code: "META_WORKFLOW_EXECUTION_CHANGED"}]);
+        expect(sends).toHaveLength(phase === "queued" ? 1 : 0);
+        if (phase === "pending") {
+          for (const table of ["servinexa_meta_workflow_events", "servinexa_meta_workflow_peers",
+            "servinexa_meta_workflow_outbox", "connect_channel_sessions", "runtime_conversations"])
+            expect(await count(table)).toBe(0);
+          expect((await fixture.pool.query(
+            "SELECT state,code FROM servinexa_meta_workflow_queue WHERE event_key=$1", [original.event_key],
+          )).rows).toEqual([{state: "quarantined", code: "META_WORKFLOW_EXECUTION_CHANGED"}]);
+        } else expect((await fixture.pool.query("SELECT * FROM servinexa_meta_workflow_outbox")).rows)
+          .toEqual([{...queued, state: "failed", code: "META_WORKFLOW_SEND_SCOPE_OR_WINDOW_EXPIRED"}]);
         await receive(item);
         expect(await worker.runOnce()).toMatchObject({processed: 1, accepted: 1});
       }
-      expect(turn).toHaveBeenCalledTimes(1);
-      expect(sends).toHaveLength(1);
+      expect(turn).toHaveBeenCalledTimes(denied || phase === "pending" ? 1 : 0);
+      expect(sends).toHaveLength(phase === "queued" ? 2 : 1);
+      if (denied && queued) expect((await fixture.pool.query(
+        "SELECT * FROM servinexa_meta_workflow_outbox WHERE event_key=$1", [original.event_key],
+      )).rows).toEqual([{...queued, state: "failed", code: "META_WORKFLOW_SEND_SCOPE_OR_WINDOW_EXPIRED"}]);
       expect(await count("servinexa_production_scoped_grants")).toBe(0);
       expect(await count("servinexa_managed_meta_bindings")).toBe(0);
       expect((await fixture.pool.query("SELECT * FROM servinexa_meta_workflow_metadata")).rows).toEqual(originalMetadata);

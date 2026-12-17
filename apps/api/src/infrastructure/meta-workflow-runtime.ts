@@ -38,6 +38,7 @@ import {
 } from "./http-capabilities.js";
 import { verifyMetaWorkflowInputAuthority, verifyMetaWorkflowSchema } from "./meta-workflow-schema.js";
 import type { ManagedMetaRegistry } from "../application/managed-meta.js";
+import { staticMetaExecutionProof } from "./static-meta-execution-proof.js";
 
 const fail = (status: number, code: string): never => {
   throw new ControlRejected(status, code);
@@ -247,11 +248,13 @@ export function createMetaWorkflowRuntime(options: {
     return runtime;
   };
   for (const item of connections) runtimeFor(item);
+  const requiresInputProof = (item: MetaWorkflowConnection) =>
+    !!production.scopedAdmission && connections.some((source) => source.provider_connection_id === item.provider_connection_id);
   const executionFence = (item: MetaWorkflowConnection): ProductionExecutionFence | undefined => {
     const fixed = connections.some((source) => source.provider_connection_id === item.provider_connection_id);
     if (fixed ? !production.scopedAdmission : !options.managed) return undefined;
+    if (fixed) return staticMetaExecutionProof(item, options.marketCatalog, clock());
     return {
-      ...(fixed ? {source: "static" as const} : {}),
       provider_connection_id: item.provider_connection_id,
       provider_revision: item.provider_revision,
       configuration_digest: digest(item),
@@ -309,6 +312,7 @@ export function createMetaWorkflowRuntime(options: {
     port,
     publication,
     credential,
+    requiresInputProof,
     executionFence,
     runTurn: <T>(item: MetaWorkflowConnection, eventKey: string, work: () => Promise<T>): Promise<T> => {
       const fence = executionFence(item);

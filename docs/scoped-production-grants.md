@@ -93,6 +93,11 @@ it never rebinds or releases an older queued reply. That output retains its
 original fence and is cancelled; only fresh admitted work may use the new grant.
 Upgrading from proof that omitted these identities requires explicit reapproval,
 not rewriting stored grants, policy source fields or immutable schema metadata.
+Static inputs/replies carrying older connection-only proof remain fenced, never
+backfilled from current authority; fresh work requires current admission. Managed
+work instead requires an exact scoped grant (no absent-grant legacy fallback),
+its complete eligibility identity and the original binding digest. Reapproval
+rotates that binding and cancels older queued work without changing its proof.
 Grants bind the selected profile and global rule revision. A global rule's
 revision, revocation or expiry invalidates its grants without a workspace scan.
 Optional local-rule changes also invalidate their affected standing grants.
@@ -290,6 +295,11 @@ queue entry. Before claiming a turn or reconciling a cancelled peer, workers
 compare the persisted proof with the current protected configuration, including
 Graph address pins. A restart cannot assign replacement authority to an older
 input, even when its exact scoped grant is absent and legacy admission applies.
+The shared static proof also includes the complete selected catalog approval
+identity: original profile, policy version/approval and exact market approval,
+including their individual references and windows. Runtime, admission, enqueue,
+native claims/completion and queued sends use this same proof. A bare connection
+digest is not a compatible replacement, including on absent-grant legacy fallback.
 Missing or mismatched proof quarantines the input; known terminal approval expiry
 retains its expiry classification. Duplicate webhook delivery never replaces
 the original proof.

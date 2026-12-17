@@ -76,6 +76,6 @@ export function createScopedActivation(options: {
   return {
     grants, markets, managed, onboarding,
     admission: scopedProductionAdmission(grants, options.legacy, (actor, client) => revalidate(actor, client), managed,
-      config.metaWorkflow ? {appSlot: config.metaWebhookIngress!.appSlot, connections: config.metaWorkflow.connections} : undefined),
+      config.metaWorkflow ? {appSlot: config.metaWebhookIngress!.appSlot, connections: config.metaWorkflow.connections, catalog} : undefined),
   };
 }

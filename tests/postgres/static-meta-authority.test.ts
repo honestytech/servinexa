@@ -10,7 +10,7 @@ import {
   it,
   vi,
 } from "vitest";
-import { digest, type ControlIdentity } from "@servinexa/contracts";
+import type { ControlIdentity } from "@servinexa/contracts";
 import type { ChannelPublication } from "../../apps/api/src/application/channels.js";
 import type { ControlPlane } from "../../apps/api/src/application/control-plane.js";
 import {
@@ -30,6 +30,7 @@ import {
   provisionScopedProductionGrantSchema,
 } from "../../apps/api/src/infrastructure/scoped-production-grants.js";
 import { scopedProductionAdmission } from "../../apps/api/src/infrastructure/scoped-production-admission.js";
+import { staticMetaExecutionProof } from "../../apps/api/src/infrastructure/static-meta-execution-proof.js";
 import type { PostgresProductionRepository } from "../../apps/api/src/infrastructure/production-repository.js";
 import {
   PostgresMetaWebhookIngress,
@@ -40,6 +41,7 @@ import { createMetaWorkflowRuntime } from "../../apps/api/src/infrastructure/met
 import { MetaWorkflowWorker } from "../../apps/api/src/infrastructure/meta-workflow-worker.js";
 import type { CanonicalChannels } from "../../apps/api/src/application/channels.js";
 import type { CommercialMarketPolicyCatalog } from "../../apps/api/src/application/commercial-market-catalog.js";
+import { CommercialMarketCatalog } from "../../apps/api/src/application/commercial-market-catalog.js";
 import {
   metaWebhookBody,
   metaWebhookFixture,
@@ -67,6 +69,7 @@ describe("static Meta scoped authority without managed routing", () => {
   let publication: ChannelPublication, context: ProductionGrantContext;
   let grants: ScopedProductionGrantService;
   let admission: ReturnType<typeof scopedProductionAdmission>;
+  let catalog: CommercialMarketCatalog;
   let abort = false;
   const target = () => ({
     tenant_id: item.tenant_id,
@@ -90,6 +93,7 @@ describe("static Meta scoped authority without managed routing", () => {
         ? { scopedAdmission: admission }
         : {}) as ProductionService,
       configuration: { schema_version: 1, connections: [connection] },
+      marketCatalog: catalog,
     });
   beforeAll(async () => {
     cluster = await createOwnedRetentionCluster();
@@ -169,6 +173,20 @@ describe("static Meta scoped authority without managed routing", () => {
       version: { id: item.version_id },
     } as ChannelPublication;
     item.fingerprint = grantFor(publication).fingerprint;
+    const approval = {status: "approved" as const, approval_ref: "owned-market-approval", approved_at: 900, expires_at: 9000};
+    catalog = new CommercialMarketCatalog({
+      schema_version: 2,
+      assignments: [{tenant_id: item.tenant_id, application_id: item.application_id, environment: "production", profile_id: item.market_id}],
+      profiles: [{
+        id: item.market_id, ...approval,
+        defaults: {
+          seller: null, buyer_jurisdiction: "CD", currency: "CDF", minor_unit_exponent: 2,
+          fx: null, tax: null, payment_terms: "Owned terms", eligibility: [item.eligibility],
+          retention_profile_ref: "owned-retention",
+        },
+        invoice: null, commercial: {...approval, version: "owned-policy", markets: [{...approval, ...item.eligibility}], qualifications: []},
+      }],
+    });
     context = {
       target: target(),
       market_profile_id: item.market_id,
@@ -264,7 +282,7 @@ describe("static Meta scoped authority without managed routing", () => {
       {} as PostgresProductionRepository,
       async () => {},
       undefined,
-      { appSlot: config.appSlot, connections: [item] },
+      { appSlot: config.appSlot, connections: [item], catalog },
     );
     await grants.change(operator, target(), input(0), "approve");
   });
@@ -302,7 +320,7 @@ describe("static Meta scoped authority without managed routing", () => {
         [
           ...scope,
           "b".repeat(64),
-          digest(item),
+          runtime().executionFence(item)!.configuration_digest,
           index === 0 ? "queued" : "unknown",
           clock(),
         ],
@@ -487,7 +505,7 @@ describe("static Meta scoped authority without managed routing", () => {
       {} as PostgresProductionRepository,
       async () => {},
       undefined,
-      { appSlot: config.appSlot, connections: [item] },
+      { appSlot: config.appSlot, connections: [item], catalog },
     );
     const work = vi.fn(async () => {});
     await expect(
@@ -497,6 +515,11 @@ describe("static Meta scoped authority without managed routing", () => {
     await expiredAdmission.guard(publication, async (result) => {
       expect(result).toBe("denied");
     });
+  });
+  it("preserves terminal protected approval expiry when the selected catalog is also expired", () => {
+    expect(() => staticMetaExecutionProof(item, catalog, 10000)).toThrow(
+      expect.objectContaining({code: "META_WORKFLOW_APPROVAL_EXPIRED"}),
+    );
   });
   it("binds static execution to its original approval while leaving feature-disabled execution unchanged", async () => {
     const original = runtime().executionFence(item)!;
@@ -516,7 +539,7 @@ describe("static Meta scoped authority without managed routing", () => {
       {} as PostgresProductionRepository,
       async () => {},
       undefined,
-      { appSlot: config.appSlot, connections: [renewed] },
+      { appSlot: config.appSlot, connections: [renewed], catalog },
     );
     const execute = vi.fn(async () => {});
     await expect(

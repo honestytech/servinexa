@@ -165,7 +165,7 @@ export class MetaWorkflowWorker {
             .rows[0].held === true;
         if (!held) continue;
         const scope = this.scope(item);
-        const proof = this.options.runtime.executionFence(item)?.source === "static"
+        const proof = this.options.runtime.requiresInputProof(item)
           ? "q.input_configuration_digest" : "NULL::text";
         const rows = (
           await lock.query<Inbox>(

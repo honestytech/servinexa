@@ -284,6 +284,7 @@ describe("indexed managed Meta registry", () => {
     const runtime = {
       connections: mode === "static" ? [item] : [],
       publication, credential: async () => "owned-synthetic-token",
+      requiresInputProof: () => mode === "static",
       executionFence: () => ({
         ...(mode === "static" ? {source: "static" as const} : {}),
         provider_connection_id: item.provider_connection_id, provider_revision: item.provider_revision,

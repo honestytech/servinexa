@@ -1,5 +1,6 @@
 import type { PoolClient } from "pg";
-import { digest, type ControlIdentity } from "@servinexa/contracts";
+import type { ControlIdentity } from "@servinexa/contracts";
+import type { CommercialMarketPolicyCatalog } from "../application/commercial-market-catalog.js";
 import { ControlRejected } from "../application/control-policy.js";
 import type { MetaWorkflowConnection } from "../config/meta-workflow.js";
 import type { ProductionScopedAdmission } from "../application/production.js";
@@ -8,13 +9,14 @@ import type { ScopedProductionGrantService } from "../application/scoped-product
 import { scopedBillingEntitlementReader } from "./billing-repository.js";
 import type { PostgresProductionRepository } from "./production-repository.js";
 import type { PostgresManagedMetaRegistry } from "./managed-meta-registry.js";
+import { staticMetaExecutionProof } from "./static-meta-execution-proof.js";
 
 export function scopedProductionAdmission(
   grants: ScopedProductionGrantService,
   legacy: PostgresProductionRepository,
   revalidate: (actor: ControlIdentity, client: PoolClient) => Promise<void>,
   managed?: PostgresManagedMetaRegistry,
-  fixed?: {appSlot: string; connections: readonly MetaWorkflowConnection[]},
+  fixed?: {appSlot: string; connections: readonly MetaWorkflowConnection[]; catalog: CommercialMarketPolicyCatalog},
 ): ProductionScopedAdmission {
   return {
     guard: (publication, work, fence) => {
@@ -38,7 +40,8 @@ export function scopedProductionAdmission(
             candidate.tenant_id === target.tenant_id && candidate.application_id === target.application_id &&
             candidate.binding_id === target.binding_id && candidate.version_id === target.publication_id &&
             candidate.provider_connection_id === fence.provider_connection_id);
-          if (!item || item.provider_revision !== fence.provider_revision || digest(item) !== fence.configuration_digest)
+          if (!item || item.provider_revision !== fence.provider_revision ||
+            staticMetaExecutionProof(item, fixed!.catalog, grants.clock()).configuration_digest !== fence.configuration_digest)
             throw new ControlRejected(409, "META_WORKFLOW_EXECUTION_CHANGED");
           if (fence.pending_event_key) {
             const pending = await client.query(
