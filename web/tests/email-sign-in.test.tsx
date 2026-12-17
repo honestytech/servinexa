@@ -24,9 +24,11 @@ async function enterEmail() {
   fireEvent.change(screen.getByRole("textbox", { name: "Email address" }), {
     target: { value: "Developer@Example.test" },
   });
-  fireEvent.click(
-    screen.getByRole("button", { name: "Send verification code" }),
-  );
+  await act(async () => {
+    fireEvent.click(
+      screen.getByRole("button", { name: "Send verification code" }),
+    );
+  });
   return screen.findByRole("textbox", { name: "Verification code" });
 }
 it.each(["login", "signup"] as const)(

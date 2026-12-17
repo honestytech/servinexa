@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import type { ControlClient } from "@servinexa/api-client";
 import type { ChannelBinding } from "@servinexa/contracts";
@@ -21,7 +21,12 @@ const settings = {
 };
 
 it("saves selected channel testers with masked IDs, removal and an explicit Sandbox version", async () => {
-  const sandboxTestRouting = vi.fn().mockResolvedValue(settings);
+  let resolveSettings!: (value: typeof settings) => void;
+  const sandboxTestRouting = vi.fn().mockReturnValue(
+    new Promise<typeof settings>((resolve) => {
+      resolveSettings = resolve;
+    }),
+  );
   const saveSandboxTestRouting = vi
     .fn()
     .mockImplementation((_app, _binding, change) =>
@@ -47,13 +52,24 @@ it("saves selected channel testers with masked IDs, removal and an explicit Sand
       publisher
     />,
   );
-  fireEvent.click(
-    await screen.findByRole("checkbox", { name: "Route testers to Sandbox" }),
-  );
+  await act(async () => resolveSettings(settings));
+  const routing = await screen.findByRole("checkbox", {
+    name: "Route testers to Sandbox",
+  });
+  fireEvent.click(routing);
+  expect(routing).toBeChecked();
+  expect(screen.getByLabelText("Expires")).not.toHaveValue("");
   fireEvent.change(screen.getByLabelText("Add tester user IDs"), {
     target: { value: "24399903040, 24399903041" },
   });
-  fireEvent.click(screen.getByRole("button", { name: "Save tester routing" }));
+  expect(
+    screen.getByRole("button", { name: "Save tester routing" }),
+  ).toBeEnabled();
+  await act(async () => {
+    fireEvent.click(
+      screen.getByRole("button", { name: "Save tester routing" }),
+    );
+  });
   await waitFor(() =>
     expect(saveSandboxTestRouting).toHaveBeenCalledWith(
       "app",
@@ -75,7 +91,11 @@ it("saves selected channel testers with masked IDs, removal and an explicit Sand
   fireEvent.click(
     screen.getByRole("checkbox", { name: "Route testers to Sandbox" }),
   );
-  fireEvent.click(screen.getByRole("button", { name: "Save tester routing" }));
+  await act(async () => {
+    fireEvent.click(
+      screen.getByRole("button", { name: "Save tester routing" }),
+    );
+  });
   await waitFor(() =>
     expect(saveSandboxTestRouting).toHaveBeenLastCalledWith(
       "app",
