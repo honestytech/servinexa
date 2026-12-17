@@ -207,6 +207,39 @@ async function create(
     .click();
   await navigate(page, "Menu Studio");
 }
+test("reloading a published menu discards unapplied canvas buffers with matching node IDs", async ({
+  page,
+}, info) => {
+  await page.goto("/studio");
+  await connect(page);
+  await create(page, "Reload buffers " + info.project.name, {
+    label: "Customer support request (EN)",
+  });
+  await publish(page);
+  await editStep(page);
+  const editor = page.locator(".canvas-step-editor");
+  const field = editor.getByLabel("Step name", { exact: true });
+  const originalName = await field.inputValue();
+  await field.fill("Discard this local buffer");
+  await page.locator(".studio-draft-menu > summary").click();
+  let confirmed = false;
+  page.once("dialog", async (dialog) => {
+    expect(dialog.message()).toContain("reload the published menu");
+    confirmed = true;
+    await dialog.accept();
+  });
+  await page.getByRole("button", { name: "Reload live menu", exact: true }).click();
+  await expect(page.getByRole("listitem", {
+    name: "Published menu reloaded.",
+    exact: true,
+  })).toBeVisible();
+  expect(confirmed).toBe(true);
+  await expect(editor).toHaveCount(0);
+  await page.locator(".studio-draft-menu > summary").click();
+  await editStep(page);
+  await expect(field).toHaveValue(originalName);
+});
+
 test("Studio file import and export preserve saved drafts without publishing", async ({
   page,
 }, info) => {
@@ -232,7 +265,10 @@ test("Studio file import and export preserve saved drafts without publishing", a
   const original = before.items[0] as StudioDraft;
   const entry = JSON.parse(original.definition).entry as string;
   const authored: ExperienceDocument = {
-    definition: original.definition,
+    definition: canonicalJson({
+      ...parseExperience(parseJson(original.definition)),
+      name: "😀".repeat(119) + "A",
+    }),
     capabilities: original.capabilities,
     canvas: {
       names: { ...original.canvas.names, [entry]: "An authored menu name" },
@@ -311,6 +347,24 @@ test("Studio file import and export preserve saved drafts without publishing", a
     name: l("Validate and save draft", "Valider et enregistrer le brouillon"),
     exact: true,
   });
+  const malformedSource = JSON.stringify(authored);
+  const malformed = Buffer.from(malformedSource);
+  malformed[Buffer.byteLength(
+    malformedSource.slice(0, malformedSource.indexOf("😀")),
+  )] = 0xff;
+  await picker.setInputFiles({
+    name: "malformed.studio.json",
+    mimeType: "application/json",
+    buffer: malformed,
+  });
+  await expect(dialog.getByRole("alert")).toHaveText(
+    l(
+      "Choose a valid .studio.json experience document.",
+      "Choisissez un document d’expérience .studio.json valide.",
+    ),
+  );
+  await expect(save).toBeDisabled();
+  expect(writes).toEqual([]);
   await picker.setInputFiles({
     name: "future.studio.json",
     mimeType: "application/json",
@@ -389,6 +443,7 @@ test("Studio file import and export preserve saved drafts without publishing", a
     buffer: Buffer.from(JSON.stringify(authored)),
   });
   await expect(dialog.locator(".fui-MessageBar")).toHaveCount(0);
+  await expect(dialog.getByRole("textbox")).toHaveValue("😀".repeat(119) + "A");
   await dialog.getByRole("checkbox").check();
   await expect(save).toBeEnabled();
   expect(

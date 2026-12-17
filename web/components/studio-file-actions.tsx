@@ -22,6 +22,7 @@ import { readStudioFile, studioFileLimit } from "../lib/studio-file";
 export default function StudioFileActions({
   editable,
   disabled,
+  importDisabled,
   exportDisabled,
   hasUnsavedChanges,
   error,
@@ -31,6 +32,7 @@ export default function StudioFileActions({
 }: {
   editable: boolean;
   disabled: boolean;
+  importDisabled?: boolean;
   exportDisabled: boolean;
   hasUnsavedChanges: boolean;
   error: string;
@@ -71,7 +73,7 @@ export default function StudioFileActions({
           type="button"
           className="secondary"
           icon={<FileUp size={16} />}
-          disabled={!editable || disabled}
+          disabled={!editable || disabled || importDisabled}
           onClick={() => {
             onClearError();
             setOpen(true);
@@ -138,17 +140,22 @@ export default function StudioFileActions({
               }
               setReading(true);
               void file
-                .text()
-                .then((source) => {
+                .arrayBuffer()
+                .then((bytes) => {
                   if (sequence.current !== current) return;
+                  let source: string;
+                  try {
+                    source = new TextDecoder("utf-8", { fatal: true }).decode(
+                      bytes,
+                    );
+                  } catch {
+                    throw new Error(
+                      "Choose a valid .studio.json experience document.",
+                    );
+                  }
                   const parsed = readStudioFile(source);
                   setDocument(parsed);
-                  setTitle(
-                    parseExperience(parseJson(parsed.definition)).name.slice(
-                      0,
-                      200,
-                    ),
-                  );
+                  setTitle(parseExperience(parseJson(parsed.definition)).name);
                 })
                 .catch((cause) => {
                   if (sequence.current === current)
@@ -204,6 +211,7 @@ export default function StudioFileActions({
               className="primary"
               disabled={
                 !editable ||
+                importDisabled ||
                 busy ||
                 !document ||
                 !title.trim() ||

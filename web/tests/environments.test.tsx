@@ -328,8 +328,9 @@ describe("canonical sandbox and production workspace", () => {
         }),
       );
       const file = new File([JSON.stringify(document)], "menu.studio.json");
-      Object.defineProperty(file, "text", {
-        value: async () => JSON.stringify(document),
+      Object.defineProperty(file, "arrayBuffer", {
+        value: async () =>
+          new TextEncoder().encode(JSON.stringify(document)).buffer,
       });
       fireEvent.change(dialog.getByLabelText("Studio file"), {
         target: { files: [file] },

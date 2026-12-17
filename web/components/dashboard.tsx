@@ -138,6 +138,10 @@ import HistoryCell from "./history-cell";
 import SavedDraftHistory from "./saved-draft-history";
 import StudioFileActions from "./studio-file-actions";
 import { downloadStudioFile, writeStudioFile } from "../lib/studio-file";
+import {
+  readStudioConnections,
+  unresolvedStudioConnections,
+} from "../lib/studio-connections";
 
 const copy = {
   en: {
@@ -200,7 +204,9 @@ export default function Dashboard({
   const [flowSettingsOpen, setFlowSettingsOpen] = useState(false);
   const [canvasEditing, setCanvasEditing] = useState(false);
   const [documentEpoch, setDocumentEpoch] = useState(0);
+  const [canvasEpoch, setCanvasEpoch] = useState(0);
   const [apiRequestDirty, setApiRequestDirty] = useState(false);
+  const [apiActivity, setApiActivity] = useState(false);
   const [apps, setApps] = useState<Application[] | null>(null);
   const [application, setApplication] = useState<Application | null>(null);
   useEffect(() => {
@@ -846,7 +852,7 @@ export default function Dashboard({
   async function reloadLive() {
     if (
       !api ||
-      ((dirty || hasJsonErrors) &&
+      ((dirty || hasJsonErrors || canvasEditing) &&
         !window.confirm(
           ui("Discard unsaved working changes and reload the published menu?"),
         ))
@@ -867,6 +873,8 @@ export default function Dashboard({
       setDraftTitle("");
       setProposal(null);
       setProposalBase(null);
+      setCanvasEpoch((value) => value + 1);
+      setCanvasEditing(false);
       setNotice("Published menu reloaded.");
       await refreshData(api);
     });
@@ -875,11 +883,37 @@ export default function Dashboard({
     document: ExperienceDocument,
     title: string,
   ): Promise<boolean> {
-    if (!(api instanceof ControlWorkspace) || !application || !editable || busy)
+    if (
+      !(api instanceof ControlWorkspace) ||
+      !application ||
+      !editable ||
+      busy ||
+      apiActivity
+    )
       return false;
     const generation = session.current;
     let saved = false;
     await action("import", async () => {
+      let connectionWarning = "";
+      if (Object.keys(document.api_connections ?? {}).length) {
+        try {
+          const connections = await readStudioConnections(
+            api.control,
+            application.id,
+          );
+          const unresolved = unresolvedStudioConnections(document, connections);
+          if (unresolved.length)
+            connectionWarning = ui(
+              "Reconfigure API connections in this app: {0}",
+              { 0: unresolved.join(", ") },
+            );
+        } catch {
+          connectionWarning = ui(
+            "API connections could not be checked. Verify them in Applications & Actions.",
+          );
+        }
+      }
+      if (generation !== session.current) return;
       await api.request("/validate", { experience: document });
       if (generation !== session.current) return;
       const result = await api.request<Draft>("/drafts", {
@@ -907,7 +941,8 @@ export default function Dashboard({
       setProposal(null);
       setProposalBase(null);
       setNotice(
-        "Menu imported as a new saved draft. Nothing has been published.",
+        ui("Menu imported as a new saved draft. Nothing has been published.") +
+          (connectionWarning ? " " + connectionWarning : ""),
       );
       saved = true;
       await refreshData(api, generation);
@@ -2071,6 +2106,7 @@ export default function Dashboard({
                     key={application.id}
                     editable={editable}
                     disabled={!!busy}
+                    importDisabled={apiActivity}
                     exportDisabled={hasJsonErrors || apiRequestDirty}
                     hasUnsavedChanges={unsavedMenu}
                     error={error}
@@ -2184,7 +2220,7 @@ export default function Dashboard({
                 >
                   {experience ? (
                     <FlowSettings
-                      key={`${application.id}:${documentEpoch}`}
+                      key={`${application.id}:${documentEpoch}:${canvasEpoch}`}
                       document={experience}
                       editable={editable && !busy}
                       onValidity={jsonValidity}
@@ -2364,7 +2400,7 @@ export default function Dashboard({
                     </div>
                     {experience ? (
                       <ExperienceCanvas
-                        key={`${application.id}:${documentEpoch}`}
+                        key={`${application.id}:${documentEpoch}:${canvasEpoch}`}
                         document={experience}
                         selected={selected}
                         editable={editable && !busy}
@@ -2513,6 +2549,7 @@ export default function Dashboard({
                       editable={editable && !busy}
                       onChange={updateExperience}
                       onDirtyChange={setApiRequestDirty}
+                      onActivityChange={setApiActivity}
                       client={api.control}
                       appId={application.id}
                       environment={environment}

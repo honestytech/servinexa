@@ -39,6 +39,16 @@ The local runner prints the owned fixture's URLs and access information. Keep
 that process alive while working; stopping it removes its disposable database.
 Do not use production credentials or stop somebody else's local fixture.
 
+### Studio menu files
+
+In **Menu Studio > Saved drafts**, import a UTF-8 `.studio.json` file (up to
+800 KB) as a new saved draft, or export the current menu. Import never publishes
+or executes a workflow. Unsaved API previews, connection settings and menu edits
+require replacement consent. Pending or unknown Sandbox API tests must be
+reconciled before importing; use their check-without-resending control.
+Imported connection IDs are preserved, but connections missing from the
+destination app are flagged for reconfiguration in **Applications & Actions**.
+
 ## Customer starter templates
 
 In **Create app > Menu source > Experience template**, choose an English `(EN)`

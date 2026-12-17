@@ -29,6 +29,10 @@ export const frenchMessages: Record<string, string> = {
     "Menu importé dans un nouveau brouillon enregistré. Rien n’a été publié.",
   "Studio file exported. Unsaved changes remain unsaved.":
     "Fichier Studio exporté. Les modifications non enregistrées restent non enregistrées.",
+  "Reconfigure API connections in this app: {0}":
+    "Reconfigurez les connexions API dans cette application : {0}",
+  "API connections could not be checked. Verify them in Applications & Actions.":
+    "Les connexions API n’ont pas pu être vérifiées. Vérifiez-les dans Applications et actions.",
   ...scopedProductionFrench,
   "Continue with email": "Continuer avec une adresse e-mail",
   "Email sign-in": "Connexion par e-mail",

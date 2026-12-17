@@ -33,8 +33,8 @@ function upload(
   label = "Studio file",
 ) {
   const file = new File([source], name, { type: "application/json" });
-  Object.defineProperty(file, "text", {
-    value: vi.fn(async () => source),
+  Object.defineProperty(file, "arrayBuffer", {
+    value: vi.fn(async () => new TextEncoder().encode(source).buffer),
   });
   fireEvent.change(screen.getByLabelText(label), {
     target: { files: [file] },
@@ -43,6 +43,55 @@ function upload(
 }
 
 describe("Studio file actions", () => {
+  it("rejects malformed UTF-8 rather than replacing authored text", async () => {
+    const { props } = setup();
+    fireEvent.click(screen.getByRole("button", { name: "Import menu" }));
+    const source = writeStudioFile(document);
+    const bytes = new TextEncoder().encode(source);
+    const offset = new TextEncoder().encode(
+      source.slice(0, source.indexOf(menu.name)),
+    ).length;
+    bytes[offset] = 0xff;
+    const file = new File([], "malformed.studio.json");
+    Object.defineProperty(file, "arrayBuffer", {
+      value: async () => bytes.buffer,
+    });
+    fireEvent.change(screen.getByLabelText("Studio file"), {
+      target: { files: [file] },
+    });
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Choose a valid .studio.json experience document.",
+    );
+    expect(props.onImport).not.toHaveBeenCalled();
+    expect(
+      screen.getByRole("button", { name: "Validate and save draft" }),
+    ).toBeDisabled();
+  });
+
+  it("preserves the full Unicode flow name as the default draft title", async () => {
+    const { props } = setup();
+    const definition = JSON.parse(document.definition);
+    definition.name = "😀".repeat(119) + "A";
+    const unicode = { ...document, definition: JSON.stringify(definition) };
+    fireEvent.click(screen.getByRole("button", { name: "Import menu" }));
+    upload(writeStudioFile(unicode));
+    const save = screen.getByRole("button", {
+      name: "Validate and save draft",
+    });
+    await waitFor(() => expect(save).toBeEnabled());
+    expect(screen.getByLabelText("Draft title")).toHaveValue(definition.name);
+    fireEvent.click(save);
+    await waitFor(() =>
+      expect(props.onImport).toHaveBeenCalledWith(unicode, definition.name),
+    );
+  });
+
+  it("blocks replacement while API recovery is locked without blocking export", () => {
+    setup({ importDisabled: true });
+    expect(screen.getByRole("button", { name: "Import menu" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Export menu" })).toBeEnabled();
+  });
+
   it("requires explicit submission and unsaved-change consent before importing, and restores focus", async () => {
     const { props } = setup({ hasUnsavedChanges: true });
     const opener = screen.getByRole("button", { name: "Import menu" });
