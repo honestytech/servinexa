@@ -900,6 +900,7 @@ export default function Dashboard({
           const connections = await readStudioConnections(
             api.control,
             application.id,
+            Object.values(document.api_connections ?? {}),
           );
           const unresolved = unresolvedStudioConnections(document, connections);
           if (unresolved.length)

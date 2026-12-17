@@ -48,6 +48,9 @@ require replacement consent. Pending or unknown Sandbox API tests must be
 reconciled before importing; use their check-without-resending control.
 Imported connection IDs are preserved, but connections missing from the
 destination app are flagged for reconfiguration in **Applications & Actions**.
+Connection checks resolve only referenced IDs through a bounded, tenant/app-scoped
+lookup, without loading or locking the full workspace. Loading and unavailable
+checks do not claim a saved connection is missing.
 
 ## Customer starter templates
 

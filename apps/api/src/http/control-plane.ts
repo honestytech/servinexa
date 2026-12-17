@@ -741,6 +741,28 @@ export async function registerControlPlane(
           return version;
         }),
     );
+    scoped.get(
+      root + "/connect/apps/:appId/integrations/resolve",
+      {
+        schema: {
+          params: params(),
+          querystring: body({
+            ids: {
+              type: "string",
+              maxLength: 2111,
+              pattern: "^[a-f0-9]{32}(,[a-f0-9]{32}){0,63}$",
+            },
+          }),
+        },
+      },
+      async (request) => ({
+        items: await control.integrationReferences(
+          actor(request),
+          ids(request).appId,
+          (request.query as { ids: string }).ids.split(","),
+        ),
+      }),
+    );
     scoped.post(
       root + "/connect/apps/:appId/integrations",
       {

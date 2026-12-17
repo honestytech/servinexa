@@ -174,9 +174,10 @@ export default function StudioFileActions({
             {t("Draft title")}
             <Input
               value={title}
-              maxLength={200}
               disabled={busy}
-              onChange={(event) => setTitle(event.target.value)}
+              onChange={(event) =>
+                setTitle(Array.from(event.target.value).slice(0, 200).join(""))
+              }
             />
           </Label>
           {hasUnsavedChanges && (

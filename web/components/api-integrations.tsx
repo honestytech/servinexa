@@ -29,8 +29,8 @@ import { useLocale } from "../lib/i18n";
 import {
   readStudioConnections,
   unresolvedStudioConnections,
+  type StudioConnection,
 } from "../lib/studio-connections";
-import type { ConnectIntegration } from "@servinexa/contracts";
 
 export default function ApiIntegrations({
   document,
@@ -65,23 +65,41 @@ export default function ApiIntegrations({
   const [requestDirty, setRequestDirty] = useState(false);
   const [openApiDirty, setOpenApiDirty] = useState(false);
   const [connectionDirty, setConnectionDirty] = useState(false);
-  const [connections, setConnections] = useState<ConnectIntegration[]>();
+  const connectionScope = appId + canonicalJson(document.api_connections ?? {});
+  const [connectionLookup, setConnectionLookup] = useState<{
+    scope: string;
+    items?: StudioConnection[];
+    failed?: boolean;
+  }>();
   useEffect(() => {
     let active = true;
-    setConnections(undefined);
+    setConnectionLookup(undefined);
     if (client && appId && Object.keys(document.api_connections ?? {}).length)
-      void readStudioConnections(client, appId)
+      void readStudioConnections(
+        client,
+        appId,
+        Object.values(document.api_connections ?? {}),
+      )
         .then((items) => {
-          if (active) setConnections(items);
+          if (active) setConnectionLookup({ scope: connectionScope, items });
         })
-        .catch(() => {});
+        .catch(() => {
+          if (active)
+            setConnectionLookup({ scope: connectionScope, failed: true });
+        });
     return () => {
       active = false;
     };
-  }, [client, appId, document.api_connections]);
+  }, [client, appId, connectionScope, document.api_connections]);
+  const connections =
+    connectionLookup?.scope === connectionScope
+      ? connectionLookup.items
+      : undefined;
+  const connectionFailed =
+    connectionLookup?.scope === connectionScope && connectionLookup.failed;
   const unresolvedConnections = connections
     ? unresolvedStudioConnections(document, connections)
-    : Object.keys(document.api_connections ?? {});
+    : [];
   useEffect(() => {
     onActivityChange?.(actionLocked);
   }, [actionLocked, onActivityChange]);
@@ -185,6 +203,13 @@ export default function ApiIntegrations({
           {t("Add API")}
         </Button>
       </div>
+      {connectionFailed && (
+        <MessageBar intent="warning" role="status">
+          {t(
+            "API connections could not be checked. Verify them in Applications & Actions.",
+          )}
+        </MessageBar>
+      )}
       {unresolvedConnections.length > 0 && (
         <MessageBar intent="warning" role="status">
           {t("Reconfigure API connections in this app: {0}", {
@@ -250,6 +275,7 @@ export default function ApiIntegrations({
               if (requestDirty && !window.confirm(t("Discard request edits?")))
                 return;
               setRequestDirty(false);
+              setCredentials({ secret: "", username: "" });
               setImportOpen(false);
             }}
           />
@@ -265,22 +291,24 @@ export default function ApiIntegrations({
             onCredentialsChange={setCredentials}
           />
         )}
-        <OpenApiImport
-          onDirtyChange={setOpenApiDirty}
-          document={document}
-          editable={editable && !actionLocked && !requestDirty}
-          {...(updating && capability ? { expectedId: capability.id } : {})}
-          onImport={(next, connection) => {
-            onChange(next);
-            setSelected(connection.capabilityKey);
-            setSearch("");
-            setTestOpen(false);
-            setCredentials({ secret: "", username: "" });
-            setImportOpen(false);
-            setUpdating(false);
-            setRequestDirty(false);
-          }}
-        />
+        {importOpen && (
+          <OpenApiImport
+            onDirtyChange={setOpenApiDirty}
+            document={document}
+            editable={editable && !actionLocked && !requestDirty}
+            {...(updating && capability ? { expectedId: capability.id } : {})}
+            onImport={(next, connection) => {
+              onChange(next);
+              setSelected(connection.capabilityKey);
+              setSearch("");
+              setTestOpen(false);
+              setCredentials({ secret: "", username: "" });
+              setImportOpen(false);
+              setUpdating(false);
+              setRequestDirty(false);
+            }}
+          />
+        )}
       </section>
       {capability && (
         <div className="api-workspace-grid">
@@ -371,6 +399,7 @@ export default function ApiIntegrations({
                   {t("Version {0}", { 0: capability.contract_version })}
                 </span>
                 {document.api_connections?.[key] &&
+                  connections &&
                   !unresolvedConnections.includes(key) && (
                     <span className="api-workspace-connection">
                       {t("Connection selected")}

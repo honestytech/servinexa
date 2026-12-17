@@ -5,33 +5,32 @@ import {
   parseJson,
   type ConnectIntegration,
   type ExperienceDocument,
-  type Page,
 } from "@servinexa/contracts";
+
+export type StudioConnection = Pick<
+  ConnectIntegration,
+  "id" | "mode" | "capability"
+>;
 
 export async function readStudioConnections(
   client: ControlClient,
   appId: string,
-): Promise<ConnectIntegration[]> {
-  const items: ConnectIntegration[] = [];
-  let offset = 0;
-  for (;;) {
-    const page = await client.request<Page<ConnectIntegration>>(
-      `/connect/apps/${appId}/integrations${offset ? `?offset=${offset}` : ""}`,
-    );
-    items.push(...page.items);
-    offset += page.items.length;
-    if (
-      !page.items.length ||
-      !Number.isFinite(page.total) ||
-      offset >= page.total
-    )
-      return items;
-  }
+  ids: string[],
+): Promise<StudioConnection[]> {
+  const unique = [...new Set(ids)];
+  if (!unique.length) return [];
+  if (unique.length > 64 || unique.some((id) => !/^[a-f0-9]{32}$/.test(id)))
+    throw new Error("Invalid API connection IDs.");
+  const query = new URLSearchParams({ ids: unique.join(",") });
+  const result = await client.request<{ items: StudioConnection[] }>(
+    `/connect/apps/${appId}/integrations/resolve?${query}`,
+  );
+  return result.items;
 }
 
 export function unresolvedStudioConnections(
   document: ExperienceDocument,
-  integrations: ConnectIntegration[],
+  integrations: StudioConnection[],
 ): string[] {
   const capabilities = (parseJson(document.capabilities) as unknown[]).map(
     parseCapability,

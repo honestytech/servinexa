@@ -240,6 +240,52 @@ test("reloading a published menu discards unapplied canvas buffers with matching
   await expect(field).toHaveValue(originalName);
 });
 
+test("API importer resets discarded previews and reuses the same specification for another operation", async ({
+  page,
+}, info) => {
+  await page.goto("/studio");
+  await connect(page);
+  await create(page, "Importer reset " + info.project.name, {
+    label: "Customer support request (EN)",
+  });
+  const specification = {
+    openapi: "3.0.3",
+    info: { title: "Owned import reset", version: "1.0" },
+    servers: [{ url: "https://provider.test" }],
+    paths: Object.fromEntries(["first", "second"].map((id) => [
+      "/" + id,
+      { get: {
+        operationId: id,
+        responses: { "200": { description: "Owned synthetic response" } },
+      } },
+    ])),
+  };
+  const file = {
+    name: "same-spec.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(specification)),
+  };
+  await navigate(page, "Applications & Actions");
+  await page.getByRole("button", { name: "Add API", exact: true }).click();
+  await page.getByLabel("OpenAPI file", { exact: true }).setInputFiles(file);
+  await expect(page.getByLabel("OpenAPI operation", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Close API import", exact: true }).click();
+  await navigate(page, "Menu Studio");
+  await page.locator(".studio-draft-menu > summary").click();
+  await expect(page.getByRole("button", { name: "Export menu", exact: true })).toBeEnabled();
+  await navigate(page, "Applications & Actions");
+  for (const id of ["first", "second"]) {
+    await page.getByRole("button", { name: "Add API", exact: true }).click();
+    const picker = page.getByLabel("OpenAPI file", { exact: true });
+    await expect(picker).toHaveValue("");
+    await picker.setInputFiles(file);
+    await page.getByLabel("OpenAPI operation", { exact: true }).selectOption("GET /" + id);
+    await page.getByRole("button", { name: "Import operation", exact: true }).click();
+    await expect(page.getByRole("heading", { name: id, exact: true })).toBeVisible();
+  }
+  await expect(page.getByRole("radio")).toHaveCount(2);
+});
+
 test("Studio file import and export preserve saved drafts without publishing", async ({
   page,
 }, info) => {
@@ -444,6 +490,8 @@ test("Studio file import and export preserve saved drafts without publishing", a
   });
   await expect(dialog.locator(".fui-MessageBar")).toHaveCount(0);
   await expect(dialog.getByRole("textbox")).toHaveValue("😀".repeat(119) + "A");
+  await dialog.getByRole("textbox").fill("😀".repeat(120) + " edited");
+  await expect(dialog.getByRole("textbox")).toHaveValue("😀".repeat(120) + " edited");
   await dialog.getByRole("checkbox").check();
   await expect(save).toBeEnabled();
   expect(

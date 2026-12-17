@@ -221,6 +221,7 @@ it("commercial suspension denies new authenticated/public conversations but pres
           : undefined,
       applications: async () => [application],
       sandboxUsage: async () => null,
+      integrationReferences: async () => [],
       createApplication: async () => {},
       workspace: async () => {
         throw new Error("Unexpected workspace mutation");

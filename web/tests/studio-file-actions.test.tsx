@@ -92,6 +92,27 @@ describe("Studio file actions", () => {
     expect(screen.getByRole("button", { name: "Export menu" })).toBeEnabled();
   });
 
+  it("allows emoji-heavy title edits up to 200 Unicode code points", async () => {
+    const { props } = setup();
+    fireEvent.click(screen.getByRole("button", { name: "Import menu" }));
+    upload();
+    const save = screen.getByRole("button", {
+      name: "Validate and save draft",
+    });
+    await waitFor(() => expect(save).toBeEnabled());
+    const title = screen.getByLabelText("Draft title");
+    fireEvent.change(title, {
+      target: { value: "😀".repeat(120) + " edited" },
+    });
+    expect(title).toHaveValue("😀".repeat(120) + " edited");
+    fireEvent.change(title, { target: { value: "😀".repeat(201) } });
+    expect(title).toHaveValue("😀".repeat(200));
+    fireEvent.click(save);
+    await waitFor(() =>
+      expect(props.onImport).toHaveBeenCalledWith(document, "😀".repeat(200)),
+    );
+  });
+
   it("requires explicit submission and unsaved-change consent before importing, and restores focus", async () => {
     const { props } = setup({ hasUnsavedChanges: true });
     const opener = screen.getByRole("button", { name: "Import menu" });
