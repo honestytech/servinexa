@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { makeStyles, tokens } from "@fluentui/react-components";
 import { ApiError, type ControlClient } from "@servinexa/api-client";
 import {
@@ -11,7 +11,6 @@ import {
   type PaymentPage,
   type PaymentStatus,
   type PaymentView,
-  type VerifyPayment,
 } from "@servinexa/contracts";
 import {
   Badge,
@@ -122,9 +121,7 @@ type Draft = {
   email: string;
   frozen?: CreatePayment;
 };
-type Confirmation =
-  | { kind: "create"; body: CreatePayment }
-  | { kind: "verify"; payment: PaymentView; body: VerifyPayment };
+type Confirmation = { kind: "create"; body: CreatePayment };
 
 export default function Payments(props: {
   client: ControlClient;
@@ -169,6 +166,7 @@ function PaymentSession({
   const [status, setStatus] = useState<PaymentStatus>();
   const [selected, setSelected] = useState("");
   const [page, setPage] = useState<PaymentPage>();
+  const [recoveryRecord, setRecoveryRecord] = useState<PaymentView>();
   const [older, setOlder] = useState(false);
   const [statusError, setStatusError] = useState(false);
   const [historyError, setHistoryError] = useState(false);
@@ -176,9 +174,6 @@ function PaymentSession({
   const [busy, setBusy] = useState(false);
   const [draft, setDraft] = useState<Draft>();
   const [confirmation, setConfirmation] = useState<Confirmation>();
-  const [verifications, setVerifications] = useState<
-    Record<string, VerifyPayment>
-  >({});
   const [notice, setNotice] = useState<
     | "uncertain"
     | "recorded"
@@ -191,18 +186,22 @@ function PaymentSession({
     | "route_expired"
     | "application_unavailable"
     | "not_dispatched"
-    | "authority_changed"
-    | "transaction_conflict"
     | "retry_unavailable"
     | "invalid_email"
     | "invalid_phone"
-    | "verification_unavailable"
-    | "verification_in_progress"
   >();
   const [reload, setReload] = useState(0);
   const [now, setNow] = useState(Date.now);
   const generation = useRef(0);
   const historyGeneration = useRef(0);
+  const historyRead = useRef<AbortController>(undefined);
+  const historyCursor = useRef<string>(undefined);
+  const [documentVisible, setDocumentVisible] = useState(
+    () => document.visibilityState === "visible",
+  );
+  const visible = active && documentVisible;
+  const visibleRef = useRef(visible);
+  visibleRef.current = visible;
   const sending = useRef(false);
   const focusAdd = useRef(false);
   const connection = status?.connections.find((item) => item.id === selected);
@@ -213,8 +212,81 @@ function PaymentSession({
   const expired =
     !!connection && connection.expires_at * 1000 <= Math.max(now, Date.now());
   const canCall = admin && status?.enabled && !!connection && !expired;
-  const protectsExit =
-    !!draft || busy || !!confirmation || Object.keys(verifications).length > 0;
+  const protectsExit = !!draft || busy || !!confirmation;
+
+  const readHistory = useCallback(
+    async (cursor?: string, replacePage = false, originalRequest?: string) => {
+      if (!paymentPath || !visibleRef.current) return;
+      historyRead.current?.abort();
+      const current = ++historyGeneration.current;
+      const controller = new AbortController();
+      historyRead.current = controller;
+      let timedOut = false;
+      const timeout = setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+      }, 8_000);
+      if (replacePage) setPage(undefined);
+      setLoading(true);
+      setHistoryError(false);
+      try {
+        if (originalRequest) {
+          const recovery = await client.request<PaymentPage>(
+            `${paymentPath}?request_id=${encodeURIComponent(originalRequest)}`,
+            undefined,
+            "GET",
+            controller.signal,
+          );
+          if (
+            current !== historyGeneration.current ||
+            controller.signal.aborted ||
+            !visibleRef.current
+          )
+            return;
+          setRecoveryRecord(
+            recovery.items.find(
+              (payment) => payment.request_id === originalRequest,
+            ),
+          );
+        }
+        const next = await client.request<PaymentPage>(
+          paymentPath + (cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""),
+          undefined,
+          "GET",
+          controller.signal,
+        );
+        if (
+          current !== historyGeneration.current ||
+          controller.signal.aborted ||
+          !visibleRef.current
+        )
+          return;
+        historyCursor.current = cursor;
+        setPage(next);
+        setOlder(!!cursor);
+      } catch {
+        if (
+          current === historyGeneration.current &&
+          (!controller.signal.aborted || timedOut)
+        )
+          setHistoryError(true);
+      } finally {
+        clearTimeout(timeout);
+        if (current === historyGeneration.current) {
+          historyRead.current = undefined;
+          setLoading(false);
+        }
+      }
+    },
+    [client, paymentPath],
+  );
+
+  useEffect(() => {
+    const change = () =>
+      setDocumentVisible(document.visibilityState === "visible");
+    document.addEventListener("visibilitychange", change);
+    return () => document.removeEventListener("visibilitychange", change);
+  }, []);
 
   useEffect(() => {
     onActivityChange?.(protectsExit);
@@ -249,53 +321,100 @@ function PaymentSession({
     setPage(undefined);
     setDraft(undefined);
     setConfirmation(undefined);
-    setVerifications({});
     setNotice(undefined);
     setBusy(false);
     setStatusError(false);
-    void client.request<PaymentStatus>(`${path}/status`).then(
-      (next) => {
-        if (generation.current !== current) return;
-        setStatus(next);
-        setSelected(next.enabled ? (next.connections[0]?.id ?? "") : "");
-      },
-      () => {
-        if (generation.current === current) setStatusError(true);
-      },
-    );
+    const controller = new AbortController();
+    void client
+      .request<PaymentStatus>(
+        `${path}/status`,
+        undefined,
+        "GET",
+        controller.signal,
+      )
+      .then(
+        (next) => {
+          if (generation.current !== current) return;
+          setStatus(next);
+          setSelected(next.enabled ? (next.connections[0]?.id ?? "") : "");
+        },
+        () => {
+          if (generation.current === current) setStatusError(true);
+        },
+      );
     return () => {
+      controller.abort();
       ++generation.current;
       ++historyGeneration.current;
     };
   }, [client, path, reload]);
 
   useEffect(() => {
-    const current = ++historyGeneration.current;
     setPage(undefined);
+    setRecoveryRecord(undefined);
     setOlder(false);
+    historyCursor.current = undefined;
     setHistoryError(false);
-    if (!paymentPath) {
-      setLoading(false);
-      return;
-    }
-    setLoading(true);
-    void client
-      .request<PaymentPage>(paymentPath)
-      .then(
-        (next) => {
-          if (historyGeneration.current === current) setPage(next);
-        },
-        () => {
-          if (historyGeneration.current === current) setHistoryError(true);
-        },
-      )
-      .finally(() => {
-        if (historyGeneration.current === current) setLoading(false);
-      });
+  }, [client, paymentPath]);
+
+  useEffect(() => {
+    if (visible) void readHistory(historyCursor.current);
+    else setLoading(false);
     return () => {
+      historyRead.current?.abort();
       ++historyGeneration.current;
     };
-  }, [client, paymentPath]);
+  }, [readHistory, visible]);
+
+  const hasUnconfirmed = !!page?.items.some(
+    (payment) => payment.state === "unknown" || payment.state === "pending",
+  );
+  const recoveringRequest = draft?.frozen?.request_id;
+  useEffect(() => {
+    const requestId = draft?.frozen?.request_id;
+    if (
+      !requestId ||
+      busy ||
+      ![
+        ...(page?.items ?? []),
+        ...(recoveryRecord ? [recoveryRecord] : []),
+      ].some(
+        (payment) =>
+          payment.connection_id === selected &&
+          payment.request_id === requestId,
+      )
+    )
+      return;
+    focusAdd.current = !!document
+      .getElementById(`${id}-reference`)
+      ?.closest("form")
+      ?.contains(document.activeElement);
+    setDraft((previous) =>
+      previous?.frozen?.request_id === requestId ? undefined : previous,
+    );
+    setConfirmation((previous) =>
+      previous?.body.request_id === requestId ? undefined : previous,
+    );
+    setNotice("recorded");
+  }, [draft?.frozen, busy, page, recoveryRecord, selected, id]);
+
+  useEffect(() => {
+    if (!visible || (!hasUnconfirmed && !recoveringRequest) || loading || busy)
+      return;
+    const timer = setTimeout(
+      () => void readHistory(historyCursor.current, false, recoveringRequest),
+      10_000,
+    );
+    return () => clearTimeout(timer);
+  }, [
+    visible,
+    hasUnconfirmed,
+    recoveringRequest,
+    loading,
+    busy,
+    page,
+    readHistory,
+  ]);
 
   useEffect(() => {
     if (draft && !draft.frozen)
@@ -308,22 +427,7 @@ function PaymentSession({
 
   async function history(cursor?: string, afterMutation = false) {
     if ((!afterMutation && (loading || busy)) || !paymentPath) return;
-    const current = ++historyGeneration.current;
-    if (afterMutation) setPage(undefined);
-    setLoading(true);
-    setHistoryError(false);
-    try {
-      const next = await client.request<PaymentPage>(
-        paymentPath + (cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""),
-      );
-      if (current !== historyGeneration.current) return;
-      setPage(next);
-      setOlder(!!cursor);
-    } catch {
-      if (current === historyGeneration.current) setHistoryError(true);
-    } finally {
-      if (current === historyGeneration.current) setLoading(false);
-    }
+    await readHistory(cursor, afterMutation);
   }
 
   async function copy(value: string) {
@@ -353,65 +457,31 @@ function PaymentSession({
     )
       return;
     const command = confirmation;
-    const alreadyUncertain =
-      command.kind === "create"
-        ? !!draft?.frozen
-        : !!verifications[command.payment.id];
+    const alreadyUncertain = !!draft?.frozen;
     const current = generation.current;
     sending.current = true;
     setBusy(true);
     setNotice(undefined);
-    if (command.kind === "create")
-      setDraft((previous) => previous && { ...previous, frozen: command.body });
-    else
-      setVerifications((previous) => ({
-        ...previous,
-        [command.payment.id]: command.body,
-      }));
+    historyRead.current?.abort();
+    ++historyGeneration.current;
+    setLoading(false);
+    setDraft((previous) => previous && { ...previous, frozen: command.body });
     try {
-      await client.request<PaymentView>(
-        command.kind === "create"
-          ? paymentPath
-          : `${paymentPath}/${encodeURIComponent(command.payment.id)}/verify`,
-        command.body,
-      );
+      await client.request<PaymentView>(paymentPath, command.body);
       if (current !== generation.current) return;
-      // Invalidate any earlier history read before showing the mutation result.
-      const historyCurrent = ++historyGeneration.current;
-      setPage(undefined);
-      if (command.kind === "create") setDraft(undefined);
-      else
-        setVerifications((previous) => {
-          const next = { ...previous };
-          delete next[command.payment.id];
-          return next;
-        });
+      setDraft(undefined);
       setConfirmation(undefined);
       setNotice("recorded");
-      setHistoryError(false);
-      setLoading(true);
-      try {
-        const next = await client.request<PaymentPage>(paymentPath);
-        if (historyCurrent === historyGeneration.current) {
-          setPage(next);
-          setOlder(false);
-        }
-      } catch {
-        if (historyCurrent === historyGeneration.current) setHistoryError(true);
-      } finally {
-        if (historyCurrent === historyGeneration.current) setLoading(false);
-      }
+      await readHistory(undefined, true);
     } catch (error) {
       if (current === generation.current) {
         const rejection =
           error instanceof ApiError
             ? error.status === 409 &&
-              error.message === "PAYMENT_REFERENCE_EXISTS" &&
-              command.kind === "create"
+              error.message === "PAYMENT_REFERENCE_EXISTS"
               ? "reference_exists"
               : error.status === 409 &&
-                  error.message === "PAYMENT_RETRY_UNAVAILABLE" &&
-                  command.kind === "create"
+                  error.message === "PAYMENT_RETRY_UNAVAILABLE"
                 ? "retry_unavailable"
                 : error.status === 422 &&
                     error.message === "PAYMENT_INPUT_INVALID"
@@ -422,70 +492,30 @@ function PaymentSession({
                     : error.status === 403 &&
                         error.message === "PAYMENT_ROUTE_EXPIRED"
                       ? "route_expired"
-                      : command.kind === "create" &&
-                          error.status === 409 &&
+                      : error.status === 409 &&
                           error.message === "PAYMENT_APPLICATION_UNAVAILABLE"
                         ? "application_unavailable"
-                        : command.kind === "create" &&
-                            error.status === 503 &&
+                        : error.status === 503 &&
                             error.message === "PAYMENT_NOT_DISPATCHED"
                           ? "not_dispatched"
-                          : command.kind === "verify" &&
-                              error.status === 409 &&
-                              error.message === "PAYMENT_AUTHORITY_CHANGED"
-                            ? "authority_changed"
-                            : command.kind === "verify" &&
-                                error.status === 409 &&
-                                error.message === "PAYMENT_TRANSACTION_CONFLICT"
-                              ? "transaction_conflict"
-                              : undefined
+                          : undefined
             : undefined;
         if (!alreadyUncertain && rejection) {
-          if (command.kind === "create")
-            setDraft(
-              (previous) => previous && { ...previous, frozen: undefined },
-            );
-          else
-            setVerifications((previous) => {
-              const next = { ...previous };
-              delete next[command.payment.id];
-              return next;
-            });
+          setDraft(
+            (previous) => previous && { ...previous, frozen: undefined },
+          );
           setConfirmation(undefined);
           setNotice(rejection);
-        } else if (
-          command.kind === "verify" &&
-          error instanceof ApiError &&
-          error.status === 503 &&
-          error.message === "PAYMENT_VERIFICATION_UNAVAILABLE"
-        ) {
-          setVerifications((previous) => {
-            const next = { ...previous };
-            delete next[command.payment.id];
-            return next;
-          });
-          setConfirmation(undefined);
-          setNotice("verification_unavailable");
         } else {
-          setNotice(
-            command.kind === "verify" &&
-              error instanceof ApiError &&
-              error.status === 409 &&
-              error.message === "PAYMENT_VERIFICATION_IN_PROGRESS"
-              ? "verification_in_progress"
-              : "uncertain",
-          );
+          setNotice("uncertain");
           // Keep this exact operation and body for an explicitly confirmed retry.
-          if (command.kind === "create") setConfirmation(undefined);
+          setConfirmation(undefined);
+          await readHistory(undefined, true);
         }
         if (
+          !alreadyUncertain &&
           rejection &&
-          [
-            "application_unavailable",
-            "not_dispatched",
-            "authority_changed",
-            "transaction_conflict",
-          ].includes(rejection)
+          ["application_unavailable", "not_dispatched"].includes(rejection)
         )
           await history(undefined, true);
       }
@@ -513,8 +543,8 @@ function PaymentSession({
       "Cette demande a été rejetée avant tout contact avec le prestataire. Corrigez les données de test et examinez-la à nouveau, ou annulez.",
     ),
     test_limit: text(
-      "A UAT limit was reached before a provider call. Minute/day limits reset with their windows; retained-payment and per-payment verification caps do not reset. Contact the workspace operator for a retained-payment or verification cap: waiting will not clear it. Cancel or review only after the applicable limit allows it.",
-      "Une limite UAT a été atteinte avant tout appel au prestataire. Les limites par minute/jour se réinitialisent à la fin de leur période ; les plafonds de paiements conservés et de vérifications par paiement ne se réinitialisent pas. Contactez l’opérateur de l’espace pour ces plafonds permanents : attendre ne les lèvera pas. Annulez ou réexaminez uniquement lorsque la limite applicable le permet.",
+      "A UAT initiation limit was reached before a provider call. Minute/day initiation limits reset with their windows; the retained-payment cap does not reset. Contact the workspace operator for this permanent cap: waiting will not clear it. Automatic status checks have separate quotas and do not consume initiation limits. Cancel or review only after the applicable limit allows it.",
+      "Une limite de lancement UAT a été atteinte avant tout appel au prestataire. Les limites de lancement par minute/jour se réinitialisent à la fin de leur période ; le plafond de paiements conservés ne se réinitialise pas. Contactez l’opérateur de l’espace pour ce plafond permanent : attendre ne le lèvera pas. Les contrôles automatiques du statut ont des quotas séparés et ne consomment pas les limites de lancement. Annulez ou réexaminez uniquement lorsque la limite applicable le permet.",
     ),
     route_expired: text(
       "UAT approval expired. Provider calls are unavailable. Keep any unresolved request unchanged and ask the workspace operator to renew the route before testing again; otherwise cancel the unsent draft.",
@@ -528,17 +558,9 @@ function PaymentSession({
       "This new request was rejected before dispatch. Correct the test inputs and review again, or cancel and ask the workspace operator to check the payment connection.",
       "Cette nouvelle demande a été rejetée avant son envoi. Corrigez les données de test et examinez-la à nouveau, ou annulez et demandez à l’opérateur de l’espace de contrôler la connexion de paiement.",
     ),
-    authority_changed: text(
-      "Verification was rejected because the payment connection authority changed. Review refreshed history, or refresh again if unavailable. Ask the workspace operator to reconcile the original connection; do not recreate the payment.",
-      "La vérification a été rejetée car l’autorité de la connexion de paiement a changé. Consultez l’historique actualisé ou actualisez-le à nouveau s’il est indisponible. Demandez à l’opérateur de l’espace de rapprocher la connexion d’origine ; ne recréez pas le paiement.",
-    ),
-    transaction_conflict: text(
-      "Verification was rejected because the transaction ID conflicts with an existing record. Review refreshed history, or refresh again if unavailable. Review the recorded ID or correct the independently obtained candidate before a new confirmation; do not recreate the payment.",
-      "La vérification a été rejetée car l’identifiant de transaction est en conflit avec un enregistrement existant. Consultez l’historique actualisé ou actualisez-le à nouveau s’il est indisponible. Examinez l’identifiant enregistré ou corrigez le candidat obtenu indépendamment avant une nouvelle confirmation ; ne recréez pas le paiement.",
-    ),
     retry_unavailable: text(
-      "This retry was rejected before a provider call. The original payment is no longer eligible. Cancel, refresh history and reconcile the existing payment; do not create a replacement.",
-      "Ce nouvel essai a été rejeté avant tout appel au prestataire. Le paiement d’origine n’est plus admissible. Annulez, actualisez l’historique et rapprochez le paiement existant ; ne créez pas de remplacement.",
+      "This retry was rejected before a provider call. The original payment is no longer eligible. Cancel and follow its automatic confirmation in history; do not create a replacement.",
+      "Ce nouvel essai a été rejeté avant tout appel au prestataire. Le paiement d’origine n’est plus admissible. Annulez et suivez sa confirmation automatique dans l’historique ; ne créez pas de remplacement.",
     ),
     invalid_email: text(
       "Enter a valid test email with a dotted domain, for example user@example.test.",
@@ -552,21 +574,13 @@ function PaymentSession({
       "This business reference already belongs to a payment. This new request was not sent. Inspect history; edit the reference only for a genuinely different payment, or cancel.",
       "Cette référence métier appartient déjà à un paiement. Cette nouvelle demande n’a pas été envoyée. Consultez l’historique ; modifiez la référence uniquement pour un paiement réellement différent, ou annulez.",
     ),
-    verification_unavailable: text(
-      "This verification attempt ended without confirming the outcome. Review verification again to start a new request, then explicitly confirm the next call. Do not recreate the payment.",
-      "Cette tentative de vérification est terminée sans confirmer le résultat. Examinez à nouveau la vérification pour démarrer une nouvelle demande, puis confirmez explicitement le prochain appel. Ne recréez pas le paiement.",
-    ),
-    verification_in_progress: text(
-      "This verification is still in progress. Refresh history or check the same verification request again with confirmation. No provider retry is automatic.",
-      "Cette vérification est toujours en cours. Actualisez l’historique ou contrôlez à nouveau la même demande de vérification après confirmation. Aucun nouvel essai auprès du prestataire n’est automatique.",
-    ),
     uncertain: text(
-      "Outcome uncertain. Do not create a replacement payment. Reconcile the same request or verify its history record; no automatic retry occurs.",
-      "Résultat incertain. Ne créez pas de paiement de remplacement. Rapprochez la même demande ou vérifiez son historique ; aucun nouvel essai automatique.",
+      "Outcome uncertain. Do not create a replacement payment. Confirmation is automatic when the provider transaction can be identified. You may review the unchanged original request; financial creates are never automatically resent.",
+      "Résultat incertain. Ne créez pas de paiement de remplacement. La confirmation est automatique lorsque la transaction du prestataire peut être identifiée. Vous pouvez examiner la demande d’origine inchangée ; aucun paiement n’est renvoyé automatiquement.",
     ),
     recorded: text(
-      "Result recorded. Pending or unknown is not proof of payment. Reconcile using verification; do not create a replacement.",
-      "Résultat enregistré. En attente ou inconnu ne prouve pas le paiement. Utilisez la vérification pour le rapprochement ; ne créez pas de remplacement.",
+      "Request recorded. The platform confirms the provider outcome automatically. Pending, unknown or a callback alone is not proof of payment; do not create a replacement.",
+      "Demande enregistrée. La plateforme confirme automatiquement le résultat auprès du prestataire. Un statut en attente ou inconnu, ou une notification seule, ne prouve pas le paiement ; ne créez pas de remplacement.",
     ),
     invalid: text(
       "Enter a positive exact amount using the configured currency precision.",
@@ -950,8 +964,8 @@ function PaymentSession({
                       }
                     >
                       {text(
-                        "Reconcile same request",
-                        "Rapprocher la même demande",
+                        "Review original UAT request",
+                        "Examiner la demande UAT d’origine",
                       )}
                     </Button>
                   ) : (
@@ -1014,6 +1028,12 @@ function PaymentSession({
               <h4>
                 {text("UAT payment history", "Historique des paiements UAT")}
               </h4>
+              <p>
+                {text(
+                  "Provider confirmation runs automatically on the platform. This view refreshes recorded results every 10 seconds while visible and a payment or original request is awaiting confirmation; refreshing history never calls a provider.",
+                  "La confirmation auprès du prestataire s’effectue automatiquement sur la plateforme. Cette vue actualise les résultats enregistrés toutes les 10 secondes lorsqu’elle est visible et qu’un paiement ou une demande d’origine attend sa confirmation ; actualiser l’historique n’appelle jamais un prestataire.",
+                )}
+              </p>
               {page && (
                 <p>
                   {text(
@@ -1078,7 +1098,6 @@ function PaymentSession({
                   payment={payment}
                   route={route(payment.mode)}
                   canCall={!!canCall && !busy && !draft}
-                  verificationRequest={verifications[payment.id]}
                   onCopy={copy}
                   onRetry={() => {
                     if (
@@ -1104,28 +1123,6 @@ function PaymentSession({
                       email: "",
                     });
                   }}
-                  onVerify={(candidate) => {
-                    if (
-                      payment.state === "not_sent" ||
-                      (candidate &&
-                        payment.provider_transaction_id &&
-                        candidate !== payment.provider_transaction_id)
-                    )
-                      return;
-                    const pending = verifications[payment.id];
-                    setNotice(pending ? "uncertain" : undefined);
-                    setConfirmation({
-                      kind: "verify",
-                      payment,
-                      body: pending ?? {
-                        request_id: crypto.randomUUID().replaceAll("-", ""),
-                        confirmProviderCalls: true,
-                        ...(candidate
-                          ? { provider_transaction_id: candidate }
-                          : {}),
-                      },
-                    });
-                  }}
                 />
               ))}
             </>
@@ -1141,40 +1138,21 @@ function PaymentSession({
         >
           <h3 id={`${id}-confirm`}>
             {text(
-              "Confirm real UAT provider call",
-              "Confirmer l’appel réel au prestataire UAT",
+              "Confirm UAT payment and automatic status checks",
+              "Confirmer le paiement UAT et les contrôles automatiques du statut",
             )}
           </h3>
           <p>
             {text(
-              "This makes a real test call, not a simulation. Confirm only for your authorized UAT data. No automatic retries.",
-              "Ceci effectue un appel de test réel, pas une simulation. Confirmez uniquement pour vos données UAT autorisées. Aucun nouvel essai automatique.",
+              "This authorizes real UAT payment initiation and automatic provider status checks, not a simulation. Confirm only for your authorized test data. The platform never automatically resends a financial create.",
+              "Ceci autorise le lancement réel du paiement UAT et les contrôles automatiques de son statut auprès du prestataire, pas une simulation. Confirmez uniquement pour vos données de test autorisées. La plateforme ne renvoie jamais automatiquement une demande de paiement.",
             )}
           </p>
+          <p>{route(connection!.mode)}</p>
           <p>
-            {route(
-              confirmation.kind === "create"
-                ? connection!.mode
-                : confirmation.payment.mode,
-            )}
+            {`${confirmation.body.business_reference} · ${decimal(confirmation.body, fr)} ${confirmation.body.currency}`}
           </p>
-          <p>
-            {confirmation.kind === "create"
-              ? `${confirmation.body.business_reference} · ${decimal(confirmation.body, fr)} ${confirmation.body.currency}`
-              : `${text("Verify payment: ", "Vérifier le paiement : ")}${confirmation.payment.business_reference}`}
-          </p>
-          {confirmation.kind === "verify" &&
-            confirmation.body.provider_transaction_id && (
-              <p>
-                {text(
-                  "Manual recovery candidate (not proof of payment): ",
-                  "Candidat de récupération manuelle (ne prouve pas le paiement) : ",
-                )}
-                <code>{confirmation.body.provider_transaction_id}</code>
-              </p>
-            )}
-          {(notice === "uncertain" ||
-            notice === "verification_in_progress") && (
+          {notice === "uncertain" && (
             <MessageBar intent="warning" role="status">
               {messages[notice]}
             </MessageBar>
@@ -1193,10 +1171,7 @@ function PaymentSession({
               disabled={!canCall || busy || !active}
               onClick={() => void send()}
             >
-              {text(
-                "Confirm provider call",
-                "Confirmer l’appel au prestataire",
-              )}
+              {text("Confirm UAT payment", "Confirmer le paiement UAT")}
             </Button>
           </div>
         </Modal>
@@ -1209,40 +1184,23 @@ function PaymentRecord({
   payment,
   route,
   canCall,
-  verificationRequest,
   onCopy,
   onRetry,
-  onVerify,
 }: {
   payment: PaymentView;
   route: string;
   canCall: boolean;
-  verificationRequest?: VerifyPayment;
   onCopy: (value: string) => Promise<void>;
   onRetry: () => void;
-  onVerify: (candidate?: string) => void;
 }) {
   const styles = useStyles();
   const { language, date } = useLocale();
   const fr = language === "fr";
   const text = (en: string, french: string) => (fr ? french : en);
-  const [candidate, setCandidate] = useState("");
-  useEffect(() => {
-    if (verificationRequest) setCandidate("");
-  }, [verificationRequest]);
-  const recoveryCandidate = verificationRequest
-    ? (verificationRequest.provider_transaction_id ?? "")
-    : candidate;
-  const candidateMismatch =
-    !!payment.provider_transaction_id &&
-    !!recoveryCandidate &&
-    recoveryCandidate !== payment.provider_transaction_id;
-  const canVerify = canCall && payment.state !== "not_sent";
-  const id = useId();
   const state = {
     unknown: text(
-      "Unknown — reconciliation required",
-      "Inconnu — rapprochement nécessaire",
+      "Unknown — awaiting automatic confirmation",
+      "Inconnu — en attente de confirmation automatique",
     ),
     not_sent: text("Not sent", "Non envoyé"),
     pending: text("Pending", "En attente"),
@@ -1282,8 +1240,8 @@ function PaymentRecord({
       {(payment.state === "unknown" || payment.state === "pending") && (
         <p>
           {text(
-            "Not proof of payment. Verify and reconcile; do not create a replacement.",
-            "Ne prouve pas le paiement. Vérifiez et rapprochez ; ne créez pas de remplacement.",
+            "The platform confirms the provider outcome automatically; no manual status check is needed. Pending, unknown or a callback alone is not proof of payment. Financial creates are never automatically resent; do not create a replacement.",
+            "La plateforme confirme automatiquement le résultat auprès du prestataire ; aucun contrôle manuel du statut n’est nécessaire. Un statut en attente ou inconnu, ou une notification seule, ne prouve pas le paiement. Aucun paiement n’est renvoyé automatiquement ; ne créez pas de remplacement.",
           )}
         </p>
       )}
@@ -1298,17 +1256,6 @@ function PaymentRecord({
             {payment.business_reference}
           </Link>
         )}
-        <Button
-          type="button"
-          disabled={!canVerify || !payment.provider_transaction_id}
-          onClick={() => onVerify()}
-          aria-label={`${text("Verify status with provider", "Vérifier le statut auprès du prestataire")} · ${payment.business_reference}`}
-        >
-          {text(
-            "Verify status with provider",
-            "Vérifier le statut auprès du prestataire",
-          )}
-        </Button>
         {payment.state === "not_sent" && payment.retry_eligible === true && (
           <Button
             type="button"
@@ -1323,8 +1270,8 @@ function PaymentRecord({
       {!payment.provider_transaction_id && payment.state !== "not_sent" && (
         <p>
           {text(
-            "No provider transaction ID is recorded. Ordinary verification is unavailable; use manual transaction recovery with an independently obtained candidate ID.",
-            "Aucun identifiant de transaction du prestataire n’est enregistré. La vérification ordinaire est indisponible ; utilisez la récupération manuelle avec un identifiant candidat obtenu indépendamment.",
+            "No provider transaction ID is recorded yet. Automatic confirmation may remain unresolved until the platform can safely identify the transaction. No customer status check or replacement payment is needed.",
+            "Aucun identifiant de transaction du prestataire n’est encore enregistré. La confirmation automatique peut rester non résolue tant que la plateforme ne peut pas identifier la transaction de façon sûre. Aucun contrôle du statut ni paiement de remplacement n’est demandé au client.",
           )}
         </p>
       )}
@@ -1332,72 +1279,15 @@ function PaymentRecord({
         <p>
           {payment.retry_eligible === true
             ? text(
-                "This payment was not dispatched. Verification is unavailable. Retry opens a new request for review and confirmation; it never resends automatically.",
-                "Ce paiement n’a pas été envoyé. La vérification est indisponible. Réessayer ouvre une nouvelle demande à examiner et confirmer ; aucun renvoi automatique.",
+                "This payment was not dispatched. Retry opens a new request for review and explicit initiation confirmation; it never resends automatically.",
+                "Ce paiement n’a pas été envoyé. Réessayer ouvre une nouvelle demande à examiner et dont le lancement doit être confirmé explicitement ; aucun renvoi automatique.",
               )
             : text(
-                "This payment was not dispatched. Verification is unavailable and this record is not eligible for retry. Refresh history and ask the workspace operator to reconcile the current payment; do not create a replacement.",
-                "Ce paiement n’a pas été envoyé. La vérification est indisponible et cet enregistrement n’est pas admissible à un nouvel essai. Actualisez l’historique et demandez à l’opérateur de l’espace de rapprocher le paiement actuel ; ne créez pas de remplacement.",
+                "This payment was not dispatched and this record is not eligible for retry. Follow the current payment’s automatic confirmation in history; do not create a replacement.",
+                "Ce paiement n’a pas été envoyé et cet enregistrement n’est pas admissible à un nouvel essai. Suivez la confirmation automatique du paiement actuel dans l’historique ; ne créez pas de remplacement.",
               )}
         </p>
       )}
-      {verificationRequest && (
-        <p>
-          {text(
-            "An unresolved verification request is retained. Reviewing verification reuses its exact request ID and candidate until its outcome is known.",
-            "Une demande de vérification non résolue est conservée. Examiner la vérification réutilise exactement son identifiant et son candidat jusqu’à ce que son résultat soit connu.",
-          )}
-        </p>
-      )}
-      <details>
-        <summary>
-          {text(
-            "Manual transaction recovery",
-            "Récupération manuelle de transaction",
-          )}
-        </summary>
-        <p>
-          {text(
-            "Only enter a provider transaction ID obtained independently for this payment. This is a candidate for reconciliation, not proof of payment.",
-            "Saisissez uniquement un identifiant de transaction obtenu indépendamment pour ce paiement. C’est un candidat au rapprochement, pas une preuve de paiement.",
-          )}
-        </p>
-        <Label htmlFor={`${id}-candidate`}>
-          {text(
-            "Candidate provider transaction ID",
-            "Identifiant de transaction candidat du prestataire",
-          )}
-        </Label>
-        <Input
-          id={`${id}-candidate`}
-          disabled={!canVerify || !!verificationRequest}
-          aria-invalid={candidateMismatch}
-          aria-describedby={candidateMismatch ? `${id}-mismatch` : undefined}
-          maxLength={128}
-          value={recoveryCandidate}
-          onChange={(event) => setCandidate(event.target.value)}
-        />
-        {candidateMismatch && (
-          <p id={`${id}-mismatch`}>
-            {text(
-              "A transaction ID is already recorded. Manual recovery must match that ID; use ordinary Verify instead.",
-              "Un identifiant de transaction est déjà enregistré. La récupération manuelle doit correspondre à cet identifiant ; utilisez plutôt la vérification ordinaire.",
-            )}
-          </p>
-        )}
-        <Button
-          type="button"
-          disabled={
-            !canVerify ||
-            candidateMismatch ||
-            !/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/.test(recoveryCandidate)
-          }
-          onClick={() => onVerify(recoveryCandidate)}
-          aria-label={`${text("Review manual recovery for", "Examiner la récupération manuelle pour")} ${payment.business_reference}`}
-        >
-          {text("Review manual recovery", "Examiner la récupération manuelle")}
-        </Button>
-      </details>
       <details>
         <summary>
           {text("Payment technical details", "Détails techniques du paiement")}

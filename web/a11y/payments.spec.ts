@@ -209,6 +209,195 @@ async function guardedUnload(page: Page) {
   });
 }
 
+test("lost creation responses recover beyond the first history page by exact request ID without replacing history or authored API edits", async ({
+  page,
+}) => {
+  await page.clock.install();
+  const { panel } = await open(page);
+  let requestId: string | undefined;
+  let creates = 0;
+  let reads = 0;
+  let lookups = 0;
+  await page.route(
+    "**/servinexa-api/control/api/payments/apps/*/connections/*/payments*",
+    async (route) => {
+      if (route.request().method() === "POST") {
+        ++creates;
+        requestId = (route.request().postDataJSON() as { request_id: string })
+          .request_id;
+        return route.fulfill({
+          status: 503,
+          json: { error: "SYNTHETIC_UNCERTAIN_WRITE" },
+        });
+      }
+      const query = new URL(route.request().url()).searchParams;
+      if (query.has("request_id")) {
+        ++lookups;
+        expect(query.get("request_id")).toBe(requestId);
+        expect(query.has("cursor")).toBe(false);
+        return route.fulfill({
+          json: {
+            items: [
+              { ...payment, request_id: requestId, callback_received: true },
+            ],
+            total: 1,
+            next_cursor: null,
+          },
+        });
+      }
+      ++reads;
+      await route.fulfill({
+        json: {
+          items:
+            reads === 1
+              ? []
+              : Array.from({ length: 25 }, (_, index) => ({
+                  ...payment,
+                  id: index.toString(16).padStart(32, "e"),
+                  business_reference: `Newer-order-${index}`,
+                })),
+          total: reads === 1 ? 0 : 100,
+          next_cursor: reads === 1 ? null : "older-payments",
+        },
+      });
+    },
+  );
+  await page
+    .getByLabel("API action ID", { exact: true })
+    .fill("unrelated_authored_action");
+  await panel
+    .getByRole("button", { name: "Add UAT payment", exact: true })
+    .click();
+  for (const [label, value] of [
+    ["Business reference", payment.business_reference],
+    ["Amount (decimal, no grouping)", "1.23"],
+    ["Test phone number (not a card number / PAN or PIN)", "+15555550123"],
+    ["Payment reason", "Authorized recovery test"],
+  ])
+    await panel.getByLabel(label!, { exact: true }).fill(value!);
+  await panel
+    .getByRole("button", { name: "Review UAT payment", exact: true })
+    .click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Confirm UAT payment", exact: true })
+    .click();
+  await expect(
+    panel.getByText("No recorded UAT payments.", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    panel.getByRole("button", {
+      name: "Review original UAT request",
+      exact: true,
+    }),
+  ).toBeEnabled();
+  await page.clock.fastForward(10_000);
+  await expect(
+    panel.getByLabel("Business reference", { exact: true }),
+  ).toHaveCount(0);
+  await expect(
+    panel.getByRole("button", { name: "Add UAT payment", exact: true }),
+  ).toBeEnabled();
+  await expect(
+    panel.getByText("Total recorded payments: 100", { exact: true }),
+  ).toBeVisible();
+  await expect(panel.getByRole("article")).toHaveCount(25);
+  await expect(panel.getByRole("article").first()).toHaveAccessibleName(
+    "UAT payment Newer-order-0",
+  );
+  await expect(
+    panel.getByRole("article", {
+      name: `UAT payment ${payment.business_reference}`,
+      exact: true,
+    }),
+  ).toHaveCount(0);
+  await expect(panel.getByText("Paid (UAT only)", { exact: true })).toHaveCount(
+    0,
+  );
+  await expect(page.getByLabel("API action ID", { exact: true })).toHaveValue(
+    "unrelated_authored_action",
+  );
+  expect(await guardedUnload(page)).toBe(true);
+  await page
+    .getByRole("button", { name: "Discard request edits", exact: true })
+    .click();
+  await expect.poll(() => guardedUnload(page)).toBe(false);
+  expect(creates).toBe(1);
+  expect(reads).toBe(2);
+  expect(lookups).toBe(1);
+  await audit(page, panel);
+});
+
+test("automatic confirmation polls only the visible payment surface, retains drafts and stops at a confirmed terminal result", async ({
+  page,
+}) => {
+  await page.clock.install();
+  const { panel, writes } = await open(page);
+  let reads = 0;
+  let terminal = false;
+  await page.route(
+    "**/servinexa-api/control/api/payments/apps/*/connections/*/payments",
+    async (route) => {
+      expect(route.request().method()).toBe("GET");
+      ++reads;
+      await route.fulfill({
+        json: {
+          items: [
+            {
+              ...payment,
+              callback_received: true,
+              state: terminal ? "paid" : "pending",
+            },
+          ],
+          total: 1,
+          next_cursor: null,
+        },
+      });
+    },
+  );
+  await panel
+    .getByRole("button", { name: "Add UAT payment", exact: true })
+    .click();
+  await panel
+    .getByLabel("Business reference", { exact: true })
+    .fill("Retained-draft");
+  await page.clock.fastForward(10_000);
+  await expect.poll(() => reads).toBe(1);
+  await expect(panel.getByText("Pending", { exact: true })).toBeVisible();
+  await expect(panel.getByText("Paid (UAT only)", { exact: true })).toHaveCount(
+    0,
+  );
+  await expect(
+    panel.getByText(/a callback alone is not proof of payment/),
+  ).toBeVisible();
+  await audit(page, panel);
+  await page
+    .getByRole("tab", { name: "Channels & testing", exact: true })
+    .click();
+  await expect(panel).toBeHidden();
+  await page.clock.fastForward(30_000);
+  expect(reads).toBe(1);
+  await page.getByRole("tab", { name: "API actions", exact: true }).click();
+  await expect.poll(() => reads).toBe(2);
+  await expect(
+    panel.getByLabel("Business reference", { exact: true }),
+  ).toHaveValue("Retained-draft");
+  terminal = true;
+  await page.clock.fastForward(10_000);
+  await expect(
+    panel.getByText("Paid (UAT only)", { exact: true }),
+  ).toBeVisible();
+  expect(reads).toBe(3);
+  await page.clock.fastForward(60_000);
+  expect(reads).toBe(3);
+  await panel
+    .getByRole("button", { name: "Cancel payment", exact: true })
+    .click();
+  await expect.poll(() => guardedUnload(page)).toBe(false);
+  await audit(page, panel);
+  expect(writes).toEqual([]);
+});
+
 test("approval expiry closes an open confirmation with accessible recovery guidance and no provider call", async ({
   page,
 }) => {
@@ -289,12 +478,10 @@ test("retired not-sent history has no Retry and UAT limits distinguish temporary
     .click();
   await page
     .getByRole("dialog")
-    .getByRole("button", { name: "Confirm provider call", exact: true })
+    .getByRole("button", { name: "Confirm UAT payment", exact: true })
     .click();
   await expect(
-    panel.getByText(
-      /retained-payment and per-payment verification caps do not reset/,
-    ),
+    panel.getByText(/retained-payment cap does not reset/),
   ).toBeVisible();
   await audit(page, panel);
   await page
@@ -302,13 +489,11 @@ test("retired not-sent history has no Retry and UAT limits distinguish temporary
     .first()
     .click();
   await expect(
-    panel.getByText(
-      /les plafonds de paiements conservés et de vérifications par paiement ne se réinitialisent pas/,
-    ),
+    panel.getByText(/le plafond de paiements conservés ne se réinitialise pas/),
   ).toBeVisible();
   await expect(
     panel.getByText(
-      /Contactez l’opérateur de l’espace pour ces plafonds permanents/,
+      /Contactez l’opérateur de l’espace pour ce plafond permanent/,
     ),
   ).toBeVisible();
   await audit(page, panel);
@@ -404,27 +589,13 @@ test("payment drafts, in-flight calls and uncertainty guard app exit; history an
   expect(await guardedUnload(page)).toBe(false);
   await panel.getByText("Payment technical details", { exact: true }).click();
   expect(await guardedUnload(page)).toBe(false);
-  await panel.getByText("Manual transaction recovery", { exact: true }).click();
-  await panel
-    .getByLabel("Candidate provider transaction ID", { exact: true })
-    .fill("different-transaction");
   await expect(
-    panel.getByRole("button", {
-      name: "Review manual recovery for Synthetic-UAT-Order",
-      exact: true,
-    }),
-  ).toBeDisabled();
+    panel.getByRole("button", { name: /Verify status/ }),
+  ).toHaveCount(0);
+  await expect(
+    panel.getByText("Manual transaction recovery", { exact: true }),
+  ).toHaveCount(0);
   await audit(page, panel);
-  await panel
-    .getByRole("button", {
-      name: "Verify status with provider · Synthetic-UAT-Order",
-      exact: true,
-    })
-    .click();
-  await expect(page.getByRole("dialog")).not.toContainText(
-    "different-transaction",
-  );
-  await page.keyboard.press("Escape");
   expect(writes).toEqual([]);
   await panel
     .getByRole("button", { name: "Add UAT payment", exact: true })
@@ -484,17 +655,20 @@ test("payment drafts, in-flight calls and uncertainty guard app exit; history an
     .click();
   await page
     .getByRole("dialog")
-    .getByRole("button", { name: "Confirm provider call", exact: true })
+    .getByRole("button", { name: "Confirm UAT payment", exact: true })
     .click();
   await expect(
     page
       .getByRole("dialog")
-      .getByRole("button", { name: "Confirm provider call", exact: true }),
+      .getByRole("button", { name: "Confirm UAT payment", exact: true }),
   ).toBeDisabled();
   expect(await guardedUnload(page)).toBe(true);
   release();
   await expect(
-    panel.getByRole("button", { name: "Reconcile same request", exact: true }),
+    panel.getByRole("button", {
+      name: "Review original UAT request",
+      exact: true,
+    }),
   ).toBeEnabled();
   expect(await guardedUnload(page)).toBe(true);
   await audit(page, panel);
@@ -507,10 +681,9 @@ test("proven-not-sent Retry preserves its reference and validates test phone/ema
     state: "not_sent",
     retry_eligible: true,
   });
-  await panel.getByText("Manual transaction recovery", { exact: true }).click();
   await expect(
     panel.getByLabel("Candidate provider transaction ID", { exact: true }),
-  ).toBeDisabled();
+  ).toHaveCount(0);
   await panel
     .getByRole("button", {
       name: "Retry not-sent payment · Synthetic-UAT-Order",
@@ -591,26 +764,14 @@ test("UAT payment form, confirmation and merchant labels are accessible in Engli
   const { panel, writes } = await open(page);
   await expect(panel.getByText("Total recorded payments: 5")).toBeVisible();
   await expect(
-    panel.getByRole("button", {
-      name: "Verify status with provider · Synthetic-UAT-Order",
-      exact: true,
-    }),
-  ).toBeDisabled();
-  await panel.getByText("Manual transaction recovery", { exact: true }).click();
+    panel.getByRole("button", { name: /Verify status/ }),
+  ).toHaveCount(0);
   await expect(
     panel.getByLabel("Candidate provider transaction ID", { exact: true }),
-  ).toBeEnabled();
-  await panel
-    .getByLabel("Candidate provider transaction ID", { exact: true })
-    .fill("independently-obtained-candidate");
-  await panel
-    .getByRole("button", {
-      name: "Review manual recovery for Synthetic-UAT-Order",
-      exact: true,
-    })
-    .click();
-  await audit(page, page.getByRole("dialog"));
-  await page.keyboard.press("Escape");
+  ).toHaveCount(0);
+  await expect(
+    panel.getByText(/a callback alone is not proof of payment/),
+  ).toBeVisible();
   await audit(page, panel);
   await panel
     .getByRole("button", { name: "Add UAT payment", exact: true })
@@ -662,7 +823,7 @@ test("UAT payment form, confirmation and merchant labels are accessible in Engli
     .click();
   await expect(
     page.getByRole("dialog", {
-      name: "Confirmer l’appel réel au prestataire UAT",
+      name: "Confirmer le paiement UAT et les contrôles automatiques du statut",
     }),
   ).toBeVisible();
   await audit(page, page.getByRole("dialog"));
@@ -763,11 +924,8 @@ test("read-only UAT history retains keyboard-accessible technical IDs and provid
     panel.getByRole("button", { name: "Add UAT payment", exact: true }),
   ).toBeDisabled();
   await expect(
-    panel.getByRole("button", {
-      name: "Verify status with provider · Synthetic-UAT-Order",
-      exact: true,
-    }),
-  ).toBeDisabled();
+    panel.getByRole("button", { name: /Verify status/ }),
+  ).toHaveCount(0);
   const technical = panel.getByText("Payment technical details", {
     exact: true,
   });
@@ -780,14 +938,9 @@ test("read-only UAT history retains keyboard-accessible technical IDs and provid
     }),
   ).toBeEnabled();
   await expect(panel.getByText(payment.id, { exact: true })).toBeVisible();
-  const recovery = panel.getByText("Manual transaction recovery", {
-    exact: true,
-  });
-  await recovery.focus();
-  await page.keyboard.press("Enter");
   await expect(
     panel.getByLabel("Candidate provider transaction ID", { exact: true }),
-  ).toBeDisabled();
+  ).toHaveCount(0);
   await audit(page, panel);
   await page
     .getByRole("button", {

@@ -15,7 +15,7 @@ export default function ApplicationsActions({
 }: {
   active: boolean;
   environment: "sandbox" | "production";
-  apiActions: ReactNode;
+  apiActions: ReactNode | ((visible: boolean) => ReactNode);
   channels?: ReactNode;
   status: ReactNode;
 }) {
@@ -80,7 +80,9 @@ export default function ApplicationsActions({
         className={styles.content}
         tabIndex={channels ? 0 : undefined}
       >
-        {apiActions}
+        {typeof apiActions === "function"
+          ? apiActions(active && (!channels || section === "apis"))
+          : apiActions}
       </div>
       {channels && (
         <div

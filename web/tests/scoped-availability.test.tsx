@@ -107,8 +107,8 @@ describe("scoped serving availability", () => {
       ],
       [
         "payment.create.unknown",
-        "UAT payment outcome uncertain — reconciliation required",
-        "Résultat du paiement UAT incertain — rapprochement nécessaire",
+        "UAT payment outcome uncertain — awaiting automatic confirmation",
+        "Résultat du paiement UAT incertain — en attente de confirmation automatique",
       ],
       [
         "payment.create.not_sent",
@@ -124,6 +124,21 @@ describe("scoped serving availability", () => {
         "payment.verify.requested",
         "UAT payment verification requested",
         "Vérification du paiement UAT demandée",
+      ],
+      [
+        "payment.verify.automatic_requested",
+        "Automatic UAT payment status check requested",
+        "Contrôle automatique du statut du paiement UAT demandé",
+      ],
+      [
+        "payment.verify.automatic_paused",
+        "Automatic UAT payment checks paused after unavailable reads — a matching provider callback resumes them automatically",
+        "Contrôles automatiques du paiement UAT suspendus après des lectures indisponibles — une notification correspondante du prestataire les relance automatiquement",
+      ],
+      [
+        "payment.callback.received",
+        "UAT payment callback received — provider confirmation still required",
+        "Notification de paiement UAT reçue — confirmation du prestataire toujours nécessaire",
       ],
       [
         "payment.verify.paid",
@@ -387,7 +402,9 @@ describe("scoped serving availability", () => {
       ).toBeDisabled();
       expect(screen.getByRole("button", { name: "Unpublish" })).toBeDisabled();
       expect(
-        screen.getByText(/Changing availability requires this workspace’s developer account/),
+        screen.getByText(
+          /Changing availability requires this workspace’s developer account/,
+        ),
       ).toBeInTheDocument();
       expect(screen.getByText(active.reason)).toBeInTheDocument();
       expect(api.changeAvailability).not.toHaveBeenCalled();

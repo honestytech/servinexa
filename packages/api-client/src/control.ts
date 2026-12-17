@@ -222,6 +222,7 @@ export class ControlClient {
     path: string,
     data?: unknown,
     method = data === undefined ? "GET" : "POST",
+    signal?: AbortSignal,
   ): Promise<T> {
     const response = await fetch(this.base + "/control/api" + path, {
       method,
@@ -232,6 +233,7 @@ export class ControlClient {
       ...(data === undefined ? {} : { body: JSON.stringify(data) }),
       cache: "no-store",
       redirect: "error",
+      ...(signal ? { signal } : {}),
     });
     const result = (await response.json()) as T & { error?: string };
     if (!response.ok)

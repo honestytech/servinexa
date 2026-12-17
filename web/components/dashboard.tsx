@@ -2549,7 +2549,7 @@ export default function Dashboard({
               key={"connections." + application.id}
               active={page === "integrations"}
               environment={environment}
-              apiActions={
+              apiActions={(paymentSurfaceVisible) =>
                 api instanceof ControlWorkspace && experience ? (
                   <section className="api-studio-surface">
                     <ApiIntegrations
@@ -2588,7 +2588,7 @@ export default function Dashboard({
                         onActivityChange={setPaymentActivity}
                         appId={application.id}
                         admin={identity?.role === "admin" && editable && !busy}
-                        active={page === "integrations"}
+                        active={paymentSurfaceVisible}
                       />
                     )}
                   </section>
