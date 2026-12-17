@@ -55,19 +55,20 @@ permission to inspect or export real customer records for UAT.
 
 ## Controls and activation boundaries
 
-The optional [shared Meta callback](meta-webhook-setup.md) supports separate
-verification-only and durable own/partner account inbox modes. Neither is
-installed by this source change. Durable ingress requires separately approved
-additive schema provisioning, protected tenant/account mappings and the exact
-Nginx callback exception. Neither mode starts a workflow or outbound worker;
-production release, account subscription and privacy/processing approvals remain
-separate.
+The [shared Meta callback](meta-webhook-setup.md) supports separate
+verification-only and durable own/partner account inbox modes. The accepted
+installation includes durable ingress and separately configured WhatsApp menu
+execution; callback availability alone does not start a workflow or authorize an
+outbound send. Protected tenant/account mappings, additive schemas, exact Nginx
+callback routing and current execution approval remain independent gates.
+Account subscription and privacy/processing approvals are not implied by a
+healthy callback.
 
-The optional controls below remain disabled in the accepted installation.
-The separately approved operator-only WhatsApp App Review sender is the exception,
-documented under [Accepted installation](#accepted-installation). The release
-preserves the approved Sandbox usage, HTTP-test schemas and Runtime indexes;
-customer providers, private documents and anonymous website chat remain disabled.
+Use the dated [accepted installation](#accepted-installation) for live enablement.
+Optional configuration instructions below are not activation evidence. Approved
+Sandbox usage, HTTP-test schemas and Runtime indexes are retained; private
+documents and anonymous website chat remain disabled. The operator App Review
+sender and reviewer portal have independent authorizations, not the menu's grant.
 
 ### Browser login restoration (deployed)
 
@@ -313,7 +314,79 @@ The actual installation is **Debian 12 / Linux AMD64** on GCP VM `airtel-4308`,
 project `airtel-vas`, zone `africa-south1-b`. It is not the proposed Cloud Run
 architecture and is not a Git checkout.
 
-**Latest deployed application release:** `20261125T035244Z-meta-reviewer`
+### Current accepted baseline (2026-12-17 UTC)
+
+**Application images:** `20261217T020700Z-combined-release` deployed the merged
+changes from PRs #5 and #6 together (merge commits
+`6d37bfac7b2b77361010f0743d07264094da2154` and
+`836a959ccb1072f3300167c4380e93df1f7b678a`). API, Studio and Admin use qualified
+Node 26 / Linux AMD64 images. The frontend build retains the previously accepted
+UI overlays plus the required merged changes; a repository-only rebuild is not
+evidence of identical accepted UI.
+
+**Current configuration/schema release:** `20261217T032100Z-platform-setup`,
+accepted **2026-12-17T03:27:19Z**, retains the exact three combined-release images
+and accepted frontend overlays. Only the API was recreated. Scoped activation
+and managed Meta routing are **enabled**; public auth configuration advertises
+`scoped_production_configured:true`. Four additive schema groups are qualified,
+including onboarding retention, static input-authority proof and transport
+indexes. Schema availability does not activate Embedded Signup.
+
+No real Operator business decisions, standing rules, workspace/market
+qualifications, scoped grants, managed customer routes or ownership transfers
+were created. Setup preserved the existing legacy menu grant, durable history,
+queued-work fences and independent reviewer authorization boundaries; it did
+not replay old work or initiate provider calls.
+
+**Preceding configuration-only renewal:** `20261217T030351Z-whatsapp-one-week`
+retains those exact three images. Only the API was recreated for the approved
+one-week renewal of the exact existing legacy WhatsApp menu grant, revision 3,
+expiring **2026-12-24T03:03:58.096555Z**. This did not renew independent App Review
+or reviewer authorizations, extend provider token validity, create new general
+grants, or replay/backfill queued or unknown work.
+
+| Boundary                                       | Accepted baseline                                                                                                |
+| ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| Website and public content                     | `https://www.servinexa.com`; apex public content redirects here                                                  |
+| Studio / Admin / control API / Meta callback   | `https://servinexa.com`; `www` portal routes redirect to the apex; `www` control APIs remain unavailable         |
+| Authentication                                 | Google and server-side tenant/role checks; browser-session restoration; separate Operator allowlist              |
+| Sandbox HTTPS integration tests                | Enabled, bounded, explicit per-call confirmation; ordinary phone simulation remains mock-only                    |
+| Shared Meta callback / existing menu execution | Installed; exact menu execution remains bound to its current grant, provider/binding and publication             |
+| Scoped activation / managed routing            | Enabled with qualified additive schemas; no business approvals, scoped grants or managed customer routes created |
+| Customer Meta Embedded Signup                  | Code and schemas installed; feature disabled pending independent Meta prerequisites below                        |
+| Private documents / anonymous website chat     | Disabled                                                                                                         |
+| App Review sender / reviewer portal            | Retained overlays; independent execution authorizations were not renewed                                         |
+
+The combined release passed restored-backup/candidate/rollback verification,
+24 live browser checks and eight automated accessibility audits. All 57 original
+relation/metadata/sequence fingerprints, the database container and volume,
+keys, protected configuration, certificates, proxy and unrelated containers were
+preserved. The later same-image renewal again proved a fresh backup restores.
+Its checks initiated no provider test/send; normal inbound traffic was observed
+after renewal without changing original queue/outbox rows or unknown fences.
+These checks do not prove current external token validity, message delivery,
+real Google account sign-in, legal accessibility certification or Meta App Review.
+
+The platform-setup release separately passed fresh-backup restore, exact-image
+qualification, rollback compatibility, internal readiness and public
+portal/privacy checks. Post-promotion verification confirmed the current release,
+all three exact healthy images and scoped/managed enablement. Existing menu
+revision 3 and its expiry were unchanged. This verifies installation, not an
+Operator's business approval or a customer's onboarding.
+
+**Embedded Signup blockers:** actual approved Login for Business configuration
+selecting finite-expiry `SYSTEM_USER`/BISU tokens; independent app/permission
+approval facts and reference; an approved protected app system-user debug token;
+and confirmed Meta domains/origins and webhook subscriptions, including
+`account_update`. None may be fabricated from examples or inferred from the
+installed schema, callback readiness or existing menu approval.
+
+The dated historical snapshots below preserve their original scope and outcomes.
+They do not supersede this baseline or renew any expired approval.
+
+### Historical accepted releases and authorization evidence
+
+**Historical application release:** `20261125T035244Z-meta-reviewer`
 (2026-11-25 UTC). API, Studio and Admin use the qualified Node 26 / Linux AMD64
 images. The dedicated password portal is public at
 `https://servinexa.com/admin/meta-review`; login grants only its isolated,
@@ -645,6 +718,7 @@ Provider accounts, approvals, numbers/shortcodes and separate fees remain explic
 flowchart TB
     browser["Customer / operator browser"]
     google["Google sign-in"]
+    meta["Meta / WhatsApp<br/>Independent provider authority"]
     subgraph vm["airtel-4308: Debian 12 / AMD64"]
         nginx["nginx.service<br/>TLS :443 / HTTP :80<br/>Public UI / Google-protected actions"]
         certbot["certbot.timer<br/>Retained certificate and webroot"]
@@ -652,8 +726,9 @@ flowchart TB
             subgraph project["Compose: servinexa-honestytech"]
                 studio["studio<br/>Next.js :3000 / node"]
                 operator["operator<br/>Next.js :3002 / node"]
-                api["api<br/>Fastify :8080 / node<br/>Google sessions + tenant permissions"]
-                database[("database<br/>PostgreSQL 16 :5432 / 70:70")]
+                api["api: Fastify modular monolith<br/>:8080 / node<br/>Tenant policy + orchestration<br/>Meta inbox / fenced worker<br/>Scoped grants + managed router enabled"]
+                runtime["Pure Runtime package<br/>In-process deterministic transitions<br/>No database / network / clock I/O"]
+                database[("database<br/>PostgreSQL 16 :5432 / 70:70<br/>Authoritative journal + inbox / outbox")]
             end
         end
         volume[("Existing external volume<br/>servinexa-demo-honestytech_demo-postgres")]
@@ -662,13 +737,23 @@ flowchart TB
     browser -->|"HTTPS"| nginx
     browser -.->|"Sign-in redirect"| google
     api -->|"HTTPS verification"| google
-    nginx -->|"Public website + guide<br/>/login, /signup<br/>/studio, /portal<br/>127.0.0.1:3120"| studio
-    nginx -->|"/admin<br/>127.0.0.1:3122"| operator
-    nginx -->|"Scoped control API<br/>127.0.0.1:8120"| api
+    nginx -->|"www: public website + guide<br/>apex: /login, /signup, /studio, /portal<br/>127.0.0.1:3120"| studio
+    nginx -->|"apex: /admin<br/>127.0.0.1:3122"| operator
+    nginx -->|"apex: scoped control API<br/>and exact Meta callback only<br/>127.0.0.1:8120"| api
+    meta -->|"Signed callback POST / verification GET"| nginx
+    api -->|"Current exact approval + durable send fence"| meta
+    api -->|"Canonical state and explicit results"| runtime
     api -->|"Internal database network"| database
     database -->|"/var/lib/postgresql/data"| volume
     certbot -.->|"Scoped reload"| nginx
 ```
+
+The Runtime box is a package inside the API process, not another container.
+Provider arrows represent only the separately enabled, authorized Meta path,
+not all provider integrations or automatic permission to send. Scoped activation
+and managed routing are enabled but no managed customer routes or scoped grants
+were created by setup; Embedded Signup remains disabled. No additional service
+or cloud-service split is implied.
 
 Four containers are named `servinexa-honestytech-{api,studio,operator,database}-1`.
 Images are `servinexa-{api,studio,operator}:TAG` and `postgres:16-alpine`.
@@ -680,11 +765,22 @@ The API and database share the internal `servinexa-honestytech_database`
 network; the three applications share `servinexa-honestytech_ingress`.
 The dedicated database is not the unrelated host PostgreSQL 15 cluster.
 
-HTTP redirects to HTTPS; HTTPS `/` serves the homepage without redirecting
-to `/studio`. Nginx forwards
+HTTP redirects to HTTPS. `https://www.servinexa.com/` serves the homepage;
+`https://servinexa.com/` redirects to `www`, not `/studio`. On the apex, Nginx forwards
 `/servinexa-api/control/api/` and `/admin/servinexa-api/control/api/` to
 `/control/api/` on the API. These scoped API routes enforce application
 authentication; public UI access does not grant access to private APIs.
+For example, the public auth configuration is
+`https://servinexa.com/servinexa-api/control/api/auth/config`, not the unprefixed
+`/control/api/auth/config` URL. The exact callback path is
+`/api/v1/webhooks/meta/whatsapp/servinexa-connect`, with GET verification and
+signed POST handling; it does not expose a general API prefix.
+
+API readiness is the internal loopback `http://127.0.0.1:8120/ready`, not a
+public website readiness endpoint. Studio is checked on its installed port
+3120; the accepted Admin image serves `/admin` on host port 3122 (container
+port 3002), not a root-path or port-3000 replacement. Use installed-image route
+evidence rather than inferred Next.js defaults.
 
 ### Public homepage and access
 
@@ -762,8 +858,9 @@ Docker image-inspection IDs can differ between image stores; the archive's
 configuration bytes and filesystem-layer digests were independently verified.
 `deployment-acceptance.json` records rollout preservation evidence and
 `public-acceptance.json` records live browser checks. Historical release
-manifests retain their original contexts. Billing, phone, customer-provider
-and hybrid activation gates remain disabled.
+manifests retain their original contexts. Optional activation gates must be
+checked against the current accepted baseline, not inferred from image contents
+or an older release's manifest.
 
 The **database and role `servinexa_demo`, existing volume, immutable deployment
 ID and signing-key bytes remain unchanged**. Their names are persistent
@@ -778,14 +875,20 @@ keys or dumps into logs/GitHub. Never edit PostgreSQL volume files directly.
 ## Production scope
 
 Readiness reports `mode: production`, `production_enabled: true` and
-`production_scope: web_chat_capability_free`. Google authentication and isolated
+`production_scope: native_meta_whatsapp`. Google authentication and isolated
 signup are enabled; operator access requires the approved subject and domain.
 Static development tokens and direct JWTs are rejected.
 
-Private documents, anonymous website chat and external channel providers remain disabled.
-The latest rollout preserves the approved Sandbox HTTP and usage schemas and
-Runtime indexes without provisioning. No billing, phone, provider or hybrid schema
-was activated. It performed no tenant activation or customer publication.
+This readiness scope reflects configured Meta execution/managed routing, even
+without managed customer routes. It does not grant general provider availability
+or authorize a particular publication. Private documents and anonymous
+website chat remain disabled. The combined application rollout preserved approved
+Sandbox HTTP/usage schemas and Runtime indexes without provisioning or tenant
+activation. The later same-image menu renewal is the independent, exact-grant
+operation recorded above, not a customer publication or general provider rollout.
+The subsequent platform setup explicitly qualified the additive schemas and
+enabled scoped activation/managed routing without creating business authority
+or enabling Embedded Signup.
 The homepage phone remains a local demonstration,
 not provider traffic.
 Public browser acceptance verifies the Google/PKCE

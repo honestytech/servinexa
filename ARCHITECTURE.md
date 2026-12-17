@@ -4,6 +4,32 @@ Servinexa's deployed path is TypeScript. Python remains a test oracle, not a
 runtime fallback. The [OS deployment guide](docs/deployment.md) owns the actual
 host topology, ports, storage, ingress and release procedure.
 
+## Installation, implementation and authority
+
+The accepted installation is a TypeScript/Fastify modular monolith on one
+GCP-hosted Debian VM, with separate Next.js Studio/Admin containers and
+PostgreSQL. Studio, Connect and Runtime are logical boundaries, not independent
+Cloud Run services. PostgreSQL's journal and outbox are authoritative for
+execution and recovery; neither an in-memory queue nor a proposed cloud service
+replaces them.
+
+Keep four kinds of evidence separate:
+
+- **Deployed code:** the qualified image contents, including retained accepted
+  frontend overlays, not merely the repository head or a merged PR.
+- **Enabled features:** the installed configuration, explicitly provisioned
+  schemas and accepted startup/readiness state. Included code can remain off.
+- **Execution authorization:** current workspace, market, provider, binding and
+  exact-publication approvals, including expiry and revocation. A deployment
+  or renewal of another grant does not confer this authority.
+- **External approval:** provider account/asset permissions, consent and
+  independent reviewer/App Review authorization. Local readiness and a recorded
+  historical send outcome do not prove current provider approval or delivery.
+
+The [accepted-installation record](docs/deployment.md#accepted-installation)
+owns dated releases and enabled-state evidence. Historical phase prohibitions
+record their original authorization, not today's deployment status.
+
 ## Boundaries
 
 | Layer              | Owns                                                                                                               | Must not own                                                                   |
@@ -52,7 +78,8 @@ not a deployment, integration copy or activation. One customer/workspace
 verification is reused across apps and channels; customers complete provider
 onboarding directly, while Servinexa verifies technical routing and release
 authorization. See [environment and placement boundaries](docs/environments-and-runtime-placement.md).
-These source changes are separate from the accepted live release.
+Publication and activation remain separate even when both implementations are
+present in the accepted images.
 
 Existing legacy-compatible menu definitions still open directly on the modern
 canonical canvas. Loading them does not perform an automatic conversion,
@@ -61,16 +88,42 @@ save or publication. Import/projection compatibility is not a Python fallback.
 ## Security and production scope
 
 The installed deployment uses Google authentication, scoped identities and
-server-side policy. Nginx Basic protection is an additional outer gate, not a
-replacement for application authentication.
+server-side policy. The public website uses `www.servinexa.com`; Studio, Admin,
+control APIs and the shared Meta callback use `servinexa.com`. These canonical
+origins have no Nginx Basic challenge. Public UI access never grants API access.
+Customer Developer access uses existing internal `admin` permissions; Operator
+access independently requires the verified corporate domain and allowlisted
+Google subject. Frontend tenant selection is never authorization.
 
-Production is currently restricted to capability-free Web Chat. Documents,
-anonymous website chat, external providers and tenant production activation
-require separate authorization/readiness work. Database/deployment identity and
+The base Production scope remains capability-free Web Chat. Separately
+configured Meta ingress and the exact authorized WhatsApp menu are additional
+bounded paths, not general customer-provider activation. Private documents and
+anonymous website chat remain disabled. Database/deployment identity and
 signing-key digests are immutable; cosmetic infrastructure renaming must retain
 their exact existing values.
 
-Sandbox has a separate, disabled-by-default
+Shared Meta ingress verifies the callback/signature and tenant/account mapping
+before storing an encrypted durable inbox item. Ingress alone neither publishes
+nor executes a flow. Separately enabled execution uses durable input/output
+fences and the journal/outbox around the deterministic Runtime. Unknown or
+ambiguous sends must not automatically redispatch. Renewing a grant never
+replays, backfills or releases previously fenced work.
+
+The scoped activation, managed routing and customer Meta onboarding code is
+included in deployed images; inclusion is not enablement or universal approval.
+Scoped activation and managed routing are enabled in the accepted installation,
+but no new business decisions, standing rules, qualifications, scoped grants or
+managed customer routes were created by setup. Customer Meta Embedded Signup
+remains disabled pending independent Meta configuration and approval facts.
+Their independent configuration/schema gates, workspace qualification, exact
+publication grants and provider consent remain authoritative. Standing rules
+cannot bypass suspension, expiry or provider/market eligibility, and customer
+onboarding cannot manufacture external permission. See
+[scoped grants](docs/scoped-production-grants.md) and
+[customer Meta signup](docs/meta-embedded-signup.md); the installation record,
+not historical source-only labels, determines live enablement.
+
+Sandbox has a separate, enabled in the accepted installation but disabled-by-default
 [bounded HTTPS integration-test path](docs/sandbox-http-integrations.md), not a
 Production executor or channel adapter. It reuses trusted claims and pinned
 transport with isolated encrypted credentials and pre-dispatch durable quotas.

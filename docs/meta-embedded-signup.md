@@ -1,8 +1,13 @@
 # Customer-authorized Meta Embedded Signup backend
 
-Source-only, disabled by default; no deployment or Meta approval is implied.
-The host must explicitly compose these modules. Saving/editing a connection is
-not an onboarding operation. No automatic provider calls run at boot or on reads.
+The code is deployed and its additive schemas are qualified in the
+[accepted installation](deployment.md#accepted-installation), but Embedded Signup
+remains **disabled** pending actual approved Login for Business configuration,
+independent app/permission approval facts, a protected app debug token and
+confirmed Meta domains/origins and webhook subscriptions. Schema provisioning
+is not feature activation, customer consent or Meta approval. The host must
+explicitly compose these modules. Saving/editing a connection is not an
+onboarding operation. No automatic provider calls run at boot or on reads.
 
 ## Composition contract
 
