@@ -58,6 +58,7 @@ export function scopedProductionAdmission(
           connectionId: fence.provider_connection_id,
         }, fence, target);
         return work(result, {
+          transaction: client,
           billing: scopedBillingEntitlementReader(client, target.tenant_id),
           revalidateActor: (actor) => revalidate(actor, client),
         }, (action) => legacy.withClient(client, target.tenant_id, action));

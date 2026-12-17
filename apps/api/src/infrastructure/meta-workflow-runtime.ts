@@ -1,12 +1,13 @@
 import { createHash, createHmac } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
-import type { Pool } from "pg";
+import type { Pool, PoolClient } from "pg";
 import {
   applicationEnvironment,
   canonicalJson,
   digest,
   parseCapability,
   parseJson,
+  parseExperience,
   type ChannelConversation,
   type StudioApplication,
 } from "@servinexa/contracts";
@@ -23,6 +24,7 @@ import {
   productionPublication,
   type ProductionService,
   type ProductionExecutionFence,
+  type ProductionAuthorityRecord,
 } from "../application/production.js";
 import type { CommercialMarketPolicyCatalog } from "../application/commercial-market-catalog.js";
 import type {
@@ -36,9 +38,13 @@ import {
   EnvironmentSecrets,
   HttpCapabilityExecutor,
 } from "./http-capabilities.js";
-import { verifyMetaWorkflowInputAuthority, verifyMetaWorkflowSchema } from "./meta-workflow-schema.js";
+import { verifyConfiguredMetaWorkflowSchemas, verifyMetaWorkflowInputAuthority } from "./meta-workflow-schema.js";
 import type { ManagedMetaRegistry } from "../application/managed-meta.js";
 import { staticMetaExecutionProof } from "./static-meta-execution-proof.js";
+import { MetaCatalogGraphClient, MetaCatalogGraphError } from "./meta-catalog-graph.js";
+import { CommerceGateway } from "./commerce-gateway.js";
+import { CommerceDispatchNotStarted, type CommerceGatewayConfiguration, type CommerceGatewayRequest } from "../application/commerce-checkout.js";
+import type { MetaStockPort } from "../application/meta-stock.js";
 
 const fail = (status: number, code: string): never => {
   throw new ControlRejected(status, code);
@@ -152,9 +158,18 @@ export function createMetaWorkflowRuntime(options: {
     )
       fail(403, "META_WORKFLOW_PUBLICATION_CHANGED");
     productionPublication(result);
+    if (item.commerce) {
+      const definition = parseExperience(parseJson(result.version.definition));
+      for (const id of Object.keys(item.commerce.presentations)) {
+        const node = Object.hasOwn(definition.nodes, id) ? definition.nodes[id] : undefined;
+        if (!node || !["menu", "collect", "end"].includes(node.type))
+          fail(422, "META_COMMERCE_NODE_INVALID");
+      }
+    }
     validateChannelPresentation(
       result.version,
       result.binding.translations ?? {},
+      Object.fromEntries(Object.keys(item.commerce?.presentations ?? {}).map((id) => [id, 1024])),
     );
     await control.lifecycle.assertServing(
       item.tenant_id,
@@ -260,6 +275,41 @@ export function createMetaWorkflowRuntime(options: {
       configuration_digest: digest(item),
     };
   };
+  const authorize = async <T>(
+    candidate: ChannelPublication,
+    work: (authority: ProductionAuthorityRecord) => Promise<T>,
+    admitted?: boolean,
+  ) => {
+    if (!candidate.binding.account_id) return fail(403, "NATIVE_EXECUTION_DENIED");
+    const originalFence = turnAuthorization.getStore();
+    const item = connections.find(
+      (item) => item.binding_id === candidate.binding.id,
+    ) ?? await options.managed?.connection({
+      tenantId: candidate.tenant_id,
+      applicationId: candidate.application_id,
+      connectionId: candidate.binding.account_id,
+    });
+    const currentFence = item ? executionFence(item) : undefined;
+    if (originalFence && (!currentFence ||
+      originalFence.source !== currentFence.source ||
+      originalFence.provider_connection_id !== currentFence.provider_connection_id ||
+      originalFence.provider_revision !== currentFence.provider_revision ||
+      originalFence.configuration_digest !== currentFence.configuration_digest))
+      return fail(409, "META_WORKFLOW_EXECUTION_CHANGED");
+    if (!item || digest(await publication(item)) !== digest(candidate))
+      return fail(403, "NATIVE_EXECUTION_DENIED");
+    if (currentFence && !originalFence)
+      return fail(409, "META_WORKFLOW_EXECUTION_CHANGED");
+    await credential(item);
+    return production.executeApprovedPublication(
+      candidate,
+      work,
+      undefined,
+      admitted ? "admitted_conversation" : "new_conversation",
+      undefined,
+      originalFence ?? currentFence,
+    );
+  };
   const port: NonNullable<ChannelsOptions["production"]>["nativeWhatsApp"] = {
     validateCandidate: async (tenant, application, connection) => {
       const row = (
@@ -274,37 +324,7 @@ export function createMetaWorkflowRuntime(options: {
     },
     runtime: (binding) =>
       runtimes.get(binding)?.runtime ?? fail(403, "NATIVE_EXECUTION_DENIED"),
-    authorize: async (candidate, work, admitted) => {
-      if (!candidate.binding.account_id) return fail(403, "NATIVE_EXECUTION_DENIED");
-      const originalFence = turnAuthorization.getStore();
-      const item = connections.find(
-        (item) => item.binding_id === candidate.binding.id,
-      ) ?? await options.managed?.connection({
-        tenantId: candidate.tenant_id,
-        applicationId: candidate.application_id,
-        connectionId: candidate.binding.account_id,
-      });
-      const currentFence = item ? executionFence(item) : undefined;
-      if (originalFence && (!currentFence ||
-        originalFence.source !== currentFence.source ||
-        originalFence.provider_connection_id !== currentFence.provider_connection_id ||
-        originalFence.provider_revision !== currentFence.provider_revision ||
-        originalFence.configuration_digest !== currentFence.configuration_digest))
-        return fail(409, "META_WORKFLOW_EXECUTION_CHANGED");
-      if (!item || digest(await publication(item)) !== digest(candidate))
-        return fail(403, "NATIVE_EXECUTION_DENIED");
-      if (currentFence && !originalFence)
-        return fail(409, "META_WORKFLOW_EXECUTION_CHANGED");
-      await credential(item);
-      return production.executeApprovedPublication(
-        candidate,
-        work,
-        undefined,
-        admitted ? "admitted_conversation" : "new_conversation",
-        undefined,
-        originalFence ?? currentFence,
-      );
-    },
+    authorize: (candidate, work, admitted) => authorize(candidate, work, admitted),
   };
   return {
     connections,
@@ -314,6 +334,8 @@ export function createMetaWorkflowRuntime(options: {
     credential,
     requiresInputProof,
     executionFence,
+    authorizeRequest: <T>(candidate: ChannelPublication, work: (client?: PoolClient) => Promise<T>, admitted = false) =>
+      authorize(candidate, (authority) => work(authority.transaction as PoolClient | undefined), admitted),
     runTurn: <T>(item: MetaWorkflowConnection, eventKey: string, work: () => Promise<T>): Promise<T> => {
       const fence = executionFence(item);
       return fence
@@ -339,11 +361,11 @@ export function createMetaWorkflowRuntime(options: {
       credentials.has(createHash("sha256").update(value).digest("hex")) ||
       recentCredentials.has(createHash("sha256").update(value).digest("hex")),
     schemaReady: async () => {
-      await verifyMetaWorkflowSchema(pool, key);
+      await verifyConfiguredMetaWorkflowSchemas(pool, key, connections);
       if (production.scopedAdmission) await verifyMetaWorkflowInputAuthority(pool);
     },
     ready: async () => {
-      await verifyMetaWorkflowSchema(pool, key);
+      await verifyConfiguredMetaWorkflowSchemas(pool, key, connections);
       if (production.scopedAdmission) await verifyMetaWorkflowInputAuthority(pool);
       for (const item of connections) {
         const pinned = await publication(item);
@@ -355,6 +377,72 @@ export function createMetaWorkflowRuntime(options: {
           undefined,
           "admitted_conversation",
         );
+      }
+    },
+    inventoryOperation: async <T>(item: MetaWorkflowConnection,work: (catalog:string,port:MetaStockPort)=>Promise<T>,
+      validate?: (authority:ProductionAuthorityRecord)=>Promise<void>): Promise<T>=>{
+      if(!item.commerce?.manage_availability)return fail(403,"META_STOCK_DISABLED");
+      const pinned=await publication(item),token=await credential(item),catalog=item.commerce.catalog_id;
+      const graph=new MetaCatalogGraphClient({
+        graphVersion:item.graph_version,graphAddresses:item.graph_addresses,approvalReference:"meta-stock",
+      });
+      const guarded=<R>(action:()=>Promise<R>)=>production.executeApprovedPublication(pinned,action,
+        validate,"admitted_conversation",validate,executionFence(item));
+      return work(catalog,{
+        update:async(product,input)=>{
+          let entered=false;
+          try{return await guarded(()=>{
+            entered=true;
+            return graph.updateAvailability(item.waba_id,catalog,product,input,token);
+          });}catch(error){
+            if(!entered)return {state:"not_sent"};
+            throw error;
+          }
+        },
+        observe:(product,retailer)=>guarded(async()=>{
+          try{return await graph.observeAvailability(item.waba_id,catalog,product,retailer,token);}
+          catch{return fail(502,"META_CATALOG_PROVIDER_REJECTED");}
+        }),
+      });
+    },
+    commerceOperation: async <T>(item: MetaWorkflowConnection, work: (
+      config: CommerceGatewayConfiguration, catalog: string, send: (request: CommerceGatewayRequest)=>Promise<unknown>,
+    )=>Promise<T>, validate?: (authority:ProductionAuthorityRecord)=>Promise<void>): Promise<T> => {
+      if (!item.commerce?.checkout) return fail(403,"COMMERCE_CHECKOUT_DISABLED");
+      const pinned=await publication(item);
+      await credential(item);
+      const config=item.commerce.checkout;
+      const gateway=new CommerceGateway(config);
+      const secrets=new EnvironmentSecrets(item.secrets.map((secret)=>({...secret,tenant:item.tenant_id})));
+      const token=secretHash(secrets.resolve(item.tenant_id,config.secret_revision,config.secret_reference),true);
+      CommerceGateway.assertCredential(token);
+      return work(config,item.commerce.catalog_id,async(request)=>{
+        let entered=false;
+        try {
+          return await production.executeApprovedPublication(pinned,()=>{
+            entered=true;
+            return gateway.request(request,token);
+          },validate,"admitted_conversation",validate,executionFence(item));
+        } catch(error) {
+          if(!entered)throw new CommerceDispatchNotStarted();
+          throw error;
+        }
+      });
+    },
+    catalog: async (item: MetaWorkflowConnection, after?: string,
+      validate?: (authority:ProductionAuthorityRecord)=>Promise<void>) => {
+      if (!item.commerce) return fail(403, "META_COMMERCE_DISABLED");
+      const pinned = await publication(item);
+      const token = await credential(item);
+      try {
+        return await production.executeApprovedPublication(pinned, () => new MetaCatalogGraphClient({
+          graphVersion: item.graph_version, graphAddresses: item.graph_addresses,
+          approvalReference: "meta-commerce",
+        }).listProducts(item.waba_id, item.commerce!.catalog_id, token, {limit: 25, ...(after ? {after} : {})}),
+          validate, "admitted_conversation", validate, executionFence(item));
+      } catch (error) {
+        if (error instanceof MetaCatalogGraphError) return fail(502, error.code);
+        throw error;
       }
     },
   };

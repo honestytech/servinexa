@@ -154,6 +154,7 @@ export class PostgresProductionRepository implements ProductionRepository {
           ? { workspace_approval: document.workspace_approval }
           : {}),
         loadApprovalEvents: approvalEvents,
+        transaction:client,
         billing: scopedBillingEntitlementReader(client, tenant),
         ...(this.validateActor
           ? {

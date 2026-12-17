@@ -21,6 +21,111 @@ export const providerFrench: Record<string, string> = {
     "Choisissez la connexion professionnelle pour cette application.",
   "Only saved, immutable publications can be selected.":
     "Seules les publications enregistrées et immuables peuvent être sélectionnées.",
+  "Only a Developer can record stock checks or update Meta availability.":
+    "Seul le développeur peut enregistrer des vérifications du stock ou modifier la disponibilité Meta.",
+  "Meta availability for {0}": "Disponibilité Meta pour {0}",
+  "Read Meta availability for {0}? This cannot resolve an uncertain write.":
+    "Lire la disponibilité Meta de {0} ? Cela ne résout pas une écriture incertaine.",
+  "Set {0} to {1} in Meta? This does not reserve units or confirm payment.":
+    "Définir {0} sur {1} dans Meta ? Cela ne réserve aucune unité et ne confirme aucun paiement.",
+  "Available in Meta": "Disponible dans Meta",
+  "Unavailable in Meta": "Indisponible dans Meta",
+  "Availability changes do not reserve quantities or prevent concurrent sales. Check physical stock before checkout.":
+    "Les changements de disponibilité ne réservent aucune quantité et n’empêchent pas les ventes simultanées. Vérifiez le stock physique avant le paiement.",
+  "Meta accepted the availability update. WhatsApp may refresh later.":
+    "Meta a accepté la mise à jour de disponibilité. WhatsApp peut s’actualiser plus tard.",
+  "The availability update was not executed. Refresh the catalog and check access, product identity and current availability.":
+    "La mise à jour de la disponibilité n’a pas été exécutée. Actualisez le catalogue et vérifiez les accès, l’identité du produit et sa disponibilité actuelle.",
+  "Update outcome unknown. Further writes are blocked. A stock read cannot prove that the original write will not execute later; operator recovery is required.":
+    "Résultat inconnu. Les écritures suivantes sont bloquées. Une lecture du stock ne prouve pas que l’écriture initiale ne sera pas exécutée plus tard ; une intervention opérateur est nécessaire.",
+  "Meta last reported: {0}": "Dernière disponibilité indiquée par Meta : {0}",
+  "Result unavailable. Reload the catalog before another update.":
+    "Résultat indisponible. Rechargez le catalogue avant toute nouvelle mise à jour.",
+  "Mark {0} as available": "Marquer {0} comme disponible",
+  "Mark {0} as unavailable": "Marquer {0} comme indisponible",
+  "Refresh Meta availability for {0}":
+    "Actualiser la disponibilité Meta de {0}",
+  "I physically checked the requested quantities. Record this check? This does not reserve stock or confirm payment.":
+    "J’ai vérifié physiquement les quantités demandées. Enregistrer cette vérification ? Cela ne réserve aucun stock et ne confirme aucun paiement.",
+  "Seller stock check for request {0}":
+    "Vérification du stock par le vendeur pour la demande {0}",
+  "Seller confirmation is a dated manual check, not a reservation, accepted order or payment.":
+    "La confirmation du vendeur est une vérification manuelle datée, pas une réservation, une commande acceptée ni un paiement.",
+  "Seller stock check recorded":
+    "Vérification du stock par le vendeur enregistrée",
+  "Stock check could not be recorded. Reload order requests.":
+    "Impossible d’enregistrer la vérification du stock. Rechargez les demandes.",
+  "Record physical stock check":
+    "Enregistrer la vérification du stock physique",
+  "Payment integration is not configured. No checkout or payment will be started.":
+    "L’intégration de paiement n’est pas configurée. Aucune commande de paiement ni aucun paiement ne sera lancé.",
+  "Create checkout": "Créer le paiement",
+  "Verify payment": "Vérifier le paiement",
+  "Commit reserved stock": "Déduire le stock réservé",
+  "Cancel checkout and release stock":
+    "Annuler le paiement et libérer le stock",
+  "Sync Meta stock": "Synchroniser le stock Meta",
+  "Checkout for request {0}": "Paiement de la demande {0}",
+  "Checkout, payment and stock": "Commande, paiement et stock",
+  'Confirm "{0}" for "{1}"? This calls the approved commerce provider and may change payment or stock. No card details are handled by Servinexa.':
+    "Confirmer « {0} » pour « {1} » ? Cette action appelle le fournisseur commercial approuvé et peut modifier le paiement ou le stock. Servinexa ne traite aucune donnée de carte.",
+  "The merchant system sets the total and reserves stock. A checkout link or browser return is not proof of payment.":
+    "Le système du vendeur fixe le total et réserve le stock. Un lien de paiement ou un retour du navigateur ne prouve pas le paiement.",
+  "Checkout expires": "Expiration du paiement",
+  "Checkout expired": "Paiement expiré",
+  "Payment verified": "Paiement vérifié",
+  "Payment failed": "Échec du paiement",
+  "Payment not verified": "Paiement non vérifié",
+  "Stock committed": "Stock déduit",
+  "Stock released": "Stock libéré",
+  "Stock reserved": "Stock réservé",
+  "Meta stock updated": "Stock Meta mis à jour",
+  "Meta stock sync pending": "Synchronisation du stock Meta en attente",
+  "Open hosted checkout in a new tab":
+    "Ouvrir le paiement hébergé dans un nouvel onglet",
+  "Merchant order ID": "Identifiant de commande du vendeur",
+  "Checkout ID": "Identifiant du paiement",
+  "Operation ID": "Identifiant de l’opération",
+  "Outcome unknown. Do not retry the write. Reconcile this operation with the provider.":
+    "Résultat inconnu. Ne relancez pas l’écriture. Rapprochez cette opération avec le fournisseur.",
+  "The provider rejected the operation without applying it. Review the request and current stock before another attempt.":
+    "Le fournisseur a rejeté l’opération sans l’appliquer. Vérifiez la demande et le stock actuel avant de réessayer.",
+  "The operation result could not be loaded. Reload order requests before taking another action.":
+    "Le résultat de l’opération n’a pas pu être chargé. Rechargez les demandes avant toute autre action.",
+  "Commerce actions require the workspace Developer account and a current approved provider configuration.":
+    "Les actions commerciales nécessitent le compte développeur de l’espace et une configuration fournisseur approuvée et à jour.",
+  "Reconcile operation": "Rapprocher l’opération",
+  "Catalog ID": "Identifiant du catalogue",
+  "Product ID": "Identifiant du produit",
+  "Retailer product ID": "Identifiant produit du vendeur",
+  "Item {0}": "Article {0}",
+  "Request item {0}": "Article {0} de la demande",
+  "Request ID": "Identifiant de la demande",
+  "Customer reference": "Référence du client",
+  "Customer business-scoped ID": "Identifiant client propre à l’entreprise",
+  "Customer phone number": "Numéro de téléphone du client",
+  "WhatsApp catalog and requests": "Catalogue WhatsApp et demandes",
+  "Submitted carts are requests only. Prices, stock, order acceptance and payment must be verified by the seller.":
+    "Les paniers envoyés sont uniquement des demandes. Le vendeur doit vérifier les prix, le stock, l’acceptation et le paiement.",
+  "Read the connected Meta catalog now? This calls Meta using this connection. No products or messages will be changed.":
+    "Lire maintenant le catalogue Meta connecté ? Cette action appelle Meta avec cette connexion. Aucun produit ni message ne sera modifié.",
+  "Commerce information could not be loaded. Check access and connection readiness.":
+    "Impossible de charger les informations commerciales. Vérifiez les accès et la disponibilité de la connexion.",
+  "Read Meta catalog": "Lire le catalogue Meta",
+  "Retry loading commerce information":
+    "Réessayer de charger les informations commerciales",
+  "Reading Meta requires the workspace Developer account and confirmation.":
+    "La lecture de Meta nécessite le compte développeur de l’espace et une confirmation.",
+  "Load order requests": "Charger les demandes de commande",
+  "Catalog products": "Produits du catalogue",
+  "No catalog products found.": "Aucun produit trouvé dans le catalogue.",
+  "Next products": "Produits suivants",
+  "Submitted order requests": "Demandes de commande reçues",
+  "No order requests received.": "Aucune demande de commande reçue.",
+  "Request received": "Demande reçue",
+  "Request received {0}": "Demande reçue {0}",
+  "{0}, item {1}": "{0}, article {1}",
+  "Next requests": "Demandes suivantes",
   "The change was not confirmed. Refresh and retry after the current operation finishes.":
     "La modification n’a pas été confirmée. Actualisez puis réessayez une fois l’opération en cours terminée.",
   "Production WhatsApp · Meta": "WhatsApp en production · Meta",

@@ -4,12 +4,12 @@ import {
   parseJson,
   type JsonObject,
 } from "@servinexa/contracts";
-import type { CanonicalChannels } from "../application/channels.js";
+import { validateChannelInputText, type CanonicalChannels } from "../application/channels.js";
 import { ControlRejected } from "../application/control-policy.js";
 import {
   nativeWhatsAppInput,
-  nativeWhatsAppText,
 } from "../application/native-whatsapp-presentation.js";
+import { metaCartRequest, metaCommerceMessage } from "../application/meta-commerce.js";
 import type { MetaWebhookIngressConfiguration } from "../config/meta-webhook.js";
 import type { MetaWorkflowConnection } from "../config/meta-workflow.js";
 import { ProductionGrantExpired, type ProductionService } from "../application/production.js";
@@ -24,6 +24,8 @@ import { advisoryLockId } from "./postgres-journal.js";
 import type { AcceptedMetaWebhookEvent } from "./meta-webhook-ingress.js";
 import type { ManagedMetaRegistry } from "../application/managed-meta.js";
 import { isStaticMetaExecutionProofDenial } from "./static-meta-execution-proof.js";
+import { MetaCatalogGraphClient, MetaCatalogGraphError } from "./meta-catalog-graph.js";
+import type { MeterConversation } from "./runtime-meter.js";
 
 type Inbox = {
   event_key: string;
@@ -67,10 +69,12 @@ export class MetaWorkflowWorker {
       channels: CanonicalChannels;
       production: ProductionService;
       sender?: MetaWorkflowSender;
+      verifyCatalog?: (item: MetaWorkflowConnection, token: string) => Promise<void>;
       managed?: ManagedMetaRegistry<PoolClient, MetaWorkflowConnection>;
+      meter?: MeterConversation;
     },
   ) {
-    if (options.sender && process.env.NODE_ENV !== "test")
+    if ((options.sender || options.verifyCatalog) && process.env.NODE_ENV !== "test")
       throw new Error("Owned Meta sender fixture only");
     this.protection = new MetaProtection(options.key);
     this.turns = new PostgresNativeWhatsAppStore(
@@ -226,6 +230,8 @@ export class MetaWorkflowWorker {
                 "CHANNEL_EVENT_ORDER",
                 "INVALID_CHANNEL_INPUT",
                 "CHANNEL_RENDER_LIMIT",
+                "META_COMMERCE_INVALID",
+                "META_COMMERCE_DISABLED",
               ].includes(code);
               if (permanent) {
                 await lock.query("BEGIN");
@@ -355,7 +361,8 @@ export class MetaWorkflowWorker {
     )
       throw new ControlRejected(403, "META_WORKFLOW_ROUTE_CHANGED");
     const event = object(record.event);
-    const body = event.type === "text" ? object(event.text).body : undefined;
+    const cart = event.type === "order";
+    const body = event.type === "text" ? object(event.text).body : cart ? "" : undefined;
     const phone = event.from;
     const bsuid = event.from_user_id;
     if (
@@ -428,6 +435,69 @@ export class MetaWorkflowWorker {
       throw new ControlRejected(409, "META_WORKFLOW_REPLY_UNRESOLVED");
     const pinned = await runtime.publication(item);
     await runtime.credential(item);
+    if (cart) {
+      if (!item.commerce?.accept_order_requests)
+        throw new ControlRejected(422, "META_COMMERCE_DISABLED");
+      const order = object(event.order);
+      if (Array.isArray(stored.submitted_prices) && Array.isArray(order.product_items) &&
+        stored.submitted_prices.length === order.product_items.length) {
+        for (const [index, product] of order.product_items.entries())
+          object(product).item_price = stored.submitted_prices[index]!;
+      }
+      const request = metaCartRequest(order, item.commerce.catalog_id);
+      for (const value of [request.text ?? "", ...request.items.map((item) => item.retailer_id)])
+        validateChannelInputText(value, channels.options.isCredential);
+      const admitted = await this.turns.admitted({
+        connection: item.provider_connection_id, peer, tenant: item.tenant_id,
+        application: item.application_id, binding: item.binding_id,
+        version: item.version_id, locale: item.locale,
+      });
+      const reference = this.protection.identify("meta.commerce.reference.v1", canonicalJson([...scope, row.event_key])).slice(0, 32);
+      const payload = {
+        messaging_product: "whatsapp",
+        recipient_type: "individual",
+        messaging_account_id: item.waba_id,
+        ...(phone ? { to: phone } : { recipient: bsuid }),
+        type: "text",
+        text: { body: item.locale === "fr"
+          ? `Demande ${reference} reçue. Le vendeur doit confirmer la disponibilité, le total et le paiement. Cette demande ne constitue pas une commande acceptée ou payée.`
+          : `Request ${reference} received. The seller must confirm availability, total and payment. This is not an accepted or paid order.` },
+      };
+      await runtime.runTurn(item, row.event_key, () => runtime.authorizeRequest(pinned, async (authorized) => {
+        const client = authorized ?? await pool.connect();
+        try {
+          if (!authorized) {
+            await client.query("BEGIN");
+            await client.query("SET LOCAL lock_timeout='3s'; SET LOCAL statement_timeout='5s'");
+          }
+          if (!admitted && this.options.meter)
+            await this.options.meter(client, {
+              tenant_id: item.tenant_id,
+              application_id: item.application_id,
+              binding_id: item.binding_id,
+              version_id: item.version_id,
+              conversation_id: reference,
+              channel: "whatsapp",
+              surface: "channel",
+            });
+          await client.query(
+            `INSERT INTO servinexa_meta_commerce_requests
+             (app_slot,tenant_id,application_id,connection_id,event_key,reference,payload,received_at)
+             VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,
+            [...scope, row.event_key, reference, this.protection.seal(
+              "meta.commerce.request.v1:" + canonicalJson([...scope, reference]),
+              { ...request, ...(phone ? { phone } : {}), ...(bsuid ? { bsuid } : {}) },
+            ), at],
+          );
+          await this.completeOutput(client, item, row, peer, payload, at);
+          if (!authorized) await client.query("COMMIT");
+        } catch (error) {
+          if (!authorized) await client.query("ROLLBACK");
+          throw error;
+        } finally { if (!authorized) client.release(); }
+      }, admitted));
+      return;
+    }
     const confirmation = (view: Parameters<typeof runtime.confirmation>[1]) =>
       runtime.confirmation(item, view);
     const pending = await this.turns.claim({
@@ -480,54 +550,14 @@ export class MetaWorkflowWorker {
         recipient_type: "individual",
         messaging_account_id: item.waba_id,
         ...(phone ? { to: phone } : bsuid ? { recipient: bsuid } : {}),
-        type: "text",
-        text: { body: nativeWhatsAppText(view, item.locale, confirmation) },
+        ...metaCommerceMessage(item.commerce, view, item.locale, confirmation),
       };
       await this.turns.complete(
         item.provider_connection_id,
         row.event_key,
         pending.claim,
         canonicalJson(payload),
-        async (client) => {
-          const fence = runtime.executionFence(item);
-          if (fence && fence.source !== "static") {
-            const current = await this.options.managed?.connection({
-              tenantId: item.tenant_id, applicationId: item.application_id, connectionId: item.provider_connection_id,
-            }, client);
-            if (!current || this.fingerprint(current) !== this.fingerprint(item))
-              throw new ControlRejected(409, "META_WORKFLOW_EXECUTION_CHANGED");
-          }
-          const pendingInput = await client.query(
-            `SELECT event_key FROM servinexa_meta_workflow_queue
-             WHERE app_slot=$1 AND tenant_id=$2 AND application_id=$3 AND connection_id=$4
-               AND event_key=$5 AND state='pending' FOR UPDATE`,
-            [...scope, row.event_key],
-          );
-          if (pendingInput.rowCount !== 1)
-            throw new ControlRejected(409, "META_WORKFLOW_EXECUTION_CHANGED");
-          await client.query(
-            `INSERT INTO servinexa_meta_workflow_outbox
-          (app_slot,tenant_id,application_id,connection_id,event_key,peer_hash,scope_digest,payload,state,received_at)
-          VALUES($1,$2,$3,$4,$5,$6,$7,$8,'queued',$9)`,
-            [
-              ...scope,
-              row.event_key,
-              peer,
-              this.fingerprint(item),
-              this.protection.seal(
-                "meta.workflow.outbox.v1:" +
-                  canonicalJson([...scope, row.event_key]),
-                payload,
-              ),
-              at,
-            ],
-          );
-          await client.query(
-            `UPDATE servinexa_meta_workflow_queue SET state='done',code=NULL
-            WHERE app_slot=$1 AND tenant_id=$2 AND application_id=$3 AND connection_id=$4 AND event_key=$5 AND state='pending'`,
-            [...scope, row.event_key],
-          );
-        },
+        (client) => this.completeOutput(client, item, row, peer, payload, at),
       );
     } catch (error) {
       await this.turns.release(
@@ -537,6 +567,51 @@ export class MetaWorkflowWorker {
       );
       throw error;
     }
+  }
+  private async completeOutput(
+    client: PoolClient, item: MetaWorkflowConnection, row: Inbox, peer: string,
+    payload: Record<string, unknown>, at: number,
+  ) {
+    const scope = this.scope(item);
+    const runtime = this.options.runtime;
+    const fence = runtime.executionFence(item);
+    if (fence && fence.source !== "static") {
+      const current = await this.options.managed?.connection({
+        tenantId: item.tenant_id, applicationId: item.application_id, connectionId: item.provider_connection_id,
+      }, client);
+      if (!current || this.fingerprint(current) !== this.fingerprint(item))
+        throw new ControlRejected(409, "META_WORKFLOW_EXECUTION_CHANGED");
+    }
+    const pendingInput = await client.query(
+      `SELECT event_key FROM servinexa_meta_workflow_queue
+       WHERE app_slot=$1 AND tenant_id=$2 AND application_id=$3 AND connection_id=$4
+         AND event_key=$5 AND state='pending' FOR UPDATE`,
+      [...scope, row.event_key],
+    );
+    if (pendingInput.rowCount !== 1)
+      throw new ControlRejected(409, "META_WORKFLOW_EXECUTION_CHANGED");
+    await client.query(
+      `INSERT INTO servinexa_meta_workflow_outbox
+       (app_slot,tenant_id,application_id,connection_id,event_key,peer_hash,scope_digest,payload,state,received_at)
+       VALUES($1,$2,$3,$4,$5,$6,$7,$8,'queued',$9)`,
+      [
+        ...scope,
+        row.event_key,
+        peer,
+        this.fingerprint(item),
+        this.protection.seal(
+          "meta.workflow.outbox.v1:" +
+            canonicalJson([...scope, row.event_key]),
+          payload,
+        ),
+        at,
+      ],
+    );
+    await client.query(
+      `UPDATE servinexa_meta_workflow_queue SET state='done',code=NULL
+       WHERE app_slot=$1 AND tenant_id=$2 AND application_id=$3 AND connection_id=$4 AND event_key=$5 AND state='pending'`,
+      [...scope, row.event_key],
+    );
   }
   private async dispatch(
     item: MetaWorkflowConnection,
@@ -564,6 +639,28 @@ export class MetaWorkflowWorker {
     return production.executeApprovedPublication(
       pinned,
       async () => {
+        if (payload.type === "interactive" && item.commerce) {
+          try {
+            if (this.options.verifyCatalog) await this.options.verifyCatalog(item, token);
+            else await new MetaCatalogGraphClient({
+              graphVersion: item.graph_version, graphAddresses: item.graph_addresses,
+              approvalReference: "meta-commerce",
+            }).verifyLinkedCatalog(item.waba_id, item.commerce.catalog_id, token);
+          } catch (error) {
+            const terminal = error instanceof MetaCatalogGraphError &&
+              ["META_CATALOG_ASSET_PROOF_REJECTED", "META_CATALOG_PERMISSION_DENIED"].includes(error.code);
+            const retry = !terminal && row.attempts + 1 < 3;
+            await pool.query(
+              `UPDATE servinexa_meta_workflow_outbox SET state=$6,code=$7,
+                 attempts=attempts+1,due_at=$8
+               WHERE app_slot=$1 AND tenant_id=$2 AND application_id=$3 AND connection_id=$4 AND event_key=$5 AND state='queued'`,
+              [...this.scope(item), row.event_key, retry ? "queued" : "failed",
+                error instanceof MetaCatalogGraphError ? error.code : "META_CATALOG_PROVIDER_REJECTED",
+                clock() + Math.min(300, 30 * 2 ** row.attempts)],
+            );
+            return retry ? undefined : "failed";
+          }
+        }
         const changed = await pool.query(
           `UPDATE servinexa_meta_workflow_outbox SET state='unknown',attempts=attempts+1
         WHERE app_slot=$1 AND tenant_id=$2 AND application_id=$3 AND connection_id=$4 AND event_key=$5

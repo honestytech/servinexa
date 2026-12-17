@@ -3,6 +3,7 @@ import {
   applicationEnvironment,
   isNavigationChoice,
   codePointLength,
+  numeric,
   parseExperience,
   parseJson,
   type ChannelBinding,
@@ -313,10 +314,30 @@ export function renderWhatsApp(view: ChannelConversation): WhatsAppMessage {
 export function validateChannelPresentation(
   document: ExperienceDocument,
   translations: ChannelTranslations = {},
+  bodyLimits: Readonly<Record<string, number>> = {},
 ) {
   const definition = parseExperience(parseJson(document.definition));
   for (const [nodeId, node] of Object.entries(definition.nodes)) {
     if (node.type === "decision") continue;
+    const bounded = Object.hasOwn(bodyLimits, nodeId);
+    const variableLength = (name: string) => {
+      const variable = definition.variables[name];
+      if (!variable) return 4096;
+      return variable.type === "string" ? (variable.max_length ?? 4096) :
+        Math.max(128, ...[variable.minimum, variable.maximum]
+          .filter((value) => value !== undefined).map((value) => {
+            const bound = numeric(value), width = codePointLength(canonicalJson(value));
+            return typeof bound === "bigint" ? width : Math.max(width,
+              Number.isFinite(bound) ? Math.floor(Math.log10(Math.max(1, Math.abs(bound)))) + 2 : 4096);
+          }));
+    };
+    const renderedLength = (text: string) => {
+      let length = codePointLength(text);
+      if (bounded && definition.schema_version === "1.2")
+        for (const match of text.matchAll(/\{([A-Za-z0-9][A-Za-z0-9_.-]{0,63})\}/g))
+          length += variableLength(match[1]!) - codePointLength(match[0]);
+      return length;
+    };
     if (node.type === "collect") {
       const minimum =
         node.validation?.min_length ??
@@ -332,7 +353,7 @@ export function validateChannelPresentation(
           ? node.choices.reduce(
               (length, choice) =>
                 length +
-                codePointLength(
+                renderedLength(
                   translated?.choices?.[choice.id] ?? choice.label,
                 ) +
                 25,
@@ -347,16 +368,29 @@ export function validateChannelPresentation(
                 length +
                 name.length +
                 4 +
-                (variable.type === "string"
+                (bounded ? variableLength(name) : variable.type === "string"
                   ? (variable.max_length ?? 4096)
                   : 128)
               );
             }, 0)
           : 0;
-      if (codePointLength(text) + choices + display + 80 > 4096)
+      const limit = bounded ? bodyLimits[nodeId]! : 4096;
+      if (renderedLength(text) + choices + display + 80 > limit)
         reject(422, "CHANNEL_RENDER_LIMIT");
     }
   }
+}
+export function validateChannelInputText(
+  value: string,
+  isCredential: (value: string) => boolean,
+) {
+  if (
+    !value.isWellFormed() ||
+    codePointLength(value) > 2048 ||
+    isCredential(value) ||
+    /(?:^Bearer\s|-----BEGIN .*PRIVATE KEY-----|^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$)/i.test(value)
+  )
+    reject(422, "INVALID_CHANNEL_INPUT");
 }
 export class CanonicalChannels {
   constructor(readonly options: ChannelsOptions) {
@@ -504,15 +538,7 @@ export class CanonicalChannels {
     );
   }
   #clean(value: string) {
-    if (
-      !value.isWellFormed() ||
-      codePointLength(value) > 2048 ||
-      this.options.isCredential(value) ||
-      /(?:^Bearer\s|-----BEGIN .*PRIVATE KEY-----|^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$)/i.test(
-        value,
-      )
-    )
-      reject(422, "INVALID_CHANNEL_INPUT");
+    validateChannelInputText(value, this.options.isCredential);
   }
   #identifier(value: string) {
     return idText(value) && !this.options.isCredential(value);
@@ -788,6 +814,9 @@ export class CanonicalChannels {
       fingerprint: session.sandbox?.fingerprint ?? session.version.fingerprint,
       sequence: session.last_sequence,
       interaction: projected,
+      ...(session.channel === "whatsapp" && this.options.production && !session.sandbox &&
+        (!verification || verification.step === "approved")
+        ? { node_id: interaction.node_id } : {}),
       invalid: invalid || !!verification?.error,
       expires_at: session.expires_at,
       mode:

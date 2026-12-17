@@ -616,7 +616,7 @@
 .api-request-address {
   display: grid;
   align-items: end;
-  grid-template-columns: 6.5rem minmax(0, 1fr) auto auto;
+  grid-template-columns: 8.5rem minmax(0, 1fr) auto auto;
   gap: 0;
 }
 .api-request-address > .action-tooltip-target {
@@ -1007,7 +1007,7 @@
     padding: 0.875rem;
   }
   .api-request-address {
-    grid-template-columns: 6rem minmax(0, 1fr);
+    grid-template-columns: 8.5rem minmax(0, 1fr);
   }
   .api-request-address > label:nth-child(2) {
     grid-column: 2;

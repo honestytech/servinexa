@@ -12,6 +12,7 @@ import { Button, Card, Label, MessageBar, Select } from "./ui";
 import ScopedProductionGrants from "./scoped-production-grants";
 import MetaEmbeddedSignup from "./meta-embedded-signup";
 import styles from "./applications-actions.module.css";
+import MetaCommerce from "./meta-commerce";
 
 export default function NativeWhatsAppCandidate({
   client,
@@ -176,7 +177,7 @@ export default function NativeWhatsAppCandidate({
               id={"native-whatsapp-provider-" + appId}
               aria-describedby={"native-whatsapp-provider-help-" + appId}
               value={selected}
-              disabled={busy || (!publisher && !canInspectScopedGrants)}
+              disabled={busy || (!publisher && !meta)}
               onChange={(event) => setProvider(event.target.value)}
             >
               {!connections.length && (
@@ -269,6 +270,15 @@ export default function NativeWhatsAppCandidate({
           </p>
         </details>
       </Card>
+      {meta && selected && (
+        <MetaCommerce
+          key={`${tenant}.${appId}.${actor}.${selected}.${connections.find((item) => item.id === selected)?.revision ?? 0}`}
+          client={client}
+          application={appId}
+          connection={selected}
+          editable={publisher}
+        />
+      )}
       {meta && scopedProduction && tenant && existing?.version_id && (
         <ScopedProductionGrants
           key={`${tenant}.${appId}.${existing.id}`}
