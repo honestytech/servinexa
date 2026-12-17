@@ -77,7 +77,10 @@ export function StudioDrafts({
     <details
       className="studio-draft-menu"
       onKeyDown={(event) => {
-        if (event.key === "Escape") {
+        if (
+          event.key === "Escape" &&
+          event.currentTarget.contains(event.target as Node)
+        ) {
           event.preventDefault();
           event.currentTarget.open = false;
           event.currentTarget.querySelector("summary")?.focus();

@@ -1,9 +1,10 @@
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
 import type { Pool } from "pg";
 import {
   applicationEnvironment,
   type StudioApplication,
+  type ConnectIntegration,
   type StudioAudit,
   type StudioVersion,
   type ChannelBinding,
@@ -72,6 +73,32 @@ export class PostgresControlRepository implements ControlRepository {
         ),
       );
     return rows[0] ? decode<StudioApplication>(rows[0].document) : undefined;
+  }
+  async integrationReferences(tenant: string, appId: string, ids: string[]) {
+    if (!ids.length) return [];
+    if (ids.length > 64 || ids.some((id) => !/^[a-f0-9]{32}$/.test(id)))
+      throw new ControlRejected(422, "INVALID_CONNECTION_IDS");
+    const integrations = schema.connectIntegrations;
+    return this.#db
+      .select({
+        id: integrations.id,
+        mode: sql<
+          ConnectIntegration["mode"]
+        >`${integrations.document}::jsonb->>'mode'`,
+        capability: sql<string>`${integrations.document}::jsonb->>'capability'`,
+      })
+      .from(integrations)
+      .innerJoin(
+        schema.studioApplications,
+        eq(integrations.application_id, schema.studioApplications.id),
+      )
+      .where(
+        and(
+          eq(schema.studioApplications.tenant_id, tenant),
+          eq(integrations.application_id, appId),
+          inArray(integrations.id, ids),
+        ),
+      );
   }
   async tenants() {
     const result = await this.#db.execute<{ id: string; name: string }>(

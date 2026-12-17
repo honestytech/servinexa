@@ -16,19 +16,35 @@ vi.mock("../components/experience-canvas", () => ({
     document: ExperienceDocument;
     onChange: (value: ExperienceDocument) => void;
   }) => (
-    <textarea
-      aria-label="Synthetic canvas title"
-      value={document.canvas.names.entry ?? ""}
-      onChange={(event) =>
-        onChange({
-          ...document,
-          canvas: {
-            ...document.canvas,
-            names: { ...document.canvas.names, entry: event.target.value },
-          },
-        })
-      }
-    />
+    <>
+      <button
+        onClick={() => {
+          const definition = JSON.parse(document.definition);
+          definition.nodes.synthetic_disconnected = {
+            ...definition.nodes[definition.entry],
+          };
+          onChange({
+            ...document,
+            definition: JSON.stringify(definition),
+          });
+        }}
+      >
+        Add synthetic disconnected step
+      </button>
+      <textarea
+        aria-label="Synthetic canvas title"
+        value={document.canvas.names.entry ?? ""}
+        onChange={(event) =>
+          onChange({
+            ...document,
+            canvas: {
+              ...document.canvas,
+              names: { ...document.canvas.names, entry: event.target.value },
+            },
+          })
+        }
+      />
+    </>
   ),
 }));
 
@@ -82,12 +98,14 @@ function backend({
   promotionError = "",
   native = false,
   usageConfigured = true,
+  validationError = "",
 }: {
   role?: "admin" | "editor" | "viewer";
   empty?: boolean;
   promotionError?: string;
   native?: boolean;
   usageConfigured?: boolean;
+  validationError?: string;
 } = {}) {
   let promoted = false;
   const fetcher = vi.fn(async (url: string, init: RequestInit) => {
@@ -140,6 +158,13 @@ function backend({
     else if (path === `/studio/apps/${productionId}/versions`)
       data = page([{ ...published, application_id: productionId }]);
     else if (path === `/studio/apps/${productionId}/drafts`) data = page([]);
+    else if (path === `/studio/apps/${appId}/validate`) {
+      if (validationError)
+        return new Response(JSON.stringify({ error: validationError }), {
+          status: 422,
+        });
+      data = { status: "EXPERIENCE_VALID" };
+    }
     else if (path === `/studio/apps/${appId}/drafts`) {
       data =
         method === "POST"
@@ -243,6 +268,87 @@ function navigate(name: string) {
 }
 
 describe("canonical sandbox and production workspace", () => {
+  it("reports current-flow validation errors before serializing an incomplete export", async () => {
+    const fetcher = backend({ validationError: "INVALID_CONTRACT" });
+    await login();
+    await openSandbox();
+    navigate("Menu Studio");
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Add synthetic disconnected step",
+      }),
+    );
+    fireEvent.click(
+      screen.getByLabelText("Saved drafts", {
+        selector: "summary",
+      }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Export menu" }));
+    const error = await screen.findByRole("alert");
+    expect(error).toHaveTextContent("The canonical contract is invalid.");
+    expect(error).not.toHaveTextContent("Choose a valid .studio.json");
+    expect(
+      fetcher.mock.calls
+        .filter(([, init]) => init.method === "POST")
+        .map(([url]) => url),
+    ).toEqual([`/servinexa-api/control/api/studio/apps/${appId}/validate`]);
+  });
+  it.each(["draft title", "API request"])(
+    "requires import consent for unapplied %s edits",
+    async (kind) => {
+      const fetcher = backend();
+      await login();
+      await openSandbox();
+      if (kind === "API request") {
+        navigate("Applications & Actions");
+        fireEvent.change(screen.getByLabelText("API action ID"), {
+          target: { value: "unapplied_api" },
+        });
+      }
+      navigate("Menu Studio");
+      if (kind === "draft title")
+        fireEvent.change(screen.getByLabelText("Draft title"), {
+          target: { value: "An unsaved title" },
+        });
+      fireEvent.click(
+        screen.getByLabelText("Saved drafts", {
+          selector: "summary",
+        }),
+      );
+      if (kind === "API request")
+        expect(
+          screen.getByRole("button", {
+            name: "Export menu",
+          }),
+        ).toBeDisabled();
+      fireEvent.click(screen.getByRole("button", { name: "Import menu" }));
+      const dialog = within(
+        screen.getByRole("dialog", {
+          name: "Import menu",
+        }),
+      );
+      const file = new File([JSON.stringify(document)], "menu.studio.json");
+      Object.defineProperty(file, "arrayBuffer", {
+        value: async () =>
+          new TextEncoder().encode(JSON.stringify(document)).buffer,
+      });
+      fireEvent.change(dialog.getByLabelText("Studio file"), {
+        target: { files: [file] },
+      });
+      const save = dialog.getByRole("button", {
+        name: "Validate and save draft",
+      });
+      await waitFor(() =>
+        expect(dialog.getByLabelText("Draft title")).toHaveValue(sourceMenu.name),
+      );
+      expect(save).toBeDisabled();
+      fireEvent.click(dialog.getByRole("checkbox"));
+      expect(save).toBeEnabled();
+      expect(
+        fetcher.mock.calls.filter(([, init]) => init.method === "POST"),
+      ).toHaveLength(0);
+    },
+  );
   it("keeps the Overview usable and distinguishes unconfigured USSD from zero usage", async () => {
     backend({ usageConfigured: false });
     await login();

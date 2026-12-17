@@ -26,11 +26,18 @@ import ApiRequestEditor, {
 import ApiConnectionSettings from "./api-connection-settings";
 import RuntimePhone from "./runtime-phone";
 import { useLocale } from "../lib/i18n";
+import {
+  readStudioConnections,
+  unresolvedStudioConnections,
+  type StudioConnection,
+} from "../lib/studio-connections";
 
 export default function ApiIntegrations({
   document,
   editable,
   onChange,
+  onDirtyChange,
+  onActivityChange,
   client,
   appId,
   environment,
@@ -41,6 +48,8 @@ export default function ApiIntegrations({
   document: ExperienceDocument;
   editable: boolean;
   onChange: (document: ExperienceDocument) => void;
+  onDirtyChange?: (dirty: boolean) => void;
+  onActivityChange?: (pending: boolean) => void;
   client?: ControlClient;
   appId?: string;
   environment?: "sandbox" | "production";
@@ -54,6 +63,47 @@ export default function ApiIntegrations({
   const [search, setSearch] = useState("");
   const [actionLocked, setActionLocked] = useState(false);
   const [requestDirty, setRequestDirty] = useState(false);
+  const [openApiDirty, setOpenApiDirty] = useState(false);
+  const [connectionDirty, setConnectionDirty] = useState(false);
+  const connectionScope = appId + canonicalJson(document.api_connections ?? {});
+  const [connectionLookup, setConnectionLookup] = useState<{
+    scope: string;
+    items?: StudioConnection[];
+    failed?: boolean;
+  }>();
+  useEffect(() => {
+    let active = true;
+    setConnectionLookup(undefined);
+    if (client && appId && Object.keys(document.api_connections ?? {}).length)
+      void readStudioConnections(
+        client,
+        appId,
+        Object.values(document.api_connections ?? {}),
+      )
+        .then((items) => {
+          if (active) setConnectionLookup({ scope: connectionScope, items });
+        })
+        .catch(() => {
+          if (active)
+            setConnectionLookup({ scope: connectionScope, failed: true });
+        });
+    return () => {
+      active = false;
+    };
+  }, [client, appId, connectionScope, document.api_connections]);
+  const connections =
+    connectionLookup?.scope === connectionScope
+      ? connectionLookup.items
+      : undefined;
+  const connectionFailed =
+    connectionLookup?.scope === connectionScope && connectionLookup.failed;
+  const unresolvedConnections = connections
+    ? unresolvedStudioConnections(document, connections)
+    : [];
+  useEffect(() => {
+    onActivityChange?.(actionLocked);
+  }, [actionLocked, onActivityChange]);
+  useEffect(() => () => onActivityChange?.(false), [onActivityChange]);
   const [requestNotice, setRequestNotice] = useState(false);
   const [updating, setUpdating] = useState(false);
   const [testOpen, setTestOpen] = useState(false);
@@ -62,6 +112,16 @@ export default function ApiIntegrations({
     secret: "",
     username: "",
   });
+  useEffect(() => {
+    onDirtyChange?.(
+      requestDirty ||
+        openApiDirty ||
+        connectionDirty ||
+        !!credentials.secret ||
+        !!credentials.username,
+    );
+  }, [requestDirty, openApiDirty, connectionDirty, credentials, onDirtyChange]);
+  useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
   const [visited, setVisited] = useState(active);
   useEffect(() => {
     if (active) setVisited(true);
@@ -143,6 +203,20 @@ export default function ApiIntegrations({
           {t("Add API")}
         </Button>
       </div>
+      {connectionFailed && (
+        <MessageBar intent="warning" role="status">
+          {t(
+            "API connections could not be checked. Verify them in Applications & Actions.",
+          )}
+        </MessageBar>
+      )}
+      {unresolvedConnections.length > 0 && (
+        <MessageBar intent="warning" role="status">
+          {t("Reconfigure API connections in this app: {0}", {
+            0: unresolvedConnections.join(", "),
+          })}
+        </MessageBar>
+      )}
       {!capability && (
         <section className="api-workspace-empty">
           <span className="api-workspace-mark" aria-hidden="true">
@@ -201,6 +275,7 @@ export default function ApiIntegrations({
               if (requestDirty && !window.confirm(t("Discard request edits?")))
                 return;
               setRequestDirty(false);
+              setCredentials({ secret: "", username: "" });
               setImportOpen(false);
             }}
           />
@@ -216,21 +291,24 @@ export default function ApiIntegrations({
             onCredentialsChange={setCredentials}
           />
         )}
-        <OpenApiImport
-          document={document}
-          editable={editable && !actionLocked && !requestDirty}
-          {...(updating && capability ? { expectedId: capability.id } : {})}
-          onImport={(next, connection) => {
-            onChange(next);
-            setSelected(connection.capabilityKey);
-            setSearch("");
-            setTestOpen(false);
-            setCredentials({ secret: "", username: "" });
-            setImportOpen(false);
-            setUpdating(false);
-            setRequestDirty(false);
-          }}
-        />
+        {importOpen && (
+          <OpenApiImport
+            onDirtyChange={setOpenApiDirty}
+            document={document}
+            editable={editable && !actionLocked && !requestDirty}
+            {...(updating && capability ? { expectedId: capability.id } : {})}
+            onImport={(next, connection) => {
+              onChange(next);
+              setSelected(connection.capabilityKey);
+              setSearch("");
+              setTestOpen(false);
+              setCredentials({ secret: "", username: "" });
+              setImportOpen(false);
+              setUpdating(false);
+              setRequestDirty(false);
+            }}
+          />
+        )}
       </section>
       {capability && (
         <div className="api-workspace-grid">
@@ -320,11 +398,13 @@ export default function ApiIntegrations({
                 <span className="muted small">
                   {t("Version {0}", { 0: capability.contract_version })}
                 </span>
-                {document.api_connections?.[key] && (
-                  <span className="api-workspace-connection">
-                    {t("Connection selected")}
-                  </span>
-                )}
+                {document.api_connections?.[key] &&
+                  connections &&
+                  !unresolvedConnections.includes(key) && (
+                    <span className="api-workspace-connection">
+                      {t("Connection selected")}
+                    </span>
+                  )}
               </div>
               <div className="api-workspace-actions">
                 <Button
@@ -397,6 +477,7 @@ export default function ApiIntegrations({
               </header>
               {(active || visited) && client && appId && (
                 <ApiConnectionSettings
+                  onDirtyChange={setConnectionDirty}
                   key={appId}
                   client={client}
                   appId={appId}

@@ -136,6 +136,12 @@ import { useWorkspaceNavigation } from "../lib/use-workspace-navigation";
 import DeliveryOutbox from "./delivery-outbox";
 import HistoryCell from "./history-cell";
 import SavedDraftHistory from "./saved-draft-history";
+import StudioFileActions from "./studio-file-actions";
+import { downloadStudioFile, writeStudioFile } from "../lib/studio-file";
+import {
+  readStudioConnections,
+  unresolvedStudioConnections,
+} from "../lib/studio-connections";
 
 const copy = {
   en: {
@@ -197,6 +203,10 @@ export default function Dashboard({
   const [inspectorVisible, setInspectorVisible] = useState(true);
   const [flowSettingsOpen, setFlowSettingsOpen] = useState(false);
   const [canvasEditing, setCanvasEditing] = useState(false);
+  const [documentEpoch, setDocumentEpoch] = useState(0);
+  const [canvasEpoch, setCanvasEpoch] = useState(0);
+  const [apiRequestDirty, setApiRequestDirty] = useState(false);
+  const [apiActivity, setApiActivity] = useState(false);
   const [apps, setApps] = useState<Application[] | null>(null);
   const [application, setApplication] = useState<Application | null>(null);
   useEffect(() => {
@@ -321,14 +331,13 @@ export default function Dashboard({
     JSON.stringify(proposalBase) !== JSON.stringify(menu);
   const changes =
     proposal && proposalBase ? compareMenus(proposalBase, proposal.menu) : [];
-  const unsavedWorkspace =
+  const unsavedMenu =
     dirty ||
     hasJsonErrors ||
-    settingsDirty ||
-    (!!draftTitle && !currentDraft) ||
-    !!proposal ||
-    !!instruction ||
-    !!question;
+    apiRequestDirty ||
+    draftTitle !== (currentDraft?.title ?? "");
+  const unsavedWorkspace =
+    unsavedMenu || settingsDirty || !!proposal || !!instruction || !!question;
 
   useEffect(() => {
     let active = true;
@@ -843,7 +852,7 @@ export default function Dashboard({
   async function reloadLive() {
     if (
       !api ||
-      ((dirty || hasJsonErrors) &&
+      ((dirty || hasJsonErrors || canvasEditing) &&
         !window.confirm(
           ui("Discard unsaved working changes and reload the published menu?"),
         ))
@@ -864,8 +873,100 @@ export default function Dashboard({
       setDraftTitle("");
       setProposal(null);
       setProposalBase(null);
+      setCanvasEpoch((value) => value + 1);
+      setCanvasEditing(false);
       setNotice("Published menu reloaded.");
       await refreshData(api);
+    });
+  }
+  async function importStudioFile(
+    document: ExperienceDocument,
+    title: string,
+  ): Promise<boolean> {
+    if (
+      !(api instanceof ControlWorkspace) ||
+      !application ||
+      !editable ||
+      busy ||
+      apiActivity
+    )
+      return false;
+    const generation = session.current;
+    let saved = false;
+    await action("import", async () => {
+      let connectionWarning = "";
+      if (Object.keys(document.api_connections ?? {}).length) {
+        try {
+          const connections = await readStudioConnections(
+            api.control,
+            application.id,
+            Object.values(document.api_connections ?? {}),
+          );
+          const unresolved = unresolvedStudioConnections(document, connections);
+          if (unresolved.length)
+            connectionWarning = ui(
+              "Reconfigure API connections in this app: {0}",
+              { 0: unresolved.join(", ") },
+            );
+        } catch {
+          connectionWarning = ui(
+            "API connections could not be checked. Verify them in Applications & Actions.",
+          );
+        }
+      }
+      if (generation !== session.current) return;
+      await api.request("/validate", { experience: document });
+      if (generation !== session.current) return;
+      const result = await api.request<Draft>("/drafts", {
+        version: baseVersion,
+        experience: document,
+        title,
+      });
+      if (generation !== session.current) return;
+      editHistory.reset({
+        menu: result.menu,
+        experience: result.experience ?? null,
+        generic: result.generic ?? false,
+      });
+      setLoadedDraft(result);
+      setBaseVersion(result.base_version);
+      setSelected(result.menu.start);
+      setDraftId(result.id);
+      setDraftTitle(result.title);
+      setDirty(false);
+      setJsonErrors({});
+      setCanvasEditing(false);
+      setApiRequestDirty(false);
+      setDocumentEpoch((value) => value + 1);
+      setFlowSettingsOpen(false);
+      setProposal(null);
+      setProposalBase(null);
+      setNotice(
+        ui("Menu imported as a new saved draft. Nothing has been published.") +
+          (connectionWarning ? " " + connectionWarning : ""),
+      );
+      saved = true;
+      await refreshData(api, generation);
+    });
+    return saved;
+  }
+  async function exportStudioFile() {
+    if (
+      !(api instanceof ControlWorkspace) ||
+      !application ||
+      !experience ||
+      busy ||
+      hasJsonErrors ||
+      apiRequestDirty
+    )
+      return;
+    const generation = session.current;
+    await action("export", async () => {
+      await api.request("/validate", { experience });
+      if (generation !== session.current) return;
+      const source = writeStudioFile(experience);
+      downloadStudioFile(source, application.name);
+      setNotice("Studio file exported. Unsaved changes remain unsaved.");
     });
   }
   async function saveDraft() {
@@ -1951,10 +2052,7 @@ export default function Dashboard({
                       onClick={() =>
                         void action("validate", async () => {
                           requireApiInputs(experience);
-                          await api.control.validate(
-                            application.id,
-                            experience,
-                          );
+                          await api.request("/validate", { experience });
                           setNotice(
                             "The flow and its contracts are valid. Simulator mocks and live integrations are checked separately.",
                           );
@@ -2004,6 +2102,20 @@ export default function Dashboard({
                 </div>
               </div>
               <StudioDrafts compact={modernStudio}>
+                {api instanceof ControlWorkspace && experience && (
+                  <StudioFileActions
+                    key={application.id}
+                    editable={editable}
+                    disabled={!!busy}
+                    importDisabled={apiActivity}
+                    exportDisabled={hasJsonErrors || apiRequestDirty}
+                    hasUnsavedChanges={unsavedMenu}
+                    error={error}
+                    onClearError={() => setError("")}
+                    onImport={importStudioFile}
+                    onExport={() => void exportStudioFile()}
+                  />
+                )}
                 <Label>
                   {ui("Saved drafts")}
                   <Select
@@ -2109,7 +2221,7 @@ export default function Dashboard({
                 >
                   {experience ? (
                     <FlowSettings
-                      key={application.id}
+                      key={`${application.id}:${documentEpoch}:${canvasEpoch}`}
                       document={experience}
                       editable={editable && !busy}
                       onValidity={jsonValidity}
@@ -2289,7 +2401,7 @@ export default function Dashboard({
                     </div>
                     {experience ? (
                       <ExperienceCanvas
-                        key={application.id}
+                        key={`${application.id}:${documentEpoch}:${canvasEpoch}`}
                         document={experience}
                         selected={selected}
                         editable={editable && !busy}
@@ -2433,10 +2545,12 @@ export default function Dashboard({
                 api instanceof ControlWorkspace && experience ? (
                   <section className="api-studio-surface">
                     <ApiIntegrations
-                      key={"api.setup." + application.id}
+                      key={`api.setup.${application.id}:${documentEpoch}`}
                       document={experience}
                       editable={editable && !busy}
                       onChange={updateExperience}
+                      onDirtyChange={setApiRequestDirty}
+                      onActivityChange={setApiActivity}
                       client={api.control}
                       appId={application.id}
                       environment={environment}

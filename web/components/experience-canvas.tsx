@@ -1513,8 +1513,12 @@ function CanvasDesigner({
             </div>
           </Panel>
         )}
-        {editing && definition.nodes[editing] && editable && (
-          <Panel position="top-right" className="canvas-editor-panel">
+        {editing && definition.nodes[editing] && (
+          <Panel
+            position="top-right"
+            className="canvas-editor-panel"
+            inert={!editable}
+          >
             <CanvasStepEditor
               key={editing}
               document={documentValue}
