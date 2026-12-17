@@ -615,6 +615,7 @@
 }
 .api-request-address {
   display: grid;
+  align-items: end;
   grid-template-columns: 6.5rem minmax(0, 1fr) auto auto;
   gap: 0;
 }

@@ -79,14 +79,15 @@
   max-width: 100%;
   min-height: 2.75rem;
   border-radius: 0.5rem;
-  font-size: var(--text-sm);
+  font-size: var(--text-base);
 }
 
-.workspace :global(.fui-Input__input),
-.workspace :global(.fui-Textarea__textarea),
-.workspace :global(.fui-Dropdown__button) {
+.workspace .content :global(.fui-Input__input),
+.workspace .content :global(.fui-Textarea__textarea),
+.workspace .content :global(.fui-Select__select),
+.workspace .content :global(.fui-Dropdown__button) {
   min-width: 0;
-  font-size: var(--text-sm);
+  font-size: var(--text-base);
   line-height: 1.5;
 }
 

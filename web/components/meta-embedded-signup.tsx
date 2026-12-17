@@ -201,6 +201,17 @@ export default function MetaEmbeddedSignup({
       if (attempt === current.current) setBusy(false);
     }
   }
+  let step: number | undefined;
+  if (developer) {
+    if (
+      (!view && !restoreId) ||
+      view?.status === "cancelled" ||
+      view?.status === "expired"
+    )
+      step = 1;
+    else if (view?.status === "pending" && launch) step = hasCode ? 3 : 2;
+    else if (view?.status === "ready_to_commit" && launch && hasCode) step = 3;
+  }
   return (
     <Card as="section" className={`card ${styles.panel}`} aria-busy={busy}>
       <header className={layout.connectionHeader}>
@@ -214,16 +225,6 @@ export default function MetaEmbeddedSignup({
       <ol className={layout.steps} aria-label={t("Meta connection steps")}>
         {["Prepare signup", "Authorize with Meta", "Save connection"].map(
           (label, index) => {
-            const step =
-              view?.status === "connected"
-                ? 0
-                : hasCode ||
-                    view?.status === "ready_to_commit" ||
-                    view?.status === "recovery_required"
-                  ? 3
-                  : view?.status === "pending"
-                    ? 2
-                    : 1;
             return (
               <li
                 key={label}

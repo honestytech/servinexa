@@ -29,6 +29,28 @@ async function captureSetup(page: Page, viewport: string) {
     await page
       .getByRole("heading", { name: /^(API Studio|Studio API)$/ })
       .evaluate((element) => element.scrollIntoView({ block: "start" }));
+    if (!baseline) {
+      await auditEditableControls(page);
+      const method = await page
+        .locator(".api-request-address .fui-Select")
+        .boundingBox();
+      const endpoint = await page
+        .locator(".api-request-address .fui-Input")
+        .boundingBox();
+      expect(method).not.toBeNull();
+      expect(endpoint).not.toBeNull();
+      expect(Math.abs(method!.height - endpoint!.height)).toBeLessThan(2);
+      expect(
+        Math.abs(method!.y + method!.height - endpoint!.y - endpoint!.height),
+      ).toBeLessThan(2);
+      if (page.viewportSize()!.width > 640) {
+        const save = await page.locator(".api-request-save").boundingBox();
+        expect(save).not.toBeNull();
+        expect(
+          Math.abs(save!.y + save!.height - endpoint!.y - endpoint!.height),
+        ).toBeLessThan(2);
+      }
+    }
     await capture(`${language}-apis`);
     if (!baseline) {
       await audit(page, "main");
@@ -50,6 +72,7 @@ async function captureSetup(page: Page, viewport: string) {
       .evaluate((element) => element.scrollIntoView({ block: "start" }));
     await capture(`${language}-fields`);
     if (!baseline) {
+      await auditEditableControls(page);
       await audit(page, "main");
       await page.emulateMedia({ forcedColors: "active" });
       await audit(page, "main");
@@ -61,6 +84,25 @@ async function captureSetup(page: Page, viewport: string) {
       name: "English — Switch interface to English",
     })
     .click();
+}
+
+async function auditEditableControls(page: Page) {
+  const sizes = await page
+    .getByRole("tabpanel", {
+      name: /^(API actions|Actions API|Channels|Canaux)$/,
+    })
+    .locator(
+      ".fui-Input__input, .fui-Textarea__textarea, .fui-Select__select, .fui-Dropdown__button",
+    )
+    .evaluateAll((elements) =>
+      elements
+        .filter((element) => !element.hasAttribute("readonly"))
+        .map((element) =>
+          Number.parseFloat(getComputedStyle(element).fontSize),
+        ),
+    );
+  expect(sizes.length).toBeGreaterThan(0);
+  for (const size of sizes) expect(size).toBeGreaterThanOrEqual(16);
 }
 
 const app = {
