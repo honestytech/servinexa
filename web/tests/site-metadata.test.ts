@@ -44,13 +44,34 @@ describe("public discovery metadata", () => {
     for (const pathname of privatePaths) {
       expect(urls).not.toContain(`${publicOrigin}${pathname}`);
     }
-    expect(robots()).toMatchObject({
-      sitemap: `${publicOrigin}/sitemap.xml`,
-      rules: { disallow: [...privatePaths] },
-    });
     expect(privatePageMetadata).toMatchObject({
       robots: { index: false, follow: false },
       alternates: { canonical: null },
     });
+  });
+
+  it("allows crawlers to read account-page noindex while excluding API transports", () => {
+    const policy = robots();
+    expect(policy.sitemap).toBe(`${publicOrigin}/sitemap.xml`);
+    const rules = Array.isArray(policy.rules) ? policy.rules : [policy.rules];
+    for (const rule of rules) {
+      expect(rule.allow).toBe("/");
+      const disallowed = [rule.disallow ?? []].flat();
+      for (const pathname of privatePaths) {
+        expect(
+          disallowed.some((prefix) => pathname.startsWith(prefix)),
+          `${pathname} must remain crawlable for its noindex metadata`,
+        ).toBe(false);
+      }
+      for (const pathname of [
+        "/api/internal",
+        "/backend/health",
+        "/servinexa-api/health",
+      ]) {
+        expect(disallowed.some((prefix) => pathname.startsWith(prefix))).toBe(
+          true,
+        );
+      }
+    }
   });
 });

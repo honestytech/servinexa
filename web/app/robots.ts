@@ -1,9 +1,14 @@
 import type { MetadataRoute } from "next";
-import { privatePaths, publicOrigin } from "../lib/site-metadata";
+import { publicOrigin } from "../lib/site-metadata";
 
 export default function robots(): MetadataRoute.Robots {
   return {
-    rules: { userAgent: "*", allow: "/", disallow: [...privatePaths] },
+    // Account pages must remain crawlable so their noindex metadata can be read.
+    rules: {
+      userAgent: "*",
+      allow: "/",
+      disallow: ["/api/", "/backend/", "/servinexa-api/"],
+    },
     sitemap: `${publicOrigin}/sitemap.xml`,
   };
 }
