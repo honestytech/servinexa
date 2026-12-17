@@ -18,10 +18,10 @@ export const rolloutChannels = [
   {
     id: "whatsapp",
     name: "WhatsApp",
-    status: "Production qualification pending",
+    status: "Historical App Review test",
     provider: "Meta or a WhatsApp Business provider",
     description:
-      "The planned connection requires a business account, an approved sender and a qualified messaging adapter. It is not yet available in managed Production.",
+      "Only a fixed-recipient App Review send has been demonstrated. Its temporary authorization has expired. This is not a customer rollout or current Production authorization; any customer launch needs separate provider onboarding, connection qualification and Servinexa release authorization.",
   },
   {
     id: "messenger",

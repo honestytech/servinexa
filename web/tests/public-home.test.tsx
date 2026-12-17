@@ -149,13 +149,19 @@ describe("public Developer experience", () => {
     expect(
       within(channels).getByRole("article", { name: "Web Chat" }),
     ).toHaveTextContent("Available for approved releases");
-    for (const name of ["USSD", "WhatsApp"]) {
-      const channel = within(channels).getByRole("article", { name });
-      expect(channel).toHaveTextContent("Production qualification pending");
-      expect(channel).toHaveTextContent(
-        "not yet available in managed Production",
-      );
-    }
+    const ussd = within(channels).getByRole("article", { name: "USSD" });
+    expect(ussd).toHaveTextContent("Production qualification pending");
+    expect(ussd).toHaveTextContent("not yet available in managed Production");
+    const whatsapp = within(channels).getByRole("article", {
+      name: "WhatsApp",
+    });
+    expect(whatsapp).toHaveTextContent("Historical App Review test");
+    expect(whatsapp).toHaveTextContent("fixed-recipient App Review send");
+    expect(whatsapp).toHaveTextContent("temporary authorization has expired");
+    expect(whatsapp).toHaveTextContent(
+      "not a customer rollout or current Production authorization",
+    );
+    expect(whatsapp).not.toHaveTextContent(/approved rollout/i);
     expect(
       within(channels).getByText("Mobile operator or USSD gateway"),
     ).toBeVisible();
@@ -201,8 +207,15 @@ describe("public Developer experience", () => {
       within(channels).getByText("Runtime géré par Servinexa"),
     ).toBeVisible();
     expect(
-      within(channels).getAllByText("Qualification de production en attente"),
-    ).toHaveLength(2);
+      within(channels).getByText("Qualification de production en attente"),
+    ).toBeVisible();
+    expect(whatsapp).toHaveTextContent("Test historique pour l’examen Meta");
+    expect(whatsapp).toHaveTextContent("destinataire fixe pour l’examen Meta");
+    expect(whatsapp).toHaveTextContent("autorisation temporaire a expiré");
+    expect(whatsapp).toHaveTextContent(
+      "ni d’un déploiement client ni d’une autorisation actuelle de Production",
+    );
+    expect(whatsapp).not.toHaveTextContent(/déploiement limité approuvé/i);
     expect(within(channels).getAllByText("Non disponible")).toHaveLength(3);
   });
 
@@ -296,7 +309,7 @@ describe("public Developer experience", () => {
       screen.getByText(/Turns and retries are not new conversations/),
     ).toBeVisible();
     expect(
-      screen.getByText(/AI credits and channel-provider fees are separate/),
+      screen.getByText(/Channel-provider charges are separate/),
     ).toBeVisible();
     expect(screen.getByText(/No automatic card collection/)).toBeVisible();
     for (const link of screen.getAllByRole("link", {
@@ -314,6 +327,66 @@ describe("public Developer experience", () => {
     expect(
       screen.getByRole("heading", { name: "Sachez ce que vous payez." }),
     ).toBeVisible();
+    expect(screen.getByText(/crédits IA séparés/)).toHaveTextContent(
+      "qui le facture",
+    );
+  });
+
+  it("orders the release gates and keeps verification distinct from exact-publication activation in both languages", () => {
+    const fetcher = vi.fn();
+    vi.stubGlobal("fetch", fetcher);
+    render(<PublicHome page="platform" />);
+    const journey = screen.getByRole("region", {
+      name: "A simple path to Production.",
+    });
+    const headings = () =>
+      within(journey)
+        .getAllByRole("heading", { level: 3 })
+        .map((node) => node.textContent);
+    expect(headings()).toEqual([
+      "Create your Developer account",
+      "Build and test in Sandbox",
+      "Verify your workspace",
+      "Connect your provider",
+      "Publish the Production version",
+      "Request activation with Servinexa",
+    ]);
+    expect(journey).toHaveTextContent(
+      "verification is reused across your apps and channels",
+    );
+    expect(journey).toHaveTextContent(
+      "Sandbox testing needs no business documents",
+    );
+    expect(journey).toHaveTextContent(
+      "Your business owns its provider accounts",
+    );
+    expect(journey).toHaveTextContent(
+      "exact publication and qualified channel connection",
+    );
+    expect(journey).toHaveTextContent(
+      "A later publication needs its own release approval",
+    );
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Français — Passer l’interface en français",
+      }),
+    );
+    expect(headings().slice(2)).toEqual([
+      "Faire vérifier votre espace",
+      "Connecter votre fournisseur",
+      "Publier la version de Production",
+      "Demander l’activation à Servinexa",
+    ]);
+    expect(journey).toHaveTextContent(
+      "réutilisée pour vos applications et canaux",
+    );
+    expect(journey).toHaveTextContent(
+      "publication exacte et la connexion de canal qualifiée",
+    );
+    expect(journey).toHaveTextContent(
+      "ne donnent jamais accès à la Production",
+    );
+    expect(fetcher).not.toHaveBeenCalled();
   });
 
   it("persists light/dark choice without resetting it on a language change", () => {

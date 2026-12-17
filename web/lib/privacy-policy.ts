@@ -16,14 +16,14 @@ type Policy = {
 };
 
 export const privacyContact = "admin@servinexa.com";
-export const privacyUpdated = "2026-11-25";
+export const privacyUpdated = "2026-12-16";
 
 export const privacyPolicy: Record<Language, Policy> = {
   en: {
     title: "Privacy Policy",
     introduction:
       "Servinexa LLC operates Servinexa at https://www.servinexa.com. This policy describes personal data handled through our website, Developer workspace and workflow services, including the servinexa-connect WhatsApp integration when enabled for a business.",
-    updatedLabel: "Last updated: November 25, 2026",
+    updatedLabel: "Last updated: December 16, 2026",
     contentsLabel: "Privacy policy contents",
     websiteLabel: "Servinexa website",
     contactLabel: "Privacy and data deletion requests",
@@ -34,6 +34,7 @@ export const privacyPolicy: Record<Language, Policy> = {
         paragraphs: [
           "For our own operations, Servinexa LLC handles Developer account, authentication, workspace administration, commercial and service-security information to operate the platform and manage our relationship with business customers.",
           "When a business uses Servinexa to run a workflow or communicate with its customers, we process the information in that workflow on the business's behalf. The business determines its purposes, content, recipients and applicable permissions. Its own privacy notice also applies. A channel user does not need a Servinexa Developer account.",
+          "This shared platform policy applies across customer workspaces; Servinexa does not issue a separate platform privacy policy for each business. Each business is responsible for a customer-facing notice describing its own service, data uses and required consent. Provider account authorization does not replace that notice or the permissions required to communicate with individuals.",
         ],
       },
       {
@@ -120,7 +121,7 @@ export const privacyPolicy: Record<Language, Policy> = {
     title: "Politique de confidentialité",
     introduction:
       "Servinexa LLC exploite Servinexa à l’adresse https://www.servinexa.com. Cette politique décrit les données personnelles traitées par notre site, l’espace Développeur et nos services de workflows, y compris l’intégration WhatsApp servinexa-connect lorsqu’elle est activée pour une entreprise.",
-    updatedLabel: "Dernière mise à jour : 25 novembre 2026",
+    updatedLabel: "Dernière mise à jour : 16 décembre 2026",
     contentsLabel: "Sommaire de la politique de confidentialité",
     websiteLabel: "Site de Servinexa",
     contactLabel: "Demandes de confidentialité et de suppression des données",
@@ -131,6 +132,7 @@ export const privacyPolicy: Record<Language, Policy> = {
         paragraphs: [
           "Pour ses propres activités, Servinexa LLC traite les informations des comptes Développeur, d’authentification, d’administration des espaces, commerciales et de sécurité afin d’exploiter la plateforme et de gérer sa relation avec les entreprises clientes.",
           "Lorsqu’une entreprise utilise Servinexa pour exécuter un workflow ou communiquer avec ses clients, nous traitons les informations de ce workflow pour son compte. L’entreprise détermine ses finalités, contenus, destinataires et autorisations applicables. Sa propre politique de confidentialité s’applique également. Un utilisateur de canal n’a pas besoin d’un compte Développeur Servinexa.",
+          "Cette politique commune à la plateforme s’applique aux espaces clients ; Servinexa ne publie pas de politique de confidentialité distincte pour chaque entreprise. Chaque entreprise est responsable d’une notice destinée à ses clients décrivant son propre service, ses utilisations des données et le consentement requis. L’autorisation d’un compte fournisseur ne remplace ni cette notice ni les permissions nécessaires pour communiquer avec les personnes.",
         ],
       },
       {

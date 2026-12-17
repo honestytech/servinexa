@@ -19,6 +19,174 @@ async function selectFrench(page: Page) {
     await expect(page.locator("html")).toHaveAttribute("lang", "fr");
   }).toPass({ timeout: 15000 });
 }
+
+test("rollout copy keeps workspace verification, provider consent and publication activation separate in EN and FR", async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
+  const unexpectedRequests: string[] = [];
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.route("**/*", (route) => {
+    const url = new URL(route.request().url());
+    if (
+      url.hostname !== "127.0.0.1" ||
+      /^\/(?:backend|servinexa-api|control\/api)(?:\/|$)/.test(url.pathname)
+    ) {
+      unexpectedRequests.push(route.request().url());
+      return route.abort();
+    }
+    return route.continue();
+  });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  for (const language of ["en", "fr"] as const) {
+    const french = language === "fr";
+    await page.goto("/platform");
+    if (french) {
+      await openMobileNavigation(page);
+      await selectFrench(page);
+      const close = page.getByRole("button", {
+        name: "Fermer la navigation",
+        exact: true,
+      });
+      if (await close.isVisible()) await close.click();
+    }
+    const journey = page.locator("#journey");
+    await expect(journey.getByRole("heading", { level: 3 })).toHaveText(
+      french
+        ? [
+            "Créer votre compte développeur",
+            "Créer et tester dans le bac à sable",
+            "Faire vérifier votre espace",
+            "Connecter votre fournisseur",
+            "Publier la version de Production",
+            "Demander l’activation à Servinexa",
+          ]
+        : [
+            "Create your Developer account",
+            "Build and test in Sandbox",
+            "Verify your workspace",
+            "Connect your provider",
+            "Publish the Production version",
+            "Request activation with Servinexa",
+          ],
+    );
+    await expect(journey).toContainText(
+      french ? "publication exacte" : "exact publication",
+    );
+    for (const route of ["platform", "channels", "pricing", "faq", "privacy"]) {
+      await page.goto(`/${route}`);
+      await expect(page.locator("html")).toHaveAttribute("lang", language);
+      if (route === "channels") {
+        const whatsapp = page.getByRole("article", {
+          name: "WhatsApp",
+          exact: true,
+        });
+        await expect(whatsapp).toContainText(
+          french
+            ? "Test historique pour l’examen Meta"
+            : "Historical App Review test",
+        );
+        await expect(whatsapp).toContainText(
+          french
+            ? "autorisation temporaire a expiré"
+            : "temporary authorization has expired",
+        );
+        await expect(whatsapp).toContainText(
+          french
+            ? "destinataire fixe pour l’examen Meta"
+            : "fixed-recipient App Review send",
+        );
+        await expect(whatsapp).not.toContainText(
+          french ? "Déploiement limité approuvé" : "Limited approved rollout",
+        );
+      } else if (route === "pricing") {
+        await expect(page.locator("#billing")).toContainText(
+          french ? "qui le facture" : "who bills it",
+        );
+      } else if (route === "faq") {
+        for (const summary of await page
+          .locator("main details > summary")
+          .all())
+          await summary.click();
+        await expect(page.locator("#provider-accounts")).toContainText(
+          french
+            ? "propriétaire de ses comptes fournisseurs"
+            : "owns its provider accounts",
+        );
+        await expect(page.locator("#questions")).toContainText(
+          french ? "publication exacte" : "that exact publication",
+        );
+        await expect(page.locator("#channel-availability")).toContainText(
+          french
+            ? "WhatsApp n’est pas disponible pour un déploiement client"
+            : "WhatsApp is not available for customer rollout",
+        );
+        await expect(page.locator("#channel-availability")).toContainText(
+          french
+            ? "autorisation temporaire qui a expiré"
+            : "temporary authorization that has expired",
+        );
+        await expect(page.locator("#questions")).toContainText(
+          french
+            ? "réutilisée pour les applications et canaux"
+            : "reused across apps and channels",
+        );
+        await expect(page.locator("#questions")).toContainText(
+          french ? "crédits IA commencent à zéro" : "AI credits start at zero",
+        );
+        await expect(
+          page.getByRole("link", {
+            name: french
+              ? "Lire la politique de confidentialité"
+              : "Read the Privacy Policy",
+            exact: true,
+          }),
+        ).toHaveAttribute("href", "/privacy");
+      } else if (route === "privacy") {
+        await expect(page.locator("#our-role")).toContainText(
+          french
+            ? "politique commune à la plateforme"
+            : "shared platform policy",
+        );
+        await expect(page.locator("#our-role")).toContainText(
+          french ? "notice destinée à ses clients" : "customer-facing notice",
+        );
+        await page.locator('a[href="#data-deletion"]').click();
+        await expect(page.locator("#data-deletion")).toBeInViewport();
+      }
+      expect(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= innerWidth + 1,
+        ),
+        `${route} ${language} horizontal overflow`,
+      ).toBe(true);
+      const results = await new AxeBuilder({ page })
+        .withTags([
+          "wcag2a",
+          "wcag2aa",
+          "wcag21aa",
+          "wcag22aa",
+          "best-practice",
+        ])
+        .analyze();
+      expect(results.violations, `${route} ${language}`).toEqual([]);
+      await page.addStyleTag({
+        content:
+          "html { font-size: 200%; } main * { line-height: 1.5 !important; letter-spacing: .12em !important; word-spacing: .16em !important; } main p { margin-bottom: 2em !important; }",
+      });
+      expect(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= innerWidth + 1,
+        ),
+        `${route} ${language} enlarged text and spacing overflow`,
+      ).toBe(true);
+    }
+  }
+  expect(unexpectedRequests).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
 test("public Studio guide is bilingual, linked and usable without signing in", async ({
   page,
 }) => {
@@ -619,7 +787,7 @@ test("service examples, real Studio capture and Production planning work in both
           : "Qualification de production en attente",
         { exact: true },
       ),
-    ).toHaveCount(2);
+    ).toHaveCount(1);
     await channels
       .getByRole("link", {
         name:
