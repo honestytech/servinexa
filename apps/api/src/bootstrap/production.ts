@@ -357,6 +357,7 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
         ingress: config.metaWebhookIngress!,
         runtime: metaWorkflow,
         channels,
+        ...(meter ? { meter } : {}),
         production,
         ...(activation?.managed ? {managed: activation.managed} : {}),
       })

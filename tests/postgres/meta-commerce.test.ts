@@ -10,7 +10,7 @@ import {
   it,
   vi,
 } from "vitest";
-import { canonicalJson, type ControlIdentity } from "@servinexa/contracts";
+import { canonicalJson, type CommercialPlan, type ControlIdentity } from "@servinexa/contracts";
 import type { CommerceCommand } from "@servinexa/contracts";
 import type { CommerceGatewayRequest } from "../../apps/api/src/application/commerce-checkout.js";
 import type { CommerceCheckoutAuthority } from "../../apps/api/src/infrastructure/commerce-checkouts.js";
@@ -24,7 +24,12 @@ import {
 import type {
   CanonicalChannels,
   ChannelPublication,
+  ChannelSession,
 } from "../../apps/api/src/application/channels.js";
+import { BillingService } from "../../apps/api/src/application/billing.js";
+import { PostgresBillingRepository } from "../../apps/api/src/infrastructure/billing-repository.js";
+import { PostgresChannelStore } from "../../apps/api/src/infrastructure/channel-store.js";
+import { managedConversationMeter } from "../../apps/api/src/infrastructure/runtime-meter.js";
 import {
   ProductionService,
   grantFor,
@@ -113,6 +118,9 @@ describe("owned Meta commerce ingress, outbox and customer reads", () => {
       "apps/api/migrations/0002_canonical_ussd.sql",
       "apps/api/migrations/0003_omnichannel.sql",
       "apps/api/migrations/providers/0001_onboarding.sql",
+      "apps/api/migrations/billing/0001_invoice_ledger.sql",
+      "apps/api/migrations/billing/0002_period_indexes.sql",
+      "apps/api/migrations/billing/0003_runtime_usage.sql",
     ])
       await pool.query(readFileSync(file, "utf8"));
     await provisionMetaWebhookSchema(
@@ -339,6 +347,85 @@ describe("owned Meta commerce ingress, outbox and customer reads", () => {
         [item.provider_connection_id],
       )
     ).rows;
+  async function meteredCartFixture() {
+    const draft = id();
+    const binding = { id: item.binding_id, channel: "whatsapp", execution_mode: "production",
+      enabled: true, version_id: item.version_id };
+    await pool.query("INSERT INTO studio_drafts VALUES($1,$2,'{}')", [draft, item.application_id]);
+    await pool.query("INSERT INTO studio_versions(id,application_id,document,version,draft_id) VALUES($1,$2,'{}',1,$3)",
+      [item.version_id, item.application_id, draft]);
+    await pool.query("INSERT INTO connect_bindings(id,application_id,tenant_id,version_id,document) VALUES($1,$2,$3,$4,$5)",
+      [item.binding_id, item.application_id, item.tenant_id, item.version_id, JSON.stringify(binding)]);
+    const repository = new PostgresBillingRepository(pool);
+    const billing = new BillingService(repository, clock, async () => {}, () => false, true);
+    const operator: ControlIdentity = { actor_id: "owned-finance", role: "operator", tenant_id: null,
+      development: false, production_allowed: false };
+    const plan: CommercialPlan = { id: "owned-commerce-v1", version: "1", currency: "CDF",
+      minor_unit_exponent: 2, subscription_minor: "20", included_usage_quantity: "1",
+      usage_unit_minor: "1", usage_metric: "conversation", overage_enabled: false,
+      overage_spend_cap_minor: "0", subscription_owner: "customer", usage_owner: "customer",
+      terms: "Synthetic fixture only; not commercial prices", tax_terms: "Synthetic fixture only" };
+    await billing.plan(operator, item.tenant_id, plan);
+    await billing.entitlement(operator, item.tenant_id, { id: "owned-grant", revision: 0,
+      period: { id: "owned-period", plan_id: plan.id, starts_at: 900, ends_at: 2000 },
+      state: "active", reason: "Synthetic approved fixture" });
+    const meter = managedConversationMeter(repository, clock);
+    worker = new MetaWorkflowWorker({ pool, key, clock, ingress: config, runtime, channels,
+      production, sender, verifyCatalog, meter });
+    return {
+      binding,
+      channels: new PostgresChannelStore(pool, "production", meter),
+      totals: () => repository.read(item.tenant_id, (reader) => reader.usageTotals!("owned-period")),
+    };
+  }
+  it("atomically meters standalone carts once and enforces the remaining managed allowance", async () => {
+    const f = await meteredCartFixture();
+    await receive("metered-cart");
+    expect(await worker.runOnce()).toMatchObject({ accepted: 1 });
+    expect(await f.totals()).toMatchObject({ quantity: "1", managed_quantity: "1" });
+    await receive("metered-cart");
+    await worker.runOnce();
+    expect(await f.totals()).toMatchObject({ quantity: "1" });
+    await receive("over-limit-cart", "order", { from_user_id: "CD.second" });
+    await worker.runOnce();
+    expect(await receipts()).toHaveLength(1);
+    expect(sender).toHaveBeenCalledOnce();
+    expect((await pool.query(
+      "SELECT code FROM servinexa_meta_workflow_queue WHERE connection_id=$1 AND state='pending'",
+      [item.provider_connection_id],
+    )).rows).toEqual([{ code: "BILLING_ALLOWANCE_EXHAUSTED" }]);
+  });
+  it("does not meter a cart again on an already metered admitted conversation", async () => {
+    const f = await meteredCartFixture(), sessionId = id();
+    const session = { id: sessionId, tenant_id: item.tenant_id, application_id: item.application_id,
+      binding: f.binding, version: { id: item.version_id }, channel: "whatsapp", locale: item.locale,
+      expires_at: 2000, outbound: {}, last: { interaction: { type: "menu" } } } as unknown as ChannelSession;
+    await f.channels.session(sessionId, async (_current, save) => save(session));
+    await receive("admitted-metered-cart");
+    const peer = (await pool.query("SELECT peer_hash FROM servinexa_meta_workflow_queue WHERE connection_id=$1",
+      [item.provider_connection_id])).rows[0].peer_hash as string;
+    await pool.query("INSERT INTO servinexa_meta_workflow_peers(connection_id,peer_hash,conversation_id,session_id) VALUES($1,$2,$3,$4)",
+      [item.provider_connection_id, peer, id(), sessionId]);
+    expect(await worker.runOnce()).toMatchObject({ accepted: 1 });
+    expect(await receipts()).toHaveLength(1);
+    expect(await f.totals()).toMatchObject({ quantity: "1", managed_quantity: "1" });
+  });
+  it("rolls cart usage back with a failed receipt acknowledgement and meters a later retry only once", async () => {
+    const f = await meteredCartFixture();
+    await receive("rolled-back-meter");
+    await pool.query("ALTER TABLE servinexa_meta_workflow_outbox ADD CONSTRAINT owned_meter_rollback CHECK(false) NOT VALID");
+    try {
+      await worker.runOnce();
+      expect(await receipts()).toHaveLength(0);
+      expect(await f.totals()).toMatchObject({ quantity: "0" });
+      expect(sender).not.toHaveBeenCalled();
+    } finally { await pool.query("ALTER TABLE servinexa_meta_workflow_outbox DROP CONSTRAINT owned_meter_rollback"); }
+    await pool.query("UPDATE servinexa_meta_workflow_queue SET due_at=$2 WHERE connection_id=$1",
+      [item.provider_connection_id, clock()]);
+    expect(await worker.runOnce()).toMatchObject({ accepted: 1 });
+    expect(await receipts()).toHaveLength(1);
+    expect(await f.totals()).toMatchObject({ quantity: "1", managed_quantity: "1" });
+  });
   it.each([
     "servinexa_meta_commerce_requests",
     "servinexa_commerce_checkout_metadata",

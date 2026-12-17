@@ -3,6 +3,7 @@ import {
   applicationEnvironment,
   isNavigationChoice,
   codePointLength,
+  numeric,
   parseExperience,
   parseJson,
   type ChannelBinding,
@@ -324,7 +325,10 @@ export function validateChannelPresentation(
       if (!variable) return 4096;
       return variable.type === "string" ? (variable.max_length ?? 4096) :
         Math.max(128, ...[variable.minimum, variable.maximum]
-          .filter((value) => value !== undefined).map((value) => codePointLength(canonicalJson(value))));
+          .filter((value) => value !== undefined).map((value) => Math.max(
+            codePointLength(canonicalJson(value)),
+            Math.floor(Math.log10(Math.max(1, Math.abs(Number(numeric(value)))))) + 2,
+          )));
     };
     const renderedLength = (text: string) => {
       let length = codePointLength(text);

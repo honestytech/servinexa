@@ -25,6 +25,7 @@ import type { AcceptedMetaWebhookEvent } from "./meta-webhook-ingress.js";
 import type { ManagedMetaRegistry } from "../application/managed-meta.js";
 import { isStaticMetaExecutionProofDenial } from "./static-meta-execution-proof.js";
 import { MetaCatalogGraphClient, MetaCatalogGraphError } from "./meta-catalog-graph.js";
+import type { MeterConversation } from "./runtime-meter.js";
 
 type Inbox = {
   event_key: string;
@@ -70,6 +71,7 @@ export class MetaWorkflowWorker {
       sender?: MetaWorkflowSender;
       verifyCatalog?: (item: MetaWorkflowConnection, token: string) => Promise<void>;
       managed?: ManagedMetaRegistry<PoolClient, MetaWorkflowConnection>;
+      meter?: MeterConversation;
     },
   ) {
     if ((options.sender || options.verifyCatalog) && process.env.NODE_ENV !== "test")
@@ -466,6 +468,16 @@ export class MetaWorkflowWorker {
             await client.query("BEGIN");
             await client.query("SET LOCAL lock_timeout='3s'; SET LOCAL statement_timeout='5s'");
           }
+          if (!admitted && this.options.meter)
+            await this.options.meter(client, {
+              tenant_id: item.tenant_id,
+              application_id: item.application_id,
+              binding_id: item.binding_id,
+              version_id: item.version_id,
+              conversation_id: reference,
+              channel: "whatsapp",
+              surface: "channel",
+            });
           await client.query(
             `INSERT INTO servinexa_meta_commerce_requests
              (app_slot,tenant_id,application_id,connection_id,event_key,reference,payload,received_at)

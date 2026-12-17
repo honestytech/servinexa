@@ -135,6 +135,11 @@ Receipts and acknowledgements commit atomically under existing publication and
 production authorization. Signed webhook deduplication prevents duplicate
 receipts; ambiguous acknowledgements never automatically redispatch and block
 later peer inputs pending the existing recovery process.
+When managed conversation metering is enabled, a standalone cart is one new
+Servinexa managed-conversation admission. Its usage, receipt and acknowledgement
+commit atomically; failed persistence rolls all three back. A cart on an already
+admitted workflow conversation adds no second usage unit, and webhook replays
+do not charge again. This is platform usage, not a payment or Meta provider fee.
 Numeric cart-price tokens are retained as optional protected decimal metadata;
 original canonical webhook records and digests are unchanged. Replay comparison
 checks this metadata when present, without rewriting older records. Unrelated

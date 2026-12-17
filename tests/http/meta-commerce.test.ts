@@ -149,7 +149,7 @@ const view = (node = "browse", type = "menu"): ChannelConversation =>
     },
   }) as ChannelConversation;
 describe("Meta commerce presentation", () => {
-  it.each(["body", "translation", "choices", "display", "template", "choice template"])("rejects oversized mapped %s before accepting a publication without reducing ordinary text limits", (kind) => {
+  it.each(["body", "translation", "choices", "display", "template", "choice template", "wide number"])("rejects oversized mapped %s before accepting a publication without reducing ordinary text limits", (kind) => {
     const menu = kind === "choices" || kind === "choice template";
     const templated = kind.includes("template");
     const definition = {
@@ -159,15 +159,17 @@ describe("Meta commerce presentation", () => {
       entry: "browse",
       default_locale: "en",
       capability_refs: {},
-      variables: kind === "display" || templated
+      variables: kind === "wide number"
+        ? { note: { type: "number", minimum: 0, maximum: parseJson("1e300"), sensitivity: "public", persistence: "conversation" } }
+        : kind === "display" || templated
         ? { note: { type: "string", max_length: 1100, sensitivity: "public", persistence: "conversation" } } : {},
-      messages: { browse: kind === "body" ? "x".repeat(1100) : kind === "template" ? "Hello {note}" : "Browse", done: "Done" },
+      messages: { browse: kind === "wide number" ? "x".repeat(800) : kind === "body" ? "x".repeat(1100) : kind === "template" ? "Hello {note}" : "Browse", done: "Done" },
       nodes: {
         browse: menu
           ? { type: "menu", message: "browse", choices: templated
             ? [{ id: "1", label: "{note}", target: "done" }] : Array.from({ length: 9 }, (_, index) =>
               ({ id: String(index + 1), label: "x".repeat(100), target: "done" })) }
-          : { type: "end", message: "browse", ...(kind === "display" ? { display: ["note"] } : {}) },
+          : { type: "end", message: "browse", ...(["display", "wide number"].includes(kind) ? { display: ["note"] } : {}) },
         ...(menu ? { done: { type: "end", message: "done" } } : {}),
       },
     };
