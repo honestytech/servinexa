@@ -54,6 +54,10 @@ test("guided topics use approved links, follow the shared language and never cal
   await expect(
     dialog.getByRole("link", { name: "Create a Developer account" }),
   ).toHaveAttribute("href", "/signup");
+  await dialog
+    .getByRole("link", { name: "Create a Developer account" })
+    .hover();
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
   await dialog.getByRole("button", { name: "Back to topics" }).click();
   await dialog.getByRole("button", { name: "Plan a launch" }).click();
   await dialog
@@ -107,7 +111,12 @@ test("guide remains usable in dark theme and enlarged narrow layouts", async ({
   });
   if (await closeMenu.isVisible()) await closeMenu.click();
   const dialog = await openGuide(page);
+  await dialog.getByRole("button", { name: "Start free", exact: true }).click();
+  await dialog
+    .getByRole("link", { name: "Create a Developer account" })
+    .hover();
   expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  await dialog.getByRole("button", { name: "Back to topics" }).click();
   await page.setViewportSize({ width: 320, height: 640 });
   await page.addStyleTag({
     content: `
