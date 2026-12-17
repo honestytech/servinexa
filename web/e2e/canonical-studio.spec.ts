@@ -160,7 +160,11 @@ async function selectEnvironment(
   await selector.selectOption(environment);
   await expect(selector).toHaveValue(environment);
 }
-async function navigate(page: Page, name: string) {
+async function navigate(
+  page: Page,
+  name: string,
+  connectionTask: "API actions" | "Channels" = "API actions",
+) {
   await expect(page.getByLabel("Switch app", { exact: true })).toBeVisible();
   if (
     await page
@@ -174,6 +178,8 @@ async function navigate(page: Page, name: string) {
     .getByRole("navigation", { name: "Main navigation", exact: true })
     .getByRole("button", { name, exact: true })
     .click();
+  if (name === "Applications & Actions")
+    await page.getByRole("tab", { name: connectionTask, exact: true }).click();
 }
 async function create(
   page: Page,
@@ -2080,7 +2086,7 @@ test("imported 4308 opens on the modern canvas and keeps server-mediated phone b
     .getByRole("button", { name: "Validate experience", exact: true })
     .click();
   await publish(page);
-  await navigate(page, "Applications & Actions");
+  await navigate(page, "Applications & Actions", "Channels");
   await page
     .getByLabel("Local USSD code", { exact: true })
     .fill(testInfo.project.name === "desktop" ? "4308" : "430800");
@@ -2476,7 +2482,7 @@ test("visual experience, validation, draft, mock result, publication and canonic
   await expect(
     page.getByText("Experience draft", { exact: true }),
   ).toBeVisible();
-  await navigate(page, "Applications & Actions");
+  await navigate(page, "Applications & Actions", "Channels");
   await page
     .getByLabel("Local USSD code", { exact: true })
     .fill(testInfo.project.name === "desktop" ? "777001" : "777002");
