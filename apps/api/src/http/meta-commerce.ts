@@ -1,0 +1,92 @@
+import type { FastifyInstance, FastifyRequest } from "fastify";
+import type { ControlIdentity } from "@servinexa/contracts";
+import type { MetaCommerce } from "../infrastructure/meta-commerce.js";
+import { ControlRejected } from "../application/control-policy.js";
+
+export function registerMetaCommerce(
+  app: FastifyInstance,
+  actor: (request: FastifyRequest) => ControlIdentity,
+  service?: MetaCommerce,
+) {
+  if (!service) return;
+  const root = "/control/api/connect/apps/:appId/providers/:id/commerce";
+  const params = {
+    type: "object",
+    additionalProperties: false,
+    required: ["appId", "id"],
+    properties: {
+      appId: { type: "string", pattern: "^[a-f0-9]{32}$" },
+      id: { type: "string", pattern: "^[a-f0-9]{32}$" },
+    },
+  };
+  app.get(root, { schema: { params } }, (request) => {
+    const { appId, id } = request.params as { appId: string; id: string };
+    return service.status(actor(request), appId, id);
+  });
+  app.post(
+    root + "/catalog",
+    { bodyLimit: 4096, schema: { params } },
+    (request) => {
+      const { appId, id } = request.params as { appId: string; id: string };
+      return service.catalog(actor(request), appId, id, request.body);
+    },
+  );
+  app.get(root + "/requests", { schema: { params } }, (request) => {
+    const { appId, id } = request.params as { appId: string; id: string };
+    const query = request.query as Record<string, unknown>;
+    if (
+      Object.keys(query).some((key) => key !== "cursor") ||
+      (query.cursor !== undefined && typeof query.cursor !== "string")
+    )
+      throw new ControlRejected(422, "INVALID_PAGINATION");
+    return service.requests(
+      actor(request),
+      appId,
+      id,
+      query.cursor as string | undefined,
+    );
+  });
+  for (const suffix of ["/checkout", "/checkout/reconcile","/stock-check"]) {
+    app.post(
+      root + "/requests/:reference" + suffix,
+      {
+        bodyLimit: 4096,
+        schema: {
+          params: {
+            ...params,
+            required: [...params.required, "reference"],
+            properties: {
+              ...params.properties,
+              reference: { type: "string", pattern: "^[a-f0-9]{32}$" },
+            },
+          },
+        },
+      },
+      (request) => {
+        const { appId, id, reference } = request.params as {
+          appId: string;
+          id: string;
+          reference: string;
+        };
+        if(suffix==="/stock-check")return service.sellerStockCheck(actor(request),appId,id,reference,request.body);
+        return service.checkout(
+          actor(request),
+          appId,
+          id,
+          reference,
+          request.body,
+          suffix.endsWith("/reconcile"),
+        );
+      },
+    );
+  }
+  for(const suffix of ["/availability","/availability/observe"]) {
+    app.post(root+"/products/:productId"+suffix,{
+      bodyLimit:4096,schema:{params:{...params,required:[...params.required,"productId"],
+        properties:{...params.properties,productId:{type:"string",pattern:"^[1-9][0-9]{0,31}$"}}}},
+    },request=>{
+      const {appId,id,productId}=request.params as {appId:string;id:string;productId:string};
+      return service.availability(actor(request),appId,id,productId,request.body,suffix.endsWith("/observe"));
+    });
+  }
+}

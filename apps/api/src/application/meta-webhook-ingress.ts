@@ -1,9 +1,12 @@
 import {
   canonicalJson,
+  parseJson,
+  isNumeric,
   type Json,
   type JsonObject,
 } from "@servinexa/contracts";
 import { ControlRejected } from "./control-policy.js";
+import { metaPriceDecimal } from "./meta-commerce.js";
 
 export interface MetaWebhookAccount {
   tenantId: string;
@@ -18,6 +21,7 @@ export interface RoutedMetaWebhookEvent {
   kind: "message" | "status" | "unsupported";
   identity: string;
   record: string;
+  submittedPrices?: Json[];
 }
 const fail = (): never => {
   throw new ControlRejected(422, "META_INVALID_PAYLOAD");
@@ -36,6 +40,45 @@ const opaque = (value: Json | undefined): value is string =>
   value.length > 0 &&
   value.length <= 512 &&
   !/\p{Cc}/u.test(value);
+
+export function parseMetaWebhook(text: string): Json {
+  const source = parseJson(text);
+  const prices = JSON.parse(text, (key: string, value: unknown, context?: { source?: string }) =>
+    key === "item_price" && typeof value === "number"
+      ? context?.source ?? fail()
+      : value) as Json;
+  const record = (value: Json | undefined): JsonObject | undefined =>
+    value && typeof value === "object" && !Array.isArray(value) && !isNumeric(value)
+      ? value : undefined;
+  const entries = record(source)?.entry, rawEntries = record(prices)?.entry;
+  if (!Array.isArray(entries) || !Array.isArray(rawEntries)) return source;
+  for (const [entryIndex, entry] of entries.entries()) {
+    const changes = record(entry)?.changes, rawChanges = record(rawEntries[entryIndex])?.changes;
+    if (!Array.isArray(changes) || !Array.isArray(rawChanges)) continue;
+    for (const [changeIndex, change] of changes.entries()) {
+      const messages = record(record(change)?.value)?.messages;
+      const rawMessages = record(record(rawChanges[changeIndex])?.value)?.messages;
+      if (!Array.isArray(messages) || !Array.isArray(rawMessages)) continue;
+      for (const [messageIndex, message] of messages.entries()) {
+        const event = record(message), raw = record(rawMessages[messageIndex]);
+        const items = record(event?.order)?.product_items;
+        const rawItems = record(raw?.order)?.product_items;
+        if (event?.type !== "order" || !Array.isArray(items) || !Array.isArray(rawItems)) continue;
+        for (const [itemIndex, item] of items.entries()) {
+          const product = record(item), token = record(rawItems[itemIndex])?.item_price;
+          if (!product || !isNumeric(product.item_price) || typeof token !== "string") continue;
+          // Invalid cart prices remain durable inputs for worker-side quarantine.
+          try { product.item_price = metaPriceDecimal(token); }
+          catch (error) {
+            if (!(error instanceof ControlRejected)) throw error;
+            product.item_price = token;
+          }
+        }
+      }
+    }
+  }
+  return source;
+}
 
 export function metaWebhookRouteKeys(source: Json): {
   wabaId: string;

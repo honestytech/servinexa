@@ -82,6 +82,26 @@ function fixture() {
   return { source, path, env, file };
 }
 describe("protected Meta workflow configuration", () => {
+  it("requires a named merchant, public pins and an existing approved secret for optional checkout",()=>{
+    const checkout={merchant_id:"owned-shop",origin:"https://merchant.example",addresses:["8.8.8.8"],
+      path:"/commerce",checkout_origins:["https://pay.example"],secret_reference:"owned",secret_revision:"owned"};
+    const parse=(value:unknown)=>metaWorkflowConfiguration({schema_version:1,connections:[{
+      ...connection(),commerce:{catalog_id:"12345",accept_order_requests:true,presentations:{},checkout:value},
+    }]});
+    expect(parse(checkout).connections[0]!.commerce?.checkout).toEqual(checkout);
+    for (const change of [{merchant_id:undefined},{secret_reference:"missing"},{addresses:["127.0.0.1"]},{origin:"http://merchant.example"}])
+      expect(()=>parse({...checkout,...change})).toThrow();
+  });
+  it("accepts protected commerce mappings without adding credentials or changing ordinary connections", () => {
+    const commerce = {catalog_id:"12345",accept_order_requests:true,manage_availability:true,presentations:{
+      browse:{type:"catalog"},detail:{type:"product",retailer_id:"dress-red-M"},
+    }};
+    const configuration = {schema_version:1,connections:[{...connection(),commerce}]};
+    expect(metaWorkflowConfiguration(configuration)).toEqual(configuration);
+    for (const invalid of [{...commerce,manage_availability:"true"},{...commerce,access_token:"not-allowed"},{...commerce,catalog_id:12345},
+      {...commerce,presentations:{browse:{type:"product",retailer_id:""}}}])
+      expect(()=>metaWorkflowConfiguration({schema_version:1,connections:[{...connection(),commerce:invalid}]})).toThrow();
+  });
   it("advertises authoring independently of active connections without exposing protected configuration or bypassing authentication", async () => {
     const control = {
       options: {

@@ -28,3 +28,5 @@ export type {
   PrivacyRequest,
   PrivacyLedgerExport,
 } from "./privacy.js";
+export * from "./meta-commerce.js";
+export * from "./commerce-checkout.js";

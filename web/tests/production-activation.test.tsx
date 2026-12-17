@@ -222,7 +222,7 @@ describe("native Meta candidate authoring", () => {
       provider.id,
       "Production WhatsApp Meta",
     );
-    expect(request).toHaveBeenCalledTimes(1);
+    expect(request).toHaveBeenCalledTimes(2);
     expect(request).toHaveBeenCalledWith("/connect/apps/owned/providers");
     expect(
       screen.getByText(
@@ -298,7 +298,7 @@ describe("native Meta candidate authoring", () => {
     await screen.findByRole("option", { name: "Owned Meta" });
     expect(
       screen.getByRole("combobox", { name: "Meta provider connection" }),
-    ).toBeDisabled();
+    ).toBeEnabled();
     expect(
       screen.getByRole("button", { name: "Save WhatsApp candidate" }),
     ).toBeDisabled();

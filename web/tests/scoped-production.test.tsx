@@ -529,7 +529,8 @@ describe("independent publication decisions", () => {
     );
     await screen.findByRole("button", { name: "WhatsApp candidate saved" });
     expect(bindChannel).toHaveBeenCalledTimes(1);
-    expect(request).toHaveBeenCalledTimes(1);
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(request).toHaveBeenNthCalledWith(2,"/connect/apps/owned-app/providers/owned-provider/commerce");
     expect(screen.queryByText("Scoped Production activation")).toBeNull();
     expect(screen.queryByText("Connect Meta with Embedded Signup")).toBeNull();
   });
@@ -554,6 +555,8 @@ describe("independent publication decisions", () => {
             },
           ],
         };
+      if (["unbound-provider","owned-provider"].some(id=>path===`/connect/apps/owned-app/providers/${id}/commerce`))
+        return {configured:false,has_requests:false,catalog_id:null,accepts_order_requests:false};
       if (
         path ===
         "/workspaces/owned-workspace/apps/owned-app/production-grants/bindings/owned-binding/publications/owned-publication"
@@ -603,7 +606,7 @@ describe("independent publication decisions", () => {
     expect(version).toHaveValue("unbound-latest-publication");
     fireEvent.change(provider, { target: { value: "owned-provider" } });
     expect(screen.queryByText("Scoped Production activation")).toBeNull();
-    expect(request).toHaveBeenCalledTimes(1);
+    expect(request.mock.calls.filter(([path])=>!path.endsWith("/commerce"))).toHaveLength(1);
     fireEvent.change(version, {
       target: { value: grant.publication_id },
     });
@@ -642,17 +645,17 @@ describe("independent publication decisions", () => {
     expect(save).toBeDisabled();
     fireEvent.click(save);
     expect(bindChannel).not.toHaveBeenCalled();
-    expect(request).toHaveBeenCalledTimes(2);
+    expect(request.mock.calls.filter(([path])=>!path.endsWith("/commerce"))).toHaveLength(2);
     expect(request.mock.calls.every(([, body]) => body === undefined)).toBe(
       true,
     );
 
     rerender(<NativeWhatsAppCandidate {...props} scopedProduction={false} />);
-    expect(provider).toBeDisabled();
+    expect(provider).toBeEnabled();
     expect(version).toBeDisabled();
     expect(screen.queryByText("Scoped Production activation")).toBeNull();
     expect(bindChannel).not.toHaveBeenCalled();
-    expect(request).toHaveBeenCalledTimes(2);
+    expect(request.mock.calls.filter(([path])=>!path.endsWith("/commerce"))).toHaveLength(2);
   });
 
   it("never silently retries an unconfirmed decision and preserves form edits when switching language", async () => {

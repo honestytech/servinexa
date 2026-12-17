@@ -1,5 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
+import { checkoutSnapshotFixture } from "../../tests/fixtures/commerce-checkout";
+import type { CommerceCheckoutView,MetaStockUpdate } from "@servinexa/contracts";
 
 const app = {
   id: "owned-app",
@@ -286,6 +288,319 @@ test("customer explicitly authorizes Meta and requests only an existing publicat
   await expect(panel.getByText("Scoped grant active")).toBeVisible();
   expect(writes).toHaveLength(3);
   await audit(page, '[aria-labelledby="native-whatsapp-title-owned-app"]');
+});
+
+test("Meta commerce requires confirmed catalog reads and exposes scoped requests accessibly", async ({
+  page,
+}, info) => {
+  let catalogCalls = 0;
+  const commerceCalls: string[] = [];
+  let checkout: CommerceCheckoutView | undefined;
+  let stockUpdate:MetaStockUpdate|undefined,stockChecks=0,stockWrites=0,stockReads=0,currentAvailability="in stock";
+  const renderingErrors:string[]=[];
+  page.on("console",message=>{
+    if(message.type()==="error" && /hydration|cannot be a descendant|cannot contain a nested/i.test(message.text()))
+      renderingErrors.push(message.text());
+  });
+  await page.route("https://**", (route) => route.abort());
+  await page.route("**/backend/admin/api/auth/config", (route) =>
+    route.fulfill({ json: { configured: false, development: true } }),
+  );
+  await page.route("**/servinexa-api/control/api/**", async (route) => {
+    const url = new URL(route.request().url()),
+      path = url.pathname.replace("/servinexa-api/control/api", "");
+    let response: unknown;
+    if (path === "/platform/me")
+      response = {
+        role: "admin",
+        actor_id: "owned-developer",
+        tenant_id: app.tenant_id,
+        native_meta_whatsapp_configured: true,
+      };
+    else if (path === "/platform/onboarding") response = onboarding;
+    else if (path === "/studio/apps")
+      response = pageOf(
+        url.searchParams.get("environment") === "production" ? [app] : [],
+      );
+    else if (path === `/studio/apps/${app.id}`) response = app;
+    else if (path.endsWith("/versions")) response = pageOf([publication]);
+    else if (path.endsWith("/drafts") || path.endsWith("/audit"))
+      response = pageOf([]);
+    else if (path.endsWith("/usage")) response = { configured: false };
+    else if (path.endsWith("/bindings")) response = { items: [] };
+    else if (path === "/connect/providers/config")
+      response = {
+        configured: true,
+        can_configure: true,
+        providers: {
+          meta_cloud: ["access_token"],
+          ussd_xmlrpc: [],
+          whatsapp_bsp: [],
+        },
+      };
+    else if (path.endsWith("/providers"))
+      response = {
+        items: [
+          {
+            id: "owned-provider",
+            name: "Synthetic shop connection",
+            provider: "meta_cloud",
+            environment: "production",
+            revision: 1,
+            provider_approved: true,
+            provider_reference: "synthetic",
+            expires_at: 4102444800,
+            credential_slots: ["access_token"],
+            assets: {
+              app_id: "123",
+              waba_id: "456",
+              phone_number_id: "789",
+              graph_version: "v27.0",
+            },
+          },
+        ],
+      };
+    else if (path.endsWith("/readiness"))
+      response = {
+        revision: 1,
+        configuration_ready: true,
+        missing_credentials: [],
+      };
+    else if (path.endsWith("/commerce"))
+      response = {
+        configured: true,
+        has_requests: true,
+        catalog_id: "123456789",
+        accepts_order_requests: true,
+        checkout_configured: true,
+        availability_configured:true,
+      };
+    else if (path.endsWith("/commerce/requests"))
+      response = {
+        items: [
+          {
+            reference: "a".repeat(32),
+            received_at: 1700000000,
+            status: "request_received",
+            catalog_id: "123456789",
+            text: "Synthetic shopper note",
+            checkout,
+            seller_stock_check:stockChecks?{checked_at:1700000000}:undefined,
+            items: [
+              {
+                retailer_id: "dress-red-M",
+                quantity: 2,
+                submitted_price: "19.9900",
+                currency: "USD",
+              },
+            ],
+          },
+        ],
+        next_cursor: null,
+      };
+    else if(path.endsWith("/availability/observe")) {
+      expect(route.request().postDataJSON()).toEqual({confirmProviderCalls:true});
+      stockReads++;response={...stockUpdate,observed_availability:currentAvailability,observed_at:1700000000};
+    }
+    else if(path.endsWith("/availability")) {
+      const input=route.request().postDataJSON();
+      expect(input.confirmProviderCalls).toBe(true);
+      expect(input.retailer_id).toBe("dress-red-M");
+      expect(input.expected_availability).toBe(currentAvailability);
+      stockWrites++;currentAvailability=input.availability;
+      stockUpdate={revision:2,operation_id:input.request_id,availability:input.availability,state:"accepted"};
+      response=stockUpdate;
+    }
+    else if(path.endsWith("/stock-check")) {
+      expect(route.request().postDataJSON().confirmPhysicalAvailability).toBe(true);
+      stockChecks++;response={checked_at:1700000000};
+    }
+    else if (path.endsWith("/checkout")) {
+      const input = route.request().postDataJSON() as {
+        command: string;
+        confirmProviderCalls: boolean;
+        request_id: string;
+      };
+      expect(input.confirmProviderCalls).toBe(true);
+      commerceCalls.push(input.command);
+      const snapshot = checkoutSnapshotFixture();
+      snapshot.expires_at=4102444800;
+      if (input.command !== "checkout.create") snapshot.payment = "paid";
+      if (input.command === "stock.commit" || input.command === "stock.sync") {
+        snapshot.stock = "committed";
+        snapshot.stock_revision = "stock.r1";
+        snapshot.catalog =
+          input.command === "stock.sync" ? "updated" : "pending";
+      }
+      checkout = {
+        revision: (checkout?.revision ?? 0) + 2,
+        snapshot,
+        operation: {
+          id: input.request_id,
+          command:
+            input.command as CommerceCheckoutView["operation"]["command"],
+          state: "succeeded",
+        },
+      };
+      response = checkout;
+    } else if (path.endsWith("/commerce/catalog")) {
+      expect(route.request().method()).toBe("POST");
+      expect(route.request().postDataJSON()).toEqual({
+        confirmProviderCalls: true,
+      });
+      catalogCalls++;
+      response = {
+        products: [
+          {
+            id: "987654321",
+            retailerId: "dress-red-M",
+            name: "Synthetic red dress",
+            price: "19.9900",
+            currency: "USD",
+            availability: currentAvailability,
+            stock_update:stockUpdate,
+          },
+        ],
+        hasMore: false,
+      };
+    } else
+      return route.fulfill({
+        status: 404,
+        json: { error: "FIXTURE_NOT_CONFIGURED" },
+      });
+    await route.fulfill({ json: response });
+  });
+  await page.goto("/studio?local_auth=manual");
+  await page
+    .getByLabel("Customer-service bearer token")
+    .fill("synthetic-browser-token");
+  await page
+    .getByRole("button", { name: "Connect workspace", exact: true })
+    .click();
+  await page
+    .getByRole("combobox", { name: "Environment", exact: true })
+    .selectOption("production");
+  await page
+    .getByRole("button", {
+      name: "Open workspace for Synthetic Meta app",
+      exact: true,
+    })
+    .click();
+  if (info.project.name === "mobile")
+    await page
+      .getByRole("button", { name: "Open navigation", exact: true })
+      .click();
+  await page
+    .getByRole("button", { name: "Applications & Actions", exact: true })
+    .click();
+  const providers = page.getByRole("region", {
+    name: "Production WhatsApp · Meta",
+    exact: true,
+  });
+  await providers
+    .getByRole("combobox", { name: "Meta provider connection", exact: true })
+    .selectOption("owned-provider");
+  const panel = page.getByRole("region", {
+    name: "WhatsApp catalog and requests",
+    exact: true,
+  });
+  await expect(panel).toBeVisible();
+  expect(catalogCalls).toBe(0);
+  page.once("dialog", (dialog) => dialog.dismiss());
+  await panel
+    .getByRole("button", { name: "Read Meta catalog", exact: true })
+    .click();
+  expect(catalogCalls).toBe(0);
+  page.once("dialog", (dialog) => dialog.accept());
+  await panel
+    .getByRole("button", { name: "Read Meta catalog", exact: true })
+    .click();
+  await expect(
+    panel.getByText("Synthetic red dress", { exact: true }),
+  ).toBeVisible();
+  expect(catalogCalls).toBe(1);
+  expect(stockWrites).toBe(0);
+  page.once("dialog",dialog=>dialog.dismiss());
+  await panel.getByRole("button",{name:"Mark Synthetic red dress as unavailable",exact:true}).click();
+  expect(stockWrites).toBe(0);
+  page.once("dialog",dialog=>dialog.accept());
+  await panel.getByRole("button",{name:"Mark Synthetic red dress as unavailable",exact:true}).click();
+  await expect(panel.getByText("Meta accepted the availability update. WhatsApp may refresh later.",{exact:true})).toBeVisible();
+  expect(stockWrites).toBe(1);expect(commerceCalls).toEqual([]);
+  page.once("dialog",dialog=>dialog.accept());
+  await panel.getByRole("button",{name:"Refresh Meta availability for Synthetic red dress",exact:true}).click();
+  await expect(panel.getByText(/Meta last reported: out of stock/)).toBeVisible();
+  expect(stockReads).toBe(1);expect(stockWrites).toBe(1);
+  await panel
+    .getByRole("button", { name: "Load order requests", exact: true })
+    .click();
+  await expect(panel.getByText("Synthetic shopper note")).toBeVisible();
+  page.once("dialog",dialog=>dialog.accept());
+  await panel.getByRole("button",{name:"Record physical stock check",exact:true}).click();
+  await expect(panel.getByText("Seller stock check recorded",{exact:true})).toBeVisible();
+  expect(stockChecks).toBe(1);
+  expect(commerceCalls).toEqual([]);
+  page.once("dialog", (dialog) => dialog.dismiss());
+  await panel
+    .getByRole("button", { name: "Create checkout", exact: true })
+    .click();
+  expect(commerceCalls).toEqual([]);
+  page.on("dialog", (dialog) => dialog.accept());
+  await panel
+    .getByRole("button", { name: "Create checkout", exact: true })
+    .click();
+  await expect(
+    panel.getByText("Payment not verified", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    panel.getByRole("link", { name: "Open hosted checkout in a new tab" }),
+  ).toHaveAttribute("href", "https://pay.example/checkout/synthetic");
+  await panel
+    .getByRole("button", { name: "Verify payment", exact: true })
+    .click();
+  await expect(
+    panel.getByText("Payment verified", { exact: true }),
+  ).toBeVisible();
+  await panel
+    .getByRole("button", { name: "Commit reserved stock", exact: true })
+    .click();
+  await expect(
+    panel.getByText("Meta stock sync pending", { exact: true }),
+  ).toBeVisible();
+  await panel
+    .getByRole("button", { name: "Sync Meta stock", exact: true })
+    .click();
+  await expect(
+    panel.getByText("Meta stock updated", { exact: true }),
+  ).toBeVisible();
+  expect(commerceCalls).toEqual([
+    "checkout.create",
+    "payment.verify",
+    "stock.commit",
+    "stock.sync",
+  ]);
+  if (info.project.name === "mobile") {
+    await page
+      .getByRole("button", {
+        name: "Français — Passer l’interface en français",
+      })
+      .click();
+    await expect(
+      page.getByRole("region", {
+        name: "Catalogue WhatsApp et demandes",
+        exact: true,
+      }),
+    ).toBeVisible();
+    await expect(page.getByText("Synthetic shopper note")).toBeVisible();
+    await expect(page.getByRole("button",{name:"Enregistrer la vérification du stock physique",exact:true})).toBeVisible();
+  }
+  await audit(
+    page,
+    info.project.name === "mobile"
+      ? '[aria-label="Catalogue WhatsApp et demandes"]'
+      : '[aria-label="WhatsApp catalog and requests"]',
+  );
+  expect(renderingErrors).toEqual([]);
 });
 
 test("Operator keeps global rules, qualification, publication grants and suspension separate", async ({

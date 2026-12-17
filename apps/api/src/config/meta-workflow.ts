@@ -11,6 +11,7 @@ import { parseJson } from "@servinexa/contracts";
 import type { CustomerOwnedUssdConnection } from "./native-ussd.js";
 import { commercialMarketScope } from "./commercial-policy.js";
 import { EgressPolicy } from "../infrastructure/http-egress.js";
+import { metaCommerceConfiguration, type MetaCommerceConfiguration } from "../application/meta-commerce.js";
 
 export interface MetaWorkflowConnection extends Omit<
   CustomerOwnedUssdConnection,
@@ -22,6 +23,7 @@ export interface MetaWorkflowConnection extends Omit<
   graph_version: "v25.0" | "v27.0";
   graph_addresses: string[];
   locale: "en" | "fr";
+  commerce?: MetaCommerceConfiguration;
 }
 export interface MetaWorkflowConfiguration {
   schema_version: 1;
@@ -76,7 +78,7 @@ export function metaWorkflowConfiguration(
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw invalid();
     const item = raw as MetaWorkflowConnection;
     if (
-      Object.keys(item).length !== keys.length ||
+      Object.keys(item).some((key) => ![...keys, "commerce"].includes(key)) ||
       keys.some((key) => !Object.hasOwn(item, key)) ||
       ![item.market_id, item.tenant_id].every(identifier) ||
       ![
@@ -125,6 +127,7 @@ export function metaWorkflowConfiguration(
     bindings.add(item.binding_id);
     providers.add(item.provider_connection_id);
     phones.add(item.phone_number_id);
+    if (item.commerce !== undefined) metaCommerceConfiguration(item.commerce);
     const eligibility = commercialMarketScope(item.eligibility);
     if (
       eligibility.channel !== "whatsapp" ||
@@ -203,6 +206,11 @@ export function metaWorkflowConfiguration(
       )
         throw invalid();
       references.add(JSON.stringify([secret.revision, secret.reference]));
+    }
+    if (item.commerce?.checkout) {
+      const checkout = item.commerce.checkout;
+      new EgressPolicy({origin: checkout.origin, addresses: checkout.addresses});
+      if (!references.has(JSON.stringify([checkout.secret_revision, checkout.secret_reference]))) throw invalid();
     }
   }
   return structuredClone(root) as unknown as MetaWorkflowConfiguration;

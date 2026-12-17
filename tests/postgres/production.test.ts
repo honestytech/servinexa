@@ -1470,6 +1470,11 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
             version_id: version.id,
             fingerprint: digest({ binding: candidate, version }),
             approval_ref: "owned-meta-workflow",
+            commerce: {
+              catalog_id: "123456789",
+              accept_order_requests: true,
+              presentations: { meta_entry: { type: "catalog" } },
+            },
             approved_at: now - 1,
             expires_at: now + 500,
             provider_connection_id: connection,
@@ -1516,6 +1521,7 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
         (client, source) => worker.enqueue(client, source),
       );
       const replies: string[] = [];
+      const catalogReplies: string[] = [];
       let unknown = false;
       let reject = false;
       let throttle = false;
@@ -1539,11 +1545,17 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
           runtime,
           channels,
           production: system.production,
+          verifyCatalog: async () => {},
           sender: async (_item, payload, token) => {
             expect(token).toBe("owned-meta-token-not-a-real-credential");
             expect(payload.messaging_account_id).toBe(assets.waba_id);
             if (payload.recipient) expect(payload.to).toBeUndefined();
-            replies.push((payload.text as { body: string }).body);
+            if (payload.type === "interactive") {
+              const interactive = payload.interactive as {type: string;body:{text:string}};
+              expect(interactive.type).toBe("catalog_message");
+              catalogReplies.push(interactive.body.text);
+              replies.push(interactive.body.text);
+            } else replies.push((payload.text as { body: string }).body);
             return unknown
               ? { kind: "unknown" }
               : reject
@@ -1619,6 +1631,7 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
       await runtime.ready();
       await worker.runOnce();
       expect(replies.at(-1)).toContain("1. Start request");
+      expect(catalogReplies).toEqual([replies.at(-1)]);
       await ingress.receive(
         "sha256=" +
           createHmac("sha256", ingressConfig.appSecret)

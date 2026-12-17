@@ -5,12 +5,15 @@ import {
   applicationEnvironment,
   canonicalJson,
   parseJson,
+  isNumeric,
+  type JsonObject,
   type ProviderConnection,
   type StudioApplication,
 } from "@servinexa/contracts";
 import { ControlRejected } from "../application/control-policy.js";
 import {
   routeMetaWebhook,
+  parseMetaWebhook,
   metaWebhookRouteKeys,
   type MetaWebhookAccount,
   type RoutedMetaWebhookEvent,
@@ -207,6 +210,16 @@ export class PostgresMetaWebhookIngress {
         accounts.splice(0, accounts.length, ...fixed.values());
       }
       items = routeMetaWebhook(source, accounts);
+      const exact = routeMetaWebhook(parseMetaWebhook(text), accounts);
+      for (const [index, item] of items.entries()) {
+        const event = (parseJson(exact[index]!.record) as JsonObject).event as JsonObject;
+        if (event.type === "order" && event.order && typeof event.order === "object" && !isNumeric(event.order) &&
+          !Array.isArray(event.order) && Array.isArray(event.order.product_items)) {
+          item.submittedPrices = event.order.product_items.map((product) =>
+            product && typeof product === "object" && !isNumeric(product) && !Array.isArray(product)
+              ? product.item_price ?? null : null);
+        }
+      }
     } catch (error) {
       if (error instanceof ControlRejected) throw error;
       return fail(422, "META_INVALID_PAYLOAD");
@@ -319,14 +332,22 @@ export class PostgresMetaWebhookIngress {
             await client.query<{
               content_digest: string;
               route_digest: string;
+              payload: string;
             }>(
-              `SELECT content_digest,route_digest FROM servinexa_meta_webhook_inbox
+              `SELECT content_digest,route_digest,payload FROM servinexa_meta_webhook_inbox
                WHERE app_slot=$1 AND tenant_id=$2 AND application_id=$3 AND connection_id=$4 AND event_key=$5`,
               [...scope, eventKey],
             )
           ).rows[0];
           if (previous) {
             if (previous.content_digest !== digest)
+              fail(409, "META_REPLAY_CONFLICT");
+            const stored = parseJson(this.protection.open<string>(
+              "webhook-ingress.payload.v1:" + canonicalJson([...scope, eventKey]),
+              previous.payload,
+            )) as JsonObject;
+            if (stored.submitted_prices !== undefined &&
+              canonicalJson(stored.submitted_prices) !== canonicalJson(event.submittedPrices ?? null))
               fail(409, "META_REPLAY_CONFLICT");
             continue;
           }
@@ -336,6 +357,7 @@ export class PostgresMetaWebhookIngress {
               app_id: this.config.appId,
               account,
               record: parseJson(event.record),
+              ...(event.submittedPrices ? { submitted_prices: event.submittedPrices } : {}),
             }),
           );
           const reservation = await client.query(
