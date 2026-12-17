@@ -1,7 +1,8 @@
-import type {
-  CreatePayment,
-  PaymentAmount,
-  PaymentState,
+import {
+  isPaymentPhoneNumber,
+  type CreatePayment,
+  type PaymentAmount,
+  type PaymentState,
 } from "@servinexa/contracts";
 import { ControlRejected } from "./control-policy.js";
 
@@ -31,16 +32,17 @@ export function paymentInput(source: unknown): CreatePayment {
     "currency",
     "minor_unit_exponent",
     "confirmProviderCalls",
+    ...(input.retry_of === undefined ? [] : ["retry_of"]),
     ...(input.email === undefined ? [] : ["email"]),
   ];
   if (
     Object.keys(input).sort().join(",") !== keys.sort().join(",") ||
     input.confirmProviderCalls !== true ||
     !paymentId(input.request_id) ||
+    (input.retry_of !== undefined && !paymentId(input.retry_of)) ||
     !paymentOpaque(input.business_reference) ||
     !paymentOpaque(input.operator) ||
-    typeof input.account_number !== "string" ||
-    !/^\+?[1-9][0-9]{7,14}$(?![\s\S])/.test(input.account_number) ||
+    !isPaymentPhoneNumber(input.account_number) ||
     !paymentText(input.reason, 160) ||
     typeof input.amount_minor !== "string" ||
     !/^[1-9][0-9]{0,17}$(?![\s\S])/.test(input.amount_minor) ||

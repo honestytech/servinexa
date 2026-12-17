@@ -12,6 +12,7 @@ import {
   paymentInput,
   paymentOpaque,
   PaymentNotDispatched,
+  type PreparedPayment,
   type PaymentProvider,
   type ProviderPayment,
 } from "./payments.js";
@@ -44,6 +45,7 @@ export interface PaymentStore {
   claim(
     scope: PaymentScope,
     input: CreatePayment,
+    validate: (reference: string) => void,
   ): Promise<{ replay: boolean; record: PaymentRecord }>;
   finishCreate(
     scope: PaymentScope,
@@ -133,22 +135,18 @@ export class PaymentService {
       )
     )
       throw new ControlRejected(422, "PAYMENT_INPUT_INVALID");
-    const claimed = await this.store.claim(scope, input);
+    let prepared!: PreparedPayment;
+    const claimed = await this.store.claim(scope, input, (reference) => {
+      try {
+        prepared = scope.route.provider.prepare(input, reference);
+      } catch (error) {
+        if (error instanceof ControlRejected) throw error;
+        throw new ControlRejected(503, "PAYMENT_NOT_DISPATCHED");
+      }
+    });
     if (claimed.replay) return claimed.record.view;
     const record = claimed.record;
     let result: ProviderPayment | "unknown" | "not_sent";
-    let prepared;
-    try {
-      prepared = scope.route.provider.prepare(
-        record.input,
-        record.view.provider_reference,
-      );
-    } catch (error) {
-      await this.store.finishCreate(scope, record.view.id, "not_sent");
-      await this.store.authorize(actor, app);
-      if (error instanceof ControlRejected) throw error;
-      throw new ControlRejected(503, "PAYMENT_NOT_DISPATCHED");
-    }
     try {
       result = await scope.route.provider.create(
         prepared,

@@ -27,7 +27,12 @@ export function createPayments(
       return {
         tenant_id: connection.tenant_id,
         application_id: connection.application_id,
-        approved_at: connection.approved_at,
+        approved_at: Math.max(
+          connection.approved_at,
+          connection.mode === "servinexa_makuta"
+            ? configuration.makuta_account!.approved_at
+            : connection.approved_at,
+        ),
         binding: digest([
           provider.binding,
           connection.tenant_id,

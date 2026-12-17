@@ -56,8 +56,8 @@ Each route requires `uat_no_real_debit_confirmed: true`; native accounts require
 backed by actual provider confirmation, not flags to set speculatively.
 Approvals expire within 30 days. Expired or future approval windows block
 provider calls, not API startup or access to existing payment history.
-Allowed operators must individually support
-the requested **DEDUCT** fee arrangement. Do not approve OTP, QR or terminal
+Allowed operators must individually support the requested **DEDUCT** fee
+arrangement. Do not approve OTP, QR or terminal
 methods that require a customer interaction this integration does not implement.
 
 The native account can select one fixed `endpoint_profile`:
@@ -83,9 +83,11 @@ This guide does not authorize deployment or change the accepted enabled features
 
 ## Payment lifecycle and recovery
 
-Creation commits an encrypted, audited `unknown` record **before** dispatch.
+Provider input is validated before allocating a payment record or business
+reference. Creation commits an encrypted, audited `unknown` record **before**
+dispatch.
 An identical request ID/body only returns that record. A business reference is
-unique across routes within the tenant/application, preventing a routing change
+fenced across routes within the tenant/application, preventing a routing change
 from creating a second attempt for the same payment.
 Provider calls run outside database transactions. Authority is revalidated after
 OAuth and immediately before financial dispatch; results are journaled even if
@@ -107,6 +109,13 @@ QR payloads, OTPs, PAN, CVV and PIN are not displayed or retained.
 OAuth/authorization failure before a financial POST can establish `not_sent`.
 A timeout, lost response or malformed financial response remains `unknown`.
 **There is no automatic creation retry, including with the same reference.**
+Only a proven `not_sent` record offers a new, explicitly confirmed attempt:
+submit a fresh `request_id` and `retry_of` containing that record's ID, with
+the same business reference and route. The journal atomically transfers the
+business slot to the new attempt while preserving the original row, request
+replay and audit history. Stale, concurrent, cross-authority and uncertain
+attempts cannot release the business fence. Corrected inputs are revalidated
+and each new attempt counts against the existing resource limits.
 Do not generate a new business reference to bypass an unknown attempt.
 MAKUTA has not supplied a reference-lookup/idempotency contract. Obtain a
 candidate transaction ID through provider reconciliation, then explicitly
@@ -120,9 +129,9 @@ payments/application and 100 verification attempts/payment. The history endpoint
 returns 25 records/page, scoped accurate totals and authenticated keyset cursors.
 There is no automatic polling or retry worker.
 Replaying a running verification reports that it is still in progress.
-An expired or failed verification reports unavailable; an operator can then
-explicitly confirm a fresh verification request rather than receiving a stale
-payment state as a successful verification result.
+An expired, superseded or failed verification reports unavailable; an operator
+can then explicitly confirm a fresh verification request rather than receiving
+a stale payment state as a successful verification result.
 
 ## Merchant-owned API protocol
 
@@ -146,6 +155,11 @@ The configured exact HTTPS endpoint accepts `POST` with a Bearer credential:
 ```
 
 `email` is optional. `account_number` is a phone number, never a card number.
+Before storage or forwarding, both the server and form reject 13-15 digit
+Luhn-valid inputs, even with a leading `+`, as ambiguous/card-like. This is a
+conservative rejection policy, not proof that other input is a verified phone
+number; use another approved phone number rather than modifying digits to
+bypass it. Card details belong exclusively in approved provider-hosted checkout.
 The merchant API must preserve `reference` and prevent duplicate financial
 creation for it; Servinexa still never automatically repeats an unknown write.
 Authenticated `GET {endpoint}/{encoded-transaction-id}` verifies a known

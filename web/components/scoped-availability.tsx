@@ -110,6 +110,7 @@ const impact: Record<AvailabilityState, string> = {
 };
 
 const auditActionLabels: Record<string, string> = {
+  "payment.create.retry_requested": "UAT payment retry requested (previous request not sent)",
   "payment.create.fenced": "UAT payment request recorded",
   "payment.create.unknown":
     "UAT payment outcome uncertain — reconciliation required",

@@ -3,14 +3,15 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { makeStyles, tokens } from "@fluentui/react-components";
 import { ApiError, type ControlClient } from "@servinexa/api-client";
-import type {
-  CreatePayment,
-  PaymentAmount,
-  PaymentConnectionView,
-  PaymentPage,
-  PaymentStatus,
-  PaymentView,
-  VerifyPayment,
+import {
+  isPaymentPhoneNumber,
+  type CreatePayment,
+  type PaymentAmount,
+  type PaymentConnectionView,
+  type PaymentPage,
+  type PaymentStatus,
+  type PaymentView,
+  type VerifyPayment,
 } from "@servinexa/contracts";
 import {
   Badge,
@@ -111,6 +112,7 @@ function decimal(amount: PaymentAmount, fr: boolean): string {
 
 type Draft = {
   requestId: string;
+  retryOf?: string;
   reference: string;
   amount: string;
   currency: string;
@@ -129,6 +131,7 @@ export default function Payments(props: {
   appId: string;
   admin: boolean;
   active: boolean;
+  onActivityChange?: (active: boolean) => void;
 }) {
   return <PaymentSession key={props.appId} {...props} />;
 }
@@ -138,11 +141,13 @@ function PaymentSession({
   appId,
   admin,
   active,
+  onActivityChange,
 }: {
   client: ControlClient;
   appId: string;
   admin: boolean;
   active: boolean;
+  onActivityChange?: (active: boolean) => void;
 }) {
   const styles = useStyles();
   const id = useId();
@@ -169,6 +174,12 @@ function PaymentSession({
     | "copied"
     | "copy_failed"
     | "reference_exists"
+    | "input_invalid"
+    | "test_limit"
+    | "route_expired"
+    | "retry_unavailable"
+    | "invalid_email"
+    | "invalid_phone"
     | "verification_unavailable"
     | "verification_in_progress"
   >();
@@ -176,6 +187,7 @@ function PaymentSession({
   const generation = useRef(0);
   const historyGeneration = useRef(0);
   const sending = useRef(false);
+  const focusAdd = useRef(false);
   const connection = status?.connections.find((item) => item.id === selected);
   const path = `/payments/apps/${encodeURIComponent(appId)}`;
   const paymentPath = connection
@@ -183,11 +195,19 @@ function PaymentSession({
     : "";
   const expired = !!connection && connection.expires_at <= Date.now() / 1000;
   const canCall = admin && status?.enabled && !!connection && !expired;
+  const protectsExit =
+    !!draft || busy || !!confirmation || Object.keys(verifications).length > 0;
+
+  useEffect(() => {
+    onActivityChange?.(protectsExit);
+  }, [onActivityChange, protectsExit]);
+  useEffect(() => () => onActivityChange?.(false), [onActivityChange]);
 
   useEffect(() => {
     const current = ++generation.current;
     ++historyGeneration.current;
     sending.current = false;
+    focusAdd.current = false;
     setStatus(undefined);
     setSelected("");
     setPage(undefined);
@@ -244,6 +264,10 @@ function PaymentSession({
   useEffect(() => {
     if (draft && !draft.frozen)
       document.getElementById(`${id}-reference`)?.focus();
+    else if (!draft && focusAdd.current) {
+      focusAdd.current = false;
+      document.getElementById(`${id}-add`)?.focus();
+    }
   }, [draft?.requestId, draft?.frozen]);
 
   async function history(cursor?: string) {
@@ -286,7 +310,10 @@ function PaymentSession({
     )
       return;
     const command = confirmation;
-    const alreadyUncertain = !!draft?.frozen;
+    const alreadyUncertain =
+      command.kind === "create"
+        ? !!draft?.frozen
+        : !!verifications[command.payment.id];
     const current = generation.current;
     sending.current = true;
     setBusy(true);
@@ -333,18 +360,40 @@ function PaymentSession({
       }
     } catch (error) {
       if (current === generation.current) {
-        if (
-          command.kind === "create" &&
-          !alreadyUncertain &&
-          error instanceof ApiError &&
-          error.status === 409 &&
-          error.message === "PAYMENT_REFERENCE_EXISTS"
-        ) {
-          setDraft(
-            (previous) => previous && { ...previous, frozen: undefined },
-          );
+        const rejection =
+          error instanceof ApiError
+            ? error.status === 409 &&
+              error.message === "PAYMENT_REFERENCE_EXISTS" &&
+              command.kind === "create"
+              ? "reference_exists"
+              : error.status === 409 &&
+                  error.message === "PAYMENT_RETRY_UNAVAILABLE" &&
+                  command.kind === "create"
+                ? "retry_unavailable"
+                : error.status === 422 &&
+                    error.message === "PAYMENT_INPUT_INVALID"
+                  ? "input_invalid"
+                  : error.status === 429 &&
+                      error.message === "PAYMENT_TEST_LIMIT"
+                    ? "test_limit"
+                    : error.status === 403 &&
+                        error.message === "PAYMENT_ROUTE_EXPIRED"
+                      ? "route_expired"
+                      : undefined
+            : undefined;
+        if (!alreadyUncertain && rejection) {
+          if (command.kind === "create")
+            setDraft(
+              (previous) => previous && { ...previous, frozen: undefined },
+            );
+          else
+            setVerifications((previous) => {
+              const next = { ...previous };
+              delete next[command.payment.id];
+              return next;
+            });
           setConfirmation(undefined);
-          setNotice("reference_exists");
+          setNotice(rejection);
         } else if (
           command.kind === "verify" &&
           error instanceof ApiError &&
@@ -390,6 +439,30 @@ function PaymentSession({
           "API du marchand (sans identifiants MAKUTA du client)",
         );
   const messages = {
+    input_invalid: text(
+      "This request was rejected before contacting the provider. Correct the test inputs and review again, or cancel.",
+      "Cette demande a été rejetée avant tout contact avec le prestataire. Corrigez les données de test et examinez-la à nouveau, ou annulez.",
+    ),
+    test_limit: text(
+      "The UAT test limit was reached before a provider call. Wait for the limit to reset before reviewing again, or cancel.",
+      "La limite de tests UAT a été atteinte avant tout appel au prestataire. Attendez sa réinitialisation avant un nouvel examen, ou annulez.",
+    ),
+    route_expired: text(
+      "UAT approval expired before a provider call. Cancel and ask the workspace operator to renew the route before testing again.",
+      "L’approbation UAT a expiré avant tout appel au prestataire. Annulez et demandez à l’opérateur de l’espace de renouveler la connexion avant un nouveau test.",
+    ),
+    retry_unavailable: text(
+      "This retry was rejected before a provider call. The original payment is no longer eligible. Cancel, refresh history and reconcile the existing payment; do not create a replacement.",
+      "Ce nouvel essai a été rejeté avant tout appel au prestataire. Le paiement d’origine n’est plus admissible. Annulez, actualisez l’historique et rapprochez le paiement existant ; ne créez pas de remplacement.",
+    ),
+    invalid_email: text(
+      "Enter a valid test email with a dotted domain, for example user@example.test.",
+      "Saisissez un e-mail de test valide avec un domaine contenant un point, par exemple user@example.test.",
+    ),
+    invalid_phone: text(
+      "Enter a valid approved test phone number. Ambiguous card-like numbers, PANs, card numbers and PINs are not allowed.",
+      "Saisissez un téléphone de test approuvé valide. Les numéros ambigus ressemblant à une carte, les PAN, les numéros de carte et les codes PIN sont interdits.",
+    ),
     reference_exists: text(
       "This business reference already belongs to a payment. This new request was not sent. Inspect history; edit the reference only for a genuinely different payment, or cancel.",
       "Cette référence métier appartient déjà à un paiement. Cette nouvelle demande n’a pas été envoyée. Consultez l’historique ; modifiez la référence uniquement pour un paiement réellement différent, ou annulez.",
@@ -571,6 +644,13 @@ function PaymentSession({
               </Button>
               {draft && (
                 <form
+                  onInvalidCapture={(event) => {
+                    if (
+                      event.target instanceof HTMLInputElement &&
+                      event.target.id === `${id}-email`
+                    )
+                      setNotice("invalid_email");
+                  }}
                   onSubmit={(event) => {
                     event.preventDefault();
                     if (!canCall || busy || draft.frozen) return;
@@ -584,11 +664,23 @@ function PaymentSession({
                       setNotice("invalid");
                       return;
                     }
+                    if (
+                      draft.email &&
+                      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(draft.email)
+                    ) {
+                      setNotice("invalid_email");
+                      return;
+                    }
+                    if (!isPaymentPhoneNumber(draft.phone)) {
+                      setNotice("invalid_phone");
+                      return;
+                    }
                     setNotice(undefined);
                     setConfirmation({
                       kind: "create",
                       body: {
                         request_id: draft.requestId,
+                        ...(draft.retryOf ? { retry_of: draft.retryOf } : {}),
                         business_reference: draft.reference,
                         amount_minor: minor,
                         currency: currency.code,
@@ -607,14 +699,28 @@ function PaymentSession({
                     disabled={!canCall || busy || !!draft.frozen}
                   >
                     <legend>
-                      {text("New UAT payment", "Nouveau paiement UAT")}
+                      {draft.retryOf
+                        ? text(
+                            "Retry proven-not-sent UAT payment",
+                            "Réessayer un paiement UAT dont le non-envoi est confirmé",
+                          )
+                        : text("New UAT payment", "Nouveau paiement UAT")}
                     </legend>
+                    {draft.retryOf && (
+                      <p>
+                        {text(
+                          "This is a new request for a proven-not-sent payment. Original history is retained. The business reference is fixed; enter the phone number and reason again.",
+                          "Ceci est une nouvelle demande pour un paiement dont le non-envoi est confirmé. L’historique d’origine est conservé. La référence métier est fixe ; saisissez à nouveau le téléphone et le motif.",
+                        )}
+                      </p>
+                    )}
                     <Label htmlFor={`${id}-reference`}>
                       {text("Business reference", "Référence métier")}
                     </Label>
                     <Input
                       id={`${id}-reference`}
                       required
+                      readOnly={!!draft.retryOf}
                       maxLength={128}
                       pattern={"[A-Za-z0-9][A-Za-z0-9_.:\\-]*"}
                       value={draft.reference}
@@ -693,12 +799,20 @@ function PaymentSession({
                       required
                       maxLength={16}
                       pattern="\+?[1-9][0-9]{7,14}"
+                      aria-invalid={notice === "invalid_phone"}
+                      aria-describedby={`${id}-phone-help`}
                       autoComplete="off"
                       value={draft.phone}
                       onChange={(event) =>
                         setDraft({ ...draft, phone: event.target.value })
                       }
                     />
+                    <p id={`${id}-phone-help`}>
+                      {text(
+                        "Use only an approved test phone number. Ambiguous 13–15 digit card-like numbers are rejected. Never enter card numbers, PANs or PINs.",
+                        "Utilisez uniquement un téléphone de test approuvé. Les numéros ambigus de 13 à 15 chiffres ressemblant à une carte sont refusés. Ne saisissez jamais de numéro de carte, de PAN ou de code PIN.",
+                      )}
+                    </p>
                     <Label htmlFor={`${id}-reason`}>
                       {text("Payment reason", "Motif du paiement")}
                     </Label>
@@ -724,6 +838,9 @@ function PaymentSession({
                     <Input
                       id={`${id}-email`}
                       type="email"
+                      pattern={"[^\\s@]+@[^\\s@]+\\.[^\\s@]+"}
+                      title={messages.invalid_email}
+                      aria-invalid={notice === "invalid_email"}
                       required={
                         connection.mode === "servinexa_makuta" &&
                         draft.operator === "DRC_VISA_CNP"
@@ -757,9 +874,9 @@ function PaymentSession({
                       type="button"
                       disabled={busy}
                       onClick={() => {
+                        focusAdd.current = true;
                         setDraft(undefined);
                         setNotice(undefined);
-                        document.getElementById(`${id}-add`)?.focus();
                       }}
                     >
                       {text("Cancel payment", "Annuler le paiement")}
@@ -776,6 +893,15 @@ function PaymentSession({
                       {text("Request ID: ", "Identifiant de demande : ")}
                       <code>{draft.requestId}</code>
                     </p>
+                    {draft.retryOf && (
+                      <p>
+                        {text(
+                          "Original payment ID: ",
+                          "Identifiant du paiement d’origine : ",
+                        )}
+                        <code>{draft.retryOf}</code>
+                      </p>
+                    )}
                     <Button
                       type="button"
                       onClick={() => void copy(draft.requestId)}
@@ -792,15 +918,9 @@ function PaymentSession({
                 <MessageBar
                   role="status"
                   intent={
-                    [
-                      "uncertain",
-                      "invalid",
-                      "reference_exists",
-                      "verification_unavailable",
-                      "verification_in_progress",
-                    ].includes(notice)
-                      ? "warning"
-                      : "info"
+                    ["copied", "copy_failed", "recorded"].includes(notice)
+                      ? "info"
+                      : "warning"
                   }
                 >
                   {messages[notice]}
@@ -875,7 +995,37 @@ function PaymentSession({
                   canCall={!!canCall && !busy && !draft}
                   verificationRequest={verifications[payment.id]}
                   onCopy={copy}
+                  onRetry={() => {
+                    if (
+                      !canCall ||
+                      busy ||
+                      draft ||
+                      confirmation ||
+                      payment.state !== "not_sent" ||
+                      payment.connection_id !== connection.id
+                    )
+                      return;
+                    setNotice(undefined);
+                    setDraft({
+                      requestId: crypto.randomUUID().replaceAll("-", ""),
+                      retryOf: payment.id,
+                      reference: payment.business_reference,
+                      amount: decimal(payment, fr),
+                      currency: payment.currency,
+                      operator: payment.operator,
+                      phone: "",
+                      reason: "",
+                      email: "",
+                    });
+                  }}
                   onVerify={(candidate) => {
+                    if (
+                      payment.state === "not_sent" ||
+                      (candidate &&
+                        payment.provider_transaction_id &&
+                        candidate !== payment.provider_transaction_id)
+                    )
+                      return;
                     const pending = verifications[payment.id];
                     setNotice(pending ? "uncertain" : undefined);
                     setConfirmation({
@@ -975,6 +1125,7 @@ function PaymentRecord({
   canCall,
   verificationRequest,
   onCopy,
+  onRetry,
   onVerify,
 }: {
   payment: PaymentView;
@@ -982,6 +1133,7 @@ function PaymentRecord({
   canCall: boolean;
   verificationRequest?: VerifyPayment;
   onCopy: (value: string) => Promise<void>;
+  onRetry: () => void;
   onVerify: (candidate?: string) => void;
 }) {
   const styles = useStyles();
@@ -992,6 +1144,11 @@ function PaymentRecord({
   const recoveryCandidate = verificationRequest
     ? (verificationRequest.provider_transaction_id ?? "")
     : candidate;
+  const candidateMismatch =
+    !!payment.provider_transaction_id &&
+    !!recoveryCandidate &&
+    recoveryCandidate !== payment.provider_transaction_id;
+  const canVerify = canCall && payment.state !== "not_sent";
   const id = useId();
   const state = {
     unknown: text(
@@ -1054,7 +1211,7 @@ function PaymentRecord({
         )}
         <Button
           type="button"
-          disabled={!canCall || !payment.provider_transaction_id}
+          disabled={!canVerify || !payment.provider_transaction_id}
           onClick={() => onVerify()}
           aria-label={`${text("Verify status with provider", "Vérifier le statut auprès du prestataire")} · ${payment.business_reference}`}
         >
@@ -1063,12 +1220,30 @@ function PaymentRecord({
             "Vérifier le statut auprès du prestataire",
           )}
         </Button>
+        {payment.state === "not_sent" && (
+          <Button
+            type="button"
+            disabled={!canCall}
+            onClick={onRetry}
+            aria-label={`${text("Retry not-sent payment", "Réessayer le paiement non envoyé")} · ${payment.business_reference}`}
+          >
+            {text("Retry not-sent payment", "Réessayer le paiement non envoyé")}
+          </Button>
+        )}
       </div>
-      {!payment.provider_transaction_id && (
+      {!payment.provider_transaction_id && payment.state !== "not_sent" && (
         <p>
           {text(
             "No provider transaction ID is recorded. Ordinary verification is unavailable; use manual transaction recovery with an independently obtained candidate ID.",
             "Aucun identifiant de transaction du prestataire n’est enregistré. La vérification ordinaire est indisponible ; utilisez la récupération manuelle avec un identifiant candidat obtenu indépendamment.",
+          )}
+        </p>
+      )}
+      {payment.state === "not_sent" && (
+        <p>
+          {text(
+            "This payment was not dispatched. Verification is unavailable. Retry opens a new request for review and confirmation; it never resends automatically.",
+            "Ce paiement n’a pas été envoyé. La vérification est indisponible. Réessayer ouvre une nouvelle demande à examiner et confirmer ; aucun renvoi automatique.",
           )}
         </p>
       )}
@@ -1101,15 +1276,26 @@ function PaymentRecord({
         </Label>
         <Input
           id={`${id}-candidate`}
-          disabled={!canCall || !!verificationRequest}
+          disabled={!canVerify || !!verificationRequest}
+          aria-invalid={candidateMismatch}
+          aria-describedby={candidateMismatch ? `${id}-mismatch` : undefined}
           maxLength={128}
           value={recoveryCandidate}
           onChange={(event) => setCandidate(event.target.value)}
         />
+        {candidateMismatch && (
+          <p id={`${id}-mismatch`}>
+            {text(
+              "A transaction ID is already recorded. Manual recovery must match that ID; use ordinary Verify instead.",
+              "Un identifiant de transaction est déjà enregistré. La récupération manuelle doit correspondre à cet identifiant ; utilisez plutôt la vérification ordinaire.",
+            )}
+          </p>
+        )}
         <Button
           type="button"
           disabled={
-            !canCall ||
+            !canVerify ||
+            candidateMismatch ||
             !/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/.test(recoveryCandidate)
           }
           onClick={() => onVerify(recoveryCandidate)}

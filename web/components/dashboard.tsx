@@ -205,6 +205,7 @@ export default function Dashboard({
     setRealApiOpen(false);
   }, [application?.id]);
   const [settingsDirty, setSettingsDirty] = useState(false);
+  const [paymentActivity, setPaymentActivity] = useState(false);
   const editHistory = useEditHistory<{
     menu: MenuConfig | null;
     experience: ExperienceDocument | null;
@@ -326,6 +327,7 @@ export default function Dashboard({
     dirty ||
     hasJsonErrors ||
     settingsDirty ||
+    paymentActivity ||
     (!!draftTitle && !currentDraft) ||
     !!proposal ||
     !!instruction ||
@@ -465,6 +467,7 @@ export default function Dashboard({
     setQuestion("");
     setDirty(false);
     setSettingsDirty(false);
+    setPaymentActivity(false);
     setDraftId("");
     setDraftTitle("");
     setPublishOpen(false);
@@ -2464,6 +2467,7 @@ export default function Dashboard({
                     {environment === "sandbox" && (
                       <Payments
                         client={api.control}
+                        onActivityChange={setPaymentActivity}
                         appId={application.id}
                         admin={identity?.role === "admin" && editable && !busy}
                         active={page === "integrations"}

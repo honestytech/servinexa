@@ -8,12 +8,37 @@ export interface PaymentAmount {
 }
 export interface CreatePayment extends PaymentAmount {
   request_id: string;
+  retry_of?: string;
   business_reference: string;
   operator: string;
   account_number: string;
   reason: string;
   email?: string;
   confirmProviderCalls: true;
+}
+export function isPaymentPhoneNumber(value: unknown): value is string {
+  if (
+    typeof value !== "string" ||
+    !/^\+?[1-9][0-9]{7,14}$(?![\s\S])/.test(value)
+  )
+    return false;
+  const digits = value.replace(/^\+/, "");
+  if (digits.length < 13) return true;
+  // A leading "+" must not let ambiguous card-like input bypass the no-PAN boundary.
+  let checksum = 0;
+  for (
+    let index = digits.length - 1, double = false;
+    index >= 0;
+    index--, double = !double
+  ) {
+    let digit = Number(digits[index]);
+    if (double) {
+      digit *= 2;
+      if (digit > 9) digit -= 9;
+    }
+    checksum += digit;
+  }
+  return checksum % 10 !== 0;
 }
 export type PaymentState =
   "unknown" | "not_sent" | "pending" | "paid" | "failed";

@@ -353,4 +353,18 @@ describe("generic exact monetary inputs", () => {
       paymentInput({ ...input(), account_number: "4111111111111111" }),
     ).toThrow();
   });
+  it.each(["378282246310005", "+378282246310005", "4222222222222"])(
+    "rejects card-like synthetic phone input %s",
+    (account_number) => {
+      expect(() => paymentInput({ ...input(), account_number })).toThrow();
+    },
+  );
+  it.each(["+243810000000", "243810000000", "+33123456789", "378282246310004"])(
+    "accepts phone input outside the conservative card-like policy: %s",
+    (account_number) => {
+      expect(paymentInput({ ...input(), account_number }).account_number).toBe(
+        account_number,
+      );
+    },
+  );
 });

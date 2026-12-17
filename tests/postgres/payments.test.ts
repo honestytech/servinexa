@@ -226,6 +226,7 @@ describe("owned durable payment journal", () => {
     const claim = await store.claim(
       { actor: developer(), application_id: app, route },
       request,
+      () => {},
     );
     expect(claim.record.view.state).toBe("unknown");
     expect(
@@ -247,6 +248,202 @@ describe("owned durable payment journal", () => {
     expect(
       (await service.create(developer(), app, connection, input())).state,
     ).toBe("pending");
+  });
+  it("allows only a fresh confirmed retry of the latest proven-not-sent attempt and retains both request fences", async () => {
+    vi.mocked(provider.create).mockRejectedValueOnce(
+      new PaymentNotDispatched(),
+    );
+    const request = input();
+    const original = await service.create(
+      developer(),
+      app,
+      connection,
+      request,
+    );
+    await expect(
+      service.create(developer(), app, connection, {
+        ...request,
+        request_id: id(),
+      }),
+    ).rejects.toMatchObject({ code: "PAYMENT_REFERENCE_EXISTS" });
+    const retry = {
+      ...request,
+      request_id: id(),
+      retry_of: original.id,
+      reason: "Corrected synthetic request",
+    };
+    await expect(
+      service.create(developer(), app, connection, {
+        ...retry,
+        confirmProviderCalls: false,
+      }),
+    ).rejects.toMatchObject({ code: "PAYMENT_INPUT_INVALID" });
+    const next = await service.create(developer(), app, connection, retry);
+    expect(next.state).toBe("pending");
+    expect(next.id).not.toBe(original.id);
+    expect(next.provider_reference).not.toBe(original.provider_reference);
+    expect(await service.create(developer(), app, connection, request)).toEqual(
+      original,
+    );
+    expect(await service.create(developer(), app, connection, retry)).toEqual(
+      next,
+    );
+    await expect(
+      service.create(developer(), app, connection, {
+        ...retry,
+        request_id: id(),
+      }),
+    ).rejects.toMatchObject({ code: "PAYMENT_RETRY_UNAVAILABLE" });
+    await expect(
+      service.verify(developer(), app, connection, original.id, {
+        request_id: id(),
+        confirmProviderCalls: true,
+        provider_transaction_id: "synthetic-candidate",
+      }),
+    ).rejects.toMatchObject({ code: "PAYMENT_NOT_DISPATCHED" });
+    expect(provider.create).toHaveBeenCalledTimes(2);
+    expect(provider.prepare).toHaveBeenCalledTimes(2);
+    expect(provider.verify).not.toHaveBeenCalled();
+    expect((await service.page(developer(), app, connection)).total).toBe(2);
+    const audit = (
+      await pool.query("SELECT document FROM studio_audit")
+    ).rows.map((row) => JSON.parse(row.document).action);
+    expect(audit).toContain("payment.create.retry_requested");
+  });
+  it.each(["unknown", "pending", "paid", "failed"] as const)(
+    "never releases a %s business fence through retry_of",
+    async (state) => {
+      if (state === "unknown")
+        vi.mocked(provider.create).mockRejectedValueOnce(
+          new Error("synthetic uncertain write"),
+        );
+      const request = input();
+      const payment = await service.create(
+        developer(),
+        app,
+        connection,
+        request,
+      );
+      if (state === "paid" || state === "failed") {
+        vi.mocked(provider.verify).mockImplementationOnce(
+          async (transaction, _input, _reference, authorize) => {
+            await authorize();
+            return { ...created(), id: transaction, state };
+          },
+        );
+        await service.verify(developer(), app, connection, payment.id, {
+          request_id: id(),
+          confirmProviderCalls: true,
+        });
+      }
+      await expect(
+        service.create(developer(), app, connection, {
+          ...request,
+          request_id: id(),
+          retry_of: payment.id,
+        }),
+      ).rejects.toMatchObject({ code: "PAYMENT_RETRY_UNAVAILABLE" });
+      expect(provider.create).toHaveBeenCalledTimes(1);
+      expect((await service.page(developer(), app, connection)).total).toBe(1);
+    },
+  );
+  it("fences concurrent retries and rejects stale or cross-authority retry targets", async () => {
+    vi.mocked(provider.create).mockRejectedValueOnce(
+      new PaymentNotDispatched(),
+    );
+    const request = input();
+    const original = await service.create(
+      developer(),
+      app,
+      connection,
+      request,
+    );
+    const retry = { ...request, request_id: id(), retry_of: original.id };
+    const changed = new PaymentService(
+      store,
+      [{ ...route, binding: "f".repeat(64) }],
+      () => now,
+    );
+    await expect(
+      changed.create(developer(), app, connection, retry),
+    ).rejects.toMatchObject({
+      code: "PAYMENT_RETRY_UNAVAILABLE",
+    });
+    await expect(
+      service.create(developer(), app, connection, {
+        ...retry,
+        business_reference: "different-reference",
+      }),
+    ).rejects.toMatchObject({ code: "PAYMENT_RETRY_UNAVAILABLE" });
+    let release!: () => void, entered!: () => void;
+    const waiting = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const started = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    vi.mocked(provider.create).mockImplementationOnce(
+      async (_prepared, _input, _reference, authorize) => {
+        await authorize();
+        entered();
+        await waiting;
+        return created();
+      },
+    );
+    const first = service.create(developer(), app, connection, retry);
+    await started;
+    try {
+      await expect(
+        service.create(developer(), app, connection, {
+          ...retry,
+          request_id: id(),
+        }),
+      ).rejects.toMatchObject({ code: "PAYMENT_RETRY_UNAVAILABLE" });
+      expect(
+        (await service.create(developer(), app, connection, request)).state,
+      ).toBe("not_sent");
+      expect(provider.create).toHaveBeenCalledTimes(2);
+    } finally {
+      release();
+      await first;
+    }
+  });
+  it.each(["378282246310005", "+4222222222222"])(
+    "rejects synthetic card-like phone %s before persistence or preparation",
+    async (account_number) => {
+      await expect(
+        service.create(developer(), app, connection, {
+          ...input(),
+          account_number,
+        }),
+      ).rejects.toMatchObject({ code: "PAYMENT_INPUT_INVALID" });
+      expect(provider.prepare).not.toHaveBeenCalled();
+      expect(provider.create).not.toHaveBeenCalled();
+      expect((await service.page(developer(), app, connection)).total).toBe(0);
+    },
+  );
+  it("does not accept an altered state column as proof that an unknown write was not sent", async () => {
+    vi.mocked(provider.create).mockRejectedValueOnce(
+      new Error("synthetic uncertain write"),
+    );
+    const request = input();
+    const payment = await service.create(developer(), app, connection, request);
+    await pool.query(
+      "UPDATE servinexa_payments SET state='not_sent' WHERE id=$1",
+      [payment.id],
+    );
+    await expect(
+      service.create(developer(), app, connection, {
+        ...request,
+        request_id: id(),
+        retry_of: payment.id,
+      }),
+    ).rejects.toMatchObject({ code: "PAYMENT_RECORD_INVALID" });
+    expect(provider.create).toHaveBeenCalledTimes(1);
+    expect(
+      (await pool.query("SELECT count(*)::integer n FROM servinexa_payments"))
+        .rows[0].n,
+    ).toBe(1);
   });
   it("recovers unknown transactions by explicit verified ID, not callback hints", async () => {
     vi.mocked(provider.create).mockRejectedValue(
@@ -488,17 +685,83 @@ describe("owned durable payment journal", () => {
     ).toBe("paid");
     expect(provider.verify).toHaveBeenCalledTimes(1);
   });
-  it("retains a provider-specific preparation validation error without dispatching", async () => {
+  it("reports a superseded verification as unavailable instead of claiming its discarded result was recorded", async () => {
+    const payment = await service.create(developer(), app, connection, input());
+    let release!: () => void, entered!: () => void;
+    const waiting = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const started = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    vi.mocked(provider.verify)
+      .mockImplementationOnce(
+        async (transaction, _input, _reference, authorize) => {
+          await authorize();
+          entered();
+          await waiting;
+          return { ...created(), id: transaction, state: "paid" };
+        },
+      )
+      .mockImplementationOnce(
+        async (transaction, _input, _reference, authorize) => {
+          await authorize();
+          return { ...created(), id: transaction, state: "pending" };
+        },
+      );
+    const request = { request_id: id(), confirmProviderCalls: true };
+    const older = service.verify(
+      developer(),
+      app,
+      connection,
+      payment.id,
+      request,
+    );
+    const unavailable = expect(older).rejects.toMatchObject({
+      status: 503,
+      code: "PAYMENT_VERIFICATION_UNAVAILABLE",
+    });
+    await started;
+    now += 31;
+    try {
+      expect(
+        (
+          await service.verify(developer(), app, connection, payment.id, {
+            ...request,
+            request_id: id(),
+          })
+        ).state,
+      ).toBe("pending");
+    } finally {
+      release();
+      await unavailable;
+    }
+    await expect(
+      service.verify(developer(), app, connection, payment.id, request),
+    ).rejects.toMatchObject({ code: "PAYMENT_VERIFICATION_UNAVAILABLE" });
+    expect(
+      (await service.page(developer(), app, connection)).items[0]?.state,
+    ).toBe("pending");
+    expect(provider.verify).toHaveBeenCalledTimes(2);
+  });
+  it("validates provider input before claiming so a correction can reuse its business reference", async () => {
+    const request = input();
     vi.mocked(provider.prepare).mockImplementationOnce(() => {
       throw new ControlRejected(422, "PAYMENT_INPUT_INVALID");
     });
     await expect(
-      service.create(developer(), app, connection, input()),
+      service.create(developer(), app, connection, request),
     ).rejects.toMatchObject({ status: 422, code: "PAYMENT_INPUT_INVALID" });
     expect(provider.create).not.toHaveBeenCalled();
+    expect((await service.page(developer(), app, connection)).total).toBe(0);
     expect(
-      (await service.page(developer(), app, connection)).items[0]?.state,
-    ).toBe("not_sent");
+      (
+        await service.create(developer(), app, connection, {
+          ...request,
+          email: "corrected@example.test",
+        })
+      ).state,
+    ).toBe("pending");
   });
   it("scopes stable keyset pagination and keeps the original schema/key identity", async () => {
     for (let n = 0; n < 27; n++) {

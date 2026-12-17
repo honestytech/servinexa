@@ -24,6 +24,7 @@ interface PaymentRow extends QueryResultRow {
   request_id: string;
   request_digest: string;
   binding: string;
+  provider_id_hash: string | null;
   state: PaymentView["state"];
   payload: Buffer;
   callback_received: boolean;
@@ -234,7 +235,11 @@ export class PostgresPayments implements PaymentStore {
       },
     );
   }
-  async claim(scope: PaymentScope, input: CreatePayment) {
+  async claim(
+    scope: PaymentScope,
+    input: CreatePayment,
+    validate: (reference: string) => void,
+  ) {
     return this.authorized(
       scope.actor,
       scope.application_id,
@@ -266,18 +271,58 @@ export class PostgresPayments implements PaymentStore {
           ...this.keys(scope),
           input.business_reference,
         ]);
-        if (
-          (
-            await client.query(
-              `SELECT id FROM servinexa_payments
-        WHERE tenant_id=$1 AND application_id=$2 AND business_hash=$3`,
-              [...this.keys(scope), businessHash],
-            )
-          ).rowCount
-        )
+        const existing = (
+          await client.query<PaymentRow>(
+            `SELECT * FROM servinexa_payments
+        WHERE tenant_id=$1 AND application_id=$2 AND business_hash=$3 FOR UPDATE`,
+            [...this.keys(scope), businessHash],
+          )
+        ).rows[0];
+        if (input.retry_of !== undefined) {
+          if (
+            !existing ||
+            existing.id !== input.retry_of ||
+            existing.connection_id !== scope.route.view.id ||
+            existing.binding !== scope.route.binding ||
+            existing.state !== "not_sent" ||
+            existing.provider_id_hash !== null ||
+            existing.check_claim !== null
+          )
+            throw new ControlRejected(409, "PAYMENT_RETRY_UNAVAILABLE");
+          const prior = this.record(scope, existing);
+          if (
+            prior.input.business_reference !== input.business_reference ||
+            prior.view.business_reference !== input.business_reference ||
+            prior.view.provider_transaction_id !== null
+          )
+            throw new ControlRejected(409, "PAYMENT_RETRY_UNAVAILABLE");
+        } else if (existing)
           throw new ControlRejected(409, "PAYMENT_REFERENCE_EXISTS");
-        await this.budget(client, scope, true);
         const id = identifier();
+        validate(id);
+        await this.budget(client, scope, true);
+        if (existing) {
+          // Retain the old request fence; only its proven-not-sent business slot moves.
+          await client.query(
+            `UPDATE servinexa_payments SET business_hash=$4
+        WHERE tenant_id=$1 AND application_id=$2 AND id=$3`,
+            [
+              ...this.keys(scope),
+              existing.id,
+              this.protection.hash([
+                "not-sent-attempt",
+                ...this.keys(scope),
+                existing.id,
+              ]),
+            ],
+          );
+          await this.audit(
+            client,
+            scope,
+            existing.id,
+            "payment.create.retry_requested",
+          );
+        }
         const record: PaymentRecord = {
           input,
           view: {
@@ -399,6 +444,8 @@ export class PostgresPayments implements PaymentStore {
       async (client) => {
         const row = await this.row(client, scope, id),
           record = this.record(scope, row);
+        if (row.state === "not_sent")
+          throw new ControlRejected(409, "PAYMENT_NOT_DISPATCHED");
         const providerId = candidate ?? record.view.provider_transaction_id;
         if (!providerId)
           throw new ControlRejected(409, "PAYMENT_TRANSACTION_ID_REQUIRED");
@@ -475,7 +522,8 @@ export class PostgresPayments implements PaymentStore {
     return this.transaction(async (client) => {
       const row = await this.row(client, scope, id),
         record = this.record(scope, row);
-      if (row.check_claim !== request) return record.view;
+      if (row.check_claim !== request)
+        throw new ControlRejected(503, "PAYMENT_VERIFICATION_UNAVAILABLE");
       if (result) {
         if (
           record.view.provider_transaction_id &&

@@ -1,5 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import type { PaymentView } from "@servinexa/contracts";
 
 const app = {
   id: "synthetic-uat-app",
@@ -35,7 +36,7 @@ const connection = {
   currencies: [{ code: "USD", minor_unit_exponent: 2 }],
   expires_at: 4000000000,
 };
-const payment = {
+const payment: PaymentView = {
   id: "a".repeat(32),
   connection_id: connection.id,
   mode: "servinexa_makuta",
@@ -59,7 +60,12 @@ const pageOf = (items: unknown[]) => ({
   offset: 0,
 });
 
-async function open(page: Page, role = "admin", environment = "sandbox") {
+async function open(
+  page: Page,
+  role = "admin",
+  environment = "sandbox",
+  record: Partial<typeof payment> = {},
+) {
   const writes: string[] = [];
   const paymentReads: string[] = [];
   const application = { ...app, environment };
@@ -124,7 +130,11 @@ async function open(page: Page, role = "admin", environment = "sandbox") {
         ],
       };
     else if (path.endsWith("/payments"))
-      response = { items: [payment], total: 5, next_cursor: null };
+      response = {
+        items: [{ ...payment, ...record }],
+        total: 5,
+        next_cursor: null,
+      };
     else
       return route.fulfill({
         status: 404,
@@ -186,6 +196,203 @@ async function audit(page: Page, panel: Locator) {
     })),
   ).toEqual([]);
 }
+
+async function guardedUnload(page: Page) {
+  return page.evaluate(() => {
+    const event = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(event);
+    return event.defaultPrevented;
+  });
+}
+
+test("payment drafts, in-flight calls and uncertainty guard app exit; history and cancelled drafts do not", async ({
+  page,
+}) => {
+  const { panel, writes } = await open(page, "admin", "sandbox", {
+    provider_transaction_id: "recorded-transaction",
+  });
+  expect(await guardedUnload(page)).toBe(false);
+  await panel.getByText("Payment technical details", { exact: true }).click();
+  expect(await guardedUnload(page)).toBe(false);
+  await panel.getByText("Manual transaction recovery", { exact: true }).click();
+  await panel
+    .getByLabel("Candidate provider transaction ID", { exact: true })
+    .fill("different-transaction");
+  await expect(
+    panel.getByRole("button", {
+      name: "Review manual recovery for Synthetic-UAT-Order",
+      exact: true,
+    }),
+  ).toBeDisabled();
+  await audit(page, panel);
+  await panel
+    .getByRole("button", {
+      name: "Verify status with provider · Synthetic-UAT-Order",
+      exact: true,
+    })
+    .click();
+  await expect(page.getByRole("dialog")).not.toContainText(
+    "different-transaction",
+  );
+  await page.keyboard.press("Escape");
+  expect(writes).toEqual([]);
+  await panel
+    .getByRole("button", { name: "Add UAT payment", exact: true })
+    .click();
+  await expect.poll(() => guardedUnload(page)).toBe(true);
+  page.once("dialog", (dialog) => dialog.dismiss());
+  await page
+    .getByRole("combobox", { name: "Environment", exact: true })
+    .selectOption("production");
+  await expect(
+    page.getByRole("combobox", { name: "Environment", exact: true }),
+  ).toHaveValue("sandbox");
+  await expect(
+    panel.getByLabel("Business reference", { exact: true }),
+  ).toBeVisible();
+  await panel
+    .getByRole("button", { name: "Cancel payment", exact: true })
+    .click();
+  await expect(
+    panel.getByRole("button", { name: "Add UAT payment", exact: true }),
+  ).toBeFocused();
+  await expect.poll(() => guardedUnload(page)).toBe(false);
+  await panel
+    .getByRole("button", { name: "Add UAT payment", exact: true })
+    .click();
+  await panel
+    .getByLabel("Business reference", { exact: true })
+    .fill("Synthetic-In-Flight");
+  await panel
+    .getByLabel("Amount (decimal, no grouping)", { exact: true })
+    .fill("1.23");
+  await panel
+    .getByLabel("Test phone number (not a card number / PAN or PIN)", {
+      exact: true,
+    })
+    .fill("+15555550123");
+  await panel
+    .getByLabel("Payment reason", { exact: true })
+    .fill("Synthetic guard regression");
+  let release!: () => void;
+  const held = new Promise<void>((done) => {
+    release = done;
+  });
+  await page.route(
+    "**/servinexa-api/control/api/payments/**/payments",
+    async (route) => {
+      if (route.request().method() !== "POST") return route.fallback();
+      await held;
+      await route.fulfill({
+        status: 503,
+        json: { error: "SYNTHETIC_UNCERTAIN_WRITE" },
+      });
+    },
+  );
+  await panel
+    .getByRole("button", { name: "Review UAT payment", exact: true })
+    .click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Confirm provider call", exact: true })
+    .click();
+  await expect(
+    page
+      .getByRole("dialog")
+      .getByRole("button", { name: "Confirm provider call", exact: true }),
+  ).toBeDisabled();
+  expect(await guardedUnload(page)).toBe(true);
+  release();
+  await expect(
+    panel.getByRole("button", { name: "Reconcile same request", exact: true }),
+  ).toBeEnabled();
+  expect(await guardedUnload(page)).toBe(true);
+  await audit(page, panel);
+});
+
+test("proven-not-sent Retry preserves its reference and validates test phone/email before any new call", async ({
+  page,
+}) => {
+  const { panel, writes } = await open(page, "admin", "sandbox", {
+    state: "not_sent",
+  });
+  await panel.getByText("Manual transaction recovery", { exact: true }).click();
+  await expect(
+    panel.getByLabel("Candidate provider transaction ID", { exact: true }),
+  ).toBeDisabled();
+  await panel
+    .getByRole("button", {
+      name: "Retry not-sent payment · Synthetic-UAT-Order",
+      exact: true,
+    })
+    .click();
+  await expect(
+    panel.getByLabel("Business reference", { exact: true }),
+  ).toHaveAttribute("readonly", "");
+  await expect(
+    panel.getByLabel("Business reference", { exact: true }),
+  ).toHaveValue("Synthetic-UAT-Order");
+  await expect(panel.getByLabel("Payment reason", { exact: true })).toHaveValue(
+    "",
+  );
+  await expect(
+    panel.getByLabel("Test phone number (not a card number / PAN or PIN)", {
+      exact: true,
+    }),
+  ).toHaveValue("");
+  await panel
+    .getByLabel("Test phone number (not a card number / PAN or PIN)", {
+      exact: true,
+    })
+    .fill("1000000000009");
+  await panel
+    .getByLabel("Payment reason", { exact: true })
+    .fill("Synthetic approved retry");
+  await panel
+    .getByRole("button", { name: "Review UAT payment", exact: true })
+    .click();
+  await expect(
+    panel.getByText(/Enter a valid approved test phone number/),
+  ).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await panel
+    .getByLabel("Test phone number (not a card number / PAN or PIN)", {
+      exact: true,
+    })
+    .fill("+15555550123");
+  await panel
+    .getByLabel("Test email (required for card checkout)", { exact: true })
+    .fill("user@localhost");
+  await panel
+    .getByRole("button", { name: "Review UAT payment", exact: true })
+    .click();
+  await expect(
+    panel.getByText(/Enter a valid test email with a dotted domain/),
+  ).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await panel
+    .getByLabel("Test email (required for card checkout)", { exact: true })
+    .fill("synthetic@example.test");
+  await page
+    .getByRole("button", {
+      name: "Français — Passer l’interface en français",
+      exact: true,
+    })
+    .click();
+  await audit(page, panel);
+  await panel
+    .getByRole("button", { name: "Examiner le paiement UAT", exact: true })
+    .click();
+  await audit(page, page.getByRole("dialog"));
+  await page.keyboard.press("Escape");
+  await panel
+    .getByRole("button", { name: "Annuler le paiement", exact: true })
+    .click();
+  await expect(
+    panel.getByRole("button", { name: "Ajouter un paiement UAT", exact: true }),
+  ).toBeFocused();
+  expect(writes).toEqual([]);
+});
 
 test("UAT payment form, confirmation and merchant labels are accessible in English and French", async ({
   page,

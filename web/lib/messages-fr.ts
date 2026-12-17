@@ -9,6 +9,8 @@ import { scopedProductionFrench } from "./scoped-production-messages-fr";
 
 export const frenchMessages: Record<string, string> = {
   ...scopedProductionFrench,
+  "UAT payment retry requested (previous request not sent)":
+    "Nouvel essai de paiement UAT demandé (demande précédente non envoyée)",
   "UAT payment request recorded": "Demande de paiement UAT enregistrée",
   "UAT payment outcome uncertain — reconciliation required":
     "Résultat du paiement UAT incertain — rapprochement nécessaire",

@@ -96,6 +96,11 @@ describe("scoped serving availability", () => {
   it("presents payment audit source codes as localized UAT outcomes without asserting production payment", () => {
     const cases = [
       [
+        "payment.create.retry_requested",
+        "UAT payment retry requested (previous request not sent)",
+        "Nouvel essai de paiement UAT demandé (demande précédente non envoyée)",
+      ],
+      [
         "payment.create.fenced",
         "UAT payment request recorded",
         "Demande de paiement UAT enregistrée",
