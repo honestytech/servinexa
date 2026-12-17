@@ -104,6 +104,7 @@ import MenuEditor from "./menu-editor";
 import PhoneSimulator from "./phone-simulator";
 import IntegrationsEditor from "./integrations-editor";
 import ApiIntegrations from "./api-integrations";
+import ApplicationsActions from "./applications-actions";
 import SandboxHttpIntegrations from "./sandbox-http-integrations";
 import TrustedPreview from "./trusted-preview";
 import AppCatalogue from "./app-catalogue";
@@ -1432,9 +1433,7 @@ export default function Dashboard({
               aria-label={ui("Selected app workspace")}
             >
               <div className="header-app-title">
-                <Label htmlFor="workspace-app-switcher">
-                  {ui("App")}
-                </Label>
+                <Label htmlFor="workspace-app-switcher">{ui("App")}</Label>
                 <Select
                   id="workspace-app-switcher"
                   className="workspace-app-select"
@@ -1488,7 +1487,10 @@ export default function Dashboard({
                   {ui("Status")}
                 </span>
                 <div className="workspace-status-value">
-                  <StatusBadge className="app-status" status={application.status}>
+                  <StatusBadge
+                    className="app-status"
+                    status={application.status}
+                  >
                     {application.status === "draft"
                       ? ui("Draft")
                       : ui(application.status.replace(/_/g, " "))}
@@ -2421,153 +2423,174 @@ export default function Dashboard({
             />
           )}
 
-          {api instanceof ControlWorkspace && experience && (
-            <div hidden={page !== "integrations"}>
-              <section className="api-studio-surface">
-                <ApiIntegrations
-                  key={"api.setup." + application.id}
-                  document={experience}
-                  editable={editable && !busy}
-                  onChange={updateExperience}
-                  client={api.control}
-                  appId={application.id}
-                  environment={environment}
-                  active={page === "integrations"}
-                  onConnect={() => goPage("studio")}
-                  toolbarActions={
-                    <Button
-                      type="button"
-                      iconOnly
-                      icon={
-                        <RefreshCw
-                          size={15}
-                          className={dataLoading ? "spin" : ""}
-                        />
-                      }
-                      aria-label={ui("Refresh data")}
-                      disabled={!!busy || dataLoading}
-                      onClick={() => action("refresh", () => refreshData(api))}
-                    />
-                  }
-                />
-              </section>
-            </div>
-          )}
-          {page === "integrations" && (
-            <>
-              <div className="studio-toolbar">
-                <div className="working-status">
-                  <span className={`dot ${dirty ? "amber" : "green"}`} />
-                  <strong lang={language}>{dirty ? t.local : t.synced}</strong>
-                  <span>
-                    {ui("base v")}
-                    {baseVersion}
-                  </span>
-                </div>
-                <Button className="secondary" onClick={() => goPage("studio")}>
-                  {ui("Review, save & publish in Menu Studio ")}
-                  <ArrowRight size={15} />
-                </Button>
-              </div>
-              {!!issues.length && (
-                <details className="validation-errors">
-                  <summary>
-                    {uiNumber(issues.length)} {ui(" configuration issue(s)")}
-                  </summary>
-                  <ul>
-                    {issues.map((issue) => (
-                      <li key={issue}>{ui(issue)}</li>
-                    ))}
-                  </ul>
-                </details>
-              )}
-              {api instanceof ControlWorkspace && environment === "sandbox" ? (
-                <>
-                  <PhoneVerificationSettingsPanel
-                    key={"phone.verification." + application.id}
-                    client={api.control}
-                    appId={application.id}
-                    editable={publishable && !busy}
-                  />
-                  <Card as="section" className="card">
-                    <h2>{ui("Phone simulator")}</h2>
-                    <p>{ui(sandboxScope)}</p>
-                    <Button
-                      icon={<Smartphone />}
-                      disabled={!!busy}
-                      onClick={() => {
-                        setPage("studio");
-                        setSimulatorOpen(true);
-                      }}
-                    >
-                      {ui("Open phone simulator")}
-                    </Button>
-                  </Card>
-                </>
-              ) : api instanceof ControlWorkspace ? (
-                <>
-                  {(!production ||
-                    identity.native_ussd_configured === true) && (
-                    <CanonicalUssdPanel
-                      key={"ussd." + application.id}
+          {((api instanceof ControlWorkspace && experience) ||
+            page === "integrations") && (
+            <ApplicationsActions
+              key={"connections." + application.id}
+              active={page === "integrations"}
+              environment={environment}
+              apiActions={
+                api instanceof ControlWorkspace && experience ? (
+                  <section className="api-studio-surface">
+                    <ApiIntegrations
+                      key={"api.setup." + application.id}
+                      document={experience}
+                      editable={editable && !busy}
+                      onChange={updateExperience}
                       client={api.control}
                       appId={application.id}
-                      versions={controlVersions}
-                      publisher={publishable}
-                      editable={editable}
-                      native={identity.native_ussd_configured === true}
-                      onBound={(binding) =>
-                        appUpdated({
-                          ...application,
-                          short_code: binding.service_key ?? "",
-                        })
+                      environment={environment}
+                      active={page === "integrations"}
+                      onConnect={() => goPage("studio")}
+                      toolbarActions={
+                        <Button
+                          type="button"
+                          iconOnly
+                          icon={
+                            <RefreshCw
+                              size={15}
+                              className={dataLoading ? "spin" : ""}
+                            />
+                          }
+                          aria-label={ui("Refresh data")}
+                          disabled={!!busy || dataLoading}
+                          onClick={() =>
+                            action("refresh", () => refreshData(api))
+                          }
+                        />
                       }
                     />
-                  )}
-                  <CanonicalChannelsPanel
-                    client={api.control}
-                    appId={application.id}
-                    versions={controlVersions}
-                    publisher={publishable}
+                  </section>
+                ) : api instanceof ControlWorkspace ? null : (
+                  <IntegrationsEditor
+                    key={application.id}
+                    api={api || undefined}
+                    menu={menu}
+                    editable={editable && !busy}
+                    onChange={updateMenu}
+                    onJsonValidity={jsonValidity}
                   />
-                  {production &&
-                    (identity.native_whatsapp_configured === true ||
-                      identity.native_meta_whatsapp_configured === true ||
-                      identity.meta_onboarding_configured === true) && (
-                      <NativeWhatsAppCandidate
-                        key={"whatsapp." + application.id}
+                )
+              }
+              status={
+                <>
+                  <div className="studio-toolbar">
+                    <div className="working-status">
+                      <span className={`dot ${dirty ? "amber" : "green"}`} />
+                      <strong lang={language}>
+                        {dirty ? t.local : t.synced}
+                      </strong>
+                      <span>
+                        {ui("base v")}
+                        {baseVersion}
+                      </span>
+                    </div>
+                    <Button
+                      className="secondary"
+                      onClick={() => goPage("studio")}
+                    >
+                      {ui("Review, save & publish in Menu Studio ")}
+                      <ArrowRight size={15} />
+                    </Button>
+                  </div>
+                  {!!issues.length && (
+                    <details className="validation-errors">
+                      <summary>
+                        {uiNumber(issues.length)}{" "}
+                        {ui(" configuration issue(s)")}
+                      </summary>
+                      <ul>
+                        {issues.map((issue) => (
+                          <li key={issue}>{ui(issue)}</li>
+                        ))}
+                      </ul>
+                    </details>
+                  )}
+                </>
+              }
+              channels={
+                api instanceof ControlWorkspace ? (
+                  environment === "sandbox" ? (
+                    <>
+                      <PhoneVerificationSettingsPanel
+                        key={"phone.verification." + application.id}
+                        client={api.control}
+                        appId={application.id}
+                        editable={publishable && !busy}
+                      />
+                      <Card as="section" className="card">
+                        <h2>{ui("Phone simulator")}</h2>
+                        <p>{ui(sandboxScope)}</p>
+                        <Button
+                          icon={<Smartphone />}
+                          disabled={!!busy}
+                          onClick={() => {
+                            setPage("studio");
+                            setSimulatorOpen(true);
+                          }}
+                        >
+                          {ui("Open phone simulator")}
+                        </Button>
+                      </Card>
+                    </>
+                  ) : (
+                    <>
+                      {production &&
+                        (identity.native_whatsapp_configured === true ||
+                          identity.native_meta_whatsapp_configured === true ||
+                          identity.meta_onboarding_configured === true) && (
+                          <NativeWhatsAppCandidate
+                            key={"whatsapp." + application.id}
+                            client={api.control}
+                            appId={application.id}
+                            versions={controlVersions}
+                            publisher={publishable}
+                            tenant={identity.customer.id}
+                            actor={identity.actor_id}
+                            scopedProduction={
+                              identity.scoped_production_configured === true
+                            }
+                            metaOnboarding={
+                              identity.meta_onboarding_configured === true
+                            }
+                            providerKind={
+                              identity.native_meta_whatsapp_configured ===
+                                true ||
+                              identity.meta_onboarding_configured === true
+                                ? "meta_cloud"
+                                : "twilio"
+                            }
+                          />
+                        )}
+                      {(!production ||
+                        identity.native_ussd_configured === true) && (
+                        <CanonicalUssdPanel
+                          key={"ussd." + application.id}
+                          client={api.control}
+                          appId={application.id}
+                          versions={controlVersions}
+                          publisher={publishable}
+                          editable={editable}
+                          native={identity.native_ussd_configured === true}
+                          onBound={(binding) =>
+                            appUpdated({
+                              ...application,
+                              short_code: binding.service_key ?? "",
+                            })
+                          }
+                        />
+                      )}
+                      <CanonicalChannelsPanel
                         client={api.control}
                         appId={application.id}
                         versions={controlVersions}
                         publisher={publishable}
-                        tenant={identity.customer.id}
-                        actor={identity.actor_id}
-                        scopedProduction={
-                          identity.scoped_production_configured === true
-                        }
-                        metaOnboarding={
-                          identity.meta_onboarding_configured === true
-                        }
-                        providerKind={
-                          identity.native_meta_whatsapp_configured === true ||
-                          identity.meta_onboarding_configured === true
-                            ? "meta_cloud"
-                            : "twilio"
-                        }
                       />
-                    )}
-                </>
-              ) : (
-                <IntegrationsEditor
-                  key={application.id}
-                  api={api || undefined}
-                  menu={menu}
-                  editable={editable && !busy}
-                  onChange={updateMenu}
-                  onJsonValidity={jsonValidity}
-                />
-              )}
-            </>
+                    </>
+                  )
+                ) : undefined
+              }
+            />
           )}
           {page === "delivery" && (
             <DeliveryOutbox

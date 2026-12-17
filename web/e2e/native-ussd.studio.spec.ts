@@ -321,11 +321,22 @@ test("native USSD capability authors a persisted release candidate without expos
         { exact: true },
       ),
     ).toBeVisible();
+    const reflow = await page.evaluate(() => ({
+      viewport: innerWidth,
+      document: document.documentElement.scrollWidth,
+      overflowing: Array.from(document.querySelectorAll("main *"))
+        .filter((element) => element.getBoundingClientRect().right > innerWidth)
+        .slice(0, 10)
+        .map((element) => ({
+          tag: element.tagName,
+          className: element.getAttribute("class"),
+          width: element.getBoundingClientRect().width,
+        })),
+    }));
     expect(
-      await page.evaluate(
-        () => document.documentElement.scrollWidth <= innerWidth,
-      ),
-    ).toBe(true);
+      reflow.document,
+      JSON.stringify(reflow.overflowing),
+    ).toBeLessThanOrEqual(reflow.viewport);
   } finally {
     await api?.close();
     try {

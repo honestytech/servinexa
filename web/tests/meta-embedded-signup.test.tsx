@@ -80,6 +80,11 @@ describe("customer-authorized Embedded Signup", () => {
       screen.getByRole("button", { name: "Refresh onboarding status" }),
     );
     await screen.findByText(/Provider outcome is uncertain/);
+    expect(
+      screen
+        .getByRole("list", { name: "Meta connection steps" })
+        .querySelector('[aria-current="step"]'),
+    ).toBeNull();
     expect(request.mock.calls.every((args) => args.length === 1)).toBe(true);
     expect(document.querySelector('script[src*="facebook"]')).toBeNull();
   });
@@ -295,6 +300,11 @@ describe("customer-authorized Embedded Signup", () => {
     const retry = await screen.findByRole("button", {
       name: "Retry local connection commit",
     });
+    expect(
+      screen
+        .getByRole("list", { name: "Meta connection steps" })
+        .querySelector('[aria-current="step"]'),
+    ).toHaveTextContent("Save connection");
     expect(completions).toBe(1);
     fireEvent.click(retry);
     await screen.findByText(/Receive-only connection saved/);
@@ -323,6 +333,11 @@ describe("customer-authorized Embedded Signup", () => {
     await screen.findByText(
       /This browser no longer holds the authorization context/,
     );
+    expect(
+      screen
+        .getByRole("list", { name: "Meta connection steps" })
+        .querySelector('[aria-current="step"]'),
+    ).toBeNull();
     expect(request).toHaveBeenCalledTimes(1);
     expect(request.mock.calls[0]).toEqual([
       "/tenants/owned/applications/owned-app/meta-onboarding/owned-session",

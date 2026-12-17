@@ -16,6 +16,7 @@ import { useLocale } from "../lib/i18n";
 import { Button, Card, MessageBar } from "./ui";
 import TechnicalDetails from "./technical-details";
 import styles from "./scoped-production.module.css";
+import layout from "./applications-actions.module.css";
 
 const statusMessage: Record<MetaSignupView["status"], string> = {
   pending: "Awaiting explicit customer authorization.",
@@ -200,14 +201,44 @@ export default function MetaEmbeddedSignup({
       if (attempt === current.current) setBusy(false);
     }
   }
+  let step: number | undefined;
+  if (developer) {
+    if (
+      (!view && !restoreId) ||
+      view?.status === "cancelled" ||
+      view?.status === "expired"
+    )
+      step = 1;
+    else if (view?.status === "pending" && launch) step = hasCode ? 3 : 2;
+    else if (view?.status === "ready_to_commit" && launch && hasCode) step = 3;
+  }
   return (
     <Card as="section" className={`card ${styles.panel}`} aria-busy={busy}>
-      <h3>{t("Connect Meta with Embedded Signup")}</h3>
-      <p>
-        {t(
-          "Use your customer business account to authorize Meta access. No messages, phone registration, payment setup or Production activation are performed.",
+      <header className={layout.connectionHeader}>
+        <h3>{t("Connect Meta with Embedded Signup")}</h3>
+        <p>
+          {t(
+            "Use your customer business account to authorize Meta access. No messages, phone registration, payment setup or Production activation are performed.",
+          )}
+        </p>
+      </header>
+      <ol className={layout.steps} aria-label={t("Meta connection steps")}>
+        {["Prepare signup", "Authorize with Meta", "Save connection"].map(
+          (label, index) => {
+            return (
+              <li
+                key={label}
+                aria-current={step === index + 1 ? "step" : undefined}
+              >
+                <span className={layout.stepNumber} aria-hidden="true">
+                  {index + 1}
+                </span>
+                <span>{t(label)}</span>
+              </li>
+            );
+          },
         )}
-      </p>
+      </ol>
       {!developer && (
         <p>{t("Only a Developer can authorize customer Meta onboarding.")}</p>
       )}
@@ -252,109 +283,121 @@ export default function MetaEmbeddedSignup({
           name={t("Meta connection")}
         />
       )}
-      {(view || restoreId) && (
-        <Button
-          disabled={busy}
-          className="secondary"
-          onClick={() => void refresh()}
-        >
-          {t("Refresh onboarding status")}
-        </Button>
-      )}
-      {developer && (
-        <>
-          {((!view && !restoreId) ||
-            ["cancelled", "expired", "connected"].includes(
-              view?.status ?? "",
-            )) && (
-            <Button disabled={busy} onClick={() => void start()}>
-              {t("Prepare Meta signup")}
-            </Button>
-          )}
-          {view?.status === "pending" && launch && !hasCode && (
-            <Button
-              disabled={
-                busy || !sdkReady || launch.expiresAt * 1000 <= Date.now()
-              }
-              onClick={() => {
-                const attempt = current.current;
-                setBusy(true);
-                setError(false);
-                launching.current = true;
-                launchMetaSignup(launch, (value) => {
-                  if (attempt !== current.current || !launching.current) return;
-                  launching.current = false;
-                  setBusy(false);
-                  code.current = value;
-                  setHasCode(!!value);
-                  if (!value) setError(true);
-                });
-              }}
-            >
-              {t("Launch Meta signup")}
-            </Button>
-          )}
-          {hasCode &&
-            (view?.status === "pending" ||
-              view?.status === "ready_to_commit") && (
-              <Button disabled={busy} onClick={() => void complete()}>
-                {t(
-                  view.status === "ready_to_commit"
-                    ? "Retry local connection commit"
-                    : "Confirm Meta verification and subscription",
-                )}
+      <div className={layout.signupActions}>
+        {(view || restoreId) && (
+          <Button
+            disabled={busy}
+            className="secondary"
+            onClick={() => void refresh()}
+          >
+            {t("Refresh onboarding status")}
+          </Button>
+        )}
+        {developer && (
+          <>
+            {((!view && !restoreId) ||
+              ["cancelled", "expired", "connected"].includes(
+                view?.status ?? "",
+              )) && (
+              <Button
+                className="primary"
+                disabled={busy}
+                onClick={() => void start()}
+              >
+                {t("Prepare Meta signup")}
               </Button>
             )}
-          {view?.status === "ready_to_commit" && !hasCode && (
-            <p>
-              {t(
-                "This browser no longer holds the authorization context. Contact an Operator; do not repeat the provider exchange.",
-              )}
-            </p>
-          )}
-          {view?.status === "pending" && (
-            <Button
-              disabled={busy}
-              className="secondary"
-              onClick={async () => {
-                if (
-                  !window.confirm(
-                    t(
-                      "Cancel this local onboarding session? This does not revoke remote Meta permissions.",
-                    ),
-                  )
-                )
-                  return;
-                const attempt = current.current;
-                setBusy(true);
-                launching.current = false;
-                code.current = null;
-                setHasCode(false);
-                try {
-                  const value = await client.cancel(view.id);
-                  if (attempt === current.current) {
-                    setView(value);
-                    setLaunch(null);
-                  }
-                } catch {
-                  if (attempt === current.current) setError(true);
-                } finally {
-                  if (attempt === current.current) setBusy(false);
+            {view?.status === "pending" && launch && !hasCode && (
+              <Button
+                className="primary"
+                disabled={
+                  busy || !sdkReady || launch.expiresAt * 1000 <= Date.now()
                 }
-              }}
-            >
-              {t("Cancel Meta signup")}
-            </Button>
-          )}
-        </>
-      )}
-      {progress && (
-        <p>
-          {t(
-            "Meta signup window finished. Confirm verification separately; window completion is not connection approval.",
-          )}
-        </p>
-      )}
+                onClick={() => {
+                  const attempt = current.current;
+                  setBusy(true);
+                  setError(false);
+                  launching.current = true;
+                  launchMetaSignup(launch, (value) => {
+                    if (attempt !== current.current || !launching.current)
+                      return;
+                    launching.current = false;
+                    setBusy(false);
+                    code.current = value;
+                    setHasCode(!!value);
+                    if (!value) setError(true);
+                  });
+                }}
+              >
+                {t("Launch Meta signup")}
+              </Button>
+            )}
+            {hasCode &&
+              (view?.status === "pending" ||
+                view?.status === "ready_to_commit") && (
+                <Button
+                  className="primary"
+                  disabled={busy}
+                  onClick={() => void complete()}
+                >
+                  {t(
+                    view.status === "ready_to_commit"
+                      ? "Retry local connection commit"
+                      : "Confirm Meta verification and subscription",
+                  )}
+                </Button>
+              )}
+            {view?.status === "ready_to_commit" && !hasCode && (
+              <p>
+                {t(
+                  "This browser no longer holds the authorization context. Contact an Operator; do not repeat the provider exchange.",
+                )}
+              </p>
+            )}
+            {view?.status === "pending" && (
+              <Button
+                disabled={busy}
+                className="secondary"
+                onClick={async () => {
+                  if (
+                    !window.confirm(
+                      t(
+                        "Cancel this local onboarding session? This does not revoke remote Meta permissions.",
+                      ),
+                    )
+                  )
+                    return;
+                  const attempt = current.current;
+                  setBusy(true);
+                  launching.current = false;
+                  code.current = null;
+                  setHasCode(false);
+                  try {
+                    const value = await client.cancel(view.id);
+                    if (attempt === current.current) {
+                      setView(value);
+                      setLaunch(null);
+                    }
+                  } catch {
+                    if (attempt === current.current) setError(true);
+                  } finally {
+                    if (attempt === current.current) setBusy(false);
+                  }
+                }}
+              >
+                {t("Cancel Meta signup")}
+              </Button>
+            )}
+          </>
+        )}
+        {progress && (
+          <p>
+            {t(
+              "Meta signup window finished. Confirm verification separately; window completion is not connection approval.",
+            )}
+          </p>
+        )}
+      </div>
     </Card>
   );
 }
