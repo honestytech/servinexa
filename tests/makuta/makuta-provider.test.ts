@@ -1,0 +1,623 @@
+import { afterAll, describe, expect, it, vi } from "vitest";
+import {
+  constants,
+  generateKeyPairSync,
+  randomUUID,
+  verify,
+} from "node:crypto";
+import {
+  chmodSync,
+  linkSync,
+  mkdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { join, resolve } from "node:path";
+import type { CreatePayment } from "@servinexa/contracts";
+import { PaymentNotDispatched } from "../../apps/api/src/application/payments.js";
+import type {
+  MakutaAccount,
+  PaymentConnection,
+} from "../../apps/api/src/config/makuta.js";
+import { MakutaProvider } from "../../apps/api/src/infrastructure/makuta-provider.js";
+import type {
+  EgressPolicy,
+  HttpReply,
+  PinnedTransport,
+} from "../../apps/api/src/infrastructure/http-egress.js";
+import type { PreparedRequest } from "../../apps/api/src/application/connectors.js";
+import {
+  parsePaymentResponse,
+  safePaymentUrl,
+} from "../../apps/api/src/infrastructure/payment-wire.js";
+
+const directory = resolve("tests/makuta", `.provider-${randomUUID()}`);
+mkdirSync(directory, { mode: 0o700 });
+afterAll(() => rmSync(directory, { recursive: true, force: true }));
+const keys = generateKeyPairSync("rsa", { modulusLength: 2048 });
+const privateFile = join(directory, "synthetic-private.pem");
+const secretFile = join(directory, "synthetic-secret");
+writeFileSync(
+  privateFile,
+  keys.privateKey.export({ type: "pkcs8", format: "pem" }),
+  { mode: 0o600 },
+);
+writeFileSync(secretFile, "synthetic-client-secret\n", { mode: 0o600 });
+const now = 1780000000;
+const account: MakutaAccount = {
+  servinexa_merchant_reference: "servinexa-fixture",
+  extension: "extension-fixture",
+  client_id: "client-fixture",
+  client_secret_file: secretFile,
+  private_key_file: privateFile,
+  credential_revision: "revision-1",
+  auth_addresses: ["8.8.8.8"],
+  gateway_addresses: ["1.1.1.1"],
+  approval_reference: "account-approval",
+  approved_at: now - 60,
+  expires_at: now + 60,
+  servinexa_merchant_model_confirmed: true,
+};
+const connection: PaymentConnection = {
+  id: "a".repeat(32),
+  name: "Synthetic route",
+  tenant_id: "synthetic-tenant",
+  application_id: "b".repeat(32),
+  mode: "servinexa_makuta",
+  operators: ["DRC_MPESA", "DRC_VISA_CNP"],
+  currencies: [{ code: "USD", minor_unit_exponent: 2 }],
+  checkout_origins: ["https://dev-pg.makuta.cash"],
+  approval_reference: "route-approval",
+  approved_at: now - 60,
+  expires_at: now + 60,
+  uat_no_real_debit_confirmed: true,
+};
+const input: CreatePayment = {
+  request_id: "c".repeat(32),
+  business_reference: "order-1",
+  operator: "DRC_MPESA",
+  account_number: "243800000001",
+  reason: "Synthetic payment",
+  amount_minor: "999999999999999999",
+  currency: "USD",
+  minor_unit_exponent: 2,
+  confirmProviderCalls: true,
+};
+const reference = "immutable-reference";
+const providerId = "opaque:txn-1";
+function response(changes: Record<string, unknown> = {}) {
+  return {
+    id: providerId,
+    thirdPartyReference: reference,
+    feeMode: "DEDUCT",
+    currency: "USD",
+    amount: "9999999999999999.99",
+    amountDebited: "9999999999999999.99",
+    totalFee: "0.01",
+    amountCredited: "9999999999999999.98",
+    url: "https://dev-pg.makuta.cash/process/checkout?token=synthetic",
+    qr: "never-expose-qr",
+    otp: "never-expose-otp",
+    message: "never-expose-message",
+    status: "TS",
+    ...changes,
+  };
+}
+function reply(value: unknown, status = 200): HttpReply {
+  return {
+    status,
+    headers: { "content-type": "application/json" },
+    payload: Buffer.from(
+      typeof value === "string" ? value : JSON.stringify(value),
+    ),
+  };
+}
+type Call = {
+  policy: EgressPolicy;
+  request: PreparedRequest;
+  signal: AbortSignal;
+  limit: number;
+};
+function fixture(
+  output: HttpReply = reply(response()),
+  clock = () => now,
+  configuredAccount = account,
+  configuredConnection = connection,
+) {
+  const calls: Call[] = [];
+  const transport: Pick<PinnedTransport, "request"> = {
+    async request(policy, request, limit, signal) {
+      calls.push({ policy, request, limit, signal });
+      return calls.length % 2
+        ? reply({ access_token: "synthetic-token", token_type: "Bearer" })
+        : output;
+    },
+  };
+  const provider = new MakutaProvider(
+    configuredAccount,
+    configuredConnection,
+    clock,
+    transport,
+  );
+  return { provider, calls, transport };
+}
+
+describe("native MAKUTA adapter", () => {
+  it.each([
+    {
+      profile: undefined,
+      auth: "https://auth-dev-pg.makuta.cash",
+      gateway: "https://dev-pg.makuta.cash",
+    },
+    {
+      profile: "dedicated_uat",
+      auth: "https://auth-dev-pg.makuta.cash",
+      gateway: "https://dev-pg.makuta.cash",
+    },
+    {
+      profile: "shared_gateway_dev_scope",
+      auth: "https://auth-pg.makuta.cash",
+      gateway: "https://pg.makuta.cash",
+    },
+  ] as const)(
+    "uses fixed pinned $profile endpoints, dev-scoped OAuth, and exact signed lossless bytes",
+    async ({ profile, auth, gateway }) => {
+      const checkout = gateway + "/process/checkout?token=synthetic";
+      const { provider, calls } = fixture(
+        reply(response({ url: checkout })),
+        () => now,
+        {
+          ...account,
+          ...(profile === undefined ? {} : { endpoint_profile: profile }),
+        },
+        { ...connection, checkout_origins: [gateway] },
+      );
+      const prepared = provider.prepare(input, reference);
+      expect(prepared.body.toString()).toContain(
+        '"amount":9999999999999999.99',
+      );
+      expect(prepared.body.toString()).toContain('"feeMode":"DEDUCT"');
+      const result = await provider.create(prepared, input, reference);
+      expect(result).toEqual({
+        id: providerId,
+        checkout_url: checkout,
+        state: "pending",
+      });
+      expect(Object.keys(result).sort()).toEqual([
+        "checkout_url",
+        "id",
+        "state",
+      ]);
+      expect(calls).toHaveLength(2);
+      const [oauth, financial] = calls as [Call, Call];
+      expect(oauth.request.url).toBe(auth + "/oauth2/token");
+      expect(oauth.policy.addresses).toEqual(["8.8.8.8"]);
+      expect(oauth.request.headers.authorization).toBe(
+        "Basic " +
+          Buffer.from("client-fixture:synthetic-client-secret").toString(
+            "base64",
+          ),
+      );
+      expect(Buffer.from(oauth.request.body).toString()).toBe(
+        "grant_type=client_credentials&scope=dev%2Fctob",
+      );
+      expect(financial.request.url).toBe(gateway + "/api/transactions/ctob");
+      expect(financial.policy.addresses).toEqual(["1.1.1.1"]);
+      expect(financial.signal).toBe(oauth.signal);
+      expect(financial.request.headers["x-extension"]).toBe(account.extension);
+      expect(Buffer.from(financial.request.body)).toEqual(prepared.body);
+      expect(
+        verify(
+          "sha256",
+          financial.request.body,
+          {
+            key: keys.publicKey,
+            padding: constants.RSA_PKCS1_PADDING,
+          },
+          Buffer.from(financial.request.headers["x-signature"]!, "base64"),
+        ),
+      ).toBe(true);
+      await provider.verify(providerId, input, reference);
+      expect(calls).toHaveLength(4);
+      expect(Buffer.from(calls[2]!.request.body).toString()).toContain(
+        "scope=dev%2Ftxn",
+      );
+      const get = calls[3]!.request;
+      const path = "/api/transactions/opaque%3Atxn-1";
+      expect(get.url).toBe(gateway + path);
+      expect(get.method).toBe("GET");
+      expect(get.body).toHaveLength(0);
+      expect(
+        verify(
+          "sha256",
+          Buffer.from(path),
+          keys.publicKey,
+          Buffer.from(get.headers["x-signature"]!, "base64"),
+        ),
+      ).toBe(true);
+    },
+  );
+
+  it("binds the fixed endpoint profile and rejects arbitrary endpoint profiles", () => {
+    const defaultProvider = fixture().provider;
+    const dedicated = fixture(undefined, () => now, {
+      ...account,
+      endpoint_profile: "dedicated_uat",
+    }).provider;
+    const shared = fixture(undefined, () => now, {
+      ...account,
+      endpoint_profile: "shared_gateway_dev_scope",
+    }).provider;
+    expect(dedicated.binding).toBe(defaultProvider.binding);
+    expect(shared.binding).not.toBe(defaultProvider.binding);
+    expect(shared.realm).toBe(defaultProvider.realm);
+    expect(() =>
+      fixture(undefined, () => now, {
+        ...account,
+        endpoint_profile: "https://evil.example",
+      } as unknown as MakutaAccount),
+    ).toThrow("Invalid MAKUTA provider configuration");
+  });
+
+  it.each([
+    ["TS", "paid"],
+    ["TF", "failed"],
+    ["TP", "pending"],
+  ])("consultation alone maps %s to %s", async (status, state) => {
+    const { provider } = fixture(reply(response({ status })));
+    expect((await provider.verify(providerId, input, reference)).state).toBe(
+      state,
+    );
+  });
+
+  it("reconciles numeric monetary lexemes without binary floating-point rounding", async () => {
+    const text = JSON.stringify(response())
+      .replace('"9999999999999999.99"', "9999999999999999.99")
+      .replace('"9999999999999999.99"', "9999999999999999.99")
+      .replace('"9999999999999999.98"', "9999999999999999.98")
+      .replace('"0.01"', "0.01");
+    const { provider } = fixture(reply(text));
+    expect((await provider.verify(providerId, input, reference)).state).toBe(
+      "paid",
+    );
+  });
+
+  it.each([
+    { thirdPartyReference: "other-reference" },
+    { id: "wrong-id" },
+    { currency: "CDF" },
+    { amount: "9999999999999999.98" },
+    { feeMode: "ADD" },
+    { amountDebited: "10000000000000000.00" },
+    { totalFee: "0.02" },
+    { amountCredited: "-1" },
+    { totalFee: "0.001" },
+    { status: "SUCCESS" },
+    { status: undefined },
+    { url: "https://unapproved.example/checkout" },
+  ])(
+    "rejects contradictory or unsupported consultation data: %j",
+    async (changes) => {
+      const { provider, calls } = fixture(reply(response(changes)));
+      await expect(
+        provider.verify(providerId, input, reference),
+      ).rejects.toThrow("Payment provider outcome unknown");
+      expect(calls).toHaveLength(2);
+    },
+  );
+
+  it.each([
+    reply("not JSON"),
+    reply(response({ thirdPartyReference: "other" })),
+    reply(response(), 302),
+    reply(response(), 500),
+    reply('{"id":"a","id":"b"}'),
+    reply(response({ url: "https://evil.example/" })),
+  ])("never marks a POST failure safe to retry", async (output) => {
+    const { provider, calls } = fixture(output);
+    const error = await provider
+      .create(provider.prepare(input, reference), input, reference)
+      .catch((error: unknown) => error);
+    expect(error).toBeInstanceOf(Error);
+    expect(error).not.toBeInstanceOf(PaymentNotDispatched);
+    expect((error as Error).message).toBe("Payment provider outcome unknown");
+    expect(calls).toHaveLength(2);
+  });
+
+  it.each([
+    reply({ access_token: "invalid\nheader", token_type: "Bearer" }),
+    reply({ access_token: "a" + "=".repeat(4096), token_type: "Bearer" }),
+    reply({ access_token: "token", token_type: "Basic" }),
+    reply({ access_token: "token", token_type: "Bearer", scope: "prod/ctob" }),
+    reply({ access_token: "token", token_type: "Bearer" }, 302),
+    reply("untrusted-secret-provider-error", 401),
+  ])(
+    "OAuth failures are not dispatched and never reach financial POST",
+    async (output) => {
+      const { provider, calls, transport } = fixture();
+      transport.request = async (policy, request, limit, signal) => {
+        calls.push({ policy, request, limit, signal });
+        return output;
+      };
+      await expect(
+        provider.create(provider.prepare(input, reference), input, reference),
+      ).rejects.toBeInstanceOf(PaymentNotDispatched);
+      expect(calls).toHaveLength(1);
+    },
+  );
+
+  it.each(["create", "verify"] as const)(
+    "withholds %s financial dispatch when post-OAuth authorization rejects",
+    async (operation) => {
+      const { provider, calls } = fixture();
+      const authorize = vi.fn(async () => {
+        expect(calls).toHaveLength(1);
+        expect(calls[0]!.request.url).toBe(
+          "https://auth-dev-pg.makuta.cash/oauth2/token",
+        );
+        throw new Error("Authorization revoked");
+      });
+      const result =
+        operation === "create"
+          ? provider.create(
+              provider.prepare(input, reference),
+              input,
+              reference,
+              authorize,
+            )
+          : provider.verify(providerId, input, reference, authorize);
+      if (operation === "create")
+        await expect(result).rejects.toBeInstanceOf(PaymentNotDispatched);
+      else
+        await expect(result).rejects.toThrow(
+          "Payment provider outcome unknown",
+        );
+      expect(authorize).toHaveBeenCalledOnce();
+      expect(calls).toHaveLength(1);
+    },
+  );
+
+  it("treats a thrown financial transport error as unknown without leaking payload", async () => {
+    const { provider, calls, transport } = fixture();
+    const request = transport.request.bind(transport);
+    transport.request = async (...args) => {
+      if (calls.length)
+        throw new Error("untrusted-provider-payload-with-secret");
+      return request(...args);
+    };
+    await expect(
+      provider.create(provider.prepare(input, reference), input, reference),
+    ).rejects.toThrow(/^Payment provider outcome unknown$/);
+  });
+
+  it("rejects expired approvals, unapproved capabilities and invented operators before I/O", async () => {
+    let time = now;
+    const { provider, calls } = fixture(undefined, () => time);
+    for (const change of [
+      { operator: "DRC_MASTERCARD" },
+      { operator: "DRC_AIRTEL_MONEY" },
+      { currency: "CDF" },
+      { minor_unit_exponent: 3 },
+      { operator: "DRC_VISA_CNP" },
+    ])
+      expect(() =>
+        provider.prepare({ ...input, ...change }, reference),
+      ).toThrow(PaymentNotDispatched);
+    const prepared = provider.prepare(input, reference);
+    time += 60;
+    await expect(
+      provider.create(prepared, input, reference),
+    ).rejects.toBeInstanceOf(PaymentNotDispatched);
+    expect(calls).toHaveLength(0);
+    expect(() => fixture(undefined, () => now - 61)).toThrow(
+      "Invalid MAKUTA provider configuration",
+    );
+  });
+
+  it("checks expiry again after OAuth and rejects tampered prepared bytes", async () => {
+    let time = now;
+    const { provider, transport, calls } = fixture(undefined, () => time);
+    const prepared = provider.prepare(input, reference);
+    prepared.body[0] = 0;
+    await expect(
+      provider.create(prepared, input, reference),
+    ).rejects.toBeInstanceOf(PaymentNotDispatched);
+    expect(calls).toHaveLength(0);
+    const request = transport.request.bind(transport);
+    transport.request = async (...args) => {
+      const result = await request(...args);
+      time += 60;
+      return result;
+    };
+    await expect(
+      provider.create(provider.prepare(input, reference), input, reference),
+    ).rejects.toBeInstanceOf(PaymentNotDispatched);
+    expect(calls).toHaveLength(1);
+  });
+
+  it("shares one 15s deadline between OAuth and financial dispatch", async () => {
+    vi.useFakeTimers();
+    try {
+      const { provider, transport, calls } = fixture();
+      const request = transport.request.bind(transport);
+      transport.request = async (...args) => {
+        await new Promise((resolve) =>
+          setTimeout(resolve, calls.length ? 6000 : 10000),
+        );
+        return request(...args);
+      };
+      const result = provider
+        .create(provider.prepare(input, reference), input, reference)
+        .catch((error: unknown) => error);
+      await vi.advanceTimersByTimeAsync(15000);
+      const error = await result;
+      expect(error).toBeInstanceOf(Error);
+      expect(error).not.toBeInstanceOf(PaymentNotDispatched);
+      expect(calls).toHaveLength(1);
+      expect(calls[0]!.signal.aborted).toBe(true);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(calls).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("enforces the response cap, JSON media type and no encoded financial responses", async () => {
+    const outputs = [
+      { ...reply(response()), headers: { "content-type": "text/html" } },
+      {
+        ...reply(response()),
+        headers: {
+          "content-type": "application/json",
+          "content-encoding": "gzip",
+        },
+      },
+      reply(" ".repeat(65537)),
+    ];
+    for (const output of outputs) {
+      const { provider } = fixture(output);
+      await expect(
+        provider.create(provider.prepare(input, reference), input, reference),
+      ).rejects.toThrow("Payment provider outcome unknown");
+    }
+  });
+
+  it("binds shared immutable credential authority, not route scope or approval dates", () => {
+    const first = fixture().provider;
+    const otherRoute = {
+      ...connection,
+      tenant_id: "another-tenant",
+      application_id: "d".repeat(32),
+      approved_at: now - 30,
+      expires_at: now + 30,
+    };
+    expect(
+      fixture(
+        undefined,
+        () => now,
+        { ...account, expires_at: now + 30 },
+        otherRoute,
+      ).provider.binding,
+    ).toBe(first.binding);
+    expect(
+      fixture(undefined, () => now, {
+        ...account,
+        credential_revision: "revision-2",
+      }).provider.binding,
+    ).not.toBe(first.binding);
+    const anotherSecret = join(directory, "another-secret");
+    writeFileSync(anotherSecret, "changed-synthetic-secret", { mode: 0o600 });
+    expect(
+      fixture(undefined, () => now, {
+        ...account,
+        client_secret_file: anotherSecret,
+      }).provider.binding,
+    ).not.toBe(first.binding);
+    const anotherKey = join(directory, "another-key.pem");
+    writeFileSync(
+      anotherKey,
+      generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({
+        type: "pkcs8",
+        format: "pem",
+      }),
+      { mode: 0o600 },
+    );
+    expect(
+      fixture(undefined, () => now, {
+        ...account,
+        private_key_file: anotherKey,
+      }).provider.binding,
+    ).not.toBe(first.binding);
+    expect(first.realm).toBe("makuta.uat");
+    expect(JSON.stringify(first)).not.toContain("synthetic-client-secret");
+  });
+
+  it("requires public IPv4 pins and owner-only nonlinked PKCS8 RSA >=2048 key files", () => {
+    expect(() =>
+      fixture(undefined, () => now, {
+        ...account,
+        gateway_addresses: ["127.0.0.1"],
+      }),
+    ).toThrow("Invalid MAKUTA provider configuration");
+    const invalidFiles: string[] = [];
+    for (const [name, pem] of [
+      ["pkcs1", keys.privateKey.export({ type: "pkcs1", format: "pem" })],
+      [
+        "small",
+        generateKeyPairSync("rsa", { modulusLength: 1024 }).privateKey.export({
+          type: "pkcs8",
+          format: "pem",
+        }),
+      ],
+      [
+        "ec",
+        generateKeyPairSync("ec", {
+          namedCurve: "prime256v1",
+        }).privateKey.export({ type: "pkcs8", format: "pem" }),
+      ],
+    ]) {
+      const file = join(directory, String(name));
+      writeFileSync(file, pem!, { mode: 0o600 });
+      invalidFiles.push(file);
+    }
+    const symlink = join(directory, "symlink");
+    symlinkSync(privateFile, symlink);
+    invalidFiles.push(symlink);
+    for (const private_key_file of invalidFiles)
+      expect(() =>
+        fixture(undefined, () => now, { ...account, private_key_file }),
+      ).toThrow("Invalid MAKUTA provider configuration");
+    chmodSync(secretFile, 0o640);
+    expect(() => fixture()).toThrow("Invalid MAKUTA provider configuration");
+    chmodSync(secretFile, 0o600);
+    const hardlink = join(directory, "hardlink");
+    linkSync(privateFile, hardlink);
+    try {
+      expect(() => fixture()).toThrow("Invalid MAKUTA provider configuration");
+    } finally {
+      rmSync(hardlink);
+    }
+  });
+});
+
+describe("payment wire validation", () => {
+  it("preserves numeric response lexemes and rejects duplicate/deep/non-object JSON", () => {
+    expect(
+      parsePaymentResponse(
+        '{"amount":9999999999999999.99,"nested":{"a":1e-2}}',
+      ),
+    ).toEqual({ amount: "9999999999999999.99", nested: { a: "1e-2" } });
+    for (const text of [
+      '{"amount":1,"amount":2}',
+      '{"amount":1,"\\u0061mount":2}',
+      "[]",
+      "null",
+      '{"a":' + "[".repeat(130) + "0" + "]".repeat(130) + "}",
+    ])
+      expect(() => parsePaymentResponse(text)).toThrow();
+  });
+
+  it("validates exact approved HTTPS checkout origins without rewriting returned URLs", () => {
+    const origins = ["https://checkout.example"];
+    const valid = "https://checkout.example/pay?opaque=abc%2Fdef";
+    expect(safePaymentUrl(valid, origins)).toBe(valid);
+    expect(safePaymentUrl(null, origins)).toBeNull();
+    expect(safePaymentUrl(undefined, origins)).toBeNull();
+    for (const value of [
+      "http://checkout.example/pay",
+      "https://checkout.example.evil/pay",
+      "https://checkout.example@evil.example/pay",
+      "https://@checkout.example/pay",
+      "https://checkout.example\\@evil.example/pay",
+      "https://checkout.example/pay#fragment",
+      "https://checkout.example/pay\n",
+      "https://checkout.example/%0d%0aevil",
+      "//checkout.example/pay",
+      "",
+    ])
+      expect(() => safePaymentUrl(value, origins)).toThrow(
+        "Invalid payment URL",
+      );
+  });
+});

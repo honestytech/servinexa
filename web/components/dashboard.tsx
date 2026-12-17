@@ -104,6 +104,7 @@ import MenuEditor from "./menu-editor";
 import PhoneSimulator from "./phone-simulator";
 import IntegrationsEditor from "./integrations-editor";
 import ApiIntegrations from "./api-integrations";
+import Payments from "./payments";
 import ApplicationsActions from "./applications-actions";
 import SandboxHttpIntegrations from "./sandbox-http-integrations";
 import TrustedPreview from "./trusted-preview";
@@ -2459,6 +2460,12 @@ export default function Dashboard({
                           }
                         />
                       }
+                    />
+                    <Payments
+                      client={api.control}
+                      appId={application.id}
+                      admin={identity?.role === "admin" && editable && !busy}
+                      active={page === "integrations"}
                     />
                   </section>
                 ) : api instanceof ControlWorkspace ? null : (

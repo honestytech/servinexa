@@ -1,0 +1,294 @@
+import {
+  mkdtempSync,
+  writeFileSync,
+  rmSync,
+  chmodSync,
+  realpathSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { CreatePayment } from "@servinexa/contracts";
+import { MerchantPaymentProvider } from "../../apps/api/src/infrastructure/merchant-payment-provider.js";
+import {
+  makuta,
+  makutaConfiguration,
+  protectedPaymentFile,
+  type PaymentConnection,
+} from "../../apps/api/src/config/makuta.js";
+import {
+  paymentDecimal,
+  paymentInput,
+  paymentMinor,
+} from "../../apps/api/src/application/payments.js";
+import type { PinnedTransport } from "../../apps/api/src/infrastructure/http-egress.js";
+
+type MerchantConnection = Extract<PaymentConnection, { mode: "merchant_api" }>;
+const input = (): CreatePayment => ({
+  request_id: "a".repeat(32),
+  business_reference: "synthetic-invoice",
+  operator: "mobile",
+  account_number: "+243810000000",
+  reason: "Synthetic test",
+  amount_minor: "999999999999999999",
+  currency: "CDF",
+  minor_unit_exponent: 2,
+  confirmProviderCalls: true,
+});
+let directory: string, route: MerchantConnection;
+const reply = (change: Record<string, unknown> = {}) => ({
+  status: 200,
+  headers: {},
+  payload: Buffer.from(
+    JSON.stringify({
+      schema_version: 1,
+      id: "merchant-txn",
+      reference: "reference",
+      amount_minor: input().amount_minor,
+      currency: "CDF",
+      minor_unit_exponent: 2,
+      fee_mode: "DEDUCT",
+      amount_debited_minor: input().amount_minor,
+      state: "paid",
+      checkout_url: "https://checkout.merchant.example/session/1",
+      otp: "never-return-this",
+      message: "private-provider-message",
+      ...change,
+    }),
+  ),
+});
+beforeEach(() => {
+  directory = realpathSync(
+    mkdtempSync(join(tmpdir(), "servinexa-merchant-payment-")),
+  );
+  chmodSync(directory, 0o700);
+  const file = join(directory, "credential");
+  writeFileSync(file, "synthetic-merchant-bearer-credential", {
+    mode: 0o600,
+    flag: "wx",
+  });
+  route = {
+    id: "b".repeat(32),
+    name: "Synthetic merchant",
+    mode: "merchant_api",
+    tenant_id: "owned",
+    application_id: "c".repeat(32),
+    endpoint: "https://merchant.example/api/payments",
+    addresses: ["8.8.8.8"],
+    bearer_secret_file: file,
+    checkout_origins: ["https://checkout.merchant.example"],
+    currencies: [{ code: "CDF", minor_unit_exponent: 2 }],
+    operators: ["mobile"],
+    approval_reference: "synthetic-fixture",
+    approved_at: 1000,
+    expires_at: 2000,
+    uat_no_real_debit_confirmed: true,
+  };
+});
+afterEach(() => rmSync(directory, { recursive: true, force: true }));
+describe("merchant-owned API payment route", () => {
+  it("forwards exact minor units to the merchant API, not MAKUTA, and requires independent verification", async () => {
+    const request = vi.fn<PinnedTransport["request"]>(async () => reply()),
+      authorize = vi.fn(async () => {});
+    const provider = new MerchantPaymentProvider(route, () => 1100, {
+      request,
+    });
+    const prepared = provider.prepare(input(), "reference");
+    const result = await provider.create(
+      prepared,
+      input(),
+      "reference",
+      authorize,
+    );
+    expect(result).toEqual({
+      id: "merchant-txn",
+      state: "pending",
+      checkout_url: "https://checkout.merchant.example/session/1",
+    });
+    expect(JSON.parse(prepared.body.toString())).toMatchObject({
+      amount_minor: "999999999999999999",
+      reference: "reference",
+      fee_mode: "DEDUCT",
+    });
+    expect(request.mock.calls[0]?.[1]).toMatchObject({
+      url: "https://merchant.example/api/payments",
+      method: "POST",
+      headers: { authorization: "Bearer synthetic-merchant-bearer-credential" },
+    });
+    expect(
+      await provider.verify("merchant-txn", input(), "reference", authorize),
+    ).toMatchObject({ state: "paid" });
+    expect(request.mock.calls[1]?.[1]).toMatchObject({
+      url: "https://merchant.example/api/payments/merchant-txn",
+      method: "GET",
+    });
+    expect(authorize).toHaveBeenCalledTimes(2);
+    expect(JSON.stringify(result)).not.toMatch(
+      /never-return|private-provider|credential|account_number/,
+    );
+  });
+  it.each([
+    { reference: "other" },
+    { currency: "USD" },
+    { amount_minor: "1" },
+    { minor_unit_exponent: 0 },
+    { fee_mode: "ADD" },
+    { amount_debited_minor: "1000000000000000000" },
+    { state: "TS" },
+    { id: "../../other" },
+    { checkout_url: "https://checkout.merchant.example.evil/session" },
+  ])(
+    "rejects mismatched payment facts or unapproved checkout URLs: %j",
+    async (change) => {
+      const request = vi.fn(async () => reply(change));
+      const provider = new MerchantPaymentProvider(route, () => 1100, {
+        request,
+      });
+      await expect(
+        provider.create(
+          provider.prepare(input(), "reference"),
+          input(),
+          "reference",
+          async () => {},
+        ),
+      ).rejects.toThrow();
+      expect(request).toHaveBeenCalledTimes(1);
+    },
+  );
+  it("does not retry unknown writes or dispatch after authorization expiry", async () => {
+    const request = vi.fn(async () => {
+      throw new Error("synthetic transport timeout");
+    });
+    const provider = new MerchantPaymentProvider(route, () => 1100, {
+      request,
+    });
+    await expect(
+      provider.create(
+        provider.prepare(input(), "reference"),
+        input(),
+        "reference",
+        async () => {},
+      ),
+    ).rejects.toThrow();
+    expect(request).toHaveBeenCalledTimes(1);
+    request.mockClear();
+    await expect(
+      provider.create(
+        provider.prepare(input(), "reference"),
+        input(),
+        "reference",
+        async () => {
+          throw new Error();
+        },
+      ),
+    ).rejects.toThrow();
+    expect(request).not.toHaveBeenCalled();
+  });
+  it("rejects redirects, modified prepared requests and expired approvals", async () => {
+    const request = vi.fn(async () => ({ ...reply(), status: 302 }));
+    const provider = new MerchantPaymentProvider(route, () => 1100, {
+      request,
+    });
+    await expect(
+      provider.create(
+        provider.prepare(input(), "reference"),
+        input(),
+        "reference",
+        async () => {},
+      ),
+    ).rejects.toThrow();
+    await expect(
+      provider.create(
+        { body: Buffer.from("{}") },
+        input(),
+        "reference",
+        async () => {},
+      ),
+    ).rejects.toThrow();
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(() =>
+      new MerchantPaymentProvider(route, () => 2000, { request }).prepare(
+        input(),
+        "reference",
+      ),
+    ).toThrow();
+  });
+});
+describe("disabled-by-default, operator-approved UAT configuration", () => {
+  const configuration = () => ({
+    schema_version: 1,
+    environment: "uat",
+    makuta_account: null,
+    connections: [route],
+    callback_addresses: [],
+    callback_proxy_addresses: [],
+  });
+  it("never enables from the credential handoff alone or accepts production mode", () => {
+    expect(
+      makuta({ SERVINEXA_MAKUTA_CONFIG_FILE: "account.json" }),
+    ).toBeUndefined();
+    expect(() => makuta({ SERVINEXA_MAKUTA: "production" })).toThrow();
+    expect(makutaConfiguration(configuration()).connections[0]).toEqual(route);
+    expect(() =>
+      makutaConfiguration({ ...configuration(), environment: "production" }),
+    ).toThrow();
+  });
+  it.each([
+    { mode: "servinexa_makuta" },
+    { uat_no_real_debit_confirmed: false },
+    { endpoint: "http://merchant.example/pay" },
+    { endpoint: "https://user:pass@merchant.example/pay" },
+    { endpoint: "https://merchant.example/pay?token=private" },
+    { addresses: ["127.0.0.1"] },
+    { expires_at: 10000000 },
+    { merchant_reference: "customer-supplied-extra-field" },
+  ])(
+    "rejects missing authority, extra credentials and unsafe transport: %j",
+    (change) => {
+      expect(() =>
+        makutaConfiguration({
+          ...configuration(),
+          connections: [{ ...route, ...change }],
+        }),
+      ).toThrow();
+    },
+  );
+  it("requires a protected regular file inside a private directory", () => {
+    expect(protectedPaymentFile(route.bearer_secret_file)).toContain(
+      "synthetic-merchant",
+    );
+    chmodSync(route.bearer_secret_file, 0o644);
+    expect(() => protectedPaymentFile(route.bearer_secret_file)).toThrow();
+    chmodSync(route.bearer_secret_file, 0o600);
+    chmodSync(directory, 0o755);
+    expect(() => protectedPaymentFile(route.bearer_secret_file)).toThrow();
+  });
+});
+describe("generic exact monetary inputs", () => {
+  it.each([
+    ["1", 2, "0.01"],
+    ["999999999999999999", 2, "9999999999999999.99"],
+    ["120", 0, "120"],
+  ])(
+    "serializes minor units without floating-point rounding",
+    (amount_minor, minor_unit_exponent, expected) => {
+      expect(
+        paymentDecimal({ ...input(), amount_minor, minor_unit_exponent }),
+      ).toBe(expected);
+      expect(paymentMinor(expected, minor_unit_exponent)).toBe(amount_minor);
+    },
+  );
+  it.each(["-1", "1.001", "0.00001", "9999999999999999999"])(
+    "rejects nonrepresentable amounts: %s",
+    (source) => {
+      expect(() => paymentMinor(source, 2)).toThrow();
+    },
+  );
+  it("rejects extra financial authority and card/PIN field inputs", () => {
+    expect(() => paymentInput({ ...input(), tenant_id: "other" })).toThrow();
+    expect(() => paymentInput({ ...input(), pin: "1234" })).toThrow();
+    expect(() =>
+      paymentInput({ ...input(), account_number: "4111111111111111" }),
+    ).toThrow();
+  });
+});

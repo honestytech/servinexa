@@ -110,6 +110,17 @@ const impact: Record<AvailabilityState, string> = {
 };
 
 const auditActionLabels: Record<string, string> = {
+  "payment.create.fenced": "UAT payment request recorded",
+  "payment.create.unknown":
+    "UAT payment outcome uncertain — reconciliation required",
+  "payment.create.not_sent": "UAT payment request not sent",
+  "payment.create.pending": "UAT payment pending",
+  "payment.verify.requested": "UAT payment verification requested",
+  "payment.verify.paid": "UAT payment verification: paid (test only)",
+  "payment.verify.pending": "UAT payment verification: pending",
+  "payment.verify.failed": "UAT payment verification: failed",
+  "payment.verify.unavailable":
+    "UAT payment verification unavailable — outcome unconfirmed",
   "application.promoted": "Application promoted to production draft",
   "app.availability.active": "App availability restored",
   "app.availability.paused": "App availability paused",

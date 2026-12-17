@@ -1,0 +1,451 @@
+import { randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
+import type { Pool } from "pg";
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
+import type { ControlIdentity, CreatePayment } from "@servinexa/contracts";
+import {
+  PaymentService,
+  type RegisteredPaymentRoute,
+} from "../../apps/api/src/application/payment-service.js";
+import {
+  PaymentNotDispatched,
+  type PaymentProvider,
+  type ProviderPayment,
+} from "../../apps/api/src/application/payments.js";
+import { PostgresPayments } from "../../apps/api/src/infrastructure/payment-store.js";
+import {
+  provisionPaymentSchema,
+  verifyPaymentSchema,
+} from "../../apps/api/src/infrastructure/payment-schema.js";
+import {
+  createOwnedRetentionCluster,
+  createOwnedRetentionPool,
+  type OwnedRetentionCluster,
+} from "./owned-retention-cluster.js";
+
+const id = () => randomBytes(16).toString("hex");
+const app = "a".repeat(32),
+  connection = "b".repeat(32),
+  key = randomBytes(32);
+const developer = (): ControlIdentity => ({
+  actor_id: "synthetic-developer",
+  tenant_id: "owned",
+  role: "admin",
+  development: false,
+  production_allowed: false,
+  session_expires_at: 10000,
+});
+const input = (): CreatePayment => ({
+  request_id: id(),
+  business_reference: "synthetic-" + id(),
+  operator: "mobile",
+  account_number: "+243810000000",
+  email: "synthetic@example.test",
+  reason: "Synthetic request",
+  amount_minor: "999999999999999999",
+  currency: "CDF",
+  minor_unit_exponent: 2,
+  confirmProviderCalls: true,
+});
+describe("owned durable payment journal", () => {
+  let pool: Pool,
+    cluster: OwnedRetentionCluster,
+    closePool: () => Promise<void>;
+  let store: PostgresPayments,
+    service: PaymentService,
+    route: RegisteredPaymentRoute,
+    now: number;
+  const revalidate = vi.fn(async () => {});
+  let provider: PaymentProvider;
+  const created = (): ProviderPayment => ({
+    id: "synthetic-txn-" + id(),
+    state: "pending",
+    checkout_url: "https://pay.example/checkout",
+  });
+  beforeAll(async () => {
+    cluster = await createOwnedRetentionCluster();
+    const owned = createOwnedRetentionPool({
+      connectionString: cluster.databaseUrl,
+      max: 3,
+    });
+    pool = owned.pool;
+    closePool = owned.close;
+    await pool.query("CREATE TABLE customers(id varchar(64) PRIMARY KEY)");
+    await pool.query("INSERT INTO customers VALUES('owned'),('other')");
+    await pool.query(
+      readFileSync("apps/api/migrations/0001_control_plane.sql", "utf8"),
+    );
+    await provisionPaymentSchema(pool, key, "payments-additive-uat-v1");
+    for (const [application, tenant] of [
+      [app, "owned"],
+      ["c".repeat(32), "other"],
+    ])
+      await pool.query("INSERT INTO studio_applications VALUES($1,$2,$3)", [
+        application,
+        tenant,
+        JSON.stringify({
+          id: application,
+          tenant_id: tenant,
+          environment: "sandbox",
+          status: "active",
+        }),
+      ]);
+  });
+  afterAll(async () => {
+    await closePool?.();
+    cluster?.close();
+  });
+  beforeEach(async () => {
+    now = 1000.25;
+    revalidate.mockReset().mockResolvedValue(undefined);
+    await pool.query(
+      "TRUNCATE servinexa_payment_checks,servinexa_payments,servinexa_payment_budgets,studio_audit",
+    );
+    await pool.query("UPDATE studio_applications SET document=$2 WHERE id=$1", [
+      app,
+      JSON.stringify({
+        id: app,
+        tenant_id: "owned",
+        environment: "sandbox",
+        status: "active",
+      }),
+    ]);
+    provider = {
+      binding: "d".repeat(64),
+      realm: "makuta.uat",
+      prepare: vi.fn(() => ({ body: Buffer.from("{}") })),
+      create: vi.fn(async (_prepared, _input, _reference, authorize) => {
+        await authorize();
+        return created();
+      }),
+      verify: vi.fn<PaymentProvider["verify"]>(async (transaction, _input, _reference, authorize) => {
+        await authorize();
+        return { ...created(), id: transaction, state: "paid" };
+      }),
+    };
+    route = {
+      tenant_id: "owned",
+      application_id: app,
+      approved_at: 900,
+      binding: "e".repeat(64),
+      provider,
+      view: {
+        id: connection,
+        mode: "servinexa_makuta",
+        name: "Synthetic platform route",
+        environment: "uat",
+        operators: ["mobile"],
+        currencies: [{ code: "CDF", minor_unit_exponent: 2 }],
+        expires_at: 10000,
+      },
+    };
+    store = new PostgresPayments(pool, key, () => now, revalidate);
+    service = new PaymentService(store, [route], () => now);
+  });
+  it("persists an unknown fence before dispatch, releases its pool connection and suppresses concurrent creates", async () => {
+    let release!: () => void, entered!: () => void;
+    const waiting = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const started = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    vi.mocked(provider.create).mockImplementation(
+      async (_prepared, _input, _reference, authorize) => {
+        await authorize();
+        expect(
+          (await pool.query("SELECT state FROM servinexa_payments")).rows[0]
+            .state,
+        ).toBe("unknown");
+        entered();
+        await waiting;
+        return created();
+      },
+    );
+    const request = input(),
+      first = service.create(developer(), app, connection, request);
+    await started;
+    const replay = await service.create(developer(), app, connection, {
+      ...request,
+    });
+    expect(replay.state).toBe("unknown");
+    expect(provider.create).toHaveBeenCalledTimes(1);
+    release();
+    expect((await first).state).toBe("pending");
+    const payload = (await pool.query("SELECT payload FROM servinexa_payments"))
+      .rows[0].payload as Buffer;
+    expect(payload.includes(Buffer.from(request.account_number))).toBe(false);
+    expect(payload.includes(Buffer.from(request.email!))).toBe(false);
+    expect(
+      (await pool.query("SELECT count(*)::integer n FROM studio_audit")).rows[0]
+        .n,
+    ).toBe(2);
+  });
+  it("never repeats a timed-out create, including after process restart or a changed request ID", async () => {
+    vi.mocked(provider.create).mockRejectedValue(
+      new Error("synthetic timeout"),
+    );
+    const request = input(),
+      first = await service.create(developer(), app, connection, request);
+    expect(first.state).toBe("unknown");
+    const restarted = new PaymentService(
+      new PostgresPayments(pool, key, () => now, revalidate),
+      [route],
+      () => now,
+    );
+    expect(
+      (await restarted.create(developer(), app, connection, request)).id,
+    ).toBe(first.id);
+    await expect(
+      restarted.create(developer(), app, connection, {
+        ...request,
+        request_id: id(),
+      }),
+    ).rejects.toMatchObject({ code: "PAYMENT_REFERENCE_EXISTS" });
+    await expect(
+      restarted.create(developer(), app, connection, {
+        ...request,
+        amount_minor: "1",
+      }),
+    ).rejects.toMatchObject({ code: "PAYMENT_REQUEST_CONFLICT" });
+    expect(provider.create).toHaveBeenCalledTimes(1);
+  });
+  it("recovers a crash after the committed fence without dispatching", async () => {
+    const request = input();
+    const claim = await store.claim(
+      { actor: developer(), application_id: app, route },
+      request,
+    );
+    expect(claim.record.view.state).toBe("unknown");
+    expect(
+      (await service.create(developer(), app, connection, request)).id,
+    ).toBe(claim.record.view.id);
+    expect(provider.create).not.toHaveBeenCalled();
+  });
+  it("records proof of no dispatch separately and never trusts creation as proof of payment", async () => {
+    vi.mocked(provider.create).mockRejectedValueOnce(
+      new PaymentNotDispatched(),
+    );
+    expect(
+      (await service.create(developer(), app, connection, input())).state,
+    ).toBe("not_sent");
+    vi.mocked(provider.create).mockResolvedValueOnce({
+      ...created(),
+      state: "paid",
+    });
+    expect(
+      (await service.create(developer(), app, connection, input())).state,
+    ).toBe("pending");
+  });
+  it("recovers unknown transactions by explicit verified ID, not callback hints", async () => {
+    vi.mocked(provider.create).mockRejectedValue(
+      new Error("synthetic lost response"),
+    );
+    const payment = await service.create(developer(), app, connection, input());
+    await store.callback("synthetic-candidate");
+    expect(
+      (await service.page(developer(), app, connection)).items[0],
+    ).toMatchObject({ state: "unknown", callback_received: false });
+    const request = {
+      request_id: id(),
+      confirmProviderCalls: true,
+      provider_transaction_id: "synthetic-candidate",
+    };
+    const verified = await service.verify(
+      developer(),
+      app,
+      connection,
+      payment.id,
+      request,
+    );
+    expect(verified).toMatchObject({
+      state: "paid",
+      provider_transaction_id: "synthetic-candidate",
+      checkout_url: null,
+      checked_at: now,
+    });
+    await store.callback("synthetic-candidate");
+    expect(
+      (await service.page(developer(), app, connection)).items[0],
+    ).toMatchObject({ state: "paid", callback_received: true });
+    await service.verify(developer(), app, connection, payment.id, request);
+    expect(provider.verify).toHaveBeenCalledTimes(1);
+  });
+  it("retains financial outcomes even when access is revoked during the provider call", async () => {
+    vi.mocked(provider.create).mockImplementation(
+      async (_prepared, _input, _reference, authorize) => {
+        await authorize();
+        revalidate.mockRejectedValue(new Error("synthetic revoked"));
+        return created();
+      },
+    );
+    await expect(
+      service.create(developer(), app, connection, input()),
+    ).rejects.toThrow("synthetic revoked");
+    expect(
+      (await pool.query("SELECT state FROM servinexa_payments")).rows[0].state,
+    ).toBe("pending");
+  });
+  it.each([
+    { role: "viewer" },
+    { role: "editor" },
+    { role: "operator" },
+    { development: true },
+    { tenant_id: "other" },
+    { session_expires_at: 999 },
+  ])("enforces customer admin authority: %j", async (change) => {
+    await expect(
+      service.create(
+        { ...developer(), ...change } as ControlIdentity,
+        app,
+        connection,
+        input(),
+      ),
+    ).rejects.toThrow();
+    expect(provider.create).not.toHaveBeenCalled();
+    expect(
+      (await pool.query("SELECT count(*)::integer n FROM servinexa_payments"))
+        .rows[0].n,
+    ).toBe(0);
+  });
+  it("allows read-only history, but blocks archived and production effects", async () => {
+    await service.create(developer(), app, connection, input());
+    expect(
+      (await service.page({ ...developer(), role: "viewer" }, app, connection))
+        .total,
+    ).toBe(1);
+    for (const change of [
+      { status: "archived" },
+      { environment: "production" },
+    ]) {
+      await pool.query(
+        "UPDATE studio_applications SET document=$2 WHERE id=$1",
+        [
+          app,
+          JSON.stringify({
+            id: app,
+            tenant_id: "owned",
+            environment: "sandbox",
+            status: "active",
+            ...change,
+          }),
+        ],
+      );
+      await expect(
+        service.create(developer(), app, connection, input()),
+      ).rejects.toThrow();
+    }
+    expect(provider.create).toHaveBeenCalledTimes(1);
+  });
+  it("fences the business reference across platform and merchant API routing changes", async () => {
+    const request = input();
+    vi.mocked(provider.create).mockRejectedValue(new Error());
+    await service.create(developer(), app, connection, request);
+    const alternate = {
+      ...route,
+      view: {
+        ...route.view,
+        id: "f".repeat(32),
+        mode: "merchant_api" as const,
+      },
+    };
+    const changed = new PaymentService(store, [route, alternate], () => now);
+    await expect(
+      changed.create(developer(), app, alternate.view.id, {
+        ...request,
+        request_id: id(),
+      }),
+    ).rejects.toMatchObject({ code: "PAYMENT_REFERENCE_EXISTS" });
+    expect(provider.create).toHaveBeenCalledTimes(1);
+  });
+  it("does not silently use changed credentials to reconcile an old payment", async () => {
+    const payment = await service.create(developer(), app, connection, input());
+    const changed = new PaymentService(
+      store,
+      [{ ...route, binding: "f".repeat(64) }],
+      () => now,
+    );
+    await expect(
+      changed.verify(developer(), app, connection, payment.id, {
+        request_id: id(),
+        confirmProviderCalls: true,
+      }),
+    ).rejects.toMatchObject({ code: "PAYMENT_AUTHORITY_CHANGED" });
+    expect(provider.verify).not.toHaveBeenCalled();
+  });
+  it("bounds calls and immutable verification retries, without regressing paid outcomes", async () => {
+    const payment = await service.create(developer(), app, connection, input());
+    const request = { request_id: id(), confirmProviderCalls: true };
+    vi.mocked(provider.verify).mockRejectedValueOnce(new Error());
+    await expect(
+      service.verify(developer(), app, connection, payment.id, request),
+    ).rejects.toMatchObject({ code: "PAYMENT_VERIFICATION_UNAVAILABLE" });
+    await expect(
+      service.verify(developer(), app, connection, payment.id, request),
+    ).rejects.toMatchObject({ code: "PAYMENT_VERIFICATION_UNAVAILABLE" });
+    expect(provider.verify).toHaveBeenCalledTimes(1);
+    expect(
+      (
+        await service.verify(developer(), app, connection, payment.id, {
+          ...request,
+          request_id: id(),
+        })
+      ).state,
+    ).toBe("paid");
+    expect(
+      (
+        await service.verify(developer(), app, connection, payment.id, {
+          ...request,
+          request_id: id(),
+        })
+      ).state,
+    ).toBe("paid");
+    expect(provider.verify).toHaveBeenCalledTimes(2);
+    for (let n = 0; n < 7; n++)
+      await service.create(developer(), app, connection, input());
+    await expect(
+      service.create(developer(), app, connection, input()),
+    ).rejects.toMatchObject({ code: "PAYMENT_TEST_LIMIT" });
+  });
+  it("scopes stable keyset pagination and keeps the original schema/key identity", async () => {
+    for (let n = 0; n < 27; n++) {
+      now += 60;
+      await service.create(developer(), app, connection, input());
+    }
+    const first = await service.page(developer(), app, connection);
+    expect(first.total).toBe(27);
+    expect(first.items).toHaveLength(25);
+    const second = await service.page(
+      developer(),
+      app,
+      connection,
+      first.next_cursor!,
+    );
+    expect(second.items).toHaveLength(2);
+    expect(second.next_cursor).toBeNull();
+    expect(
+      new Set([...first.items, ...second.items].map((p) => p.id)).size,
+    ).toBe(27);
+    const tampered =
+      first.next_cursor!.slice(0, -1) +
+      (first.next_cursor!.endsWith("0") ? "1" : "0");
+    await expect(
+      service.page(developer(), app, connection, tampered),
+    ).rejects.toThrow();
+    await verifyPaymentSchema(pool, key);
+    await expect(
+      verifyPaymentSchema(pool, randomBytes(32)),
+    ).rejects.toMatchObject({ code: "PAYMENT_SCHEMA_NOT_APPROVED" });
+    await expect(
+      provisionPaymentSchema(pool, randomBytes(32), "payments-additive-uat-v1"),
+    ).rejects.toThrow();
+  });
+});

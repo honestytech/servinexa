@@ -1,0 +1,315 @@
+import {
+  constants,
+  openSync,
+  fstatSync,
+  readSync,
+  closeSync,
+  realpathSync,
+  statSync,
+} from "node:fs";
+import { dirname, isAbsolute } from "node:path";
+import { parseJson } from "@servinexa/contracts";
+import {
+  paymentId,
+  paymentOpaque,
+  paymentText,
+} from "../application/payments.js";
+import { EgressPolicy } from "../infrastructure/http-egress.js";
+
+export interface PaymentConnectionBase {
+  id: string;
+  name: string;
+  tenant_id: string;
+  application_id: string;
+  operators: string[];
+  currencies: { code: string; minor_unit_exponent: number }[];
+  checkout_origins: string[];
+  approval_reference: string;
+  approved_at: number;
+  expires_at: number;
+  uat_no_real_debit_confirmed: true;
+}
+export type PaymentConnection = PaymentConnectionBase &
+  (
+    | { mode: "servinexa_makuta" }
+    | {
+        mode: "merchant_api";
+        endpoint: string;
+        addresses: string[];
+        bearer_secret_file: string;
+      }
+  );
+export interface MakutaAccount {
+  endpoint_profile?: "dedicated_uat" | "shared_gateway_dev_scope";
+  servinexa_merchant_reference: string;
+  extension: string;
+  client_id: string;
+  client_secret_file: string;
+  private_key_file: string;
+  credential_revision: string;
+  auth_addresses: string[];
+  gateway_addresses: string[];
+  approval_reference: string;
+  approved_at: number;
+  expires_at: number;
+  servinexa_merchant_model_confirmed: true;
+}
+export interface MakutaConfiguration {
+  schema_version: 1;
+  environment: "uat";
+  makuta_account: MakutaAccount | null;
+  connections: PaymentConnection[];
+  callback_addresses: string[];
+  callback_proxy_addresses: string[];
+}
+export function protectedPaymentFile(path: string, maximum = 65536): string {
+  if (
+    typeof path !== "string" ||
+    !isAbsolute(path) ||
+    realpathSync(path) !== path
+  )
+    throw new Error("Protected MAKUTA file required");
+  const directory = statSync(dirname(path));
+  if (
+    !directory.isDirectory() ||
+    directory.uid !== process.getuid?.() ||
+    (directory.mode & 0o077) !== 0 ||
+    !(directory.mode & 0o100)
+  )
+    throw new Error("Private MAKUTA directory required");
+  const fd = openSync(
+    path,
+    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+  );
+  try {
+    const stat = fstatSync(fd);
+    if (
+      !stat.isFile() ||
+      stat.uid !== process.getuid?.() ||
+      stat.nlink !== 1 ||
+      (stat.mode & 0o177) !== 0 ||
+      !(stat.mode & 0o400) ||
+      stat.size < 1 ||
+      stat.size > maximum
+    )
+      throw new Error("Protected MAKUTA file required");
+    const bytes = Buffer.alloc(stat.size + 1);
+    const length = readSync(fd, bytes, 0, bytes.length, 0);
+    const after = fstatSync(fd);
+    if (
+      length !== stat.size ||
+      after.size !== stat.size ||
+      after.mtimeMs !== stat.mtimeMs ||
+      after.ctimeMs !== stat.ctimeMs
+    )
+      throw new Error("MAKUTA file changed while reading");
+    return new TextDecoder("utf-8", { fatal: true }).decode(
+      bytes.subarray(0, length),
+    );
+  } finally {
+    closeSync(fd);
+  }
+}
+export function makutaConfiguration(source: unknown): MakutaConfiguration {
+  const fail = (): never => {
+    throw new Error("Invalid MAKUTA UAT configuration");
+  };
+  if (!source || typeof source !== "object" || Array.isArray(source))
+    return fail();
+  const config = source as MakutaConfiguration;
+  if (
+    Object.keys(config).sort().join(",") !==
+      "callback_addresses,callback_proxy_addresses,connections,environment,makuta_account,schema_version" ||
+    config.schema_version !== 1 ||
+    config.environment !== "uat" ||
+    !Array.isArray(config.connections) ||
+    config.connections.length > 20 ||
+    !Array.isArray(config.callback_addresses) ||
+    config.callback_addresses.length > 16 ||
+    !Array.isArray(config.callback_proxy_addresses) ||
+    config.callback_proxy_addresses.length > 4
+  )
+    return fail();
+  if (config.callback_addresses.length)
+    new EgressPolicy({
+      origin: "https://dev-pg.makuta.cash",
+      addresses: config.callback_addresses,
+    });
+  if (
+    !config.callback_proxy_addresses.every((ip) =>
+      ["127.0.0.1", "::1"].includes(ip),
+    )
+  )
+    return fail();
+  const approval = (entry: {
+    approval_reference: string;
+    approved_at: number;
+    expires_at: number;
+  }) =>
+    paymentOpaque(entry.approval_reference) &&
+    Number.isFinite(entry.approved_at) &&
+    entry.approved_at >= 0 &&
+    Number.isFinite(entry.expires_at) &&
+    entry.expires_at > entry.approved_at &&
+    entry.expires_at - entry.approved_at <= 30 * 86400;
+  const account = config.makuta_account;
+  if (account !== null) {
+    if (
+      !account ||
+      Object.keys(account).sort().join(",") !==
+        [
+          "servinexa_merchant_reference",
+          "extension",
+          "client_id",
+          "client_secret_file",
+          "private_key_file",
+          "credential_revision",
+          "auth_addresses",
+          "gateway_addresses",
+          "approval_reference",
+          "approved_at",
+          "expires_at",
+          "servinexa_merchant_model_confirmed",
+          ...(Object.hasOwn(account, "endpoint_profile")
+            ? ["endpoint_profile"]
+            : []),
+        ]
+          .sort()
+          .join(",") ||
+      !approval(account) ||
+      ![
+        account.servinexa_merchant_reference,
+        account.extension,
+        account.credential_revision,
+      ].every(paymentOpaque) ||
+      !paymentText(account.client_id, 256) ||
+      account.client_id.includes(":") ||
+      ![account.client_secret_file, account.private_key_file].every(
+        (v) => typeof v === "string" && isAbsolute(v),
+      ) ||
+      account.servinexa_merchant_model_confirmed !== true ||
+      !["dedicated_uat", "shared_gateway_dev_scope"].includes(
+        account.endpoint_profile ?? "dedicated_uat",
+      )
+    )
+      return fail();
+    const shared = account.endpoint_profile === "shared_gateway_dev_scope";
+    new EgressPolicy({
+      origin: shared
+        ? "https://auth-pg.makuta.cash"
+        : "https://auth-dev-pg.makuta.cash",
+      addresses: account.auth_addresses,
+    });
+    new EgressPolicy({
+      origin: shared ? "https://pg.makuta.cash" : "https://dev-pg.makuta.cash",
+      addresses: account.gateway_addresses,
+    });
+  }
+  const ids = new Set<string>();
+  const keys = [
+    "id",
+    "name",
+    "tenant_id",
+    "application_id",
+    "mode",
+    "checkout_origins",
+    "operators",
+    "currencies",
+    "approval_reference",
+    "approved_at",
+    "expires_at",
+    "uat_no_real_debit_confirmed",
+  ];
+  for (const entry of config.connections) {
+    if (
+      !entry ||
+      Object.keys(entry).sort().join(",") !==
+        [
+          ...keys,
+          ...(entry.mode === "merchant_api"
+            ? ["endpoint", "addresses", "bearer_secret_file"]
+            : []),
+        ]
+          .sort()
+          .join(",") ||
+      !paymentId(entry.id) ||
+      !paymentId(entry.application_id) ||
+      !paymentOpaque(entry.tenant_id) ||
+      entry.tenant_id.length > 64 ||
+      !paymentText(entry.name, 100) ||
+      !approval(entry) ||
+      entry.uat_no_real_debit_confirmed !== true ||
+      !["servinexa_makuta", "merchant_api"].includes(entry.mode) ||
+      !Array.isArray(entry.operators) ||
+      !entry.operators.length ||
+      entry.operators.length > 20 ||
+      entry.operators.some((op) => !paymentOpaque(op)) ||
+      new Set(entry.operators).size !== entry.operators.length ||
+      !Array.isArray(entry.currencies) ||
+      !entry.currencies.length ||
+      entry.currencies.length > 10 ||
+      entry.currencies.some(
+        (c) =>
+          !c ||
+          Object.keys(c).sort().join(",") !== "code,minor_unit_exponent" ||
+          typeof c.code !== "string" ||
+          !/^[A-Z]{3}$(?![\s\S])/.test(c.code) ||
+          !Number.isInteger(c.minor_unit_exponent) ||
+          c.minor_unit_exponent < 0 ||
+          c.minor_unit_exponent > 6,
+      ) ||
+      new Set(entry.currencies.map((c) => c.code)).size !==
+        entry.currencies.length ||
+      !Array.isArray(entry.checkout_origins) ||
+      !entry.checkout_origins.length ||
+      entry.checkout_origins.length > 8 ||
+      ids.has(entry.id)
+    )
+      return fail();
+    ids.add(entry.id);
+    if (entry.mode === "servinexa_makuta") {
+      if (!account) return fail();
+    } else {
+      const url = new URL(entry.endpoint);
+      if (
+        url.protocol !== "https:" ||
+        url.username ||
+        url.password ||
+        url.search ||
+        url.hash ||
+        url.href !== entry.endpoint ||
+        url.pathname.endsWith("/") ||
+        typeof entry.bearer_secret_file !== "string" ||
+        !isAbsolute(entry.bearer_secret_file)
+      )
+        return fail();
+      new EgressPolicy({ origin: url.origin, addresses: entry.addresses });
+    }
+    for (const origin of entry.checkout_origins) {
+      const url = new URL(origin);
+      if (
+        url.protocol !== "https:" ||
+        url.origin !== origin ||
+        url.username ||
+        url.password
+      )
+        return fail();
+    }
+  }
+  return structuredClone(config);
+}
+export function makuta(
+  env: NodeJS.ProcessEnv,
+): MakutaConfiguration | undefined {
+  if ((env.SERVINEXA_MAKUTA ?? "disabled") === "disabled") return undefined;
+  if (
+    env.SERVINEXA_MAKUTA !== "uat" ||
+    !env.DEPLOY_ID ||
+    env.SERVINEXA_MAKUTA_APPROVED !== env.DEPLOY_ID ||
+    !env.SERVINEXA_MAKUTA_CONFIG_FILE
+  )
+    throw new Error("Explicit MAKUTA UAT approval required");
+  const text = protectedPaymentFile(env.SERVINEXA_MAKUTA_CONFIG_FILE, 131072);
+  parseJson(text);
+  return makutaConfiguration(JSON.parse(text));
+}

@@ -93,6 +93,77 @@ const changeReason = (
   );
 
 describe("scoped serving availability", () => {
+  it("presents payment audit source codes as localized UAT outcomes without asserting production payment", () => {
+    const cases = [
+      [
+        "payment.create.fenced",
+        "UAT payment request recorded",
+        "Demande de paiement UAT enregistrée",
+      ],
+      [
+        "payment.create.unknown",
+        "UAT payment outcome uncertain — reconciliation required",
+        "Résultat du paiement UAT incertain — rapprochement nécessaire",
+      ],
+      [
+        "payment.create.not_sent",
+        "UAT payment request not sent",
+        "Demande de paiement UAT non envoyée",
+      ],
+      [
+        "payment.create.pending",
+        "UAT payment pending",
+        "Paiement UAT en attente",
+      ],
+      [
+        "payment.verify.requested",
+        "UAT payment verification requested",
+        "Vérification du paiement UAT demandée",
+      ],
+      [
+        "payment.verify.paid",
+        "UAT payment verification: paid (test only)",
+        "Vérification du paiement UAT : payé (test uniquement)",
+      ],
+      [
+        "payment.verify.pending",
+        "UAT payment verification: pending",
+        "Vérification du paiement UAT : en attente",
+      ],
+      [
+        "payment.verify.failed",
+        "UAT payment verification: failed",
+        "Vérification du paiement UAT : échec",
+      ],
+      [
+        "payment.verify.unavailable",
+        "UAT payment verification unavailable — outcome unconfirmed",
+        "Vérification du paiement UAT indisponible — résultat non confirmé",
+      ],
+    ];
+    render(
+      <>
+        <LanguageSwitcher />
+        {cases.map(([action]) => (
+          <p key={action}>
+            <AvailabilityAuditAction action={action} />
+          </p>
+        ))}
+      </>,
+    );
+    for (const [action, english] of cases) {
+      expect(screen.getByText(english)).toBeVisible();
+      expect(screen.queryByText(action)).toBeNull();
+    }
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Français — Passer l’interface en français",
+      }),
+    );
+    for (const [, , french] of cases)
+      expect(screen.getByText(french)).toBeVisible();
+  });
+
   it("localizes lifecycle audit actions even without optional details and preserves unrelated action text", () => {
     render(
       <>

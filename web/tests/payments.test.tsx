@@ -1,0 +1,580 @@
+import {
+  act,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import type { ControlClient } from "@servinexa/api-client";
+import type {
+  PaymentConnectionView,
+  PaymentPage,
+  PaymentView,
+} from "@servinexa/contracts";
+import Payments from "../components/payments";
+import ApplicationsActions from "../components/applications-actions";
+import LanguageSwitcher from "../components/language-switcher";
+import { render } from "./render";
+
+const connection: PaymentConnectionView = {
+  id: "c".repeat(32),
+  name: "Synthetic approved account",
+  environment: "uat",
+  mode: "servinexa_makuta",
+  operators: ["TEST_MOBILE", "DRC_VISA_CNP"],
+  currencies: [
+    { code: "USD", minor_unit_exponent: 2 },
+    { code: "JPY", minor_unit_exponent: 0 },
+    { code: "BHD", minor_unit_exponent: 3 },
+  ],
+  expires_at: 4_000_000_000,
+};
+const payment: PaymentView = {
+  id: "a".repeat(32),
+  connection_id: connection.id,
+  mode: "servinexa_makuta",
+  business_reference: "Authored-Order-7",
+  provider_reference: "synthetic-provider-reference",
+  provider_transaction_id: null,
+  operator: "TEST_MOBILE",
+  state: "unknown",
+  checkout_url: "https://checkout.example.test/uat",
+  created_at: 1_700_000_000,
+  checked_at: null,
+  callback_received: false,
+  amount_minor: "9007199254740993",
+  currency: "USD",
+  minor_unit_exponent: 2,
+};
+function fixture(
+  options: {
+    enabled?: boolean;
+    connections?: PaymentConnectionView[];
+    page?: PaymentPage;
+  } = {},
+) {
+  let items = options.page?.items ?? [];
+  const request = vi.fn(
+    async (_path: string, body?: unknown): Promise<unknown> => {
+      if (body) {
+        items = [payment, ...items.filter((item) => item.id !== payment.id)];
+        return payment;
+      }
+      if (_path.endsWith("/status"))
+        return {
+          enabled: options.enabled ?? true,
+          connections: options.connections ?? [connection],
+        };
+      return {
+        items,
+        total: options.page?.total ?? items.length,
+        next_cursor: options.page?.next_cursor ?? null,
+      };
+    },
+  );
+  return { request, client: { request } as unknown as ControlClient };
+}
+const posts = (request: ReturnType<typeof fixture>["request"]) =>
+  request.mock.calls.filter(([, body]) => body !== undefined);
+async function add(amount = "90071992547409.93") {
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Add UAT payment" }),
+  );
+  fireEvent.change(screen.getByLabelText("Business reference"), {
+    target: { value: "Authored-Order-7" },
+  });
+  fireEvent.change(screen.getByLabelText("Amount (decimal, no grouping)"), {
+    target: { value: amount },
+  });
+  fireEvent.change(
+    screen.getByLabelText("Test phone number (not a card number / PAN or PIN)"),
+    { target: { value: "+15555550123" } },
+  );
+  fireEvent.change(screen.getByLabelText("Payment reason"), {
+    target: { value: "Synthetic authorized test" },
+  });
+}
+const review = () =>
+  fireEvent.click(screen.getByRole("button", { name: "Review UAT payment" }));
+const confirm = () =>
+  fireEvent.click(
+    within(screen.getByRole("dialog")).getByRole("button", {
+      name: "Confirm provider call",
+    }),
+  );
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+describe("customer UAT payments", () => {
+  it("localizes native operator names while preserving protocol values and merchant-authored labels", async () => {
+    const nativeOperators = {
+      DRC_MPESA: "M-Pesa",
+      DRC_AIRTEL_MONEY: "Airtel Money",
+      DRC_ORANGE_MONEY: "Orange Money",
+      DRC_AFRIMONEY: "AfriMoney",
+      DRC_RAKKACASH: "RakkaCash",
+      DRC_FIRSTBANK: "FirstBank",
+      DRC_ECOBANKPAY: "Ecobank Pay",
+      DRC_VISA_CP: "Visa (card present)",
+      DRC_VISA_CNP: "Visa (card not present)",
+      DRC_FINCA: "FINCA",
+      Authored_Unknown_Route: "Authored_Unknown_Route",
+    };
+    const { client, request } = fixture({
+      connections: [{ ...connection, operators: Object.keys(nativeOperators) }],
+    });
+    const view = render(
+      <>
+        <LanguageSwitcher />
+        <Payments client={client} appId="native-app" admin active />
+      </>,
+    );
+    await add("1.23");
+    const select = screen.getByLabelText("Payment operator");
+    for (const [value, label] of Object.entries(nativeOperators)) {
+      expect(within(select).getByRole("option", { name: label })).toHaveValue(
+        value,
+      );
+    }
+    fireEvent.change(select, { target: { value: "DRC_VISA_CNP" } });
+    fireEvent.change(
+      screen.getByLabelText("Test email (required for card checkout)"),
+      { target: { value: "synthetic@example.test" } },
+    );
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Français — Passer l’interface en français",
+      }),
+    );
+    expect(screen.getByLabelText("Opérateur de paiement")).toHaveValue(
+      "DRC_VISA_CNP",
+    );
+    expect(
+      screen.getByRole("option", { name: "Visa (paiement à distance)" }),
+    ).toHaveValue("DRC_VISA_CNP");
+    expect(
+      screen.getByRole("option", { name: "Visa (carte présente)" }),
+    ).toHaveValue("DRC_VISA_CP");
+    fireEvent.click(
+      screen.getByRole("button", { name: "Examiner le paiement UAT" }),
+    );
+    fireEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: "Confirmer l’appel au prestataire",
+      }),
+    );
+    await waitFor(() => expect(posts(request)).toHaveLength(1));
+    expect(posts(request)[0]![1]).toMatchObject({ operator: "DRC_VISA_CNP" });
+    const merchant = fixture({
+      connections: [
+        {
+          ...connection,
+          mode: "merchant_api",
+          operators: ["My_Authored_Gateway", "DRC_MPESA"],
+        },
+      ],
+    });
+    view.rerender(
+      <Payments client={merchant.client} appId="merchant-app" admin active />,
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Ajouter un paiement UAT" }),
+    );
+    expect(
+      screen.getByRole("option", { name: "My_Authored_Gateway" }),
+    ).toHaveValue("My_Authored_Gateway");
+    expect(screen.getByRole("option", { name: "DRC_MPESA" })).toHaveValue(
+      "DRC_MPESA",
+    );
+  });
+
+  it("keeps the deployment-disabled feature read-only and never dispatches", async () => {
+    const { client, request } = fixture({ enabled: false });
+    render(<Payments client={client} appId="synthetic/app" admin active />);
+    expect(
+      await screen.findByText("Payments are disabled on this deployment."),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: "Add UAT payment" }),
+    ).toBeNull();
+    expect(request.mock.calls).toEqual([
+      ["/payments/apps/synthetic%2Fapp/status"],
+    ]);
+  });
+
+  it("exposes safe paginated history and collapsed Copy ID to a read-only user", async () => {
+    const { client, request } = fixture({
+      page: { items: [payment], total: 109, next_cursor: "opaque/+?cursor" },
+    });
+    const writeText = vi.fn(async () => {});
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    render(<Payments client={client} appId="test-app" admin={false} active />);
+    const record = await screen.findByRole("article", {
+      name: "UAT payment Authored-Order-7",
+    });
+    expect(screen.getByText("Total recorded payments: 109")).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "Add UAT payment" }),
+    ).toBeDisabled();
+    expect(
+      screen.getByRole("button", {
+        name: "Verify status with provider · Authored-Order-7",
+      }),
+    ).toBeDisabled();
+    expect(
+      within(record).getByText("90071992547409.93 USD · TEST_MOBILE"),
+    ).toBeVisible();
+    expect(within(record).getByRole("link")).toHaveAttribute(
+      "rel",
+      "noopener noreferrer",
+    );
+    const details = within(record)
+      .getByText("Payment technical details")
+      .closest("details")!;
+    expect(details).not.toHaveAttribute("open");
+    fireEvent.click(within(record).getByText("Payment technical details"));
+    fireEvent.click(
+      within(details).getByRole("button", {
+        name: "Copy ID · Payment ID · Authored-Order-7",
+      }),
+    );
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(payment.id));
+    fireEvent.click(screen.getByRole("button", { name: "Next payment page" }));
+    await waitFor(() =>
+      expect(request).toHaveBeenCalledWith(
+        expect.stringContaining("?cursor=opaque%2F%2B%3Fcursor"),
+      ),
+    );
+    expect(posts(request)).toHaveLength(0);
+  });
+
+  it("requires a fresh explicit confirmation and sends exact configured minor units once", async () => {
+    const { client, request } = fixture();
+    render(<Payments client={client} appId="test-app" admin active />);
+    await add();
+    expect(screen.getByLabelText("Business reference")).toHaveFocus();
+    review();
+    expect(posts(request)).toHaveLength(0);
+    const dialog = screen.getByRole("dialog", {
+      name: "Confirm real UAT provider call",
+    });
+    expect(
+      within(dialog).getByText("Authored-Order-7 · 90071992547409.93 USD"),
+    ).toBeVisible();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(posts(request)).toHaveLength(0);
+    review();
+    confirm();
+    await waitFor(() => expect(posts(request)).toHaveLength(1));
+    const [path, body] = posts(request)[0]!;
+    expect(path).toBe(
+      `/payments/apps/test-app/connections/${connection.id}/payments`,
+    );
+    expect(body).toEqual({
+      request_id: expect.stringMatching(/^[a-f0-9]{32}$/),
+      business_reference: "Authored-Order-7",
+      amount_minor: "9007199254740993",
+      currency: "USD",
+      minor_unit_exponent: 2,
+      operator: "TEST_MOBILE",
+      account_number: "+15555550123",
+      reason: "Synthetic authorized test",
+      confirmProviderCalls: true,
+    });
+    await screen.findByText("Unknown — reconciliation required");
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("uses each recorded payment’s account route, not a changed connection mode", async () => {
+    const { client } = fixture({
+      connections: [{ ...connection, mode: "merchant_api" }],
+      page: { items: [payment], total: 1, next_cursor: null },
+    });
+    render(<Payments client={client} appId="test-app" admin active />);
+    const record = await screen.findByRole("article", {
+      name: "UAT payment Authored-Order-7",
+    });
+    expect(
+      within(record).getByText("Servinexa’s own MAKUTA account"),
+    ).toBeVisible();
+    expect(
+      screen.getByText(
+        "Account route: Merchant-owned API (not customer MAKUTA credentials)",
+      ),
+    ).toBeVisible();
+  });
+
+  it("does not mistake a failed history refresh for an uncertain provider call", async () => {
+    const { client, request } = fixture();
+    const normal = request.getMockImplementation()!;
+    let submitted = false;
+    request.mockImplementation((path, body) => {
+      if (body) submitted = true;
+      else if (submitted && path.endsWith("/payments"))
+        return Promise.reject(new Error("synthetic history unavailable"));
+      return normal(path, body);
+    });
+    render(<Payments client={client} appId="test-app" admin active />);
+    await add("1.23");
+    review();
+    confirm();
+    await screen.findByText(
+      "History unavailable. Refresh history to retry without a provider call.",
+    );
+    expect(posts(request)).toHaveLength(1);
+    expect(
+      screen.queryByRole("button", { name: "Reconcile same request" }),
+    ).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it.each(["1.001", "0", "1e2", "1,000.00", "10000000000000000.00"])(
+    "rejects inexact, grouped, nonpositive or oversized decimal amount %s without provider calls",
+    async (amount) => {
+      const { client, request } = fixture();
+      render(<Payments client={client} appId="test-app" admin active />);
+      await add(amount);
+      review();
+      expect(
+        screen.getByText(
+          "Enter a positive exact amount using the configured currency precision.",
+        ),
+      ).toBeVisible();
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(posts(request)).toHaveLength(0);
+    },
+  );
+
+  it.each([
+    ["JPY", "12", "12"],
+    ["BHD", "0,001", "1"],
+  ])(
+    "converts %s with its configured exponent without Number rounding",
+    async (currency, amount, minor) => {
+      const { client, request } = fixture();
+      render(<Payments client={client} appId="test-app" admin active />);
+      await add(amount);
+      fireEvent.change(screen.getByLabelText("Currency"), {
+        target: { value: currency },
+      });
+      review();
+      confirm();
+      await waitFor(() => expect(posts(request)).toHaveLength(1));
+      expect(posts(request)[0]![1]).toMatchObject({
+        currency,
+        amount_minor: minor,
+      });
+    },
+  );
+
+  it("retains the exact create ID and body after network uncertainty and never automatically retries", async () => {
+    const { client, request } = fixture();
+    const normal = request.getMockImplementation()!;
+    let attempts = 0;
+    request.mockImplementation(async (path, body) => {
+      if (body && ++attempts === 1)
+        throw new TypeError("synthetic transport uncertainty");
+      return normal(path, body);
+    });
+    render(<Payments client={client} appId="test-app" admin active />);
+    await add("1.23");
+    review();
+    confirm();
+    await screen.findByRole("button", { name: "Reconcile same request" });
+    expect(
+      screen.getByLabelText("Amount (decimal, no grouping)"),
+    ).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "Add UAT payment" }),
+    ).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Cancel payment" })).toBeNull();
+    expect(posts(request)).toHaveLength(1);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Reconcile same request" }),
+    );
+    expect(posts(request)).toHaveLength(1);
+    confirm();
+    await waitFor(() => expect(posts(request)).toHaveLength(2));
+    expect(posts(request)[1]).toEqual(posts(request)[0]);
+    await screen.findByText("Unknown — reconciliation required");
+  });
+
+  it("only sends a transaction candidate through explicitly confirmed manual recovery", async () => {
+    const { client, request } = fixture({
+      page: { items: [payment], total: 1, next_cursor: null },
+    });
+    render(<Payments client={client} appId="test-app" admin active />);
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "Verify status with provider · Authored-Order-7",
+      }),
+    );
+    expect(posts(request)).toHaveLength(0);
+    confirm();
+    await waitFor(() => expect(posts(request)).toHaveLength(1));
+    expect(posts(request)[0]![0]).toBe(
+      `/payments/apps/test-app/connections/${connection.id}/payments/${payment.id}/verify`,
+    );
+    expect(posts(request)[0]![1]).toEqual({
+      request_id: expect.stringMatching(/^[a-f0-9]{32}$/),
+      confirmProviderCalls: true,
+    });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    fireEvent.click(screen.getByText("Manual transaction recovery"));
+    fireEvent.change(
+      screen.getByLabelText("Candidate provider transaction ID"),
+      { target: { value: "synthetic-transaction" } },
+    );
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Review manual recovery for Authored-Order-7",
+      }),
+    );
+    expect(posts(request)).toHaveLength(1);
+    expect(
+      within(screen.getByRole("dialog")).getByText("synthetic-transaction"),
+    ).toBeVisible();
+    confirm();
+    await waitFor(() => expect(posts(request)).toHaveLength(2));
+    expect(posts(request)[1]![1]).toMatchObject({
+      confirmProviderCalls: true,
+      provider_transaction_id: "synthetic-transaction",
+    });
+  });
+
+  it("preserves authored form values across API/channel tasks and French language changes", async () => {
+    const { client, request } = fixture({
+      connections: [{ ...connection, mode: "merchant_api" }],
+    });
+    render(
+      <>
+        <LanguageSwitcher />
+        <ApplicationsActions
+          active
+          environment="sandbox"
+          status={null}
+          channels={<p>Synthetic channel</p>}
+          apiActions={
+            <Payments client={client} appId="test-app" admin active />
+          }
+        />
+      </>,
+    );
+    await add("1,23");
+    expect(
+      screen.getByText(
+        "Account route: Merchant-owned API (not customer MAKUTA credentials)",
+      ),
+    ).toBeVisible();
+    fireEvent.click(screen.getByRole("tab", { name: "Channels & testing" }));
+    expect(
+      screen.queryByRole("heading", { name: "Payments · UAT / test only" }),
+    ).toBeNull();
+    fireEvent.click(screen.getByRole("tab", { name: "API actions" }));
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Français — Passer l’interface en français",
+      }),
+    );
+    expect(screen.getByLabelText("Référence métier")).toHaveValue(
+      "Authored-Order-7",
+    );
+    expect(
+      screen.getByLabelText("Montant (décimal, sans séparateur de milliers)"),
+    ).toHaveValue("1,23");
+    expect(
+      screen.getByText(
+        "Acheminement : API du marchand (sans identifiants MAKUTA du client)",
+      ),
+    ).toBeVisible();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Examiner le paiement UAT" }),
+    );
+    expect(
+      screen.getByRole("dialog", {
+        name: "Confirmer l’appel réel au prestataire UAT",
+      }),
+    ).toBeVisible();
+    expect(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: "Confirmer l’appel au prestataire",
+      }),
+    ).toBeEnabled();
+    expect(posts(request)).toHaveLength(0);
+  });
+
+  it("ignores late old-app provider responses after switching apps", async () => {
+    const { client, request } = fixture();
+    const result = deferred<PaymentView>();
+    const normal = request.getMockImplementation()!;
+    request.mockImplementation((path, body) =>
+      body ? result.promise : normal(path, body),
+    );
+    const view = render(
+      <Payments client={client} appId="first-app" admin active />,
+    );
+    await add("1.23");
+    review();
+    confirm();
+    await waitFor(() => expect(posts(request)).toHaveLength(1));
+    view.rerender(<Payments client={client} appId="second-app" admin active />);
+    await screen.findByText("No recorded UAT payments.");
+    await act(async () => result.resolve(payment));
+    expect(screen.queryByText("Authored-Order-7")).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(posts(request)).toHaveLength(1);
+  });
+
+  it("ignores stale history reads after changing users and blocks expired approvals", async () => {
+    const first = fixture();
+    const pending = deferred<PaymentPage>();
+    const normal = first.request.getMockImplementation()!;
+    first.request.mockImplementation((path, body) =>
+      path.endsWith("/payments") ? pending.promise : normal(path, body),
+    );
+    const view = render(
+      <Payments client={first.client} appId="test-app" admin active />,
+    );
+    await screen.findByText("Loading payment history…");
+    const second = fixture({ connections: [{ ...connection, expires_at: 1 }] });
+    view.rerender(
+      <Payments client={second.client} appId="test-app" admin={false} active />,
+    );
+    await screen.findByText(
+      "UAT approval expired. Provider calls are unavailable.",
+    );
+    await act(async () =>
+      pending.resolve({ items: [payment], total: 1, next_cursor: null }),
+    );
+    expect(screen.queryByText("Authored-Order-7")).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Add UAT payment" }),
+    ).toBeDisabled();
+    expect(posts(first.request)).toHaveLength(0);
+    expect(posts(second.request)).toHaveLength(0);
+  });
+
+  it("cannot confirm a real call after permissions are revoked", async () => {
+    const { client, request } = fixture();
+    const view = render(
+      <Payments client={client} appId="test-app" admin active />,
+    );
+    await add("1.23");
+    review();
+    view.rerender(
+      <Payments client={client} appId="test-app" admin={false} active />,
+    );
+    expect(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: "Confirm provider call",
+      }),
+    ).toBeDisabled();
+    expect(posts(request)).toHaveLength(0);
+  });
+});

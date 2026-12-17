@@ -30,3 +30,4 @@ export type {
 } from "./privacy.js";
 export * from "./meta-commerce.js";
 export * from "./commerce-checkout.js";
+export * from "./payments.js";

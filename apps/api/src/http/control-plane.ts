@@ -39,6 +39,7 @@ import { registerScopedProductionGrants } from "./scoped-production-grants.js";
 import { registerProductionMarket } from "./production-market.js";
 import { registerMetaOnboarding } from "./meta-onboarding.js";
 import { registerMetaCommerce } from "./meta-commerce.js";
+import { registerPayments } from "./payments.js";
 
 const root = "/control/api";
 const text = (maxLength: number, minLength = 1) => ({
@@ -277,6 +278,7 @@ export async function registerControlPlane(
     registerSandboxHttp(scoped, actor, local.sandboxHttp);
     registerProviderOnboarding(scoped, actor, local.providerOnboarding);
     registerMetaCommerce(scoped, actor, local.metaCommerce);
+    registerPayments(scoped, actor, local.payments);
     registerPhoneVerification(
       scoped,
       actor,

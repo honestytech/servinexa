@@ -20,6 +20,7 @@
     "migrate:native-whatsapp": "node dist/bootstrap/provision-native-whatsapp.js",
     "migrate:meta-webhook": "node dist/bootstrap/provision-meta-webhook.js",
     "migrate:meta-workflow": "node dist/bootstrap/provision-meta-workflow.js",
+    "migrate:payments": "node dist/bootstrap/provision-payments.js",
     "migrate:scoped-production": "node dist/bootstrap/provision-scoped-production-grants.js",
     "migrate:production-market": "node dist/bootstrap/provision-production-market.js",
     "migrate:managed-meta": "node dist/bootstrap/provision-managed-meta.js",

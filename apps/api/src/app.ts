@@ -1,6 +1,8 @@
 import Fastify from "fastify";
 import type { MetaWorkflowConfiguration } from "./config/meta-workflow.js";
 import type { MetaCommerce } from "./infrastructure/meta-commerce.js";
+import type { PaymentService } from "./application/payment-service.js";
+import { registerPaymentPublicRoutes, type PaymentCallbacks } from "./http/payments.js";
 import type { ScopedProductionGrantService } from "./application/scoped-production-grants.js";
 import type { ProductionMarketService } from "./application/production-market.js";
 import type { MetaOnboardingService } from "./application/meta-onboarding.js";
@@ -51,6 +53,8 @@ import {
 } from "./http/native-whatsapp.js";
 
 export interface LocalPlatformOptions {
+  payments?: PaymentService;
+  paymentCallbacks?: PaymentCallbacks;
   metaCommerce?: MetaCommerce;
   scopedProduction?: ScopedProductionGrantService;
   productionMarket?: ProductionMarketService;
@@ -165,6 +169,7 @@ export function createApp(
       local.metaWebhookIngress,
       local.metaWebhookIngress,
     );
+  if (local.payments) registerPaymentPublicRoutes(app, local.paymentCallbacks);
   if (control)
     void app.register(async (scoped) =>
       registerControlPlane(scoped, control, local),

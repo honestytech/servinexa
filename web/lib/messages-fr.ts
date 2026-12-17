@@ -9,6 +9,19 @@ import { scopedProductionFrench } from "./scoped-production-messages-fr";
 
 export const frenchMessages: Record<string, string> = {
   ...scopedProductionFrench,
+  "UAT payment request recorded": "Demande de paiement UAT enregistrée",
+  "UAT payment outcome uncertain — reconciliation required":
+    "Résultat du paiement UAT incertain — rapprochement nécessaire",
+  "UAT payment request not sent": "Demande de paiement UAT non envoyée",
+  "UAT payment pending": "Paiement UAT en attente",
+  "UAT payment verification requested": "Vérification du paiement UAT demandée",
+  "UAT payment verification: paid (test only)":
+    "Vérification du paiement UAT : payé (test uniquement)",
+  "UAT payment verification: pending":
+    "Vérification du paiement UAT : en attente",
+  "UAT payment verification: failed": "Vérification du paiement UAT : échec",
+  "UAT payment verification unavailable — outcome unconfirmed":
+    "Vérification du paiement UAT indisponible — résultat non confirmé",
   "Continue with email": "Continuer avec une adresse e-mail",
   "Email sign-in": "Connexion par e-mail",
   "Email address": "Adresse e-mail",
