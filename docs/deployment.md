@@ -875,12 +875,13 @@ keys or dumps into logs/GitHub. Never edit PostgreSQL volume files directly.
 ## Production scope
 
 Readiness reports `mode: production`, `production_enabled: true` and
-`production_scope: web_chat_capability_free`. Google authentication and isolated
+`production_scope: native_meta_whatsapp`. Google authentication and isolated
 signup are enabled; operator access requires the approved subject and domain.
 Static development tokens and direct JWTs are rejected.
 
-This readiness scope describes the base serving mode, not the separately gated
-Meta callback and exact authorized WhatsApp menu. Private documents and anonymous
+This readiness scope reflects configured Meta execution/managed routing, even
+without managed customer routes. It does not grant general provider availability
+or authorize a particular publication. Private documents and anonymous
 website chat remain disabled. The combined application rollout preserved approved
 Sandbox HTTP/usage schemas and Runtime indexes without provisioning or tenant
 activation. The later same-image menu renewal is the independent, exact-grant
