@@ -1,4 +1,85 @@
 export const publicFrench: Record<string, string> = {
+  "Bring your provider account and any required number or shortcode. We confirm supported connections before launch. Provider contracts and fees are separate unless your agreement states otherwise.":
+    "Prévoyez votre compte fournisseur et tout numéro ou code court nécessaire. Nous confirmons les connexions prises en charge avant le lancement. Les contrats et frais fournisseurs sont distincts, sauf disposition contraire de votre accord.",
+  "Start with a service your customers need.":
+    "Commencez par un service utile à vos clients.",
+  "Help customers request support, check order status or plan appointments. Start with an editable English or French workflow and connect your systems.":
+    "Aidez vos clients à demander de l’assistance, consulter une commande ou préparer un rendez-vous. Partez d’un workflow modifiable en anglais ou en français et connectez vos systèmes.",
+  "Templates are editable starting points. Connect and test your own APIs for real alerts, payments, tickets, appointments or order results. Channel availability is confirmed before launch.":
+    "Les modèles sont des points de départ modifiables. Connectez et testez vos propres API pour obtenir des alertes, paiements, tickets, rendez-vous ou résultats de commande réels. La disponibilité des canaux est confirmée avant le lancement.",
+  "Start free": "Commencer gratuitement",
+  "Discuss your project": "Parler de votre projet",
+  "Build connected customer services":
+    "Créez des services connectés pour vos clients",
+  "— visually.": "— visuellement.",
+  "Design workflows, connect your business APIs and test in a free Sandbox. Prepare your Production launch with Servinexa.":
+    "Concevez vos workflows, connectez vos API métier et testez dans un bac à sable gratuit. Préparez votre mise en production avec Servinexa.",
+  "Connection planning": "Préparation de la connexion",
+  "Prepare your WhatsApp Business connection through Meta Cloud API. Connection setup and Production availability are confirmed during onboarding with Servinexa.":
+    "Préparez votre connexion WhatsApp Business via Meta Cloud API. La configuration et la disponibilité en production sont confirmées lors de votre accompagnement par Servinexa.",
+  "Build your service": "Créer votre service",
+  "Test in Sandbox": "Tester dans le bac à sable",
+  "Connect your systems": "Connecter vos systèmes",
+  "Launch with Servinexa": "Lancer avec Servinexa",
+  "Create your Developer account with Google, choose a template and design your workflow. No invitation or team setup is needed.":
+    "Créez votre compte Développeur avec Google, choisissez un modèle et concevez votre workflow. Aucune invitation ni configuration d’équipe n’est nécessaire.",
+  "Save a version and try every route in the no-call simulator. Sandbox testing needs no business documents. Real API tests use separately configured connections and your explicit confirmation.":
+    "Enregistrez une version et testez chaque parcours dans le simulateur sans appel réel. Les tests Sandbox ne nécessitent aucun document d’entreprise. Les tests d’API réels utilisent des connexions configurées séparément et votre confirmation explicite.",
+  "Prepare your APIs and supported channels. Your business owns its provider accounts and authorizes access directly with the provider. Workspace business verification is reused across your apps and channels, subject to applicable requirements.":
+    "Préparez vos API et les canaux pris en charge. Votre entreprise reste propriétaire de ses comptes fournisseurs et autorise les accès directement auprès du fournisseur. La vérification de l’entreprise est réutilisée pour vos applications et canaux, sous réserve des exigences applicables.",
+  "Agree your plan, usage and support before launch. Servinexa confirms the qualified connection and activates the agreed workflow version. A later publication needs its own release approval.":
+    "Convenez de votre offre, de l’utilisation et du support avant le lancement. Servinexa confirme la connexion qualifiée et active la version convenue du workflow. Une publication ultérieure nécessite sa propre autorisation de mise en service.",
+  "Design in Servinexa Studio and run qualified services on our managed cloud. We agree the connections, usage and support for your launch with you.":
+    "Concevez dans Servinexa Studio et exécutez les services qualifiés sur notre cloud géré. Nous convenons avec vous des connexions, de l’utilisation et du support pour votre lancement.",
+  "Plan your launch with Servinexa": "Préparer votre lancement avec Servinexa",
+  "A plan built around your service.": "Une offre adaptée à votre service.",
+  "Discuss your workflow, provider accounts and expected usage with us. We confirm supported connections and agree your Production scope and terms before activation.":
+    "Présentez-nous votre workflow, vos comptes fournisseurs et l’utilisation prévue. Nous confirmons les connexions prises en charge et convenons du périmètre et des conditions de production avant l’activation.",
+  "Your service scope and supported connections":
+    "Le périmètre du service et les connexions prises en charge",
+  "Agreed usage, support and commercial terms":
+    "L’utilisation, le support et les conditions commerciales convenus",
+  "Workspace verification reused across apps":
+    "Une vérification de l’espace réutilisée pour vos applications",
+  "Future deployment options": "Options de déploiement futures",
+  "On-premises Runtime is a planned option, not an available installation. Studio remains on Servinexa-managed cloud; local Runtime delivery would require separate qualification of installation, security, upgrades and support.":
+    "Le Runtime sur site est une option prévue, pas une installation disponible. Studio reste sur le cloud géré par Servinexa ; une livraison locale du Runtime nécessiterait une qualification distincte de l’installation, de la sécurité, des mises à niveau et du support.",
+  "We agree Production activation and commercial terms with you before launch. Channel-provider contracts and fees are separate unless your agreement states otherwise.":
+    "Nous convenons avec vous de l’activation en production et des conditions commerciales avant le lancement. Les contrats et frais des fournisseurs de canaux sont distincts, sauf disposition contraire de votre accord.",
+  "Custom quote for your workspace": "Devis personnalisé pour votre espace",
+  "Tell us your service goal, intended channels, API connections and expected usage. Your written offer defines the scope, billing period, support, renewal and cancellation terms before you accept it.":
+    "Présentez l’objectif du service, les canaux souhaités, les connexions API et l’utilisation prévue. L’offre écrite précise le périmètre, la période de facturation, le support et les conditions de renouvellement et de résiliation avant votre acceptation.",
+  "Managed Production supports approved Web Chat releases. WhatsApp connections use Meta Cloud API, with setup and Production availability confirmed during onboarding. USSD requires Production qualification; other channels follow their listed availability. We confirm your supported channel and API connections before launch.":
+    "La production gérée prend en charge les versions Web Chat approuvées. Les connexions WhatsApp utilisent Meta Cloud API ; la configuration et la disponibilité en production sont confirmées lors de l’accompagnement. L’USSD nécessite une qualification en production ; les autres canaux suivent la disponibilité indiquée. Nous confirmons les connexions de canaux et d’API prises en charge avant le lancement.",
+  "Publishing saves a version for release. Going live also requires workspace verification, agreed commercial terms and a qualified channel connection. Servinexa activates that exact publication; each later version has its own release approval.":
+    "La publication enregistre une version à mettre en service. Le lancement nécessite aussi la vérification de l’espace, des conditions commerciales convenues et une connexion de canal qualifiée. Servinexa active cette publication exacte ; chaque version ultérieure a sa propre autorisation de mise en service.",
+  "Start free in Sandbox or discuss your project with us. We agree the service scope, pricing, usage, support and launch requirements before activation. Managed cloud is available today; on-premises Runtime is a planned option, not an available installation.":
+    "Commencez gratuitement dans le bac à sable ou parlez-nous de votre projet. Nous convenons du périmètre, du tarif, de l’utilisation, du support et des exigences de lancement avant l’activation. Le cloud géré est disponible aujourd’hui ; le Runtime sur site est une option prévue, pas une installation disponible.",
+  "Let's plan your connected service.": "Préparons votre service connecté.",
+  "Tell us what you want to build. We will discuss the connections, usage and commercial terms for your project.":
+    "Présentez ce que vous souhaitez créer. Nous discuterons des connexions, de l’utilisation et des conditions commerciales de votre projet.",
+  "Tell us about your project": "Présentez-nous votre projet",
+  "Discuss your Production launch": "Parlons de votre mise en production",
+  "Share your service goal, intended channels, systems to connect and expected usage, if known. We will discuss the scope and next steps with you.":
+    "Présentez l’objectif du service, les canaux souhaités, les systèmes à connecter et l’utilisation prévue, si elle est connue. Nous discuterons avec vous du périmètre et des prochaines étapes.",
+  "Planning a service with Servinexa": "Préparer un service avec Servinexa",
+  "Please keep credentials, identity documents and private customer data out of your initial email.":
+    "N’incluez pas d’identifiants secrets, de pièces d’identité ni de données clients privées dans votre premier e-mail.",
+  "Explore before you decide": "Explorez avant de décider",
+  "Start free with your Google account. Design your workflow and try the no-call simulator before discussing Production. No card or business documents are needed for Sandbox.":
+    "Commencez gratuitement avec votre compte Google. Concevez votre workflow et essayez le simulateur sans appel réel avant de discuter de la production. Aucune carte bancaire ni aucun document d’entreprise n’est nécessaire pour le bac à sable.",
+  "Your services. Connected.": "Vos services. Connectés.",
+  "VISUAL. CONNECTED. IN YOUR CONTROL.":
+    "VISUEL. CONNECTÉ. SOUS VOTRE CONTRÔLE.",
+  "Your first useful workflow": "Votre premier workflow utile",
+  "Choose a template in your free Sandbox and give your app a name.":
+    "Choisissez un modèle dans votre bac à sable gratuit et nommez votre application.",
+  "Edit one customer message, apply the change and save a named draft.":
+    "Modifiez un message client, appliquez la modification et enregistrez un brouillon nommé.",
+  "Start the phone simulator and try each route with sample data.":
+    "Démarrez le simulateur sur téléphone et testez chaque parcours avec des données d’exemple.",
+  "When the flow works, continue below to connect your API and prepare your launch.":
+    "Lorsque le parcours fonctionne, poursuivez ci-dessous pour connecter votre API et préparer votre lancement.",
   "Historical App Review test": "Test historique pour l’examen Meta",
   "Only a fixed-recipient App Review send has been demonstrated. Its temporary authorization has expired. This is not a customer rollout or current Production authorization; any customer launch needs separate provider onboarding, connection qualification and Servinexa release authorization.":
     "Seul un envoi à un destinataire fixe pour l’examen Meta a été démontré. Son autorisation temporaire a expiré. Il ne s’agit ni d’un déploiement client ni d’une autorisation actuelle de Production ; toute mise en service client nécessite des démarches fournisseurs, une qualification de la connexion et une autorisation de mise en service Servinexa distinctes.",

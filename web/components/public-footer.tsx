@@ -54,6 +54,7 @@ export default function PublicFooter() {
             <a href="/faq">{t("Common questions")}</a>
             <a href="/faq#provider-accounts">{t("Provider requirements")}</a>
             <a href="/faq#support-and-rollout">{t("Support & rollout")}</a>
+            <a href="/contact">{t("Discuss your project")}</a>
             <a href="/privacy">{t("Privacy Policy")}</a>
           </nav>
         </div>

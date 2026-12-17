@@ -276,6 +276,18 @@ export default function StudioGuide() {
             className={styles.content}
             aria-label={t("Menu Studio instructions")}
           >
+            <section aria-labelledby="quick-start-title">
+              <h2 id="quick-start-title">{t("Your first useful workflow")}</h2>
+              <Steps
+                ordered
+                items={[
+                  "Choose a template in your free Sandbox and give your app a name.",
+                  "Edit one customer message, apply the change and save a named draft.",
+                  "Start the phone simulator and try each route with sample data.",
+                  "When the flow works, continue below to connect your API and prepare your launch.",
+                ]}
+              />
+            </section>
             <Chapter id="start">
               <Steps
                 ordered
@@ -344,14 +356,14 @@ export default function StudioGuide() {
                       <h3>{t(name)}</h3>
                       <p>{t(description)}</p>
                     </div>
-                    <p>
-                      {t(
-                        "Changing type replaces incompatible choices, conditions or API mappings. API action requires a configured capability. To change the shared Goodbye node, first choose another End step for shared Goodbye in Flow settings.",
-                      )}
-                    </p>
                   </div>
                 ))}
               </div>
+              <p>
+                {t(
+                  "Changing type replaces incompatible choices, conditions or API mappings. API action requires a configured capability. To change the shared Goodbye node, first choose another End step for shared Goodbye in Flow settings.",
+                )}
+              </p>
             </Chapter>
             <Chapter id="routes">
               <Steps

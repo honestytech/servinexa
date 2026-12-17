@@ -1,11 +1,7 @@
-import type { Metadata } from "next";
 import PublicHome from "../../components/public-home";
+import { publicPageMetadata } from "../../lib/site-metadata";
 
-export const metadata: Metadata = {
-  title: "Credits & licenses · Servinexa",
-  description:
-    "Open-source icon acknowledgements and license information for the Servinexa website.",
-};
+export const metadata = publicPageMetadata("/credits");
 
 export default function CreditsPage() {
   return <PublicHome page="credits" />;

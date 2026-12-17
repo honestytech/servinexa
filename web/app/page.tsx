@@ -1,5 +1,8 @@
 import PublicHome from "../components/public-home";
 import { redirect } from "next/navigation";
+import { publicPageMetadata } from "../lib/site-metadata";
+
+export const metadata = publicPageMetadata("/");
 
 export default async function Page({
   searchParams,

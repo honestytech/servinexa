@@ -18,10 +18,10 @@ export const rolloutChannels = [
   {
     id: "whatsapp",
     name: "WhatsApp",
-    status: "Historical App Review test",
-    provider: "Meta or a WhatsApp Business provider",
+    status: "Connection planning",
+    provider: "Meta Cloud API",
     description:
-      "Only a fixed-recipient App Review send has been demonstrated. Its temporary authorization has expired. This is not a customer rollout or current Production authorization; any customer launch needs separate provider onboarding, connection qualification and Servinexa release authorization.",
+      "Prepare your WhatsApp Business connection through Meta Cloud API. Connection setup and Production availability are confirmed during onboarding with Servinexa.",
   },
   {
     id: "messenger",
