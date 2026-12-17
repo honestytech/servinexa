@@ -1,4 +1,3 @@
-import { createCipheriv, hkdfSync, randomBytes } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import {
   applicationEnvironment,
@@ -10,6 +9,8 @@ import {
 } from "@servinexa/contracts";
 import { ControlRejected, requireRole } from "../application/control-policy.js";
 import { assertPublicContent } from "../application/public-content.js";
+import { ProviderCredentialCipher } from "./provider-credential-cipher.js";
+import { productionTransactionError } from "./production-transaction.js";
 
 export const providerSlots: Record<ChannelProvider, string[]> = {
   ussd_xmlrpc: ["gateway_secret"],
@@ -41,7 +42,7 @@ const fail = (status: number, code: string): never => {
 };
 
 export class ProviderOnboarding {
-  readonly #key: Buffer;
+  readonly #credentials: ProviderCredentialCipher;
   constructor(
     private readonly pool: Pool,
     key: Uint8Array,
@@ -52,10 +53,7 @@ export class ProviderOnboarding {
     ) => Promise<void>,
     private readonly isCredential: (value: string) => boolean,
   ) {
-    if (key.length !== 32) throw new Error("Durable provider key required");
-    this.#key = Buffer.from(
-      hkdfSync("sha256", key, "", "servinexa.provider-credentials.v1", 32),
-    );
+    this.#credentials = new ProviderCredentialCipher(key);
   }
   private async scoped<T>(
     actor: ControlIdentity,
@@ -74,8 +72,11 @@ export class ProviderOnboarding {
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
-      await client.query("SET LOCAL statement_timeout='3s'");
-      await client.query("SET LOCAL lock_timeout='3s'");
+      await client.query(
+        write
+          ? "SET LOCAL lock_timeout='8s'; SET LOCAL statement_timeout='10s'"
+          : "SET LOCAL lock_timeout='3s'; SET LOCAL statement_timeout='10s'",
+      );
       await client.query(
         "SELECT pg_advisory_xact_lock(hashtextextended($1,770621))",
         ["provider.onboarding." + tenant],
@@ -94,7 +95,7 @@ export class ProviderOnboarding {
       return value;
     } catch (error) {
       await client.query("ROLLBACK");
-      throw error;
+      throw productionTransactionError(error, "PROVIDER_RETRY_REQUIRED");
     } finally {
       client.release();
     }
@@ -302,7 +303,7 @@ export class ProviderOnboarding {
       async (client, tenant) => {
         const document = (
           await client.query<{ document: ProviderConnection }>(
-            "SELECT document FROM servinexa_provider_connections WHERE tenant_id=$1 AND application_id=$2 AND id=$3",
+            "SELECT document FROM servinexa_provider_connections WHERE tenant_id=$1 AND application_id=$2 AND id=$3 FOR UPDATE",
             [tenant, application, id],
           )
         ).rows[0]?.document;
@@ -318,19 +319,16 @@ export class ProviderOnboarding {
             keys,
           );
         else {
-          const iv = randomBytes(12);
-          const cipher = createCipheriv("aes-256-gcm", this.#key, iv);
-          cipher.setAAD(
-            Buffer.from(
-              JSON.stringify(["providers.v1", document!.environment, ...keys]),
-            ),
+          const ciphertext = this.#credentials.seal(
+            {
+              tenant,
+              application,
+              connection: id,
+              environment: document!.environment,
+              slot,
+            },
+            value,
           );
-          const ciphertext = Buffer.concat([
-            iv,
-            cipher.update(value, "utf8"),
-            cipher.final(),
-            cipher.getAuthTag(),
-          ]);
           await client.query(
             "INSERT INTO servinexa_provider_credentials VALUES($1,$2,$3,$4,$5) ON CONFLICT(tenant_id,application_id,connection_id,slot) DO UPDATE SET ciphertext=EXCLUDED.ciphertext",
             [...keys, ciphertext],

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { CommercialPlan, CommercialProfile } from "@servinexa/contracts";
+import { digest, type CommercialPlan, type CommercialProfile } from "@servinexa/contracts";
 import { CommercialMarketCatalog } from "../../apps/api/src/application/commercial-market-catalog.js";
 import { commercialMarketScope, commercialPolicyConfiguration } from "../../apps/api/src/config/commercial-policy.js";
 import { marketCatalogFixture } from "./commercial-market-fixture.js";
@@ -141,6 +141,39 @@ describe("governed exact market profile catalog", () => {
       .toThrow("BILLING_TAX_ASSESSMENT_NOT_APPROVED");
     expect(() => selected.commercialPolicy!.assertApproved("workspace", { ...profile, legal_name: "other buyer" }, 150))
       .toThrow("COMMERCIAL_QUALIFICATION_REQUIRED");
+  });
+  it.each([
+    "profile.approval_ref", "profile.approved_at", "profile.expires_at",
+    "commercial.version", "commercial.approval_ref", "commercial.approved_at", "commercial.expires_at",
+    "market.approval_ref", "market.approved_at", "market.expires_at",
+  ] as const)("retains exact approval identity after %s rotation even when the effective window is unchanged", (field) => {
+    const document = marketCatalogFixture(basis, profile);
+    const source = document.profiles[0]!;
+    source.commercial!.approved_at = field.startsWith("market.") ? 130 : 110;
+    source.commercial!.expires_at = field.startsWith("market.") ? 170 : 900;
+    source.commercial!.markets[0]!.approved_at = 120;
+    source.commercial!.markets[0]!.expires_at = 180;
+    const scope = source.defaults.eligibility[0]!;
+    const before = new CommercialMarketCatalog(document).assertEligible(context, source.id, scope, 150);
+    const replacement = structuredClone(document);
+    const target = replacement.profiles[0]!;
+    switch (field) {
+      case "profile.approval_ref": target.approval_ref += "-replacement"; break;
+      case "profile.approved_at": target.approved_at = 105; break;
+      case "profile.expires_at": target.expires_at = 950; break;
+      case "commercial.version": target.commercial!.version += "-replacement"; break;
+      case "commercial.approval_ref": target.commercial!.approval_ref += "-replacement"; break;
+      case "commercial.approved_at": target.commercial!.approved_at = 115; break;
+      case "commercial.expires_at": target.commercial!.expires_at = 850; break;
+      case "market.approval_ref": target.commercial!.markets[0]!.approval_ref += "-replacement"; break;
+      case "market.approved_at": target.commercial!.markets[0]!.approved_at = 125; break;
+      case "market.expires_at": target.commercial!.markets[0]!.expires_at = 175; break;
+    }
+    const after = new CommercialMarketCatalog(replacement).assertEligible(context, source.id, scope, 150);
+    expect([after.approved_at, after.expires_at]).toEqual([before.approved_at, before.expires_at]);
+    expect(digest(after.approval_identity)).not.toBe(digest(before.approval_identity));
+    expect(new CommercialMarketCatalog(document).assertEligible(context, source.id, scope, 150).approval_identity)
+      .toEqual(before.approval_identity);
   });
   it("fails closed for missing, ambiguous, unapproved and expired profiles without inventing approvals", () => {
     for (const mutate of [

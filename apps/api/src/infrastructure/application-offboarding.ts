@@ -87,12 +87,19 @@ export class ApplicationOffboarding {
         await client.query(
           `SELECT to_regclass('servinexa_provider_credentials') providers,
          to_regclass('servinexa_phone_verification') phone,
+         to_regclass('servinexa_meta_onboarding') meta_onboarding,
          to_regclass('sandbox_http_credentials') sandbox`,
         )
       ).rows[0];
       if (tables.providers)
         await client.query(
           "DELETE FROM servinexa_provider_credentials WHERE tenant_id=$1 AND application_id=$2",
+          [tenant, application],
+        );
+      if (tables.meta_onboarding)
+        await client.query(
+          `UPDATE servinexa_meta_onboarding SET encrypted_credential=NULL
+           WHERE tenant_id=$1 AND application_id=$2 AND encrypted_credential IS NOT NULL`,
           [tenant, application],
         );
       if (tables.phone) {

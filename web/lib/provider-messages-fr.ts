@@ -1,4 +1,6 @@
 export const providerFrench: Record<string, string> = {
+  "The change was not confirmed. Refresh and retry after the current operation finishes.":
+    "La modification n’a pas été confirmée. Actualisez puis réessayez une fois l’opération en cours terminée.",
   "Production WhatsApp · Meta": "WhatsApp en production · Meta",
   "Meta provider connection": "Connexion fournisseur Meta",
   "Configure a Production Meta provider first":

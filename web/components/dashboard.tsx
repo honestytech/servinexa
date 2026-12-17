@@ -2532,15 +2532,25 @@ export default function Dashboard({
                   />
                   {production &&
                     (identity.native_whatsapp_configured === true ||
-                      identity.native_meta_whatsapp_configured === true) && (
+                      identity.native_meta_whatsapp_configured === true ||
+                      identity.meta_onboarding_configured === true) && (
                       <NativeWhatsAppCandidate
                         key={"whatsapp." + application.id}
                         client={api.control}
                         appId={application.id}
                         versions={controlVersions}
                         publisher={publishable}
+                        tenant={identity.customer.id}
+                        actor={identity.actor_id}
+                        scopedProduction={
+                          identity.scoped_production_configured === true
+                        }
+                        metaOnboarding={
+                          identity.meta_onboarding_configured === true
+                        }
                         providerKind={
-                          identity.native_meta_whatsapp_configured === true
+                          identity.native_meta_whatsapp_configured === true ||
+                          identity.meta_onboarding_configured === true
                             ? "meta_cloud"
                             : "twilio"
                         }

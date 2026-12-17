@@ -8,6 +8,17 @@ async function openMobileNavigation(page: Page) {
   });
   if (await menu.isVisible()) await menu.click();
 }
+async function selectFrench(page: Page) {
+  const french = page.getByRole("button", {
+    name: "Français — Passer l’interface en français",
+  });
+  // Hard navigation can expose the switch before hydration.
+  await expect(async () => {
+    await french.click();
+    await expect(french).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator("html")).toHaveAttribute("lang", "fr");
+  }).toPass({ timeout: 15000 });
+}
 
 test("rollout copy keeps workspace verification, provider consent and publication activation separate in EN and FR", async ({
   page,
@@ -33,11 +44,7 @@ test("rollout copy keeps workspace verification, provider consent and publicatio
     await page.goto("/platform");
     if (french) {
       await openMobileNavigation(page);
-      await page
-        .getByRole("button", {
-          name: "Français — Passer l’interface en français",
-        })
-        .click();
+      await selectFrench(page);
       const close = page.getByRole("button", {
         name: "Fermer la navigation",
         exact: true,
@@ -210,11 +217,7 @@ test("public Studio guide is bilingual, linked and usable without signing in", a
   for (const language of ["en", "fr"]) {
     if (language === "fr") {
       await openMobileNavigation(page);
-      await page
-        .getByRole("button", {
-          name: "Français — Passer l’interface en français",
-        })
-        .click();
+      await selectFrench(page);
       const close = page.getByRole("button", {
         name: "Fermer la navigation",
         exact: true,
@@ -301,11 +304,7 @@ test("dedicated public pages are bilingual, accessible and honest about channel 
     await page.goto("/");
     if (language === "fr") {
       await openMobileNavigation(page);
-      await page
-        .getByRole("button", {
-          name: "Français — Passer l’interface en français",
-        })
-        .click();
+      await selectFrench(page);
     }
     for (const route of [
       "use-cases",
@@ -405,11 +404,7 @@ test("top navigation stays organized in English and French across desktop, table
     await page.goto("/");
     if (language === "fr") {
       await openMobileNavigation(page);
-      await page
-        .getByRole("button", {
-          name: "Français — Passer l’interface en français",
-        })
-        .click();
+      await selectFrench(page);
     }
     for (const width of widths) {
       await page.setViewportSize({ width, height: 1000 });
@@ -641,9 +636,7 @@ test("French typography reflows at 200% and with WCAG text-spacing overrides", a
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/");
   await openMobileNavigation(page);
-  await page
-    .getByRole("button", { name: "Français — Passer l’interface en français" })
-    .click();
+  await selectFrench(page);
   for (const style of [
     "html {font-size:200% !important}",
     "* {line-height:1.5 !important;letter-spacing:.12em !important;word-spacing:.16em !important} p {margin-bottom:2em !important}",
@@ -744,11 +737,7 @@ test("service examples, real Studio capture and Production planning work in both
     await page.goto("/");
     if (language === "fr") {
       await openMobileNavigation(page);
-      await page
-        .getByRole("button", {
-          name: "Français — Passer l’interface en français",
-        })
-        .click();
+      await selectFrench(page);
       const close = page.getByRole("button", {
         name: "Fermer la navigation",
         exact: true,
@@ -926,11 +915,7 @@ test("grouped FAQs support keyboard disclosure, footer deep links and both langu
   for (const language of ["en", "fr"]) {
     if (language === "fr") {
       await openMobileNavigation(page);
-      await page
-        .getByRole("button", {
-          name: "Français — Passer l’interface en français",
-        })
-        .click();
+      await selectFrench(page);
       await expect(
         questions.getByRole("group", { name: "Intégrations et données" }),
       ).toBeVisible();
@@ -1041,9 +1026,7 @@ test("USSD phone is usable in French dark mode and fits narrow screens", async (
   await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
   await page.goto("/");
   await openMobileNavigation(page);
-  await page
-    .getByRole("button", { name: "Français — Passer l’interface en français" })
-    .click();
+  await selectFrench(page);
   const closeMenu = page.getByRole("button", {
     name: "Fermer la navigation",
     exact: true,
@@ -1158,9 +1141,7 @@ test("public website explains signup, Sandbox, Production and billing in both la
     .analyze();
   expect(results.violations).toEqual([]);
   await openMobileNavigation(page);
-  await page
-    .getByRole("button", { name: "Français — Passer l’interface en français" })
-    .click();
+  await selectFrench(page);
   await page.goto("/pricing");
   await expect(
     page.getByRole("heading", { name: "Sachez ce que vous payez." }),

@@ -1,5 +1,9 @@
 import Fastify from "fastify";
 import type { MetaWorkflowConfiguration } from "./config/meta-workflow.js";
+import type { ScopedProductionGrantService } from "./application/scoped-production-grants.js";
+import type { ProductionMarketService } from "./application/production-market.js";
+import type { MetaOnboardingService } from "./application/meta-onboarding.js";
+import type { ControlIdentity } from "@servinexa/contracts";
 import {
   registerMetaWebhook,
   type MetaWebhookIngress,
@@ -46,6 +50,9 @@ import {
 } from "./http/native-whatsapp.js";
 
 export interface LocalPlatformOptions {
+  scopedProduction?: ScopedProductionGrantService;
+  productionMarket?: ProductionMarketService;
+  metaOnboarding?: {origin: string; service: MetaOnboardingService<ControlIdentity>};
   metaWorkflow?: MetaWorkflowConfiguration;
   metaWebhookVerification?: MetaWebhookVerificationConfiguration;
   metaWebhookIngress?: MetaWebhookIngress;

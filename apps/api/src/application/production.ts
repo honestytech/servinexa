@@ -26,7 +26,12 @@ export interface ProductionActivation {
   expires_at: number;
   grants: ProductionGrant[];
 }
-export interface ProductionRecord {
+export interface ProductionAuthorityRecord {
+  billing?: BillingEntitlementReader;
+  revalidateActor?: (actor: ControlIdentity) => Promise<void>;
+}
+export interface ProductionRecord extends ProductionAuthorityRecord {
+  workspace_suspended?: boolean;
   workspace_approval?: WorkspaceApproval;
   workspace_approval_events?: WorkspaceApprovalEvent[];
   loadApprovalEvents?: () => Promise<WorkspaceApprovalEvent[]>;
@@ -34,8 +39,6 @@ export interface ProductionRecord {
   bound_admin: boolean;
   publications: ChannelPublication[];
   activation?: ProductionActivation;
-  billing?: BillingEntitlementReader;
-  revalidateActor?: (actor: ControlIdentity) => Promise<void>;
 }
 export interface ProductionRepository {
   guard?<T>(
@@ -60,6 +63,29 @@ export interface ProductionRepository {
   ): Promise<T>;
 }
 export type ProductionAdmission = "new_conversation" | "admitted_conversation";
+export class ProductionGrantExpired extends ControlRejected {
+  constructor() {
+    super(403, "PRODUCTION_NOT_ALLOWED");
+  }
+}
+export interface ProductionExecutionFence {
+  source?: "static";
+  provider_connection_id: string;
+  provider_revision: number;
+  configuration_digest: string;
+  pending_event_key?: string;
+}
+export interface ProductionScopedAdmission {
+  guard<T>(
+    publication: ChannelPublication,
+    work: (
+      result: "absent" | "allowed" | "denied",
+      authority: ProductionAuthorityRecord,
+      legacy: <R>(action: (record: ProductionRecord) => Promise<R>) => Promise<R>,
+    ) => Promise<T>,
+    fence?: ProductionExecutionFence,
+  ): Promise<T>;
+}
 export function productionPublication(publication: ChannelPublication) {
   const { binding, version } = publication;
   const definition = parseExperience(parseJson(version.definition));
@@ -93,7 +119,7 @@ export function productionPublication(publication: ChannelPublication) {
   )
     throw new ControlRejected(409, "PRODUCTION_PUBLICATION_UNSUPPORTED");
 }
-const grantFor = (publication: ChannelPublication): ProductionGrant => {
+export const grantFor = (publication: ChannelPublication): ProductionGrant => {
   // Tester admission policy cannot alter the approved Production content.
   const binding = { ...publication.binding };
   delete binding.sandbox_test_routing;
@@ -115,17 +141,19 @@ export class ProductionService {
     readonly requirements: Readonly<Record<string, readonly string[]>>,
     readonly validateActor: (
       actor: ControlIdentity,
-      record?: ProductionRecord,
+      record?: ProductionAuthorityRecord,
     ) => Promise<void>,
     readonly billingAdmission?: (
       tenant: string,
       scoped?: BillingEntitlementReader,
     ) => Promise<void>,
     readonly isCredential: (value: string) => boolean = () => false,
+    readonly scopedAdmission?: ProductionScopedAdmission,
   ) {}
   #blockers(record: ProductionRecord): string[] {
     const now = this.clock(),
       blockers: string[] = [];
+    if (record.workspace_suspended) blockers.push("TENANT_SUSPENDED");
     const approval = record.workspace_approval;
     if (
       !approval ||
@@ -437,6 +465,7 @@ export class ProductionService {
       work,
       (record) => this.validateActor(actor, record),
       admission,
+      (record) => this.validateActor(actor, record),
     );
   }
   // Anonymous adapters must authenticate their own scoped session before entering here.
@@ -445,8 +474,10 @@ export class ProductionService {
     work: () => Promise<T>,
     validate?: (record: ProductionRecord) => Promise<void>,
     admission: ProductionAdmission = "new_conversation",
+    validateScoped?: (record: ProductionAuthorityRecord) => Promise<void>,
+    fence?: ProductionExecutionFence,
   ): Promise<T> {
-    return this.#read(publication.tenant_id, async (record) => {
+    const legacy = async (record: ProductionRecord) => {
       await validate?.(record);
       const status = this.#status(record);
       if (
@@ -461,6 +492,19 @@ export class ProductionService {
       if (admission === "new_conversation")
         await this.billingAdmission?.(publication.tenant_id, record.billing);
       return work();
-    });
+    };
+    if (this.scopedAdmission)
+      return this.scopedAdmission.guard(publication, async (result, authority, fallback) => {
+        if (result === "absent") return fallback(legacy);
+        if (result !== "allowed") throw new ControlRejected(403, "PRODUCTION_NOT_ALLOWED");
+        if (validateScoped) await validateScoped(authority);
+        else if (validate) await fallback(validate);
+        productionPublication(publication);
+        if (admission === "new_conversation")
+          await this.billingAdmission?.(publication.tenant_id, authority.billing);
+        return work();
+      }, fence);
+    if (fence) throw new ControlRejected(403, "PRODUCTION_EXECUTION_FENCE_REQUIRED");
+    return this.#read(publication.tenant_id, legacy);
   }
 }

@@ -15,6 +15,9 @@ Usage: bash scripts/deploy-production.sh status|deploy|rollback [OPTIONS]
   --meta-webhook-config PATH     Enable callback verification only; message ingress stays inactive
   --meta-webhook-ingress-config PATH  Enable the approved durable own/partner inbox; no sends
   --meta-workflow-config PATH    Separately enable governed Studio execution and Meta replies
+  --scoped-activation-policy PATH  Enable independently governed grants using the shared approved catalog
+  --managed-meta-config PATH      Enable indexed customer Meta routes using the shared app/pin template
+  --meta-onboarding               Separately enable approved customer Embedded Signup
   --dry-run             Validate configuration and print commands without mutations
 
 Production-only: Google authentication, retained images and existing storage.
@@ -28,10 +31,11 @@ if [[ "$action" == --help || "$action" == -h ]]; then usage; exit 0; fi
 [[ $# -gt 0 ]] || { usage; exit 1; }
 shift
 env_file="$root/.env.servinexa" version="" confirmation="" review_config="" meta_review_config="" meta_webhook_config="" meta_webhook_ingress_config="" meta_workflow_config=""
+scoped_policy="" managed_meta_config="" meta_onboarding=false
 backup=false dry_run=false public_homepage=false
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --env-file|--version|--confirm-project|--whatsapp-review-config|--meta-review-config|--meta-webhook-config|--meta-webhook-ingress-config|--meta-workflow-config)
+    --env-file|--version|--confirm-project|--whatsapp-review-config|--meta-review-config|--meta-webhook-config|--meta-webhook-ingress-config|--meta-workflow-config|--scoped-activation-policy|--managed-meta-config)
       [[ $# -ge 2 && -n "$2" && "$2" != --* ]] || fail "Missing option value."
       case "$1" in
         --env-file) env_file="$2" ;;
@@ -42,9 +46,12 @@ while [[ $# -gt 0 ]]; do
         --meta-webhook-config) meta_webhook_config="$2" ;;
         --meta-webhook-ingress-config) meta_webhook_ingress_config="$2" ;;
         --meta-workflow-config) meta_workflow_config="$2" ;;
+        --scoped-activation-policy) scoped_policy="$2" ;;
+        --managed-meta-config) managed_meta_config="$2" ;;
       esac
       shift 2 ;;
     --backup-confirmed) backup=true; shift ;;
+    --meta-onboarding) meta_onboarding=true; shift ;;
     --public-homepage) public_homepage=true; shift ;;
     --dry-run) dry_run=true; shift ;;
     *) fail "Unknown production option." ;;
@@ -148,6 +155,30 @@ if [[ -n "$meta_workflow_config" ]]; then
   export SERVINEXA_META_WORKFLOW_CONFIG_HOST="$meta_workflow_config"
   compose+=(-f "$root/compose.gcp.meta-workflow.yml")
 fi
+if [[ -n "$scoped_policy" ]]; then
+  [[ "$scoped_policy" == /* ]] || fail "Select an absolute protected reusable policy catalog."
+  protected "$scoped_policy"
+  export SERVINEXA_PRODUCTION_MARKET_CONFIG_HOST="$scoped_policy"
+  compose+=(-f "$root/compose.gcp.scoped-activation.yml")
+fi
+if [[ -n "$managed_meta_config" ]]; then
+  [[ -n "$scoped_policy" && -n "$meta_workflow_config" && "$managed_meta_config" == /* ]] ||
+    fail "Managed Meta requires scoped policy approval, durable ingress and workflow execution."
+  protected "$managed_meta_config"
+  export SERVINEXA_MANAGED_META_CONFIG_HOST="$managed_meta_config"
+  compose+=(-f "$root/compose.gcp.managed-meta.yml")
+fi
+if [[ "$meta_onboarding" == true ]]; then
+  [[ -n "$managed_meta_config" ]] || fail "Embedded Signup requires explicitly managed Meta routing."
+  for key in SERVINEXA_META_ONBOARDING_APPROVAL_REFERENCE SERVINEXA_META_ONBOARDING_APP_ID \
+    SERVINEXA_META_ONBOARDING_LOGIN_CONFIGURATION_ID SERVINEXA_META_ONBOARDING_APP_SECRET \
+    SERVINEXA_META_ONBOARDING_DEBUG_TOKEN SERVINEXA_META_ONBOARDING_GRAPH_VERSION \
+    SERVINEXA_META_ONBOARDING_GRAPH_ADDRESSES SERVINEXA_META_ONBOARDING_STUDIO_ORIGIN; do
+    value="$(read_value "$key")"
+    export "$key=$value"
+  done
+  compose+=(-f "$root/compose.gcp.meta-onboarding.yml")
+fi
 "${compose[@]}" config --quiet >/dev/null 2>&1 || fail "Invalid production composition."
 run() {
   if [[ "$dry_run" == true ]]; then printf '[dry-run]'; printf ' %q' "$@"; printf '\n'
@@ -173,6 +204,74 @@ if [[ "$dry_run" == false ]]; then
 fi
 run docker volume inspect "$POSTGRES_VOLUME"
 for service in api studio operator; do run docker image inspect "servinexa-$service:$version"; done
+current_authority=unknown
+if [[ "$dry_run" == false ]]; then
+  current_api="$("${compose[@]}" ps -q api)" ||
+    fail "Cannot inspect the current API authority."
+  current_authority=disabled
+  if [[ -n "$current_api" ]]; then
+    [[ "$current_api" != *$'\n'* ]] || fail "Expected one current API container."
+    current_authority="$(docker exec "$current_api" node --input-type=module -e \
+      "import{productionConfig}from'./dist/config/production.js';const c=productionConfig(process.env);process.stdout.write([c.scopedActivation,c.managedMeta,c.metaOnboarding].some(Boolean)?'enabled':'disabled')" 2>/dev/null)" ||
+      fail "Cannot inspect the current API authority."
+    [[ "$current_authority" == enabled || "$current_authority" == disabled ]] ||
+      fail "Invalid current API authority inspection."
+  fi
+fi
+activation_preflight="$(cat <<'SERVINEXA_ACTIVATION_PREFLIGHT'
+import { statSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { Pool } from 'pg';
+import { productionConfig } from './dist/config/production.js';
+const selected = process.argv.slice(1);
+if (selected.length !== 4 || selected.slice(0, 3).some(value => value !== 'true' && value !== 'false') ||
+    !['enabled', 'disabled'].includes(selected[3]))
+  throw new Error('Explicit activation preflight requirements required');
+const config = productionConfig(process.env);
+const fields = ['scopedActivation', 'managedMeta', 'metaOnboarding'];
+const modes = ['SERVINEXA_SCOPED_ACTIVATION', 'SERVINEXA_MANAGED_META', 'SERVINEXA_META_ONBOARDING'];
+const requested = fields.map((field, index) => selected[index] === 'true' ||
+  (process.env[modes[index]] ?? 'disabled') !== 'disabled' || Boolean(config[field]));
+requested[0] ||= Boolean(process.env.SERVINEXA_SCOPED_ACTIVATION_APPROVED);
+requested[1] ||= Boolean(process.env.SERVINEXA_MANAGED_META_APPROVED || process.env.SERVINEXA_MANAGED_META_CONFIG_FILE);
+requested[2] ||= Object.entries(process.env).some(([key, value]) =>
+  key.startsWith('SERVINEXA_META_ONBOARDING_') && key !== 'SERVINEXA_META_ONBOARDING_SCHEMA_APPROVED' && Boolean(value));
+if (requested[2]) requested[1] = true;
+if (requested[1]) requested[0] = true;
+const verifierUrl = pathToFileURL(resolve('dist/bootstrap/production-activation-schema.js'));
+const verifierFile = statSync(verifierUrl, { throwIfNoEntry: false });
+const supported = verifierFile !== undefined;
+if (supported && !verifierFile.isFile())
+  throw new Error('Target activation schema verifier is not a regular file');
+if (requested.some(Boolean) && (!supported || fields.some((field, index) => requested[index] && !config[field])))
+  throw new Error('Target image cannot qualify the requested production authority');
+if (selected[3] === 'enabled' && (!supported || !config.scopedActivation))
+  throw new Error('Current API authority must be quiesced before selecting a non-enforcing target');
+const pool = new Pool({ ...config.database, max: 1, connectionTimeoutMillis: 3000, statement_timeout: 10000, query_timeout: 10000 });
+try {
+  if (!config.scopedActivation) {
+    const grants = (await pool.query("SELECT to_regclass('servinexa_production_scoped_grants') grants")).rows[0].grants;
+    if (grants && (await pool.query('SELECT 1 FROM servinexa_production_scoped_grants LIMIT 1')).rows.length)
+      throw new Error('Persisted scoped authority cannot be bypassed by the target image');
+    const suspensions = (await pool.query("SELECT to_regclass('servinexa_production_workspace_suspensions') suspensions")).rows[0].suspensions;
+    if (suspensions && (await pool.query("SELECT 1 FROM servinexa_production_workspace_suspensions WHERE state='suspended' LIMIT 1")).rows.length)
+      throw new Error('A suspended workspace requires its scoped authority gate');
+  }
+  if (supported) {
+    const target = await import(verifierUrl.href);
+    if (typeof target.verifyProductionActivationSchemas !== 'function')
+      throw new Error('Target activation schema verifier is invalid');
+    await target.verifyProductionActivationSchemas(pool, config);
+  }
+} finally { await pool.end(); }
+SERVINEXA_ACTIVATION_PREFLIGHT
+)"
+scoped_required=false managed_required=false
+[[ -z "$scoped_policy" ]] || scoped_required=true
+[[ -z "$managed_meta_config" ]] || managed_required=true
+run "${compose[@]}" run --rm -T --no-deps --pull never api node --input-type=module -e \
+  "$activation_preflight" "$scoped_required" "$managed_required" "$meta_onboarding" "$current_authority"
 if [[ -n "$meta_webhook_ingress_config" ]]; then
   run "${compose[@]}" run --rm -T --no-deps --pull never api node --input-type=module -e \
     "import{Pool}from'pg';import{productionConfig}from'./dist/config/production.js';import{verifyProviderSchema}from'./dist/bootstrap/provider-schema.js';import{verifyMetaWebhookSchema}from'./dist/infrastructure/meta-webhook-ingress.js';const c=productionConfig(process.env),p=new Pool(c.database);try{await verifyProviderSchema(p,c.executionKey);await verifyMetaWebhookSchema(p,c.executionKey)}finally{await p.end()}"

@@ -1,0 +1,480 @@
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import type { Pool, PoolClient } from "pg";
+import { digest } from "@servinexa/contracts";
+import type {
+  ProductionGrantDecision,
+  ProductionGlobalStandingRule,
+  ProductionMarketScope,
+  ProductionStandingRule,
+  ProductionWorkspaceSuspension,
+  ScopedProductionGrant,
+  ScopedProductionTarget,
+} from "@servinexa/contracts";
+import type {
+  GrantCursor,
+  ScopedGrantTransaction,
+  ScopedProductionGrantRepository,
+} from "../application/scoped-production-grants.js";
+import { ControlRejected } from "../application/control-policy.js";
+import { productionTransactionError } from "./production-transaction.js";
+import { lockProductionWorkspaceSchema, provisionProductionWorkspaceIndexes, verifyProductionWorkspaceIndexes } from "./scoped-production-indexes.js";
+import { provisionMetaWorkflowInputAuthority, verifyMetaWorkflowInputAuthority } from "./meta-workflow-schema.js";
+export { ProductionTransactionRetryRequired as ScopedProductionGrantRetryRequired } from "./production-transaction.js";
+
+const migration = () =>
+  readFileSync(
+    new URL(
+      "../../migrations/scoped-production/0001_grants.sql",
+      import.meta.url,
+    ),
+    "utf8",
+  );
+const suspensionMigration = () =>
+  readFileSync(
+    new URL(
+      "../../migrations/scoped-production/0002_workspace_suspension.sql",
+      import.meta.url,
+    ),
+    "utf8",
+  );
+const schemaDigest = (source = migration()) =>
+  createHash("sha256").update(source).digest("hex");
+const globalRuleMigration = () =>
+  readFileSync(
+    new URL(
+      "../../migrations/scoped-production/0003_global_standing_rules.sql",
+      import.meta.url,
+    ),
+    "utf8",
+  );
+const extensions = () => [
+  {
+    table: "servinexa_production_suspension_metadata",
+    source: suspensionMigration(),
+  },
+  {
+    table: "servinexa_production_global_rule_metadata",
+    source: globalRuleMigration(),
+  },
+];
+const conflict = (): never => {
+  throw new ControlRejected(409, "PRODUCTION_GRANT_CONFLICT");
+};
+const key = (target: ScopedProductionTarget) => [
+  target.tenant_id,
+  target.application_id,
+  target.binding_id,
+  target.publication_id,
+];
+const globalRuleKey = (profileId: string, market: ProductionMarketScope) =>
+  `production.global.rule:${profileId}:${digest(market)}`;
+
+export async function verifyScopedProductionGrantSchema(
+  pool: Pick<Pool, "query">,
+) {
+  await verifyGrantSchema(pool);
+  for (const extension of extensions()) {
+    const rows = (
+      await pool.query(
+        `SELECT digest FROM ${extension.table} WHERE singleton=true`,
+      )
+    ).rows;
+    if (rows.length !== 1 || rows[0].digest !== schemaDigest(extension.source))
+      throw new ControlRejected(503, "SCOPED_PRODUCTION_SCHEMA_NOT_QUALIFIED");
+  }
+  await pool.query(`SELECT s.tenant_id,s.revision,s.state,s.document,e.revision,e.document
+    FROM servinexa_production_workspace_suspensions s
+    CROSS JOIN servinexa_production_workspace_suspension_events e LIMIT 0`);
+  await pool.query(`SELECT r.market_profile_id,r.market_key,r.revision,r.document,e.revision,e.document
+    FROM servinexa_production_global_standing_rules r
+    CROSS JOIN servinexa_production_global_standing_rule_events e LIMIT 0`);
+  await verifyProductionWorkspaceIndexes(pool);
+  await verifyMetaWorkflowInputAuthority(pool);
+}
+
+async function verifyGrantSchema(pool: Pick<Pool, "query">) {
+  const rows = (
+    await pool.query(
+      "SELECT digest FROM servinexa_scoped_production_metadata WHERE singleton=true",
+    )
+  ).rows;
+  if (rows.length !== 1 || rows[0].digest !== schemaDigest())
+    throw new ControlRejected(503, "SCOPED_PRODUCTION_SCHEMA_NOT_QUALIFIED");
+  await pool.query(`SELECT g.tenant_id,g.application_id,g.binding_id,g.publication_id,g.revision,g.state,g.expires_at,g.document,
+    r.market_key,r.revision,r.document,e.revision,e.document,q.request_digest,d.document
+    FROM servinexa_production_scoped_grants g
+    CROSS JOIN servinexa_production_standing_rules r
+    CROSS JOIN servinexa_production_standing_rule_events e
+    CROSS JOIN servinexa_production_activation_requests q
+    CROSS JOIN servinexa_production_activation_decisions d LIMIT 0`);
+}
+
+export async function provisionScopedProductionGrantSchema(
+  pool: Pool,
+  approval: string,
+) {
+  if (approval !== "scoped-production-grants-additive-v1")
+    throw new Error(
+      "Explicit additive scoped Production grant schema approval required",
+    );
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query(
+      "SET LOCAL lock_timeout = '8s'; SET LOCAL statement_timeout = '10s'",
+    );
+    await lockProductionWorkspaceSchema(client);
+    await client.query(
+      "SELECT pg_advisory_xact_lock(hashtextextended('scoped.production.schema',770621))",
+    );
+    const marker = (
+      await client.query(
+        "SELECT to_regclass('servinexa_scoped_production_metadata') marker",
+      )
+    ).rows[0].marker;
+    if (marker) await verifyGrantSchema(client);
+    else {
+      await client.query(migration());
+      await client.query(
+        "INSERT INTO servinexa_scoped_production_metadata VALUES(true,$1)",
+        [schemaDigest()],
+      );
+    }
+    for (const extension of extensions()) {
+      const marker = (
+        await client.query("SELECT to_regclass($1) marker", [extension.table])
+      ).rows[0].marker;
+      if (!marker) {
+        await client.query(extension.source);
+        await client.query(`INSERT INTO ${extension.table} VALUES(true,$1)`, [
+          schemaDigest(extension.source),
+        ]);
+      }
+    }
+    await provisionProductionWorkspaceIndexes(client);
+    await provisionMetaWorkflowInputAuthority(client);
+    await verifyScopedProductionGrantSchema(client);
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw productionTransactionError(error);
+  } finally {
+    client.release();
+  }
+}
+
+class PostgresGrantTransaction implements ScopedGrantTransaction {
+  constructor(
+    readonly authority: PoolClient,
+    private readonly tenant: string | null,
+  ) {}
+  private scope(tenant: string) {
+    if (tenant !== this.tenant) throw new ControlRejected(403, "FORBIDDEN");
+  }
+  async globalRule(
+    profileId: string,
+    market: ProductionMarketScope,
+  ): Promise<ProductionGlobalStandingRule | null> {
+    await this.authority.query(
+      "SELECT pg_advisory_xact_lock_shared(hashtextextended($1,770623))",
+      [globalRuleKey(profileId, market)],
+    );
+    return (
+      (
+        await this.authority.query(
+          `SELECT document FROM servinexa_production_global_standing_rules
+       WHERE market_profile_id=$1 AND market_key=$2 FOR SHARE`,
+          [profileId, digest(market)],
+        )
+      ).rows[0]?.document ?? null
+    );
+  }
+  async saveGlobalRule(
+    rule: ProductionGlobalStandingRule,
+    expectedRevision: number,
+  ) {
+    if (this.tenant !== null)
+      throw new ControlRejected(403, "GLOBAL_RULE_AUTHORITY_REQUIRED");
+    const values = [
+      rule.market_profile_id,
+      digest(rule.market),
+      rule.revision,
+      JSON.stringify(rule),
+    ];
+    const result =
+      expectedRevision === 0
+        ? await this.authority.query(
+            "INSERT INTO servinexa_production_global_standing_rules VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING",
+            values,
+          )
+        : await this.authority.query(
+            `UPDATE servinexa_production_global_standing_rules SET revision=$3,document=$4
+         WHERE market_profile_id=$1 AND market_key=$2 AND revision=$5`,
+            [...values, expectedRevision],
+          );
+    if (result.rowCount !== 1)
+      throw new ControlRejected(409, "GLOBAL_STANDING_RULE_CONFLICT");
+    await this.authority.query(
+      "INSERT INTO servinexa_production_global_standing_rule_events VALUES($1,$2,$3,$4)",
+      values,
+    );
+  }
+  async suspension(
+    tenant: string,
+  ): Promise<ProductionWorkspaceSuspension | null> {
+    this.scope(tenant);
+    return (
+      (
+        await this.authority.query(
+          "SELECT document FROM servinexa_production_workspace_suspensions WHERE tenant_id=$1 FOR SHARE",
+          [tenant],
+        )
+      ).rows[0]?.document ?? null
+    );
+  }
+  async saveSuspension(
+    suspension: ProductionWorkspaceSuspension,
+    expectedRevision: number,
+  ) {
+    this.scope(suspension.tenant_id);
+    const values = [
+      suspension.tenant_id,
+      suspension.revision,
+      suspension.state,
+      JSON.stringify(suspension),
+    ];
+    const result =
+      expectedRevision === 0
+        ? await this.authority.query(
+            "INSERT INTO servinexa_production_workspace_suspensions VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING",
+            values,
+          )
+        : await this.authority.query(
+            `UPDATE servinexa_production_workspace_suspensions SET revision=$2,state=$3,document=$4
+         WHERE tenant_id=$1 AND revision=$5`,
+            [...values, expectedRevision],
+          );
+    if (result.rowCount !== 1)
+      throw new ControlRejected(409, "WORKSPACE_SUSPENSION_CONFLICT");
+    await this.authority.query(
+      "INSERT INTO servinexa_production_workspace_suspension_events VALUES($1,$2,$3)",
+      [suspension.tenant_id, suspension.revision, JSON.stringify(suspension)],
+    );
+  }
+  async grant(
+    target: ScopedProductionTarget,
+  ): Promise<ScopedProductionGrant | null> {
+    this.scope(target.tenant_id);
+    const rows = (
+      await this.authority.query(
+        `SELECT document FROM servinexa_production_scoped_grants
+       WHERE tenant_id=$1 AND application_id=$2 AND binding_id=$3 AND publication_id=$4 FOR SHARE`,
+        key(target),
+      )
+    ).rows;
+    return rows[0]?.document ?? null;
+  }
+  async saveGrant(grant: ScopedProductionGrant, expectedRevision: number) {
+    this.scope(grant.tenant_id);
+    const values = [
+      ...key(grant),
+      grant.revision,
+      grant.state,
+      grant.expires_at,
+      JSON.stringify(grant),
+    ];
+    const result =
+      expectedRevision === 0
+        ? await this.authority.query(
+            `INSERT INTO servinexa_production_scoped_grants
+         (tenant_id,application_id,binding_id,publication_id,revision,state,expires_at,document)
+         VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING`,
+            values,
+          )
+        : await this.authority.query(
+            `UPDATE servinexa_production_scoped_grants SET revision=$5,state=$6,expires_at=$7,document=$8
+         WHERE tenant_id=$1 AND application_id=$2 AND binding_id=$3 AND publication_id=$4 AND revision=$9`,
+            [...values, expectedRevision],
+          );
+    if (result.rowCount !== 1) conflict();
+  }
+  async rule(
+    tenant: string,
+    market: ProductionMarketScope,
+  ): Promise<ProductionStandingRule | null> {
+    this.scope(tenant);
+    const rows = (
+      await this.authority.query(
+        "SELECT document FROM servinexa_production_standing_rules WHERE tenant_id=$1 AND market_key=$2 FOR SHARE",
+        [tenant, digest(market)],
+      )
+    ).rows;
+    return rows[0]?.document ?? null;
+  }
+  async saveRule(rule: ProductionStandingRule, expectedRevision: number) {
+    this.scope(rule.tenant_id);
+    const values = [
+      rule.tenant_id,
+      digest(rule.market),
+      rule.revision,
+      JSON.stringify(rule),
+    ];
+    const result =
+      expectedRevision === 0
+        ? await this.authority.query(
+            "INSERT INTO servinexa_production_standing_rules VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING",
+            values,
+          )
+        : await this.authority.query(
+            `UPDATE servinexa_production_standing_rules SET revision=$3,document=$4
+         WHERE tenant_id=$1 AND market_key=$2 AND revision=$5`,
+            [...values, expectedRevision],
+          );
+    if (result.rowCount !== 1) conflict();
+    await this.authority.query(
+      "INSERT INTO servinexa_production_standing_rule_events VALUES($1,$2,$3,$4)",
+      values,
+    );
+  }
+  async request(
+    tenant: string,
+    id: string,
+  ): Promise<{ digest: string; decision: ProductionGrantDecision } | null> {
+    this.scope(tenant);
+    const row = (
+      await this.authority.query(
+        `SELECT q.request_digest digest,d.document decision FROM servinexa_production_activation_requests q
+       JOIN servinexa_production_activation_decisions d USING(tenant_id,request_id)
+       WHERE q.tenant_id=$1 AND q.request_id=$2`,
+        [tenant, id],
+      )
+    ).rows[0];
+    return row ?? null;
+  }
+  async appendDecision(
+    requestDigest: string,
+    decision: ProductionGrantDecision,
+  ) {
+    this.scope(decision.target.tenant_id);
+    await this.authority.query(
+      `INSERT INTO servinexa_production_activation_requests
+       (tenant_id,request_id,request_digest,actor_id,application_id,binding_id,publication_id,operation,requested_at)
+       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+      [
+        decision.target.tenant_id,
+        decision.request_id,
+        requestDigest,
+        decision.actor_id,
+        decision.target.application_id,
+        decision.target.binding_id,
+        decision.target.publication_id,
+        decision.operation,
+        decision.decided_at,
+      ],
+    );
+    await this.authority.query(
+      "INSERT INTO servinexa_production_activation_decisions VALUES($1,$2,$3,$4)",
+      [
+        decision.id,
+        decision.target.tenant_id,
+        decision.request_id,
+        JSON.stringify(decision),
+      ],
+    );
+  }
+  async list(
+    tenant: string,
+    application: string,
+    limit: number,
+    cursor?: GrantCursor,
+  ): Promise<ScopedProductionGrant[]> {
+    this.scope(tenant);
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 101)
+      throw new ControlRejected(422, "INVALID_PRODUCTION_PAGE");
+    const result = await this.authority.query(
+      `SELECT document FROM servinexa_production_scoped_grants WHERE tenant_id=$1 AND application_id=$2
+       ${cursor ? "AND (binding_id,publication_id)>($4,$5)" : ""}
+       ORDER BY binding_id,publication_id LIMIT $3`,
+      [
+        tenant,
+        application,
+        limit,
+        ...(cursor ? [cursor.binding_id, cursor.publication_id] : []),
+      ],
+    );
+    return result.rows.map((row) => row.document);
+  }
+}
+
+export class PostgresScopedProductionGrantRepository implements ScopedProductionGrantRepository {
+  constructor(private readonly pool: Pool) {}
+  async globalTransaction<T>(
+    profileId: string,
+    market: ProductionMarketScope,
+    work: (transaction: ScopedGrantTransaction) => Promise<T>,
+  ): Promise<T> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query(
+        "SET LOCAL lock_timeout = '8s'; SET LOCAL statement_timeout = '10s'",
+      );
+      await client.query(
+        "SELECT pg_advisory_xact_lock(hashtextextended($1,770623))",
+        [globalRuleKey(profileId, market)],
+      );
+      const result = await work(new PostgresGrantTransaction(client, null));
+      await client.query("COMMIT");
+      return result;
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw productionTransactionError(error);
+    } finally {
+      client.release();
+    }
+  }
+  async transaction<T>(
+    tenant: string,
+    work: (transaction: ScopedGrantTransaction) => Promise<T>,
+  ): Promise<T> {
+    return this.run(tenant, work, false);
+  }
+  async guard<T>(
+    tenant: string,
+    work: (transaction: ScopedGrantTransaction) => Promise<T>,
+  ): Promise<T> {
+    return this.run(tenant, work, true);
+  }
+  private async run<T>(
+    tenant: string,
+    work: (transaction: ScopedGrantTransaction) => Promise<T>,
+    shared: boolean,
+  ): Promise<T> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query(
+        shared
+          ? "SET LOCAL lock_timeout = '3s'; SET LOCAL statement_timeout = '10s'"
+          : "SET LOCAL lock_timeout = '8s'; SET LOCAL statement_timeout = '10s'",
+      );
+      // Serializes exact writes, request deduplication and standing-rule revision checks.
+      // No workspace document/publication collection is loaded.
+      await client.query(
+        shared
+          ? "SELECT pg_advisory_xact_lock_shared(hashtextextended($1,770622))"
+          : "SELECT pg_advisory_xact_lock(hashtextextended($1,770622))",
+        [`scoped.production:${tenant}`],
+      );
+      const result = await work(new PostgresGrantTransaction(client, tenant));
+      await client.query("COMMIT");
+      return result;
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw productionTransactionError(error);
+    } finally {
+      client.release();
+    }
+  }
+}

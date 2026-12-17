@@ -9,6 +9,8 @@ export interface ControlIdentity {
   native_ussd_configured?: true;
   native_whatsapp_configured?: true;
   native_meta_whatsapp_configured?: true;
+  scoped_production_configured?: true;
+  meta_onboarding_configured?: true;
 }
 export interface ProductionGrant {
   binding_id: string;

@@ -24,8 +24,8 @@ const id = (value: unknown): value is string =>
 const asset = (value: unknown): value is string =>
   typeof value === "string" && /^[1-9][0-9]{0,31}$(?![\s\S])/.test(value);
 
-function ingressAccounts(value: unknown): MetaWebhookAccount[] {
-  if (!Array.isArray(value) || !value.length || value.length > 100)
+function ingressAccounts(value: unknown, allowManagedAccounts = false): MetaWebhookAccount[] {
+  if (!Array.isArray(value) || (!value.length && !allowManagedAccounts) || value.length > 100)
     throw new Error();
   const routes = new Set<string>();
   const connections = new Set<string>();
@@ -69,6 +69,7 @@ function ingressAccounts(value: unknown): MetaWebhookAccount[] {
 
 export function metaWebhookConfiguration(
   env: NodeJS.ProcessEnv,
+  allowManagedAccounts = false,
 ): MetaWebhookConfiguration | undefined {
   const mode = env.SERVINEXA_META_WEBHOOK ?? "disabled";
   if (mode === "disabled") {
@@ -141,7 +142,7 @@ export function metaWebhookConfiguration(
         verifyToken: value.verifyToken,
         appId: value.appId,
         appSecret: value.appSecret,
-        accounts: ingressAccounts(value.accounts),
+        accounts: ingressAccounts(value.accounts, allowManagedAccounts),
       };
     }
     if (
