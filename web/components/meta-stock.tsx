@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ControlClient } from "@servinexa/api-client";
 import type {
   MetaCommerceCatalogPage,
@@ -229,6 +229,7 @@ export function SellerStockCheck({
   enabled,
   editable,
   historyRefresh = 0,
+  historyAttempt,
 }: {
   client: ControlClient;
   root: string;
@@ -237,6 +238,7 @@ export function SellerStockCheck({
   enabled: boolean;
   editable: boolean;
   historyRefresh?: number;
+  historyAttempt?: { readonly current: number };
 }) {
   const { t, date } = useLocale();
   const [localCheck, setCheck] = useState(initial),
@@ -244,11 +246,13 @@ export function SellerStockCheck({
     [error, setError] = useState(false);
   const check = newestCheck(localCheck, initial);
   const generation = useRef(0);
-  useEffect(() => {
+  const failedHistoryAttempt = useRef<number | null>(null);
+  useLayoutEffect(() => {
     generation.current++;
     setCheck(initial);
     setBusy(false);
     setError(false);
+    failedHistoryAttempt.current = null;
     return () => {
       generation.current++;
     };
@@ -257,7 +261,13 @@ export function SellerStockCheck({
     setCheck((current) => newestCheck(current, initial));
   }, [initial]);
   useEffect(() => {
-    setError(false);
+    if (
+      failedHistoryAttempt.current !== null &&
+      historyRefresh > failedHistoryAttempt.current
+    ) {
+      failedHistoryAttempt.current = null;
+      setError(false);
+    }
   }, [historyRefresh]);
   async function record() {
     if (
@@ -274,6 +284,7 @@ export function SellerStockCheck({
     const current = generation.current;
     setBusy(true);
     setError(false);
+    failedHistoryAttempt.current = null;
     try {
       const result = await client.request<{ checked_at: number }>(
         `${root}/requests/${reference}/stock-check`,
@@ -285,7 +296,11 @@ export function SellerStockCheck({
       if (current === generation.current)
         setCheck((value) => newestCheck(value, result));
     } catch {
-      if (current === generation.current) setError(true);
+      if (current === generation.current) {
+        failedHistoryAttempt.current =
+          historyAttempt?.current ?? historyRefresh;
+        setError(true);
+      }
     } finally {
       if (current === generation.current) setBusy(false);
     }

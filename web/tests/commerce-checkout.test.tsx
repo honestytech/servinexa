@@ -1,5 +1,6 @@
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { useLayoutEffect } from "react";
 import type { ControlClient } from "@servinexa/api-client";
 import type { CommerceCheckoutView } from "@servinexa/contracts";
 import CommerceCheckout from "../components/commerce-checkout";
@@ -18,6 +19,43 @@ const initial = (): CommerceCheckoutView => ({
 });
 const root = "/connect/apps/owned/providers/connection/commerce";
 describe("hosted checkout controls", () => {
+  it("does not discard a command begun before passive mount effects finish", async () => {
+    let reject!: (error: Error) => void;
+    const request = vi.fn(
+      () =>
+        new Promise<CommerceCheckoutView>((_, fail) => {
+          reject = fail;
+        }),
+    );
+    const client = { request } as unknown as ControlClient;
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    function ActivateOnCommit() {
+      useLayoutEffect(() => {
+        screen.getByRole("button", { name: "Create checkout" }).click();
+      }, []);
+      return (
+        <CommerceCheckout
+          client={client}
+          root={root}
+          reference="owned"
+          historyRefresh={1}
+          enabled
+          editable
+        />
+      );
+    }
+    try {
+      render(<ActivateOnCommit />);
+      expect(request).toHaveBeenCalledOnce();
+      await act(async () => reject(new Error("Rejected before intent")));
+      expect(screen.getByRole("alert")).toBeVisible();
+      expect(
+        screen.getByRole("button", { name: "Create checkout" }),
+      ).toBeDisabled();
+    } finally {
+      confirm.mockRestore();
+    }
+  });
   it.each(["en", "fr"])(
     "identifies every selected action and request in its own provider confirmation in %s",
     async (language) => {

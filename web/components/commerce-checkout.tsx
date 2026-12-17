@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ControlClient } from "@servinexa/api-client";
 import type {
   CommerceCheckoutView,
@@ -36,6 +36,7 @@ export default function CommerceCheckout({
   enabled,
   editable,
   historyRefresh = 0,
+  historyAttempt,
   requestLabel,
 }: {
   client: ControlClient;
@@ -45,6 +46,7 @@ export default function CommerceCheckout({
   enabled: boolean;
   editable: boolean;
   historyRefresh?: number;
+  historyAttempt?: { readonly current: number };
   requestLabel?: string;
 }) {
   const { t, date, language } = useLocale();
@@ -55,13 +57,15 @@ export default function CommerceCheckout({
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(false);
   const generation = useRef(0);
+  const failedHistoryAttempt = useRef<number | null>(null);
   const [, refreshExpiration] = useState(0);
   const expiresAt = view?.snapshot?.expires_at;
-  useEffect(() => {
+  useLayoutEffect(() => {
     generation.current++;
     setView(initial);
     setBusy(false);
     setError(false);
+    failedHistoryAttempt.current = null;
     return () => {
       generation.current++;
     };
@@ -70,7 +74,13 @@ export default function CommerceCheckout({
     setView((current) => newestCheckout(current, initial));
   }, [initial]);
   useEffect(() => {
-    setError(false);
+    if (
+      failedHistoryAttempt.current !== null &&
+      historyRefresh > failedHistoryAttempt.current
+    ) {
+      failedHistoryAttempt.current = null;
+      setError(false);
+    }
   }, [historyRefresh]);
   useEffect(() => {
     if (expiresAt === undefined) return;
@@ -106,6 +116,7 @@ export default function CommerceCheckout({
     const current = generation.current;
     setBusy(true);
     setError(false);
+    failedHistoryAttempt.current = null;
     try {
       const result = await client.request<CommerceCheckoutView>(
         `${root}/requests/${reference}/checkout${command === "reconcile" ? "/reconcile" : ""}`,
@@ -121,7 +132,11 @@ export default function CommerceCheckout({
       if (current === generation.current)
         setView((value) => newestCheckout(value, result));
     } catch {
-      if (current === generation.current) setError(true);
+      if (current === generation.current) {
+        failedHistoryAttempt.current =
+          historyAttempt?.current ?? historyRefresh;
+        setError(true);
+      }
     } finally {
       if (current === generation.current) setBusy(false);
     }

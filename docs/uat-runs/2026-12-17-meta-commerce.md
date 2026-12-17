@@ -7,7 +7,7 @@ recorded 2026-12-17 UTC. This is not a deployment or live Meta/payment acceptanc
 
 - Before: actual Studio source at base `836a959`.
 - After: maintained PR branch; the PR comment identifies the maintenance commit.
-  All four after frames were recaptured after the fourth review and matched the
+  All four after frames were recaptured after the final UI race fixes and matched the
   previously hosted images byte-for-byte, so their existing asset URLs are retained.
 - Separate owned loopback Studio instances; Chromium at 1440x1000 and 390x844.
 - Identical synthetic app, provider, catalog, variant and submitted-cart fixtures.
@@ -52,7 +52,8 @@ Executed under Node 26:
 - Meta workflow PostgreSQL runner: 108 passed.
 - Full affected commerce, managed Meta, static authority, production-market and
   channel and managed-metering PostgreSQL suites: 189 passed.
-- Commerce UI components: 37 passed.
+- Commerce UI components: 39 passed.
+- Full Studio component suite: 531 passed across 45 files.
 - Active Studio commerce desktop/mobile browser and accessibility cases:
   2 passed.
 - Studio production build and TypeScript.
@@ -78,6 +79,10 @@ The fifth review distinguishes explicit Meta HTTP 401/403 write rejections from
 uncertain transport outcomes. Rejected requests stay idempotent and allow only
 a newly confirmed operation after permissions are corrected; ambiguous writes
 remain fenced.
+A subsequent CI failure exposed scope-initialization and in-flight-history error
+races. Controlled regressions preserve checkout and physical-check errors until
+a successful history reload started after the failure; the original click timing
+is retained rather than hidden by test sequencing or larger timeouts.
 
 The repository's existing runners remain the source of executable checks:
 `node tests/postgres/run.ts --meta-workflow`, the focused `vitest` files, and

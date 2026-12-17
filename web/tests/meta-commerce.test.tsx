@@ -183,7 +183,12 @@ describe("Meta catalog and request presentation", () => {
         const create = await screen.findByRole("button", {
           name: language === "fr" ? "Créer le paiement" : "Create checkout",
         });
+        expect(create).toBeEnabled();
         fireEvent.click(create);
+        expect(request).toHaveBeenLastCalledWith(
+          expect.stringContaining("/checkout"),
+          expect.objectContaining({ command: "checkout.create" }),
+        );
         await screen.findByRole("alert");
         const record = screen.getByRole("button", {
           name:
@@ -233,6 +238,73 @@ describe("Meta catalog and request presentation", () => {
       }
     },
   );
+  it("does not let an already-running history load clear newer checkout or physical-check failures", async () => {
+    const { client, request } = fixture();
+    const base = request.getMockImplementation()!;
+    let deferHistory = false;
+    let resolveHistory!: (page: MetaCommerceRequestPage) => void;
+    const history = (await base("/requests")) as MetaCommerceRequestPage;
+    request.mockImplementation(async (path, body) => {
+      if (path.endsWith("/checkout") || path.endsWith("/stock-check"))
+        throw new Error("Rejected before intent");
+      if (path.endsWith("/requests") && deferHistory)
+        return new Promise<MetaCommerceRequestPage>((done) => {
+          resolveHistory = done;
+        });
+      const value = await base(path, body);
+      return path.endsWith("/commerce")
+        ? { ...(value as object), checkout_configured: true }
+        : value;
+    });
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    try {
+      render(
+        <MetaCommerce
+          client={client}
+          application="owned"
+          connection="connection"
+          editable
+        />,
+      );
+      const load = await screen.findByRole("button", {
+        name: "Load order requests",
+      });
+      await act(async () => {
+        fireEvent.click(load);
+      });
+      const create = screen.getByRole("button", { name: "Create checkout" });
+      const record = screen.getByRole("button", {
+        name: "Record physical stock check",
+      });
+      deferHistory = true;
+      fireEvent.click(load);
+      expect(resolveHistory).toBeDefined();
+      await act(async () => {
+        fireEvent.click(create);
+        fireEvent.click(record);
+      });
+      expect(screen.getAllByRole("alert")).toHaveLength(2);
+      await act(async () => resolveHistory(history));
+      expect(screen.getAllByRole("alert")).toHaveLength(2);
+      expect(create).toBeDisabled();
+      expect(record).toBeDisabled();
+      deferHistory = false;
+      await act(async () => {
+        fireEvent.click(load);
+      });
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(create).toBeEnabled();
+      expect(record).toBeEnabled();
+      expect(
+        request.mock.calls.filter(([path]) => path.endsWith("/checkout")),
+      ).toHaveLength(1);
+      expect(
+        request.mock.calls.filter(([path]) => path.endsWith("/stock-check")),
+      ).toHaveLength(1);
+    } finally {
+      confirm.mockRestore();
+    }
+  });
   it.each(["en", "fr"])(
     "distinguishes every request and both customer identifiers in its nested copy controls in %s",
     async (language) => {

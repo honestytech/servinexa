@@ -32,6 +32,8 @@ export default function MetaCommerce({
   const [status, setStatus] = useState<MetaCommerceStatus>();
   const [requests, setRequests] = useState<MetaCommerceRequestPage>();
   const [historyRefresh, setHistoryRefresh] = useState(0);
+  // Failures read the started attempt synchronously, not the last rendered result.
+  const historyAttempt = useRef(0);
   const [catalog, setCatalog] = useState<MetaCommerceCatalogPage>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
@@ -44,6 +46,7 @@ export default function MetaCommerce({
     setStatus(undefined);
     setRequests(undefined);
     setHistoryRefresh(0);
+    historyAttempt.current = 0;
     setCatalog(undefined);
     setError(false);
     setStatusError(false);
@@ -72,6 +75,7 @@ export default function MetaCommerce({
     )
       return;
     const current = generation.current;
+    const attempt = kind === "requests" ? ++historyAttempt.current : 0;
     setBusy(true);
     setError(false);
     try {
@@ -112,7 +116,7 @@ export default function MetaCommerce({
         );
         if (current === generation.current) {
           setRequests(page);
-          setHistoryRefresh((value) => value + 1);
+          setHistoryRefresh((value) => Math.max(value, attempt));
         }
       }
     } catch {
@@ -308,6 +312,7 @@ export default function MetaCommerce({
                   enabled={!!status.checkout_configured}
                   editable={editable}
                   historyRefresh={historyRefresh}
+                  historyAttempt={historyAttempt}
                   requestLabel={requestLabel}
                 />
                 <SellerStockCheck
@@ -318,6 +323,7 @@ export default function MetaCommerce({
                   enabled={!!status.availability_configured}
                   editable={editable}
                   historyRefresh={historyRefresh}
+                  historyAttempt={historyAttempt}
                 />
                 {!status.checkout_configured && !request.checkout && (
                   <p>
