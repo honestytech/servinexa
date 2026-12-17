@@ -205,6 +205,86 @@ async function guardedUnload(page: Page) {
   });
 }
 
+test("Studio file actions and authored API buffers retain their independent guards alongside payment drafts", async ({
+  page,
+}) => {
+  const { panel, writes } = await open(page);
+  const navigate = async (name: string) => {
+    if ((page.viewportSize()?.width ?? 1440) < 900)
+      await page
+        .getByRole("button", { name: "Open navigation", exact: true })
+        .click();
+    await page
+      .getByRole("navigation", { name: "Main navigation" })
+      .getByRole("button", { name, exact: true })
+      .click();
+  };
+  const files = async () => {
+    const menu = page.locator(".studio-draft-menu");
+    if ((await menu.getAttribute("open")) === null)
+      await menu.locator(":scope > summary").click();
+  };
+  await panel
+    .getByRole("button", { name: "Add UAT payment", exact: true })
+    .click();
+  await panel
+    .getByLabel("Business reference", { exact: true })
+    .fill("Payment-draft-kept");
+  await navigate("Menu Studio");
+  await files();
+  await expect(
+    page.getByRole("button", { name: "Export menu", exact: true }),
+  ).toBeEnabled();
+  await page.getByRole("button", { name: "Import menu", exact: true }).click();
+  let dialog = page.getByRole("dialog", { name: "Import menu", exact: true });
+  await expect(dialog.getByRole("checkbox")).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await navigate("Applications & Actions");
+  await expect(
+    panel.getByLabel("Business reference", { exact: true }),
+  ).toHaveValue("Payment-draft-kept");
+  await page
+    .getByLabel("API action ID", { exact: true })
+    .fill("unapplied_authored_api");
+  await navigate("Menu Studio");
+  await files();
+  await expect(
+    page.getByRole("button", { name: "Export menu", exact: true }),
+  ).toBeDisabled();
+  await page.getByRole("button", { name: "Import menu", exact: true }).click();
+  dialog = page.getByRole("dialog", { name: "Import menu", exact: true });
+  await dialog.getByLabel("Studio file", { exact: true }).setInputFiles({
+    name: "synthetic.studio.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(document)),
+  });
+  await expect(dialog.getByRole("checkbox")).toBeVisible();
+  await expect(
+    dialog.getByRole("button", {
+      name: "Validate and save draft",
+      exact: true,
+    }),
+  ).toBeDisabled();
+  await audit(page, dialog);
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await navigate("Applications & Actions");
+  await expect(page.getByLabel("API action ID", { exact: true })).toHaveValue(
+    "unapplied_authored_api",
+  );
+  await expect(
+    panel.getByLabel("Business reference", { exact: true }),
+  ).toHaveValue("Payment-draft-kept");
+  await panel
+    .getByRole("button", { name: "Cancel payment", exact: true })
+    .click();
+  expect(await guardedUnload(page)).toBe(true);
+  await page
+    .getByRole("button", { name: "Discard request edits", exact: true })
+    .click();
+  await expect.poll(() => guardedUnload(page)).toBe(false);
+  expect(writes).toEqual([]);
+});
+
 test("payment drafts, in-flight calls and uncertainty guard app exit; history and cancelled drafts do not", async ({
   page,
 }) => {

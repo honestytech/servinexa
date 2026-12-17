@@ -68,6 +68,11 @@ export interface ControlRepository {
     id: string,
   ): Promise<StudioApplication | undefined>;
   applications(tenant: string): Promise<StudioApplication[]>;
+  integrationReferences(
+    tenant: string,
+    appId: string,
+    ids: string[],
+  ): Promise<Pick<ConnectIntegration, "id" | "mode" | "capability">[]>;
   sandboxUsage(tenant: string): Promise<SandboxUsage | null>;
   createApplication(
     app: StudioApplication,
@@ -181,6 +186,16 @@ export class ControlPlane {
       this.audit(actor, "application.created", app.id),
     );
     return app;
+  }
+  async integrationReferences(
+    actor: ControlIdentity,
+    appId: string,
+    ids: string[],
+  ) {
+    const tenant = requireRole(actor);
+    if (!(await this.options.repository.application(tenant, appId)))
+      throw new ControlRejected(404, "NOT_FOUND");
+    return this.options.repository.integrationReferences(tenant, appId, ids);
   }
   workspace<T>(
     actor: ControlIdentity,

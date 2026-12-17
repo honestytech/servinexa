@@ -18,6 +18,7 @@ import ApiIntegrations from "../components/api-integrations";
 import CanvasStepEditor from "../components/canvas-step-editor";
 import { addCanvasStep } from "../lib/canvas-editing";
 import { readOpenApi as readUploadedOpenApi } from "../lib/openapi";
+import { readStudioConnections } from "../lib/studio-connections";
 import { render } from "./render";
 import { openApiEvidence } from "../../tests/fixtures/openapi";
 
@@ -44,7 +45,7 @@ function fixture(enabled = true, selfService = false) {
   const client = {
     templates: vi.fn(async () => ({ items: [] })),
     request: vi.fn(async (path: string) =>
-      path.endsWith("/integrations")
+      path.includes("/integrations")
         ? { items: [] as ConnectIntegration[] }
         : Promise.reject(new Error("Unexpected request")),
     ),
@@ -495,9 +496,14 @@ it("lets read-only developers browse APIs while keeping import and connection ch
 
 it("locks API switching and specification changes until an unknown test is inspected using the same ID", async () => {
   const { api, client } = fixture();
-  client.sandboxHttpTest.mockRejectedValueOnce(
-    new Error("Unknown test outcome"),
+  let rejectTest!: (error: Error) => void;
+  client.sandboxHttpTest.mockImplementationOnce(
+    () =>
+      new Promise((_, reject) => {
+        rejectTest = reject;
+      }),
   );
+  const activity = vi.fn();
   const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
   const compiled = compileOpenApi(specification, specification.operations[0]!);
   function Editor() {
@@ -517,6 +523,7 @@ it("locks API switching and specification changes until an unknown test is inspe
         appId="owned-app"
         environment="sandbox"
         active
+        onActivityChange={activity}
       />
     );
   }
@@ -543,11 +550,15 @@ it("locks API switching and specification changes until an unknown test is inspe
   );
   fireEvent.click(screen.getByRole("button", { name: "Send" }));
   await waitFor(() => expect(screen.getByRole("radio")).toBeDisabled());
+  await waitFor(() => expect(activity).toHaveBeenLastCalledWith(true));
+  rejectTest(new Error("Unknown test outcome"));
+  await screen.findByText("Test outcome unknown. Check the same test ID.");
+  expect(activity).toHaveBeenLastCalledWith(true);
   expect(screen.getByRole("button", { name: "Add API" })).toBeDisabled();
   expect(
     screen.getByRole("button", { name: "Update API specification" }),
   ).toBeDisabled();
-  expect(screen.getByLabelText("OpenAPI file")).toBeDisabled();
+  expect(screen.queryByLabelText("OpenAPI file")).toBeNull();
   const id = client.sandboxHttpTest.mock.calls[0]![2].test_id;
   expect(
     screen.getByRole("textbox", { name: "Request endpoint" }),
@@ -558,6 +569,7 @@ it("locks API switching and specification changes until an unknown test is inspe
     }),
   );
   await waitFor(() => expect(screen.getByRole("radio")).toBeEnabled());
+  await waitFor(() => expect(activity).toHaveBeenLastCalledWith(false));
   expect(client.sandboxHttpTestResult).toHaveBeenCalledWith(
     "owned-app",
     "a".repeat(32),
@@ -565,6 +577,238 @@ it("locks API switching and specification changes until an unknown test is inspe
   );
   expect(client.sandboxHttpTest).toHaveBeenCalledOnce();
   confirm.mockRestore();
+});
+
+it("reports an OpenAPI preview as unsaved until its operation is imported", async () => {
+  const dirty = vi.fn();
+  render(
+    <ApiIntegrations
+      document={document}
+      editable
+      active
+      onChange={vi.fn()}
+      onDirtyChange={dirty}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Add API" }));
+  const file = new File([], "preview.json");
+  Object.defineProperty(file, "text", {
+    value: async () => canonicalJson(specification.specification),
+  });
+  fireEvent.change(screen.getByLabelText("OpenAPI file"), {
+    target: { files: [file] },
+  });
+  await waitFor(() => expect(dirty).toHaveBeenLastCalledWith(true));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Import operation" }),
+  );
+  await waitFor(() => expect(dirty).toHaveBeenLastCalledWith(false));
+});
+
+it.each([
+  ["API base URL", "https://provider.test/other"],
+  ["Integration name", "Unsaved connection"],
+  ["Timeout in seconds", "9"],
+])(
+  "reports unapplied %s connection settings and clears the signal on revert",
+  async (label, value) => {
+    const { api } = fixture();
+    const dirty = vi.fn();
+    render(
+      <ApiConnectionSettings
+        client={api}
+        appId="owned-app"
+        document={document}
+        editable
+        imported={imported}
+        environment="sandbox"
+        onDirtyChange={dirty}
+      />,
+    );
+    fireEvent.click(screen.getByText("Connection", { exact: true }));
+    fireEvent.click(screen.getByText("Options", { exact: true }));
+    const input = screen.getByLabelText(label);
+    await waitFor(() => expect(input).toBeEnabled());
+    const baseline = (input as HTMLInputElement).value;
+    expect(dirty).toHaveBeenLastCalledWith(false);
+    fireEvent.change(input, { target: { value } });
+    await waitFor(() => expect(dirty).toHaveBeenLastCalledWith(true));
+    fireEvent.change(input, { target: { value: baseline } });
+    await waitFor(() => expect(dirty).toHaveBeenLastCalledWith(false));
+  },
+);
+
+it.each([false, true, "wrong contract"] as const)(
+  "checks imported connection IDs against the destination app (%s)",
+  async (exists) => {
+    const { api, client } = fixture();
+    const compiled = compileOpenApi(
+      specification,
+      specification.operations[0]!,
+    );
+    const key = `${compiled.capability.id}:${compiled.capability.contract_version}`;
+    const authored = {
+      ...importOpenApiOperation(
+        document,
+        compiled.capability,
+        compiled.connection,
+      ),
+      api_connections: { [key]: "a".repeat(32) },
+    };
+    client.request.mockResolvedValue({
+      items: exists
+        ? [
+            {
+              id: "a".repeat(32),
+              mode: "http",
+              capability: canonicalJson(
+                exists === "wrong contract"
+                  ? {
+                      ...compiled.capability,
+                      description: "Different contract",
+                    }
+                  : compiled.capability,
+              ),
+              configuration: canonicalJson({
+                connector: {
+                  base_url: "https://provider.test/v1",
+                  auth_type: "none",
+                },
+              }),
+            } as ConnectIntegration,
+          ]
+        : [],
+    });
+    render(
+      <ApiIntegrations
+        document={authored}
+        editable
+        active
+        onChange={vi.fn()}
+        client={api}
+        appId="destination-app"
+      />,
+    );
+    await waitFor(() =>
+      expect(client.request).toHaveBeenCalledWith(
+        "/connect/apps/destination-app/integrations/resolve?ids=" +
+          "a".repeat(32),
+      ),
+    );
+    if (exists === true) {
+      expect(await screen.findByText("Connection selected")).toBeVisible();
+      expect(screen.queryByText(/Reconfigure API connections/)).toBeNull();
+    } else {
+      expect(
+        await screen.findByText(
+          `Reconfigure API connections in this app: ${key}`,
+        ),
+      ).toBeVisible();
+      expect(screen.queryByText("Connection selected")).toBeNull();
+    }
+    expect(authored.api_connections).toEqual({ [key]: "a".repeat(32) });
+  },
+);
+
+it("resolves only the unique referenced IDs in one bounded request", async () => {
+  const { api, client } = fixture();
+  const first = "a".repeat(32),
+    second = "b".repeat(32);
+  client.request.mockResolvedValue({ items: [] });
+  expect(
+    await readStudioConnections(api, "destination-app", [first, second, first]),
+  ).toEqual([]);
+  expect(client.request.mock.calls.map(([path]) => path)).toEqual([
+    `/connect/apps/destination-app/integrations/resolve?ids=${first}%2C${second}`,
+  ]);
+  await expect(
+    readStudioConnections(api, "destination-app", ["invalid"]),
+  ).rejects.toThrow();
+  await readStudioConnections(api, "destination-app", []);
+  expect(client.request).toHaveBeenCalledOnce();
+});
+
+it.each(["pending", "failed"])(
+  "does not claim connections need reconfiguration after a %s lookup",
+  async (state) => {
+    const { api, client } = fixture();
+    const compiled = compileOpenApi(
+      specification,
+      specification.operations[0]!,
+    );
+    const key = `${compiled.capability.id}:${compiled.capability.contract_version}`;
+    const authored = {
+      ...importOpenApiOperation(
+        document,
+        compiled.capability,
+        compiled.connection,
+      ),
+      api_connections: { [key]: "a".repeat(32) },
+    };
+    client.request.mockImplementation(async (path) => {
+      if (!path.includes("/resolve?")) return { items: [] };
+      if (state === "failed") throw new Error("Connection unavailable");
+      return new Promise(() => {});
+    });
+    render(
+      <ApiIntegrations
+        document={authored}
+        editable
+        active
+        onChange={vi.fn()}
+        client={api}
+        appId="destination-app"
+      />,
+    );
+    await waitFor(() => expect(client.request).toHaveBeenCalled());
+    if (state === "failed")
+      expect(
+        await screen.findByText(
+          "API connections could not be checked. Verify them in Applications & Actions.",
+        ),
+      ).toBeVisible();
+    expect(screen.queryByText(/Reconfigure API connections/)).toBeNull();
+    expect(screen.queryByText("Connection selected")).toBeNull();
+  },
+);
+
+it("discards a closed importer preview and resets its file selection before reuse", async () => {
+  const dirty = vi.fn(),
+    change = vi.fn();
+  render(
+    <ApiIntegrations
+      document={document}
+      editable
+      active
+      onChange={change}
+      onDirtyChange={dirty}
+    />,
+  );
+  const file = new File([], "same-spec.json");
+  Object.defineProperty(file, "text", {
+    value: async () => canonicalJson(specification.specification),
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Add API" }));
+  const upload = () =>
+    fireEvent.change(screen.getByLabelText("OpenAPI file"), {
+      target: { files: [file] },
+    });
+  upload();
+  await screen.findByLabelText("OpenAPI operation");
+  await waitFor(() => expect(dirty).toHaveBeenLastCalledWith(true));
+  fireEvent.click(screen.getByRole("button", { name: "Close API import" }));
+  await waitFor(() => expect(dirty).toHaveBeenLastCalledWith(false));
+  expect(screen.queryByLabelText("OpenAPI file")).toBeNull();
+  for (let index = 0; index < 2; index++) {
+    fireEvent.click(screen.getByRole("button", { name: "Add API" }));
+    expect(screen.queryByLabelText("OpenAPI operation")).toBeNull();
+    upload();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Import operation" }),
+    );
+    await waitFor(() => expect(change).toHaveBeenCalledTimes(index + 1));
+    await waitFor(() => expect(dirty).toHaveBeenLastCalledWith(false));
+  }
 });
 it("edits an explicitly selected connection as a new record and restores that selection after reload", async () => {
   const { client, api } = fixture();

@@ -424,6 +424,7 @@ describe("dedicated Meta reviewer HTTP boundary", () => {
         application: async () => undefined,
         applications: async () => [],
         sandboxUsage: async () => null,
+        integrationReferences: async () => [],
         createApplication: async () => {},
         tenants: async () => [],
         createTenant: async () => {},

@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   canonicalJson,
   cloneJson,
@@ -83,6 +83,41 @@ describe("authorized canonical control plane on actual PostgreSQL", () => {
       ).toBe(201);
     }
   };
+  it("resolves bounded integration references without loading or locking a workspace and preserves tenant/app scope", async () => {
+    const app = await application(), other = await application();
+    await configure(app);
+    const list = await request(`/connect/apps/${app}/integrations`);
+    const integration = list.json().items[0];
+    expect(integration).toBeDefined();
+    const path = `/connect/apps/${app}/integrations/resolve?ids=${integration.id}`;
+    const workspace = vi.spyOn(s.repository, "workspace").mockRejectedValue(
+      new Error("Reference lookup must not load a workspace"),
+    );
+    const lock = await s.pool.connect();
+    try {
+      await lock.query("BEGIN");
+      await lock.query("SELECT id FROM studio_applications WHERE id=$1 FOR UPDATE", [app]);
+      const resolved = await request(path, "viewer");
+      expect(resolved.statusCode, resolved.body).toBe(200);
+      expect(resolved.json()).toEqual({ items: [{
+        id: integration.id,
+        mode: integration.mode,
+        capability: integration.capability,
+      }] });
+      expect((await request(path, "outsider")).statusCode).toBe(404);
+      expect((await request(path, "operator")).statusCode).toBe(403);
+      const otherApp = await request(`/connect/apps/${other}/integrations/resolve?ids=${integration.id}`);
+      expect(otherApp.statusCode).toBe(200);
+      expect(otherApp.json()).toEqual({ items: [] });
+      expect((await request(`/connect/apps/${app}/integrations/resolve?ids=invalid`)).statusCode).toBe(422);
+      expect((await request(`/connect/apps/${app}/integrations/resolve?ids=${Array(65).fill(integration.id).join(",")}`)).statusCode).toBe(422);
+      expect(workspace).not.toHaveBeenCalled();
+    } finally {
+      await lock.query("ROLLBACK");
+      lock.release();
+      workspace.mockRestore();
+    }
+  });
   it("persists imported public API evidence through the authenticated draft lifecycle without configuring or executing a provider", async () => {
     const id = await application();
     const specification = readOpenApi(

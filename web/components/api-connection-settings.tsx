@@ -46,6 +46,7 @@ export default function ApiConnectionSettings({
   onCredentialsCleared,
   onConnectionChange,
   onActivityChange,
+  onDirtyChange,
 }: {
   client: ControlClient;
   appId: string;
@@ -60,6 +61,7 @@ export default function ApiConnectionSettings({
   onCredentialsCleared?: () => void;
   onConnectionChange?: (id: string) => void;
   onActivityChange?: (pending: boolean) => void;
+  onDirtyChange?: (dirty: boolean) => void;
 }) {
   const { t } = useLocale();
   const raw = parseJson(document.capabilities);
@@ -225,6 +227,7 @@ export default function ApiConnectionSettings({
     );
     setBaseUrl(contract?.baseUrl ?? "");
     setName(cap?.description || cap?.id || "");
+    setTimeout("5");
     setSecret("");
     setUsername("");
     setInputs("{}");
@@ -261,6 +264,28 @@ export default function ApiConnectionSettings({
     onActivityChange?.(busy || unresolved);
   }, [busy, unresolved, onActivityChange]);
   const auth = savedConfig?.connector.auth_type ?? contract?.auth ?? "none";
+  useEffect(() => {
+    onDirtyChange?.(
+      !!secret ||
+        !!username ||
+        (!saved &&
+          (baseUrl !== (contract?.baseUrl ?? "") ||
+            name !== (cap?.description || cap?.id || "") ||
+            timeout !== "5")),
+    );
+  }, [
+    secret,
+    username,
+    saved,
+    baseUrl,
+    name,
+    timeout,
+    contract?.baseUrl,
+    cap?.description,
+    cap?.id,
+    onDirtyChange,
+  ]);
+  useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
   useEffect(() => {
     if (!draftCredentials) return;
     setSecret(draftCredentials.secret);
