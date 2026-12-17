@@ -1,6 +1,10 @@
 import { test, expect, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
-import type { StudioApplication, StudioTemplate } from "@servinexa/contracts";
+import type {
+  ExperienceDocument,
+  StudioApplication,
+  StudioTemplate,
+} from "@servinexa/contracts";
 import type {
   ApplicationAvailability,
   ApplicationPromotion,
@@ -203,6 +207,168 @@ async function create(
     .click();
   await navigate(page, "Menu Studio");
 }
+test("Studio file import and export preserve saved drafts without publishing", async ({
+  page,
+}, info) => {
+  const { canonicalJson, parseExperience, parseJson } =
+    await import("@servinexa/contracts");
+  const name = "Studio files " + info.project.name;
+  await page.goto("/studio");
+  await connect(page);
+  const applicationCreated = page.waitForResponse(
+    (response) =>
+      response.request().method() === "POST" &&
+      response.url().endsWith("/studio/apps"),
+  );
+  await create(page, name, { label: "Customer support request (EN)" });
+  const creation = await applicationCreated;
+  expect(creation.status()).toBe(201);
+  const appId = ((await creation.json()) as StudioApplication).id;
+  const path = new URL(creation.url()).pathname + "/" + appId;
+  const headers = { Authorization: `Bearer ${adminToken}` };
+  const initialDrafts = await page.request.get(path + "/drafts", { headers });
+  expect(initialDrafts.status()).toBe(200);
+  const before = await initialDrafts.json();
+  const original = before.items[0] as StudioDraft;
+  const entry = JSON.parse(original.definition).entry as string;
+  const authored: ExperienceDocument = {
+    definition: original.definition,
+    capabilities: original.capabilities,
+    canvas: {
+      names: { ...original.canvas.names, [entry]: "An authored menu name" },
+      positions: { ...original.canvas.positions, [entry]: { x: 321, y: 123 } },
+    },
+  };
+  const french = info.project.name === "mobile";
+  const l = (en: string, fr: string) => (french ? fr : en);
+  if (french)
+    await page
+      .getByRole("button", {
+        name: "Français — Passer l’interface en français",
+        exact: true,
+      })
+      .click();
+  const writes: string[] = [];
+  page.on("request", (request) => {
+    if (["POST", "PUT", "PATCH", "DELETE"].includes(request.method()))
+      writes.push(new URL(request.url()).pathname);
+  });
+  await page
+    .getByRole("button", {
+      name: l("Import menu", "Importer un menu"),
+      exact: true,
+    })
+    .click();
+  const dialog = page.getByRole("dialog", {
+    name: l("Import menu", "Importer un menu"),
+    exact: true,
+  });
+  const picker = dialog.getByLabel(l("Studio file", "Fichier Studio"), {
+    exact: true,
+  });
+  const save = dialog.getByRole("button", {
+    name: l("Validate and save draft", "Valider et enregistrer le brouillon"),
+    exact: true,
+  });
+  const poisoned = parseExperience(parseJson(authored.definition));
+  poisoned.messages[Object.keys(poisoned.messages)[0]!] =
+    "Bearer synthetic-private-fixture";
+  await picker.setInputFiles({
+    name: "blocked.studio.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(
+      JSON.stringify({
+        ...authored,
+        definition: canonicalJson(poisoned),
+      }),
+    ),
+  });
+  const rejectedResponse = page.waitForResponse(
+    (response) =>
+      response.request().method() === "POST" &&
+      response.url().endsWith(`/studio/apps/${appId}/validate`),
+  );
+  await save.click();
+  const rejected = await rejectedResponse;
+  expect(rejected.status()).toBe(422);
+  expect(await rejected.json()).toMatchObject({ error: "SECRET_PAYLOAD" });
+  await expect(dialog).toBeVisible();
+  expect(
+    (await (await page.request.get(path + "/drafts", { headers })).json())
+      .total,
+  ).toBe(before.total);
+  await expect(save).toBeEnabled();
+  await picker.setInputFiles({
+    name: "synthetic.studio.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(authored)),
+  });
+  await expect(dialog.locator(".fui-MessageBar")).toHaveCount(0);
+  await expect(save).toBeEnabled();
+  expect(
+    (await new AxeBuilder({ page }).include('[role="dialog"]').analyze())
+      .violations,
+  ).toEqual([]);
+  await dialog.getByRole("textbox").fill("Imported typed menu");
+  const savedResponse = page.waitForResponse(
+    (response) =>
+      response.request().method() === "POST" &&
+      response.url().endsWith(`/studio/apps/${appId}/drafts`),
+  );
+  await save.click();
+  const response = await savedResponse;
+  expect(response.status()).toBe(201);
+  const saved = (await response.json()) as StudioDraft;
+  expect(saved).toMatchObject({
+    ...authored,
+    title: "Imported typed menu",
+    base_version: 0,
+    status: "draft",
+  });
+  expect(saved.id).not.toBe(original.id);
+  await expect(dialog).toHaveCount(0);
+  await expect(
+    page.getByRole("button", {
+      name: l("Export menu", "Exporter le menu"),
+      exact: true,
+    }),
+  ).toBeEnabled();
+  const pendingDownload = page.waitForEvent("download");
+  await page
+    .getByRole("button", {
+      name: l("Export menu", "Exporter le menu"),
+      exact: true,
+    })
+    .click();
+  const download = await pendingDownload;
+  expect(download.suggestedFilename()).toMatch(/\.studio\.json$/);
+  const stream = await download.createReadStream();
+  let contents = "";
+  for await (const chunk of stream!) contents += chunk.toString();
+  expect(JSON.parse(contents)).toEqual(authored);
+  const after = await (
+    await page.request.get(path + "/drafts", { headers })
+  ).json();
+  expect(after.total).toBe(before.total + 1);
+  expect(
+    (await (await page.request.get(path, { headers })).json()).version,
+  ).toBe(0);
+  expect(
+    (await (await page.request.get(path + "/versions", { headers })).json())
+      .total,
+  ).toBe(0);
+  expect(writes).toEqual([
+    path + "/validate",
+    path + "/validate",
+    path + "/drafts",
+    path + "/validate",
+  ]);
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth,
+    ),
+  ).toBe(true);
+});
 test("existing nodes change type with confirmation, undo and saved-draft persistence", async ({ page }, info) => {
   const name = "Type changes " + info.project.name;
   await page.goto("/studio");

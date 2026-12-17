@@ -26,6 +26,16 @@
   align-items: center;
   gap: 9px;
 }
+.studio-file-dialog {
+  display: grid;
+  gap: var(--space-4);
+}
+.studio-file-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  max-width: 100%;
+}
 .draft-bar {
   display: flex;
   align-items: flex-end;

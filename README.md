@@ -93,6 +93,18 @@ confirmed workspace discard clears it. Tab recovery is not a permanent save.
 Choices are sorted numerically by their input keys when **Apply step** is used;
 labels, routes and variable assignments remain attached to their choices.
 
+In **Menu Studio**, use **Export menu** to download the current valid working
+experience as a `.studio.json` file, including its capability contracts, canvas
+positions/names and public API setup. Export does not save working changes.
+Use **Import menu**, choose a `.studio.json` file of at most 1 MB, name the draft
+and select **Validate and save draft**. Confirm replacement if you have unsaved
+menu changes. Server validation and the current app's version/permission checks
+must pass before the new draft replaces your working copy. Existing drafts and
+publications are retained. The file contains no stored credentials, channel
+bindings or simulator state; app-scoped connection references may need
+reconfiguration in the destination app. Import/export never publishes a version,
+executes an API action or activates a channel.
+
 ## Checks
 
 ```bash

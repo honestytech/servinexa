@@ -8,6 +8,24 @@ import { studioGuideFrench } from "./studio-guide-messages-fr";
 import { scopedProductionFrench } from "./scoped-production-messages-fr";
 
 export const frenchMessages: Record<string, string> = {
+  "Import menu": "Importer un menu",
+  "Export menu": "Exporter le menu",
+  "Close import": "Fermer l’importation",
+  "Studio file": "Fichier Studio",
+  "Choose a .studio.json file (up to 1 MB). Import creates a new saved draft in this app. Nothing is published or executed.":
+    "Choisissez un fichier .studio.json (1 Mo maximum). L’importation crée un nouveau brouillon enregistré dans cette application. Rien n’est publié ni exécuté.",
+  "Choose a .studio.json file.": "Choisissez un fichier .studio.json.",
+  "The Studio file must be at most 1 MB.":
+    "Le fichier Studio ne doit pas dépasser 1 Mo.",
+  "Choose a valid .studio.json experience document.":
+    "Choisissez un document d’expérience .studio.json valide.",
+  "Replace my unsaved menu changes after the new draft is saved":
+    "Remplacer mes modifications de menu non enregistrées après l’enregistrement du nouveau brouillon",
+  "Validate and save draft": "Valider et enregistrer le brouillon",
+  "Menu imported as a new saved draft. Nothing has been published.":
+    "Menu importé dans un nouveau brouillon enregistré. Rien n’a été publié.",
+  "Studio file exported. Unsaved changes remain unsaved.":
+    "Fichier Studio exporté. Les modifications non enregistrées restent non enregistrées.",
   ...scopedProductionFrench,
   "Continue with email": "Continuer avec une adresse e-mail",
   "Email sign-in": "Connexion par e-mail",
