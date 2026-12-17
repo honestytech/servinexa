@@ -1,8 +1,12 @@
-# Independent scoped Production grants (source-only)
+# Independent scoped Production grants
 
-This additive engine is disabled until explicitly configured **and** its schema
-is qualified. It is not deployed, does not call providers and does not change
-legacy activation records or authoring/publication behavior.
+This additive engine is disabled by default until explicitly configured **and**
+its schema is qualified. Scoped activation and managed routing are deployed and
+enabled in the [accepted installation](deployment.md#accepted-installation);
+setup created no business approvals, standing rules, qualifications, scoped
+grants or managed customer routes. The engine does not call providers or change
+legacy activation records or authoring/publication behavior. Installed controls
+do not replace exact-publication, workspace, market or provider authority.
 
 ## Integration
 
