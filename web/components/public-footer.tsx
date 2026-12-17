@@ -2,6 +2,7 @@
 
 import { useLocale } from "../lib/i18n";
 import { ServinexaLogo } from "./brand-mark";
+import PublicWebsiteGuide from "./public-website-guide";
 import styles from "./public-footer.module.css";
 
 export default function PublicFooter() {
@@ -66,6 +67,7 @@ export default function PublicFooter() {
           </small>
         </div>
       </div>
+      <PublicWebsiteGuide />
     </footer>
   );
 }
