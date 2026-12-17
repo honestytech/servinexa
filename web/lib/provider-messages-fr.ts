@@ -1,4 +1,26 @@
 export const providerFrench: Record<string, string> = {
+  "Connect your business account, then choose a published workflow.":
+    "Connectez votre compte professionnel, puis choisissez un parcours publié.",
+  "Connecting an account or saving a candidate does not send messages or activate Production.":
+    "Connecter un compte ou enregistrer un candidat n’envoie aucun message et n’active pas la production.",
+  "Choose a published workflow": "Choisir un parcours publié",
+  "Pair a business connection with the version you want to request for activation.":
+    "Associez une connexion professionnelle à la version dont vous souhaitez demander l’activation.",
+  "Connection and activation requirements":
+    "Conditions de connexion et d’activation",
+  "Connect APIs and messaging channels to your app. Configuration, publication and activation stay separate.":
+    "Connectez des API et des canaux de messagerie à votre application. La configuration, la publication et l’activation restent distinctes.",
+  "Connection setup": "Configuration des connexions",
+  "API actions": "Actions API",
+  "Channels & testing": "Canaux et tests",
+  "Meta connection steps": "Étapes de connexion Meta",
+  "Prepare signup": "Préparer l’inscription",
+  "Authorize with Meta": "Autoriser avec Meta",
+  "Save connection": "Enregistrer la connexion",
+  "Choose the business connection for this app.":
+    "Choisissez la connexion professionnelle pour cette application.",
+  "Only saved, immutable publications can be selected.":
+    "Seules les publications enregistrées et immuables peuvent être sélectionnées.",
   "The change was not confirmed. Refresh and retry after the current operation finishes.":
     "La modification n’a pas été confirmée. Actualisez puis réessayez une fois l’opération en cours terminée.",
   "Production WhatsApp · Meta": "WhatsApp en production · Meta",

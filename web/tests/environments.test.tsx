@@ -514,6 +514,8 @@ describe("canonical sandbox and production workspace", () => {
     ).toBeVisible();
     expect(screen.getByLabelText("OpenAPI file")).toBeVisible();
     expect(screen.queryByLabelText("API action node")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: "Channels & testing" }));
+    expect(screen.getByText("API Studio")).not.toBeVisible();
     expect(
       screen.getByRole("heading", { name: "Phone simulator" }),
     ).toBeVisible();

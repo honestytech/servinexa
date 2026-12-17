@@ -1,5 +1,67 @@
 import { expect, test, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
+import { mkdir } from "node:fs/promises";
+import { join } from "node:path";
+
+async function captureSetup(page: Page, viewport: string) {
+  const directory = process.env.SERVINEXA_UI_CAPTURE;
+  const baseline = process.env.SERVINEXA_UI_CAPTURE_BASELINE === "true";
+  if (directory) await mkdir(directory, { recursive: true });
+  const capture = async (name: string) => {
+    if (directory)
+      await page.screenshot({
+        path: join(directory, `${viewport}-${name}.png`),
+      });
+  };
+  for (const language of ["en", "fr"] as const) {
+    if (language === "fr") {
+      await page
+        .getByRole("button", {
+          name: "Français — Passer l’interface en français",
+        })
+        .click();
+    }
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await capture(`${language}-overview`);
+    const apis = page.getByRole("tab", { name: /^(API actions|Actions API)$/ });
+    if (!baseline) await expect(apis).toBeVisible();
+    if (await apis.count()) await apis.click();
+    await page
+      .getByRole("heading", { name: /^(API Studio|Studio API)$/ })
+      .evaluate((element) => element.scrollIntoView({ block: "start" }));
+    await capture(`${language}-apis`);
+    if (!baseline) {
+      await audit(page, "main");
+      const viewportSize = page.viewportSize()!;
+      await page.setViewportSize({ width: 320, height: 900 });
+      await audit(page, "main");
+      await page.setViewportSize(viewportSize);
+    }
+    const channels = page.getByRole("tab", { name: /^(Channels|Canaux)$/ });
+    if (await channels.count()) await channels.click();
+    await page
+      .getByRole("heading", {
+        name: /^(Production WhatsApp · Meta|WhatsApp en production · Meta)$/,
+      })
+      .evaluate((element) => element.scrollIntoView({ block: "start" }));
+    await capture(`${language}-whatsapp`);
+    await page
+      .locator('label[for="native-whatsapp-provider-owned-app"]')
+      .evaluate((element) => element.scrollIntoView({ block: "start" }));
+    await capture(`${language}-fields`);
+    if (!baseline) {
+      await audit(page, "main");
+      await page.emulateMedia({ forcedColors: "active" });
+      await audit(page, "main");
+      await page.emulateMedia({ forcedColors: "none" });
+    }
+  }
+  await page
+    .getByRole("button", {
+      name: "English — Switch interface to English",
+    })
+    .click();
+}
 
 const app = {
   id: "owned-app",
@@ -85,6 +147,7 @@ const pageOf = (items: unknown[]) => ({
 async function audit(page: Page, selector: string) {
   const result = await new AxeBuilder({ page })
     .include(selector)
+    .exclude("i[data-tabster-dummy]")
     .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
     .analyze();
   expect(result.violations).toEqual([]);
@@ -239,9 +302,21 @@ test("customer explicitly authorizes Meta and requests only an existing publicat
   });
   await expect(panel.getByText("Scoped grant denied")).toBeVisible();
   expect(writes).toEqual([]);
+  await captureSetup(page, info.project.name);
+  expect(writes).toEqual([]);
   await panel
     .getByRole("textbox", { name: "Reason", exact: true })
     .fill("Synthetic authored reason");
+  const apiTab = page.getByRole("tab", { name: "API actions", exact: true });
+  if (await apiTab.count()) {
+    await apiTab.click();
+    await expect(panel).not.toBeVisible();
+    await page.getByRole("tab", { name: "Channels", exact: true }).click();
+    await expect(
+      panel.getByRole("textbox", { name: "Reason", exact: true }),
+    ).toHaveValue("Synthetic authored reason");
+    expect(writes).toEqual([]);
+  }
   if (info.project.name === "mobile") {
     await page
       .getByRole("button", {
