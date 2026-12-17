@@ -443,6 +443,11 @@ export class ControlWorkspace extends Api {
     }
     const id = this.app();
     const appPath = "/studio/apps/" + id;
+    if (route === "/validate" && method === "POST") {
+      if (!body?.experience)
+        throw new ApiError(422, "An experience is required.");
+      return this.control.validate(id, body.experience);
+    }
     if (route === "/menu" && method === "GET") {
       const { app, document } = await this.latest(id);
       return publication(document, app.version);

@@ -200,6 +200,7 @@ export default function Dashboard({
   const [flowSettingsOpen, setFlowSettingsOpen] = useState(false);
   const [canvasEditing, setCanvasEditing] = useState(false);
   const [documentEpoch, setDocumentEpoch] = useState(0);
+  const [apiRequestDirty, setApiRequestDirty] = useState(false);
   const [apps, setApps] = useState<Application[] | null>(null);
   const [application, setApplication] = useState<Application | null>(null);
   useEffect(() => {
@@ -324,14 +325,13 @@ export default function Dashboard({
     JSON.stringify(proposalBase) !== JSON.stringify(menu);
   const changes =
     proposal && proposalBase ? compareMenus(proposalBase, proposal.menu) : [];
-  const unsavedWorkspace =
+  const unsavedMenu =
     dirty ||
     hasJsonErrors ||
-    settingsDirty ||
-    (!!draftTitle && !currentDraft) ||
-    !!proposal ||
-    !!instruction ||
-    !!question;
+    apiRequestDirty ||
+    draftTitle !== (currentDraft?.title ?? "");
+  const unsavedWorkspace =
+    unsavedMenu || settingsDirty || !!proposal || !!instruction || !!question;
 
   useEffect(() => {
     let active = true;
@@ -880,7 +880,7 @@ export default function Dashboard({
     const generation = session.current;
     let saved = false;
     await action("import", async () => {
-      await api.control.validate(application.id, document);
+      await api.request("/validate", { experience: document });
       if (generation !== session.current) return;
       const result = await api.request<Draft>("/drafts", {
         version: baseVersion,
@@ -901,6 +901,7 @@ export default function Dashboard({
       setDirty(false);
       setJsonErrors({});
       setCanvasEditing(false);
+      setApiRequestDirty(false);
       setDocumentEpoch((value) => value + 1);
       setFlowSettingsOpen(false);
       setProposal(null);
@@ -919,14 +920,15 @@ export default function Dashboard({
       !application ||
       !experience ||
       busy ||
-      hasJsonErrors
+      hasJsonErrors ||
+      apiRequestDirty
     )
       return;
     const generation = session.current;
     await action("export", async () => {
-      const source = writeStudioFile(experience);
-      await api.control.validate(application.id, experience);
+      await api.request("/validate", { experience });
       if (generation !== session.current) return;
+      const source = writeStudioFile(experience);
       downloadStudioFile(source, application.name);
       setNotice("Studio file exported. Unsaved changes remain unsaved.");
     });
@@ -2007,19 +2009,6 @@ export default function Dashboard({
                     {t.save}
                   </Button>
                   {api instanceof ControlWorkspace && experience && (
-                    <StudioFileActions
-                      key={application.id}
-                      editable={editable}
-                      disabled={!!busy}
-                      exportDisabled={hasJsonErrors}
-                      hasUnsavedChanges={dirty || hasJsonErrors}
-                      error={error}
-                      onClearError={() => setError("")}
-                      onImport={importStudioFile}
-                      onExport={() => void exportStudioFile()}
-                    />
-                  )}
-                  {api instanceof ControlWorkspace && experience && (
                     <Button
                       iconOnly={modernStudio}
                       className="secondary"
@@ -2027,10 +2016,7 @@ export default function Dashboard({
                       onClick={() =>
                         void action("validate", async () => {
                           requireApiInputs(experience);
-                          await api.control.validate(
-                            application.id,
-                            experience,
-                          );
+                          await api.request("/validate", { experience });
                           setNotice(
                             "The flow and its contracts are valid. Simulator mocks and live integrations are checked separately.",
                           );
@@ -2080,6 +2066,19 @@ export default function Dashboard({
                 </div>
               </div>
               <StudioDrafts compact={modernStudio}>
+                {api instanceof ControlWorkspace && experience && (
+                  <StudioFileActions
+                    key={application.id}
+                    editable={editable}
+                    disabled={!!busy}
+                    exportDisabled={hasJsonErrors || apiRequestDirty}
+                    hasUnsavedChanges={unsavedMenu}
+                    error={error}
+                    onClearError={() => setError("")}
+                    onImport={importStudioFile}
+                    onExport={() => void exportStudioFile()}
+                  />
+                )}
                 <Label>
                   {ui("Saved drafts")}
                   <Select
@@ -2509,10 +2508,11 @@ export default function Dashboard({
                 api instanceof ControlWorkspace && experience ? (
                   <section className="api-studio-surface">
                     <ApiIntegrations
-                      key={"api.setup." + application.id}
+                      key={`api.setup.${application.id}:${documentEpoch}`}
                       document={experience}
                       editable={editable && !busy}
                       onChange={updateExperience}
+                      onDirtyChange={setApiRequestDirty}
                       client={api.control}
                       appId={application.id}
                       environment={environment}

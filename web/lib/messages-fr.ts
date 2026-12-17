@@ -12,11 +12,14 @@ export const frenchMessages: Record<string, string> = {
   "Export menu": "Exporter le menu",
   "Close import": "Fermer l’importation",
   "Studio file": "Fichier Studio",
-  "Choose a .studio.json file (up to 1 MB). Import creates a new saved draft in this app. Nothing is published or executed.":
-    "Choisissez un fichier .studio.json (1 Mo maximum). L’importation crée un nouveau brouillon enregistré dans cette application. Rien n’est publié ni exécuté.",
+  "Choose a .studio.json file (up to 800 KB). Import creates a new saved draft in this app. Nothing is published or executed.":
+    "Choisissez un fichier .studio.json (800 Ko maximum). L’importation crée un nouveau brouillon enregistré dans cette application. Rien n’est publié ni exécuté.",
   "Choose a .studio.json file.": "Choisissez un fichier .studio.json.",
-  "The Studio file must be at most 1 MB.":
-    "Le fichier Studio ne doit pas dépasser 1 Mo.",
+  "The Studio file must be at most 800 KB.":
+    "Le fichier Studio ne doit pas dépasser 800 Ko.",
+  "This Studio file uses schema {0}, which this Studio does not support. Update Studio and Runtime before importing it.":
+    "Ce fichier Studio utilise le schéma {0}, que cette version de Studio ne prend pas en charge. Mettez Studio et Runtime à jour avant de l’importer.",
+  "An experience is required.": "Une expérience est requise.",
   "Choose a valid .studio.json experience document.":
     "Choisissez un document d’expérience .studio.json valide.",
   "Replace my unsaved menu changes after the new draft is saved":

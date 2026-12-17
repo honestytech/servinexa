@@ -1,11 +1,14 @@
 import {
+  ExperienceSchema,
   parseCapability,
   parseExperience,
   parseJson,
   type ExperienceDocument,
 } from "@servinexa/contracts";
 
-export const studioFileLimit = 1_000_000;
+export const studioFileLimit = 800_000;
+
+class UnsupportedStudioSchema extends Error {}
 
 function record(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -13,8 +16,9 @@ function record(value: unknown): value is Record<string, unknown> {
 
 export function readStudioFile(source: string): ExperienceDocument {
   if (new TextEncoder().encode(source).length > studioFileLimit)
-    throw new Error("The Studio file must be at most 1 MB.");
+    throw new Error("The Studio file must be at most 800 KB.");
   try {
+    parseJson(source);
     const value: unknown = JSON.parse(source);
     if (
       !record(value) ||
@@ -37,14 +41,29 @@ export function readStudioFile(source: string): ExperienceDocument {
       (value.api_connections !== undefined && !record(value.api_connections))
     )
       throw new Error();
-    parseExperience(parseJson(value.definition));
+    const definition = parseJson(value.definition);
+    if (
+      record(definition) &&
+      typeof definition.schema_version === "string" &&
+      /^\d{1,6}\.\d{1,6}$/.test(definition.schema_version) &&
+      !ExperienceSchema.properties.schema_version.anyOf.some(
+        (schema) => schema.const === definition.schema_version,
+      )
+    )
+      throw new UnsupportedStudioSchema(
+        `This Studio file uses schema ${definition.schema_version}, which this Studio does not support. Update Studio and Runtime before importing it.`,
+      );
+    parseExperience(definition);
     const capabilities = parseJson(value.capabilities);
     if (!Array.isArray(capabilities) || capabilities.length > 64)
       throw new Error();
     capabilities.forEach(parseCapability);
     return value as unknown as ExperienceDocument;
-  } catch {
-    throw new Error("Choose a valid .studio.json experience document.");
+  } catch (error) {
+    if (error instanceof UnsupportedStudioSchema) throw error;
+    throw new Error("Choose a valid .studio.json experience document.", {
+      cause: error,
+    });
   }
 }
 

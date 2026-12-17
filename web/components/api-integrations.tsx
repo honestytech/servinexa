@@ -31,6 +31,7 @@ export default function ApiIntegrations({
   document,
   editable,
   onChange,
+  onDirtyChange,
   client,
   appId,
   environment,
@@ -41,6 +42,7 @@ export default function ApiIntegrations({
   document: ExperienceDocument;
   editable: boolean;
   onChange: (document: ExperienceDocument) => void;
+  onDirtyChange?: (dirty: boolean) => void;
   client?: ControlClient;
   appId?: string;
   environment?: "sandbox" | "production";
@@ -62,6 +64,12 @@ export default function ApiIntegrations({
     secret: "",
     username: "",
   });
+  useEffect(() => {
+    onDirtyChange?.(
+      requestDirty || !!credentials.secret || !!credentials.username,
+    );
+  }, [requestDirty, credentials, onDirtyChange]);
+  useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
   const [visited, setVisited] = useState(active);
   useEffect(() => {
     if (active) setVisited(true);

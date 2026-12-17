@@ -239,6 +239,46 @@ test("Studio file import and export preserve saved drafts without publishing", a
       positions: { ...original.canvas.positions, [entry]: { x: 321, y: 123 } },
     },
   };
+  await navigate(page, "Applications & Actions");
+  await page.getByLabel("API action ID", { exact: true }).fill("unapplied_api");
+  await page.getByRole("tab", { name: "Authorization", exact: true }).click();
+  await page
+    .getByLabel("Authorization type", { exact: true })
+    .selectOption("bearer");
+  await page
+    .getByLabel("Token", { exact: true })
+    .fill("synthetic-before-import");
+  await navigate(page, "Menu Studio");
+  await page.locator(".studio-draft-menu > summary").click();
+  await expect(
+    page.getByRole("button", { name: "Export menu", exact: true }),
+  ).toBeDisabled();
+  await page.getByRole("button", { name: "Import menu", exact: true }).click();
+  const consentDialog = page.getByRole("dialog", {
+    name: "Import menu",
+    exact: true,
+  });
+  await consentDialog.getByLabel("Studio file", { exact: true }).setInputFiles({
+    name: "consent.studio.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(authored)),
+  });
+  await expect(consentDialog.getByRole("checkbox")).toBeVisible();
+  await expect(
+    consentDialog.getByRole("button", {
+      name: "Validate and save draft",
+      exact: true,
+    }),
+  ).toBeDisabled();
+  await consentDialog
+    .getByRole("button", { name: "Cancel", exact: true })
+    .click();
+  await page.locator(".studio-draft-menu > summary").click();
+  await editStep(page, entry);
+  const editor = page.locator(".canvas-step-editor");
+  await editor
+    .getByLabel("Step name", { exact: true })
+    .fill("Unapplied step name");
   const french = info.project.name === "mobile";
   const l = (en: string, fr: string) => (french ? fr : en);
   if (french)
@@ -253,6 +293,7 @@ test("Studio file import and export preserve saved drafts without publishing", a
     if (["POST", "PUT", "PATCH", "DELETE"].includes(request.method()))
       writes.push(new URL(request.url()).pathname);
   });
+  await page.locator(".studio-draft-menu > summary").click();
   await page
     .getByRole("button", {
       name: l("Import menu", "Importer un menu"),
@@ -270,6 +311,22 @@ test("Studio file import and export preserve saved drafts without publishing", a
     name: l("Validate and save draft", "Valider et enregistrer le brouillon"),
     exact: true,
   });
+  await picker.setInputFiles({
+    name: "future.studio.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(
+      JSON.stringify({
+        ...authored,
+        definition: JSON.stringify({
+          ...JSON.parse(authored.definition),
+          schema_version: "99.0",
+        }),
+      }),
+    ),
+  });
+  await expect(dialog.getByRole("alert")).toContainText("99.0");
+  await expect(save).toBeDisabled();
+  expect(writes).toEqual([]);
   const poisoned = parseExperience(parseJson(authored.definition));
   poisoned.messages[Object.keys(poisoned.messages)[0]!] =
     "Bearer synthetic-private-fixture";
@@ -288,11 +345,39 @@ test("Studio file import and export preserve saved drafts without publishing", a
       response.request().method() === "POST" &&
       response.url().endsWith(`/studio/apps/${appId}/validate`),
   );
+  await dialog.getByRole("checkbox").check();
+  let releaseValidation!: () => void;
+  const validationHold = new Promise<void>((resolve) => {
+    releaseValidation = resolve;
+  });
+  const validationPath = "**/studio/apps/" + appId + "/validate";
+  await page.route(validationPath, async (route) => {
+    await validationHold;
+    await route.continue();
+  });
   await save.click();
+  await expect(page.locator(".canvas-editor-panel")).toHaveAttribute(
+    "inert",
+    "",
+  );
+  await expect(
+    editor.getByLabel(l("Step name", "Nom de l’étape"), { exact: true }),
+  ).toHaveValue("Unapplied step name");
+  releaseValidation();
   const rejected = await rejectedResponse;
+  await page.unroute(validationPath);
   expect(rejected.status()).toBe(422);
   expect(await rejected.json()).toMatchObject({ error: "SECRET_PAYLOAD" });
   await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole("alert")).toHaveText(
+    l(
+      "Credentials are forbidden in experience documents.",
+      "Les identifiants secrets sont interdits dans les documents.",
+    ),
+  );
+  await expect(
+    editor.getByLabel(l("Step name", "Nom de l’étape"), { exact: true }),
+  ).toHaveValue("Unapplied step name");
   expect(
     (await (await page.request.get(path + "/drafts", { headers })).json())
       .total,
@@ -304,12 +389,27 @@ test("Studio file import and export preserve saved drafts without publishing", a
     buffer: Buffer.from(JSON.stringify(authored)),
   });
   await expect(dialog.locator(".fui-MessageBar")).toHaveCount(0);
+  await dialog.getByRole("checkbox").check();
   await expect(save).toBeEnabled();
   expect(
     (await new AxeBuilder({ page }).include('[role="dialog"]').analyze())
       .violations,
   ).toEqual([]);
   await dialog.getByRole("textbox").fill("Imported typed menu");
+  const draftPath = "**/studio/apps/" + appId + "/drafts";
+  await page.route(draftPath, (route) =>
+    route.request().method() === "POST"
+      ? route.fulfill({ status: 409, json: { error: "VERSION_CONFLICT" } })
+      : route.continue(),
+  );
+  await save.click();
+  await expect(dialog.getByRole("alert")).toContainText(
+    l("The version changed.", "La version a changé."),
+  );
+  await expect(
+    editor.getByLabel(l("Step name", "Nom de l’étape"), { exact: true }),
+  ).toHaveValue("Unapplied step name");
+  await page.unroute(draftPath);
   const savedResponse = page.waitForResponse(
     (response) =>
       response.request().method() === "POST" &&
@@ -357,8 +457,26 @@ test("Studio file import and export preserve saved drafts without publishing", a
     (await (await page.request.get(path + "/versions", { headers })).json())
       .total,
   ).toBe(0);
+  if (french)
+    await page
+      .getByRole("button", {
+        name: "English — Switch interface to English",
+        exact: true,
+      })
+      .click();
+  await navigate(page, "Applications & Actions");
+  await expect(page.getByLabel("API action ID", { exact: true })).toHaveValue(
+    "new_api",
+  );
+  await page.getByRole("tab", { name: "Authorization", exact: true }).click();
+  await page
+    .getByLabel("Authorization type", { exact: true })
+    .selectOption("bearer");
+  await expect(page.getByLabel("Token", { exact: true })).toHaveValue("");
   expect(writes).toEqual([
     path + "/validate",
+    path + "/validate",
+    path + "/drafts",
     path + "/validate",
     path + "/drafts",
     path + "/validate",

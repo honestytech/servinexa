@@ -76,7 +76,7 @@
 }
 .studio-page--canvas .toolbar-actions {
   flex: 1;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   min-width: 0;
   justify-content: flex-end;
   gap: var(--space-1);

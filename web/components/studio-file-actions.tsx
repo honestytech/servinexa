@@ -111,7 +111,7 @@ export default function StudioFileActions({
           </div>
           <p id={id + "-description"}>
             {t(
-              "Choose a .studio.json file (up to 1 MB). Import creates a new saved draft in this app. Nothing is published or executed.",
+              "Choose a .studio.json file (up to 800 KB). Import creates a new saved draft in this app. Nothing is published or executed.",
             )}
           </p>
           <FileUpload
@@ -133,7 +133,7 @@ export default function StudioFileActions({
                 return;
               }
               if (file.size > studioFileLimit) {
-                setFileError("The Studio file must be at most 1 MB.");
+                setFileError("The Studio file must be at most 800 KB.");
                 return;
               }
               setReading(true);
@@ -186,7 +186,9 @@ export default function StudioFileActions({
             </Label>
           )}
           {(fileError || error) && (
-            <MessageBar intent="error">{t(fileError || error)}</MessageBar>
+            <MessageBar intent="error" role="alert">
+              {t(fileError || error)}
+            </MessageBar>
           )}
           <div className="dialog-actions">
             <Button

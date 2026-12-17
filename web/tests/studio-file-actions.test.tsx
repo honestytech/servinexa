@@ -97,6 +97,9 @@ describe("Studio file actions", () => {
       screen.getByRole("dialog", { name: "Import menu" }),
     ).toHaveTextContent("The version changed. Reload before continuing.");
     expect(screen.getByLabelText("Draft title")).toHaveValue(menu.name);
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "The version changed. Reload before continuing.",
+    );
     expect(save).toBeEnabled();
   });
 
@@ -108,9 +111,9 @@ describe("Studio file actions", () => {
       message: "Choose a valid .studio.json experience document.",
     },
     {
-      source: " ".repeat(1_000_001),
+      source: " ".repeat(800_001),
       name: "large.studio.json",
-      message: "The Studio file must be at most 1 MB.",
+      message: "The Studio file must be at most 800 KB.",
     },
   ])(
     "rejects invalid files without submitting them ($name)",
@@ -153,6 +156,19 @@ describe("Studio file actions", () => {
     upload(writeStudioFile(document), "authored.studio.json", "Fichier Studio");
     await waitFor(() =>
       expect(screen.getByRole("textbox")).toHaveValue(menu.name),
+    );
+    const definition = JSON.parse(document.definition);
+    definition.schema_version = "99.0";
+    upload(
+      JSON.stringify({
+        ...document,
+        definition: JSON.stringify(definition),
+      }),
+      "future.studio.json",
+      "Fichier Studio",
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Ce fichier Studio utilise le schéma 99.0",
     );
   });
 });
