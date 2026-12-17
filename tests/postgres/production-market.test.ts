@@ -8,7 +8,7 @@ import {
 } from "@servinexa/contracts";
 import { createProductionPlatform } from "../../apps/api/src/bootstrap/production.js";
 import type { ProductionConfig } from "../../apps/api/src/config/production.js";
-import { CommercialMarketCatalog } from "../../apps/api/src/application/commercial-market-catalog.js";
+import { CommercialMarketCatalog, type CommercialMarketCatalogDocument } from "../../apps/api/src/application/commercial-market-catalog.js";
 import { CanonicalChannels, type ChannelPublication } from "../../apps/api/src/application/channels.js";
 import { PostgresChannelStore } from "../../apps/api/src/infrastructure/channel-store.js";
 import { PostgresGoogleAuthStore, googleIssuer } from "../../apps/api/src/infrastructure/google-auth-store.js";
@@ -50,6 +50,7 @@ describe("owned PostgreSQL workspace market and managed Production integration",
   let channels: CanonicalChannels, runtime: ReturnType<typeof createMetaWorkflowRuntime>;
   let worker: MetaWorkflowWorker, ingress: PostgresMetaWebhookIngress;
   let config: ProductionConfig, webhook: ReturnType<typeof metaWebhookFixture>;
+  let marketDocument: CommercialMarketCatalogDocument;
   let now: number, time: number, message: number;
   let throttled: boolean, uncertain: boolean;
   let sends: { text: string; token: string }[];
@@ -177,7 +178,7 @@ describe("owned PostgreSQL workspace market and managed Production integration",
       status: "approved" as const, approval_ref: "synthetic-market-approval",
       approved_at: now - 60, expires_at: now + 1000,
     };
-    const catalog = new CommercialMarketCatalog({
+    marketDocument = {
       schema_version: 2, assignments: [], profiles: [{
         id: "owned-market", ...window,
         defaults: {
@@ -188,7 +189,8 @@ describe("owned PostgreSQL workspace market and managed Production integration",
         invoice: null,
         commercial: {...window, version: "owned-policy", markets: [{...window, ...market}], qualifications: []},
       }],
-    });
+    };
+    const catalog = new CommercialMarketCatalog(marketDocument);
     webhook = {...metaWebhookFixture(), accounts: []};
     config = {
       scopedActivation: true, commercialPolicies: {marketCatalog: catalog},
@@ -651,6 +653,72 @@ describe("owned PostgreSQL workspace market and managed Production integration",
     expect(await worker.runOnce()).toMatchObject({processed: 1, accepted: 1});
     expect(sends).toHaveLength(2);
   });
+  it.each(["commercial.version", "commercial.approval_ref", "market.approval_ref", "unchanged"] as const)(
+    "fences grants and original queued replies across %s rotation without borrowing replacement policy authority",
+    async (change) => {
+      await approved();
+      const item = await candidate();
+      expect((await grant(item)).json()).toMatchObject({outcome: "active", grant: {revision: 1}});
+      const originalGrant = (await fixture.pool.query("SELECT document FROM servinexa_production_scoped_grants")).rows;
+      const originalSource = structuredClone(marketDocument);
+      throttled = true;
+      await receive(item);
+      expect(await worker.runOnce()).toMatchObject({processed: 1, accepted: 0});
+      expect(sends).toHaveLength(1);
+      const queued = (await fixture.pool.query("SELECT * FROM servinexa_meta_workflow_outbox")).rows[0];
+      expect(queued).toMatchObject({state: "queued", attempts: 1});
+      const replacement = structuredClone(marketDocument);
+      const policy = replacement.profiles[0]!.commercial!;
+      if (change === "commercial.version") policy.version += "-replacement";
+      if (change === "commercial.approval_ref") policy.approval_ref += "-replacement";
+      if (change === "market.approval_ref") policy.markets[0]!.approval_ref += "-replacement";
+      expect(replacement.profiles[0]!.approval_ref).toBe(originalSource.profiles[0]!.approval_ref);
+      expect([replacement.profiles[0]!.approved_at, replacement.profiles[0]!.expires_at])
+        .toEqual([originalSource.profiles[0]!.approved_at, originalSource.profiles[0]!.expires_at]);
+      await system.app.close();
+      const catalog = new CommercialMarketCatalog(replacement);
+      config.commercialPolicies = {...config.commercialPolicies, marketCatalog: catalog};
+      system = createProductionPlatform(fixture.pool, config);
+      managed = new PostgresManagedMetaRegistry(fixture.pool, webhook.appSlot, webhook.appId, catalog, () => time);
+      runtime = createMetaWorkflowRuntime({
+        pool: fixture.pool, control: system.control, production: system.production,
+        configuration: {schema_version: 1, connections: []}, key, clock: () => time, managed,
+      });
+      channels = new CanonicalChannels({...channels.options, control: system.control, production: {
+        ...channels.options.production!, service: system.production, nativeWhatsApp: runtime.port,
+      }});
+      worker = makeWorker();
+      time += 10;
+      throttled = false;
+      if (change === "unchanged") {
+        expect(await assertAdmitted(item)).toBe("admitted");
+        expect(await worker.runOnce()).toMatchObject({accepted: 1});
+        expect(sends).toHaveLength(2);
+        expect((await fixture.pool.query("SELECT document FROM servinexa_production_scoped_grants")).rows).toEqual(originalGrant);
+      } else {
+        await expect(assertAdmitted(item)).rejects.toMatchObject({code: "PRODUCTION_NOT_ALLOWED"});
+        expect(await worker.runOnce()).toMatchObject({accepted: 0});
+        expect(sends).toHaveLength(1);
+        expect((await fixture.pool.query("SELECT * FROM servinexa_meta_workflow_outbox")).rows).toEqual([queued]);
+        expect((await fixture.pool.query("SELECT document FROM servinexa_production_scoped_grants")).rows).toEqual(originalGrant);
+        expect((await grant(item, {expected_revision: 1}, "approve")).json())
+          .toMatchObject({outcome: "active", grant: {revision: 2}});
+        expect(await assertAdmitted(item)).toBe("admitted");
+        const cancelled = {...queued, state: "failed", code: "META_WORKFLOW_EXECUTION_CHANGED"};
+        expect((await fixture.pool.query("SELECT * FROM servinexa_meta_workflow_outbox")).rows).toEqual([cancelled]);
+        expect(await worker.runOnce()).toMatchObject({accepted: 0});
+        expect(sends).toHaveLength(1);
+        await receive(item, "START");
+        expect(await worker.runOnce()).toMatchObject({processed: 1, accepted: 1});
+        expect(sends).toHaveLength(2);
+        const replies = (await fixture.pool.query("SELECT * FROM servinexa_meta_workflow_outbox ORDER BY ordinal")).rows;
+        expect(replies[0]).toEqual(cancelled);
+        expect(replies[1]).toMatchObject({state: "accepted"});
+        expect(replies[1].scope_digest).not.toBe(queued.scope_digest);
+      }
+      expect(marketDocument).toEqual(originalSource);
+    },
+  );
   it("resolves an approved workspace qualification against a static workflow's region without managed configuration", async () => {
     await approved();
     const item = await candidate();

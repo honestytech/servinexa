@@ -84,6 +84,15 @@ even independently Operator-approved grants. Standing rules cannot bypass
 workspace verification, suspension, provider or market eligibility. They permit
 only capability-free, low-risk Developer requests. Consequential actions require
 a genuine explicit Operator approval of that exact publication.
+Market eligibility retains the original profile approval, commercial policy
+version/approval and exact selected market approval, including each individual
+reference and time window rather than only their intersection. Rotating any
+of these identities invalidates previous grant proof even when the outer profile
+and effective dates are unchanged. Explicit reapproval authorizes the new grant;
+it never rebinds or releases an older queued reply. That output retains its
+original fence and is cancelled; only fresh admitted work may use the new grant.
+Upgrading from proof that omitted these identities requires explicit reapproval,
+not rewriting stored grants, policy source fields or immutable schema metadata.
 Grants bind the selected profile and global rule revision. A global rule's
 revision, revocation or expiry invalidates its grants without a workspace scan.
 Optional local-rule changes also invalidate their affected standing grants.

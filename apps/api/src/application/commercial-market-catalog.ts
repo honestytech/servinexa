@@ -8,7 +8,7 @@ import {
 import {
   ConfiguredCommercialPolicy, ConfiguredInvoicePolicy,
   approvedCommercialMarketWindow,
-  type ApprovedCommercialPolicy, type ApprovedInvoicePolicy,
+  type ApprovedCommercialMarketWindow, type ApprovedCommercialPolicy, type ApprovedInvoicePolicy,
   type CommercialPolicy, type InvoicePolicy,
 } from "./commercial-policy.js";
 import { ControlRejected } from "./control-policy.js";
@@ -57,12 +57,17 @@ export interface SelectedCommercialMarket {
   invoicePolicy?: InvoicePolicy;
   commercialPolicy?: CommercialPolicy;
 }
+export interface ApprovedCommercialMarket extends SelectedCommercialMarket {
+  approval_identity: ApprovedCommercialMarketWindow["approval_identity"] & {
+    profile: Pick<CommercialMarketProfile, "id" | "approval_ref" | "approved_at" | "expires_at">;
+  };
+}
 export interface CommercialMarketPolicyCatalog {
   select(context: CommercialMarketContext, now: number): SelectedCommercialMarket;
   assertEligible(
     context: CommercialMarketContext, expectedProfileId: string,
     scope: CommercialMarketScope, now: number,
-  ): SelectedCommercialMarket;
+  ): ApprovedCommercialMarket;
   workspacePolicies(): { invoicePolicy: InvoicePolicy; commercialPolicy: CommercialPolicy };
   profiles?(now: number): ProductionMarketProfile[];
   forAssignment?(
@@ -178,7 +183,7 @@ export class CommercialMarketCatalog implements CommercialMarketPolicyCatalog {
     expectedProfileId: string,
     scope: CommercialMarketScope,
     now: number,
-  ): SelectedCommercialMarket {
+  ): ApprovedCommercialMarket {
     const selected = this.select(context, now);
     if (selected.profile_id !== expectedProfileId ||
       selected.defaults.eligibility.filter((entry) => equal(entry, scope)).length !== 1)
@@ -190,6 +195,13 @@ export class CommercialMarketCatalog implements CommercialMarketPolicyCatalog {
       ...selected,
       approved_at: Math.max(selected.approved_at, window.approved_at),
       expires_at: Math.min(selected.expires_at, window.expires_at),
+      approval_identity: {
+        ...window.approval_identity,
+        profile: {
+          id: selected.profile_id, approval_ref: selected.approval_ref,
+          approved_at: selected.approved_at, expires_at: selected.expires_at,
+        },
+      },
     };
   }
   // Workspace commercial APIs carry no application authority. Never select an app assignment here.

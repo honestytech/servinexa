@@ -127,6 +127,7 @@ export class PostgresProductionGrantAuthority implements ScopedProductionGrantAu
       scope.processing_region === (fixed?.eligibility.processing_region ?? this.options.managed?.configuration.processing_region));
     if (!market) return fail("MARKET_QUALIFICATION_REQUIRED");
     const window = catalog.assertEligible(assigned, marketId, market, now);
+    if (!window.approval_identity) return fail("MARKET_QUALIFICATION_REQUIRED");
     const qualificationCurrent = !qualification ? !!fixed : qualification.state === "approved" &&
       qualification.country === workspace.country && qualification.profile_digest === workspace.profile_digest &&
       qualification.verification_revision === workspace.verification_revision &&
@@ -165,7 +166,8 @@ export class PostgresProductionGrantAuthority implements ScopedProductionGrantAu
         eligibility_digest: digest({
           workspace_profile: workspace.profile_digest, qualification: qualification ?? null,
           market: {id: marketId, scope: market, approval_ref: window.approval_ref,
-            approved_at: window.approved_at, expires_at: window.expires_at},
+            approved_at: window.approved_at, expires_at: window.expires_at,
+            approval_identity: window.approval_identity},
           provider: {revision: provider.revision, assets, expires_at: provider.expires_at, approved: provider.provider_approved},
           fixed: fixed ?? null,
           ...(fixed ? {} : {managed_template: this.options.managed?.configuration ?? null}),
