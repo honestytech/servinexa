@@ -63,7 +63,7 @@ describe("explicit Meta availability writes",()=>{
     expect(prepared.url).toBe(`https://graph.facebook.com/v27.0/${product.id}`);
     expect(prepared.headers.authorization).toBe(`Bearer ${token}`);
     expect(prepared.body.toString()).toBe("availability=out+of+stock");
-    expect(limit).toBe(32768);expect(signal).toBe(request.mock.calls[0]![3]);expect(statuses).toEqual([200]);
+    expect(limit).toBe(32768);expect(signal).toBe(request.mock.calls[0]![3]);expect(statuses).toEqual([200,401,403]);
   });
   it.each([
     {product_catalog:{id:"987654"}},{retailer_id:"another-variant"},{id:"987654"},
@@ -73,7 +73,14 @@ describe("explicit Meta availability writes",()=>{
     expect(await client.updateAvailability(wabaId,catalogId,product.id,stockCommand(),token)).toMatchObject({state:"not_sent"});
     expect(request.mock.calls.every(([,prepared])=>prepared.method==="GET")).toBe(true);
   });
-  it("keeps all post-dispatch failures unknown without retrying or exposing provider errors",async()=>{
+  it.each([401,403])("settles an explicit HTTP %s write rejection without an uncertain fence or exposing errors",async status=>{
+    const {client,request}=fixture([...proof(),stockProduct(),reply({error:{message:token}},status)]);
+    const result=await client.updateAvailability(wabaId,catalogId,product.id,stockCommand(),token);
+    expect(result).toEqual({state:"not_sent"});
+    expect(request.mock.calls.filter(([,prepared])=>prepared.method==="POST")).toHaveLength(1);
+    expect(JSON.stringify(result)).not.toContain(token);
+  });
+  it("keeps ambiguous post-dispatch failures unknown without retrying or exposing provider errors",async()=>{
     for(const result of [reply({success:false}),reply({success:true,error:{message:token}}),reply({error:{message:token}},400)]) {
       const {client,request}=fixture([...proof(),stockProduct(),result]);
       expect(await client.updateAvailability(wabaId,catalogId,product.id,stockCommand(),token)).toEqual({state:"unknown"});

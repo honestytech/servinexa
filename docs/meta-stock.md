@@ -115,12 +115,15 @@ call. Settlement starts only after the guard releases, preserving durable intent
 and allowing concurrent operations with the supported two-connection pool.
 
 Preflight failure, identity mismatch, changed availability or an already-matching
-value returns `not_sent`: no product POST occurred. A valid Meta
+value returns `not_sent`: no product POST occurred. An explicit HTTP 401/403
+authorization rejection after POST also returns `not_sent`: Meta rejected that
+write. After correcting permissions, refresh and separately confirm a new request;
+replaying the rejected request never sends it again. A valid Meta
 `{"success": true}` response returns `accepted`. Each attempt shares an
 8-second deadline, pinned transport, bounded bodies and no automatic redirect
 or retry; only the narrow availability field is written.
 
-After dispatch, timeout, malformed/error response, lost response or failed local
+After dispatch, timeout, malformed/other error response, lost response or failed local
 settlement leaves `unknown`. Further writes to that scoped product are blocked,
 even if a later GET shows the requested availability. Such a read cannot prove
 that an earlier in-flight write will never execute later. Observation is not

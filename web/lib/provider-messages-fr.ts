@@ -12,8 +12,8 @@ export const providerFrench: Record<string, string> = {
     "Les changements de disponibilité ne réservent aucune quantité et n’empêchent pas les ventes simultanées. Vérifiez le stock physique avant le paiement.",
   "Meta accepted the availability update. WhatsApp may refresh later.":
     "Meta a accepté la mise à jour de disponibilité. WhatsApp peut s’actualiser plus tard.",
-  "No update was sent. Refresh the catalog and check access, product identity and current availability.":
-    "Aucune mise à jour n’a été envoyée. Actualisez le catalogue et vérifiez les accès, l’identité du produit et sa disponibilité actuelle.",
+  "The availability update was not executed. Refresh the catalog and check access, product identity and current availability.":
+    "La mise à jour de la disponibilité n’a pas été exécutée. Actualisez le catalogue et vérifiez les accès, l’identité du produit et sa disponibilité actuelle.",
   "Update outcome unknown. Further writes are blocked. A stock read cannot prove that the original write will not execute later; operator recovery is required.":
     "Résultat inconnu. Les écritures suivantes sont bloquées. Une lecture du stock ne prouve pas que l’écriture initiale ne sera pas exécutée plus tard ; une intervention opérateur est nécessaire.",
   "Meta last reported: {0}": "Dernière disponibilité indiquée par Meta : {0}",

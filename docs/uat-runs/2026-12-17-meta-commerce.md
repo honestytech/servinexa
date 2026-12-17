@@ -48,10 +48,10 @@ Executed under Node 26:
 
 - Backend/contracts build, root TypeScript and ESLint.
 - Focused commerce, catalog transport, checkout and webhook HTTP suites:
-  108 passed.
-- Meta workflow PostgreSQL runner: 107 passed.
+  110 passed.
+- Meta workflow PostgreSQL runner: 108 passed.
 - Full affected commerce, managed Meta, static authority, production-market and
-  channel and managed-metering PostgreSQL suites: 188 passed.
+  channel and managed-metering PostgreSQL suites: 189 passed.
 - Commerce UI components: 37 passed.
 - Active Studio commerce desktop/mobile browser and accessibility cases:
   2 passed.
@@ -74,6 +74,10 @@ The fourth review covers credential-like cart content quarantine, exact huge
 integer display/template bounds, gateway credentials rejected before checkout
 intent creation, scoped disabled status without commerce tables on managed-only
 installations, action-specific EN/FR confirmations and separate phone/BSUID details.
+The fifth review distinguishes explicit Meta HTTP 401/403 write rejections from
+uncertain transport outcomes. Rejected requests stay idempotent and allow only
+a newly confirmed operation after permissions are corrected; ambiguous writes
+remain fenced.
 
 The repository's existing runners remain the source of executable checks:
 `node tests/postgres/run.ts --meta-workflow`, the focused `vitest` files, and

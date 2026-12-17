@@ -380,7 +380,7 @@ export class MetaCatalogGraphClient {
     } catch {
       return { state: "not_sent" };
     }
-    // Nothing below this boundary can prove that a failed write had no effect.
+    // Only explicit authorization rejection below proves the write had no effect.
     try {
       const reply = await this.transport.request(
         this.policy,
@@ -401,8 +401,10 @@ export class MetaCatalogGraphClient {
         32768,
         signal,
         undefined,
-        [200],
+        [200, 401, 403],
       );
+      if (reply.status === 401 || reply.status === 403)
+        return { state: "not_sent" };
       if (
         reply.status !== 200 ||
         reply.payload.byteLength > 32768 ||

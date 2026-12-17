@@ -573,6 +573,32 @@ describe("owned Meta commerce ingress, outbox and customer reads", () => {
     await expect(pool.query("UPDATE servinexa_meta_stock_operations SET state='unknown' WHERE connection_id=$1",[item.provider_connection_id]))
       .rejects.toThrow("Meta stock operation is immutable");
   });
+  it("allows a separately confirmed write after an explicit Meta authorization rejection",async()=>{
+    const f=await stockFixture(),input=f.input();
+    let denied=true,posts=0;
+    const reply=(value:unknown,status=200)=>({status,headers:{"content-type":"application/json"},
+      payload:Buffer.from(JSON.stringify(value))});
+    const graph=new MetaCatalogGraphClient({graphVersion:item.graph_version,graphAddresses:item.graph_addresses,
+      approvalReference:"owned-authorization-recovery"},{request:async(_policy,prepared)=>{
+      if(prepared.method==="POST") {
+        posts++;
+        return denied ? reply({error:{message:"Synthetic denied write"}},403) : reply({success:true});
+      }
+      const path=new URL(prepared.url).pathname;
+      return path.endsWith("/12345") ? reply({id:"12345"}) : path.endsWith("/product_catalogs")
+        ? reply({data:[{id:"12345"}]})
+        : reply({id:f.product,retailer_id:input.retailer_id,availability:"in stock",product_catalog:{id:"12345"}});
+    }});
+    vi.mocked(f.port.update).mockImplementation((product,input)=>
+      graph.updateAvailability(item.waba_id,"12345",product,input,"synthetic-server-token-123456"));
+    const first=await f.execute(input);
+    expect(first).toMatchObject({state:"not_sent",revision:2});
+    expect(await f.execute(input)).toMatchObject({state:"not_sent",revision:2});
+    expect(posts).toBe(1);
+    denied=false;
+    expect(await f.execute({...f.input(),expected_revision:first.revision})).toMatchObject({state:"accepted",revision:4});
+    expect(posts).toBe(2);
+  });
   it("never clears an uncertain Meta write just because a later read matches the requested value",async()=>{
     const f=await stockFixture(),input=f.input();
     vi.mocked(f.port.update).mockResolvedValue({state:"unknown"});

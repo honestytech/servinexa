@@ -153,7 +153,7 @@ export function MetaAvailability({
       {view?.state === "not_sent" && (
         <MessageBar intent="warning">
           {t(
-            "No update was sent. Refresh the catalog and check access, product identity and current availability.",
+            "The availability update was not executed. Refresh the catalog and check access, product identity and current availability.",
           )}
         </MessageBar>
       )}
