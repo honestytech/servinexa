@@ -1188,6 +1188,41 @@ test("language choice survives the website and account origin boundary without s
   if (!baseURL || !/^http:\/\/127\.0\.0\.1:\d+$/.test(baseURL))
     throw new Error("An owned loopback fixture is required");
   const unexpected: string[] = [];
+  await page.routeWebSocket("**/*", (socket) => {
+    const url = new URL(socket.url());
+    if (!["www.servinexa.com", "servinexa.com"].includes(url.hostname)) {
+      unexpected.push(socket.url());
+      return void socket.close();
+    }
+    // Development hydration needs HMR; keep that transport on the owned fixture.
+    const upstreamUrl = new URL(`${url.pathname}${url.search}`, baseURL);
+    upstreamUrl.protocol = "ws:";
+    const upstream = new WebSocket(upstreamUrl, socket.protocols());
+    upstream.binaryType = "arraybuffer";
+    const pending: (string | Buffer)[] = [];
+    let closed = false;
+    socket.onMessage((message) => {
+      if (upstream.readyState === WebSocket.OPEN) upstream.send(message);
+      else pending.push(message);
+    });
+    upstream.addEventListener("open", () => {
+      for (const message of pending) upstream.send(message);
+    });
+    upstream.addEventListener("message", ({ data }) => {
+      if (!closed)
+        socket.send(typeof data === "string" ? data : Buffer.from(data));
+    });
+    socket.onClose(() => {
+      closed = true;
+      upstream.close();
+    });
+    upstream.addEventListener("close", () => {
+      void socket.close();
+    });
+    upstream.addEventListener("error", () => {
+      void socket.close();
+    });
+  });
   await page.route("**/*", async (route) => {
     const request = route.request();
     const url = new URL(request.url());
