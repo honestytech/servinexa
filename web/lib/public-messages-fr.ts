@@ -1,4 +1,38 @@
 export const publicFrench: Record<string, string> = {
+  "Historical App Review test": "Test historique pour l’examen Meta",
+  "Only a fixed-recipient App Review send has been demonstrated. Its temporary authorization has expired. This is not a customer rollout or current Production authorization; any customer launch needs separate provider onboarding, connection qualification and Servinexa release authorization.":
+    "Seul un envoi à un destinataire fixe pour l’examen Meta a été démontré. Son autorisation temporaire a expiré. Il ne s’agit ni d’un déploiement client ni d’une autorisation actuelle de Production ; toute mise en service client nécessite des démarches fournisseurs, une qualification de la connexion et une autorisation de mise en service Servinexa distinctes.",
+  "Verify your workspace": "Faire vérifier votre espace",
+  "Complete workspace verification with Servinexa for Production. The verification is reused across your apps and channels, subject to applicable requirements; Sandbox testing needs no business documents.":
+    "Faites vérifier votre espace par Servinexa pour la Production. Cette vérification est réutilisée pour vos applications et canaux, sous réserve des exigences applicables ; les tests Sandbox ne nécessitent aucun document d’entreprise.",
+  "Connect your provider": "Connecter votre fournisseur",
+  "Your business owns its provider accounts and consents to the required access. Complete provider onboarding directly, then agree a supported connection with Servinexa. A connection is not Production activation.":
+    "Votre entreprise reste propriétaire de ses comptes fournisseurs et consent aux accès nécessaires. Effectuez directement les démarches auprès du fournisseur, puis convenez d’une connexion prise en charge avec Servinexa. Une connexion n’est pas une activation en Production.",
+  "Publish the Production version": "Publier la version de Production",
+  "Prepare and test the Production configuration, then publish an immutable version. Saving, promotion and publication do not authorize real traffic.":
+    "Préparez et testez la configuration de Production, puis publiez une version immuable. L’enregistrement, la promotion et la publication n’autorisent pas le trafic réel.",
+  "Request activation with Servinexa": "Demander l’activation à Servinexa",
+  "Agree commercial terms and request operator activation for the exact publication and qualified channel connection. A later publication needs its own release approval; signup and verification alone never grant Production access.":
+    "Convenez des conditions commerciales et demandez l’activation par un opérateur pour la publication exacte et la connexion de canal qualifiée. Une publication ultérieure nécessite sa propre autorisation de mise en service ; l’inscription et la vérification seules ne donnent jamais accès à la Production.",
+  "Your workspace plan and Runtime usage are platform charges. Channel-provider charges are separate, and optional AI assistance uses separate AI credits. Confirm each charge and who bills it in your agreed terms.":
+    "L’offre de votre espace et l’utilisation du Runtime sont des frais de plateforme. Les frais des fournisseurs de canaux sont distincts et l’assistance IA facultative utilise des crédits IA séparés. Confirmez chaque frais et qui le facture dans les conditions convenues.",
+  "You can build workflows manually. Where configured, AI assistance produces proposals for your review, not automatic publication. AI credits start at zero and require a grant; they are separate from your workspace plan, Runtime usage and provider fees.":
+    "Vous pouvez créer vos workflows manuellement. Lorsqu’elle est configurée, l’assistance IA produit des propositions à examiner, sans publication automatique. Les crédits IA commencent à zéro et nécessitent une attribution ; ils sont distincts de l’offre de votre espace, de l’utilisation du Runtime et des frais fournisseurs.",
+  "Managed Production supports approved Web Chat releases. WhatsApp is not available for customer rollout. Only a fixed-recipient App Review send was demonstrated, under temporary authorization that has expired. USSD still requires Production qualification; other channels follow their listed rollout status. A Sandbox or HTTPS API test does not activate a telecom or messaging provider.":
+    "La Production gérée prend en charge les versions Web Chat approuvées. WhatsApp n’est pas disponible pour un déploiement client. Seul un envoi à un destinataire fixe pour l’examen Meta a été démontré, sous une autorisation temporaire qui a expiré. L’USSD nécessite toujours une qualification en Production ; les autres canaux suivent leur statut de déploiement indiqué. Un Sandbox ou un test d’API HTTPS n’active pas de fournisseur télécom ou de messagerie.",
+  "Your business owns its provider accounts and authorizes the permissions needed for a supported connection. Arrange registration, access approval, numbers or shortcodes directly with your provider. Servinexa does not automatically create provider accounts, allocate shortcodes or include third-party charges. Provider consent does not activate Production or imply provider endorsement of Servinexa.":
+    "Votre entreprise reste propriétaire de ses comptes fournisseurs et autorise les accès nécessaires à une connexion prise en charge. Organisez l’inscription, les autorisations d’accès, les numéros ou codes courts directement avec votre fournisseur. Servinexa ne crée pas automatiquement de comptes fournisseurs, n’attribue pas de codes courts et n’inclut pas les frais tiers. Le consentement fournisseur n’active pas la Production et n’implique aucune approbation de Servinexa par le fournisseur.",
+  "Does every business need a separate Servinexa privacy policy?":
+    "Chaque entreprise a-t-elle besoin d’une politique de confidentialité Servinexa distincte ?",
+  "No. Servinexa uses one shared platform privacy framework. Each business remains responsible for its own customer-facing notice, purposes and required consent for its service. A provider connection does not replace those responsibilities.":
+    "Non. Servinexa utilise un cadre de confidentialité commun à la plateforme. Chaque entreprise reste responsable de sa propre notice destinée à ses clients, des finalités et du consentement requis pour son service. Une connexion fournisseur ne remplace pas ces responsabilités.",
+  "Read the Privacy Policy": "Lire la politique de confidentialité",
+  "No. Publishing saves an immutable version. Production requires workspace verification, agreed commercial terms, a qualified channel connection and explicit Servinexa operator activation for that exact publication. A later publication is not automatically authorized.":
+    "Non. La publication enregistre une version immuable. La Production nécessite la vérification de l’espace, des conditions commerciales convenues, une connexion de canal qualifiée et l’activation explicite par un opérateur Servinexa pour cette publication exacte. Une publication ultérieure n’est pas automatiquement autorisée.",
+  "Do I verify each app and channel separately?":
+    "Dois-je faire vérifier chaque application et canal séparément ?",
+  "No. Business verification belongs to your workspace and is reused across apps and channels, subject to applicable requirements and updates. Provider onboarding and exact-publication release approval remain separate. Sandbox testing needs no business documents.":
+    "Non. La vérification de l’entreprise concerne votre espace et est réutilisée pour les applications et canaux, sous réserve des exigences et mises à jour applicables. Les démarches fournisseurs et l’autorisation de mise en service de la publication exacte restent distinctes. Les tests Sandbox ne nécessitent aucun document d’entreprise.",
   "Privacy Policy": "Politique de confidentialité",
   "CREDITS & LICENSES": "CRÉDITS ET LICENCES",
   "LOOKING AHEAD": "PERSPECTIVES",
@@ -235,8 +269,6 @@ export const publicFrench: Record<string, string> = {
     "La connexion prévue nécessite un accès fournisseur, un code court et un adaptateur USSD qualifié. Elle n’est pas encore disponible en production gérée.",
   "Meta or a WhatsApp Business provider":
     "Meta ou un fournisseur WhatsApp Business",
-  "The planned connection requires a business account, an approved sender and a qualified messaging adapter. It is not yet available in managed Production.":
-    "La connexion prévue nécessite un compte professionnel, un expéditeur approuvé et un adaptateur de messagerie qualifié. Elle n’est pas encore disponible en production gérée.",
   "Provider route": "Mode de connexion",
   "Provider accounts, approvals, numbers, shortcodes and third-party fees are separate unless your agreement says otherwise. Signup does not activate a telecom or messaging provider.":
     "Les comptes fournisseurs, approbations, numéros, codes courts et frais tiers restent distincts, sauf disposition contraire de votre accord. L’inscription n’active aucun fournisseur télécom ou de messagerie.",
@@ -314,8 +346,6 @@ export const publicFrench: Record<string, string> = {
     "Convenez des limites d’usage, des tarifs et des responsabilités des fournisseurs avant le lancement.",
   "Create your first flow, save a version and explore the conversation in the no-call simulator.":
     "Créez votre premier parcours, enregistrez une version et explorez la conversation dans le simulateur sans appel réel.",
-  "Confirm your plan and supported connections with Servinexa, then request Production activation.":
-    "Confirmez votre offre et les connexions prises en charge avec Servinexa, puis demandez l’activation de la production.",
   "Create apps, save drafts and versions, and explore your service in the no-call simulator.":
     "Créez des applications, enregistrez brouillons et versions, et explorez votre service dans le simulateur sans appel réel.",
   "Plan your Production launch": "Préparer votre mise en production",
@@ -443,16 +473,12 @@ export const publicFrench: Record<string, string> = {
     "L’emplacement du Runtime n’accorde pas l’accès à la production. L’activation par un opérateur et les conditions commerciales convenues s’appliquent aux deux modèles.",
   "Which channels and APIs can I connect?":
     "Quels canaux et API puis-je connecter ?",
-  "The platform has USSD, Web Chat and WhatsApp channel models and HTTPS API integration contracts. Actual availability depends on the qualified adapter and configured provider. Managed Production currently supports approved Web Chat releases; creating a Sandbox does not activate a telecom or messaging provider.":
-    "La plateforme dispose de modèles de canaux USSD, Web Chat et WhatsApp ainsi que de contrats d’intégration d’API HTTPS. La disponibilité dépend de l’adaptateur qualifié et du fournisseur configuré. La production gérée prend actuellement en charge les versions Web Chat approuvées ; créer un bac à sable n’active pas de fournisseur télécom ou de messagerie.",
   "Can I test real provider APIs in Sandbox?":
     "Puis-je tester de vraies API fournisseurs dans le bac à sable ?",
   "Configured Sandbox HTTPS tests use provider test endpoints, isolated credentials and bounded usage. The Studio simulator remains a no-call option. Inbound webhooks and outbound channel adapters require separate provider qualification; an API test is not a complete channel activation.":
     "Les tests HTTPS configurés du bac à sable utilisent les points de test fournisseurs, des identifiants isolés et une consommation limitée. Le simulateur du Studio reste une option sans appel réel. Les webhooks entrants et les adaptateurs de canaux sortants nécessitent une qualification distincte ; un test d’API n’est pas une activation complète de canal.",
   "Do I need separate provider accounts or a shortcode?":
     "Ai-je besoin de comptes fournisseurs distincts ou d’un code court ?",
-  "Arrange provider registration, access approval, numbers or shortcodes directly with your channel provider. Servinexa does not automatically create provider accounts, allocate shortcodes or include third-party charges.":
-    "Effectuez l’inscription fournisseur, l’approbation d’accès et l’obtention des numéros ou codes courts directement auprès du fournisseur de canal. Servinexa ne crée pas automatiquement de comptes fournisseurs, n’attribue pas de codes courts et n’inclut pas les frais tiers.",
   "Do people using my service need Developer accounts?":
     "Les utilisateurs de mon service ont-ils besoin de comptes développeur ?",
   "No. The Developer account is for the person building and managing the workspace. People using your service interact through its configured channel, not through Studio.":
@@ -467,8 +493,6 @@ export const publicFrench: Record<string, string> = {
     "L’emplacement du Runtime détermine où s’exécutent les traitements et où les conversations sont stockées. Les identifiants sont distincts des workflows créés. Confirmez avec Servinexa les exigences de localisation, d’accès, de conservation et de sauvegarde avant la production.",
   "Is AI required, and is it included?":
     "L’IA est-elle obligatoire et incluse ?",
-  "You can build workflows manually. Where configured, AI assistance produces proposals for your review, not automatic publication. AI credits are separate from your workspace plan and provider fees.":
-    "Vous pouvez créer des workflows manuellement. Lorsqu’elle est configurée, l’assistance IA produit des propositions à examiner, sans publication automatique. Les crédits IA sont distincts de votre offre d’espace et des frais fournisseurs.",
   "How do I arrange Production, support or an on-premises rollout?":
     "Comment organiser la production, le support ou un déploiement sur site ?",
   "Start with a Developer account and Sandbox. Agree the service scope, pricing, support and deployment requirements directly with Servinexa before activation. On-premises delivery requires separate qualification; signing up does not create an installation or service-level commitment.":
@@ -561,7 +585,6 @@ export const publicFrench: Record<string, string> = {
   "Build and test in Sandbox": "Créer et tester dans le bac à sable",
   "Create apps, save versions and run mock previews for free within your workspace limits. Your usage and limits are visible in Studio.":
     "Créez des applications, enregistrez des versions et lancez des aperçus simulés gratuitement dans les limites de votre espace. Votre consommation et vos limites sont visibles dans le Studio.",
-  "Go live with Servinexa": "Passer en production avec Servinexa",
   "Agree your Production plan and request activation. Only a Servinexa operator can make an app live. Saving, publishing or creating a Production draft does not activate real traffic.":
     "Convenez de votre offre de production et demandez l’activation. Seul un opérateur Servinexa peut mettre une application en service. L’enregistrement, la publication ou la création d’un brouillon de production n’activent pas le trafic réel.",
   "CLEAR FROM THE START": "CLAIR DÈS LE DÉPART",
@@ -584,16 +607,12 @@ export const publicFrench: Record<string, string> = {
     "Lorsque votre quota est atteint, les nouvelles conversations s’arrêtent, sauf si vous avez accepté un dépassement plafonné. Les conversations déjà admises peuvent continuer.",
   "Separate costs, clearly stated":
     "Des coûts distincts et clairement indiqués",
-  "AI credits and channel-provider fees are separate from Runtime usage. Your agreed terms explain the charges.":
-    "Les crédits IA et les frais des fournisseurs de canaux sont distincts de la consommation du Runtime. Les conditions convenues précisent les frais.",
   "Before you start": "Avant de commencer",
   "Can anyone create a Sandbox?": "Tout le monde peut créer un bac à sable ?",
   "Yes. Use a verified Google account from any email domain to create your Developer account and an isolated workspace. A company email or Servinexa invitation is not required.":
     "Oui. Utilisez un compte Google vérifié de n’importe quel domaine pour créer votre compte développeur et un espace isolé. Aucune adresse d’entreprise ni invitation Servinexa n’est requise.",
   "Does publishing make my app live?":
     "Publier met mon application en production ?",
-  "No. Publishing saves an immutable version. Production requires agreed commercial terms, supported channel configuration and explicit Servinexa operator activation.":
-    "Non. La publication enregistre une version immuable. La production nécessite des conditions commerciales convenues, une configuration de canal prise en charge et une activation explicite par un opérateur Servinexa.",
   "What happens when I reach a Sandbox limit?":
     "Que se passe-t-il quand j’atteins une limite du bac à sable ?",
   "Studio shows your limits and usage. A limited action stays unavailable until usage resets or capacity is agreed with Servinexa. Sandbox does not become paid Production automatically.":
