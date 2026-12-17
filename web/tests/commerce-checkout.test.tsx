@@ -1,0 +1,189 @@
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import type { ControlClient } from "@servinexa/api-client";
+import type { CommerceCheckoutView } from "@servinexa/contracts";
+import CommerceCheckout from "../components/commerce-checkout";
+import { render } from "./render";
+import { languagePreference } from "../lib/locale";
+import { checkoutSnapshotFixture } from "../../tests/fixtures/commerce-checkout";
+
+const initial = (): CommerceCheckoutView => ({
+  revision: 2,
+  snapshot: { ...checkoutSnapshotFixture(), expires_at: 4102444800 },
+  operation: {
+    id: "a".repeat(32),
+    command: "checkout.create",
+    state: "succeeded",
+  },
+});
+const root = "/connect/apps/owned/providers/connection/commerce";
+describe("hosted checkout controls", () => {
+  it.each(["en", "fr"])(
+    "requires explicit confirmation and never equates checkout with paid in %s",
+    async (language) => {
+      localStorage.setItem(languagePreference, language);
+      const request = vi.fn(async () => initial());
+      const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+      try {
+        render(
+          <CommerceCheckout
+            client={{ request } as unknown as ControlClient}
+            root={root}
+            reference="owned-request"
+            enabled
+            editable
+          />,
+        );
+        const create = screen.getByRole("button", {
+          name: language === "fr" ? "Créer le paiement" : "Create checkout",
+        });
+        fireEvent.click(create);
+        expect(request).not.toHaveBeenCalled();
+        confirm.mockReturnValue(true);
+        fireEvent.click(create);
+        await screen.findByText(
+          language === "fr" ? "Paiement non vérifié" : "Payment not verified",
+        );
+        expect(request).toHaveBeenCalledWith(
+          root + "/requests/owned-request/checkout",
+          expect.objectContaining({
+            command: "checkout.create",
+            expected_revision: 0,
+            confirmProviderCalls: true,
+            request_id: expect.stringMatching(/^[a-f0-9]{32}$/),
+          }),
+        );
+        expect(screen.getByRole("link")).toHaveAttribute(
+          "href",
+          "https://pay.example/checkout/synthetic",
+        );
+        expect(
+          screen.queryByRole("button", {
+            name:
+              language === "fr"
+                ? "Déduire le stock réservé"
+                : "Commit reserved stock",
+          }),
+        ).not.toBeInTheDocument();
+      } finally {
+        confirm.mockRestore();
+      }
+    },
+  );
+  it("only offers reconciliation for an unknown write and keeps read-only history inspectable", async () => {
+    const view = initial();
+    view.operation.state = "unknown";
+    view.snapshot = null;
+    const request = vi.fn(async () => initial()),
+      confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    try {
+      const client = { request } as unknown as ControlClient;
+      const result = render(
+        <CommerceCheckout
+          client={client}
+          root={root}
+          reference="owned-request"
+          initial={view}
+          enabled
+          editable
+        />,
+      );
+      expect(
+        screen.queryByRole("button", { name: "Create checkout" }),
+      ).not.toBeInTheDocument();
+      fireEvent.click(
+        screen.getByRole("button", { name: "Reconcile operation" }),
+      );
+      await screen.findByText("Payment not verified");
+      expect(request).toHaveBeenCalledWith(
+        root + "/requests/owned-request/checkout/reconcile",
+        { confirmProviderCalls: true },
+      );
+      result.rerender(
+        <CommerceCheckout
+          client={client}
+          root={root}
+          reference="owned-request"
+          initial={initial()}
+          enabled
+          editable={false}
+        />,
+      );
+      expect(
+        screen.getByRole("button", { name: "Verify payment" }),
+      ).toBeDisabled();
+      expect(
+        screen.getByRole("button", {
+          name: "Cancel checkout and release stock",
+        }),
+      ).toBeDisabled();
+    } finally {
+      confirm.mockRestore();
+    }
+  });
+  it("discards delayed payment results after switching the request", async () => {
+    let resolve!: (value: CommerceCheckoutView) => void;
+    const request = vi.fn(
+      async () =>
+        new Promise<CommerceCheckoutView>((done) => {
+          resolve = done;
+        }),
+    );
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    try {
+      const client = { request } as unknown as ControlClient;
+      const result = render(
+        <CommerceCheckout
+          client={client}
+          root={root}
+          reference="first"
+          initial={initial()}
+          enabled
+          editable
+        />,
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Verify payment" }));
+      await waitFor(() => expect(resolve).toBeDefined());
+      result.rerender(
+        <CommerceCheckout
+          client={client}
+          root={root}
+          reference="second"
+          enabled
+          editable
+        />,
+      );
+      const paid = initial();
+      paid.snapshot!.payment = "paid";
+      await act(async () => resolve(paid));
+      expect(screen.queryByText("Payment verified")).not.toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: "Create checkout" }),
+      ).toBeEnabled();
+    } finally {
+      confirm.mockRestore();
+    }
+  });
+  it("hides expired checkout links without hiding payment verification or reservation release", () => {
+    const view = initial();
+    view.snapshot!.expires_at = 1000;
+    render(
+      <CommerceCheckout
+        client={{ request: vi.fn() } as unknown as ControlClient}
+        root={root}
+        reference="expired"
+        initial={view}
+        enabled
+        editable
+      />,
+    );
+    expect(screen.getByText("Checkout expired")).toBeInTheDocument();
+    expect(screen.queryByRole("link")).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Verify payment" }),
+    ).toBeEnabled();
+    expect(
+      screen.getByRole("button", { name: "Cancel checkout and release stock" }),
+    ).toBeEnabled();
+  });
+});

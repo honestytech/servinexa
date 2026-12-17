@@ -788,6 +788,8 @@ export class CanonicalChannels {
       fingerprint: session.sandbox?.fingerprint ?? session.version.fingerprint,
       sequence: session.last_sequence,
       interaction: projected,
+      ...(session.channel === "whatsapp" && this.options.production && !session.sandbox && !verification
+        ? { node_id: interaction.node_id } : {}),
       invalid: invalid || !!verification?.error,
       expires_at: session.expires_at,
       mode:

@@ -23,6 +23,38 @@ const digests = (key: Uint8Array) => ({
 const inputAuthorityMigration = () => readFileSync(
   new URL("../../migrations/meta-workflow/0002_input_authority.sql", import.meta.url), "utf8",
 );
+const commerceMigration = () => readFileSync(
+  new URL("../../migrations/meta-workflow/0003_commerce_requests.sql", import.meta.url), "utf8",
+);
+const checkoutMigration = () => readFileSync(
+  new URL("../../migrations/meta-workflow/0004_checkout.sql", import.meta.url), "utf8",
+);
+const stockMigration = () => readFileSync(
+  new URL("../../migrations/meta-workflow/0005_meta_stock.sql", import.meta.url), "utf8",
+);
+export async function verifyMetaStockSchema(pool: Pick<Pool,"query">) {
+  const rows=(await pool.query("SELECT digest FROM servinexa_meta_stock_metadata WHERE singleton=true")).rows;
+  if(rows.length!==1 || rows[0].digest!==createHash("sha256").update(stockMigration()).digest("hex"))
+    throw new ControlRejected(503,"META_STOCK_SCHEMA_NOT_APPROVED");
+  await pool.query("SELECT payload,revision FROM servinexa_meta_stock_heads LIMIT 0");
+  await pool.query("SELECT request_digest,request_payload,state FROM servinexa_meta_stock_operations LIMIT 0");
+  await pool.query("SELECT reference,check_id,checked_at FROM servinexa_meta_seller_stock_checks LIMIT 0");
+}
+export async function verifyCommerceCheckoutSchema(pool: Pick<Pool, "query">) {
+  const rows = (await pool.query("SELECT digest FROM servinexa_commerce_checkout_metadata WHERE singleton=true")).rows;
+  if(rows.length!==1 || rows[0].digest!==createHash("sha256").update(checkoutMigration()).digest("hex"))
+    throw new ControlRejected(503,"COMMERCE_CHECKOUT_SCHEMA_NOT_APPROVED");
+  await pool.query("SELECT revision,payload,gateway_digest,operation_count,operation_window FROM servinexa_commerce_checkouts LIMIT 0");
+  await pool.query("SELECT operation_id,state,result_digest,request_payload FROM servinexa_commerce_operations LIMIT 0");
+}
+export async function verifyMetaCommerceSchema(pool: Pick<Pool, "query">) {
+  const rows = (await pool.query(
+    "SELECT digest FROM servinexa_meta_commerce_metadata WHERE singleton=true",
+  )).rows;
+  if (rows.length !== 1 || rows[0].digest !== createHash("sha256").update(commerceMigration()).digest("hex"))
+    throw new ControlRejected(503, "META_COMMERCE_SCHEMA_NOT_APPROVED");
+  await pool.query("SELECT reference,payload,received_at FROM servinexa_meta_commerce_requests LIMIT 0");
+}
 export async function verifyMetaWorkflowInputAuthority(pool: Pick<Pool, "query">) {
   const tables = (await pool.query(
     `SELECT to_regclass('servinexa_meta_workflow_queue') queue,
@@ -111,6 +143,30 @@ export async function provisionMetaWorkflowSchema(
     }
     await provisionProductionWorkspaceIndexes(client);
     await provisionMetaWorkflowInputAuthority(client);
+    if (!(await client.query("SELECT to_regclass('servinexa_meta_commerce_metadata') marker")).rows[0].marker) {
+      const sql = commerceMigration();
+      await client.query(sql);
+      await client.query("INSERT INTO servinexa_meta_commerce_metadata VALUES(true,$1)", [
+        createHash("sha256").update(sql).digest("hex"),
+      ]);
+    }
+    await verifyMetaCommerceSchema(client);
+    if (!(await client.query("SELECT to_regclass('servinexa_commerce_checkout_metadata') marker")).rows[0].marker) {
+      const sql=checkoutMigration();
+      await client.query(sql);
+      await client.query("INSERT INTO servinexa_commerce_checkout_metadata VALUES(true,$1)",[
+        createHash("sha256").update(sql).digest("hex"),
+      ]);
+    }
+    await verifyCommerceCheckoutSchema(client);
+    if (!(await client.query("SELECT to_regclass('servinexa_meta_stock_metadata') marker")).rows[0].marker) {
+      const sql=stockMigration();
+      await client.query(sql);
+      await client.query("INSERT INTO servinexa_meta_stock_metadata VALUES(true,$1)",[
+        createHash("sha256").update(sql).digest("hex"),
+      ]);
+    }
+    await verifyMetaStockSchema(client);
     await client.query("COMMIT");
   } catch (error) {
     await client.query("ROLLBACK");

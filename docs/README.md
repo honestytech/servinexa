@@ -24,6 +24,9 @@ behavior; dated proposals are not evidence of deployment or provider approval.
 | [Native USSD Production](native-ussd-production.md)                                  | Market-scoped carrier authentication, exact approvals, confirmed HTTPS actions and session metering |
 | [Native Twilio WhatsApp](native-whatsapp-production.md)                              | Signed BSP ingress, exact market/publication approval, bound confirmation and durable replay        |
 | [Shared Meta callback](meta-webhook-setup.md)                                        | Own/partner account routing and encrypted durable inbox; separate verification-only and activation gates |
+| [Meta commerce](meta-commerce.md)                                                  | Approved static catalog/product messages, explicit catalog reads and encrypted submitted-cart requests |
+| [Direct Meta availability](meta-stock.md)                                          | Confirmed product availability updates and audited physical stock checks without an external merchant system |
+| [Commerce checkout](commerce-checkout.md)                                          | Provider-neutral hosted checkout, verified payment, reservation/stock orchestration and uncertain-write recovery |
 | [Runtime journal retention](runtime-journal-retention.md)                            | Explicit market policies, holds, bounded terminal-preview deletion and permanent replay fences      |
 | [Production privacy operations](privacy-operations.md)                               | Retention criteria, guarded backup expiry, deletion evidence and restore reconciliation limits      |
 

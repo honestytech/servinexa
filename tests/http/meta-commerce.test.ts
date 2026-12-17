@@ -1,0 +1,292 @@
+import { describe, expect, it, vi } from "vitest";
+import { parseJson, type ChannelConversation } from "@servinexa/contracts";
+import {
+  metaCartRequest,
+  metaCommerceConfiguration,
+  metaCommerceMessage,
+} from "../../apps/api/src/application/meta-commerce.js";
+import { createApp } from "../../apps/api/src/app.js";
+import {
+  ControlRejected,
+  type ControlPlane,
+} from "../../apps/api/src/application/control-plane.js";
+import type { MetaCommerce } from "../../apps/api/src/infrastructure/meta-commerce.js";
+
+const config = () => ({
+  catalog_id: "12345",
+  accept_order_requests: true,
+  presentations: {
+    browse: { type: "catalog" as const, thumbnail_retailer_id: "dress-red-M" },
+    single: { type: "product" as const, retailer_id: "dress-red-M" },
+    selection: {
+      type: "product_list" as const,
+      title: "Clothes",
+      sections: [
+        { title: "Dresses", retailer_ids: ["dress-red-M", "dress-blue-S"] },
+      ],
+    },
+  },
+});
+it("keeps commerce routes behind trusted authentication and validates scope, cursor and body bounds", async () => {
+  const identity = {
+    actor_id: "owned-developer",
+    tenant_id: "owned",
+    role: "admin",
+    development: false,
+  };
+  const control = {
+    options: {
+      identity: {
+        development: false,
+        verify: async (token: unknown) => {
+          if (token !== "owned-token")
+            throw new ControlRejected(401, "AUTH_REQUIRED");
+          return identity;
+        },
+      },
+    },
+  } as unknown as ControlPlane;
+  const status = vi.fn(async () => ({
+    configured: true,
+    has_requests: false,
+    catalog_id: "12345",
+    accepts_order_requests: true,
+  }));
+  const requests = vi.fn(async () => ({ items: [], next_cursor: null }));
+  const catalog = vi.fn(async () => ({ products: [], hasMore: false }));
+  const checkout = vi.fn(async () => ({revision:1,snapshot:null,operation:{id:"owned",command:"checkout.create",state:"unknown"}}));
+  const availability=vi.fn(async()=>({state:"accepted"})),sellerStockCheck=vi.fn(async()=>({checked_at:1000}));
+  const app = createApp(control, {
+    metaCommerce: { status, requests, catalog, checkout, availability,sellerStockCheck } as unknown as MetaCommerce,
+  });
+  const application = "a".repeat(32),
+    connection = "b".repeat(32);
+  const url = `/control/api/connect/apps/${application}/providers/${connection}/commerce`;
+  const headers = { authorization: "Bearer owned-token" };
+  try {
+    expect((await app.inject(url)).statusCode).toBe(401);
+    expect(status).not.toHaveBeenCalled();
+    expect((await app.inject({ url, headers })).statusCode).toBe(200);
+    expect(status).toHaveBeenCalledWith(identity, application, connection);
+    expect(
+      (await app.inject({ url: url + "/requests?unexpected=true", headers }))
+        .statusCode,
+    ).toBe(422);
+    expect(requests).not.toHaveBeenCalled();
+    expect(
+      (await app.inject({ url: url + "/requests?cursor=owned", headers }))
+        .statusCode,
+    ).toBe(200);
+    expect(requests).toHaveBeenCalledWith(
+      identity,
+      application,
+      connection,
+      "owned",
+    );
+    expect(
+      (
+        await app.inject({
+          method: "POST",
+          url: url + "/catalog",
+          headers,
+          payload: { confirmProviderCalls: true },
+        })
+      ).statusCode,
+    ).toBe(200);
+    expect(catalog).toHaveBeenCalledWith(identity, application, connection, {
+      confirmProviderCalls: true,
+    });
+    expect(
+      (
+        await app.inject({
+          method: "POST",
+          url: url + "/catalog",
+          headers,
+          payload: { padding: "x".repeat(5000) },
+        })
+      ).statusCode,
+    ).toBe(413);
+    expect(catalog).toHaveBeenCalledTimes(1);
+    const reference="c".repeat(32),endpoint=url+`/requests/${reference}/checkout`;
+    expect((await app.inject({method:"POST",url:endpoint,payload:{confirmProviderCalls:true}})).statusCode).toBe(401);
+    expect(checkout).not.toHaveBeenCalled();
+    expect((await app.inject({method:"POST",url:endpoint,headers,payload:{confirmProviderCalls:true}})).statusCode).toBe(200);
+    expect(checkout).toHaveBeenCalledWith(identity,application,connection,reference,{confirmProviderCalls:true},false);
+    expect((await app.inject({method:"POST",url:endpoint+"/reconcile",headers,payload:{confirmProviderCalls:true}})).statusCode).toBe(200);
+    expect(checkout).toHaveBeenLastCalledWith(identity,application,connection,reference,{confirmProviderCalls:true},true);
+    const stockUrl=url+"/products/67890/availability",payload={confirmProviderCalls:true};
+    expect((await app.inject({method:"POST",url:stockUrl,payload})).statusCode).toBe(401);
+    expect(availability).not.toHaveBeenCalled();
+    expect((await app.inject({method:"POST",url:stockUrl,headers,payload})).statusCode).toBe(200);
+    expect(availability).toHaveBeenCalledWith(identity,application,connection,"67890",payload,false);
+    expect((await app.inject({method:"POST",url:stockUrl+"/observe",headers,payload})).statusCode).toBe(200);
+    expect(availability).toHaveBeenLastCalledWith(identity,application,connection,"67890",payload,true);
+    expect((await app.inject({method:"POST",url:stockUrl.replace("67890","not-an-asset"),headers,payload})).statusCode).toBe(422);
+    expect((await app.inject({method:"POST",url:url+`/requests/${reference}/stock-check`,headers,payload:{request_id:reference,confirmPhysicalAvailability:true}})).statusCode).toBe(200);
+    expect(sellerStockCheck).toHaveBeenCalledWith(identity,application,connection,reference,{request_id:reference,confirmPhysicalAvailability:true});
+  } finally {
+    await app.close();
+  }
+});
+const view = (node = "browse", type = "menu"): ChannelConversation =>
+  ({
+    node_id: node,
+    id: "owned",
+    binding_id: "owned",
+    version_id: "owned",
+    fingerprint: "owned",
+    sequence: 0,
+    invalid: false,
+    expires_at: 10000,
+    mode: "production",
+    interaction: {
+      type,
+      message: "Browse",
+      locale: "en",
+      choices: [{ id: "back", label: "Back", enabled: true, navigation: true }],
+    },
+  }) as ChannelConversation;
+describe("Meta commerce presentation", () => {
+  it("renders native catalog, single and multi-product messages without dropping authored navigation", () => {
+    const source = config();
+    expect(metaCommerceConfiguration(source)).toEqual(source);
+    for (const [node, type] of [
+      ["browse", "catalog_message"],
+      ["single", "product"],
+      ["selection", "product_list"],
+    ]) {
+      expect(
+        metaCommerceMessage(source, view(node), "en", () => "CONFIRM"),
+      ).toMatchObject({
+        type: "interactive",
+        interactive: { type, body: { text: "Browse\n1. Back" } },
+      });
+    }
+    expect(
+      metaCommerceMessage(source, view("single"), "en", () => ""),
+    ).toMatchObject({
+      interactive: {
+        action: { catalog_id: "12345", product_retailer_id: "dress-red-M" },
+      },
+    });
+  });
+  it("preserves text-only, validation and confirmation behavior and rejects oversized interactive bodies", () => {
+    for (const candidate of [
+      view("unmapped"),
+      { ...view(), invalid: true },
+      view("browse", "confirmation"),
+      {
+        ...view(),
+        interaction: { ...view().interaction, input_purpose: "otp" as const },
+      },
+    ])
+      expect(
+        metaCommerceMessage(config(), candidate, "en", () => "CONFIRM"),
+      ).toHaveProperty("type", "text");
+    const long = view();
+    long.interaction.message = "x".repeat(1025);
+    expect(() => metaCommerceMessage(config(), long, "en", () => "")).toThrow(
+      "CHANNEL_RENDER_LIMIT",
+    );
+  });
+  it("rejects unknown configuration, ambiguous products, invalid titles and oversized lists", () => {
+    for (const change of [
+      { catalog_id: "123\n" },
+      { accept_order_requests: "true" },
+      { unexpected: true },
+      { presentations: { node: { type: "payment" } } },
+      {
+        presentations: {
+          node: {
+            type: "product_list",
+            title: "Products",
+            sections: [{ title: "A", retailer_ids: ["same", "same"] }],
+          },
+        },
+      },
+      {
+        presentations: {
+          node: {
+            type: "product_list",
+            title: "Products",
+            sections: [
+              {
+                title: "A",
+                retailer_ids: Array.from({ length: 31 }, (_, i) => "sku" + i),
+              },
+            ],
+          },
+        },
+      },
+    ])
+      expect(() =>
+        metaCommerceConfiguration({ ...config(), ...change }),
+      ).toThrow("META_COMMERCE_INVALID");
+  });
+});
+describe("submitted Meta carts", () => {
+  const cart = () => ({
+    catalog_id: "12345",
+    text: "Size M please",
+    product_items: [
+      {
+        product_retailer_id: "dress-red-M",
+        quantity: 2,
+        item_price: "19.9900",
+        currency: "USD",
+      },
+    ],
+  });
+  it("keeps stable variant IDs and submitted decimal prices without claiming stock, totals or payment", () => {
+    expect(metaCartRequest(cart(), "12345")).toEqual({
+      catalog_id: "12345",
+      text: "Size M please",
+      items: [
+        {
+          retailer_id: "dress-red-M",
+          quantity: 2,
+          submitted_price: "19.9900",
+          currency: "USD",
+        },
+      ],
+    });
+    const source = parseJson(
+      '{"catalog_id":"12345","product_items":[{"product_retailer_id":"sku","quantity":1,"item_price":9007199254740993,"currency":"CDF"}]}',
+    );
+    expect(metaCartRequest(source, "12345").items[0]!.submitted_price).toBe(
+      "9007199254740993",
+    );
+  });
+  it("rejects foreign catalogs, duplicate variants, unsafe quantities, negative prices and mixed currencies", () => {
+    for (const source of [
+      { ...cart(), catalog_id: "foreign" },
+      { ...cart(), product_items: [] },
+      {
+        ...cart(),
+        product_items: [cart().product_items[0], cart().product_items[0]],
+      },
+      ...[0, 100, 1.5, "2"].map((quantity) => ({
+        ...cart(),
+        product_items: [{ ...cart().product_items[0], quantity }],
+      })),
+      {
+        ...cart(),
+        product_items: [{ ...cart().product_items[0], item_price: "-1" }],
+      },
+      {
+        ...cart(),
+        product_items: [
+          cart().product_items[0],
+          {
+            ...cart().product_items[0],
+            product_retailer_id: "other",
+            currency: "CDF",
+          },
+        ],
+      },
+    ])
+      expect(() => metaCartRequest(source, "12345")).toThrow(
+        "META_COMMERCE_INVALID",
+      );
+  });
+});

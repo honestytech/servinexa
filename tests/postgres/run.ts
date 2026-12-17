@@ -235,6 +235,7 @@ try {
         "tests/postgres/production.test.ts",
         "tests/postgres/meta-webhook.test.ts",
         "tests/postgres/meta-whatsapp.test.ts",
+        "tests/postgres/meta-commerce.test.ts",
       );
     if (process.argv.includes("--scoped-activation"))
       selected.splice(0, selected.length,

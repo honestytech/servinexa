@@ -1,0 +1,422 @@
+import type { Pool, PoolClient } from "pg";
+import type {
+  ControlIdentity,
+  MetaCommerceCatalogPage,
+  MetaCommerceRequest,
+  MetaCommerceRequestPage,
+  MetaCommerceStatus,
+  CommerceCheckoutView,
+} from "@servinexa/contracts";
+import { canonicalJson } from "@servinexa/contracts";
+import { ControlRejected, requireRole } from "../application/control-policy.js";
+import type { MetaWorkflowConfiguration } from "../config/meta-workflow.js";
+import { MetaProtection } from "./meta-graph.js";
+import { verifyMetaCommerceSchema } from "./meta-workflow-schema.js";
+import {
+  CommerceCheckouts,
+  type CommerceCheckoutAuthority,
+} from "./commerce-checkouts.js";
+import { MetaStock, type MetaStockAuthority } from "./meta-stock.js";
+
+export class MetaCommerce {
+  private readonly protection: MetaProtection;
+  private readonly configuration: MetaWorkflowConfiguration;
+  private readonly checkouts: CommerceCheckouts;
+  private readonly stock: MetaStock;
+  constructor(
+    private readonly pool: Pool,
+    configuration: MetaWorkflowConfiguration,
+    key: Uint8Array,
+    private readonly revalidate: (
+      actor: ControlIdentity,
+      client: PoolClient,
+    ) => Promise<void>,
+    private readonly clock: () => number,
+    private readonly inspect?: (
+      tenant: string,
+      application: string,
+      connection: string,
+      after?: string,
+    ) => Promise<MetaCommerceCatalogPage>,
+    private readonly checkoutAuthority?: CommerceCheckoutAuthority,
+    private readonly stockAuthority?: MetaStockAuthority,
+  ) {
+    this.protection = new MetaProtection(key);
+    this.configuration = structuredClone(configuration);
+    this.checkouts = new CommerceCheckouts(pool, key, clock);
+    this.stock = new MetaStock(pool, key, clock);
+  }
+  private async scoped<T>(
+    actor: ControlIdentity,
+    application: string,
+    connection: string,
+    work: (client: PoolClient, tenant: string) => Promise<T>,
+  ) {
+    const tenant = requireRole(actor);
+    if (actor.development || (actor.session_expires_at ?? 0) <= this.clock())
+      throw new ControlRejected(403, "AUTH_REQUIRED");
+    if (
+      ![application, connection].every((id) =>
+        /^[a-f0-9]{32}$(?![\s\S])/.test(id),
+      )
+    )
+      throw new ControlRejected(422, "INVALID_REQUEST");
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query(
+        "SET LOCAL lock_timeout='3s'; SET LOCAL statement_timeout='5s'",
+      );
+      await this.validateScope(actor, client, application, connection);
+      const result = await work(client, tenant);
+      await client.query("COMMIT");
+      return result;
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+  private async validateScope(
+    actor: ControlIdentity,
+    client: PoolClient,
+    application: string,
+    connection: string,
+    revision?: number,
+  ) {
+    const tenant = requireRole(actor);
+    if (actor.development || (actor.session_expires_at ?? 0) <= this.clock())
+      throw new ControlRejected(403, "AUTH_REQUIRED");
+    await this.revalidate(actor, client);
+    const row = (
+      await client.query(
+        `SELECT c.id FROM servinexa_provider_connections c
+         JOIN studio_applications a ON a.tenant_id=c.tenant_id AND a.id=c.application_id
+         WHERE c.tenant_id=$1 AND c.application_id=$2 AND c.id=$3
+           AND c.document->>'provider'='meta_cloud'
+           AND ($4::text IS NULL OR c.document->>'revision'=$4) FOR SHARE OF a,c`,
+        [tenant, application, connection, revision?.toString() ?? null],
+      )
+    ).rows[0];
+    if (!row) throw new ControlRejected(404, "NOT_FOUND");
+  }
+  status(
+    actor: ControlIdentity,
+    application: string,
+    connection: string,
+  ): Promise<MetaCommerceStatus> {
+    return this.scoped(
+      actor,
+      application,
+      connection,
+      async (_client, tenant) => {
+        const commerce = this.configuration.connections.find(
+          (item) =>
+            item.tenant_id === tenant &&
+            item.application_id === application &&
+            item.provider_connection_id === connection,
+        )?.commerce;
+        const installed = (
+          await _client.query(
+            "SELECT to_regclass('servinexa_meta_commerce_requests') installed",
+          )
+        ).rows[0].installed;
+        const hasRequests =
+          installed &&
+          (
+            await _client.query(
+              "SELECT 1 FROM servinexa_meta_commerce_requests WHERE tenant_id=$1 AND application_id=$2 AND connection_id=$3 LIMIT 1",
+              [tenant, application, connection],
+            )
+          ).rowCount !== 0;
+        return {
+          configured: !!commerce,
+          has_requests: !!hasRequests,
+          catalog_id: commerce?.catalog_id ?? null,
+          accepts_order_requests: commerce?.accept_order_requests ?? false,
+          checkout_configured: !!commerce?.checkout && !!this.checkoutAuthority,
+          availability_configured:
+            !!commerce?.manage_availability && !!this.stockAuthority,
+        };
+      },
+    );
+  }
+  async catalog(
+    actor: ControlIdentity,
+    application: string,
+    connection: string,
+    input: unknown,
+  ): Promise<MetaCommerceCatalogPage> {
+    requireRole(actor, true, true);
+    if (
+      !input ||
+      typeof input !== "object" ||
+      Array.isArray(input) ||
+      Object.keys(input).some(
+        (key) => !["confirmProviderCalls", "after"].includes(key),
+      ) ||
+      (input as { confirmProviderCalls?: unknown }).confirmProviderCalls !==
+        true ||
+      ((input as { after?: unknown }).after !== undefined &&
+        (typeof (input as { after: unknown }).after !== "string" ||
+          !/^[A-Za-z0-9_+/=-]{1,2048}$(?![\s\S])/.test(
+            (input as { after: string }).after,
+          )))
+    )
+      throw new ControlRejected(422, "META_COMMERCE_CONFIRMATION_REQUIRED");
+    const after = (input as { after?: string }).after;
+    return this.scoped(
+      actor,
+      application,
+      connection,
+      async (_client, tenant) => {
+        if (!this.inspect)
+          throw new ControlRejected(503, "META_COMMERCE_DISABLED");
+        const page = await this.inspect(tenant, application, connection, after);
+        const catalog = this.configuration.connections.find(
+          (item) =>
+            item.tenant_id === tenant &&
+            item.application_id === application &&
+            item.provider_connection_id === connection,
+        )?.commerce?.catalog_id;
+        if (catalog) {
+          const history = await this.stock.histories(
+            _client,
+            [tenant, application, connection],
+            catalog,
+            page.products.map((item) => item.id),
+          );
+          for (const product of page.products) {
+            const view = history.get(product.id);
+            if (view) product.stock_update = view;
+          }
+        }
+        return page;
+      },
+    );
+  }
+  requests(
+    actor: ControlIdentity,
+    application: string,
+    connection: string,
+    cursor?: string,
+  ): Promise<MetaCommerceRequestPage> {
+    return this.scoped(
+      actor,
+      application,
+      connection,
+      async (client, tenant) => {
+        let before: [number, string] | undefined;
+        if (cursor !== undefined) {
+          try {
+            if (!/^[A-Za-z0-9_-]{1,200}$(?![\s\S])/.test(cursor))
+              throw new Error();
+            const value: unknown = JSON.parse(
+              Buffer.from(cursor, "base64url").toString("utf8"),
+            );
+            if (
+              !Array.isArray(value) ||
+              value.length !== 2 ||
+              typeof value[0] !== "number" ||
+              !Number.isFinite(value[0]) ||
+              value[0] < 0 ||
+              typeof value[1] !== "string" ||
+              !/^[a-f0-9]{32}$(?![\s\S])/.test(value[1])
+            )
+              throw new Error();
+            before = value as [number, string];
+          } catch {
+            throw new ControlRejected(422, "INVALID_PAGINATION");
+          }
+        }
+        await verifyMetaCommerceSchema(client);
+        const rows = (
+          await client.query<{
+            app_slot: string;
+            reference: string;
+            payload: string;
+            received_at: number;
+          }>(
+            `SELECT app_slot,reference,payload,received_at FROM servinexa_meta_commerce_requests
+         WHERE tenant_id=$1 AND application_id=$2 AND connection_id=$3
+           ${before ? "AND (received_at,reference)<($4,$5)" : ""}
+         ORDER BY received_at DESC,reference DESC LIMIT 21`,
+            [tenant, application, connection, ...(before ?? [])],
+          )
+        ).rows;
+        const items = rows.slice(0, 20).map((row): MetaCommerceRequest => ({
+          ...this.protection.open<
+            Omit<MetaCommerceRequest, "reference" | "received_at" | "status">
+          >(
+            "meta.commerce.request.v1:" +
+              canonicalJson([
+                row.app_slot,
+                tenant,
+                application,
+                connection,
+                row.reference,
+              ]),
+            row.payload,
+          ),
+          reference: row.reference,
+          received_at: Number(row.received_at),
+          status: "request_received",
+        }));
+        const last = items.at(-1);
+        const histories = await this.checkouts.histories(
+          client,
+          [tenant, application, connection],
+          items.map((item) => item.reference),
+        );
+        for (const item of items) {
+          const checkout = histories.get(item.reference);
+          if (checkout) item.checkout = checkout;
+        }
+        const checks = await this.stock.sellerHistories(
+          client,
+          [tenant, application, connection],
+          items.map((item) => item.reference),
+        );
+        for (const item of items) {
+          const check = checks.get(item.reference);
+          if (check) item.seller_stock_check = check;
+        }
+        return {
+          items,
+          next_cursor:
+            rows.length > 20 && last
+              ? Buffer.from(
+                  JSON.stringify([last.received_at, last.reference]),
+                ).toString("base64url")
+              : null,
+        };
+      },
+    );
+  }
+  async checkout(
+    actor: ControlIdentity,
+    application: string,
+    connection: string,
+    reference: string,
+    input: unknown,
+    reconcile = false,
+  ): Promise<CommerceCheckoutView> {
+    requireRole(actor, true, true);
+    return this.scoped(
+      actor,
+      application,
+      connection,
+      async (_client, tenant) => {
+        if (!this.checkoutAuthority)
+          throw new ControlRejected(503, "COMMERCE_CHECKOUT_DISABLED");
+        return this.checkoutAuthority.run(
+          [tenant, application, connection],
+          (config, catalog, send) =>
+            reconcile
+              ? this.checkouts.reconcile(
+                  [tenant, application, connection],
+                  reference,
+                  input,
+                  config,
+                  catalog,
+                  send,
+                )
+              : this.checkouts.execute(
+                  [tenant, application, connection],
+                  reference,
+                  actor.actor_id,
+                  input,
+                  config,
+                  catalog,
+                  send,
+                ),
+        );
+      },
+    );
+  }
+  async availability(
+    actor: ControlIdentity,
+    application: string,
+    connection: string,
+    product: string,
+    input: unknown,
+    observe = false,
+  ) {
+    const tenant = requireRole(actor, true, true);
+    await this.scoped(actor, application, connection, async () => {});
+    const configured = this.configuration.connections.find(
+      (item) =>
+        item.tenant_id === tenant &&
+        item.application_id === application &&
+        item.provider_connection_id === connection,
+    );
+    if (!this.stockAuthority || !configured?.commerce?.manage_availability)
+      throw new ControlRejected(503, "META_STOCK_DISABLED");
+    return this.stockAuthority.run(
+      [tenant, application, connection],
+      (catalog, port) =>
+        observe
+          ? this.stock.observe(
+              [tenant, application, connection],
+              catalog,
+              product,
+              input,
+              port,
+            )
+          : this.stock.execute(
+              [tenant, application, connection],
+              catalog,
+              product,
+              actor.actor_id,
+              input,
+              port,
+            ),
+      async (authority) => {
+        requireRole(actor, true, true);
+        if (!authority.transaction)
+          throw new ControlRejected(503, "META_STOCK_AUTHORITY_UNAVAILABLE");
+        await this.validateScope(
+          actor,
+          authority.transaction as PoolClient,
+          application,
+          connection,
+          configured.provider_revision,
+        );
+      },
+    );
+  }
+  async sellerStockCheck(
+    actor: ControlIdentity,
+    application: string,
+    connection: string,
+    reference: string,
+    input: unknown,
+  ) {
+    requireRole(actor, true, true);
+    return this.scoped(
+      actor,
+      application,
+      connection,
+      async (client, tenant) => {
+        if (
+          !this.configuration.connections.some(
+            (item) =>
+              item.tenant_id === tenant &&
+              item.application_id === application &&
+              item.provider_connection_id === connection &&
+              item.commerce?.manage_availability,
+          )
+        )
+          throw new ControlRejected(403, "META_STOCK_DISABLED");
+        return this.stock.sellerCheck(
+          client,
+          [tenant, application, connection],
+          reference,
+          actor.actor_id,
+          input,
+        );
+      },
+    );
+  }
+}

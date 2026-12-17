@@ -88,6 +88,7 @@ import {
 } from "../infrastructure/meta-webhook-ingress.js";
 import { createMetaWorkflowRuntime } from "../infrastructure/meta-workflow-runtime.js";
 import { MetaWorkflowWorker } from "../infrastructure/meta-workflow-worker.js";
+import { MetaCommerce } from "../infrastructure/meta-commerce.js";
 import { createScopedActivation } from "./scoped-activation.js";
 import { verifyProductionActivationSchemas } from "./production-activation-schema.js";
 
@@ -423,6 +424,26 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
       })
     : undefined;
   const app = createApp(control, {
+    ...(config.metaWorkflow ? {
+      metaCommerce: new MetaCommerce(pool, config.metaWorkflow, config.executionKey,
+        (actor, client) => identity.revalidate(actor, client), clock,
+        async (tenant, application, connection, after) => {
+          const item = config.metaWorkflow!.connections.find((item) =>
+            item.tenant_id === tenant && item.application_id === application && item.provider_connection_id === connection);
+          if (!item || !metaWorkflow) throw new ControlRejected(403, "META_COMMERCE_DISABLED");
+          return metaWorkflow.catalog(item, after);
+        }, {run: async ([tenant,application,connection],work) => {
+          const item=config.metaWorkflow!.connections.find((candidate)=>
+            candidate.tenant_id===tenant && candidate.application_id===application && candidate.provider_connection_id===connection);
+          if(!item || !metaWorkflow)throw new ControlRejected(403,"COMMERCE_CHECKOUT_DISABLED");
+          return metaWorkflow.commerceOperation(item,work);
+        }}, {run: async ([tenant,application,connection],work,validate)=>{
+          const item=config.metaWorkflow!.connections.find(candidate=>candidate.tenant_id===tenant &&
+            candidate.application_id===application && candidate.provider_connection_id===connection);
+          if(!item || !metaWorkflow)throw new ControlRejected(403,"META_STOCK_DISABLED");
+          return metaWorkflow.inventoryOperation(item,work,validate);
+        }}),
+    } : {}),
     ...(activation ? {scopedProduction: activation.grants, productionMarket: activation.markets} : {}),
     ...(activation?.onboarding ? {
       metaOnboarding: {origin: config.metaOnboarding!.studioOrigin, service: activation.onboarding},

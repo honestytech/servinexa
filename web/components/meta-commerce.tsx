@@ -1,0 +1,233 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import type { ControlClient } from "@servinexa/api-client";
+import type {
+  MetaCommerceCatalogPage,
+  MetaCommerceRequestPage,
+  MetaCommerceStatus,
+} from "@servinexa/contracts";
+import { useLocale } from "../lib/i18n";
+import { Button, MessageBar } from "./ui";
+import TechnicalDetails from "./technical-details";
+import CommerceCheckout from "./commerce-checkout";
+import {MetaAvailability,SellerStockCheck} from "./meta-stock";
+
+export default function MetaCommerce({
+  client,
+  application,
+  connection,
+  editable,
+}: {
+  client: ControlClient;
+  application: string;
+  connection: string;
+  editable: boolean;
+}) {
+  const { t, date, number } = useLocale();
+  const [status, setStatus] = useState<MetaCommerceStatus>();
+  const [requests, setRequests] = useState<MetaCommerceRequestPage>();
+  const [catalog, setCatalog] = useState<MetaCommerceCatalogPage>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(false);
+  const generation = useRef(0);
+  const root = `/connect/apps/${application}/providers/${connection}/commerce`;
+  useEffect(() => {
+    const current = ++generation.current;
+    setStatus(undefined);
+    setRequests(undefined);
+    setCatalog(undefined);
+    setError(false);
+    setBusy(false);
+    void client.request<MetaCommerceStatus>(root).then(
+      (value) => {
+        if (current === generation.current) setStatus(value);
+      },
+      () => {},
+    );
+    return () => {
+      generation.current++;
+    };
+  }, [client, root]);
+  async function load(kind: "catalog" | "requests", next = false) {
+    if (busy) return;
+    if (
+      kind === "catalog" &&
+      !window.confirm(
+        t(
+          "Read the connected Meta catalog now? This calls Meta using this connection. No products or messages will be changed.",
+        ),
+      )
+    )
+      return;
+    const current = generation.current;
+    setBusy(true);
+    setError(false);
+    try {
+      if (kind === "catalog") {
+        const page = await client.request<MetaCommerceCatalogPage>(
+          root + "/catalog",
+          {
+            confirmProviderCalls: true,
+            ...(next && catalog?.after ? { after: catalog.after } : {}),
+          },
+        );
+        if (current === generation.current) setCatalog(page);
+      } else {
+        const page = await client.request<MetaCommerceRequestPage>(
+          root +
+            "/requests" +
+            (next && requests?.next_cursor
+              ? "?cursor=" + encodeURIComponent(requests.next_cursor)
+              : ""),
+        );
+        if (current === generation.current) setRequests(page);
+      }
+    } catch {
+      if (current === generation.current) setError(true);
+    } finally {
+      if (current === generation.current) setBusy(false);
+    }
+  }
+  if (!status || (!status.configured && !status.has_requests)) return null;
+  return (
+    <section aria-label={t("WhatsApp catalog and requests")}>
+      <h3>{t("WhatsApp catalog and requests")}</h3>
+      <p>
+        {t(
+          "Submitted carts are requests only. Prices, stock, order acceptance and payment must be verified by the seller.",
+        )}
+      </p>
+      {status.catalog_id && (
+        <TechnicalDetails
+          id={status.catalog_id}
+          label={t("Catalog ID")}
+          name={t("WhatsApp catalog and requests")}
+        />
+      )}
+      {error && (
+        <MessageBar role="alert" intent="error">
+          {t(
+            "Commerce information could not be loaded. Check access and connection readiness.",
+          )}
+        </MessageBar>
+      )}
+      <Button
+        type="button"
+        disabled={busy || !editable || !status.configured}
+        onClick={() => void load("catalog")}
+      >
+        {t("Read Meta catalog")}
+      </Button>
+      {!editable && (
+        <p>
+          {t(
+            "Reading Meta requires the workspace Developer account and confirmation.",
+          )}
+          {!editable && status.availability_configured && <p>{t("Only a Developer can record stock checks or update Meta availability.")}</p>}
+        </p>
+      )}
+      <Button
+        type="button"
+        disabled={busy}
+        onClick={() => void load("requests")}
+      >
+        {t("Load order requests")}
+      </Button>
+      {catalog && (
+        <section aria-label={t("Catalog products")}>
+          <h4>{t("Catalog products")}</h4>
+          {!catalog.products.length && <p>{t("No catalog products found.")}</p>}
+          <ul>
+            {catalog.products.map((product) => (
+              <li key={product.id}>
+                <strong>{product.name}</strong> — {product.price}{" "}
+                {product.currency} — {product.availability}
+                <TechnicalDetails
+                  id={product.retailerId}
+                  label={t("Retailer product ID")}
+                  name={product.name}
+                />
+                <TechnicalDetails
+                  id={product.id}
+                  label={t("Product ID")}
+                  name={product.name}
+                />
+                <MetaAvailability client={client} root={root} product={product}
+                  editable={editable} enabled={!!status.availability_configured}/>
+              </li>
+            ))}
+          </ul>
+          {catalog.hasMore && (
+            <Button
+              type="button"
+              disabled={busy || !editable}
+              onClick={() => void load("catalog", true)}
+            >
+              {t("Next products")}
+            </Button>
+          )}
+        </section>
+      )}
+      {requests && (
+        <section aria-label={t("Submitted order requests")}>
+          <h4>{t("Submitted order requests")}</h4>
+          {!requests.items.length && <p>{t("No order requests received.")}</p>}
+          {requests.items.map((request) => (
+            <article key={request.reference}>
+              <h5>{t("Request received")}</h5>
+              <p>{date(request.received_at * 1000)}</p>
+              <TechnicalDetails
+                id={request.reference}
+                label={t("Request ID")}
+                name={t("Request received")}
+              />
+              {request.text && <p>{request.text}</p>}
+              <ul>
+                {request.items.map((item, index) => (
+                  <li key={item.retailer_id}>
+                    {t("Item {0}", { 0: number(index + 1) })}:{" "}
+                    {number(item.quantity)} × {item.submitted_price}{" "}
+                    {item.currency}
+                    <TechnicalDetails
+                      id={item.retailer_id}
+                      label={t("Retailer product ID")}
+                      name={t("Request item {0}", { 0: number(index + 1) })}
+                    />
+                  </li>
+                ))}
+              </ul>
+              {(request.phone || request.bsuid) && (
+                <TechnicalDetails
+                  id={(request.bsuid ?? request.phone)!}
+                  label={t("Customer reference")}
+                  name={t("Request received")}
+                />
+              )}
+              <CommerceCheckout
+                client={client}
+                root={root}
+                reference={request.reference}
+                initial={request.checkout}
+                enabled={!!status.checkout_configured}
+                editable={editable}
+              />
+              <SellerStockCheck client={client} root={root} reference={request.reference}
+                initial={request.seller_stock_check} enabled={!!status.availability_configured} editable={editable}/>
+              {!status.checkout_configured && !request.checkout && <p>{t("Payment integration is not configured. No checkout or payment will be started.")}</p>}
+            </article>
+          ))}
+          {requests.next_cursor && (
+            <Button
+              type="button"
+              disabled={busy}
+              onClick={() => void load("requests", true)}
+            >
+              {t("Next requests")}
+            </Button>
+          )}
+        </section>
+      )}
+    </section>
+  );
+}

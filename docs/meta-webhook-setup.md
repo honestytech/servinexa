@@ -97,6 +97,9 @@ and an immutable published version. The native worker uses the canonical engine;
 it does not copy the flow, use mock capability results or run the review bot.
 The first text message opens the flow; subsequent numeric replies select the
 displayed choices, preserving authored IDs and history-based Return.
+Optional protected [commerce mappings](meta-commerce.md) add native catalog and
+product messages plus encrypted submitted-cart requests on this static path;
+they do not accept orders, collect payment or change stock.
 Collect steps retain typed validation. HTTP actions require their configured,
 conversation/sequence-bound `CONFIRM` or `CONFIRMER` challenge; a bare number,
 stale challenge or another conversation's token does not authorize an action.

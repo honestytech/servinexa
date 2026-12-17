@@ -1,0 +1,1186 @@
+import { randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { Pool } from "pg";
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
+import { canonicalJson, type ControlIdentity } from "@servinexa/contracts";
+import type { CommerceCommand } from "@servinexa/contracts";
+import type { CommerceGatewayRequest } from "../../apps/api/src/application/commerce-checkout.js";
+import type { CommerceCheckoutAuthority } from "../../apps/api/src/infrastructure/commerce-checkouts.js";
+import type { MetaStockAuthority } from "../../apps/api/src/infrastructure/meta-stock.js";
+import type { MetaStockPort } from "../../apps/api/src/application/meta-stock.js";
+import {
+  checkoutSnapshotFixture,
+  commerceGatewayFixture,
+  commerceGatewayReply,
+} from "../fixtures/commerce-checkout.js";
+import type {
+  CanonicalChannels,
+  ChannelPublication,
+} from "../../apps/api/src/application/channels.js";
+import {
+  ProductionService,
+  grantFor,
+  type ProductionRepository,
+} from "../../apps/api/src/application/production.js";
+import type {
+  ScopedProductionGrantService,
+  ScopedGrantTransaction,
+} from "../../apps/api/src/application/scoped-production-grants.js";
+import type { CommercialMarketPolicyCatalog } from "../../apps/api/src/application/commercial-market-catalog.js";
+import type { ControlPlane } from "../../apps/api/src/application/control-plane.js";
+import type { PostgresProductionRepository } from "../../apps/api/src/infrastructure/production-repository.js";
+import { scopedProductionAdmission } from "../../apps/api/src/infrastructure/scoped-production-admission.js";
+import { ProviderCredentialCipher } from "../../apps/api/src/infrastructure/provider-credential-cipher.js";
+import { createMetaWorkflowRuntime } from "../../apps/api/src/infrastructure/meta-workflow-runtime.js";
+import type { MetaWorkflowConnection } from "../../apps/api/src/config/meta-workflow.js";
+import type { MetaWorkflowRuntime } from "../../apps/api/src/infrastructure/meta-workflow-runtime.js";
+import {
+  MetaWorkflowWorker,
+  type MetaWorkflowSender,
+} from "../../apps/api/src/infrastructure/meta-workflow-worker.js";
+import { MetaProtection } from "../../apps/api/src/infrastructure/meta-graph.js";
+import { MetaCommerce } from "../../apps/api/src/infrastructure/meta-commerce.js";
+import { MetaCatalogGraphClient,MetaCatalogGraphError } from "../../apps/api/src/infrastructure/meta-catalog-graph.js";
+import {
+  PostgresMetaWebhookIngress,
+  provisionMetaWebhookSchema,
+} from "../../apps/api/src/infrastructure/meta-webhook-ingress.js";
+import {
+  provisionMetaWorkflowSchema,
+  verifyMetaCommerceSchema,
+} from "../../apps/api/src/infrastructure/meta-workflow-schema.js";
+import {
+  createOwnedRetentionCluster,
+  type OwnedRetentionCluster,
+} from "./owned-retention-cluster.js";
+import {
+  metaWebhookBody,
+  metaWebhookFixture,
+  metaWebhookSignature,
+} from "../fixtures/meta-webhook.js";
+
+const id = () => randomBytes(16).toString("hex");
+describe("owned Meta commerce ingress, outbox and customer reads", () => {
+  let pool: Pool, cluster: OwnedRetentionCluster;
+  const key = randomBytes(32),
+    clock = () => 1000.25;
+  let config: ReturnType<typeof metaWebhookFixture>,
+    item: MetaWorkflowConnection;
+  let runtime: MetaWorkflowRuntime,
+    channels: CanonicalChannels,
+    production: ProductionService;
+  let worker: MetaWorkflowWorker,
+    ingress: PostgresMetaWebhookIngress,
+    service: MetaCommerce;
+  const sender = vi.fn<MetaWorkflowSender>(async () => ({
+    kind: "accepted" as const,
+    provider_id: "wamid.synthetic",
+  }));
+  const verifyCatalog = vi.fn(async () => {});
+  const turn = vi.fn();
+  const actor = (): ControlIdentity => ({
+    actor_id: "owned-developer",
+    tenant_id: item.tenant_id,
+    role: "admin",
+    development: false,
+    production_allowed: false,
+    session_expires_at: 2000,
+  });
+  beforeAll(async () => {
+    cluster = await createOwnedRetentionCluster();
+    pool = new Pool({
+      connectionString: cluster.databaseUrl,
+      max: 5,
+      connectionTimeoutMillis: 3000,
+    });
+    for (const file of [
+      "apps/api/migrations/demo/0000_baseline.sql",
+      "apps/api/migrations/0001_control_plane.sql",
+      "apps/api/migrations/0002_canonical_ussd.sql",
+      "apps/api/migrations/0003_omnichannel.sql",
+      "apps/api/migrations/providers/0001_onboarding.sql",
+    ])
+      await pool.query(readFileSync(file, "utf8"));
+    await provisionMetaWebhookSchema(
+      pool,
+      key,
+      "meta-webhook-ingress-additive-v1",
+    );
+    await provisionMetaWorkflowSchema(
+      pool,
+      key,
+      "meta-studio-workflow-additive-v1",
+    );
+    await verifyMetaCommerceSchema(pool);
+  });
+  afterAll(async () => {
+    await pool?.end();
+    cluster?.close();
+  });
+  beforeEach(async () => {
+    sender.mockReset();
+    sender.mockResolvedValue({
+      kind: "accepted",
+      provider_id: "wamid.synthetic",
+    });
+    verifyCatalog.mockReset();
+    verifyCatalog.mockResolvedValue(undefined);
+    turn.mockReset();
+    config = metaWebhookFixture();
+    config.appSlot = "owned-" + id();
+    config.accounts = [config.accounts[0]!];
+    const account = config.accounts[0]!;
+    account.tenantId = "owned-" + id();
+    account.applicationId = id();
+    account.connectionId = id();
+    item = {
+      market_id: "owned",
+      eligibility: {
+        country: "CD",
+        sector: "owned",
+        channel: "whatsapp",
+        provider: "meta_cloud",
+        runtime_placement: "managed_gcp",
+        processing_region: "owned",
+      },
+      tenant_id: account.tenantId,
+      application_id: account.applicationId,
+      provider_connection_id: account.connectionId,
+      provider_revision: 1,
+      binding_id: id(),
+      version_id: id(),
+      fingerprint: "a".repeat(64),
+      approval_ref: "owned",
+      approved_at: 900,
+      expires_at: 2000,
+      app_id: config.appId,
+      waba_id: account.wabaId,
+      phone_number_id: account.phoneNumberId,
+      graph_version: "v27.0",
+      graph_addresses: ["8.8.8.8"],
+      locale: "en",
+      integrations: [],
+      grants: [],
+      secrets: [],
+      commerce: {
+        catalog_id: "12345",
+        accept_order_requests: true,
+        presentations: { browse: { type: "catalog" } },
+      },
+    };
+    await pool.query(
+      "INSERT INTO customers VALUES($1,'Owned synthetic shop')",
+      [item.tenant_id],
+    );
+    await pool.query("INSERT INTO studio_applications VALUES($1,$2,$3)", [
+      item.application_id,
+      item.tenant_id,
+      JSON.stringify({
+        id: item.application_id,
+        tenant_id: item.tenant_id,
+        environment: "production",
+        status: "active",
+      }),
+    ]);
+    await pool.query(
+      "INSERT INTO servinexa_provider_connections VALUES($1,$2,$3,$4)",
+      [
+        item.tenant_id,
+        item.application_id,
+        item.provider_connection_id,
+        {
+          id: item.provider_connection_id,
+          application_id: item.application_id,
+          provider: "meta_cloud",
+          environment: "production",
+          provider_approved: true,
+          revision: 1,
+          expires_at: 2000,
+          assets: {
+            app_id: item.app_id,
+            waba_id: item.waba_id,
+            phone_number_id: item.phone_number_id,
+            graph_version: item.graph_version,
+          },
+        },
+      ],
+    );
+    const publication = {
+      tenant_id: item.tenant_id,
+      application_id: item.application_id,
+      binding: { id: item.binding_id },
+      version: { id: item.version_id },
+    } as ChannelPublication;
+    runtime = {
+      connections: [item],
+      executionFence: () => undefined,
+      requiresInputProof: () => false,
+      credential: async () => "synthetic-token",
+      publication: async () => publication,
+      runTurn: async (
+        _item: unknown,
+        _key: unknown,
+        work: () => Promise<unknown>,
+      ) => work(),
+      confirmation: () => "CONFIRM synthetic",
+      authorizeRequest: async (
+        _publication: unknown,
+        work: () => Promise<unknown>,
+      ) => work(),
+      port: {
+        authorize: async (
+          _publication: unknown,
+          work: () => Promise<unknown>,
+        ) => work(),
+      },
+    } as unknown as MetaWorkflowRuntime;
+    turn.mockResolvedValue({
+      id: id(),
+      node_id: "browse",
+      binding_id: item.binding_id,
+      version_id: item.version_id,
+      fingerprint: item.fingerprint,
+      sequence: 0,
+      interaction: { type: "menu", message: "Browse clothes", locale: "en" },
+      invalid: false,
+      expires_at: 2000,
+      mode: "production",
+    });
+    channels = {
+      options: { identify: () => id() },
+      publishedNativeTurn: turn,
+    } as unknown as CanonicalChannels;
+    production = {
+      executeApprovedPublication: async (
+        _publication: unknown,
+        work: () => Promise<unknown>,
+      ) => work(),
+    } as unknown as ProductionService;
+    worker = new MetaWorkflowWorker({
+      pool,
+      key,
+      clock,
+      ingress: config,
+      runtime,
+      channels,
+      production,
+      sender,
+      verifyCatalog,
+    });
+    ingress = new PostgresMetaWebhookIngress(
+      pool,
+      config,
+      key,
+      clock,
+      (client, event) => worker.enqueue(client, event),
+    );
+    service = new MetaCommerce(
+      pool,
+      { schema_version: 1, connections: [item] },
+      key,
+      async () => {},
+      clock,
+    );
+  });
+  async function receive(
+    messageId: string,
+    type = "order",
+    change: Record<string, unknown> = {},
+  ) {
+    const body = JSON.parse(
+      metaWebhookBody(config.accounts, { id: messageId }).toString(),
+    );
+    const event = body.entry[0].changes[0].value.messages[0];
+    Object.assign(event, {
+      type,
+      timestamp: "1000",
+      from_user_id: "CD.synthetic",
+      ...(type === "order"
+        ? {
+            order: {
+              catalog_id: "12345",
+              text: "Size M please",
+              product_items: [
+                {
+                  product_retailer_id: "dress-red-M",
+                  quantity: 2,
+                  item_price: "19.9900",
+                  currency: "USD",
+                },
+              ],
+            },
+          }
+        : { text: { body: "hello" } }),
+      ...change,
+    });
+    const bytes = Buffer.from(JSON.stringify(body));
+    await ingress.receive(metaWebhookSignature(config, bytes), bytes);
+  }
+  const receipts = async () =>
+    (
+      await pool.query(
+        "SELECT * FROM servinexa_meta_commerce_requests WHERE connection_id=$1",
+        [item.provider_connection_id],
+      )
+    ).rows;
+  async function stockFixture(database=pool) {
+    item.commerce!.manage_availability=true;
+    await receive("stock-cart");await worker.runOnce();
+    const reference=(await receipts())[0].reference as string,product="67890";
+    const port:MetaStockPort={
+      update:vi.fn(async()=>({state:"accepted" as const})),
+      observe:vi.fn(async()=>"out of stock"),
+    };
+    const authority:MetaStockAuthority={run:async(scope,work,validate)=>{
+      expect(scope).toEqual([item.tenant_id,item.application_id,item.provider_connection_id]);
+      async function guarded<T>(action:()=>Promise<T>) {
+        const client=await database.connect();
+        try {
+          await client.query("BEGIN");await validate({transaction:client});
+          const result=await action();await client.query("COMMIT");return result;
+        }catch(error){await client.query("ROLLBACK");throw error;}
+        finally{client.release();}
+      }
+      return work("12345",{
+        update:(product,input)=>guarded(()=>port.update(product,input)),
+        observe:(product,retailer)=>guarded(()=>port.observe(product,retailer)),
+      });
+    }};
+    const inspect=vi.fn(async()=>({products:[{id:product,retailerId:"dress-red-M",name:"Red dress",
+      price:"19.9900",currency:"USD",availability:"in stock"}],hasMore:false}));
+    service=new MetaCommerce(database,{schema_version:1,connections:[item]},key,async()=>{},clock,inspect,undefined,authority);
+    const input=()=>({request_id:id(),expected_revision:0,retailer_id:"dress-red-M",
+      expected_availability:"in stock",availability:"out of stock",confirmProviderCalls:true});
+    const execute=(body:unknown,identity=actor())=>service.availability(identity,item.application_id,item.provider_connection_id,product,body);
+    const observe=()=>service.availability(actor(),item.application_id,item.provider_connection_id,product,{confirmProviderCalls:true},true);
+    return {reference,product,port,input,execute,observe,inspect};
+  }
+  it("persists one-use stock intent before Meta and retains scoped encrypted history without any merchant gateway",async()=>{
+    const f=await stockFixture(),input=f.input();
+    vi.mocked(f.port.update).mockImplementation(async()=>{
+      const heads=(await pool.query("SELECT payload FROM servinexa_meta_stock_heads WHERE connection_id=$1",[item.provider_connection_id])).rows;
+      expect(heads).toHaveLength(1);expect(heads[0].payload).not.toContain("dress-red-M");
+      expect((await pool.query("SELECT state FROM servinexa_meta_stock_operations WHERE connection_id=$1",[item.provider_connection_id])).rows[0].state).toBe("unknown");
+      return {state:"accepted"};
+    });
+    const view=await f.execute(input);
+    expect(view).toMatchObject({revision:2,state:"accepted",availability:"out of stock"});
+    expect(await f.execute(input)).toMatchObject({revision:2,state:"accepted"});
+    expect(f.port.update).toHaveBeenCalledOnce();
+    const page=await service.catalog(actor(),item.application_id,item.provider_connection_id,{confirmProviderCalls:true});
+    expect(page.products[0]?.stock_update).toMatchObject({operation_id:input.request_id,state:"accepted"});
+    expect(await service.status(actor(),item.application_id,item.provider_connection_id)).toMatchObject({
+      availability_configured:true,checkout_configured:false,
+    });
+    await expect(pool.query("UPDATE servinexa_meta_stock_operations SET state='unknown' WHERE connection_id=$1",[item.provider_connection_id]))
+      .rejects.toThrow("Meta stock operation is immutable");
+  });
+  it("never clears an uncertain Meta write just because a later read matches the requested value",async()=>{
+    const f=await stockFixture(),input=f.input();
+    vi.mocked(f.port.update).mockResolvedValue({state:"unknown"});
+    const view=await f.execute(input);
+    expect(view.state).toBe("unknown");
+    expect(await f.observe()).toMatchObject({state:"unknown",observed_availability:"out of stock"});
+    await expect(f.execute({...f.input(),expected_revision:view.revision})).rejects.toMatchObject({code:"META_STOCK_OUTCOME_UNKNOWN"});
+    await f.execute(input);
+    expect(f.port.update).toHaveBeenCalledOnce();
+  });
+  it("enforces roles, tenant scope, confirmation, semantic replay and concurrent stock revision checks",async()=>{
+    const f=await stockFixture(),input=f.input();
+    await expect(f.execute(input,{...actor(),role:"viewer"})).rejects.toMatchObject({status:403});
+    await expect(f.execute(input,{...actor(),tenant_id:"other-tenant"})).rejects.toMatchObject({status:404});
+    await expect(f.execute({...input,confirmProviderCalls:false})).rejects.toMatchObject({status:422});
+    expect(f.port.update).not.toHaveBeenCalled();
+    const results=await Promise.allSettled([f.execute(input),f.execute(f.input())]);
+    expect(results.filter(result=>result.status==="fulfilled")).toHaveLength(1);
+    expect(f.port.update).toHaveBeenCalledOnce();
+    await expect(f.execute({...input,availability:"in stock"})).rejects.toMatchObject({code:"META_STOCK_OPERATION_CONFLICT"});
+  });
+  it("retains the stock fence if Meta accepts an update but local settlement rolls back",async()=>{
+    const f=await stockFixture(),input=f.input();
+    await pool.query(`CREATE FUNCTION owned_meta_stock_reject() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+      IF NEW.connection_id='${item.provider_connection_id}' AND NEW.revision>1 THEN RAISE EXCEPTION 'owned stock save failure'; END IF; RETURN NEW; END $$`);
+    await pool.query("CREATE TRIGGER owned_meta_stock_reject BEFORE UPDATE ON servinexa_meta_stock_heads FOR EACH ROW EXECUTE FUNCTION owned_meta_stock_reject()");
+    try {await expect(f.execute(input)).rejects.toThrow("owned stock save failure");}
+    finally {await pool.query("DROP TRIGGER owned_meta_stock_reject ON servinexa_meta_stock_heads; DROP FUNCTION owned_meta_stock_reject()");}
+    expect(await f.execute(input)).toMatchObject({state:"unknown"});
+    expect(f.port.update).toHaveBeenCalledOnce();
+    expect((await pool.query("SELECT state FROM servinexa_meta_stock_operations WHERE connection_id=$1",[item.provider_connection_id])).rows[0].state).toBe("unknown");
+  });
+  it("records idempotent physical-stock attestations without changing Meta, payment, stock reservations or cart receipts",async()=>{
+    const f=await stockFixture(),input={request_id:id(),confirmPhysicalAvailability:true};
+    const check=()=>service.sellerStockCheck(actor(),item.application_id,item.provider_connection_id,f.reference,input);
+    expect(await check()).toEqual({checked_at:clock()});await check();
+    expect(f.port.update).not.toHaveBeenCalled();expect(f.port.observe).not.toHaveBeenCalled();
+    expect((await pool.query("SELECT 1 FROM servinexa_meta_seller_stock_checks WHERE connection_id=$1",[item.provider_connection_id])).rowCount).toBe(1);
+    const page=await service.requests({...actor(),role:"viewer"},item.application_id,item.provider_connection_id);
+    expect(page.items[0]?.seller_stock_check).toEqual({checked_at:clock()});
+    expect(page.items[0]?.status).toBe("request_received");expect(page.items[0]?.checkout).toBeUndefined();
+    await expect(service.sellerStockCheck({...actor(),role:"viewer"},item.application_id,item.provider_connection_id,f.reference,input))
+      .rejects.toMatchObject({status:403});
+    await expect(pool.query("DELETE FROM servinexa_meta_seller_stock_checks WHERE connection_id=$1",[item.provider_connection_id])).rejects.toThrow();
+  });
+  it("supports concurrent independently guarded stock operations with a two-connection pool",async()=>{
+    const bounded=new Pool({connectionString:cluster.databaseUrl,max:2,connectionTimeoutMillis:500});
+    try {
+      const f=await stockFixture(bounded);
+      vi.mocked(f.port.update).mockImplementation(async()=>{
+        await new Promise(resolve=>setTimeout(resolve,20));return {state:"accepted"};
+      });
+      const results=await Promise.all([f.execute(f.input()),
+        service.availability(actor(),item.application_id,item.provider_connection_id,"98765",{...f.input(),retailer_id:"other-variant"})]);
+      expect(results.map(result=>result.state)).toEqual(["accepted","accepted"]);
+      await Promise.all([f.observe(),f.observe()]);
+      expect(f.port.observe).toHaveBeenCalledTimes(2);
+      expect(bounded.totalCount).toBeLessThanOrEqual(2);
+    } finally {await bounded.end();}
+  });
+  async function checkoutFixture() {
+    await receive("checkout-cart");
+    await worker.runOnce();
+    const reference = (await receipts())[0].reference as string;
+    const gateway=structuredClone(commerceGatewayFixture);
+    item.commerce!.checkout = gateway;
+    const send = vi.fn<(request: CommerceGatewayRequest) => Promise<unknown>>(
+      async (request) => commerceGatewayReply(request),
+    );
+    const authority: CommerceCheckoutAuthority = {
+      run: async (scope, work) => {
+        expect(scope).toEqual([
+          item.tenant_id,
+          item.application_id,
+          item.provider_connection_id,
+        ]);
+        return work(gateway, "12345", send);
+      },
+    };
+    service = new MetaCommerce(
+      pool,
+      { schema_version: 1, connections: [item] },
+      key,
+      async () => {},
+      clock,
+      undefined,
+      authority,
+    );
+    const command = (
+      operation: CommerceCommand,
+      revision: number,
+      requestId = id(),
+    ) => ({
+      command: operation,
+      expected_revision: revision,
+      request_id: requestId,
+      confirmProviderCalls: true,
+    });
+    const execute = (input: unknown, identity = actor()) =>
+      service.checkout(
+        identity,
+        item.application_id,
+        item.provider_connection_id,
+        reference,
+        input,
+      );
+    const reconcile = () =>
+      service.checkout(
+        actor(),
+        item.application_id,
+        item.provider_connection_id,
+        reference,
+        { confirmProviderCalls: true },
+        true,
+      );
+    return { reference, send, command, execute, reconcile, gateway };
+  }
+  it("orchestrates authoritative checkout, verified payment, reserved-stock commit and explicit Meta stock sync once", async () => {
+    const f = await checkoutFixture(),
+      create = f.command("checkout.create", 0);
+    let view = await f.execute(create);
+    expect(view.snapshot).toMatchObject({
+      amount_minor: "3998",
+      payment: "pending",
+      stock: "reserved",
+    });
+    expect(f.send.mock.calls[0]![0].items).toEqual([
+      { retailer_id: "dress-red-M", quantity: 2 },
+    ]);
+    expect(JSON.stringify(f.send.mock.calls[0]![0])).not.toContain("19.9900");
+    const paid = { ...checkoutSnapshotFixture(), payment: "paid" as const };
+    f.send.mockImplementation(async (request) =>
+      commerceGatewayReply(request, paid),
+    );
+    view = await f.execute(f.command("payment.verify", view.revision));
+    expect(view.snapshot?.payment).toBe("paid");
+    const committed = {
+      ...paid,
+      stock: "committed" as const,
+      stock_revision: "stock.r1",
+      catalog: "pending" as const,
+    };
+    f.send.mockImplementation(async (request) =>
+      commerceGatewayReply(request, committed),
+    );
+    view = await f.execute(f.command("stock.commit", view.revision));
+    expect(view.snapshot).toMatchObject({
+      stock: "committed",
+      catalog: "pending",
+    });
+    f.send.mockImplementation(async (request) =>
+      commerceGatewayReply(request, { ...committed, catalog: "updated" }),
+    );
+    view = await f.execute(f.command("stock.sync", view.revision));
+    expect(view.snapshot?.catalog).toBe("updated");
+    await f.execute(create);
+    expect(f.send).toHaveBeenCalledTimes(4);
+    await expect(
+      f.execute({ ...create, command: "stock.commit" }),
+    ).rejects.toMatchObject({ code: "COMMERCE_IDEMPOTENCY_CONFLICT" });
+    const history = await service.requests(
+      actor(),
+      item.application_id,
+      item.provider_connection_id,
+    );
+    expect(history.items[0]?.checkout).toEqual(view);
+    const stored = (
+      await pool.query(
+        "SELECT payload FROM servinexa_commerce_checkouts WHERE connection_id=$1",
+        [item.provider_connection_id],
+      )
+    ).rows[0].payload;
+    expect(stored).not.toContain("pay.example");
+    await expect(
+      pool.query(
+        "UPDATE servinexa_commerce_operations SET state='unknown' WHERE connection_id=$1",
+        [item.provider_connection_id],
+      ),
+    ).rejects.toThrow("commerce operation is immutable");
+  });
+  it("never repeats unknown payment-provider writes and reconciles only their original operation IDs", async () => {
+    const f = await checkoutFixture(),
+      input = f.command("checkout.create", 0);
+    f.send.mockRejectedValue(new Error("synthetic transport disconnected"));
+    let view = await f.execute(input);
+    expect(view.operation.state).toBe("unknown");
+    await f.execute(input);
+    expect(f.send).toHaveBeenCalledOnce();
+    await expect(
+      f.execute(f.command("checkout.create", view.revision)),
+    ).rejects.toMatchObject({ code: "COMMERCE_RECONCILIATION_REQUIRED" });
+    f.send.mockImplementation(async (request) => ({
+      merchant_id: request.merchant_id,
+      schema_version: 1,
+      operation_id: request.operation_id,
+      command: request.original_command,
+      outcome: "pending",
+    }));
+    view = await f.reconcile();
+    expect(view.operation.state).toBe("unknown");
+    f.send.mockImplementation(async (request) => commerceGatewayReply(request));
+    view = await f.reconcile();
+    expect(view.operation.state).toBe("succeeded");
+    expect(
+      f.send.mock.calls
+        .slice(1)
+        .every(
+          ([request]) =>
+            request.command === "operation.lookup" &&
+            request.operation_id === input.request_id,
+        ),
+    ).toBe(true);
+  });
+  it("does not accept fabricated paid totals or deduct stock before verified payment", async () => {
+    const f = await checkoutFixture();
+    let view = await f.execute(f.command("checkout.create", 0));
+    await expect(
+      f.execute(f.command("stock.commit", view.revision)),
+    ).rejects.toMatchObject({ code: "COMMERCE_STATE_CONFLICT" });
+    expect(f.send).toHaveBeenCalledOnce();
+    f.send.mockImplementation(async (request) =>
+      commerceGatewayReply(request, {
+        ...checkoutSnapshotFixture(),
+        payment: "paid",
+        amount_minor: "1",
+      }),
+    );
+    view = await f.execute(f.command("payment.verify", view.revision));
+    expect(view.operation.state).toBe("unknown");
+    expect(view.snapshot?.payment).toBe("pending");
+    await expect(
+      f.execute(f.command("stock.commit", view.revision)),
+    ).rejects.toMatchObject({ code: "COMMERCE_RECONCILIATION_REQUIRED" });
+    f.send.mockImplementation(async (request) =>
+      commerceGatewayReply(request, {
+        ...checkoutSnapshotFixture(),
+        payment: "paid",
+      }),
+    );
+    expect((await f.reconcile()).snapshot?.payment).toBe("paid");
+  });
+  it("serializes concurrent checkout clicks and requires current roles, scope, revision and confirmation", async () => {
+    const f = await checkoutFixture();
+    await expect(
+      f.execute(f.command("checkout.create", 0), {
+        ...actor(),
+        role: "viewer",
+      }),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(
+      f.execute(f.command("checkout.create", 0), {
+        ...actor(),
+        tenant_id: "another",
+      }),
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(
+      f.execute({
+        ...f.command("checkout.create", 0),
+        confirmProviderCalls: false,
+      }),
+    ).rejects.toMatchObject({ code: "COMMERCE_CONFIRMATION_REQUIRED" });
+    expect(f.send).not.toHaveBeenCalled();
+    const results = await Promise.allSettled([
+      f.execute(f.command("checkout.create", 0)),
+      f.execute(f.command("checkout.create", 0)),
+    ]);
+    expect(
+      results.filter((result) => result.status === "fulfilled"),
+    ).toHaveLength(1);
+    expect(f.send).toHaveBeenCalledOnce();
+    await expect(
+      f.execute(f.command("payment.verify", 0)),
+    ).rejects.toMatchObject({ code: "COMMERCE_REVISION_CONFLICT" });
+  });
+  it("cancels checkout and releases a reservation without reporting a sale or permitting another stock deduction", async () => {
+    const f = await checkoutFixture();
+    let view = await f.execute(f.command("checkout.create", 0));
+    f.send.mockImplementation(async (request) =>
+      commerceGatewayReply(request, {
+        ...checkoutSnapshotFixture(),
+        stock: "released",
+      }),
+    );
+    view = await f.execute(f.command("checkout.cancel", view.revision));
+    expect(view.snapshot).toMatchObject({
+      stock: "released",
+      payment: "pending",
+      catalog: null,
+    });
+    await expect(
+      f.execute(f.command("stock.commit", view.revision)),
+    ).rejects.toMatchObject({ code: "COMMERCE_STATE_CONFLICT" });
+    await expect(
+      f.execute(f.command("checkout.create", view.revision)),
+    ).rejects.toMatchObject({ code: "COMMERCE_STATE_CONFLICT" });
+  });
+  it("keeps an unknown durable fence if provider success cannot be saved locally", async () => {
+    const f = await checkoutFixture();
+    await pool.query(`CREATE FUNCTION owned_checkout_reject() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+      IF NEW.connection_id='${item.provider_connection_id}' THEN RAISE EXCEPTION 'owned local result failure'; END IF; RETURN NEW; END $$`);
+    await pool.query(
+      "CREATE TRIGGER owned_checkout_reject BEFORE UPDATE ON servinexa_commerce_checkouts FOR EACH ROW EXECUTE FUNCTION owned_checkout_reject()",
+    );
+    const input = f.command("checkout.create", 0);
+    try {
+      await expect(f.execute(input)).rejects.toThrow(
+        "owned local result failure",
+      );
+    } finally {
+      await pool.query(
+        "DROP TRIGGER owned_checkout_reject ON servinexa_commerce_checkouts",
+      );
+      await pool.query("DROP FUNCTION owned_checkout_reject()");
+    }
+    const view = await f.execute(input);
+    expect(view.operation.state).toBe("unknown");
+    expect(f.send).toHaveBeenCalledOnce();
+    expect((await f.reconcile()).operation.state).toBe("succeeded");
+  });
+  it("allows approved pin/secret/path rotation and retains the original checkout origin for uncertain reconciliation",async()=>{
+    const f=await checkoutFixture(),input=f.command("checkout.create",0);
+    f.send.mockRejectedValue(new Error("synthetic disconnect"));
+    await f.execute(input);
+    f.gateway.addresses=["1.1.1.1"];f.gateway.secret_revision="rotated-merchant";
+    f.gateway.secret_reference="rotated-secret";f.gateway.path="/commerce/v2";
+    f.gateway.checkout_origins=["https://new-pay.example"];
+    f.send.mockImplementation(async(request)=>commerceGatewayReply(request));
+    const view=await f.reconcile();
+    expect(view.snapshot?.checkout_url).toBe("https://pay.example/checkout/synthetic");
+    f.gateway.merchant_id="different-merchant";
+    await expect(f.execute(f.command("payment.verify",view.revision))).rejects.toMatchObject({code:"COMMERCE_GATEWAY_CHANGED"});
+  });
+  it("rate-limits bursts without permanently stranding paid stock or reservation release",async()=>{
+    const f=await checkoutFixture();let view=await f.execute(f.command("checkout.create",0));
+    f.send.mockImplementation(async(request)=>commerceGatewayReply(request,{...checkoutSnapshotFixture(),payment:"paid"}));
+    view=await f.execute(f.command("payment.verify",view.revision));
+    await pool.query(`UPDATE servinexa_commerce_checkouts SET operation_count=128,operation_window=960 WHERE connection_id=$1`,[item.provider_connection_id]);
+    await expect(f.execute(f.command("stock.commit",view.revision))).rejects.toMatchObject({code:"COMMERCE_RATE_LIMIT"});
+    await pool.query(`UPDATE servinexa_commerce_checkouts SET operation_window=900 WHERE connection_id=$1`,[item.provider_connection_id]);
+    f.send.mockImplementation(async(request)=>commerceGatewayReply(request,{
+      ...checkoutSnapshotFixture(),payment:"paid",stock:"committed",stock_revision:"stock.r1",catalog:"pending",
+    }));
+    expect((await f.execute(f.command("stock.commit",view.revision))).snapshot?.stock).toBe("committed");
+  });
+  it("sends a native catalog message only after catalog association verification", async () => {
+    await receive("catalog", "text");
+    expect(await worker.runOnce()).toMatchObject({ processed: 1, accepted: 1 });
+    expect(verifyCatalog).toHaveBeenCalledOnce();
+    expect(sender).toHaveBeenCalledWith(
+      item,
+      expect.objectContaining({
+        type: "interactive",
+        interactive: {
+          type: "catalog_message",
+          body: { text: "Browse clothes" },
+          action: { name: "catalog_message" },
+        },
+      }),
+      "synthetic-token",
+      expect.any(AbortSignal),
+    );
+    verifyCatalog.mockRejectedValue(
+      new MetaCatalogGraphError("META_CATALOG_ASSET_PROOF_REJECTED"),
+    );
+    await receive("changed-catalog", "text");
+    await worker.runOnce();
+    expect(sender).toHaveBeenCalledOnce();
+  });
+  it("stores an encrypted deduplicated request and honest acknowledgement without executing or advancing a workflow", async () => {
+    await receive("cart");
+    expect(await worker.runOnce()).toMatchObject({ processed: 1, accepted: 1 });
+    await receive("cart");
+    await worker.runOnce();
+    expect(turn).not.toHaveBeenCalled();
+    expect(sender).toHaveBeenCalledOnce();
+    const stored = await receipts();
+    expect(stored).toHaveLength(1);
+    expect(stored[0].payload).not.toContain("dress-red-M");
+    const page = await service.requests(
+      actor(),
+      item.application_id,
+      item.provider_connection_id,
+    );
+    expect(page.items[0]).toMatchObject({
+      status: "request_received",
+      catalog_id: "12345",
+      bsuid: "CD.synthetic",
+      items: [
+        {
+          retailer_id: "dress-red-M",
+          quantity: 2,
+          submitted_price: "19.9900",
+          currency: "USD",
+        },
+      ],
+    });
+    expect(sender.mock.calls[0]![1]).toMatchObject({
+      type: "text",
+      text: { body: expect.stringContaining("not an accepted or paid order") },
+    });
+    expect(page.next_cursor).toBeNull();
+  });
+  it("supports phone-less requests, rejects foreign catalogs and never borrows another tenant's read authority", async () => {
+    await receive("phone-less", "order", { from: undefined });
+    await worker.runOnce();
+    expect(sender.mock.calls[0]![1]).toHaveProperty(
+      "recipient",
+      "CD.synthetic",
+    );
+    await receive("foreign", "order", {
+      order: { catalog_id: "999", product_items: [] },
+    });
+    await worker.runOnce();
+    expect(await receipts()).toHaveLength(1);
+    await expect(
+      service.requests(
+        { ...actor(), tenant_id: "outsider" },
+        item.application_id,
+        item.provider_connection_id,
+      ),
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(
+      service.requests(
+        { ...actor(), role: "operator", tenant_id: null },
+        item.application_id,
+        item.provider_connection_id,
+      ),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(
+      service.requests(
+        { ...actor(), session_expires_at: 1 },
+        item.application_id,
+        item.provider_connection_id,
+      ),
+    ).rejects.toMatchObject({ code: "AUTH_REQUIRED" });
+  });
+  it("rolls receipt and acknowledgement back together and can recover a known local failure", async () => {
+    await pool.query(`CREATE FUNCTION owned_commerce_reject() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+      IF NEW.connection_id='${item.provider_connection_id}' THEN RAISE EXCEPTION 'owned local failure'; END IF; RETURN NEW; END $$`);
+    await pool.query(
+      "CREATE TRIGGER owned_commerce_reject BEFORE INSERT ON servinexa_meta_workflow_outbox FOR EACH ROW EXECUTE FUNCTION owned_commerce_reject()",
+    );
+    try {
+      await receive("rollback");
+      await worker.runOnce();
+      expect(await receipts()).toEqual([]);
+      expect(sender).not.toHaveBeenCalled();
+    } finally {
+      await pool.query(
+        "DROP TRIGGER owned_commerce_reject ON servinexa_meta_workflow_outbox",
+      );
+      await pool.query("DROP FUNCTION owned_commerce_reject()");
+    }
+    await pool.query(
+      "UPDATE servinexa_meta_workflow_queue SET due_at=1000 WHERE connection_id=$1",
+      [item.provider_connection_id],
+    );
+    await worker.runOnce();
+    expect(await receipts()).toHaveLength(1);
+    expect(sender).toHaveBeenCalledOnce();
+  });
+  it("requires explicit admin confirmation before catalog reads and validates request pagination", async () => {
+    const inspect = vi.fn(async () => ({ products: [], hasMore: false }));
+    service = new MetaCommerce(
+      pool,
+      { schema_version: 1, connections: [item] },
+      key,
+      async () => {},
+      clock,
+      inspect,
+    );
+    await expect(
+      service.catalog(
+        actor(),
+        item.application_id,
+        item.provider_connection_id,
+        {},
+      ),
+    ).rejects.toMatchObject({ code: "META_COMMERCE_CONFIRMATION_REQUIRED" });
+    expect(inspect).not.toHaveBeenCalled();
+    await expect(
+      service.catalog(
+        { ...actor(), role: "viewer" },
+        item.application_id,
+        item.provider_connection_id,
+        { confirmProviderCalls: true },
+      ),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await service.catalog(
+      actor(),
+      item.application_id,
+      item.provider_connection_id,
+      { confirmProviderCalls: true },
+    );
+    expect(inspect).toHaveBeenCalledWith(
+      item.tenant_id,
+      item.application_id,
+      item.provider_connection_id,
+      undefined,
+    );
+    await expect(
+      service.requests(
+        actor(),
+        item.application_id,
+        item.provider_connection_id,
+        "invalid",
+      ),
+    ).rejects.toMatchObject({ code: "INVALID_PAGINATION" });
+  });
+  it("keeps request payloads bound to their connection and reference", async () => {
+    await receive("encrypted");
+    await worker.runOnce();
+    const row = (await receipts())[0];
+    expect(() =>
+      new MetaProtection(key).open(
+        "meta.commerce.request.v1:" +
+          canonicalJson([
+            config.appSlot,
+            item.tenant_id,
+            item.application_id,
+            item.provider_connection_id,
+            "0".repeat(32),
+          ]),
+        row.payload,
+      ),
+    ).toThrow("META_PROTECTED_RECORD_INVALID");
+  });
+  it("never resends an ambiguous acknowledgement or advances later inputs for that shopper", async () => {
+    sender.mockResolvedValue({ kind: "unknown" });
+    await receive("unknown");
+    await worker.runOnce();
+    await receive("later");
+    await worker.runOnce();
+    await worker.runOnce();
+    expect(sender).toHaveBeenCalledOnce();
+    expect(await receipts()).toHaveLength(1);
+    expect(turn).not.toHaveBeenCalled();
+    expect(
+      (
+        await service.requests(
+          actor(),
+          item.application_id,
+          item.provider_connection_id,
+        )
+      ).items,
+    ).toHaveLength(1);
+  });
+  it("commits carts using the real scoped pending-input authorization transaction without self-deadlock", async () => {
+    item.commerce!.manage_availability=true;
+    const binding = {
+      id: item.binding_id,
+      tenant_id: item.tenant_id,
+      application_id: item.application_id,
+      version_id: item.version_id,
+      account_id: item.provider_connection_id,
+      channel: "whatsapp",
+      execution_mode: "production",
+      account_mode: "business_owned",
+      enabled: true,
+      responses: {},
+    };
+    const version = {
+      id: item.version_id,
+      application_id: item.application_id,
+      version: 1,
+      definition: JSON.stringify({
+        schema_version: "1.1",
+        id: "owned.shop",
+        name: "Synthetic shop",
+        entry: "browse",
+        default_locale: "en",
+        messages: { browse: "Browse products" },
+        variables: {},
+        capability_refs: {},
+        nodes: { browse: { type: "end", message: "browse" } },
+      }),
+      capabilities: "[]",
+    };
+    const pinned = {
+      tenant_id: item.tenant_id,
+      application_id: item.application_id,
+      binding,
+      version,
+    } as unknown as ChannelPublication;
+    item.fingerprint = grantFor(pinned).fingerprint;
+    const draft = id();
+    await pool.query("INSERT INTO studio_drafts VALUES($1,$2,'{}')", [
+      draft,
+      item.application_id,
+    ]);
+    await pool.query(
+      "INSERT INTO studio_versions(id,application_id,document,version,draft_id) VALUES($1,$2,$3,1,$4)",
+      [item.version_id, item.application_id, JSON.stringify(version), draft],
+    );
+    await pool.query(
+      "INSERT INTO connect_bindings(id,application_id,document,tenant_id,version_id) VALUES($1,$2,$3,$4,$5)",
+      [
+        item.binding_id,
+        item.application_id,
+        JSON.stringify(binding),
+        item.tenant_id,
+        item.version_id,
+      ],
+    );
+    await pool.query(
+      `UPDATE servinexa_provider_connections SET document=jsonb_set(document,'{credential_slots}','["access_token"]')
+      WHERE tenant_id=$1 AND application_id=$2 AND id=$3`,
+      [item.tenant_id, item.application_id, item.provider_connection_id],
+    );
+    await pool.query(
+      "INSERT INTO servinexa_provider_credentials VALUES($1,$2,$3,'access_token',$4)",
+      [
+        item.tenant_id,
+        item.application_id,
+        item.provider_connection_id,
+        new ProviderCredentialCipher(key).seal(
+          {
+            tenant: item.tenant_id,
+            application: item.application_id,
+            connection: item.provider_connection_id,
+            environment: "production",
+            slot: "access_token",
+          },
+          "owned-synthetic-meta-token",
+        ),
+      ],
+    );
+    let guardPool=pool;
+    const grants = {
+      clock,
+      guard: async (
+        _target: unknown,
+        work: Parameters<ScopedProductionGrantService["guard"]>[1],
+      ) => {
+        const client = await guardPool.connect();
+        try {
+          await client.query("BEGIN");
+          await client.query("SET LOCAL lock_timeout='500ms'");
+          const result = await work("allowed", {
+            authority: client,
+            grant: async () => ({
+              state: "active",
+              fingerprint: item.fingerprint,
+              expires_at: 2000,
+            }),
+          } as unknown as ScopedGrantTransaction);
+          await client.query("COMMIT");
+          return result;
+        } catch (error) {
+          await client.query("ROLLBACK");
+          throw error;
+        } finally {
+          client.release();
+        }
+      },
+    } as unknown as ScopedProductionGrantService;
+    const catalog = {
+      assertEligible: () => ({
+        approval_identity: "owned-commercial-approval",
+      }),
+    } as unknown as CommercialMarketPolicyCatalog;
+    const admission = scopedProductionAdmission(
+      grants,
+      {} as PostgresProductionRepository,
+      async () => {},
+      undefined,
+      {
+        appSlot: config.appSlot,
+        connections: [item],
+        catalog,
+      },
+    );
+    production = new ProductionService(
+      {} as ProductionRepository,
+      clock,
+      {},
+      async () => {},
+      undefined,
+      () => false,
+      admission,
+    );
+    runtime = createMetaWorkflowRuntime({
+      pool,
+      key,
+      clock,
+      production,
+      configuration: { schema_version: 1, connections: [item] },
+      marketCatalog: catalog,
+      control: {
+        lifecycle: { assertServing: async () => {} },
+      } as unknown as ControlPlane,
+    });
+    await runtime.publication(item);
+    await runtime.credential(item);
+    worker = new MetaWorkflowWorker({
+      pool,
+      key,
+      clock,
+      ingress: config,
+      runtime,
+      channels,
+      production,
+      sender,
+      verifyCatalog,
+    });
+    ingress = new PostgresMetaWebhookIngress(
+      pool,
+      config,
+      key,
+      clock,
+      (client, event) => worker.enqueue(client, event),
+    );
+    await receive("scoped-cart");
+    const outcome = await worker.runOnce();
+    expect(
+      outcome,
+      JSON.stringify(
+        (
+          await pool.query(
+            "SELECT state,code FROM servinexa_meta_workflow_queue WHERE connection_id=$1",
+            [item.provider_connection_id],
+          )
+        ).rows,
+      ),
+    ).toMatchObject({ processed: 1, accepted: 1 });
+    expect(await receipts()).toHaveLength(1);
+    expect(sender).toHaveBeenCalledOnce();
+    const guard=vi.spyOn(production,"executeApprovedPublication").mockRejectedValueOnce(new Error("owned production denial"));
+    const graph=vi.spyOn(MetaCatalogGraphClient.prototype,"observeAvailability").mockRejectedValue(new Error("owned graph must not run"));
+    try {
+      await expect(runtime.inventoryOperation(item,(_catalog,port)=>port.observe("67890","dress-red-M"))).rejects.toThrow("owned production denial");
+      expect(graph).not.toHaveBeenCalled();
+      expect(guard).toHaveBeenCalledOnce();
+    } finally {guard.mockRestore();graph.mockRestore();}
+    const bounded=new Pool({connectionString:cluster.databaseUrl,max:2,connectionTimeoutMillis:500});
+    const update=vi.spyOn(MetaCatalogGraphClient.prototype,"updateAvailability").mockImplementation(async()=>{
+      await new Promise(resolve=>setTimeout(resolve,20));return {state:"accepted"};
+    });
+    const observe=vi.spyOn(MetaCatalogGraphClient.prototype,"observeAvailability").mockResolvedValue("out of stock");
+    try {
+      guardPool=bounded;
+      const limited=createMetaWorkflowRuntime({pool:bounded,key,clock,production,
+        configuration:{schema_version:1,connections:[item]},marketCatalog:catalog,
+        control:{lifecycle:{assertServing:async()=>{}}} as unknown as ControlPlane});
+      const customer=new MetaCommerce(bounded,{schema_version:1,connections:[item]},key,async()=>{},clock,undefined,undefined,{
+        run:(_scope,work,validate)=>limited.inventoryOperation(item,work,validate),
+      });
+      const change=(product:string)=>customer.availability(actor(),item.application_id,item.provider_connection_id,product,{
+        request_id:id(),expected_revision:0,retailer_id:"dress-red-M",expected_availability:"in stock",
+        availability:"out of stock",confirmProviderCalls:true,
+      });
+      expect((await Promise.all([change("67890"),change("98765")])).map(result=>result.state)).toEqual(["accepted","accepted"]);
+      await Promise.all(["67890","98765"].map(product=>customer.availability(actor(),item.application_id,item.provider_connection_id,product,{confirmProviderCalls:true},true)));
+      expect(update).toHaveBeenCalledTimes(2);expect(observe).toHaveBeenCalledTimes(2);
+      expect(bounded.totalCount).toBeLessThanOrEqual(2);
+    } finally {guardPool=pool;update.mockRestore();observe.mockRestore();await bounded.end();}
+  });
+  it("retains scoped keyset-paginated history when commerce configuration is removed", async () => {
+    for (let n = 0; n < 21; n++) {
+      await receive("page-" + n);
+      await worker.runOnce();
+    }
+    service = new MetaCommerce(
+      pool,
+      { schema_version: 1, connections: [] },
+      key,
+      async () => {},
+      clock,
+    );
+    expect(
+      await service.status(
+        actor(),
+        item.application_id,
+        item.provider_connection_id,
+      ),
+    ).toMatchObject({
+      configured: false,
+      has_requests: true,
+      catalog_id: null,
+      accepts_order_requests: false,
+    });
+    const first = await service.requests(
+      actor(),
+      item.application_id,
+      item.provider_connection_id,
+    );
+    const second = await service.requests(
+      actor(),
+      item.application_id,
+      item.provider_connection_id,
+      first.next_cursor!,
+    );
+    expect(first.items).toHaveLength(20);
+    expect(second.items).toHaveLength(1);
+    expect(
+      new Set([...first.items, ...second.items].map((item) => item.reference))
+        .size,
+    ).toBe(21);
+    expect(second.next_cursor).toBeNull();
+  });
+});

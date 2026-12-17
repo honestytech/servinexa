@@ -27,6 +27,8 @@ export interface ProductionActivation {
   grants: ProductionGrant[];
 }
 export interface ProductionAuthorityRecord {
+  /** Opaque persistence transaction; only the owning adapter may use it. */
+  transaction?: unknown;
   billing?: BillingEntitlementReader;
   revalidateActor?: (actor: ControlIdentity) => Promise<void>;
 }
@@ -471,7 +473,7 @@ export class ProductionService {
   // Anonymous adapters must authenticate their own scoped session before entering here.
   async executeApprovedPublication<T>(
     publication: ChannelPublication,
-    work: () => Promise<T>,
+    work: (authority: ProductionAuthorityRecord) => Promise<T>,
     validate?: (record: ProductionRecord) => Promise<void>,
     admission: ProductionAdmission = "new_conversation",
     validateScoped?: (record: ProductionAuthorityRecord) => Promise<void>,
@@ -491,7 +493,7 @@ export class ProductionService {
       productionPublication(publication);
       if (admission === "new_conversation")
         await this.billingAdmission?.(publication.tenant_id, record.billing);
-      return work();
+      return work(record);
     };
     if (this.scopedAdmission)
       return this.scopedAdmission.guard(publication, async (result, authority, fallback) => {
@@ -502,7 +504,7 @@ export class ProductionService {
         productionPublication(publication);
         if (admission === "new_conversation")
           await this.billingAdmission?.(publication.tenant_id, authority.billing);
-        return work();
+        return work(authority);
       }, fence);
     if (fence) throw new ControlRejected(403, "PRODUCTION_EXECUTION_FENCE_REQUIRED");
     return this.#read(publication.tenant_id, legacy);
