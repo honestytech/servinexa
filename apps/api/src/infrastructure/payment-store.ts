@@ -23,6 +23,7 @@ interface PaymentRow extends QueryResultRow {
   connection_id: string;
   request_id: string;
   request_digest: string;
+  business_hash: string;
   binding: string;
   provider_id_hash: string | null;
   state: PaymentView["state"];
@@ -129,6 +130,17 @@ export class PostgresPayments implements PaymentStore {
     )
       throw new ControlRejected(503, "PAYMENT_RECORD_INVALID");
     record.view.callback_received = row.callback_received;
+    record.view.retry_eligible =
+      row.state === "not_sent" &&
+      row.binding === scope.route.binding &&
+      row.provider_id_hash === null &&
+      row.check_claim === null &&
+      row.business_hash ===
+        this.protection.hash([
+          "business",
+          ...this.keys(scope),
+          record.input.business_reference,
+        ]);
     return record;
   }
   private async row(client: PoolClient, scope: PaymentScope, id: string) {
@@ -334,6 +346,7 @@ export class PostgresPayments implements PaymentStore {
             provider_transaction_id: null,
             operator: input.operator,
             state: "unknown",
+            retry_eligible: false,
             checkout_url: null,
             amount_minor: input.amount_minor,
             currency: input.currency,
@@ -421,6 +434,7 @@ export class PostgresPayments implements PaymentStore {
         record.view.provider_transaction_id = result.id;
         record.view.checkout_url = result.checkout_url;
       }
+      record.view.retry_eligible = record.view.state === "not_sent";
       await this.save(client, scope, record);
       await this.audit(
         client,

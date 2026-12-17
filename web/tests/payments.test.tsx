@@ -112,6 +112,76 @@ function deferred<T>() {
 }
 
 describe("customer UAT payments", () => {
+  it("loads only on the first active visit, retaining the mounted draft afterward without eagerly loading another app", async () => {
+    const { client, request } = fixture();
+    const view = render(
+      <Payments client={client} appId="test-app" admin active={false} />,
+    );
+    expect(request).not.toHaveBeenCalled();
+    view.rerender(<Payments client={client} appId="test-app" admin active />);
+    await add("1.23");
+    const reads = request.mock.calls.length;
+    view.rerender(
+      <Payments client={client} appId="test-app" admin active={false} />,
+    );
+    expect(screen.getByLabelText("Business reference")).toHaveValue(
+      "Authored-Order-7",
+    );
+    view.rerender(<Payments client={client} appId="test-app" admin active />);
+    expect(request).toHaveBeenCalledTimes(reads);
+    expect(screen.getByLabelText("Business reference")).toHaveValue(
+      "Authored-Order-7",
+    );
+    view.rerender(
+      <Payments client={client} appId="another-app" admin active={false} />,
+    );
+    expect(request).toHaveBeenCalledTimes(reads);
+    expect(screen.queryByLabelText("Business reference")).toBeNull();
+  });
+
+  it("closes confirmation and disables calls when approval expires without another interaction", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    try {
+      const { client, request } = fixture({
+        connections: [{ ...connection, expires_at: Date.now() / 1000 + 60 }],
+      });
+      render(<Payments client={client} appId="test-app" admin active />);
+      await act(async () => {});
+      fireEvent.click(screen.getByRole("button", { name: "Add UAT payment" }));
+      for (const [label, value] of [
+        ["Business reference", "Expiry-test"],
+        ["Amount (decimal, no grouping)", "1.23"],
+        ["Test phone number (not a card number / PAN or PIN)", "+15555550123"],
+        ["Payment reason", "Authorized expiry test"],
+      ])
+        fireEvent.change(screen.getByLabelText(label!), { target: { value } });
+      review();
+      expect(screen.getByRole("dialog")).toBeInTheDocument();
+      act(() => {
+        vi.advanceTimersByTime(60_001);
+      });
+      act(() => {
+        vi.advanceTimersByTime(1_000);
+      });
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(
+        screen.getByText(/Keep any unresolved request unchanged/),
+      ).toBeInTheDocument();
+      vi.useRealTimers();
+      await waitFor(() =>
+        expect(
+          screen.getByRole("button", { name: "Review UAT payment" }),
+        ).toBeDisabled(),
+      );
+      expect(
+        screen.getByRole("button", { name: "Cancel payment" }),
+      ).toBeEnabled();
+      expect(posts(request)).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("localizes native operator names while preserving protocol values and merchant-authored labels", async () => {
     const nativeOperators = {
       DRC_MPESA: "M-Pesa",
@@ -660,7 +730,9 @@ describe("customer UAT payments", () => {
     fireEvent.click(screen.getByText("Manual transaction recovery"));
     fireEvent.change(
       screen.getByLabelText("Candidate provider transaction ID"),
-      { target: { value: "recovery-candidate" } },
+      {
+        target: { value: "recovery-candidate" },
+      },
     );
     fireEvent.click(
       screen.getByRole("button", {
@@ -725,7 +797,9 @@ describe("customer UAT payments", () => {
     fireEvent.click(screen.getByText("Manual transaction recovery"));
     fireEvent.change(
       screen.getByLabelText("Candidate provider transaction ID"),
-      { target: { value: "known-provider-transaction" } },
+      {
+        target: { value: "known-provider-transaction" },
+      },
     );
     fireEvent.click(
       screen.getByRole("button", {
@@ -788,13 +862,19 @@ describe("customer UAT payments", () => {
 
   it.each([
     [422, "PAYMENT_INPUT_INVALID", /Correct the test inputs/],
-    [429, "PAYMENT_TEST_LIMIT", /Wait for the limit to reset/],
+    [
+      429,
+      "PAYMENT_TEST_LIMIT",
+      /retained-payment and per-payment verification caps do not reset/,
+    ],
     [403, "PAYMENT_ROUTE_EXPIRED", /ask the workspace operator to renew/],
     [
       409,
       "PAYMENT_RETRY_UNAVAILABLE",
       /original payment is no longer eligible/,
     ],
+    [409, "PAYMENT_APPLICATION_UNAVAILABLE", /application is unavailable/],
+    [503, "PAYMENT_NOT_DISPATCHED", /rejected before dispatch/],
   ] as const)(
     "allows correction or cancel for a first-call %s %s rejection",
     async (status, code, message) => {
@@ -820,6 +900,17 @@ describe("customer UAT payments", () => {
         screen.getByRole("button", { name: "Add UAT payment" }),
       ).toHaveFocus();
       expect(posts(request)).toHaveLength(1);
+      if (
+        code === "PAYMENT_APPLICATION_UNAVAILABLE" ||
+        code === "PAYMENT_NOT_DISPATCHED"
+      )
+        await waitFor(() =>
+          expect(
+            request.mock.calls.filter(
+              ([path, body]) => path.endsWith("/payments") && !body,
+            ),
+          ).toHaveLength(2),
+        );
     },
   );
 
@@ -828,6 +919,8 @@ describe("customer UAT payments", () => {
     [429, "PAYMENT_TEST_LIMIT"],
     [403, "PAYMENT_ROUTE_EXPIRED"],
     [409, "PAYMENT_RETRY_UNAVAILABLE"],
+    [409, "PAYMENT_APPLICATION_UNAVAILABLE"],
+    [503, "PAYMENT_NOT_DISPATCHED"],
   ] as const)(
     "never unlocks an already uncertain create after %s %s",
     async (status, code) => {
@@ -843,6 +936,7 @@ describe("customer UAT payments", () => {
             )
           : normal(path, body),
       );
+
       const activity = vi.fn();
       render(
         <Payments
@@ -870,6 +964,132 @@ describe("customer UAT payments", () => {
       ).toBeNull();
       expect(activity).toHaveBeenLastCalledWith(true);
       expect(posts(request)[1]).toEqual(posts(request)[0]);
+    },
+  );
+
+  it.each([
+    ["PAYMENT_AUTHORITY_CHANGED", /connection authority changed/],
+    ["PAYMENT_TRANSACTION_CONFLICT", /transaction ID conflicts/],
+  ] as const)(
+    "clears a first-call %s verification, refreshes history and requires a newly confirmed request",
+    async (code, message) => {
+      const { client, request } = fixture({
+        page: { items: [payment], total: 1, next_cursor: null },
+      });
+      const normal = request.getMockImplementation()!;
+      let rejected = false;
+      request.mockImplementation((path, body) => {
+        if (body && !rejected) {
+          rejected = true;
+          return Promise.reject(new ApiError(409, code));
+        }
+        if (!body && path.endsWith("/payments") && rejected)
+          return Promise.resolve({
+            items: [
+              {
+                ...payment,
+                state: "pending",
+                provider_transaction_id: "refreshed-recorded-id",
+              },
+            ],
+            total: 1,
+            next_cursor: null,
+          });
+        return normal(path, body);
+      });
+      const activity = vi.fn();
+      render(
+        <Payments
+          client={client}
+          appId="test-app"
+          admin
+          active
+          onActivityChange={activity}
+        />,
+      );
+      await screen.findByText("Authored-Order-7");
+      fireEvent.click(screen.getByText("Manual transaction recovery"));
+      fireEvent.change(
+        screen.getByLabelText("Candidate provider transaction ID"),
+        {
+          target: { value: "rejected-candidate" },
+        },
+      );
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: "Review manual recovery for Authored-Order-7",
+        }),
+      );
+      confirm();
+      await screen.findByText(message);
+      const verify = screen.getByRole("button", {
+        name: "Verify status with provider · Authored-Order-7",
+      });
+      await waitFor(() => expect(verify).toBeEnabled());
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(
+        screen.queryByText(/An unresolved verification request is retained/),
+      ).toBeNull();
+      expect(
+        screen.getByLabelText("Candidate provider transaction ID"),
+      ).toHaveValue("");
+      expect(activity).toHaveBeenLastCalledWith(false);
+      expect(posts(request)).toHaveLength(1);
+      fireEvent.click(verify);
+      expect(posts(request)).toHaveLength(1);
+      confirm();
+      await waitFor(() => expect(posts(request)).toHaveLength(2));
+      const bodies = posts(request).map(
+        ([, body]) => body as { request_id: string },
+      );
+      expect(bodies[1]!.request_id).not.toBe(bodies[0]!.request_id);
+      expect(bodies[1]).not.toHaveProperty("provider_transaction_id");
+    },
+  );
+
+  it.each(["PAYMENT_AUTHORITY_CHANGED", "PAYMENT_TRANSACTION_CONFLICT"])(
+    "retains an already uncertain verification body after %s while refreshing history",
+    async (code) => {
+      const recorded = {
+        ...payment,
+        provider_transaction_id: "recorded-provider-id",
+      };
+      const { client, request } = fixture({
+        page: { items: [recorded], total: 1, next_cursor: null },
+      });
+      const normal = request.getMockImplementation()!;
+      let attempts = 0;
+      request.mockImplementation((path, body) =>
+        body
+          ? Promise.reject(
+              ++attempts === 1
+                ? new TypeError("synthetic uncertain verification")
+                : new ApiError(409, code),
+            )
+          : normal(path, body),
+      );
+      render(<Payments client={client} appId="test-app" admin active />);
+      fireEvent.click(
+        await screen.findByRole("button", {
+          name: "Verify status with provider · Authored-Order-7",
+        }),
+      );
+      confirm();
+      await within(screen.getByRole("dialog")).findByText(/Outcome uncertain/);
+      confirm();
+      await waitFor(() => expect(posts(request)).toHaveLength(2));
+      await waitFor(() =>
+        expect(
+          request.mock.calls.filter(
+            ([path, body]) => path.endsWith("/payments") && !body,
+          ),
+        ).toHaveLength(2),
+      );
+      expect(posts(request)[1]).toEqual(posts(request)[0]);
+      expect(screen.getByRole("dialog")).toBeInTheDocument();
+      expect(
+        screen.getByText(/An unresolved verification request is retained/),
+      ).toBeInTheDocument();
     },
   );
 
@@ -972,7 +1192,11 @@ describe("customer UAT payments", () => {
   });
 
   it("opens a new explicitly confirmed retry only for proven-not-sent history, preserving reference and requiring private inputs anew", async () => {
-    const notSent = { ...payment, state: "not_sent" as const };
+    const notSent = {
+      ...payment,
+      state: "not_sent" as const,
+      retry_eligible: true,
+    };
     const { client, request } = fixture({
       page: { items: [notSent], total: 1, next_cursor: null },
     });
@@ -1029,7 +1253,11 @@ describe("customer UAT payments", () => {
     "never offers Retry for %s history",
     async (state) => {
       const { client } = fixture({
-        page: { items: [{ ...payment, state }], total: 1, next_cursor: null },
+        page: {
+          items: [{ ...payment, state, retry_eligible: true }],
+          total: 1,
+          next_cursor: null,
+        },
       });
       render(<Payments client={client} appId="test-app" admin active />);
       await screen.findByText("Authored-Order-7");
@@ -1039,10 +1267,31 @@ describe("customer UAT payments", () => {
     },
   );
 
+  it.each([undefined, false])(
+    "does not offer Retry when the server eligibility flag is %s",
+    async (retry_eligible) => {
+      const { client } = fixture({
+        page: {
+          items: [{ ...payment, state: "not_sent", retry_eligible }],
+          total: 1,
+          next_cursor: null,
+        },
+      });
+      render(<Payments client={client} appId="test-app" admin active />);
+      await screen.findByText("Authored-Order-7");
+      expect(
+        screen.queryByRole("button", { name: /Retry not-sent payment/ }),
+      ).toBeNull();
+      expect(
+        screen.getByText(/this record is not eligible for retry/),
+      ).toBeInTheDocument();
+    },
+  );
+
   it("disables all verification for a proven-not-sent payment while allowing its retry draft to freeze safely on uncertainty", async () => {
     const { client, request } = fixture({
       page: {
-        items: [{ ...payment, state: "not_sent" }],
+        items: [{ ...payment, state: "not_sent", retry_eligible: true }],
         total: 1,
         next_cursor: null,
       },
@@ -1190,7 +1439,9 @@ describe("customer UAT payments", () => {
       <Payments client={first.client} appId="test-app" admin active />,
     );
     await screen.findByText("Loading payment history…");
-    const second = fixture({ connections: [{ ...connection, expires_at: 1 }] });
+    const second = fixture({
+      connections: [{ ...connection, expires_at: 1 }],
+    });
     view.rerender(
       <Payments client={second.client} appId="test-app" admin={false} active />,
     );

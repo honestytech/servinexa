@@ -51,6 +51,7 @@ export interface PaymentView extends PaymentAmount {
   provider_transaction_id: string | null;
   operator: string;
   state: PaymentState;
+  retry_eligible?: boolean;
   checkout_url: string | null;
   created_at: number;
   checked_at: number | null;

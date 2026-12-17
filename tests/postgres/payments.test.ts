@@ -260,6 +260,7 @@ describe("owned durable payment journal", () => {
       connection,
       request,
     );
+    expect(original.retry_eligible).toBe(true);
     await expect(
       service.create(developer(), app, connection, {
         ...request,
@@ -283,7 +284,7 @@ describe("owned durable payment journal", () => {
     expect(next.id).not.toBe(original.id);
     expect(next.provider_reference).not.toBe(original.provider_reference);
     expect(await service.create(developer(), app, connection, request)).toEqual(
-      original,
+      { ...original, retry_eligible: false },
     );
     expect(await service.create(developer(), app, connection, retry)).toEqual(
       next,
@@ -309,6 +310,43 @@ describe("owned durable payment journal", () => {
       await pool.query("SELECT document FROM studio_audit")
     ).rows.map((row) => JSON.parse(row.document).action);
     expect(audit).toContain("payment.create.retry_requested");
+  });
+  it("computes retry eligibility from the current business slot rather than retained payload flags", async () => {
+    vi.mocked(provider.create).mockRejectedValue(new PaymentNotDispatched());
+    const request = input();
+    const original = await service.create(
+      developer(),
+      app,
+      connection,
+      request,
+    );
+    const next = await service.create(developer(), app, connection, {
+      ...request,
+      request_id: id(),
+      retry_of: original.id,
+    });
+    expect(next.retry_eligible).toBe(true);
+    const page = await service.page(
+      { ...developer(), role: "viewer" },
+      app,
+      connection,
+    );
+    expect(
+      page.items.find((row) => row.id === original.id)?.retry_eligible,
+    ).toBe(false);
+    expect(page.items.find((row) => row.id === next.id)?.retry_eligible).toBe(
+      true,
+    );
+    const changed = new PaymentService(
+      store,
+      [{ ...route, binding: "f".repeat(64) }],
+      () => now,
+    );
+    expect(
+      (await changed.page(developer(), app, connection)).items.every(
+        (row) => row.retry_eligible === false,
+      ),
+    ).toBe(true);
   });
   it.each(["unknown", "pending", "paid", "failed"] as const)(
     "never releases a %s business fence through retry_of",

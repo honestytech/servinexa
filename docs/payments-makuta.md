@@ -116,6 +116,9 @@ business slot to the new attempt while preserving the original row, request
 replay and audit history. Stale, concurrent, cross-authority and uncertain
 attempts cannot release the business fence. Corrected inputs are revalidated
 and each new attempt counts against the existing resource limits.
+History and replay responses compute `retry_eligible` from the current
+business-reference slot, not the retained record's `not_sent` state alone;
+superseded attempts no longer offer Retry.
 Do not generate a new business reference to bypass an unknown attempt.
 MAKUTA has not supplied a reference-lookup/idempotency contract. Obtain a
 candidate transaction ID through provider reconciliation, then explicitly

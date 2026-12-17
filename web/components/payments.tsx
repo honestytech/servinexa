@@ -133,7 +133,19 @@ export default function Payments(props: {
   active: boolean;
   onActivityChange?: (active: boolean) => void;
 }) {
-  return <PaymentSession key={props.appId} {...props} />;
+  const [visitedApp, setVisitedApp] = useState<string>();
+  useEffect(() => {
+    setVisitedApp((previous) =>
+      props.active
+        ? props.appId
+        : previous === props.appId
+          ? previous
+          : undefined,
+    );
+  }, [props.active, props.appId]);
+  return props.active || visitedApp === props.appId ? (
+    <PaymentSession key={props.appId} {...props} />
+  ) : null;
 }
 
 function PaymentSession({
@@ -177,6 +189,10 @@ function PaymentSession({
     | "input_invalid"
     | "test_limit"
     | "route_expired"
+    | "application_unavailable"
+    | "not_dispatched"
+    | "authority_changed"
+    | "transaction_conflict"
     | "retry_unavailable"
     | "invalid_email"
     | "invalid_phone"
@@ -184,6 +200,7 @@ function PaymentSession({
     | "verification_in_progress"
   >();
   const [reload, setReload] = useState(0);
+  const [now, setNow] = useState(Date.now);
   const generation = useRef(0);
   const historyGeneration = useRef(0);
   const sending = useRef(false);
@@ -193,7 +210,8 @@ function PaymentSession({
   const paymentPath = connection
     ? `${path}/connections/${encodeURIComponent(connection.id)}/payments`
     : "";
-  const expired = !!connection && connection.expires_at <= Date.now() / 1000;
+  const expired =
+    !!connection && connection.expires_at * 1000 <= Math.max(now, Date.now());
   const canCall = admin && status?.enabled && !!connection && !expired;
   const protectsExit =
     !!draft || busy || !!confirmation || Object.keys(verifications).length > 0;
@@ -202,6 +220,24 @@ function PaymentSession({
     onActivityChange?.(protectsExit);
   }, [onActivityChange, protectsExit]);
   useEffect(() => () => onActivityChange?.(false), [onActivityChange]);
+
+  useEffect(() => {
+    if (!connection) return;
+    const remaining = connection.expires_at * 1000 - Date.now();
+    if (remaining <= 0) return;
+    const timer = setTimeout(
+      () => setNow(Date.now()),
+      Math.min(remaining, 2_147_483_647),
+    );
+    return () => clearTimeout(timer);
+  }, [connection, now]);
+
+  useEffect(() => {
+    if (expired && confirmation && !busy) {
+      setConfirmation(undefined);
+      setNotice("route_expired");
+    }
+  }, [expired, confirmation, busy]);
 
   useEffect(() => {
     const current = ++generation.current;
@@ -270,9 +306,10 @@ function PaymentSession({
     }
   }, [draft?.requestId, draft?.frozen]);
 
-  async function history(cursor?: string) {
-    if (loading || busy || !paymentPath) return;
+  async function history(cursor?: string, afterMutation = false) {
+    if ((!afterMutation && (loading || busy)) || !paymentPath) return;
     const current = ++historyGeneration.current;
+    if (afterMutation) setPage(undefined);
     setLoading(true);
     setHistoryError(false);
     try {
@@ -300,6 +337,12 @@ function PaymentSession({
   }
 
   async function send() {
+    if (connection && connection.expires_at <= Date.now() / 1000) {
+      setNow(Date.now());
+      setConfirmation(undefined);
+      setNotice("route_expired");
+      return;
+    }
     if (
       !confirmation ||
       !canCall ||
@@ -379,7 +422,23 @@ function PaymentSession({
                     : error.status === 403 &&
                         error.message === "PAYMENT_ROUTE_EXPIRED"
                       ? "route_expired"
-                      : undefined
+                      : command.kind === "create" &&
+                          error.status === 409 &&
+                          error.message === "PAYMENT_APPLICATION_UNAVAILABLE"
+                        ? "application_unavailable"
+                        : command.kind === "create" &&
+                            error.status === 503 &&
+                            error.message === "PAYMENT_NOT_DISPATCHED"
+                          ? "not_dispatched"
+                          : command.kind === "verify" &&
+                              error.status === 409 &&
+                              error.message === "PAYMENT_AUTHORITY_CHANGED"
+                            ? "authority_changed"
+                            : command.kind === "verify" &&
+                                error.status === 409 &&
+                                error.message === "PAYMENT_TRANSACTION_CONFLICT"
+                              ? "transaction_conflict"
+                              : undefined
             : undefined;
         if (!alreadyUncertain && rejection) {
           if (command.kind === "create")
@@ -419,6 +478,16 @@ function PaymentSession({
           // Keep this exact operation and body for an explicitly confirmed retry.
           if (command.kind === "create") setConfirmation(undefined);
         }
+        if (
+          rejection &&
+          [
+            "application_unavailable",
+            "not_dispatched",
+            "authority_changed",
+            "transaction_conflict",
+          ].includes(rejection)
+        )
+          await history(undefined, true);
       }
     } finally {
       if (current === generation.current) {
@@ -444,12 +513,28 @@ function PaymentSession({
       "Cette demande a été rejetée avant tout contact avec le prestataire. Corrigez les données de test et examinez-la à nouveau, ou annulez.",
     ),
     test_limit: text(
-      "The UAT test limit was reached before a provider call. Wait for the limit to reset before reviewing again, or cancel.",
-      "La limite de tests UAT a été atteinte avant tout appel au prestataire. Attendez sa réinitialisation avant un nouvel examen, ou annulez.",
+      "A UAT limit was reached before a provider call. Minute/day limits reset with their windows; retained-payment and per-payment verification caps do not reset. Contact the workspace operator for a retained-payment or verification cap: waiting will not clear it. Cancel or review only after the applicable limit allows it.",
+      "Une limite UAT a été atteinte avant tout appel au prestataire. Les limites par minute/jour se réinitialisent à la fin de leur période ; les plafonds de paiements conservés et de vérifications par paiement ne se réinitialisent pas. Contactez l’opérateur de l’espace pour ces plafonds permanents : attendre ne les lèvera pas. Annulez ou réexaminez uniquement lorsque la limite applicable le permet.",
     ),
     route_expired: text(
-      "UAT approval expired before a provider call. Cancel and ask the workspace operator to renew the route before testing again.",
-      "L’approbation UAT a expiré avant tout appel au prestataire. Annulez et demandez à l’opérateur de l’espace de renouveler la connexion avant un nouveau test.",
+      "UAT approval expired. Provider calls are unavailable. Keep any unresolved request unchanged and ask the workspace operator to renew the route before testing again; otherwise cancel the unsent draft.",
+      "L’approbation UAT a expiré. Les appels au prestataire sont indisponibles. Conservez toute demande non résolue sans la modifier et demandez à l’opérateur de l’espace de renouveler la connexion avant un nouveau test ; sinon, annulez le brouillon non envoyé.",
+    ),
+    application_unavailable: text(
+      "The application is unavailable; this new request was not sent. Cancel and ask the workspace operator to restore application access before testing again.",
+      "L’application est indisponible ; cette nouvelle demande n’a pas été envoyée. Annulez et demandez à l’opérateur de l’espace de rétablir l’accès à l’application avant un nouveau test.",
+    ),
+    not_dispatched: text(
+      "This new request was rejected before dispatch. Correct the test inputs and review again, or cancel and ask the workspace operator to check the payment connection.",
+      "Cette nouvelle demande a été rejetée avant son envoi. Corrigez les données de test et examinez-la à nouveau, ou annulez et demandez à l’opérateur de l’espace de contrôler la connexion de paiement.",
+    ),
+    authority_changed: text(
+      "Verification was rejected because the payment connection authority changed. Review refreshed history, or refresh again if unavailable. Ask the workspace operator to reconcile the original connection; do not recreate the payment.",
+      "La vérification a été rejetée car l’autorité de la connexion de paiement a changé. Consultez l’historique actualisé ou actualisez-le à nouveau s’il est indisponible. Demandez à l’opérateur de l’espace de rapprocher la connexion d’origine ; ne recréez pas le paiement.",
+    ),
+    transaction_conflict: text(
+      "Verification was rejected because the transaction ID conflicts with an existing record. Review refreshed history, or refresh again if unavailable. Review the recorded ID or correct the independently obtained candidate before a new confirmation; do not recreate the payment.",
+      "La vérification a été rejetée car l’identifiant de transaction est en conflit avec un enregistrement existant. Consultez l’historique actualisé ou actualisez-le à nouveau s’il est indisponible. Examinez l’identifiant enregistré ou corrigez le candidat obtenu indépendamment avant une nouvelle confirmation ; ne recréez pas le paiement.",
     ),
     retry_unavailable: text(
       "This retry was rejected before a provider call. The original payment is no longer eligible. Cancel, refresh history and reconcile the existing payment; do not create a replacement.",
@@ -1002,6 +1087,7 @@ function PaymentSession({
                       draft ||
                       confirmation ||
                       payment.state !== "not_sent" ||
+                      payment.retry_eligible !== true ||
                       payment.connection_id !== connection.id
                     )
                       return;
@@ -1141,6 +1227,9 @@ function PaymentRecord({
   const fr = language === "fr";
   const text = (en: string, french: string) => (fr ? french : en);
   const [candidate, setCandidate] = useState("");
+  useEffect(() => {
+    if (verificationRequest) setCandidate("");
+  }, [verificationRequest]);
   const recoveryCandidate = verificationRequest
     ? (verificationRequest.provider_transaction_id ?? "")
     : candidate;
@@ -1220,7 +1309,7 @@ function PaymentRecord({
             "Vérifier le statut auprès du prestataire",
           )}
         </Button>
-        {payment.state === "not_sent" && (
+        {payment.state === "not_sent" && payment.retry_eligible === true && (
           <Button
             type="button"
             disabled={!canCall}
@@ -1241,10 +1330,15 @@ function PaymentRecord({
       )}
       {payment.state === "not_sent" && (
         <p>
-          {text(
-            "This payment was not dispatched. Verification is unavailable. Retry opens a new request for review and confirmation; it never resends automatically.",
-            "Ce paiement n’a pas été envoyé. La vérification est indisponible. Réessayer ouvre une nouvelle demande à examiner et confirmer ; aucun renvoi automatique.",
-          )}
+          {payment.retry_eligible === true
+            ? text(
+                "This payment was not dispatched. Verification is unavailable. Retry opens a new request for review and confirmation; it never resends automatically.",
+                "Ce paiement n’a pas été envoyé. La vérification est indisponible. Réessayer ouvre une nouvelle demande à examiner et confirmer ; aucun renvoi automatique.",
+              )
+            : text(
+                "This payment was not dispatched. Verification is unavailable and this record is not eligible for retry. Refresh history and ask the workspace operator to reconcile the current payment; do not create a replacement.",
+                "Ce paiement n’a pas été envoyé. La vérification est indisponible et cet enregistrement n’est pas admissible à un nouvel essai. Actualisez l’historique et demandez à l’opérateur de l’espace de rapprocher le paiement actuel ; ne créez pas de remplacement.",
+              )}
         </p>
       )}
       {verificationRequest && (

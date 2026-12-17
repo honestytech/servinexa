@@ -65,6 +65,7 @@ async function open(
   role = "admin",
   environment = "sandbox",
   record: Partial<typeof payment> = {},
+  expiresAt = connection.expires_at,
 ) {
   const writes: string[] = [];
   const paymentReads: string[] = [];
@@ -119,9 +120,10 @@ async function open(
       response = {
         enabled: true,
         connections: [
-          connection,
+          { ...connection, expires_at: expiresAt },
           {
             ...connection,
+            expires_at: expiresAt,
             id: "d".repeat(32),
             name: "Synthetic merchant API",
             mode: "merchant_api",
@@ -156,6 +158,8 @@ async function open(
   await page
     .getByRole("button", { name: "Open workspace for Synthetic UAT app" })
     .click();
+  await expect(page.locator("#page-title")).toBeVisible();
+  expect(paymentReads).toEqual([]);
   const navigation = page.getByRole("button", {
     name: "Open navigation",
     exact: true,
@@ -204,6 +208,112 @@ async function guardedUnload(page: Page) {
     return event.defaultPrevented;
   });
 }
+
+test("approval expiry closes an open confirmation with accessible recovery guidance and no provider call", async ({
+  page,
+}) => {
+  await page.clock.install();
+  const { panel, writes } = await open(
+    page,
+    "admin",
+    "sandbox",
+    {},
+    Math.floor(Date.now() / 1000) + 60,
+  );
+  await panel
+    .getByRole("button", { name: "Add UAT payment", exact: true })
+    .click();
+  for (const [label, value] of [
+    ["Business reference", "Expiry-test"],
+    ["Amount (decimal, no grouping)", "1.23"],
+    ["Test phone number (not a card number / PAN or PIN)", "+15555550123"],
+    ["Payment reason", "Authorized expiry test"],
+  ])
+    await panel.getByLabel(label!, { exact: true }).fill(value!);
+  await panel
+    .getByRole("button", { name: "Review UAT payment", exact: true })
+    .click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await page.clock.fastForward(61_000);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(
+    panel.getByText(/Keep any unresolved request unchanged/),
+  ).toBeVisible();
+  await expect(
+    panel.getByRole("button", { name: "Review UAT payment", exact: true }),
+  ).toBeDisabled();
+  await expect(
+    panel.getByRole("button", { name: "Cancel payment", exact: true }),
+  ).toBeEnabled();
+  await audit(page, panel);
+  expect(writes).toEqual([]);
+});
+
+test("retired not-sent history has no Retry and UAT limits distinguish temporary windows from permanent operator-managed caps in both languages", async ({
+  page,
+}) => {
+  const { panel } = await open(page, "admin", "sandbox", {
+    state: "not_sent",
+    retry_eligible: false,
+  });
+  await expect(
+    panel.getByRole("button", { name: /Retry not-sent payment/ }),
+  ).toHaveCount(0);
+  await expect(
+    panel.getByText(/this record is not eligible for retry/),
+  ).toBeVisible();
+  let calls = 0;
+  await page.route(
+    "**/servinexa-api/control/api/payments/apps/*/connections/*/payments",
+    async (route) => {
+      if (route.request().method() === "GET") return route.fallback();
+      ++calls;
+      await route.fulfill({
+        status: 429,
+        json: { error: "PAYMENT_TEST_LIMIT" },
+      });
+    },
+  );
+  await panel
+    .getByRole("button", { name: "Add UAT payment", exact: true })
+    .click();
+  for (const [label, value] of [
+    ["Business reference", "Limit-test"],
+    ["Amount (decimal, no grouping)", "1.23"],
+    ["Test phone number (not a card number / PAN or PIN)", "+15555550123"],
+    ["Payment reason", "Authorized limit test"],
+  ])
+    await panel.getByLabel(label!, { exact: true }).fill(value!);
+  await panel
+    .getByRole("button", { name: "Review UAT payment", exact: true })
+    .click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Confirm provider call", exact: true })
+    .click();
+  await expect(
+    panel.getByText(
+      /retained-payment and per-payment verification caps do not reset/,
+    ),
+  ).toBeVisible();
+  await audit(page, panel);
+  await page
+    .getByRole("button", { name: "Français — Passer l’interface en français" })
+    .first()
+    .click();
+  await expect(
+    panel.getByText(
+      /les plafonds de paiements conservés et de vérifications par paiement ne se réinitialisent pas/,
+    ),
+  ).toBeVisible();
+  await expect(
+    panel.getByText(
+      /Contactez l’opérateur de l’espace pour ces plafonds permanents/,
+    ),
+  ).toBeVisible();
+  await audit(page, panel);
+  expect(calls).toBe(1);
+});
 
 test("Studio file actions and authored API buffers retain their independent guards alongside payment drafts", async ({
   page,
@@ -395,6 +505,7 @@ test("proven-not-sent Retry preserves its reference and validates test phone/ema
 }) => {
   const { panel, writes } = await open(page, "admin", "sandbox", {
     state: "not_sent",
+    retry_eligible: true,
   });
   await panel.getByText("Manual transaction recovery", { exact: true }).click();
   await expect(

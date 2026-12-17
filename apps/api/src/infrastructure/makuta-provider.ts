@@ -171,13 +171,13 @@ export class MakutaProvider implements PaymentProvider {
 
   #amount(input: PaymentAmount): void {
     if (
-      !this.#connection.currencies.some(
-        (currency) =>
-          currency.code === input.currency &&
-          currency.minor_unit_exponent === input.minor_unit_exponent,
-      ) ||
       typeof input.amount_minor !== "string" ||
-      !/^[1-9][0-9]{0,17}$(?![\s\S])/.test(input.amount_minor)
+      !/^[1-9][0-9]{0,17}$(?![\s\S])/.test(input.amount_minor) ||
+      typeof input.currency !== "string" ||
+      !/^[A-Z]{3}$(?![\s\S])/.test(input.currency) ||
+      !Number.isInteger(input.minor_unit_exponent) ||
+      input.minor_unit_exponent < 0 ||
+      input.minor_unit_exponent > 6
     )
       throw failure();
   }
@@ -192,7 +192,12 @@ export class MakutaProvider implements PaymentProvider {
       if (
         !paymentOpaque(reference) ||
         !OPERATORS.has(input.operator) ||
-        !this.#connection.operators.includes(input.operator)
+        !this.#connection.operators.includes(input.operator) ||
+        !this.#connection.currencies.some(
+          (currency) =>
+            currency.code === input.currency &&
+            currency.minor_unit_exponent === input.minor_unit_exponent,
+        )
       )
         throw failure();
       const payload = {

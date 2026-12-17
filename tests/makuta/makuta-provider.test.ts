@@ -289,6 +289,75 @@ describe("native MAKUTA adapter", () => {
     );
   });
 
+  it.each([
+    { code: "CDF", minor_unit_exponent: 2 },
+    { code: "USD", minor_unit_exponent: 3 },
+  ])(
+    "reconciles recorded money after creation capabilities renew to %j",
+    async (currency) => {
+      const renewedConnection = {
+        ...connection,
+        approval_reference: "renewed-route-approval",
+        approved_at: now - 30,
+        expires_at: now + 120,
+        currencies: [currency],
+      };
+      const { provider, calls } = fixture(
+        undefined,
+        () => now,
+        account,
+        renewedConnection,
+      );
+      expect(provider.binding).toBe(fixture().provider.binding);
+      expect(() => provider.prepare(input, reference)).toThrow(
+        PaymentNotDispatched,
+      );
+      expect(() =>
+        provider.prepare(
+          {
+            ...input,
+            currency: currency.code,
+            minor_unit_exponent: currency.minor_unit_exponent,
+          },
+          reference,
+        ),
+      ).not.toThrow();
+      expect(calls).toHaveLength(0);
+      expect((await provider.verify(providerId, input, reference)).state).toBe(
+        "paid",
+      );
+      expect(calls).toHaveLength(2);
+      expect(calls[1]!.request.method).toBe("GET");
+      const contradictory = fixture(
+        reply(response({ amount: "9999999999999999.98" })),
+        () => now,
+        account,
+        renewedConnection,
+      );
+      await expect(
+        contradictory.provider.verify(providerId, input, reference),
+      ).rejects.toThrow("Payment provider outcome unknown");
+    },
+  );
+
+  it.each([
+    { currency: "usd" },
+    { minor_unit_exponent: -1 },
+    { minor_unit_exponent: 7 },
+    { minor_unit_exponent: 1.5 },
+    { amount_minor: "0" },
+    { amount_minor: "1.5" },
+  ])(
+    "rejects malformed recorded amounts before verification I/O: %j",
+    async (change) => {
+      const { provider, calls } = fixture();
+      await expect(
+        provider.verify(providerId, { ...input, ...change }, reference),
+      ).rejects.toThrow("Payment provider outcome unknown");
+      expect(calls).toHaveLength(0);
+    },
+  );
+
   it("reconciles numeric monetary lexemes without binary floating-point rounding", async () => {
     const text = JSON.stringify(response())
       .replace('"9999999999999999.99"', "9999999999999999.99")
