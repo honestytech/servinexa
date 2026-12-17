@@ -50,8 +50,7 @@ export function paymentInput(source: unknown): CreatePayment {
     input.minor_unit_exponent > 6 ||
     (input.email !== undefined &&
       (!paymentText(input.email, 254) ||
-        !/^[^\s@]+@[^\s@]+\.[^\s@]+$(?![\s\S])/.test(input.email))) ||
-    (input.operator === "DRC_VISA_CNP" && !input.email)
+        !/^[^\s@]+@[^\s@]+\.[^\s@]+$(?![\s\S])/.test(input.email)))
   )
     throw new ControlRejected(422, "PAYMENT_INPUT_INVALID");
   return structuredClone(input);
@@ -76,6 +75,7 @@ export function paymentMinor(value: unknown, exponent: number): string {
     );
   if (!match) throw new Error("Invalid monetary response");
   let digits = match[1]! + (match[2] ?? "");
+  if (/^0+$/.test(digits)) return "0";
   const shift = exponent + Number(match[3] ?? 0) - (match[2]?.length ?? 0);
   if (Math.abs(shift) > 40) throw new Error("Invalid monetary response");
   if (shift < 0) {

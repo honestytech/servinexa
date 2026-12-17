@@ -421,6 +421,17 @@ export class PostgresPayments implements PaymentStore {
             previous.request_digest !== fingerprint
           )
             throw new ControlRejected(409, "PAYMENT_REQUEST_CONFLICT");
+          if (previous.state === "started") {
+            if (
+              row.check_claim === request &&
+              (row.check_until ?? 0) > this.clock()
+            )
+              throw new ControlRejected(
+                409,
+                "PAYMENT_VERIFICATION_IN_PROGRESS",
+              );
+            throw new ControlRejected(503, "PAYMENT_VERIFICATION_UNAVAILABLE");
+          }
           return {
             replay: true,
             record,

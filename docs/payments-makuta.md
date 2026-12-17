@@ -54,7 +54,9 @@ non-symlink files in private directories.
 Each route requires `uat_no_real_debit_confirmed: true`; native accounts require
 `servinexa_merchant_model_confirmed: true`. These are operator attestations
 backed by actual provider confirmation, not flags to set speculatively.
-Approvals expire within 30 days. Allowed operators must individually support
+Approvals expire within 30 days. Expired or future approval windows block
+provider calls, not API startup or access to existing payment history.
+Allowed operators must individually support
 the requested **DEDUCT** fee arrangement. Do not approve OTP, QR or terminal
 methods that require a customer interaction this integration does not implement.
 
@@ -117,6 +119,10 @@ Calls are bounded to 10/minute and 100/day per application, 1,000 retained
 payments/application and 100 verification attempts/payment. The history endpoint
 returns 25 records/page, scoped accurate totals and authenticated keyset cursors.
 There is no automatic polling or retry worker.
+Replaying a running verification reports that it is still in progress.
+An expired or failed verification reports unavailable; an operator can then
+explicitly confirm a fresh verification request rather than receiving a stale
+payment state as a successful verification result.
 
 ## Merchant-owned API protocol
 

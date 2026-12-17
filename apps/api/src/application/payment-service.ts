@@ -143,9 +143,10 @@ export class PaymentService {
         record.input,
         record.view.provider_reference,
       );
-    } catch {
+    } catch (error) {
       await this.store.finishCreate(scope, record.view.id, "not_sent");
       await this.store.authorize(actor, app);
+      if (error instanceof ControlRejected) throw error;
       throw new ControlRejected(503, "PAYMENT_NOT_DISPATCHED");
     }
     try {

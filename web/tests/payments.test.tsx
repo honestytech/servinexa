@@ -6,7 +6,7 @@ import {
   within,
 } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import type { ControlClient } from "@servinexa/api-client";
+import { ApiError, type ControlClient } from "@servinexa/api-client";
 import type {
   PaymentConnectionView,
   PaymentPage,
@@ -405,9 +405,305 @@ describe("customer UAT payments", () => {
     await screen.findByText("Unknown — reconciliation required");
   });
 
-  it("only sends a transaction candidate through explicitly confirmed manual recovery", async () => {
+  it("allows merchant API card-code payments without email while retaining native card requirements", async () => {
+    const native = fixture();
+    const view = render(
+      <Payments client={native.client} appId="native" admin active />,
+    );
+    await add("1.23");
+    fireEvent.change(screen.getByLabelText("Payment operator"), {
+      target: { value: "DRC_VISA_CNP" },
+    });
+    expect(
+      screen.getByLabelText("Test email (required for card checkout)"),
+    ).toBeRequired();
+    const merchant = fixture({
+      connections: [{ ...connection, mode: "merchant_api" }],
+    });
+    view.rerender(
+      <Payments client={merchant.client} appId="merchant" admin active />,
+    );
+    await add("1.23");
+    fireEvent.change(screen.getByLabelText("Payment operator"), {
+      target: { value: "DRC_VISA_CNP" },
+    });
+    expect(screen.getByLabelText("Test email (optional)")).not.toBeRequired();
+    review();
+    confirm();
+    await waitFor(() => expect(posts(merchant.request)).toHaveLength(1));
+    expect(posts(merchant.request)[0]![1]).toMatchObject({
+      operator: "DRC_VISA_CNP",
+    });
+    expect(posts(merchant.request)[0]![1]).not.toHaveProperty("email");
+  });
+
+  it("unlocks a definitively rejected new reference for editing or cancellation with localized guidance", async () => {
+    const { client, request } = fixture();
+    const normal = request.getMockImplementation()!;
+    let attempts = 0;
+    request.mockImplementation((path, body) => {
+      if (body && ++attempts === 1)
+        return Promise.reject(new ApiError(409, "PAYMENT_REFERENCE_EXISTS"));
+      return normal(path, body);
+    });
+    render(
+      <>
+        <LanguageSwitcher />
+        <Payments client={client} appId="test-app" admin active />
+      </>,
+    );
+    await add("1.23");
+    review();
+    confirm();
+    await screen.findByText(
+      /This business reference already belongs to a payment/,
+    );
+    expect(screen.getByLabelText("Business reference")).toBeEnabled();
+    expect(
+      screen.getByRole("button", { name: "Cancel payment" }),
+    ).toBeEnabled();
+    expect(
+      screen.queryByRole("button", { name: "Reconcile same request" }),
+    ).toBeNull();
+    expect(posts(request)).toHaveLength(1);
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Français — Passer l’interface en français",
+      }),
+    );
+    expect(
+      screen.getByText(/Cette référence métier appartient déjà à un paiement/),
+    ).toBeVisible();
+    fireEvent.change(screen.getByLabelText("Référence métier"), {
+      target: { value: "Different-Order-8" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Examiner le paiement UAT" }),
+    );
+    expect(posts(request)).toHaveLength(1);
+    fireEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: "Confirmer l’appel au prestataire",
+      }),
+    );
+    await waitFor(() => expect(posts(request)).toHaveLength(2));
+    expect(posts(request)[1]![1]).toEqual({
+      ...(posts(request)[0]![1] as object),
+      business_reference: "Different-Order-8",
+    });
+  });
+
+  it("does not unlock an already uncertain create request even if a later response claims a reference conflict", async () => {
+    const { client, request } = fixture();
+    const normal = request.getMockImplementation()!;
+    let attempts = 0;
+    request.mockImplementation((path, body) => {
+      if (body)
+        return Promise.reject(
+          ++attempts === 1
+            ? new TypeError("synthetic transport uncertainty")
+            : new ApiError(409, "PAYMENT_REFERENCE_EXISTS"),
+        );
+      return normal(path, body);
+    });
+    render(<Payments client={client} appId="test-app" admin active />);
+    await add("1.23");
+    review();
+    confirm();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Reconcile same request" }),
+    );
+    confirm();
+    await waitFor(() => expect(posts(request)).toHaveLength(2));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.getByLabelText("Business reference")).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Cancel payment" })).toBeNull();
+    expect(posts(request)[1]).toEqual(posts(request)[0]);
+  });
+
+  it("offers a newly confirmed verification ID after a known terminal verification failure", async () => {
+    const { client, request } = fixture({
+      page: {
+        items: [
+          { ...payment, provider_transaction_id: "known-provider-transaction" },
+        ],
+        total: 1,
+        next_cursor: null,
+      },
+    });
+    const normal = request.getMockImplementation()!;
+    let attempts = 0;
+    request.mockImplementation((path, body) => {
+      if (body && ++attempts === 1)
+        return Promise.reject(
+          new ApiError(503, "PAYMENT_VERIFICATION_UNAVAILABLE"),
+        );
+      return normal(path, body);
+    });
+    render(
+      <>
+        <LanguageSwitcher />
+        <Payments client={client} appId="test-app" admin active />
+      </>,
+    );
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "Verify status with provider · Authored-Order-7",
+      }),
+    );
+    confirm();
+    await screen.findByText(
+      /This verification attempt ended without confirming the outcome/,
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(posts(request)).toHaveLength(1);
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Français — Passer l’interface en français",
+      }),
+    );
+    expect(
+      screen.getByText(
+        /Cette tentative de vérification est terminée sans confirmer le résultat/,
+      ),
+    ).toBeVisible();
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Vérifier le statut auprès du prestataire · Authored-Order-7",
+      }),
+    );
+    expect(posts(request)).toHaveLength(1);
+    fireEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: "Confirmer l’appel au prestataire",
+      }),
+    );
+    await waitFor(() => expect(posts(request)).toHaveLength(2));
+    const first = posts(request)[0]![1] as { request_id: string };
+    const second = posts(request)[1]![1] as { request_id: string };
+    expect(second.request_id).toMatch(/^[a-f0-9]{32}$/);
+    expect(second.request_id).not.toBe(first.request_id);
+  });
+
+  it.each([
+    new ApiError(409, "PAYMENT_VERIFICATION_IN_PROGRESS"),
+    new TypeError("synthetic verification transport uncertainty"),
+  ])(
+    "retains an unresolved verification ID across closing and reopening confirmation (%s)",
+    async (failure) => {
+      const { client, request } = fixture({
+        page: {
+          items: [
+            {
+              ...payment,
+              provider_transaction_id: "known-provider-transaction",
+            },
+          ],
+          total: 1,
+          next_cursor: null,
+        },
+      });
+      const normal = request.getMockImplementation()!;
+      let attempts = 0;
+      request.mockImplementation((path, body) => {
+        if (body && ++attempts === 1) return Promise.reject(failure);
+        return normal(path, body);
+      });
+      render(<Payments client={client} appId="test-app" admin active />);
+      fireEvent.click(
+        await screen.findByRole("button", {
+          name: "Verify status with provider · Authored-Order-7",
+        }),
+      );
+      confirm();
+      await within(screen.getByRole("dialog")).findByText(
+        failure instanceof ApiError
+          ? /This verification is still in progress/
+          : /Outcome uncertain/,
+      );
+      fireEvent.click(
+        within(screen.getByRole("dialog")).getByRole("button", {
+          name: "Cancel",
+        }),
+      );
+      expect(posts(request)).toHaveLength(1);
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: "Verify status with provider · Authored-Order-7",
+        }),
+      );
+      expect(posts(request)).toHaveLength(1);
+      confirm();
+      await waitFor(() => expect(posts(request)).toHaveLength(2));
+      expect(posts(request)[1]).toEqual(posts(request)[0]);
+    },
+  );
+
+  it("requires manual candidate recovery for lost-create IDs and retains that exact candidate on uncertain verification", async () => {
     const { client, request } = fixture({
       page: { items: [payment], total: 1, next_cursor: null },
+    });
+    const normal = request.getMockImplementation()!;
+    let attempts = 0;
+    request.mockImplementation((path, body) => {
+      if (body && ++attempts === 1)
+        return Promise.reject(new TypeError("synthetic uncertain recovery"));
+      return normal(path, body);
+    });
+    render(<Payments client={client} appId="test-app" admin active />);
+    const ordinary = await screen.findByRole("button", {
+      name: "Verify status with provider · Authored-Order-7",
+    });
+    expect(ordinary).toBeDisabled();
+    fireEvent.click(ordinary);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.click(screen.getByText("Manual transaction recovery"));
+    fireEvent.change(
+      screen.getByLabelText("Candidate provider transaction ID"),
+      { target: { value: "recovery-candidate" } },
+    );
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Review manual recovery for Authored-Order-7",
+      }),
+    );
+    expect(posts(request)).toHaveLength(0);
+    confirm();
+    await within(screen.getByRole("dialog")).findByText(/Outcome uncertain/);
+    fireEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: "Cancel",
+      }),
+    );
+    expect(
+      screen.getByLabelText("Candidate provider transaction ID"),
+    ).toBeDisabled();
+    expect(
+      screen.getByLabelText("Candidate provider transaction ID"),
+    ).toHaveValue("recovery-candidate");
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Review manual recovery for Authored-Order-7",
+      }),
+    );
+    expect(posts(request)).toHaveLength(1);
+    confirm();
+    await waitFor(() => expect(posts(request)).toHaveLength(2));
+    expect(posts(request)[1]).toEqual(posts(request)[0]);
+    expect(posts(request)[1]![1]).toMatchObject({
+      provider_transaction_id: "recovery-candidate",
+    });
+  });
+
+  it("only sends a transaction candidate through explicitly confirmed manual recovery", async () => {
+    const { client, request } = fixture({
+      page: {
+        items: [
+          { ...payment, provider_transaction_id: "known-provider-transaction" },
+        ],
+        total: 1,
+        next_cursor: null,
+      },
     });
     render(<Payments client={client} appId="test-app" admin active />);
     fireEvent.click(

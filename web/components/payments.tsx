@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import { makeStyles, tokens } from "@fluentui/react-components";
-import type { ControlClient } from "@servinexa/api-client";
+import { ApiError, type ControlClient } from "@servinexa/api-client";
 import type {
   CreatePayment,
   PaymentAmount,
@@ -159,8 +159,18 @@ function PaymentSession({
   const [busy, setBusy] = useState(false);
   const [draft, setDraft] = useState<Draft>();
   const [confirmation, setConfirmation] = useState<Confirmation>();
+  const [verifications, setVerifications] = useState<
+    Record<string, VerifyPayment>
+  >({});
   const [notice, setNotice] = useState<
-    "uncertain" | "recorded" | "invalid" | "copied" | "copy_failed"
+    | "uncertain"
+    | "recorded"
+    | "invalid"
+    | "copied"
+    | "copy_failed"
+    | "reference_exists"
+    | "verification_unavailable"
+    | "verification_in_progress"
   >();
   const [reload, setReload] = useState(0);
   const generation = useRef(0);
@@ -183,6 +193,7 @@ function PaymentSession({
     setPage(undefined);
     setDraft(undefined);
     setConfirmation(undefined);
+    setVerifications({});
     setNotice(undefined);
     setBusy(false);
     setStatusError(false);
@@ -233,7 +244,7 @@ function PaymentSession({
   useEffect(() => {
     if (draft && !draft.frozen)
       document.getElementById(`${id}-reference`)?.focus();
-  }, [draft?.requestId]);
+  }, [draft?.requestId, draft?.frozen]);
 
   async function history(cursor?: string) {
     if (loading || busy || !paymentPath) return;
@@ -275,12 +286,18 @@ function PaymentSession({
     )
       return;
     const command = confirmation;
+    const alreadyUncertain = !!draft?.frozen;
     const current = generation.current;
     sending.current = true;
     setBusy(true);
     setNotice(undefined);
     if (command.kind === "create")
       setDraft((previous) => previous && { ...previous, frozen: command.body });
+    else
+      setVerifications((previous) => ({
+        ...previous,
+        [command.payment.id]: command.body,
+      }));
     try {
       await client.request<PaymentView>(
         command.kind === "create"
@@ -293,6 +310,12 @@ function PaymentSession({
       const historyCurrent = ++historyGeneration.current;
       setPage(undefined);
       if (command.kind === "create") setDraft(undefined);
+      else
+        setVerifications((previous) => {
+          const next = { ...previous };
+          delete next[command.payment.id];
+          return next;
+        });
       setConfirmation(undefined);
       setNotice("recorded");
       setHistoryError(false);
@@ -308,11 +331,45 @@ function PaymentSession({
       } finally {
         if (historyCurrent === historyGeneration.current) setLoading(false);
       }
-    } catch {
+    } catch (error) {
       if (current === generation.current) {
-        setNotice("uncertain");
-        // Keep this exact operation and body for an explicitly confirmed retry.
-        if (command.kind === "create") setConfirmation(undefined);
+        if (
+          command.kind === "create" &&
+          !alreadyUncertain &&
+          error instanceof ApiError &&
+          error.status === 409 &&
+          error.message === "PAYMENT_REFERENCE_EXISTS"
+        ) {
+          setDraft(
+            (previous) => previous && { ...previous, frozen: undefined },
+          );
+          setConfirmation(undefined);
+          setNotice("reference_exists");
+        } else if (
+          command.kind === "verify" &&
+          error instanceof ApiError &&
+          error.status === 503 &&
+          error.message === "PAYMENT_VERIFICATION_UNAVAILABLE"
+        ) {
+          setVerifications((previous) => {
+            const next = { ...previous };
+            delete next[command.payment.id];
+            return next;
+          });
+          setConfirmation(undefined);
+          setNotice("verification_unavailable");
+        } else {
+          setNotice(
+            command.kind === "verify" &&
+              error instanceof ApiError &&
+              error.status === 409 &&
+              error.message === "PAYMENT_VERIFICATION_IN_PROGRESS"
+              ? "verification_in_progress"
+              : "uncertain",
+          );
+          // Keep this exact operation and body for an explicitly confirmed retry.
+          if (command.kind === "create") setConfirmation(undefined);
+        }
       }
     } finally {
       if (current === generation.current) {
@@ -333,6 +390,18 @@ function PaymentSession({
           "API du marchand (sans identifiants MAKUTA du client)",
         );
   const messages = {
+    reference_exists: text(
+      "This business reference already belongs to a payment. This new request was not sent. Inspect history; edit the reference only for a genuinely different payment, or cancel.",
+      "Cette référence métier appartient déjà à un paiement. Cette nouvelle demande n’a pas été envoyée. Consultez l’historique ; modifiez la référence uniquement pour un paiement réellement différent, ou annulez.",
+    ),
+    verification_unavailable: text(
+      "This verification attempt ended without confirming the outcome. Review verification again to start a new request, then explicitly confirm the next call. Do not recreate the payment.",
+      "Cette tentative de vérification est terminée sans confirmer le résultat. Examinez à nouveau la vérification pour démarrer une nouvelle demande, puis confirmez explicitement le prochain appel. Ne recréez pas le paiement.",
+    ),
+    verification_in_progress: text(
+      "This verification is still in progress. Refresh history or check the same verification request again with confirmation. No provider retry is automatic.",
+      "Cette vérification est toujours en cours. Actualisez l’historique ou contrôlez à nouveau la même demande de vérification après confirmation. Aucun nouvel essai auprès du prestataire n’est automatique.",
+    ),
     uncertain: text(
       "Outcome uncertain. Do not create a replacement payment. Reconcile the same request or verify its history record; no automatic retry occurs.",
       "Résultat incertain. Ne créez pas de paiement de remplacement. Rapprochez la même demande ou vérifiez son historique ; aucun nouvel essai automatique.",
@@ -644,14 +713,21 @@ function PaymentSession({
                     />
                     <Label htmlFor={`${id}-email`}>
                       {text(
-                        "Test email (required for card checkout)",
-                        "E-mail de test (obligatoire pour le paiement par carte)",
+                        connection.mode === "servinexa_makuta"
+                          ? "Test email (required for card checkout)"
+                          : "Test email (optional)",
+                        connection.mode === "servinexa_makuta"
+                          ? "E-mail de test (obligatoire pour le paiement par carte)"
+                          : "E-mail de test (facultatif)",
                       )}
                     </Label>
                     <Input
                       id={`${id}-email`}
                       type="email"
-                      required={draft.operator === "DRC_VISA_CNP"}
+                      required={
+                        connection.mode === "servinexa_makuta" &&
+                        draft.operator === "DRC_VISA_CNP"
+                      }
                       maxLength={254}
                       autoComplete="off"
                       value={draft.email}
@@ -716,7 +792,13 @@ function PaymentSession({
                 <MessageBar
                   role="status"
                   intent={
-                    notice === "uncertain" || notice === "invalid"
+                    [
+                      "uncertain",
+                      "invalid",
+                      "reference_exists",
+                      "verification_unavailable",
+                      "verification_in_progress",
+                    ].includes(notice)
                       ? "warning"
                       : "info"
                   }
@@ -791,13 +873,15 @@ function PaymentSession({
                   payment={payment}
                   route={route(payment.mode)}
                   canCall={!!canCall && !busy && !draft}
+                  verificationRequest={verifications[payment.id]}
                   onCopy={copy}
                   onVerify={(candidate) => {
-                    setNotice(undefined);
+                    const pending = verifications[payment.id];
+                    setNotice(pending ? "uncertain" : undefined);
                     setConfirmation({
                       kind: "verify",
                       payment,
-                      body: {
+                      body: pending ?? {
                         request_id: crypto.randomUUID().replaceAll("-", ""),
                         confirmProviderCalls: true,
                         ...(candidate
@@ -853,9 +937,10 @@ function PaymentSession({
                 <code>{confirmation.body.provider_transaction_id}</code>
               </p>
             )}
-          {notice === "uncertain" && (
+          {(notice === "uncertain" ||
+            notice === "verification_in_progress") && (
             <MessageBar intent="warning" role="status">
-              {messages.uncertain}
+              {messages[notice]}
             </MessageBar>
           )}
           <div className={styles.actions}>
@@ -888,12 +973,14 @@ function PaymentRecord({
   payment,
   route,
   canCall,
+  verificationRequest,
   onCopy,
   onVerify,
 }: {
   payment: PaymentView;
   route: string;
   canCall: boolean;
+  verificationRequest?: VerifyPayment;
   onCopy: (value: string) => Promise<void>;
   onVerify: (candidate?: string) => void;
 }) {
@@ -902,6 +989,9 @@ function PaymentRecord({
   const fr = language === "fr";
   const text = (en: string, french: string) => (fr ? french : en);
   const [candidate, setCandidate] = useState("");
+  const recoveryCandidate = verificationRequest
+    ? (verificationRequest.provider_transaction_id ?? "")
+    : candidate;
   const id = useId();
   const state = {
     unknown: text(
@@ -964,7 +1054,7 @@ function PaymentRecord({
         )}
         <Button
           type="button"
-          disabled={!canCall}
+          disabled={!canCall || !payment.provider_transaction_id}
           onClick={() => onVerify()}
           aria-label={`${text("Verify status with provider", "Vérifier le statut auprès du prestataire")} · ${payment.business_reference}`}
         >
@@ -974,6 +1064,22 @@ function PaymentRecord({
           )}
         </Button>
       </div>
+      {!payment.provider_transaction_id && (
+        <p>
+          {text(
+            "No provider transaction ID is recorded. Ordinary verification is unavailable; use manual transaction recovery with an independently obtained candidate ID.",
+            "Aucun identifiant de transaction du prestataire n’est enregistré. La vérification ordinaire est indisponible ; utilisez la récupération manuelle avec un identifiant candidat obtenu indépendamment.",
+          )}
+        </p>
+      )}
+      {verificationRequest && (
+        <p>
+          {text(
+            "An unresolved verification request is retained. Reviewing verification reuses its exact request ID and candidate until its outcome is known.",
+            "Une demande de vérification non résolue est conservée. Examiner la vérification réutilise exactement son identifiant et son candidat jusqu’à ce que son résultat soit connu.",
+          )}
+        </p>
+      )}
       <details>
         <summary>
           {text(
@@ -995,17 +1101,18 @@ function PaymentRecord({
         </Label>
         <Input
           id={`${id}-candidate`}
-          disabled={!canCall}
+          disabled={!canCall || !!verificationRequest}
           maxLength={128}
-          value={candidate}
+          value={recoveryCandidate}
           onChange={(event) => setCandidate(event.target.value)}
         />
         <Button
           type="button"
           disabled={
-            !canCall || !/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/.test(candidate)
+            !canCall ||
+            !/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/.test(recoveryCandidate)
           }
-          onClick={() => onVerify(candidate)}
+          onClick={() => onVerify(recoveryCandidate)}
           aria-label={`${text("Review manual recovery for", "Examiner la récupération manuelle pour")} ${payment.business_reference}`}
         >
           {text("Review manual recovery", "Examiner la récupération manuelle")}

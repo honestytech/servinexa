@@ -59,18 +59,19 @@ const pageOf = (items: unknown[]) => ({
   offset: 0,
 });
 
-async function open(page: Page, role = "admin") {
+async function open(page: Page, role = "admin", environment = "sandbox") {
   const writes: string[] = [];
+  const paymentReads: string[] = [];
+  const application = { ...app, environment };
   await page.route("https://**", (route) => route.abort());
   await page.route("**/backend/admin/api/auth/config", (route) =>
     route.fulfill({ json: { configured: false, development: true } }),
   );
   await page.route("**/servinexa-api/control/api/**", async (route) => {
-    const path = new URL(route.request().url()).pathname.replace(
-      "/servinexa-api/control/api",
-      "",
-    );
+    const url = new URL(route.request().url());
+    const path = url.pathname.replace("/servinexa-api/control/api", "");
     if (route.request().method() !== "GET") writes.push(path);
+    else if (path.startsWith("/payments/")) paymentReads.push(path);
     let response: unknown;
     if (path === "/platform/me")
       response = { role, actor_id: "synthetic-user", tenant_id: app.tenant_id };
@@ -79,7 +80,7 @@ async function open(page: Page, role = "admin") {
         profile: { name: "Synthetic workspace", country: "CD" },
         revision: 1,
         status: "approved",
-        production_configured: false,
+        production_configured: environment === "production",
         production_allowed: false,
         documents_configured: false,
         requirements: [],
@@ -87,8 +88,13 @@ async function open(page: Page, role = "admin") {
         members: [],
         review_due_at: null,
       };
-    else if (path === "/studio/apps") response = pageOf([app]);
-    else if (path === `/studio/apps/${app.id}`) response = app;
+    else if (path === "/studio/apps")
+      response = pageOf(
+        url.searchParams.get("environment") === environment
+          ? [application]
+          : [],
+      );
+    else if (path === `/studio/apps/${app.id}`) response = application;
     else if (path.endsWith("/versions"))
       response = pageOf([
         {
@@ -113,7 +119,7 @@ async function open(page: Page, role = "admin") {
             id: "d".repeat(32),
             name: "Synthetic merchant API",
             mode: "merchant_api",
-            operators: ["Merchant_Authored_Route"],
+            operators: ["Merchant_Authored_Route", "DRC_VISA_CNP"],
           },
         ],
       };
@@ -133,6 +139,10 @@ async function open(page: Page, role = "admin") {
   await page
     .getByRole("button", { name: "Connect workspace", exact: true })
     .click();
+  if (environment === "production")
+    await page
+      .getByRole("combobox", { name: "Environment", exact: true })
+      .selectOption("production");
   await page
     .getByRole("button", { name: "Open workspace for Synthetic UAT app" })
     .click();
@@ -148,10 +158,11 @@ async function open(page: Page, role = "admin") {
   const panel = page.getByRole("region", {
     name: /^(Payments · UAT \/ test only|Paiements · UAT \/ test uniquement)$/,
   });
-  await expect(
-    panel.getByRole("article", { name: "UAT payment Synthetic-UAT-Order" }),
-  ).toBeVisible();
-  return { panel, writes };
+  if (environment === "sandbox")
+    await expect(
+      panel.getByRole("article", { name: "UAT payment Synthetic-UAT-Order" }),
+    ).toBeVisible();
+  return { panel, writes, paymentReads };
 }
 
 async function audit(page: Page, panel: Locator) {
@@ -181,6 +192,27 @@ test("UAT payment form, confirmation and merchant labels are accessible in Engli
 }) => {
   const { panel, writes } = await open(page);
   await expect(panel.getByText("Total recorded payments: 5")).toBeVisible();
+  await expect(
+    panel.getByRole("button", {
+      name: "Verify status with provider · Synthetic-UAT-Order",
+      exact: true,
+    }),
+  ).toBeDisabled();
+  await panel.getByText("Manual transaction recovery", { exact: true }).click();
+  await expect(
+    panel.getByLabel("Candidate provider transaction ID", { exact: true }),
+  ).toBeEnabled();
+  await panel
+    .getByLabel("Candidate provider transaction ID", { exact: true })
+    .fill("independently-obtained-candidate");
+  await panel
+    .getByRole("button", {
+      name: "Review manual recovery for Synthetic-UAT-Order",
+      exact: true,
+    })
+    .click();
+  await audit(page, page.getByRole("dialog"));
+  await page.keyboard.press("Escape");
   await audit(page, panel);
   await panel
     .getByRole("button", { name: "Add UAT payment", exact: true })
@@ -249,6 +281,34 @@ test("UAT payment form, confirmation and merchant labels are accessible in Engli
   await expect(
     panel.getByRole("option", { name: "Merchant_Authored_Route", exact: true }),
   ).toHaveAttribute("value", "Merchant_Authored_Route");
+  await panel
+    .getByLabel("Opérateur de paiement", { exact: true })
+    .selectOption("DRC_VISA_CNP");
+  await expect(
+    panel.getByLabel("E-mail de test (facultatif)", { exact: true }),
+  ).not.toHaveAttribute("required", "");
+  await panel
+    .getByLabel("Référence métier", { exact: true })
+    .fill("Synthetic-Merchant-Card");
+  await panel
+    .getByLabel("Montant (décimal, sans séparateur de milliers)", {
+      exact: true,
+    })
+    .fill("1,23");
+  await panel
+    .getByLabel("Téléphone de test (ni numéro de carte / PAN ni code PIN)", {
+      exact: true,
+    })
+    .fill("+15555550123");
+  await panel
+    .getByLabel("Motif du paiement", { exact: true })
+    .fill("Synthetic merchant test");
+  await panel
+    .getByRole("button", { name: "Examiner le paiement UAT", exact: true })
+    .click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await audit(page, page.getByRole("dialog"));
+  await page.keyboard.press("Escape");
   const targets = await panel
     .locator("button:visible, select:visible, input:visible, summary:visible")
     .evaluateAll((elements) =>
@@ -281,6 +341,19 @@ test("UAT payment form, confirmation and merchant labels are accessible in Engli
   );
   await page.emulateMedia({ forcedColors: "active" });
   await audit(page, panel);
+  expect(writes).toEqual([]);
+});
+
+test("Production never mounts or loads the Sandbox-only UAT payments panel", async ({
+  page,
+}) => {
+  const { panel, writes, paymentReads } = await open(
+    page,
+    "admin",
+    "production",
+  );
+  await expect(panel).toHaveCount(0);
+  expect(paymentReads).toEqual([]);
   expect(writes).toEqual([]);
 });
 

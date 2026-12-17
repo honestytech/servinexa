@@ -104,15 +104,22 @@ export class MerchantPaymentProvider implements PaymentProvider {
     id?: string,
     body: Uint8Array = Buffer.alloc(0),
   ) {
-    this.approved();
-    if (id !== undefined && !paymentOpaque(id))
-      throw new Error("Invalid payment identifier");
+    const url =
+      this.#connection.endpoint +
+      (id === undefined ? "" : "/" + encodeURIComponent(id));
+    try {
+      this.approved();
+      if (id !== undefined && !paymentOpaque(id))
+        throw new Error("Invalid payment identifier");
+      this.#policy.approve(url);
+    } catch (error) {
+      if (method === "POST") throw new PaymentNotDispatched();
+      throw error;
+    }
     const response = await this.transport.request(
       this.#policy,
       {
-        url:
-          this.#connection.endpoint +
-          (id === undefined ? "" : "/" + encodeURIComponent(id)),
+        url,
         method,
         headers: {
           authorization: "Bearer " + this.#secret,
@@ -167,9 +174,9 @@ export class MerchantPaymentProvider implements PaymentProvider {
     reference: string,
     authorize: () => Promise<void>,
   ) {
-    if (!prepared.body.equals(this.prepare(input, reference).body))
-      throw new Error("Payment request changed");
     try {
+      if (!prepared.body.equals(this.prepare(input, reference).body))
+        throw new Error("Payment request changed");
       await authorize();
     } catch {
       throw new PaymentNotDispatched();

@@ -7,6 +7,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { channel } from "node:diagnostics_channel";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CreatePayment } from "@servinexa/contracts";
 import { MerchantPaymentProvider } from "../../apps/api/src/infrastructure/merchant-payment-provider.js";
@@ -20,6 +21,7 @@ import {
   paymentDecimal,
   paymentInput,
   paymentMinor,
+  PaymentNotDispatched,
 } from "../../apps/api/src/application/payments.js";
 import type { PinnedTransport } from "../../apps/api/src/infrastructure/http-egress.js";
 
@@ -155,6 +157,60 @@ describe("merchant-owned API payment route", () => {
       expect(request).toHaveBeenCalledTimes(1);
     },
   );
+  it("allows merchant-defined operators to omit email, including a native-looking identifier", async () => {
+    const request = vi.fn(async () => reply());
+    const merchantInput = paymentInput({
+      ...input(),
+      operator: "DRC_VISA_CNP",
+    });
+    const provider = new MerchantPaymentProvider(
+      { ...route, operators: ["DRC_VISA_CNP"] },
+      () => 1100,
+      { request },
+    );
+    const prepared = provider.prepare(merchantInput, "reference");
+    expect(JSON.parse(prepared.body.toString())).not.toHaveProperty("email");
+    await expect(
+      provider.create(prepared, merchantInput, "reference", async () => {}),
+    ).resolves.toMatchObject({ state: "pending" });
+  });
+  it.each(["before_create", "after_authorize"])(
+    "proves no dispatch when approval expires %s",
+    async (phase) => {
+      let now = 1100;
+      const request = vi.fn(async () => reply());
+      const provider = new MerchantPaymentProvider(route, () => now, {
+        request,
+      });
+      const prepared = provider.prepare(input(), "reference");
+      if (phase === "before_create") now = route.expires_at;
+      await expect(
+        provider.create(prepared, input(), "reference", async () => {
+          now = route.expires_at;
+        }),
+      ).rejects.toBeInstanceOf(PaymentNotDispatched);
+      expect(request).not.toHaveBeenCalled();
+    },
+  );
+  it("proves no dispatch when a private-transport preflight is rejected", async () => {
+    const request = vi.fn(async () => reply());
+    const provider = new MerchantPaymentProvider(route, () => 1100, {
+      request,
+    });
+    const prepared = provider.prepare(input(), "reference");
+    const instrument = channel("http.client.request.start"),
+      subscriber = () => {};
+    try {
+      await expect(
+        provider.create(prepared, input(), "reference", async () => {
+          instrument.subscribe(subscriber);
+        }),
+      ).rejects.toBeInstanceOf(PaymentNotDispatched);
+      expect(request).not.toHaveBeenCalled();
+    } finally {
+      instrument.unsubscribe(subscriber);
+    }
+  });
   it("does not retry unknown writes or dispatch after authorization expiry", async () => {
     const request = vi.fn(async () => {
       throw new Error("synthetic transport timeout");
@@ -169,7 +225,7 @@ describe("merchant-owned API payment route", () => {
         "reference",
         async () => {},
       ),
-    ).rejects.toThrow();
+    ).rejects.not.toBeInstanceOf(PaymentNotDispatched);
     expect(request).toHaveBeenCalledTimes(1);
     request.mockClear();
     await expect(
@@ -265,6 +321,12 @@ describe("disabled-by-default, operator-approved UAT configuration", () => {
   });
 });
 describe("generic exact monetary inputs", () => {
+  it.each(["0e-8", "0.0000e-20", "0e99"])(
+    "accepts an exact zero fee %s",
+    (source) => {
+      expect(paymentMinor(source, 2)).toBe("0");
+    },
+  );
   it.each([
     ["1", 2, "0.01"],
     ["999999999999999999", 2, "9999999999999999.99"],
@@ -278,7 +340,7 @@ describe("generic exact monetary inputs", () => {
       expect(paymentMinor(expected, minor_unit_exponent)).toBe(amount_minor);
     },
   );
-  it.each(["-1", "1.001", "0.00001", "9999999999999999999"])(
+  it.each(["-1", "1.001", "0.00001", "1e-8", "9999999999999999999"])(
     "rejects nonrepresentable amounts: %s",
     (source) => {
       expect(() => paymentMinor(source, 2)).toThrow();

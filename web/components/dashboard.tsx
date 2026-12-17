@@ -2461,12 +2461,14 @@ export default function Dashboard({
                         />
                       }
                     />
-                    <Payments
-                      client={api.control}
-                      appId={application.id}
-                      admin={identity?.role === "admin" && editable && !busy}
-                      active={page === "integrations"}
-                    />
+                    {environment === "sandbox" && (
+                      <Payments
+                        client={api.control}
+                        appId={application.id}
+                        admin={identity?.role === "admin" && editable && !busy}
+                        active={page === "integrations"}
+                      />
+                    )}
                   </section>
                 ) : api instanceof ControlWorkspace ? null : (
                   <IntegrationsEditor

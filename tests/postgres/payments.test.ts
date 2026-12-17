@@ -11,6 +11,7 @@ import {
   vi,
 } from "vitest";
 import type { ControlIdentity, CreatePayment } from "@servinexa/contracts";
+import { ControlRejected } from "../../apps/api/src/application/control-policy.js";
 import {
   PaymentService,
   type RegisteredPaymentRoute,
@@ -126,10 +127,12 @@ describe("owned durable payment journal", () => {
         await authorize();
         return created();
       }),
-      verify: vi.fn<PaymentProvider["verify"]>(async (transaction, _input, _reference, authorize) => {
-        await authorize();
-        return { ...created(), id: transaction, state: "paid" };
-      }),
+      verify: vi.fn<PaymentProvider["verify"]>(
+        async (transaction, _input, _reference, authorize) => {
+          await authorize();
+          return { ...created(), id: transaction, state: "paid" };
+        },
+      ),
     };
     route = {
       tenant_id: "owned",
@@ -414,6 +417,88 @@ describe("owned durable payment journal", () => {
     await expect(
       service.create(developer(), app, connection, input()),
     ).rejects.toMatchObject({ code: "PAYMENT_TEST_LIMIT" });
+  });
+  it("reports a running verification replay as in progress, not successful", async () => {
+    const payment = await service.create(developer(), app, connection, input());
+    let release!: () => void, entered!: () => void;
+    const waiting = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const started = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    vi.mocked(provider.verify).mockImplementationOnce(
+      async (transaction, _input, _reference, authorize) => {
+        await authorize();
+        entered();
+        await waiting;
+        return { ...created(), id: transaction, state: "paid" };
+      },
+    );
+    const request = { request_id: id(), confirmProviderCalls: true };
+    const first = service.verify(
+      developer(),
+      app,
+      connection,
+      payment.id,
+      request,
+    );
+    await started;
+    try {
+      await expect(
+        service.verify(developer(), app, connection, payment.id, request),
+      ).rejects.toMatchObject({
+        status: 409,
+        code: "PAYMENT_VERIFICATION_IN_PROGRESS",
+      });
+      expect(provider.verify).toHaveBeenCalledTimes(1);
+    } finally {
+      release();
+      await first;
+    }
+    expect(
+      (await service.verify(developer(), app, connection, payment.id, request))
+        .state,
+    ).toBe("paid");
+    expect(provider.verify).toHaveBeenCalledTimes(1);
+  });
+  it("reports a crashed verification as unavailable after its lease and allows a fresh confirmed read", async () => {
+    const payment = await service.create(developer(), app, connection, input());
+    const request = { request_id: id(), confirmProviderCalls: true };
+    await store.claimCheck(
+      { actor: developer(), application_id: app, route },
+      payment.id,
+      request.request_id,
+    );
+    now += 31;
+    await expect(
+      service.verify(developer(), app, connection, payment.id, request),
+    ).rejects.toMatchObject({
+      status: 503,
+      code: "PAYMENT_VERIFICATION_UNAVAILABLE",
+    });
+    expect(provider.verify).not.toHaveBeenCalled();
+    expect(
+      (
+        await service.verify(developer(), app, connection, payment.id, {
+          ...request,
+          request_id: id(),
+        })
+      ).state,
+    ).toBe("paid");
+    expect(provider.verify).toHaveBeenCalledTimes(1);
+  });
+  it("retains a provider-specific preparation validation error without dispatching", async () => {
+    vi.mocked(provider.prepare).mockImplementationOnce(() => {
+      throw new ControlRejected(422, "PAYMENT_INPUT_INVALID");
+    });
+    await expect(
+      service.create(developer(), app, connection, input()),
+    ).rejects.toMatchObject({ status: 422, code: "PAYMENT_INPUT_INVALID" });
+    expect(provider.create).not.toHaveBeenCalled();
+    expect(
+      (await service.page(developer(), app, connection)).items[0]?.state,
+    ).toBe("not_sent");
   });
   it("scopes stable keyset pagination and keeps the original schema/key identity", async () => {
     for (let n = 0; n < 27; n++) {

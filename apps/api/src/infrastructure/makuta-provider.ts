@@ -13,10 +13,12 @@ import {
   paymentInput,
   paymentMinor,
   paymentOpaque,
+  paymentText,
   type PaymentProvider,
   type PreparedPayment,
   type ProviderPayment,
 } from "../application/payments.js";
+import { ControlRejected } from "../application/control-policy.js";
 import {
   makutaConfiguration,
   protectedPaymentFile,
@@ -57,6 +59,8 @@ const OPERATORS = new Set([
 const failure = () => new Error("Payment provider outcome unknown");
 const digest = (value: string | Buffer) =>
   createHash("sha256").update(value).digest("hex");
+const oauthCredential = (value: string) =>
+  new URLSearchParams({ value }).toString().slice("value=".length);
 
 export class MakutaProvider implements PaymentProvider {
   readonly realm = "makuta.uat";
@@ -115,9 +119,8 @@ export class MakutaProvider implements PaymentProvider {
       this.#secret = protectedPaymentFile(
         account.client_secret_file,
         4096,
-      ).trim();
-      if (!/^[\x21-\x7e]{1,2048}$(?![\s\S])/.test(this.#secret))
-        throw failure();
+      ).replace(/\r?\n$/, "");
+      if (!paymentText(this.#secret, 2048)) throw failure();
       const pem = protectedPaymentFile(account.private_key_file).trim();
       if (
         !/^-----BEGIN PRIVATE KEY-----\r?\n[A-Za-z0-9+/=\r\n]+\r?\n-----END PRIVATE KEY-----$(?![\s\S])/.test(
@@ -149,7 +152,6 @@ export class MakutaProvider implements PaymentProvider {
           digest(publicKey),
         ]),
       );
-      this.#current();
       Object.freeze(this);
     } catch {
       throw new Error("Invalid MAKUTA provider configuration");
@@ -181,6 +183,8 @@ export class MakutaProvider implements PaymentProvider {
   }
 
   prepare(input: CreatePayment, reference: string): PreparedPayment {
+    if (input?.operator === "DRC_VISA_CNP" && !input.email)
+      throw new ControlRejected(422, "PAYMENT_INPUT_INVALID");
     try {
       this.#current();
       paymentInput(input);
@@ -222,6 +226,7 @@ export class MakutaProvider implements PaymentProvider {
     signal: AbortSignal,
     statuses: readonly number[],
     limit = 65536,
+    onDispatch?: () => void,
   ): Promise<Record<string, unknown>> {
     assertPrivateTransport();
     this.#current();
@@ -230,11 +235,13 @@ export class MakutaProvider implements PaymentProvider {
     let abort = () => {};
     let response: HttpReply;
     try {
+      const deadline = new Promise<never>((_resolve, reject) => {
+        abort = () => reject(failure());
+        signal.addEventListener("abort", abort, { once: true });
+      });
+      onDispatch?.();
       response = await Promise.race([
-        new Promise<never>((_resolve, reject) => {
-          abort = () => reject(failure());
-          signal.addEventListener("abort", abort, { once: true });
-        }),
+        deadline,
         this.#transport.request(
           policy,
           request,
@@ -271,9 +278,11 @@ export class MakutaProvider implements PaymentProvider {
         headers: {
           authorization:
             "Basic " +
-            Buffer.from(this.#account.client_id + ":" + this.#secret).toString(
-              "base64",
-            ),
+            Buffer.from(
+              oauthCredential(this.#account.client_id) +
+                ":" +
+                oauthCredential(this.#secret),
+            ).toString("base64"),
           "content-type": "application/x-www-form-urlencoded",
           accept: "application/json",
           "cache-control": "no-store",
@@ -384,7 +393,6 @@ export class MakutaProvider implements PaymentProvider {
       await authorize?.();
       this.#current();
       controller.signal.throwIfAborted();
-      dispatched = true;
       return this.#response(
         await this.#request(
           this.#gateway,
@@ -396,6 +404,10 @@ export class MakutaProvider implements PaymentProvider {
           },
           controller.signal,
           [200, 201],
+          65536,
+          () => {
+            dispatched = true;
+          },
         ),
         input,
         reference,

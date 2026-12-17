@@ -14,8 +14,10 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join, resolve } from "node:path";
+import { channel } from "node:diagnostics_channel";
 import type { CreatePayment } from "@servinexa/contracts";
 import { PaymentNotDispatched } from "../../apps/api/src/application/payments.js";
+import { ControlRejected } from "../../apps/api/src/application/control-policy.js";
 import type {
   MakutaAccount,
   PaymentConnection,
@@ -239,6 +241,22 @@ describe("native MAKUTA adapter", () => {
     },
   );
 
+  it("form-encodes each OAuth Basic credential without altering credential spaces or Unicode", async () => {
+    const specialSecretFile = join(directory, "special-oauth-secret");
+    writeFileSync(specialSecretFile, " secret +%密碼: \n", { mode: 0o600 });
+    const { provider, calls } = fixture(undefined, () => now, {
+      ...account,
+      client_id: "client +%é",
+      client_secret_file: specialSecretFile,
+    });
+    await provider.create(provider.prepare(input, reference), input, reference);
+    const authorization = calls[0]!.request.headers.authorization!;
+    expect(authorization.startsWith("Basic ")).toBe(true);
+    expect(
+      Buffer.from(authorization.slice("Basic ".length), "base64").toString(),
+    ).toBe("client+%2B%25%C3%A9:+secret+%2B%25%E5%AF%86%E7%A2%BC%3A+");
+  });
+
   it("binds the fixed endpoint profile and rejects arbitrary endpoint profiles", () => {
     const defaultProvider = fixture().provider;
     const dedicated = fixture(undefined, () => now, {
@@ -399,7 +417,6 @@ describe("native MAKUTA adapter", () => {
       { operator: "DRC_AIRTEL_MONEY" },
       { currency: "CDF" },
       { minor_unit_exponent: 3 },
-      { operator: "DRC_VISA_CNP" },
     ])
       expect(() =>
         provider.prepare({ ...input, ...change }, reference),
@@ -410,9 +427,71 @@ describe("native MAKUTA adapter", () => {
       provider.create(prepared, input, reference),
     ).rejects.toBeInstanceOf(PaymentNotDispatched);
     expect(calls).toHaveLength(0);
-    expect(() => fixture(undefined, () => now - 61)).toThrow(
-      "Invalid MAKUTA provider configuration",
+  });
+
+  it.each([now - 61, now + 60])(
+    "loads structurally valid providers outside approval windows (%s), but blocks calls",
+    async (time) => {
+      const clock = vi.fn(() => time);
+      const { provider, calls } = fixture(undefined, clock);
+      expect(clock).not.toHaveBeenCalled();
+      expect(() => provider.prepare(input, reference)).toThrow(
+        PaymentNotDispatched,
+      );
+      await expect(
+        provider.verify(providerId, input, reference),
+      ).rejects.toThrow("Payment provider outcome unknown");
+      expect(calls).toHaveLength(0);
+    },
+  );
+
+  it("requires email specifically for native Visa CNP preparation", () => {
+    const { provider, calls } = fixture();
+    const cnp = { ...input, operator: "DRC_VISA_CNP" };
+    let rejection: unknown;
+    try {
+      provider.prepare(cnp, reference);
+    } catch (error) {
+      rejection = error;
+    }
+    expect(rejection).toBeInstanceOf(ControlRejected);
+    expect(rejection).toMatchObject({
+      status: 422,
+      code: "PAYMENT_INPUT_INVALID",
+    });
+    const prepared = provider.prepare(
+      { ...cnp, email: "synthetic@example.test" },
+      reference,
     );
+    expect(JSON.parse(prepared.body.toString())).toMatchObject({
+      operator: "DRC_VISA_CNP",
+      email: "synthetic@example.test",
+    });
+    expect(calls).toHaveLength(0);
+  });
+
+  it("keeps local financial preflight rejection provably not dispatched", async () => {
+    const { provider, calls } = fixture();
+    const instrumentation = channel("http.client.request.start");
+    const subscriber = () => {};
+    try {
+      await expect(
+        provider.create(
+          provider.prepare(input, reference),
+          input,
+          reference,
+          async () => {
+            instrumentation.subscribe(subscriber);
+          },
+        ),
+      ).rejects.toBeInstanceOf(PaymentNotDispatched);
+      expect(calls).toHaveLength(1);
+      expect(calls[0]!.request.url).toBe(
+        "https://auth-dev-pg.makuta.cash/oauth2/token",
+      );
+    } finally {
+      instrumentation.unsubscribe(subscriber);
+    }
   });
 
   it("checks expiry again after OAuth and rejects tampered prepared bytes", async () => {
