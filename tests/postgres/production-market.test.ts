@@ -41,6 +41,8 @@ import { PostgresNativeWhatsAppStore } from "../../apps/api/src/infrastructure/n
 import { controlSystem } from "../control/support.js";
 import { CONTROL_TOKENS } from "../control/fixture-data.js";
 import { metaWebhookBody, metaWebhookFixture, metaWebhookSignature } from "../fixtures/meta-webhook.js";
+import { ControlRejected } from "../../apps/api/src/application/control-policy.js";
+import { metaCommerceMessage } from "../../apps/api/src/application/meta-commerce.js";
 
 describe("owned PostgreSQL workspace market and managed Production integration", () => {
   let fixture: Awaited<ReturnType<typeof controlSystem>>;
@@ -304,7 +306,8 @@ describe("owned PostgreSQL workspace market and managed Production integration",
     graph_version: "v27.0", graph_addresses: ["157.240.1.1"], locale: "en",
     integrations: [], grants: [], secrets: [],
   });
-  function makeStatic(connections: MetaWorkflowConnection[], catalog: CommercialMarketPolicyCatalog, enabled = true) {
+  function makeStatic(connections: MetaWorkflowConnection[], catalog: CommercialMarketPolicyCatalog, enabled = true,
+    billingAdmission?: ProductionService["billingAdmission"]) {
     const identity = system.control.options.identity as CustomerControlIdentity;
     const authority = new PostgresProductionGrantAuthority({
       pool: fixture.pool, catalog, clock: () => time, staticConnections: connections, staticAppSlot: webhook.appSlot,
@@ -316,7 +319,7 @@ describe("owned PostgreSQL workspace market and managed Production integration",
     );
     const base = system.production;
     const production = new ProductionService(
-      base.repository, () => time, base.requirements, base.validateActor, base.billingAdmission, base.isCredential,
+      base.repository, () => time, base.requirements, base.validateActor, billingAdmission ?? base.billingAdmission, base.isCredential,
       enabled ? scopedProductionAdmission(grants, base.repository as PostgresProductionRepository,
         (actor, client) => identity.revalidate(actor, client), undefined,
         {appSlot: webhook.appSlot, connections, catalog}) : undefined,
@@ -331,6 +334,74 @@ describe("owned PostgreSQL workspace market and managed Production integration",
     worker = makeWorker(fixture.pool, production);
     return production;
   }
+  it("keeps authored native node IDs after an approved phone-verification projection", async () => {
+    await approved();
+    const item = await candidate();
+    await system.production.change(operator,"default",{
+      revision:0,state:"active",reason:"Owned legacy publication approval",
+      evidence_ref:"synthetic-legacy-decision",expires_at:now+300,
+      grants:[{binding_id:item.target.binding_id,version_id:item.target.publication_id}],
+    });
+    const connection=staticConnection(item);
+    const catalog=config.commercialPolicies!.marketCatalog!.forAssignment!(
+      {tenant_id:"default",application_id:item.target.application_id,environment:"production"},"owned-market");
+    makeStatic([connection],catalog);
+    await receive(item);
+    const first=await worker.runOnce();
+    expect(first,JSON.stringify((await fixture.pool.query("SELECT state,code,input_configuration_digest FROM servinexa_meta_workflow_queue")).rows))
+      .toMatchObject({processed:1,accepted:1});
+    await fixture.pool.query(
+      `UPDATE connect_channel_sessions SET document=jsonb_set(document::jsonb,'{phone_verification}',$2::jsonb)::text
+       WHERE application_id=$1`,
+      [item.target.application_id,JSON.stringify({request:"owned-already-verified",revision:1,step:"approved",
+        expires_at:time+300,attempts:0})],
+    );
+    await receive(item,"1");
+    expect(await worker.runOnce()).toMatchObject({processed:1,accepted:1});
+    const session=JSON.parse((await fixture.pool.query(
+      "SELECT document FROM connect_channel_sessions WHERE application_id=$1",[item.target.application_id],
+    )).rows[0].document);
+    expect(session.last.node_id).toBe("end");
+    expect(metaCommerceMessage({catalog_id:"12345",accept_order_requests:true,presentations:{end:{type:"catalog"}}},
+      session.last,"en",()=>"" )).toMatchObject({type:"interactive",interactive:{type:"catalog_message"}});
+  });
+  it("admits carts on an existing conversation after billing admission closes but rejects a new peer", async () => {
+    await approved();
+    const item=await candidate();
+    await system.production.change(operator,"default",{
+      revision:0,state:"active",reason:"Owned legacy publication approval",
+      evidence_ref:"synthetic-legacy-decision",expires_at:now+300,
+      grants:[{binding_id:item.target.binding_id,version_id:item.target.publication_id}],
+    });
+    const connection=staticConnection(item);
+    connection.commerce={catalog_id:"12345",accept_order_requests:true,presentations:{}};
+    let allowNew=true;
+    const billing=vi.fn(async()=>{if(!allowNew)throw new ControlRejected(403,"BILLING_ADMISSION_CLOSED");});
+    const catalog=config.commercialPolicies!.marketCatalog!.forAssignment!(
+      {tenant_id:"default",application_id:item.target.application_id,environment:"production"},"owned-market");
+    makeStatic([connection],catalog,true,billing);
+    await receive(item);
+    const first=await worker.runOnce();
+    expect(first,JSON.stringify((await fixture.pool.query("SELECT state,code,input_configuration_digest FROM servinexa_meta_workflow_queue")).rows))
+      .toMatchObject({processed:1,accepted:1});
+    expect(billing).toHaveBeenCalledOnce();
+    allowNew=false;
+    const cart=async(peer:string)=>{
+      const value=JSON.parse(metaWebhookBody([item.account],{id:"owned-cart-"+ ++message}).toString());
+      Object.assign(value.entry[0].changes[0].value.messages[0],{type:"order",from:peer,timestamp:String(time),
+        order:{catalog_id:"12345",product_items:[{product_retailer_id:"dress-red-M",quantity:1,item_price:"19.99",currency:"USD"}]}});
+      const bytes=Buffer.from(JSON.stringify(value));
+      await ingress.receive(metaWebhookSignature(webhook,bytes),bytes);
+    };
+    await cart("15550000123");
+    expect(await worker.runOnce()).toMatchObject({processed:1,accepted:1});
+    expect(await count("servinexa_meta_commerce_requests")).toBe(1);
+    expect(billing).toHaveBeenCalledOnce();
+    await cart("15550000999");
+    expect(await worker.runOnce()).toMatchObject({processed:0,accepted:0});
+    expect(await count("servinexa_meta_commerce_requests")).toBe(1);
+    expect(billing).toHaveBeenCalledTimes(2);
+  });
   async function pauseAt(stage: "enqueue" | "completion") {
     const lock = randomBytes(8).readBigInt64BE().toString();
     const holder = await fixture.pool.connect();

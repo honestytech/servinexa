@@ -17,6 +17,7 @@ import { ControlRejected } from "../application/control-policy.js";
 import type { MetaCartRequest } from "../application/meta-commerce.js";
 import { MetaProtection } from "./meta-graph.js";
 import { verifyCommerceCheckoutSchema } from "./meta-workflow-schema.js";
+import type { ProductionAuthorityRecord } from "../application/production.js";
 
 export type CommerceScope = readonly [
   tenant: string,
@@ -32,6 +33,7 @@ export interface CommerceCheckoutAuthority {
       catalog: string,
       send: (request: CommerceGatewayRequest) => Promise<unknown>,
     ) => Promise<T>,
+    validate: (authority: ProductionAuthorityRecord) => Promise<void>,
   ): Promise<T>;
 }
 type CheckoutRow = {
@@ -167,7 +169,7 @@ export class CommerceCheckouts {
       !/^[a-f0-9]{32}$(?![\s\S])/.test(command.request_id) ||
       !Number.isSafeInteger(command.expected_revision) ||
       command.expected_revision < 0 ||
-      command.expected_revision > 1000
+      command.expected_revision > 2_147_483_645
     )
       throw new ControlRejected(422, "COMMERCE_CONFIRMATION_REQUIRED");
     const gatewayDigest = gatewayIdentity(config, catalog);

@@ -38,6 +38,8 @@ export default function CommerceCheckout({
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(false);
   const generation = useRef(0);
+  const [, refreshExpiration] = useState(0);
+  const expiresAt = view?.snapshot?.expires_at;
   useEffect(() => {
     generation.current++;
     setView(initial);
@@ -47,6 +49,21 @@ export default function CommerceCheckout({
       generation.current++;
     };
   }, [client, root, reference, initial]);
+  useEffect(() => {
+    if (expiresAt === undefined) return;
+    const expiresAtMilliseconds = expiresAt * 1000;
+    let timer: ReturnType<typeof setTimeout>;
+    function schedule() {
+      const remaining = expiresAtMilliseconds - Date.now();
+      if (remaining <= 0) {
+        refreshExpiration((value) => value + 1);
+      } else {
+        timer = setTimeout(schedule, Math.min(remaining, 2_147_483_647));
+      }
+    }
+    schedule();
+    return () => clearTimeout(timer);
+  }, [client, root, reference, initial, expiresAt]);
   async function run(command: CommerceCommand | "reconcile") {
     if (busy || !editable || !enabled) return;
     if (
@@ -113,7 +130,7 @@ export default function CommerceCheckout({
             )}
           </p>
           <p>
-            {t("Checkout expires")}: {date(snapshot.expires_at * 1000)}
+            {t("Checkout expires")}: {date(snapshot.expires_at)}
           </p>
           {expired && <Badge>{t("Checkout expired")}</Badge>}
           <Badge

@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { Pool } from "pg";
+import type { Pool } from "pg";
 import {
   afterAll,
   beforeAll,
@@ -48,6 +48,8 @@ import {
 } from "../../apps/api/src/infrastructure/meta-workflow-worker.js";
 import { MetaProtection } from "../../apps/api/src/infrastructure/meta-graph.js";
 import { MetaCommerce } from "../../apps/api/src/infrastructure/meta-commerce.js";
+import { CommerceGateway } from "../../apps/api/src/infrastructure/commerce-gateway.js";
+import { ControlRejected } from "../../apps/api/src/application/control-policy.js";
 import { MetaCatalogGraphClient,MetaCatalogGraphError } from "../../apps/api/src/infrastructure/meta-catalog-graph.js";
 import {
   PostgresMetaWebhookIngress,
@@ -59,6 +61,7 @@ import {
 } from "../../apps/api/src/infrastructure/meta-workflow-schema.js";
 import {
   createOwnedRetentionCluster,
+  createOwnedRetentionPool,
   type OwnedRetentionCluster,
 } from "./owned-retention-cluster.js";
 import {
@@ -70,6 +73,7 @@ import {
 const id = () => randomBytes(16).toString("hex");
 describe("owned Meta commerce ingress, outbox and customer reads", () => {
   let pool: Pool, cluster: OwnedRetentionCluster;
+  let ownedPool: ReturnType<typeof createOwnedRetentionPool>;
   const key = randomBytes(32),
     clock = () => 1000.25;
   let config: ReturnType<typeof metaWebhookFixture>,
@@ -96,11 +100,12 @@ describe("owned Meta commerce ingress, outbox and customer reads", () => {
   });
   beforeAll(async () => {
     cluster = await createOwnedRetentionCluster();
-    pool = new Pool({
+    ownedPool = createOwnedRetentionPool({
       connectionString: cluster.databaseUrl,
       max: 5,
       connectionTimeoutMillis: 3000,
     });
+    pool = ownedPool.pool;
     for (const file of [
       "apps/api/migrations/demo/0000_baseline.sql",
       "apps/api/migrations/0001_control_plane.sql",
@@ -122,7 +127,7 @@ describe("owned Meta commerce ingress, outbox and customer reads", () => {
     await verifyMetaCommerceSchema(pool);
   });
   afterAll(async () => {
-    await pool?.end();
+    await ownedPool?.close();
     cluster?.close();
   });
   beforeEach(async () => {
@@ -294,6 +299,7 @@ describe("owned Meta commerce ingress, outbox and customer reads", () => {
     messageId: string,
     type = "order",
     change: Record<string, unknown> = {},
+    rawPrice?: string,
   ) {
     const body = JSON.parse(
       metaWebhookBody(config.accounts, { id: messageId }).toString(),
@@ -321,7 +327,8 @@ describe("owned Meta commerce ingress, outbox and customer reads", () => {
         : { text: { body: "hello" } }),
       ...change,
     });
-    const bytes = Buffer.from(JSON.stringify(body));
+    const json = JSON.stringify(body);
+    const bytes = Buffer.from(rawPrice === undefined ? json : json.replace('"19.9900"', rawPrice));
     await ingress.receive(metaWebhookSignature(config, bytes), bytes);
   }
   const receipts = async () =>
@@ -331,6 +338,60 @@ describe("owned Meta commerce ingress, outbox and customer reads", () => {
         [item.provider_connection_id],
       )
     ).rows;
+  it.each([
+    ["0.00001", "0.00001"],
+    ["1e-5", "0.00001"],
+    ["19.9900000000000001", "19.9900000000000001"],
+  ])("preserves numeric price %s through signed ingestion and encrypted durable receipts", async (price, expected) => {
+    await receive("exact-price", "order", {}, price);
+    expect(await worker.runOnce()).toMatchObject({ processed: 1, accepted: 1 });
+    const page = await service.requests(actor(), item.application_id, item.provider_connection_id);
+    expect(page.items[0]?.items[0]?.submitted_price).toBe(expected);
+    await receive("exact-price", "order", {}, price);
+    expect(await receipts()).toHaveLength(1);
+    if (price === "19.9900000000000001")
+      await expect(receive("exact-price", "order", {}, "19.9900000000000002"))
+        .rejects.toMatchObject({ code: "META_REPLAY_CONFLICT" });
+  });
+  it("does not interpret unrelated item_price metadata as cart prices", async () => {
+    await receive("unrelated-price", "text", { context: { item_price: -1 } });
+    expect(await worker.runOnce()).toMatchObject({ processed: 1, accepted: 1 });
+    expect(await receipts()).toHaveLength(0);
+  });
+  it.each(["-1", "1e-19"])("durably quarantines invalid numeric cart price %s", async (price) => {
+    await receive("invalid-price", "order", {}, price);
+    await worker.runOnce();
+    expect(await receipts()).toHaveLength(0);
+    expect((await pool.query(
+      "SELECT state,code FROM servinexa_meta_workflow_queue WHERE connection_id=$1",
+      [item.provider_connection_id],
+    )).rows).toEqual([{ state: "quarantined", code: "META_COMMERCE_INVALID" }]);
+  });
+  it("reschedules catalog proof failures without starving later peers and stops after the retry budget", async () => {
+    await receive("proof-first", "text");
+    await receive("proof-second", "text", { from_user_id: "CD.second" });
+    verifyCatalog.mockRejectedValueOnce(new MetaCatalogGraphError("META_CATALOG_PROVIDER_REJECTED"));
+    expect(await worker.runOnce()).toMatchObject({ processed: 2, accepted: 0 });
+    const state = async () => (await pool.query(
+      "SELECT event_key,state,attempts,due_at FROM servinexa_meta_workflow_outbox WHERE connection_id=$1 ORDER BY ordinal",
+      [item.provider_connection_id],
+    )).rows;
+    let rows = await state();
+    expect(rows[0]).toMatchObject({ state: "queued", attempts: 1 });
+    expect(Number(rows[0].due_at)).toBeGreaterThan(clock());
+    expect(sender).not.toHaveBeenCalled();
+    expect(await worker.runOnce()).toMatchObject({ accepted: 1 });
+    expect(sender).toHaveBeenCalledOnce();
+    verifyCatalog.mockRejectedValue(new Error("synthetic proof timeout"));
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await pool.query("UPDATE servinexa_meta_workflow_outbox SET due_at=$2 WHERE event_key=$1",
+        [rows[0].event_key, clock()]);
+      await worker.runOnce();
+    }
+    rows = await state();
+    expect(rows[0]).toMatchObject({ state: "failed", attempts: 3 });
+    expect(sender).toHaveBeenCalledOnce();
+  });
   async function stockFixture(database=pool) {
     item.commerce!.manage_availability=true;
     await receive("stock-cart");await worker.runOnce();
@@ -429,7 +490,7 @@ describe("owned Meta commerce ingress, outbox and customer reads", () => {
     await expect(pool.query("DELETE FROM servinexa_meta_seller_stock_checks WHERE connection_id=$1",[item.provider_connection_id])).rejects.toThrow();
   });
   it("supports concurrent independently guarded stock operations with a two-connection pool",async()=>{
-    const bounded=new Pool({connectionString:cluster.databaseUrl,max:2,connectionTimeoutMillis:500});
+    const {pool:bounded,close:closeBounded}=createOwnedRetentionPool({connectionString:cluster.databaseUrl,max:2,connectionTimeoutMillis:500});
     try {
       const f=await stockFixture(bounded);
       vi.mocked(f.port.update).mockImplementation(async()=>{
@@ -441,7 +502,7 @@ describe("owned Meta commerce ingress, outbox and customer reads", () => {
       await Promise.all([f.observe(),f.observe()]);
       expect(f.port.observe).toHaveBeenCalledTimes(2);
       expect(bounded.totalCount).toBeLessThanOrEqual(2);
-    } finally {await bounded.end();}
+    } finally {await closeBounded();}
   });
   async function checkoutFixture() {
     await receive("checkout-cart");
@@ -562,6 +623,24 @@ describe("owned Meta commerce ingress, outbox and customer reads", () => {
         [item.provider_connection_id],
       ),
     ).rejects.toThrow("commerce operation is immutable");
+  });
+  it("allows checkout revisions past 1000 and reserves both increments at the database integer boundary", async () => {
+    const f = await checkoutFixture();
+    let view = await f.execute(f.command("checkout.create", 0));
+    for (const revision of [1002, 2_147_483_645]) {
+      view = { ...view, revision };
+      await pool.query(
+        "UPDATE servinexa_commerce_checkouts SET revision=$5,payload=$6 WHERE tenant_id=$1 AND application_id=$2 AND connection_id=$3 AND reference=$4",
+        [item.tenant_id, item.application_id, item.provider_connection_id, f.reference, revision,
+          new MetaProtection(key).seal("commerce.checkout.v1:" +
+            canonicalJson([item.tenant_id, item.application_id, item.provider_connection_id, f.reference]), view)],
+      );
+      view = await f.execute(f.command("payment.verify", revision));
+      expect(view.revision).toBe(revision + 2);
+    }
+    await expect(f.execute(f.command("checkout.cancel", view.revision)))
+      .rejects.toMatchObject({ code: "COMMERCE_CONFIRMATION_REQUIRED" });
+    expect(f.send).toHaveBeenCalledTimes(3);
   });
   it("never repeats unknown payment-provider writes and reconciles only their original operation IDs", async () => {
     const f = await checkoutFixture(),
@@ -882,6 +961,7 @@ describe("owned Meta commerce ingress, outbox and customer reads", () => {
       item.application_id,
       item.provider_connection_id,
       undefined,
+      expect.any(Function),
     );
     await expect(
       service.requests(
@@ -1117,17 +1197,34 @@ describe("owned Meta commerce ingress, outbox and customer reads", () => {
       expect(graph).not.toHaveBeenCalled();
       expect(guard).toHaveBeenCalledOnce();
     } finally {guard.mockRestore();graph.mockRestore();}
-    const bounded=new Pool({connectionString:cluster.databaseUrl,max:2,connectionTimeoutMillis:500});
+    item.commerce!.checkout=structuredClone(commerceGatewayFixture);
+    const environment="SERVINEXA_OWNED_COMMERCE_TOKEN";
+    vi.stubEnv(environment,"owned-synthetic-merchant-token");
+    item.secrets.push({revision:commerceGatewayFixture.secret_revision,
+      reference:commerceGatewayFixture.secret_reference,environment});
+    const {pool:bounded,close:closeBounded}=createOwnedRetentionPool({connectionString:cluster.databaseUrl,max:2,connectionTimeoutMillis:500});
     const update=vi.spyOn(MetaCatalogGraphClient.prototype,"updateAvailability").mockImplementation(async()=>{
       await new Promise(resolve=>setTimeout(resolve,20));return {state:"accepted"};
     });
     const observe=vi.spyOn(MetaCatalogGraphClient.prototype,"observeAvailability").mockResolvedValue("out of stock");
+    const list=vi.spyOn(MetaCatalogGraphClient.prototype,"listProducts").mockResolvedValue({products:[],hasMore:false});
+    const gateway=vi.spyOn(CommerceGateway.prototype,"request").mockImplementation(async(request)=>{
+      expect((await bounded.query("SELECT state FROM servinexa_commerce_operations WHERE operation_id=$1",[request.operation_id])).rows[0].state).toBe("unknown");
+      return commerceGatewayReply(request);
+    });
     try {
       guardPool=bounded;
       const limited=createMetaWorkflowRuntime({pool:bounded,key,clock,production,
         configuration:{schema_version:1,connections:[item]},marketCatalog:catalog,
         control:{lifecycle:{assertServing:async()=>{}}} as unknown as ControlPlane});
-      const customer=new MetaCommerce(bounded,{schema_version:1,connections:[item]},key,async()=>{},clock,undefined,undefined,{
+      let validActor=true;
+      const currentActor=actor();
+      const revalidate=vi.fn(async()=>{
+        if(!validActor)throw new ControlRejected(403,"FORBIDDEN");
+      });
+      const customer=new MetaCommerce(bounded,{schema_version:1,connections:[item]},key,revalidate,clock,
+        (_tenant,_application,_connection,after,validate)=>limited.catalog(item,after,validate),
+        {run:(_scope,work,validate)=>limited.commerceOperation(item,work,validate)},{
         run:(_scope,work,validate)=>limited.inventoryOperation(item,work,validate),
       });
       const change=(product:string)=>customer.availability(actor(),item.application_id,item.provider_connection_id,product,{
@@ -1137,8 +1234,38 @@ describe("owned Meta commerce ingress, outbox and customer reads", () => {
       expect((await Promise.all([change("67890"),change("98765")])).map(result=>result.state)).toEqual(["accepted","accepted"]);
       await Promise.all(["67890","98765"].map(product=>customer.availability(actor(),item.application_id,item.provider_connection_id,product,{confirmProviderCalls:true},true)));
       expect(update).toHaveBeenCalledTimes(2);expect(observe).toHaveBeenCalledTimes(2);
+      await customer.catalog(actor(),item.application_id,item.provider_connection_id,{confirmProviderCalls:true});
+      expect(list).toHaveBeenCalledOnce();
+      const denied=vi.spyOn(production,"executeApprovedPublication").mockRejectedValueOnce(new ControlRejected(403,"PRODUCTION_NOT_ALLOWED"));
+      await expect(customer.catalog(actor(),item.application_id,item.provider_connection_id,{confirmProviderCalls:true}))
+        .rejects.toMatchObject({code:"PRODUCTION_NOT_ALLOWED"});
+      expect(list).toHaveBeenCalledOnce();
+      denied.mockRestore();
+      const reference=(await receipts())[0].reference as string;
+      const checkout=(command:CommerceCommand,revision:number,identity=currentActor)=>customer.checkout(
+        identity,item.application_id,item.provider_connection_id,reference,
+        {command,expected_revision:revision,request_id:id(),confirmProviderCalls:true});
+      let view=await checkout("checkout.create",0);
+      expect(view.operation.state).toBe("succeeded");
+      gateway.mockRejectedValueOnce(new Error("synthetic disconnected gateway"));
+      view=await checkout("payment.verify",view.revision);
+      expect(view.operation.state).toBe("unknown");
+      view=await customer.checkout(currentActor,item.application_id,item.provider_connection_id,reference,{confirmProviderCalls:true},true);
+      expect(view.operation.state).toBe("succeeded");
+      const calls=gateway.mock.calls.length;
+      revalidate.mockImplementationOnce(async()=>{validActor=false;});
+      view=await checkout("payment.verify",view.revision);
+      expect(view.operation.state).toBe("unknown");
+      expect(gateway).toHaveBeenCalledTimes(calls);
+      validActor=true;
+      view=await customer.checkout(currentActor,item.application_id,item.provider_connection_id,reference,{confirmProviderCalls:true},true);
+      revalidate.mockImplementationOnce(async()=>{currentActor.session_expires_at=clock()-1;});
+      view=await checkout("payment.verify",view.revision);
+      expect(view.operation.state).toBe("unknown");
+      expect(gateway).toHaveBeenCalledTimes(calls+1);
       expect(bounded.totalCount).toBeLessThanOrEqual(2);
-    } finally {guardPool=pool;update.mockRestore();observe.mockRestore();await bounded.end();}
+    } finally {guardPool=pool;update.mockRestore();observe.mockRestore();list.mockRestore();gateway.mockRestore();
+      vi.unstubAllEnvs();await closeBounded();}
   });
   it("retains scoped keyset-paginated history when commerce configuration is removed", async () => {
     for (let n = 0; n < 21; n++) {

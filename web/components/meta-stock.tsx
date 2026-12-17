@@ -10,33 +10,64 @@ import { useLocale } from "../lib/i18n";
 import { Badge, Button, MessageBar } from "./ui";
 import TechnicalDetails from "./technical-details";
 
+function newestUpdate(current?: MetaStockUpdate, incoming?: MetaStockUpdate) {
+  if (!current) return incoming;
+  if (!incoming || current.revision > incoming.revision) return current;
+  if (incoming.revision > current.revision) return incoming;
+  if (current.state === "unknown" && incoming.state !== "unknown")
+    return current;
+  if (incoming.state === "unknown" && current.state !== "unknown")
+    return incoming;
+  return (incoming.observed_at ?? -Infinity) >
+    (current.observed_at ?? -Infinity)
+    ? incoming
+    : current;
+}
+
 export function MetaAvailability({
   client,
   root,
   product,
   editable,
   enabled,
+  onObserved,
 }: {
   client: ControlClient;
   root: string;
   product: MetaCommerceCatalogPage["products"][number];
   editable: boolean;
   enabled: boolean;
+  onObserved?: (update: MetaStockUpdate) => void;
 }) {
   const { t, date } = useLocale();
-  const [view, setView] = useState(product.stock_update),
+  const [localView, setView] = useState(product.stock_update),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(false);
+  const [observation, setObservation] = useState<{
+    product: typeof product;
+    availability: string;
+  }>();
+  const view = newestUpdate(localView, product.stock_update);
+  // Catalog responses are newer readings than their historical stock metadata.
+  const availability =
+    observation?.product === product
+      ? observation.availability
+      : product.availability;
   const generation = useRef(0);
   useEffect(() => {
     generation.current++;
     setView(product.stock_update);
+    setObservation(undefined);
     setBusy(false);
     setError(false);
     return () => {
       generation.current++;
     };
-  }, [client, root, product.id, product.stock_update]);
+  }, [client, root, product.id]);
+  useEffect(() => {
+    setView((current) => newestUpdate(current, product.stock_update));
+    setError(false);
+  }, [product]);
   async function run(target: MetaStockUpdate["availability"] | "observe") {
     if (busy || !editable || !enabled) return;
     if (
@@ -72,13 +103,21 @@ export function MetaAvailability({
               request_id: crypto.randomUUID().replaceAll("-", ""),
               expected_revision: view?.revision ?? 0,
               retailer_id: product.retailerId,
-              expected_availability:
-                view?.observed_availability ?? product.availability,
+              expected_availability: availability,
               availability: target,
               confirmProviderCalls: true,
             },
       );
-      if (current === generation.current) setView(result);
+      if (current === generation.current) {
+        setView(result);
+        if (result.observed_availability !== undefined) {
+          setObservation({
+            product,
+            availability: result.observed_availability,
+          });
+          onObserved?.(result);
+        }
+      }
     } catch {
       if (current === generation.current) setError(true);
     } finally {
@@ -119,7 +158,7 @@ export function MetaAvailability({
       {view?.observed_availability !== undefined && (
         <p>
           {t("Meta last reported: {0}", { 0: view.observed_availability })}{" "}
-          {view.observed_at !== undefined && date(view.observed_at * 1000)}
+          {view.observed_at !== undefined && date(view.observed_at)}
         </p>
       )}
       {view && (
@@ -236,7 +275,7 @@ export function SellerStockCheck({
       {check && (
         <div>
           <Badge>{t("Seller stock check recorded")}</Badge>{" "}
-          {date(check.checked_at * 1000)}
+          {date(check.checked_at)}
         </div>
       )}
       {error && (

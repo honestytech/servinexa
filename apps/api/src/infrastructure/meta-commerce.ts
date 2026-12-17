@@ -17,6 +17,7 @@ import {
   type CommerceCheckoutAuthority,
 } from "./commerce-checkouts.js";
 import { MetaStock, type MetaStockAuthority } from "./meta-stock.js";
+import type { ProductionAuthorityRecord } from "../application/production.js";
 
 export class MetaCommerce {
   private readonly protection: MetaProtection;
@@ -37,6 +38,7 @@ export class MetaCommerce {
       application: string,
       connection: string,
       after?: string,
+      validate?: (authority: ProductionAuthorityRecord) => Promise<void>,
     ) => Promise<MetaCommerceCatalogPage>,
     private readonly checkoutAuthority?: CommerceCheckoutAuthority,
     private readonly stockAuthority?: MetaStockAuthority,
@@ -100,6 +102,21 @@ export class MetaCommerce {
       )
     ).rows[0];
     if (!row) throw new ControlRejected(404, "NOT_FOUND");
+  }
+  private providerValidation(
+    actor: ControlIdentity,
+    application: string,
+    connection: string,
+    revision: number,
+  ) {
+    return async (authority: ProductionAuthorityRecord) => {
+      requireRole(actor, true, true);
+      if (!authority.transaction)
+        throw new ControlRejected(503, "META_COMMERCE_AUTHORITY_UNAVAILABLE");
+      await this.validateScope(
+        actor, authority.transaction as PoolClient, application, connection, revision,
+      );
+    };
   }
   status(
     actor: ControlIdentity,
@@ -166,20 +183,24 @@ export class MetaCommerce {
     )
       throw new ControlRejected(422, "META_COMMERCE_CONFIRMATION_REQUIRED");
     const after = (input as { after?: string }).after;
+    const tenant = requireRole(actor, true, true);
+    await this.scoped(actor, application, connection, async () => {});
+    const configured = this.configuration.connections.find(
+      (item) => item.tenant_id === tenant && item.application_id === application &&
+        item.provider_connection_id === connection,
+    );
+    if (!this.inspect || !configured?.commerce)
+      throw new ControlRejected(503, "META_COMMERCE_DISABLED");
+    const page = await this.inspect(
+      tenant, application, connection, after,
+      this.providerValidation(actor, application, connection, configured.provider_revision),
+    );
     return this.scoped(
       actor,
       application,
       connection,
-      async (_client, tenant) => {
-        if (!this.inspect)
-          throw new ControlRejected(503, "META_COMMERCE_DISABLED");
-        const page = await this.inspect(tenant, application, connection, after);
-        const catalog = this.configuration.connections.find(
-          (item) =>
-            item.tenant_id === tenant &&
-            item.application_id === application &&
-            item.provider_connection_id === connection,
-        )?.commerce?.catalog_id;
+      async (_client) => {
+        const catalog = configured.commerce?.catalog_id;
         if (catalog) {
           const history = await this.stock.histories(
             _client,
@@ -302,15 +323,15 @@ export class MetaCommerce {
     input: unknown,
     reconcile = false,
   ): Promise<CommerceCheckoutView> {
-    requireRole(actor, true, true);
-    return this.scoped(
-      actor,
-      application,
-      connection,
-      async (_client, tenant) => {
-        if (!this.checkoutAuthority)
-          throw new ControlRejected(503, "COMMERCE_CHECKOUT_DISABLED");
-        return this.checkoutAuthority.run(
+    const tenant = requireRole(actor, true, true);
+    await this.scoped(actor, application, connection, async () => {});
+    const configured = this.configuration.connections.find(
+      (item) => item.tenant_id === tenant && item.application_id === application &&
+        item.provider_connection_id === connection,
+    );
+    if (!this.checkoutAuthority || !configured?.commerce?.checkout)
+      throw new ControlRejected(503, "COMMERCE_CHECKOUT_DISABLED");
+    return this.checkoutAuthority.run(
           [tenant, application, connection],
           (config, catalog, send) =>
             reconcile
@@ -331,8 +352,7 @@ export class MetaCommerce {
                   catalog,
                   send,
                 ),
-        );
-      },
+      this.providerValidation(actor, application, connection, configured.provider_revision),
     );
   }
   async availability(
@@ -372,18 +392,7 @@ export class MetaCommerce {
               input,
               port,
             ),
-      async (authority) => {
-        requireRole(actor, true, true);
-        if (!authority.transaction)
-          throw new ControlRejected(503, "META_STOCK_AUTHORITY_UNAVAILABLE");
-        await this.validateScope(
-          actor,
-          authority.transaction as PoolClient,
-          application,
-          connection,
-          configured.provider_revision,
-        );
-      },
+      this.providerValidation(actor, application, connection, configured.provider_revision),
     );
   }
   async sellerStockCheck(

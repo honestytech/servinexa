@@ -333,8 +333,8 @@ export function createMetaWorkflowRuntime(options: {
     credential,
     requiresInputProof,
     executionFence,
-    authorizeRequest: <T>(candidate: ChannelPublication, work: (client?: PoolClient) => Promise<T>) =>
-      authorize(candidate, (authority) => work(authority.transaction as PoolClient | undefined), false),
+    authorizeRequest: <T>(candidate: ChannelPublication, work: (client?: PoolClient) => Promise<T>, admitted = false) =>
+      authorize(candidate, (authority) => work(authority.transaction as PoolClient | undefined), admitted),
     runTurn: <T>(item: MetaWorkflowConnection, eventKey: string, work: () => Promise<T>): Promise<T> => {
       const fence = executionFence(item);
       return fence
@@ -412,7 +412,7 @@ export function createMetaWorkflowRuntime(options: {
     },
     commerceOperation: async <T>(item: MetaWorkflowConnection, work: (
       config: CommerceGatewayConfiguration, catalog: string, send: (request: CommerceGatewayRequest)=>Promise<unknown>,
-    )=>Promise<T>): Promise<T> => {
+    )=>Promise<T>, validate?: (authority:ProductionAuthorityRecord)=>Promise<void>): Promise<T> => {
       if (!item.commerce?.checkout) return fail(403,"COMMERCE_CHECKOUT_DISABLED");
       const pinned=await publication(item);
       await credential(item);
@@ -420,19 +420,21 @@ export function createMetaWorkflowRuntime(options: {
       const gateway=new CommerceGateway(config);
       const secrets=new EnvironmentSecrets(item.secrets.map((secret)=>({...secret,tenant:item.tenant_id})));
       const token=secretHash(secrets.resolve(item.tenant_id,config.secret_revision,config.secret_reference),true);
-      return production.executeApprovedPublication(pinned,
-        ()=>work(config,item.commerce!.catalog_id,(request)=>gateway.request(request,token)),
-        undefined,"admitted_conversation",undefined,executionFence(item));
+      return work(config,item.commerce.catalog_id,(request)=>
+        production.executeApprovedPublication(pinned,()=>gateway.request(request,token),
+          validate,"admitted_conversation",validate,executionFence(item)));
     },
-    catalog: async (item: MetaWorkflowConnection, after?: string) => {
+    catalog: async (item: MetaWorkflowConnection, after?: string,
+      validate?: (authority:ProductionAuthorityRecord)=>Promise<void>) => {
       if (!item.commerce) return fail(403, "META_COMMERCE_DISABLED");
-      await publication(item);
+      const pinned = await publication(item);
       const token = await credential(item);
       try {
-        return await new MetaCatalogGraphClient({
+        return await production.executeApprovedPublication(pinned, () => new MetaCatalogGraphClient({
           graphVersion: item.graph_version, graphAddresses: item.graph_addresses,
           approvalReference: "meta-commerce",
-        }).listProducts(item.waba_id, item.commerce.catalog_id, token, {limit: 25, ...(after ? {after} : {})});
+        }).listProducts(item.waba_id, item.commerce!.catalog_id, token, {limit: 25, ...(after ? {after} : {})}),
+          validate, "admitted_conversation", validate, executionFence(item));
       } catch (error) {
         if (error instanceof MetaCatalogGraphError) return fail(502, error.code);
         throw error;

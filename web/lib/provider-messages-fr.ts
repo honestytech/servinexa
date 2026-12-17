@@ -1,26 +1,42 @@
 export const providerFrench: Record<string, string> = {
-  "Only a Developer can record stock checks or update Meta availability.": "Seul le développeur peut enregistrer des vérifications du stock ou modifier la disponibilité Meta.",
+  "Only a Developer can record stock checks or update Meta availability.":
+    "Seul le développeur peut enregistrer des vérifications du stock ou modifier la disponibilité Meta.",
   "Meta availability for {0}": "Disponibilité Meta pour {0}",
-  "Read Meta availability for {0}? This cannot resolve an uncertain write.": "Lire la disponibilité Meta de {0} ? Cela ne résout pas une écriture incertaine.",
-  "Set {0} to {1} in Meta? This does not reserve units or confirm payment.": "Définir {0} sur {1} dans Meta ? Cela ne réserve aucune unité et ne confirme aucun paiement.",
+  "Read Meta availability for {0}? This cannot resolve an uncertain write.":
+    "Lire la disponibilité Meta de {0} ? Cela ne résout pas une écriture incertaine.",
+  "Set {0} to {1} in Meta? This does not reserve units or confirm payment.":
+    "Définir {0} sur {1} dans Meta ? Cela ne réserve aucune unité et ne confirme aucun paiement.",
   "Available in Meta": "Disponible dans Meta",
   "Unavailable in Meta": "Indisponible dans Meta",
-  "Availability changes do not reserve quantities or prevent concurrent sales. Check physical stock before checkout.": "Les changements de disponibilité ne réservent aucune quantité et n’empêchent pas les ventes simultanées. Vérifiez le stock physique avant le paiement.",
-  "Meta accepted the availability update. WhatsApp may refresh later.": "Meta a accepté la mise à jour de disponibilité. WhatsApp peut s’actualiser plus tard.",
-  "No update was sent. Refresh the catalog and check access, product identity and current availability.": "Aucune mise à jour n’a été envoyée. Actualisez le catalogue et vérifiez les accès, l’identité du produit et sa disponibilité actuelle.",
-  "Update outcome unknown. Further writes are blocked. A stock read cannot prove that the original write will not execute later; operator recovery is required.": "Résultat inconnu. Les écritures suivantes sont bloquées. Une lecture du stock ne prouve pas que l’écriture initiale ne sera pas exécutée plus tard ; une intervention opérateur est nécessaire.",
+  "Availability changes do not reserve quantities or prevent concurrent sales. Check physical stock before checkout.":
+    "Les changements de disponibilité ne réservent aucune quantité et n’empêchent pas les ventes simultanées. Vérifiez le stock physique avant le paiement.",
+  "Meta accepted the availability update. WhatsApp may refresh later.":
+    "Meta a accepté la mise à jour de disponibilité. WhatsApp peut s’actualiser plus tard.",
+  "No update was sent. Refresh the catalog and check access, product identity and current availability.":
+    "Aucune mise à jour n’a été envoyée. Actualisez le catalogue et vérifiez les accès, l’identité du produit et sa disponibilité actuelle.",
+  "Update outcome unknown. Further writes are blocked. A stock read cannot prove that the original write will not execute later; operator recovery is required.":
+    "Résultat inconnu. Les écritures suivantes sont bloquées. Une lecture du stock ne prouve pas que l’écriture initiale ne sera pas exécutée plus tard ; une intervention opérateur est nécessaire.",
   "Meta last reported: {0}": "Dernière disponibilité indiquée par Meta : {0}",
-  "Result unavailable. Reload the catalog before another update.": "Résultat indisponible. Rechargez le catalogue avant toute nouvelle mise à jour.",
+  "Result unavailable. Reload the catalog before another update.":
+    "Résultat indisponible. Rechargez le catalogue avant toute nouvelle mise à jour.",
   "Mark {0} as available": "Marquer {0} comme disponible",
   "Mark {0} as unavailable": "Marquer {0} comme indisponible",
-  "Refresh Meta availability for {0}": "Actualiser la disponibilité Meta de {0}",
-  "I physically checked the requested quantities. Record this check? This does not reserve stock or confirm payment.": "J’ai vérifié physiquement les quantités demandées. Enregistrer cette vérification ? Cela ne réserve aucun stock et ne confirme aucun paiement.",
-  "Seller stock check for request {0}": "Vérification du stock par le vendeur pour la demande {0}",
-  "Seller confirmation is a dated manual check, not a reservation, accepted order or payment.": "La confirmation du vendeur est une vérification manuelle datée, pas une réservation, une commande acceptée ni un paiement.",
-  "Seller stock check recorded": "Vérification du stock par le vendeur enregistrée",
-  "Stock check could not be recorded. Reload order requests.": "Impossible d’enregistrer la vérification du stock. Rechargez les demandes.",
-  "Record physical stock check": "Enregistrer la vérification du stock physique",
-  "Payment integration is not configured. No checkout or payment will be started.": "L’intégration de paiement n’est pas configurée. Aucune commande de paiement ni aucun paiement ne sera lancé.",
+  "Refresh Meta availability for {0}":
+    "Actualiser la disponibilité Meta de {0}",
+  "I physically checked the requested quantities. Record this check? This does not reserve stock or confirm payment.":
+    "J’ai vérifié physiquement les quantités demandées. Enregistrer cette vérification ? Cela ne réserve aucun stock et ne confirme aucun paiement.",
+  "Seller stock check for request {0}":
+    "Vérification du stock par le vendeur pour la demande {0}",
+  "Seller confirmation is a dated manual check, not a reservation, accepted order or payment.":
+    "La confirmation du vendeur est une vérification manuelle datée, pas une réservation, une commande acceptée ni un paiement.",
+  "Seller stock check recorded":
+    "Vérification du stock par le vendeur enregistrée",
+  "Stock check could not be recorded. Reload order requests.":
+    "Impossible d’enregistrer la vérification du stock. Rechargez les demandes.",
+  "Record physical stock check":
+    "Enregistrer la vérification du stock physique",
+  "Payment integration is not configured. No checkout or payment will be started.":
+    "L’intégration de paiement n’est pas configurée. Aucune commande de paiement ni aucun paiement ne sera lancé.",
   "Create checkout": "Créer le paiement",
   "Verify payment": "Vérifier le paiement",
   "Commit reserved stock": "Déduire le stock réservé",
@@ -72,6 +88,8 @@ export const providerFrench: Record<string, string> = {
   "Commerce information could not be loaded. Check access and connection readiness.":
     "Impossible de charger les informations commerciales. Vérifiez les accès et la disponibilité de la connexion.",
   "Read Meta catalog": "Lire le catalogue Meta",
+  "Retry loading commerce information":
+    "Réessayer de charger les informations commerciales",
   "Reading Meta requires the workspace Developer account and confirmation.":
     "La lecture de Meta nécessite le compte développeur de l’espace et une confirmation.",
   "Load order requests": "Charger les demandes de commande",

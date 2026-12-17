@@ -427,16 +427,16 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
     ...(config.metaWorkflow ? {
       metaCommerce: new MetaCommerce(pool, config.metaWorkflow, config.executionKey,
         (actor, client) => identity.revalidate(actor, client), clock,
-        async (tenant, application, connection, after) => {
+        async (tenant, application, connection, after, validate) => {
           const item = config.metaWorkflow!.connections.find((item) =>
             item.tenant_id === tenant && item.application_id === application && item.provider_connection_id === connection);
           if (!item || !metaWorkflow) throw new ControlRejected(403, "META_COMMERCE_DISABLED");
-          return metaWorkflow.catalog(item, after);
-        }, {run: async ([tenant,application,connection],work) => {
+          return metaWorkflow.catalog(item, after, validate);
+        }, {run: async ([tenant,application,connection],work,validate) => {
           const item=config.metaWorkflow!.connections.find((candidate)=>
             candidate.tenant_id===tenant && candidate.application_id===application && candidate.provider_connection_id===connection);
           if(!item || !metaWorkflow)throw new ControlRejected(403,"COMMERCE_CHECKOUT_DISABLED");
-          return metaWorkflow.commerceOperation(item,work);
+          return metaWorkflow.commerceOperation(item,work,validate);
         }}, {run: async ([tenant,application,connection],work,validate)=>{
           const item=config.metaWorkflow!.connections.find(candidate=>candidate.tenant_id===tenant &&
             candidate.application_id===application && candidate.provider_connection_id===connection);

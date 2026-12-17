@@ -57,6 +57,20 @@ const exact = (
   )
     fail();
 };
+export function metaPriceDecimal(token: string): string {
+  const match = /^([0-9]+)(?:\.([0-9]+))?(?:[eE]([+-]?[0-9]+))?$(?![\s\S])/.exec(token);
+  if (!match) return fail();
+  const digits = match[1]! + (match[2] ?? "");
+  const point = match[1]!.length + Number(match[3] ?? 0);
+  if (digits.length > 36 || !Number.isSafeInteger(point) || point < -18 || point > 18)
+    return fail();
+  const decimal = point <= 0
+    ? "0." + "0".repeat(-point) + digits
+    : point >= digits.length
+      ? digits + "0".repeat(point - digits.length)
+      : digits.slice(0, point) + "." + digits.slice(point);
+  return decimal.replace(/^0+(?=[0-9])/, "");
+}
 export function metaCommerceConfiguration(
   source: unknown,
 ): MetaCommerceConfiguration {
@@ -141,7 +155,7 @@ export function metaCartRequest(
       typeof item.item_price === "string"
         ? item.item_price
         : isNumeric(item.item_price)
-          ? canonicalJson(item.item_price)
+          ? metaPriceDecimal(canonicalJson(item.item_price))
           : "";
     if (
       !text(item.product_retailer_id, 100) ||

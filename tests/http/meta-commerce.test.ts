@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { parseJson, type ChannelConversation } from "@servinexa/contracts";
+import { canonicalJson, parseJson, type ChannelConversation } from "@servinexa/contracts";
+import { parseMetaWebhook } from "../../apps/api/src/application/meta-webhook-ingress.js";
 import {
   metaCartRequest,
   metaCommerceConfiguration,
@@ -225,6 +226,19 @@ describe("Meta commerce presentation", () => {
   });
 });
 describe("submitted Meta carts", () => {
+  it.each([
+    ["0.00001", "0.00001"],
+    ["1e-5", "0.00001"],
+    ["19.9900000000000001", "19.9900000000000001"],
+    ["1.99900e1", "19.9900"],
+  ])("preserves the signed JSON price token %s as decimal data", (token, expected) => {
+    const source = JSON.parse(canonicalJson(parseMetaWebhook(
+      `{"entry":[{"changes":[{"value":{"messages":[{"type":"order","order":{"catalog_id":"12345","product_items":[{"product_retailer_id":"sku","quantity":1,"item_price":${token},"currency":"USD"}]}}]}}]}]}`,
+    )));
+    expect(metaCartRequest(source.entry[0].changes[0].value.messages[0].order, "12345").items[0]!.submitted_price).toBe(expected);
+    expect(canonicalJson(parseMetaWebhook('{"other":9007199254740993,"fraction":0.00001}')))
+      .toBe(canonicalJson(parseJson('{"other":9007199254740993,"fraction":0.00001}')));
+  });
   const cart = () => ({
     catalog_id: "12345",
     text: "Size M please",

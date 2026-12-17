@@ -23,6 +23,52 @@ const accepted = (): MetaStockUpdate => ({
 });
 describe("direct Meta stock controls", () => {
   it.each(["en", "fr"])(
+    "formats observation and physical-check epoch seconds in %s",
+    (language) => {
+      localStorage.setItem(languagePreference, language);
+      const client = { request: vi.fn() } as unknown as ControlClient;
+      render(
+        <>
+          <MetaAvailability
+            client={client}
+            root={root}
+            product={{
+              ...product,
+              stock_update: {
+                ...accepted(),
+                observed_availability: "in stock",
+                observed_at: 1000,
+              },
+            }}
+            enabled
+            editable={false}
+          />
+          <SellerStockCheck
+            client={client}
+            root={root}
+            reference="owned"
+            initial={{ checked_at: 2000 }}
+            enabled
+            editable={false}
+          />
+        </>,
+      );
+      const locale = language === "fr" ? "fr-CD" : "en-US";
+      expect(
+        screen.getByText(
+          new Date("1970-01-01T00:16:40Z").toLocaleString(locale),
+          { exact: false },
+        ),
+      ).toBeVisible();
+      expect(
+        screen.getByText(
+          new Date("1970-01-01T00:33:20Z").toLocaleString(locale),
+          { exact: false },
+        ),
+      ).toBeVisible();
+    },
+  );
+  it.each(["en", "fr"])(
     "requires individual confirmations and reports acceptance without inventing reservation or payment in %s",
     async (language) => {
       localStorage.setItem(languagePreference, language);
@@ -106,6 +152,53 @@ describe("direct Meta stock controls", () => {
         root + "/products/67890/availability/observe",
         { confirmProviderCalls: true },
       );
+    } finally {
+      confirm.mockRestore();
+    }
+  });
+  it("retains a newer unknown operation and revision when a stale catalog arrives", async () => {
+    const unknown = { ...accepted(), state: "unknown" as const, revision: 4 };
+    const request = vi.fn(async () => ({
+      ...unknown,
+      observed_availability: "out of stock",
+      observed_at: 1000,
+    }));
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    try {
+      const client = { request } as unknown as ControlClient;
+      const result = render(
+        <MetaAvailability
+          client={client}
+          root={root}
+          product={{ ...product, stock_update: unknown }}
+          enabled
+          editable
+        />,
+      );
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: "Refresh Meta availability for Red dress",
+        }),
+      );
+      await screen.findByText(/Meta last reported: out of stock/);
+      result.rerender(
+        <MetaAvailability
+          client={client}
+          root={root}
+          product={{
+            ...product,
+            availability: "out of stock",
+            stock_update: accepted(),
+          }}
+          enabled
+          editable
+        />,
+      );
+      expect(
+        screen.queryByRole("button", { name: /^Mark / }),
+      ).not.toBeInTheDocument();
+      expect(screen.getByText(/operator recovery is required/)).toBeVisible();
+      expect(request).toHaveBeenCalledOnce();
     } finally {
       confirm.mockRestore();
     }

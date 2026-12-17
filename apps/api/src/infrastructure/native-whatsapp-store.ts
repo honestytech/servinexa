@@ -155,6 +155,25 @@ export class PostgresNativeWhatsAppStore {
       ]).toString("utf8"),
     ) as T;
   }
+  async admitted(source: {
+    connection: string; peer: string; tenant: string; application: string;
+    binding: string; version: string; locale: string;
+  }): Promise<boolean> {
+    const row = (await this.pool.query<{ document: string }>(
+      `SELECT s.document FROM ${this.#peers} p
+       JOIN connect_channel_sessions s ON s.id=p.session_id
+       WHERE p.connection_id=$1 AND p.peer_hash=$2`,
+      [source.connection, source.peer],
+    )).rows[0];
+    if (!row) return false;
+    const session = JSON.parse(row.document) as ChannelSession;
+    return session.tenant_id === source.tenant &&
+      session.application_id === source.application &&
+      session.binding.id === source.binding &&
+      session.version.id === source.version && session.locale === source.locale &&
+      session.expires_at > this.clock() && !!session.last &&
+      session.last.interaction.type !== "end";
+  }
   async claim(source: {
     connection: string;
     peer: string;

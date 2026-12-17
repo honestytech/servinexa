@@ -11,7 +11,7 @@ import { useLocale } from "../lib/i18n";
 import { Button, MessageBar } from "./ui";
 import TechnicalDetails from "./technical-details";
 import CommerceCheckout from "./commerce-checkout";
-import {MetaAvailability,SellerStockCheck} from "./meta-stock";
+import { MetaAvailability, SellerStockCheck } from "./meta-stock";
 
 export default function MetaCommerce({
   client,
@@ -30,6 +30,8 @@ export default function MetaCommerce({
   const [catalog, setCatalog] = useState<MetaCommerceCatalogPage>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
+  const [statusError, setStatusError] = useState(false);
+  const [statusAttempt, setStatusAttempt] = useState(0);
   const generation = useRef(0);
   const root = `/connect/apps/${application}/providers/${connection}/commerce`;
   useEffect(() => {
@@ -38,17 +40,20 @@ export default function MetaCommerce({
     setRequests(undefined);
     setCatalog(undefined);
     setError(false);
+    setStatusError(false);
     setBusy(false);
     void client.request<MetaCommerceStatus>(root).then(
       (value) => {
         if (current === generation.current) setStatus(value);
       },
-      () => {},
+      () => {
+        if (current === generation.current) setStatusError(true);
+      },
     );
     return () => {
       generation.current++;
     };
-  }, [client, root]);
+  }, [client, root, statusAttempt]);
   async function load(kind: "catalog" | "requests", next = false) {
     if (busy) return;
     if (
@@ -89,7 +94,25 @@ export default function MetaCommerce({
       if (current === generation.current) setBusy(false);
     }
   }
-  if (!status || (!status.configured && !status.has_requests)) return null;
+  if (!status) {
+    return statusError ? (
+      <section aria-label={t("WhatsApp catalog and requests")}>
+        <h3>{t("WhatsApp catalog and requests")}</h3>
+        <MessageBar role="alert" intent="error">
+          {t(
+            "Commerce information could not be loaded. Check access and connection readiness.",
+          )}
+        </MessageBar>
+        <Button
+          type="button"
+          onClick={() => setStatusAttempt((value) => value + 1)}
+        >
+          {t("Retry loading commerce information")}
+        </Button>
+      </section>
+    ) : null;
+  }
+  if (!status.configured && !status.has_requests) return null;
   return (
     <section aria-label={t("WhatsApp catalog and requests")}>
       <h3>{t("WhatsApp catalog and requests")}</h3>
@@ -120,12 +143,18 @@ export default function MetaCommerce({
         {t("Read Meta catalog")}
       </Button>
       {!editable && (
-        <p>
+        <div>
           {t(
             "Reading Meta requires the workspace Developer account and confirmation.",
           )}
-          {!editable && status.availability_configured && <p>{t("Only a Developer can record stock checks or update Meta availability.")}</p>}
-        </p>
+          {status.availability_configured && (
+            <p>
+              {t(
+                "Only a Developer can record stock checks or update Meta availability.",
+              )}
+            </p>
+          )}
+        </div>
       )}
       <Button
         type="button"
@@ -153,8 +182,32 @@ export default function MetaCommerce({
                   label={t("Product ID")}
                   name={product.name}
                 />
-                <MetaAvailability client={client} root={root} product={product}
-                  editable={editable} enabled={!!status.availability_configured}/>
+                <MetaAvailability
+                  client={client}
+                  root={root}
+                  product={product}
+                  editable={editable}
+                  enabled={!!status.availability_configured}
+                  onObserved={(update) =>
+                    setCatalog(
+                      (page) =>
+                        page && {
+                          ...page,
+                          products: page.products.map((item) =>
+                            item.id === product.id
+                              ? {
+                                  ...item,
+                                  availability:
+                                    update.observed_availability ??
+                                    item.availability,
+                                  stock_update: update,
+                                }
+                              : item,
+                          ),
+                        },
+                    )
+                  }
+                />
               </li>
             ))}
           </ul>
@@ -176,7 +229,7 @@ export default function MetaCommerce({
           {requests.items.map((request) => (
             <article key={request.reference}>
               <h5>{t("Request received")}</h5>
-              <p>{date(request.received_at * 1000)}</p>
+              <p>{date(request.received_at)}</p>
               <TechnicalDetails
                 id={request.reference}
                 label={t("Request ID")}
@@ -212,9 +265,21 @@ export default function MetaCommerce({
                 enabled={!!status.checkout_configured}
                 editable={editable}
               />
-              <SellerStockCheck client={client} root={root} reference={request.reference}
-                initial={request.seller_stock_check} enabled={!!status.availability_configured} editable={editable}/>
-              {!status.checkout_configured && !request.checkout && <p>{t("Payment integration is not configured. No checkout or payment will be started.")}</p>}
+              <SellerStockCheck
+                client={client}
+                root={root}
+                reference={request.reference}
+                initial={request.seller_stock_check}
+                enabled={!!status.availability_configured}
+                editable={editable}
+              />
+              {!status.checkout_configured && !request.checkout && (
+                <p>
+                  {t(
+                    "Payment integration is not configured. No checkout or payment will be started.",
+                  )}
+                </p>
+              )}
             </article>
           ))}
           {requests.next_cursor && (

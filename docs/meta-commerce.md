@@ -61,6 +61,9 @@ association before crossing the durable send fence. A confirmed catalog read
 performs the same checks. Catalog inspection requests are read-only, bounded and pinned to approved
 public Graph addresses using the original host for TLS; provider pagination URLs
 and tokens are never returned or followed.
+Transient catalog-proof failures before the send fence use bounded backoff with
+at most three attempts. Terminal authorization failures do not retry; uncertain
+message sends remain fenced and never automatically redispatch.
 
 ## Protected configuration
 
@@ -127,6 +130,10 @@ Receipts and acknowledgements commit atomically under existing publication and
 production authorization. Signed webhook deduplication prevents duplicate
 receipts; ambiguous acknowledgements never automatically redispatch and block
 later peer inputs pending the existing recovery process.
+Numeric cart-price tokens are retained as optional protected decimal metadata;
+original canonical webhook records and digests are unchanged. Replay comparison
+checks this metadata when present, without rewriting older records. Unrelated
+webhook fields retain their existing canonical number semantics.
 
 The existing 10,000-event/64-MiB inbox limits still apply. Each extra encrypted
 commerce receipt is separately bounded to 128 KiB and linked to its retained

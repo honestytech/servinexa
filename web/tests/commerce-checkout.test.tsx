@@ -58,6 +58,14 @@ describe("hosted checkout controls", () => {
           "https://pay.example/checkout/synthetic",
         );
         expect(
+          screen.getByText(
+            new Date("2100-01-01T00:00:00Z").toLocaleString(
+              language === "fr" ? "fr-CD" : "en-US",
+            ),
+            { exact: false },
+          ),
+        ).toBeInTheDocument();
+        expect(
           screen.queryByRole("button", {
             name:
               language === "fr"
@@ -185,5 +193,99 @@ describe("hosted checkout controls", () => {
     expect(
       screen.getByRole("button", { name: "Cancel checkout and release stock" }),
     ).toBeEnabled();
+  });
+  it.each([1_000, 2_147_484_647])(
+    "expires an open checkout after %i ms, including delays beyond the timer limit",
+    async (delay) => {
+      vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+      vi.setSystemTime(new Date("2026-01-01T00:00:00Z"));
+      const view = initial();
+      view.snapshot!.expires_at = (Date.now() + delay) / 1000;
+      const request = vi.fn();
+      const result = render(
+        <CommerceCheckout
+          client={{ request } as unknown as ControlClient}
+          root={root}
+          reference="live"
+          initial={view}
+          enabled
+          editable
+        />,
+      );
+      try {
+        expect(screen.getByRole("link")).toBeVisible();
+        await act(async () => vi.advanceTimersByTime(delay - 1));
+        expect(screen.getByRole("link")).toBeVisible();
+        expect(screen.queryByText("Checkout expired")).not.toBeInTheDocument();
+        await act(async () => vi.advanceTimersByTime(1));
+        expect(screen.queryByRole("link")).not.toBeInTheDocument();
+        expect(screen.getByText("Checkout expired")).toBeVisible();
+        expect(
+          screen.getByRole("button", { name: "Verify payment" }),
+        ).toBeEnabled();
+        expect(
+          screen.getByRole("button", {
+            name: "Cancel checkout and release stock",
+          }),
+        ).toBeEnabled();
+        expect(request).not.toHaveBeenCalled();
+      } finally {
+        result.unmount();
+        vi.useRealTimers();
+      }
+    },
+  );
+  it("cleans up expiration timers when switching scope and unmounting", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    vi.setSystemTime(new Date("2026-01-01T00:00:00Z"));
+    const client = { request: vi.fn() } as unknown as ControlClient;
+    const first = initial();
+    first.snapshot!.expires_at = Date.now() / 1000 + 1;
+    const second = initial();
+    second.snapshot!.expires_at = Date.now() / 1000 + 10;
+    const schedule = vi.spyOn(globalThis, "setTimeout");
+    const clear = vi.spyOn(globalThis, "clearTimeout");
+    const result = render(
+      <CommerceCheckout
+        client={client}
+        root={root}
+        reference="first"
+        initial={first}
+        enabled
+        editable
+      />,
+    );
+    try {
+      const firstTimer =
+        schedule.mock.results[
+          schedule.mock.calls.findIndex(([, delay]) => delay === 1000)
+        ].value;
+      result.rerender(
+        <CommerceCheckout
+          client={client}
+          root={root}
+          reference="second"
+          initial={second}
+          enabled
+          editable
+        />,
+      );
+      expect(clear).toHaveBeenCalledWith(firstTimer);
+      await act(async () => vi.advanceTimersByTime(1000));
+      expect(screen.getByRole("link")).toBeVisible();
+      expect(screen.queryByText("Checkout expired")).not.toBeInTheDocument();
+      const secondTimer =
+        schedule.mock.results[
+          schedule.mock.calls.findLastIndex(([, delay]) => delay === 10000)
+        ].value;
+      clear.mockClear();
+      result.unmount();
+      expect(clear).toHaveBeenCalledWith(secondTimer);
+    } finally {
+      result.unmount();
+      schedule.mockRestore();
+      clear.mockRestore();
+      vi.useRealTimers();
+    }
   });
 });

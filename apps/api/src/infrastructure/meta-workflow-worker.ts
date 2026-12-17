@@ -436,7 +436,18 @@ export class MetaWorkflowWorker {
     if (cart) {
       if (!item.commerce?.accept_order_requests)
         throw new ControlRejected(422, "META_COMMERCE_DISABLED");
-      const request = metaCartRequest(event.order, item.commerce.catalog_id);
+      const order = object(event.order);
+      if (Array.isArray(stored.submitted_prices) && Array.isArray(order.product_items) &&
+        stored.submitted_prices.length === order.product_items.length) {
+        for (const [index, product] of order.product_items.entries())
+          object(product).item_price = stored.submitted_prices[index]!;
+      }
+      const request = metaCartRequest(order, item.commerce.catalog_id);
+      const admitted = await this.turns.admitted({
+        connection: item.provider_connection_id, peer, tenant: item.tenant_id,
+        application: item.application_id, binding: item.binding_id,
+        version: item.version_id, locale: item.locale,
+      });
       const reference = this.protection.identify("meta.commerce.reference.v1", canonicalJson([...scope, row.event_key])).slice(0, 32);
       const payload = {
         messaging_product: "whatsapp",
@@ -470,7 +481,7 @@ export class MetaWorkflowWorker {
           if (!authorized) await client.query("ROLLBACK");
           throw error;
         } finally { if (!authorized) client.release(); }
-      }));
+      }, admitted));
       return;
     }
     const confirmation = (view: Parameters<typeof runtime.confirmation>[1]) =>
@@ -622,14 +633,18 @@ export class MetaWorkflowWorker {
               approvalReference: "meta-commerce",
             }).verifyLinkedCatalog(item.waba_id, item.commerce.catalog_id, token);
           } catch (error) {
-            if (!(error instanceof MetaCatalogGraphError) ||
-              !["META_CATALOG_ASSET_PROOF_REJECTED", "META_CATALOG_PERMISSION_DENIED"].includes(error.code)) throw error;
+            const terminal = error instanceof MetaCatalogGraphError &&
+              ["META_CATALOG_ASSET_PROOF_REJECTED", "META_CATALOG_PERMISSION_DENIED"].includes(error.code);
+            const retry = !terminal && row.attempts + 1 < 3;
             await pool.query(
-              `UPDATE servinexa_meta_workflow_outbox SET state='failed',code=$6
+              `UPDATE servinexa_meta_workflow_outbox SET state=$6,code=$7,
+                 attempts=attempts+1,due_at=$8
                WHERE app_slot=$1 AND tenant_id=$2 AND application_id=$3 AND connection_id=$4 AND event_key=$5 AND state='queued'`,
-              [...this.scope(item), row.event_key, error.code],
+              [...this.scope(item), row.event_key, retry ? "queued" : "failed",
+                error instanceof MetaCatalogGraphError ? error.code : "META_CATALOG_PROVIDER_REJECTED",
+                clock() + Math.min(300, 30 * 2 ** row.attempts)],
             );
-            return "failed";
+            return retry ? undefined : "failed";
           }
         }
         const changed = await pool.query(
