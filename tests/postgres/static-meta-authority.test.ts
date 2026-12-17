@@ -13,6 +13,7 @@ import {
 import type { ControlIdentity } from "@servinexa/contracts";
 import type { ChannelPublication } from "../../apps/api/src/application/channels.js";
 import type { ControlPlane } from "../../apps/api/src/application/control-plane.js";
+import { ControlRejected } from "../../apps/api/src/application/control-policy.js";
 import {
   grantFor,
   ProductionGrantExpired,
@@ -41,7 +42,7 @@ import { createMetaWorkflowRuntime } from "../../apps/api/src/infrastructure/met
 import { MetaWorkflowWorker } from "../../apps/api/src/infrastructure/meta-workflow-worker.js";
 import type { CanonicalChannels } from "../../apps/api/src/application/channels.js";
 import type { CommercialMarketPolicyCatalog } from "../../apps/api/src/application/commercial-market-catalog.js";
-import { CommercialMarketCatalog } from "../../apps/api/src/application/commercial-market-catalog.js";
+import { CommercialMarketCatalog, type CommercialMarketCatalogDocument } from "../../apps/api/src/application/commercial-market-catalog.js";
 import {
   metaWebhookBody,
   metaWebhookFixture,
@@ -70,6 +71,7 @@ describe("static Meta scoped authority without managed routing", () => {
   let grants: ScopedProductionGrantService;
   let admission: ReturnType<typeof scopedProductionAdmission>;
   let catalog: CommercialMarketCatalog;
+  let catalogDocument: CommercialMarketCatalogDocument;
   let abort = false;
   const target = () => ({
     tenant_id: item.tenant_id,
@@ -83,7 +85,7 @@ describe("static Meta scoped authority without managed routing", () => {
     expires_at: 4000,
     reason: "Owned explicit approval",
   });
-  const runtime = (enabled = true, connection = item) =>
+  const runtime = (enabled = true, connection = item, selectedCatalog: CommercialMarketPolicyCatalog | null = catalog) =>
     createMetaWorkflowRuntime({
       pool,
       key,
@@ -93,7 +95,7 @@ describe("static Meta scoped authority without managed routing", () => {
         ? { scopedAdmission: admission }
         : {}) as ProductionService,
       configuration: { schema_version: 1, connections: [connection] },
-      marketCatalog: catalog,
+      ...(selectedCatalog ? {marketCatalog: selectedCatalog} : {}),
     });
   beforeAll(async () => {
     cluster = await createOwnedRetentionCluster();
@@ -174,7 +176,7 @@ describe("static Meta scoped authority without managed routing", () => {
     } as ChannelPublication;
     item.fingerprint = grantFor(publication).fingerprint;
     const approval = {status: "approved" as const, approval_ref: "owned-market-approval", approved_at: 900, expires_at: 9000};
-    catalog = new CommercialMarketCatalog({
+    catalogDocument = {
       schema_version: 2,
       assignments: [{tenant_id: item.tenant_id, application_id: item.application_id, environment: "production", profile_id: item.market_id}],
       profiles: [{
@@ -186,7 +188,8 @@ describe("static Meta scoped authority without managed routing", () => {
         },
         invoice: null, commercial: {...approval, version: "owned-policy", markets: [{...approval, ...item.eligibility}], qualifications: []},
       }],
-    });
+    };
+    catalog = new CommercialMarketCatalog(catalogDocument);
     context = {
       target: target(),
       market_profile_id: item.market_id,
@@ -521,6 +524,87 @@ describe("static Meta scoped authority without managed routing", () => {
       expect.objectContaining({code: "META_WORKFLOW_APPROVAL_EXPIRED"}),
     );
   });
+  it.each(["unconfigured", "programmer", "unrelated", "database"] as const)(
+    "isolates only recognized enqueue proof denials, preserving %s transaction outcomes",
+    async (failure) => {
+      const engine = runtime(true, item, failure === "unconfigured" ? null : catalog);
+      if (failure === "programmer" || failure === "unrelated")
+        vi.spyOn(engine, "executionFence").mockImplementation(() => {
+          if (failure === "programmer") throw new Error("Owned proof programmer failure");
+          throw new ControlRejected(503, "OWNED_TRANSIENT_AUTHORITY_FAILURE");
+        });
+      const worker = new MetaWorkflowWorker({
+        pool, key, clock, ingress: config, runtime: engine,
+        production: {} as ProductionService, channels: {} as CanonicalChannels,
+      });
+      const ingress = new PostgresMetaWebhookIngress(
+        pool, config, key, clock, (client, source) => worker.enqueue(client, source),
+      );
+      const trigger = "owned_enqueue_" + id();
+      if (failure === "database") await pool.query(`
+        CREATE FUNCTION ${trigger}() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN RAISE EXCEPTION 'Owned enqueue database failure'; END $$;
+        CREATE TRIGGER ${trigger} BEFORE INSERT ON servinexa_meta_workflow_queue
+          FOR EACH ROW WHEN (NEW.app_slot='${config.appSlot}') EXECUTE FUNCTION ${trigger}()`);
+      try {
+        const bytes = metaWebhookBody(config.accounts);
+        const receive = ingress.receive(metaWebhookSignature(config, bytes), bytes);
+        if (failure === "unconfigured") await receive;
+        else await expect(receive).rejects.toMatchObject(
+          failure === "unrelated" ? {code: "OWNED_TRANSIENT_AUTHORITY_FAILURE"} :
+            {message: failure === "database" ? "Owned enqueue database failure" : "Owned proof programmer failure"},
+        );
+        for (const table of ["inbox", "budgets"]) expect(Number((await pool.query(
+          `SELECT count(*) n FROM servinexa_meta_webhook_${table} WHERE app_slot=$1`, [config.appSlot],
+        )).rows[0].n)).toBe(failure === "unconfigured" ? 1 : 0);
+        expect(await rows("queue")).toEqual([]);
+      } finally {
+        if (failure === "database") await pool.query(
+          `DROP TRIGGER ${trigger} ON servinexa_meta_workflow_queue; DROP FUNCTION ${trigger}()`,
+        );
+      }
+    },
+  );
+  it.each([
+    ["revoked", false], ["unconfigured", false], ["revoked", true], ["unconfigured", true],
+    ["programmer", false], ["unrelated", false],
+  ] as const)(
+    "bounds persisted %s authority failures at the input/send window without altering unknown effects (stale: %s)",
+    async (failure, stale) => {
+      await seed();
+      const unknown = (await rows("outbox"))[1];
+      catalogDocument.profiles[0]!.status = "unapproved";
+      const engine = runtime(true, item, failure === "unconfigured" ? null : new CommercialMarketCatalog(catalogDocument));
+      const proof = vi.spyOn(engine, "executionFence");
+      if (failure === "programmer" || failure === "unrelated")
+        proof.mockImplementation(() => {
+          if (failure === "programmer") throw new Error("Owned transient proof interruption");
+          throw new ControlRejected(503, "OWNED_TRANSIENT_AUTHORITY_FAILURE");
+        });
+      const sender = vi.fn();
+      const worker = new MetaWorkflowWorker({
+        pool, key, clock: () => clock() + (stale ? 86400 : 0), ingress: config, runtime: engine,
+        production: {} as ProductionService, channels: {} as CanonicalChannels, sender,
+      });
+      await worker.runOnce();
+      await worker.runOnce();
+      const transient = failure === "programmer" || failure === "unrelated";
+      const code = failure === "revoked" ? "COMMERCIAL_MARKET_PROFILE_NOT_APPROVED" : "COMMERCIAL_POLICY_UNCONFIGURED";
+      expect((await rows("queue")).map((row) => row.state)).toEqual(
+        transient ? ["pending", "pending"] : ["quarantined", "quarantined"],
+      );
+      if (!transient) expect((await rows("queue")).map((row) => row.code)).toEqual([
+        stale ? "META_WORKFLOW_UNSUPPORTED_MESSAGE" : code,
+        stale ? "META_WORKFLOW_UNSUPPORTED_MESSAGE" : code,
+      ]);
+      const outbox = await rows("outbox");
+      expect(outbox[0]).toMatchObject(transient ? {state: "queued", attempts: 0} :
+        {state: "failed", code: stale ? "META_WORKFLOW_SEND_SCOPE_OR_WINDOW_EXPIRED" : code});
+      expect(outbox[1]).toEqual(unknown);
+      expect(sender).not.toHaveBeenCalled();
+      if (stale) expect(proof).not.toHaveBeenCalled();
+    },
+  );
   it("binds static execution to its original approval while leaving feature-disabled execution unchanged", async () => {
     const original = runtime().executionFence(item)!;
     expect(original.source).toBe("static");

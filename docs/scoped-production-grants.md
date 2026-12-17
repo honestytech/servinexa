@@ -303,6 +303,13 @@ digest is not a compatible replacement, including on absent-grant legacy fallbac
 Missing or mismatched proof quarantines the input; known terminal approval expiry
 retains its expiry classification. Duplicate webhook delivery never replaces
 the original proof.
+Recognized static approval/catalog denials at enqueue retain the bounded,
+deduplicated webhook inbox record without scheduling execution or rolling back
+other accounts in the delivery. Later approval does not backfill that work.
+Unexpected proof or database failures still roll back ingress. Persisted inputs
+and queued replies expire after 24 hours before any proof lookup; recognized
+scoped-static eligibility denials also retire unsent work, while transient
+failures and uncertain native/provider effects retain their recovery fences.
 Admission validates it against the exact configured tenant/app/binding/publication
 and checks that an executing input is still pending under the shared grant guard.
 Static grant changes and workspace suspension/resume transactionally quarantine

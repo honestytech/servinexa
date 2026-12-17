@@ -4,6 +4,18 @@ import { ControlRejected } from "../application/control-policy.js";
 import type { ProductionExecutionFence } from "../application/production.js";
 import type { MetaWorkflowConnection } from "../config/meta-workflow.js";
 
+export const isStaticMetaExecutionProofDenial = (error: unknown): error is ControlRejected =>
+  error instanceof ControlRejected && [
+    "META_WORKFLOW_APPROVAL_EXPIRED",
+    "COMMERCIAL_POLICY_UNCONFIGURED",
+    "COMMERCIAL_MARKET_ASSIGNMENT_REQUIRED",
+    "COMMERCIAL_MARKET_PROFILE_REQUIRED",
+    "COMMERCIAL_MARKET_PROFILE_NOT_APPROVED",
+    "COMMERCIAL_MARKET_PROFILE_MISMATCH",
+    "COMMERCIAL_POLICY_NOT_APPROVED",
+    "COMMERCIAL_MARKET_NOT_SUPPORTED",
+  ].includes(error.code);
+
 export function staticMetaExecutionProof(
   item: MetaWorkflowConnection, catalog: CommercialMarketPolicyCatalog | undefined, now: number,
 ): ProductionExecutionFence {

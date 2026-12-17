@@ -23,6 +23,7 @@ import { NativeWhatsAppLeaseBusy, PostgresNativeWhatsAppStore } from "./native-w
 import { advisoryLockId } from "./postgres-journal.js";
 import type { AcceptedMetaWebhookEvent } from "./meta-webhook-ingress.js";
 import type { ManagedMetaRegistry } from "../application/managed-meta.js";
+import { isStaticMetaExecutionProofDenial } from "./static-meta-execution-proof.js";
 
 type Inbox = {
   event_key: string;
@@ -49,9 +50,10 @@ const object = (value: unknown): JsonObject => {
     throw new ControlRejected(422, "META_WORKFLOW_UNSUPPORTED_MESSAGE");
   return value as JsonObject;
 };
-const terminalAuthorityFailure = (error: unknown): error is ControlRejected =>
+const terminalAuthorityFailure = (error: unknown, scopedStatic: boolean): error is ControlRejected =>
   error instanceof ProductionGrantExpired ||
-  (error instanceof ControlRejected && error.code === "META_WORKFLOW_APPROVAL_EXPIRED");
+  (error instanceof ControlRejected && error.code === "META_WORKFLOW_APPROVAL_EXPIRED") ||
+  (scopedStatic && isStaticMetaExecutionProofDenial(error));
 export class MetaWorkflowWorker {
   private readonly protection: MetaProtection;
   private readonly turns: PostgresNativeWhatsAppStore;
@@ -130,7 +132,13 @@ export class MetaWorkflowWorker {
         event.from_user_id ?? event.from ?? source.eventKey,
       ]),
     );
-    const fence = this.options.runtime.executionFence(item);
+    let fence: ReturnType<MetaWorkflowRuntime["executionFence"]>;
+    try {
+      fence = this.options.runtime.executionFence(item);
+    } catch (error) {
+      if (fixed && this.options.runtime.requiresInputProof(item) && isStaticMetaExecutionProofDenial(error)) return;
+      throw error;
+    }
     if (fence?.source === "static") await client.query(
       `INSERT INTO servinexa_meta_workflow_queue
       (app_slot,tenant_id,application_id,connection_id,event_key,peer_hash,state,due_at,input_configuration_digest)
@@ -208,7 +216,7 @@ export class MetaWorkflowWorker {
                 ],
               );
             else {
-              const permanent = terminalAuthorityFailure(error) || [
+              const permanent = terminalAuthorityFailure(error, this.options.runtime.requiresInputProof(item)) || [
                 "META_WORKFLOW_EXECUTION_CHANGED",
                 "META_WORKFLOW_UNSUPPORTED_MESSAGE",
                 "META_WORKFLOW_ROUTE_CHANGED",
@@ -286,7 +294,7 @@ export class MetaWorkflowWorker {
             const state = await this.dispatch(item, row);
             if (state) result[state]++;
           } catch (error) {
-            if (terminalAuthorityFailure(error)) await lock.query(
+            if (terminalAuthorityFailure(error, this.options.runtime.requiresInputProof(item))) await lock.query(
               `UPDATE servinexa_meta_workflow_outbox SET state='failed',code=$6
                WHERE app_slot=$1 AND tenant_id=$2 AND application_id=$3 AND connection_id=$4
                  AND event_key=$5 AND state='queued'`,
@@ -311,14 +319,14 @@ export class MetaWorkflowWorker {
   private async process(item: MetaWorkflowConnection, row: Inbox) {
     const { pool, runtime, channels, clock } = this.options;
     const scope = this.scope(item);
+    if (clock() - Number(row.received_at) >= 86400)
+      throw new ControlRejected(422, "META_WORKFLOW_UNSUPPORTED_MESSAGE");
     const fence = runtime.executionFence(item);
     if (fence?.source === "static" && row.input_configuration_digest !== fence.configuration_digest) {
       if (clock() < item.approved_at || clock() >= item.expires_at)
         await runtime.publication(item);
       throw new ControlRejected(409, "META_WORKFLOW_EXECUTION_CHANGED");
     }
-    if (clock() - Number(row.received_at) >= 86400)
-      throw new ControlRejected(422, "META_WORKFLOW_UNSUPPORTED_MESSAGE");
     const stored = object(
       parseJson(
         this.protection.open<string>(
@@ -536,8 +544,8 @@ export class MetaWorkflowWorker {
   ): Promise<"accepted" | "unknown" | "failed" | undefined> {
     const { pool, runtime, production, clock } = this.options;
     if (
-      row.scope_digest !== this.fingerprint(item) ||
-      clock() - Number(row.received_at) >= 86400
+      clock() - Number(row.received_at) >= 86400 ||
+      row.scope_digest !== this.fingerprint(item)
     ) {
       await pool.query(
         `UPDATE servinexa_meta_workflow_outbox SET state='failed',code='META_WORKFLOW_SEND_SCOPE_OR_WINDOW_EXPIRED'

@@ -8,7 +8,7 @@ import {
 } from "@servinexa/contracts";
 import { createProductionPlatform } from "../../apps/api/src/bootstrap/production.js";
 import type { ProductionConfig } from "../../apps/api/src/config/production.js";
-import { CommercialMarketCatalog, type CommercialMarketCatalogDocument } from "../../apps/api/src/application/commercial-market-catalog.js";
+import { CommercialMarketCatalog, type CommercialMarketCatalogDocument, type CommercialMarketPolicyCatalog } from "../../apps/api/src/application/commercial-market-catalog.js";
 import { CanonicalChannels, type ChannelPublication } from "../../apps/api/src/application/channels.js";
 import { PostgresChannelStore } from "../../apps/api/src/infrastructure/channel-store.js";
 import { PostgresGoogleAuthStore, googleIssuer } from "../../apps/api/src/infrastructure/google-auth-store.js";
@@ -292,6 +292,44 @@ describe("owned PostgreSQL workspace market and managed Production integration",
     const bytes = Buffer.from(JSON.stringify(value));
     await ingress.receive(metaWebhookSignature(webhook, bytes), bytes);
     return bytes;
+  }
+  const staticConnection = (item: Candidate): MetaWorkflowConnection => ({
+    tenant_id: "default", application_id: item.target.application_id,
+    provider_connection_id: item.account.connectionId, provider_revision: item.account.revision,
+    binding_id: item.target.binding_id, version_id: item.target.publication_id,
+    fingerprint: digest({binding: item.publication.binding, version: item.publication.version}),
+    market_id: "owned-market", eligibility: market,
+    approval_ref: "synthetic-static-approval", approved_at: now - 1, expires_at: now + 500,
+    app_id: webhook.appId, waba_id: item.account.wabaId, phone_number_id: item.account.phoneNumberId,
+    graph_version: "v27.0", graph_addresses: ["157.240.1.1"], locale: "en",
+    integrations: [], grants: [], secrets: [],
+  });
+  function makeStatic(connections: MetaWorkflowConnection[], catalog: CommercialMarketPolicyCatalog, enabled = true) {
+    const identity = system.control.options.identity as CustomerControlIdentity;
+    const authority = new PostgresProductionGrantAuthority({
+      pool: fixture.pool, catalog, clock: () => time, staticConnections: connections, staticAppSlot: webhook.appSlot,
+      revalidate: (actor, client) => identity.revalidate(actor, client),
+    });
+    const grants = new ScopedProductionGrantService(
+      new PostgresScopedProductionGrantRepository(fixture.pool), authority, () => time,
+      {enabled: true, schema_qualified: true},
+    );
+    const base = system.production;
+    const production = new ProductionService(
+      base.repository, () => time, base.requirements, base.validateActor, base.billingAdmission, base.isCredential,
+      enabled ? scopedProductionAdmission(grants, base.repository as PostgresProductionRepository,
+        (actor, client) => identity.revalidate(actor, client), undefined,
+        {appSlot: webhook.appSlot, connections, catalog}) : undefined,
+    );
+    runtime = createMetaWorkflowRuntime({
+      pool: fixture.pool, control: system.control, production, key, clock: () => time, marketCatalog: catalog,
+      configuration: {schema_version: 1, connections},
+    });
+    channels = new CanonicalChannels({...channels.options, production: {
+      ...channels.options.production!, service: production, nativeWhatsApp: runtime.port,
+    }});
+    worker = makeWorker(fixture.pool, production);
+    return production;
   }
   async function pauseAt(stage: "enqueue" | "completion") {
     const lock = randomBytes(8).readBigInt64BE().toString();
@@ -749,6 +787,80 @@ describe("owned PostgreSQL workspace market and managed Production integration",
     expect(await count("servinexa_managed_meta_bindings")).toBe(0);
   });
 
+  it.each(["expired", "revoked", "unconfigured"] as const)(
+    "commits a cross-workspace webhook batch without executing %s static authority or borrowing its later replacement",
+    async (denial) => {
+      await approved();
+      const item = await candidate();
+      await system.production.change(operator, "default", {
+        revision: 0, state: "active", reason: "Synthetic grandfathered publication review",
+        evidence_ref: "synthetic-legacy-decision", expires_at: now + 300,
+        grants: [{binding_id: item.target.binding_id, version_id: item.target.publication_id}],
+      });
+      const account = metaWebhookFixture().accounts[0]!;
+      const connection = staticConnection(item);
+      const denied: MetaWorkflowConnection = {
+        ...connection, tenant_id: account.tenantId, application_id: account.applicationId,
+        provider_connection_id: account.connectionId, provider_revision: account.revision,
+        waba_id: account.wabaId, phone_number_id: account.phoneNumberId,
+        binding_id: randomBytes(16).toString("hex"), version_id: randomBytes(16).toString("hex"),
+        market_id: "owned-denied", expires_at: denial === "expired" ? time : connection.expires_at,
+      };
+      await fixture.pool.query("INSERT INTO customers VALUES($1,'Owned synthetic workspace')", [account.tenantId]);
+      await fixture.pool.query("INSERT INTO studio_applications VALUES($1,$2,$3)", [
+        account.applicationId, account.tenantId, JSON.stringify({
+          id: account.applicationId, tenant_id: account.tenantId, status: "active", environment: "production",
+        }),
+      ]);
+      await fixture.pool.query("INSERT INTO servinexa_provider_connections VALUES($1,$2,$3,$4)", [
+        account.tenantId, account.applicationId, account.connectionId, {
+          id: account.connectionId, application_id: account.applicationId, provider: "meta_cloud",
+          environment: "production", revision: account.revision, provider_approved: true, execution_enabled: false,
+          expires_at: now + 1000, assets: {
+            app_id: webhook.appId, waba_id: account.wabaId, phone_number_id: account.phoneNumberId, graph_version: "v27.0",
+          },
+        },
+      ]);
+      const document = structuredClone(marketDocument);
+      const selected = {...structuredClone(document.profiles[0]!), id: denied.market_id};
+      document.profiles.push(selected);
+      document.assignments = [
+        {tenant_id: "default", application_id: connection.application_id, environment: "production", profile_id: connection.market_id},
+        {tenant_id: denied.tenant_id, application_id: denied.application_id, environment: "production", profile_id: denied.market_id},
+      ];
+      if (denial === "revoked") selected.status = "unapproved";
+      if (denial === "unconfigured") selected.commercial = null;
+      webhook.accounts = [account, item.account];
+      makeStatic([denied, connection], new CommercialMarketCatalog(document));
+      ingress = new PostgresMetaWebhookIngress(
+        fixture.pool, webhook, key, () => time, (client, source) => worker.enqueue(client, source),
+      );
+      const value = JSON.parse(metaWebhookBody(webhook.accounts, {text: "START"}).toString());
+      for (const entry of value.entry) entry.changes[0].value.messages[0].timestamp = String(time);
+      const bytes = Buffer.from(JSON.stringify(value));
+      await ingress.receive(metaWebhookSignature(webhook, bytes), bytes);
+      expect(await count("servinexa_meta_webhook_inbox")).toBe(2);
+      expect((await fixture.pool.query(
+        "SELECT tenant_id,events FROM servinexa_meta_webhook_budgets ORDER BY tenant_id",
+      )).rows).toEqual([{tenant_id: "default", events: 1}, {tenant_id: account.tenantId, events: 1}]);
+      expect((await fixture.pool.query(
+        "SELECT tenant_id,input_configuration_digest FROM servinexa_meta_workflow_queue",
+      )).rows).toEqual([{tenant_id: "default", input_configuration_digest: runtime.executionFence(connection)!.configuration_digest}]);
+      const turn = vi.spyOn(channels, "publishedNativeTurn");
+      expect(await worker.runOnce()).toMatchObject({processed: 1, accepted: 1});
+      expect(turn).toHaveBeenCalledTimes(1);
+      expect(turn.mock.calls[0]![0].tenant_id).toBe("default");
+      expect(sends).toHaveLength(1);
+      expect(await count("servinexa_production_scoped_grants")).toBe(0);
+      selected.status = "approved";
+      selected.commercial = structuredClone(marketDocument.profiles[0]!.commercial);
+      makeStatic([{...denied, expires_at: connection.expires_at}, connection], new CommercialMarketCatalog(document));
+      await ingress.receive(metaWebhookSignature(webhook, bytes), bytes);
+      expect(await count("servinexa_meta_workflow_queue")).toBe(1);
+      expect(await worker.runOnce()).toMatchObject({processed: 0, accepted: 0});
+      expect(sends).toHaveLength(1);
+    },
+  );
   it.each([
     ["pins", "pending"], ["approval", "pending"], ["unchanged", "pending"], ["unproven", "pending"], ["legacy", "pending"],
     ["profile.approval_ref", "pending"], ["commercial.version", "pending"],
@@ -774,45 +886,8 @@ describe("owned PostgreSQL workspace market and managed Production integration",
       let catalog = config.commercialPolicies!.marketCatalog!.forAssignment!(
         {tenant_id: "default", application_id: item.target.application_id, environment: "production"}, "owned-market",
       );
-      const fixed: MetaWorkflowConnection = {
-        tenant_id: "default", application_id: item.target.application_id,
-        provider_connection_id: item.account.connectionId, provider_revision: item.account.revision,
-        binding_id: item.target.binding_id, version_id: item.target.publication_id,
-        fingerprint: digest({binding: item.publication.binding, version: item.publication.version}),
-        market_id: "owned-market", eligibility: market,
-        approval_ref: "synthetic-static-approval", approved_at: now - 1, expires_at: now + 500,
-        app_id: webhook.appId, waba_id: item.account.wabaId, phone_number_id: item.account.phoneNumberId,
-        graph_version: "v27.0", graph_addresses: ["157.240.1.1"], locale: "en",
-        integrations: [], grants: [], secrets: [],
-      };
-      const identity = system.control.options.identity as CustomerControlIdentity;
-      const makeStatic = (connection: MetaWorkflowConnection, enabled: boolean) => {
-        const authority = new PostgresProductionGrantAuthority({
-          pool: fixture.pool, catalog, clock: () => time, staticConnections: [connection], staticAppSlot: webhook.appSlot,
-          revalidate: (actor, client) => identity.revalidate(actor, client),
-        });
-        const grants = new ScopedProductionGrantService(
-          new PostgresScopedProductionGrantRepository(fixture.pool), authority, () => time,
-          {enabled: true, schema_qualified: true},
-        );
-        const base = system.production;
-        const production = new ProductionService(
-          base.repository, () => time, base.requirements, base.validateActor, base.billingAdmission, base.isCredential,
-          enabled ? scopedProductionAdmission(grants, base.repository as PostgresProductionRepository,
-            (actor, client) => identity.revalidate(actor, client), undefined,
-            {appSlot: webhook.appSlot, connections: [connection], catalog}) : undefined,
-        );
-        runtime = createMetaWorkflowRuntime({
-          pool: fixture.pool, control: system.control, production, key, clock: () => time, marketCatalog: catalog,
-          configuration: {schema_version: 1, connections: [connection]},
-        });
-        channels = new CanonicalChannels({...channels.options, production: {
-          ...channels.options.production!, service: production, nativeWhatsApp: runtime.port,
-        }});
-        worker = makeWorker(fixture.pool, production);
-        return production;
-      };
-      makeStatic(fixed, !legacy);
+      const fixed = staticConnection(item);
+      makeStatic([fixed], catalog, !legacy);
       const originalFence = runtime.executionFence(fixed);
       const bytes = await receive(item);
       expect(await count("servinexa_meta_workflow_events")).toBe(0);
@@ -849,7 +924,7 @@ describe("owned PostgreSQL workspace market and managed Production integration",
       catalog = new CommercialMarketCatalog(replacementMarket).forAssignment(
         {tenant_id: "default", application_id: item.target.application_id, environment: "production"}, "owned-market",
       );
-      const production = makeStatic(replacement, change !== "legacy");
+      const production = makeStatic([replacement], catalog, change !== "legacy");
       await runtime.schemaReady();
       const turn = vi.spyOn(channels, "publishedNativeTurn");
       await ingress.receive(metaWebhookSignature(webhook, bytes), bytes);
