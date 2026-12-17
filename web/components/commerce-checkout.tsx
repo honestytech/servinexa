@@ -92,7 +92,13 @@ export default function CommerceCheckout({
     if (
       !window.confirm(
         t(
-          "Call the approved commerce provider now? This may create checkout, change payment state or update stock. No card details are handled by Servinexa.",
+          'Confirm "{0}" for "{1}"? This calls the approved commerce provider and may change payment or stock. No card details are handled by Servinexa.',
+          {
+            0: t(
+              command === "reconcile" ? "Reconcile operation" : labels[command],
+            ),
+            1: recordName,
+          },
         ),
       )
     )

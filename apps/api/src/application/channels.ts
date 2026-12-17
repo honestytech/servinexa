@@ -325,10 +325,11 @@ export function validateChannelPresentation(
       if (!variable) return 4096;
       return variable.type === "string" ? (variable.max_length ?? 4096) :
         Math.max(128, ...[variable.minimum, variable.maximum]
-          .filter((value) => value !== undefined).map((value) => Math.max(
-            codePointLength(canonicalJson(value)),
-            Math.floor(Math.log10(Math.max(1, Math.abs(Number(numeric(value)))))) + 2,
-          )));
+          .filter((value) => value !== undefined).map((value) => {
+            const bound = numeric(value), width = codePointLength(canonicalJson(value));
+            return typeof bound === "bigint" ? width : Math.max(width,
+              Number.isFinite(bound) ? Math.floor(Math.log10(Math.max(1, Math.abs(bound)))) + 2 : 4096);
+          }));
     };
     const renderedLength = (text: string) => {
       let length = codePointLength(text);
@@ -378,6 +379,18 @@ export function validateChannelPresentation(
         reject(422, "CHANNEL_RENDER_LIMIT");
     }
   }
+}
+export function validateChannelInputText(
+  value: string,
+  isCredential: (value: string) => boolean,
+) {
+  if (
+    !value.isWellFormed() ||
+    codePointLength(value) > 2048 ||
+    isCredential(value) ||
+    /(?:^Bearer\s|-----BEGIN .*PRIVATE KEY-----|^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$)/i.test(value)
+  )
+    reject(422, "INVALID_CHANNEL_INPUT");
 }
 export class CanonicalChannels {
   constructor(readonly options: ChannelsOptions) {
@@ -525,15 +538,7 @@ export class CanonicalChannels {
     );
   }
   #clean(value: string) {
-    if (
-      !value.isWellFormed() ||
-      codePointLength(value) > 2048 ||
-      this.options.isCredential(value) ||
-      /(?:^Bearer\s|-----BEGIN .*PRIVATE KEY-----|^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$)/i.test(
-        value,
-      )
-    )
-      reject(422, "INVALID_CHANNEL_INPUT");
+    validateChannelInputText(value, this.options.isCredential);
   }
   #identifier(value: string) {
     return idText(value) && !this.options.isCredential(value);

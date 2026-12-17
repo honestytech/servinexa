@@ -415,6 +415,7 @@ export function createMetaWorkflowRuntime(options: {
       const gateway=new CommerceGateway(config);
       const secrets=new EnvironmentSecrets(item.secrets.map((secret)=>({...secret,tenant:item.tenant_id})));
       const token=secretHash(secrets.resolve(item.tenant_id,config.secret_revision,config.secret_reference),true);
+      CommerceGateway.assertCredential(token);
       return work(config,item.commerce.catalog_id,async(request)=>{
         let entered=false;
         try {

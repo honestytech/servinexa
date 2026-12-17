@@ -334,6 +334,24 @@ describe("owned PostgreSQL workspace market and managed Production integration",
     worker = makeWorker(fixture.pool, production);
     return production;
   }
+  it("returns authenticated scoped disabled commerce status for managed-only connections without commerce tables", async () => {
+    const item = await candidate();
+    const url = `/connect/apps/${item.target.application_id}/providers/${item.account.connectionId}/commerce`;
+    await fixture.pool.query("ALTER TABLE servinexa_meta_commerce_requests RENAME TO owned_hidden_commerce_requests");
+    try {
+      expect((await request(url, "admin")).json()).toEqual({
+        configured: false, has_requests: false, catalog_id: null,
+        accepts_order_requests: false, checkout_configured: false, availability_configured: false,
+      });
+      expect((await system.app.inject({url: "/control/api" + url})).statusCode).toBe(401);
+      expect((await request(url.replace(item.target.application_id, "0".repeat(32)), "admin")).statusCode).toBe(404);
+      const catalog = await request(url + "/catalog", "admin", {confirmProviderCalls: true});
+      expect(catalog.statusCode).toBe(503);
+      expect(catalog.json()).toMatchObject({error: "META_COMMERCE_DISABLED"});
+    } finally {
+      await fixture.pool.query("ALTER TABLE owned_hidden_commerce_requests RENAME TO servinexa_meta_commerce_requests");
+    }
+  });
   it("keeps authored native node IDs after an approved phone-verification projection", async () => {
     await approved();
     const item = await candidate();

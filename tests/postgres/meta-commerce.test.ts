@@ -269,7 +269,7 @@ describe("owned Meta commerce ingress, outbox and customer reads", () => {
       mode: "production",
     });
     channels = {
-      options: { identify: () => id() },
+      options: { identify: () => id(), isCredential: (value: string) => value === "owned-sensitive-secret" },
       publishedNativeTurn: turn,
     } as unknown as CanonicalChannels;
     production = {
@@ -468,6 +468,24 @@ describe("owned Meta commerce ingress, outbox and customer reads", () => {
     await receive("unrelated-price", "text", { context: { item_price: -1 } });
     expect(await worker.runOnce()).toMatchObject({ processed: 1, accepted: 1 });
     expect(await receipts()).toHaveLength(0);
+  });
+  it.each([
+    ["note", "Bearer synthetic-secret"],
+    ["note", "-----BEGIN PRIVATE KEY-----"],
+    ["note", "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJzeW50aGV0aWMifQ.synthetic"],
+    ["note", "owned-sensitive-secret"],
+    ["retailer", "Bearer synthetic-secret"],
+    ["retailer", "owned-sensitive-secret"],
+  ])("quarantines credential-like %s content before exposing a cart receipt", async (field, value) => {
+    const order = { catalog_id: "12345", text: field === "note" ? value : "Synthetic note",
+      product_items: [{ product_retailer_id: field === "retailer" ? value : "dress-red-M",
+        quantity: 1, item_price: "19.99", currency: "USD" }] };
+    await receive("sensitive-cart", "order", { order });
+    await worker.runOnce();
+    expect(await receipts()).toHaveLength(0);
+    expect(sender).not.toHaveBeenCalled();
+    expect((await pool.query("SELECT state,code FROM servinexa_meta_workflow_queue WHERE connection_id=$1",
+      [item.provider_connection_id])).rows).toEqual([{ state: "quarantined", code: "INVALID_CHANNEL_INPUT" }]);
   });
   it.each(["-1", "1e-19"])("durably quarantines invalid numeric cart price %s", async (price) => {
     await receive("invalid-price", "order", {}, price);
@@ -1399,6 +1417,13 @@ describe("owned Meta commerce ingress, outbox and customer reads", () => {
         expect(view.operation).toMatchObject({state:"rejected",code:"not_executed"});
         expect(gateway).toHaveBeenCalledTimes(calls+1);
       } finally {denyDispatch.mockRestore();}
+      vi.stubEnv(environment,"short");
+      const revision=view.revision;
+      await expect(checkout("payment.verify",revision))
+        .rejects.toMatchObject({code:"COMMERCE_CREDENTIAL_UNAVAILABLE"});
+      expect((await bounded.query("SELECT revision FROM servinexa_commerce_checkouts WHERE connection_id=$1",
+        [item.provider_connection_id])).rows[0].revision).toBe(revision);
+      expect(gateway).toHaveBeenCalledTimes(calls+1);
       expect(bounded.totalCount).toBeLessThanOrEqual(2);
     } finally {guardPool=pool;update.mockRestore();observe.mockRestore();list.mockRestore();gateway.mockRestore();
       vi.unstubAllEnvs();await closeBounded();}

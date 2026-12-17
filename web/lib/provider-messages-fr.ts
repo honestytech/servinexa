@@ -45,8 +45,8 @@ export const providerFrench: Record<string, string> = {
   "Sync Meta stock": "Synchroniser le stock Meta",
   "Checkout for request {0}": "Paiement de la demande {0}",
   "Checkout, payment and stock": "Commande, paiement et stock",
-  "Call the approved commerce provider now? This may create checkout, change payment state or update stock. No card details are handled by Servinexa.":
-    "Appeler maintenant le fournisseur commercial approuvé ? Cette action peut créer un paiement, modifier son état ou mettre à jour le stock. Servinexa ne traite aucune donnée de carte.",
+  'Confirm "{0}" for "{1}"? This calls the approved commerce provider and may change payment or stock. No card details are handled by Servinexa.':
+    "Confirmer « {0} » pour « {1} » ? Cette action appelle le fournisseur commercial approuvé et peut modifier le paiement ou le stock. Servinexa ne traite aucune donnée de carte.",
   "The merchant system sets the total and reserves stock. A checkout link or browser return is not proof of payment.":
     "Le système du vendeur fixe le total et réserve le stock. Un lien de paiement ou un retour du navigateur ne prouve pas le paiement.",
   "Checkout expires": "Expiration du paiement",
@@ -80,6 +80,8 @@ export const providerFrench: Record<string, string> = {
   "Request item {0}": "Article {0} de la demande",
   "Request ID": "Identifiant de la demande",
   "Customer reference": "Référence du client",
+  "Customer business-scoped ID": "Identifiant client propre à l’entreprise",
+  "Customer phone number": "Numéro de téléphone du client",
   "WhatsApp catalog and requests": "Catalogue WhatsApp et demandes",
   "Submitted carts are requests only. Prices, stock, order acceptance and payment must be verified by the seller.":
     "Les paniers envoyés sont uniquement des demandes. Le vendeur doit vérifier les prix, le stock, l’acceptation et le paiement.",

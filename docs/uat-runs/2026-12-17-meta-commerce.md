@@ -6,8 +6,9 @@ recorded 2026-12-17 UTC. This is not a deployment or live Meta/payment acceptanc
 ## Capture conditions
 
 - Before: actual Studio source at base `836a959`.
-- After UI: `6fb47b8`. Subsequent maintenance changes are backend-only and preserve
-  the captured `web` tree. The PR comment identifies the current maintenance commit.
+- After: maintained PR branch; the PR comment identifies the maintenance commit.
+  All four after frames were recaptured after the fourth review and matched the
+  previously hosted images byte-for-byte, so their existing asset URLs are retained.
 - Separate owned loopback Studio instances; Chromium at 1440x1000 and 390x844.
 - Identical synthetic app, provider, catalog, variant and submitted-cart fixtures.
   The fixed 2023 timestamps are fixture data, not current merchant activity.
@@ -47,11 +48,11 @@ Executed under Node 26:
 
 - Backend/contracts build, root TypeScript and ESLint.
 - Focused commerce, catalog transport, checkout and webhook HTTP suites:
-  106 passed.
-- Meta workflow PostgreSQL runner: 101 passed.
+  108 passed.
+- Meta workflow PostgreSQL runner: 107 passed.
 - Full affected commerce, managed Meta, static authority, production-market and
-  channel and managed-metering PostgreSQL suites: 181 passed.
-- Commerce UI components: 35 passed.
+  channel and managed-metering PostgreSQL suites: 188 passed.
+- Commerce UI components: 37 passed.
 - Active Studio commerce desktop/mobile browser and accessibility cases:
   2 passed.
 - Studio production build and TypeScript.
@@ -69,6 +70,10 @@ record-specific English/French technical copy controls.
 The third review adds atomic standalone-cart usage/allowance enforcement,
 continuing-conversation non-duplication, receipt/outbox rollback recovery and
 numeric display bounds whose scientific notation hides their possible decimal width.
+The fourth review covers credential-like cart content quarantine, exact huge
+integer display/template bounds, gateway credentials rejected before checkout
+intent creation, scoped disabled status without commerce tables on managed-only
+installations, action-specific EN/FR confirmations and separate phone/BSUID details.
 
 The repository's existing runners remain the source of executable checks:
 `node tests/postgres/run.ts --meta-workflow`, the focused `vitest` files, and

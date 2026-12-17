@@ -4,7 +4,7 @@ import {
   parseJson,
   type JsonObject,
 } from "@servinexa/contracts";
-import type { CanonicalChannels } from "../application/channels.js";
+import { validateChannelInputText, type CanonicalChannels } from "../application/channels.js";
 import { ControlRejected } from "../application/control-policy.js";
 import {
   nativeWhatsAppInput,
@@ -445,6 +445,8 @@ export class MetaWorkflowWorker {
           object(product).item_price = stored.submitted_prices[index]!;
       }
       const request = metaCartRequest(order, item.commerce.catalog_id);
+      for (const value of [request.text ?? "", ...request.items.map((item) => item.retailer_id)])
+        validateChannelInputText(value, channels.options.isCredential);
       const admitted = await this.turns.admitted({
         connection: item.provider_connection_id, peer, tenant: item.tenant_id,
         application: item.application_id, binding: item.binding_id,

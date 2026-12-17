@@ -27,15 +27,18 @@ export class CommerceGateway {
       addresses: this.config.addresses,
     });
   }
-  async request(
-    request: CommerceGatewayRequest,
-    token: string,
-  ): Promise<unknown> {
+  static assertCredential(token: string): void {
     if (
       typeof token !== "string" ||
       !/^[A-Za-z0-9_.~-]{16,4096}$(?![\s\S])/.test(token)
     )
       throw new ControlRejected(503, "COMMERCE_CREDENTIAL_UNAVAILABLE");
+  }
+  async request(
+    request: CommerceGatewayRequest,
+    token: string,
+  ): Promise<unknown> {
+    CommerceGateway.assertCredential(token);
     try {
       assertPrivateTransport();
       const signal = AbortSignal.timeout(8000);

@@ -179,6 +179,18 @@ describe("Meta commerce presentation", () => {
     expect(() => validateChannelPresentation(document, translations, { browse: 1024 }))
       .toThrow("CHANNEL_RENDER_LIMIT");
   });
+  it.each(["display", "template"])("accepts a mapped %s with an exactly bounded 401-digit integer", (kind) => {
+    const definition = {
+      schema_version: "1.2", id: "owned.bigint", name: "Synthetic exact bound",
+      entry: "browse", default_locale: "en", capability_refs: {},
+      variables: { note: { type: "number", minimum: 0, maximum: 10n ** 400n,
+        sensitivity: "public", persistence: "conversation" } },
+      messages: { browse: kind === "template" ? "Value {note}" : "Value" },
+      nodes: { browse: { type: "end", message: "browse", ...(kind === "display" ? {display: ["note"]} : {}) } },
+    };
+    const document = { definition: canonicalJson(definition), capabilities: "[]", canvas: {positions: {}, names: {}} };
+    expect(() => validateChannelPresentation(document, {}, {browse: 1024})).not.toThrow();
+  });
   it("renders native catalog, single and multi-product messages without dropping authored navigation", () => {
     const source = config();
     expect(metaCommerceConfiguration(source)).toEqual(source);

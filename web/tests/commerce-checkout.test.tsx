@@ -19,6 +19,87 @@ const initial = (): CommerceCheckoutView => ({
 const root = "/connect/apps/owned/providers/connection/commerce";
 describe("hosted checkout controls", () => {
   it.each(["en", "fr"])(
+    "identifies every selected action and request in its own provider confirmation in %s",
+    async (language) => {
+      localStorage.setItem(languagePreference, language);
+      const requestLabel =
+        language === "fr" ? "Demande reçue 2" : "Request received 2";
+      const actions = [
+        ["checkout.create", "Create checkout", "Créer le paiement"],
+        ["payment.verify", "Verify payment", "Vérifier le paiement"],
+        ["stock.commit", "Commit reserved stock", "Déduire le stock réservé"],
+        [
+          "checkout.cancel",
+          "Cancel checkout and release stock",
+          "Annuler le paiement et libérer le stock",
+        ],
+        ["stock.sync", "Sync Meta stock", "Synchroniser le stock Meta"],
+        ["reconcile", "Reconcile operation", "Rapprocher l’opération"],
+      ] as const;
+      const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+      try {
+        for (const [command, english, french] of actions) {
+          const view = command === "checkout.create" ? undefined : initial();
+          if (view) {
+            if (command === "stock.commit" || command === "stock.sync")
+              view.snapshot!.payment = "paid";
+            if (command === "stock.sync") {
+              view.snapshot!.stock = "committed";
+              view.snapshot!.catalog = "pending";
+            }
+            if (command === "reconcile") view.operation.state = "unknown";
+          }
+          const request = vi.fn(async () => initial());
+          const result = render(
+            <CommerceCheckout
+              client={{ request } as unknown as ControlClient}
+              root={root}
+              reference="owned-request"
+              requestLabel={requestLabel}
+              initial={view}
+              enabled
+              editable
+            />,
+          );
+          try {
+            confirm.mockClear();
+            confirm.mockReturnValue(false);
+            const action = language === "fr" ? french : english;
+            const button = screen.getByRole("button", { name: action });
+            fireEvent.click(button);
+            const message =
+              language === "fr"
+                ? `Confirmer « ${action} » pour « ${requestLabel} » ? Cette action appelle le fournisseur commercial approuvé et peut modifier le paiement ou le stock. Servinexa ne traite aucune donnée de carte.`
+                : `Confirm "${action}" for "${requestLabel}"? This calls the approved commerce provider and may change payment or stock. No card details are handled by Servinexa.`;
+            expect(confirm).toHaveBeenLastCalledWith(message);
+            expect(request).not.toHaveBeenCalled();
+            confirm.mockReturnValue(true);
+            await act(async () => fireEvent.click(button));
+            expect(confirm).toHaveBeenCalledTimes(2);
+            expect(confirm).toHaveBeenLastCalledWith(message);
+            expect(request).toHaveBeenCalledOnce();
+            expect(request).toHaveBeenCalledWith(
+              root +
+                "/requests/owned-request/checkout" +
+                (command === "reconcile" ? "/reconcile" : ""),
+              command === "reconcile"
+                ? { confirmProviderCalls: true }
+                : expect.objectContaining({
+                    command,
+                    expected_revision: view?.revision ?? 0,
+                    confirmProviderCalls: true,
+                  }),
+            );
+          } finally {
+            result.unmount();
+          }
+        }
+      } finally {
+        confirm.mockRestore();
+      }
+    },
+  );
+  it.each(["en", "fr"])(
     "requires explicit confirmation and never equates checkout with paid in %s",
     async (language) => {
       localStorage.setItem(languagePreference, language);

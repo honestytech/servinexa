@@ -234,7 +234,7 @@ describe("Meta catalog and request presentation", () => {
     },
   );
   it.each(["en", "fr"])(
-    "distinguishes every request and its nested copy controls in %s",
+    "distinguishes every request and both customer identifiers in its nested copy controls in %s",
     async (language) => {
       localStorage.setItem(languagePreference, language);
       const { client, request } = fixture();
@@ -245,10 +245,11 @@ describe("Meta catalog and request presentation", () => {
         const page = value as MetaCommerceRequestPage;
         return {
           ...page,
-          items: ["a", "b"].map((id) => ({
+          items: ["a", "b"].map((id, index) => ({
             ...page.items[0],
             reference: id.repeat(32),
             bsuid: "synthetic-customer-" + id,
+            phone: "+1202555010" + index,
             checkout: {
               revision: 2,
               snapshot: {
@@ -298,7 +299,23 @@ describe("Meta catalog and request presentation", () => {
         const copies = within(article).getAllByRole("button", {
           name: language === "fr" ? /^Copier / : /^Copy /,
         });
-        expect(copies).toHaveLength(6);
+        expect(copies).toHaveLength(7);
+        expect(
+          within(article).getByRole("textbox", {
+            name:
+              language === "fr"
+                ? "Identifiant client propre à l’entreprise"
+                : "Customer business-scoped ID",
+          }),
+        ).toHaveValue("synthetic-customer-" + ["a", "b"][index]);
+        expect(
+          within(article).getByRole("textbox", {
+            name:
+              language === "fr"
+                ? "Numéro de téléphone du client"
+                : "Customer phone number",
+          }),
+        ).toHaveValue("+1202555010" + index);
         copies.forEach((button) => {
           const name = button.getAttribute("aria-label")!;
           expect(name).toContain(label);

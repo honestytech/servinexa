@@ -286,10 +286,17 @@ export default function MetaCommerce({
                     </li>
                   ))}
                 </ul>
-                {(request.phone || request.bsuid) && (
+                {request.bsuid && (
                   <TechnicalDetails
-                    id={(request.bsuid ?? request.phone)!}
-                    label={t("Customer reference")}
+                    id={request.bsuid}
+                    label={t("Customer business-scoped ID")}
+                    name={requestLabel}
+                  />
+                )}
+                {request.phone && (
+                  <TechnicalDetails
+                    id={request.phone}
+                    label={t("Customer phone number")}
                     name={requestLabel}
                   />
                 )}
