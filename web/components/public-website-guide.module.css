@@ -1,0 +1,107 @@
+.space {
+  block-size: 4.5rem;
+}
+
+.launcher.launcher {
+  position: fixed;
+  inset-inline-start: calc(1.25rem + env(safe-area-inset-left, 0px));
+  inset-block-end: calc(1.25rem + env(safe-area-inset-bottom, 0px));
+  z-index: 30;
+  min-block-size: 48px;
+  max-inline-size: calc(100vw - 7rem);
+  font-size: 1rem;
+  line-height: 1.4;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  box-shadow: var(--shadow16);
+}
+
+.surface.surface {
+  position: fixed;
+  inset: auto;
+  inset-inline-start: calc(1rem + env(safe-area-inset-left, 0px));
+  inset-block-end: calc(5.5rem + env(safe-area-inset-bottom, 0px));
+  inline-size: min(25rem, calc(100vw - 2rem));
+  max-inline-size: calc(100vw - 2rem);
+  max-block-size: calc(100dvh - 7rem - env(safe-area-inset-bottom, 0px));
+  margin: 0;
+  z-index: 80;
+  align-items: stretch;
+  border: var(--strokeWidthThin) solid var(--colorNeutralStroke1);
+  border-radius: var(--borderRadiusXLarge);
+  box-shadow: var(--shadow28);
+  padding: var(--spacingHorizontalL);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  font-size: 1rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.header.header {
+  padding: 0;
+}
+
+.title.title {
+  min-inline-size: 0;
+  font-size: 1.25rem;
+  line-height: 1.4;
+}
+
+.content.content {
+  flex: 0 0 auto;
+  padding: 0;
+  min-inline-size: 0;
+  overflow: visible;
+}
+
+.description {
+  color: var(--colorNeutralForeground2);
+}
+
+.topicTitle {
+  margin-block: 1rem 0.5rem;
+  font-size: 1.125rem;
+  line-height: 1.4;
+}
+
+.topicTitle:focus-visible {
+  outline: 2px solid var(--colorStrokeFocus2);
+  outline-offset: 3px;
+}
+
+.actions {
+  display: grid;
+  gap: var(--spacingVerticalS);
+  margin-block: var(--spacingVerticalM);
+}
+
+.control.control {
+  min-block-size: 44px;
+  min-inline-size: 44px;
+  max-inline-size: 100%;
+  padding-block: var(--spacingVerticalS);
+  font: inherit;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.language {
+  display: flex;
+  flex-wrap: wrap;
+  margin-block-start: var(--spacingVerticalM);
+}
+
+@media (max-width: 30rem) {
+  .launcher :global(.fui-Button__icon) {
+    display: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .launcher.launcher,
+  .surface.surface {
+    border: 1px solid CanvasText;
+    box-shadow: none;
+  }
+}

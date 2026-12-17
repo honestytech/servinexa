@@ -727,4 +727,18 @@ export const publicFrench: Record<string, string> = {
     "Découvrir le bac à sable, la production et la facturation",
   "Workflow orchestration. Build and test in Sandbox, then go live with Servinexa.":
     "Orchestration de workflows. Créez et testez dans le bac à sable, puis passez en production avec Servinexa.",
+  "Servinexa guide": "Guide Servinexa",
+  Guide: "Guide",
+  Close: "Fermer",
+  "Close guide": "Fermer le guide",
+  "Guided answers from our website, not live support.":
+    "Des réponses guidées issues de notre site, sans assistance en direct.",
+  "What would you like to explore?": "Que souhaitez-vous découvrir ?",
+  "Guide topics": "Rubriques du guide",
+  "Plan a launch": "Préparer un lancement",
+  "Contact sales": "Contacter l’équipe commerciale",
+  "Channel-provider charges are separate.":
+    "Les frais des fournisseurs de canaux sont distincts.",
+  "Email sales": "Écrire à l’équipe commerciale",
+  "Back to topics": "Retour aux rubriques",
 };
