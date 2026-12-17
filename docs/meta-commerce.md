@@ -113,6 +113,9 @@ points. Multi-product messages allow at most 10 sections and 30 distinct product
 headers are at most 60 code points and section titles 24. Rendered interactive
 bodies must fit Meta's 1,024-code-point limit; authored content is never silently
 truncated. Unmapped nodes retain existing text behavior.
+Mapped publications are checked before a turn starts against the 1,024-code-point
+interactive limit, including both locales, choices, bounded text templates and
+end-display values. Ordinary unmapped text keeps its existing limit.
 
 ## Storage, recovery and release
 
@@ -121,6 +124,8 @@ the additive `meta-workflow/0003_commerce_requests.sql` migration and its separa
 immutable digest. Existing migration bytes and metadata are unchanged. Qualify
 backup/recovery and schema provisioning through the normal approved deployment
 process; this guide is not permission to run it on a live database.
+Startup and `/ready` recheck the commerce, checkout and stock schemas only when
+their corresponding protected connection features are enabled.
 
 Cart requests accept only the configured catalog, 1-100 unique products,
 integer quantities 1-99, one three-letter currency and bounded non-negative

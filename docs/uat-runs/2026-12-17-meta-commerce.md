@@ -6,7 +6,8 @@ recorded 2026-12-17 UTC. This is not a deployment or live Meta/payment acceptanc
 ## Capture conditions
 
 - Before: actual Studio source at base `836a959`.
-- After: `feat/meta-commerce`, including maintenance fixes following `680e31e`.
+- After: `feat/meta-commerce`, including both review-maintenance rounds after
+  `680e31e`. The linked PR comment identifies the exact captured maintenance commit.
 - Separate owned loopback Studio instances; Chromium at 1440x1000 and 390x844.
 - Identical synthetic app, provider, catalog, variant and submitted-cart fixtures.
   The fixed 2023 timestamps are fixture data, not current merchant activity.
@@ -25,8 +26,8 @@ accepted orders or payment proof.
 | State | Desktop | Mobile |
 | --- | --- | --- |
 | Before: existing Meta candidate controls | ![Before, desktop: Meta candidate configuration only](https://github.com/user-attachments/assets/0eb866ee-04b9-4567-a9ec-806fa4653e65) | ![Before, mobile: Meta candidate configuration only](https://github.com/user-attachments/assets/5c042797-7314-4e63-8ba9-f053308f8d4b) |
-| After: catalog and received request, before stock actions | ![After, desktop: catalog and request with payment disabled](https://github.com/user-attachments/assets/22200636-0512-466a-9613-6e1c3bb0f1ce) | ![After, mobile: catalog and request with payment disabled](https://github.com/user-attachments/assets/518df788-1aa4-4523-9158-5d4cf371e766) |
-| After: confirmed fixture availability and physical check | ![After, desktop: observed unavailable product and dated seller check](https://github.com/user-attachments/assets/70651f71-2385-443f-8dc4-5decb70e46eb) | ![After, mobile: observed unavailable product and dated seller check](https://github.com/user-attachments/assets/e6c2be0d-69cf-402a-8ab7-95dd4ab7700b) |
+| After: catalog and received request, before stock actions | ![After, desktop: catalog and request with payment disabled](https://github.com/user-attachments/assets/d9bb7e78-63de-44d5-be5e-aa146d8fcee9) | ![After, mobile: catalog and request with payment disabled](https://github.com/user-attachments/assets/0448ea95-db91-4818-abd7-fd118db6b99b) |
+| After: confirmed fixture availability and physical check | ![After, desktop: observed unavailable product and dated seller check](https://github.com/user-attachments/assets/7eeb71ad-edc1-45f4-91bf-9a5de3003977) | ![After, mobile: observed unavailable product and dated seller check](https://github.com/user-attachments/assets/853ed81a-1693-4514-bd9c-21ddb249a0b1) |
 
 For each device, capture assertions established zero reads/writes on load,
 one catalog read after confirmation, zero writes after cancelling an update,
@@ -46,13 +47,11 @@ Executed under Node 26:
 
 - Backend/contracts build, root TypeScript and ESLint.
 - Focused commerce, catalog transport, checkout and webhook HTTP suites:
-  99 passed.
-- Meta workflow PostgreSQL runner: 92 passed.
-- Full affected commerce, managed Meta, static authority and production-market
-  PostgreSQL suites: 136 passed.
-- Subsequent focused commerce PostgreSQL run, including narrowed price-token
-  handling and invalid-cart quarantine: 31 passed.
-- Commerce UI components: 24 passed.
+  105 passed.
+- Meta workflow PostgreSQL runner: 98 passed.
+- Full affected commerce, managed Meta, static authority, production-market and
+  channel PostgreSQL suites: 167 passed.
+- Commerce UI components: 35 passed.
 - Active Studio commerce desktop/mobile browser and accessibility cases:
   2 passed.
 - Studio production build and TypeScript.
@@ -63,6 +62,10 @@ actor revocation/expiry, pre-dispatch proof backoff, post-verification native
 node identity, continuing-session billing admission, revision boundaries,
 live checkout expiration, visible status retry, epoch-second dates and fresh
 shared availability without clearing uncertain-write fences.
+The second review also covers pre-turn interactive-body limits, enabled-schema
+readiness after startup, proven non-dispatched checkout settlement, empty-history
+error recovery, monotonic checkout/stock merges, in-flight refresh races and
+record-specific English/French technical copy controls.
 
 The repository's existing runners remain the source of executable checks:
 `node tests/postgres/run.ts --meta-workflow`, the focused `vitest` files, and

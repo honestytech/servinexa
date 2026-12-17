@@ -82,7 +82,7 @@ describe("hosted checkout controls", () => {
     const view = initial();
     view.operation.state = "unknown";
     view.snapshot = null;
-    const request = vi.fn(async () => initial()),
+    const request = vi.fn(async () => ({ ...initial(), revision: 3 })),
       confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     try {
       const client = { request } as unknown as ControlClient;
@@ -168,6 +168,150 @@ describe("hosted checkout controls", () => {
       expect(
         screen.getByRole("button", { name: "Create checkout" }),
       ).toBeEnabled();
+    } finally {
+      confirm.mockRestore();
+    }
+  });
+  it.each(["paid", "unknown"] as const)(
+    "keeps an active command busy through history refresh and preserves its newer %s result",
+    async (outcome) => {
+      let resolve!: (value: CommerceCheckoutView) => void;
+      const request = vi.fn(
+        () =>
+          new Promise<CommerceCheckoutView>((done) => {
+            resolve = done;
+          }),
+      );
+      const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+      const client = { request } as unknown as ControlClient;
+      try {
+        const result = render(
+          <CommerceCheckout
+            client={client}
+            root={root}
+            reference="owned"
+            initial={initial()}
+            historyRefresh={1}
+            enabled
+            editable
+          />,
+        );
+        fireEvent.click(screen.getByRole("button", { name: "Verify payment" }));
+        result.rerender(
+          <CommerceCheckout
+            client={client}
+            root={root}
+            reference="owned"
+            initial={initial()}
+            historyRefresh={2}
+            enabled
+            editable
+          />,
+        );
+        expect(
+          screen.getByRole("button", { name: "Verify payment" }),
+        ).toBeDisabled();
+        fireEvent.click(screen.getByRole("button", { name: "Verify payment" }));
+        expect(request).toHaveBeenCalledOnce();
+        const settled = initial();
+        settled.revision = 4;
+        if (outcome === "paid") settled.snapshot!.payment = "paid";
+        else settled.operation.state = "unknown";
+        await act(async () => resolve(settled));
+        result.rerender(
+          <CommerceCheckout
+            client={client}
+            root={root}
+            reference="owned"
+            initial={initial()}
+            historyRefresh={3}
+            enabled
+            editable
+          />,
+        );
+        if (outcome === "paid") {
+          expect(screen.getByText("Payment verified")).toBeVisible();
+          expect(
+            screen.getByRole("button", { name: "Commit reserved stock" }),
+          ).toBeEnabled();
+        } else {
+          expect(screen.getByText(/Outcome unknown/)).toBeVisible();
+          expect(
+            screen.getByRole("button", { name: "Reconcile operation" }),
+          ).toBeEnabled();
+          expect(
+            screen.queryByRole("button", { name: "Verify payment" }),
+          ).not.toBeInTheDocument();
+        }
+        expect(request).toHaveBeenCalledOnce();
+      } finally {
+        confirm.mockRestore();
+      }
+    },
+  );
+  it("does not replace a newer unknown history revision with a delayed paid command result", async () => {
+    let resolve!: (value: CommerceCheckoutView) => void;
+    const request = vi.fn(
+      () =>
+        new Promise<CommerceCheckoutView>((done) => {
+          resolve = done;
+        }),
+    );
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    const client = { request } as unknown as ControlClient;
+    try {
+      const result = render(
+        <CommerceCheckout
+          client={client}
+          root={root}
+          reference="owned"
+          initial={initial()}
+          historyRefresh={1}
+          enabled
+          editable
+        />,
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Verify payment" }));
+      const unknown = initial();
+      unknown.revision = 5;
+      unknown.operation.state = "unknown";
+      result.rerender(
+        <CommerceCheckout
+          client={client}
+          root={root}
+          reference="owned"
+          initial={unknown}
+          historyRefresh={2}
+          enabled
+          editable
+        />,
+      );
+      expect(
+        screen.getByRole("button", { name: "Reconcile operation" }),
+      ).toBeDisabled();
+      const paid = initial();
+      paid.revision = 4;
+      paid.snapshot!.payment = "paid";
+      await act(async () => resolve(paid));
+      expect(screen.getByText(/Outcome unknown/)).toBeVisible();
+      expect(
+        screen.getByRole("button", { name: "Reconcile operation" }),
+      ).toBeEnabled();
+      expect(
+        screen.queryByRole("button", { name: "Commit reserved stock" }),
+      ).not.toBeInTheDocument();
+      result.rerender(
+        <CommerceCheckout
+          client={client}
+          root={root}
+          reference="owned"
+          initial={initial()}
+          historyRefresh={3}
+          enabled
+          editable
+        />,
+      );
+      expect(screen.getByText(/Outcome unknown/)).toBeVisible();
     } finally {
       confirm.mockRestore();
     }

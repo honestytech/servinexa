@@ -18,6 +18,16 @@ const labels: Record<CommerceCommand, string> = {
   "checkout.cancel": "Cancel checkout and release stock",
   "stock.sync": "Sync Meta stock",
 };
+function newestCheckout(
+  current?: CommerceCheckoutView,
+  incoming?: CommerceCheckoutView,
+) {
+  if (!current) return incoming;
+  if (!incoming || current.revision > incoming.revision) return current;
+  if (incoming.revision > current.revision) return incoming;
+  return incoming.operation.state === "unknown" ? incoming : current;
+}
+
 export default function CommerceCheckout({
   client,
   root,
@@ -25,6 +35,8 @@ export default function CommerceCheckout({
   initial,
   enabled,
   editable,
+  historyRefresh = 0,
+  requestLabel,
 }: {
   client: ControlClient;
   root: string;
@@ -32,9 +44,14 @@ export default function CommerceCheckout({
   initial?: CommerceCheckoutView;
   enabled: boolean;
   editable: boolean;
+  historyRefresh?: number;
+  requestLabel?: string;
 }) {
   const { t, date, language } = useLocale();
-  const [view, setView] = useState(initial);
+  const [localView, setView] = useState(initial);
+  const view = newestCheckout(localView, initial);
+  const recordName =
+    requestLabel ?? t("Checkout for request {0}", { 0: reference });
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(false);
   const generation = useRef(0);
@@ -48,7 +65,13 @@ export default function CommerceCheckout({
     return () => {
       generation.current++;
     };
-  }, [client, root, reference, initial]);
+  }, [client, root, reference]);
+  useEffect(() => {
+    setView((current) => newestCheckout(current, initial));
+  }, [initial]);
+  useEffect(() => {
+    setError(false);
+  }, [historyRefresh]);
   useEffect(() => {
     if (expiresAt === undefined) return;
     const expiresAtMilliseconds = expiresAt * 1000;
@@ -63,7 +86,7 @@ export default function CommerceCheckout({
     }
     schedule();
     return () => clearTimeout(timer);
-  }, [client, root, reference, initial, expiresAt]);
+  }, [client, root, reference, expiresAt]);
   async function run(command: CommerceCommand | "reconcile") {
     if (busy || !editable || !enabled) return;
     if (
@@ -89,7 +112,8 @@ export default function CommerceCheckout({
               expected_revision: view?.revision ?? 0,
             },
       );
-      if (current === generation.current) setView(result);
+      if (current === generation.current)
+        setView((value) => newestCheckout(value, result));
     } catch {
       if (current === generation.current) setError(true);
     } finally {
@@ -186,12 +210,12 @@ export default function CommerceCheckout({
           <TechnicalDetails
             id={snapshot.order_id}
             label={t("Merchant order ID")}
-            name={t("Checkout, payment and stock")}
+            name={recordName}
           />
           <TechnicalDetails
             id={snapshot.checkout_id}
             label={t("Checkout ID")}
-            name={t("Checkout, payment and stock")}
+            name={recordName}
           />
         </>
       )}
@@ -227,7 +251,7 @@ export default function CommerceCheckout({
         <TechnicalDetails
           id={view.operation.id}
           label={t("Operation ID")}
-          name={t("Checkout, payment and stock")}
+          name={recordName}
         />
       )}
       {unknown ? (

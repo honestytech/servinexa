@@ -10,7 +10,10 @@ import { useLocale } from "../lib/i18n";
 import { Badge, Button, MessageBar } from "./ui";
 import TechnicalDetails from "./technical-details";
 
-function newestUpdate(current?: MetaStockUpdate, incoming?: MetaStockUpdate) {
+export function newestMetaStockUpdate(
+  current?: MetaStockUpdate,
+  incoming?: MetaStockUpdate,
+) {
   if (!current) return incoming;
   if (!incoming || current.revision > incoming.revision) return current;
   if (incoming.revision > current.revision) return incoming;
@@ -30,14 +33,14 @@ export function MetaAvailability({
   product,
   editable,
   enabled,
-  onObserved,
+  onUpdate,
 }: {
   client: ControlClient;
   root: string;
   product: MetaCommerceCatalogPage["products"][number];
   editable: boolean;
   enabled: boolean;
-  onObserved?: (update: MetaStockUpdate) => void;
+  onUpdate?: (update: MetaStockUpdate) => void;
 }) {
   const { t, date } = useLocale();
   const [localView, setView] = useState(product.stock_update),
@@ -47,7 +50,9 @@ export function MetaAvailability({
     product: typeof product;
     availability: string;
   }>();
-  const view = newestUpdate(localView, product.stock_update);
+  const view = newestMetaStockUpdate(localView, product.stock_update);
+  const latest = useRef({ product, view });
+  latest.current = { product, view };
   // Catalog responses are newer readings than their historical stock metadata.
   const availability =
     observation?.product === product
@@ -65,7 +70,7 @@ export function MetaAvailability({
     };
   }, [client, root, product.id]);
   useEffect(() => {
-    setView((current) => newestUpdate(current, product.stock_update));
+    setView((current) => newestMetaStockUpdate(current, product.stock_update));
     setError(false);
   }, [product]);
   async function run(target: MetaStockUpdate["availability"] | "observe") {
@@ -109,13 +114,17 @@ export function MetaAvailability({
             },
       );
       if (current === generation.current) {
-        setView(result);
-        if (result.observed_availability !== undefined) {
-          setObservation({
-            product,
-            availability: result.observed_availability,
-          });
-          onObserved?.(result);
+        const merged = newestMetaStockUpdate(latest.current.view, result);
+        if (merged === result) {
+          latest.current.view = result;
+          setView((value) => newestMetaStockUpdate(value, result));
+          if (result.observed_availability !== undefined) {
+            setObservation({
+              product: latest.current.product,
+              availability: result.observed_availability,
+            });
+          }
+          onUpdate?.(result);
         }
       }
     } catch {
@@ -203,6 +212,15 @@ export function MetaAvailability({
   );
 }
 
+function newestCheck(
+  current?: { checked_at: number },
+  incoming?: { checked_at: number },
+) {
+  return !current || (incoming && incoming.checked_at > current.checked_at)
+    ? incoming
+    : current;
+}
+
 export function SellerStockCheck({
   client,
   root,
@@ -210,6 +228,7 @@ export function SellerStockCheck({
   initial,
   enabled,
   editable,
+  historyRefresh = 0,
 }: {
   client: ControlClient;
   root: string;
@@ -217,11 +236,13 @@ export function SellerStockCheck({
   initial?: { checked_at: number };
   enabled: boolean;
   editable: boolean;
+  historyRefresh?: number;
 }) {
   const { t, date } = useLocale();
-  const [check, setCheck] = useState(initial),
+  const [localCheck, setCheck] = useState(initial),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(false);
+  const check = newestCheck(localCheck, initial);
   const generation = useRef(0);
   useEffect(() => {
     generation.current++;
@@ -231,7 +252,13 @@ export function SellerStockCheck({
     return () => {
       generation.current++;
     };
-  }, [client, root, reference, initial]);
+  }, [client, root, reference]);
+  useEffect(() => {
+    setCheck((current) => newestCheck(current, initial));
+  }, [initial]);
+  useEffect(() => {
+    setError(false);
+  }, [historyRefresh]);
   async function record() {
     if (
       busy ||
@@ -255,7 +282,8 @@ export function SellerStockCheck({
           confirmPhysicalAvailability: true,
         },
       );
-      if (current === generation.current) setCheck(result);
+      if (current === generation.current)
+        setCheck((value) => newestCheck(value, result));
     } catch {
       if (current === generation.current) setError(true);
     } finally {

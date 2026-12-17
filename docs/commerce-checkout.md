@@ -180,12 +180,17 @@ second write. Revision checks and row/advisory locks serialize concurrent seller
 actions. Uncertain outcomes block further writes for that cart until explicit
 reconciliation. A provider success followed by a local persistence failure
 retains this fence as well.
+If production/actor authorization rejects before the gateway callback is ever
+entered, Servinexa can prove that this dispatch did not start and durably records
+`not_executed` locally instead. This does not retry the operation. Any failure
+after callback entry remains uncertain, and a denied reconciliation call never
+clears uncertainty about an earlier operation.
 
 Reconciliation sends `command: "operation.lookup"` with the original operation
 ID, original command and original input. It has **no write idempotency header**,
 does not create another checkout, and must never trigger/retry the original
 effect. The adapter returns the original definitive result or `pending`.
-Only lookup may return rejection code `not_executed`: this is a durable,
+Only lookup may return the provider rejection code `not_executed`: this is a durable,
 authoritative promise that the original ID can never execute later, not merely
 an eventually consistent “not found.” After that proof, another write requires
 a new explicit action and request ID. Provider-side idempotency records and

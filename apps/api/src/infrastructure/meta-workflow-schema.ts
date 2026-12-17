@@ -4,6 +4,7 @@ import type { Pool } from "pg";
 import { ControlRejected } from "../application/control-policy.js";
 import { advisoryLockId } from "./postgres-journal.js";
 import { lockProductionWorkspaceSchema, provisionProductionWorkspaceIndexes } from "./scoped-production-indexes.js";
+import type { MetaWorkflowConnection } from "../config/meta-workflow.js";
 
 const migration = () =>
   readFileSync(
@@ -54,6 +55,16 @@ export async function verifyMetaCommerceSchema(pool: Pick<Pool, "query">) {
   if (rows.length !== 1 || rows[0].digest !== createHash("sha256").update(commerceMigration()).digest("hex"))
     throw new ControlRejected(503, "META_COMMERCE_SCHEMA_NOT_APPROVED");
   await pool.query("SELECT reference,payload,received_at FROM servinexa_meta_commerce_requests LIMIT 0");
+}
+export async function verifyConfiguredMetaWorkflowSchemas(
+  pool: Pick<Pool, "query">,
+  key: Uint8Array,
+  connections: readonly Pick<MetaWorkflowConnection, "commerce">[],
+) {
+  await verifyMetaWorkflowSchema(pool, key);
+  if (connections.some((item) => item.commerce)) await verifyMetaCommerceSchema(pool);
+  if (connections.some((item) => item.commerce?.checkout)) await verifyCommerceCheckoutSchema(pool);
+  if (connections.some((item) => item.commerce?.manage_availability)) await verifyMetaStockSchema(pool);
 }
 export async function verifyMetaWorkflowInputAuthority(pool: Pick<Pool, "query">) {
   const tables = (await pool.query(

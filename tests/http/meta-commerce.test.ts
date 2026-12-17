@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { canonicalJson, parseJson, type ChannelConversation } from "@servinexa/contracts";
 import { parseMetaWebhook } from "../../apps/api/src/application/meta-webhook-ingress.js";
+import { validateChannelPresentation } from "../../apps/api/src/application/channels.js";
 import {
   metaCartRequest,
   metaCommerceConfiguration,
@@ -148,6 +149,34 @@ const view = (node = "browse", type = "menu"): ChannelConversation =>
     },
   }) as ChannelConversation;
 describe("Meta commerce presentation", () => {
+  it.each(["body", "translation", "choices", "display", "template", "choice template"])("rejects oversized mapped %s before accepting a publication without reducing ordinary text limits", (kind) => {
+    const menu = kind === "choices" || kind === "choice template";
+    const templated = kind.includes("template");
+    const definition = {
+      schema_version: templated ? "1.2" : "1.1",
+      id: "owned.limit",
+      name: "Synthetic mapped limits",
+      entry: "browse",
+      default_locale: "en",
+      capability_refs: {},
+      variables: kind === "display" || templated
+        ? { note: { type: "string", max_length: 1100, sensitivity: "public", persistence: "conversation" } } : {},
+      messages: { browse: kind === "body" ? "x".repeat(1100) : kind === "template" ? "Hello {note}" : "Browse", done: "Done" },
+      nodes: {
+        browse: menu
+          ? { type: "menu", message: "browse", choices: templated
+            ? [{ id: "1", label: "{note}", target: "done" }] : Array.from({ length: 9 }, (_, index) =>
+              ({ id: String(index + 1), label: "x".repeat(100), target: "done" })) }
+          : { type: "end", message: "browse", ...(kind === "display" ? { display: ["note"] } : {}) },
+        ...(menu ? { done: { type: "end", message: "done" } } : {}),
+      },
+    };
+    const document = { definition: canonicalJson(definition), capabilities: "[]", canvas: { positions: {}, names: {} } };
+    const translations = kind === "translation" ? { fr: { browse: { message: "x".repeat(1100) } } } : {};
+    expect(() => validateChannelPresentation(document, translations)).not.toThrow();
+    expect(() => validateChannelPresentation(document, translations, { browse: 1024 }))
+      .toThrow("CHANNEL_RENDER_LIMIT");
+  });
   it("renders native catalog, single and multi-product messages without dropping authored navigation", () => {
     const source = config();
     expect(metaCommerceConfiguration(source)).toEqual(source);

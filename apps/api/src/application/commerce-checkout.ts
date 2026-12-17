@@ -26,6 +26,7 @@ export interface CommerceGatewayRequest {
   items?: { retailer_id: string; quantity: number }[];
   expected: CommerceCheckoutSnapshot | null;
 }
+export class CommerceDispatchNotStarted extends Error {}
 export type CommerceGatewayResult =
   | { outcome: "pending" }
   | {

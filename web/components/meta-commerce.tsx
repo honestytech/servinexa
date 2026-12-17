@@ -11,7 +11,11 @@ import { useLocale } from "../lib/i18n";
 import { Button, MessageBar } from "./ui";
 import TechnicalDetails from "./technical-details";
 import CommerceCheckout from "./commerce-checkout";
-import { MetaAvailability, SellerStockCheck } from "./meta-stock";
+import {
+  MetaAvailability,
+  newestMetaStockUpdate,
+  SellerStockCheck,
+} from "./meta-stock";
 
 export default function MetaCommerce({
   client,
@@ -27,6 +31,7 @@ export default function MetaCommerce({
   const { t, date, number } = useLocale();
   const [status, setStatus] = useState<MetaCommerceStatus>();
   const [requests, setRequests] = useState<MetaCommerceRequestPage>();
+  const [historyRefresh, setHistoryRefresh] = useState(0);
   const [catalog, setCatalog] = useState<MetaCommerceCatalogPage>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
@@ -38,6 +43,7 @@ export default function MetaCommerce({
     const current = ++generation.current;
     setStatus(undefined);
     setRequests(undefined);
+    setHistoryRefresh(0);
     setCatalog(undefined);
     setError(false);
     setStatusError(false);
@@ -77,7 +83,25 @@ export default function MetaCommerce({
             ...(next && catalog?.after ? { after: catalog.after } : {}),
           },
         );
-        if (current === generation.current) setCatalog(page);
+        if (current === generation.current)
+          setCatalog((previous) => {
+            const known = new Map(
+              previous?.products.map((product) => [
+                product.id,
+                product.stock_update,
+              ]),
+            );
+            return {
+              ...page,
+              products: page.products.map((product) => ({
+                ...product,
+                stock_update: newestMetaStockUpdate(
+                  known.get(product.id),
+                  product.stock_update,
+                ),
+              })),
+            };
+          });
       } else {
         const page = await client.request<MetaCommerceRequestPage>(
           root +
@@ -86,7 +110,10 @@ export default function MetaCommerce({
               ? "?cursor=" + encodeURIComponent(requests.next_cursor)
               : ""),
         );
-        if (current === generation.current) setRequests(page);
+        if (current === generation.current) {
+          setRequests(page);
+          setHistoryRefresh((value) => value + 1);
+        }
       }
     } catch {
       if (current === generation.current) setError(true);
@@ -188,13 +215,15 @@ export default function MetaCommerce({
                   product={product}
                   editable={editable}
                   enabled={!!status.availability_configured}
-                  onObserved={(update) =>
+                  onUpdate={(update) =>
                     setCatalog(
                       (page) =>
                         page && {
                           ...page,
                           products: page.products.map((item) =>
-                            item.id === product.id
+                            item.id === product.id &&
+                            newestMetaStockUpdate(item.stock_update, update) ===
+                              update
                               ? {
                                   ...item,
                                   availability:
@@ -226,62 +255,73 @@ export default function MetaCommerce({
         <section aria-label={t("Submitted order requests")}>
           <h4>{t("Submitted order requests")}</h4>
           {!requests.items.length && <p>{t("No order requests received.")}</p>}
-          {requests.items.map((request) => (
-            <article key={request.reference}>
-              <h5>{t("Request received")}</h5>
-              <p>{date(request.received_at)}</p>
-              <TechnicalDetails
-                id={request.reference}
-                label={t("Request ID")}
-                name={t("Request received")}
-              />
-              {request.text && <p>{request.text}</p>}
-              <ul>
-                {request.items.map((item, index) => (
-                  <li key={item.retailer_id}>
-                    {t("Item {0}", { 0: number(index + 1) })}:{" "}
-                    {number(item.quantity)} × {item.submitted_price}{" "}
-                    {item.currency}
-                    <TechnicalDetails
-                      id={item.retailer_id}
-                      label={t("Retailer product ID")}
-                      name={t("Request item {0}", { 0: number(index + 1) })}
-                    />
-                  </li>
-                ))}
-              </ul>
-              {(request.phone || request.bsuid) && (
+          {requests.items.map((request, requestIndex) => {
+            const requestLabel = t("Request received {0}", {
+              0: number(requestIndex + 1),
+            });
+            return (
+              <article key={request.reference}>
+                <h5>{requestLabel}</h5>
+                <p>{date(request.received_at)}</p>
                 <TechnicalDetails
-                  id={(request.bsuid ?? request.phone)!}
-                  label={t("Customer reference")}
-                  name={t("Request received")}
+                  id={request.reference}
+                  label={t("Request ID")}
+                  name={requestLabel}
                 />
-              )}
-              <CommerceCheckout
-                client={client}
-                root={root}
-                reference={request.reference}
-                initial={request.checkout}
-                enabled={!!status.checkout_configured}
-                editable={editable}
-              />
-              <SellerStockCheck
-                client={client}
-                root={root}
-                reference={request.reference}
-                initial={request.seller_stock_check}
-                enabled={!!status.availability_configured}
-                editable={editable}
-              />
-              {!status.checkout_configured && !request.checkout && (
-                <p>
-                  {t(
-                    "Payment integration is not configured. No checkout or payment will be started.",
-                  )}
-                </p>
-              )}
-            </article>
-          ))}
+                {request.text && <p>{request.text}</p>}
+                <ul>
+                  {request.items.map((item, index) => (
+                    <li key={item.retailer_id}>
+                      {t("Item {0}", { 0: number(index + 1) })}:{" "}
+                      {number(item.quantity)} × {item.submitted_price}{" "}
+                      {item.currency}
+                      <TechnicalDetails
+                        id={item.retailer_id}
+                        label={t("Retailer product ID")}
+                        name={t("{0}, item {1}", {
+                          0: requestLabel,
+                          1: number(index + 1),
+                        })}
+                      />
+                    </li>
+                  ))}
+                </ul>
+                {(request.phone || request.bsuid) && (
+                  <TechnicalDetails
+                    id={(request.bsuid ?? request.phone)!}
+                    label={t("Customer reference")}
+                    name={requestLabel}
+                  />
+                )}
+                <CommerceCheckout
+                  client={client}
+                  root={root}
+                  reference={request.reference}
+                  initial={request.checkout}
+                  enabled={!!status.checkout_configured}
+                  editable={editable}
+                  historyRefresh={historyRefresh}
+                  requestLabel={requestLabel}
+                />
+                <SellerStockCheck
+                  client={client}
+                  root={root}
+                  reference={request.reference}
+                  initial={request.seller_stock_check}
+                  enabled={!!status.availability_configured}
+                  editable={editable}
+                  historyRefresh={historyRefresh}
+                />
+                {!status.checkout_configured && !request.checkout && (
+                  <p>
+                    {t(
+                      "Payment integration is not configured. No checkout or payment will be started.",
+                    )}
+                  </p>
+                )}
+              </article>
+            );
+          })}
           {requests.next_cursor && (
             <Button
               type="button"

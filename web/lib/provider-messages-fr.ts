@@ -99,6 +99,8 @@ export const providerFrench: Record<string, string> = {
   "Submitted order requests": "Demandes de commande reçues",
   "No order requests received.": "Aucune demande de commande reçue.",
   "Request received": "Demande reçue",
+  "Request received {0}": "Demande reçue {0}",
+  "{0}, item {1}": "{0}, article {1}",
   "Next requests": "Demandes suivantes",
   "The change was not confirmed. Refresh and retry after the current operation finishes.":
     "La modification n’a pas été confirmée. Actualisez puis réessayez une fois l’opération en cours terminée.",

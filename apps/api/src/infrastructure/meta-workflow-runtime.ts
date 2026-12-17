@@ -38,12 +38,12 @@ import {
   EnvironmentSecrets,
   HttpCapabilityExecutor,
 } from "./http-capabilities.js";
-import { verifyMetaStockSchema, verifyCommerceCheckoutSchema, verifyMetaCommerceSchema, verifyMetaWorkflowInputAuthority, verifyMetaWorkflowSchema } from "./meta-workflow-schema.js";
+import { verifyConfiguredMetaWorkflowSchemas, verifyMetaWorkflowInputAuthority } from "./meta-workflow-schema.js";
 import type { ManagedMetaRegistry } from "../application/managed-meta.js";
 import { staticMetaExecutionProof } from "./static-meta-execution-proof.js";
 import { MetaCatalogGraphClient, MetaCatalogGraphError } from "./meta-catalog-graph.js";
 import { CommerceGateway } from "./commerce-gateway.js";
-import type { CommerceGatewayConfiguration, CommerceGatewayRequest } from "../application/commerce-checkout.js";
+import { CommerceDispatchNotStarted, type CommerceGatewayConfiguration, type CommerceGatewayRequest } from "../application/commerce-checkout.js";
 import type { MetaStockPort } from "../application/meta-stock.js";
 
 const fail = (status: number, code: string): never => {
@@ -169,6 +169,7 @@ export function createMetaWorkflowRuntime(options: {
     validateChannelPresentation(
       result.version,
       result.binding.translations ?? {},
+      Object.fromEntries(Object.keys(item.commerce?.presentations ?? {}).map((id) => [id, 1024])),
     );
     await control.lifecycle.assertServing(
       item.tenant_id,
@@ -360,17 +361,11 @@ export function createMetaWorkflowRuntime(options: {
       credentials.has(createHash("sha256").update(value).digest("hex")) ||
       recentCredentials.has(createHash("sha256").update(value).digest("hex")),
     schemaReady: async () => {
-      await verifyMetaWorkflowSchema(pool, key);
-      if (connections.some((item) => item.commerce)) await verifyMetaCommerceSchema(pool);
-      if (connections.some((item) => item.commerce?.checkout)) await verifyCommerceCheckoutSchema(pool);
-      if (connections.some((item) => item.commerce?.manage_availability)) await verifyMetaStockSchema(pool);
+      await verifyConfiguredMetaWorkflowSchemas(pool, key, connections);
       if (production.scopedAdmission) await verifyMetaWorkflowInputAuthority(pool);
     },
     ready: async () => {
-      await verifyMetaWorkflowSchema(pool, key);
-      if (connections.some((item) => item.commerce)) await verifyMetaCommerceSchema(pool);
-      if (connections.some((item) => item.commerce?.checkout)) await verifyCommerceCheckoutSchema(pool);
-      if (connections.some((item) => item.commerce?.manage_availability)) await verifyMetaStockSchema(pool);
+      await verifyConfiguredMetaWorkflowSchemas(pool, key, connections);
       if (production.scopedAdmission) await verifyMetaWorkflowInputAuthority(pool);
       for (const item of connections) {
         const pinned = await publication(item);
@@ -420,9 +415,18 @@ export function createMetaWorkflowRuntime(options: {
       const gateway=new CommerceGateway(config);
       const secrets=new EnvironmentSecrets(item.secrets.map((secret)=>({...secret,tenant:item.tenant_id})));
       const token=secretHash(secrets.resolve(item.tenant_id,config.secret_revision,config.secret_reference),true);
-      return work(config,item.commerce.catalog_id,(request)=>
-        production.executeApprovedPublication(pinned,()=>gateway.request(request,token),
-          validate,"admitted_conversation",validate,executionFence(item)));
+      return work(config,item.commerce.catalog_id,async(request)=>{
+        let entered=false;
+        try {
+          return await production.executeApprovedPublication(pinned,()=>{
+            entered=true;
+            return gateway.request(request,token);
+          },validate,"admitted_conversation",validate,executionFence(item));
+        } catch(error) {
+          if(!entered)throw new CommerceDispatchNotStarted();
+          throw error;
+        }
+      });
     },
     catalog: async (item: MetaWorkflowConnection, after?: string,
       validate?: (authority:ProductionAuthorityRecord)=>Promise<void>) => {

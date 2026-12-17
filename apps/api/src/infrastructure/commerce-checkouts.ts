@@ -7,6 +7,7 @@ import {
 } from "@servinexa/contracts";
 import {
   assertCommerceCommand,
+  CommerceDispatchNotStarted,
   commerceCommands,
   commerceGatewayResult,
   type CommerceGatewayConfiguration,
@@ -303,7 +304,12 @@ export class CommerceCheckouts {
         { ...config, checkout_origins: reservation.checkout_origins },
         this.clock(),
       );
-    } catch {
+    } catch (error) {
+      if (error instanceof CommerceDispatchNotStarted)
+        return this.settle(scope, reference, command.request_id, {
+          outcome: "rejected",
+          code: "not_executed",
+        });
       return reservation.current;
     }
     return this.settle(scope, reference, command.request_id, result);

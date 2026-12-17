@@ -17,7 +17,7 @@ import { verifyCommercialOnboardingSchema } from "../infrastructure/commercial-o
 import { verifySandboxHttpSchema } from "./sandbox-http-schema.js";
 import { verifyProviderSchema } from "./provider-schema.js";
 import { verifyMetaWebhookSchema } from "../infrastructure/meta-webhook-ingress.js";
-import { verifyMetaWorkflowSchema } from "../infrastructure/meta-workflow-schema.js";
+import { verifyConfiguredMetaWorkflowSchemas } from "../infrastructure/meta-workflow-schema.js";
 import { verifyProductionActivationSchemas } from "./production-activation-schema.js";
 
 async function main() {
@@ -76,7 +76,7 @@ async function main() {
     if (selected.mode === "production" && selected.config.metaWebhookIngress)
       await verifyMetaWebhookSchema(pool, selected.config.executionKey);
     if (selected.mode === "production" && selected.config.metaWorkflow)
-      await verifyMetaWorkflowSchema(pool, selected.config.executionKey);
+      await verifyConfiguredMetaWorkflowSchemas(pool, selected.config.executionKey, selected.config.metaWorkflow.connections);
     if (selected.mode === "production")
       await verifyProductionActivationSchemas(pool, selected.config);
     app =
@@ -135,7 +135,7 @@ async function main() {
         )
           await verifyMetaWebhookSchema(pool, selected.config.executionKey);
         if (selected.mode === "production" && selected.config.metaWorkflow)
-          await verifyMetaWorkflowSchema(pool, selected.config.executionKey);
+          await verifyConfiguredMetaWorkflowSchemas(pool, selected.config.executionKey, selected.config.metaWorkflow.connections);
         if (selected.mode === "production")
           await verifyProductionActivationSchemas(pool, selected.config);
         return {

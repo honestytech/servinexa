@@ -58,6 +58,7 @@ import {
 import {
   provisionMetaWorkflowSchema,
   verifyMetaCommerceSchema,
+  verifyConfiguredMetaWorkflowSchemas,
 } from "../../apps/api/src/infrastructure/meta-workflow-schema.js";
 import {
   createOwnedRetentionCluster,
@@ -338,6 +339,29 @@ describe("owned Meta commerce ingress, outbox and customer reads", () => {
         [item.provider_connection_id],
       )
     ).rows;
+  it.each([
+    "servinexa_meta_commerce_requests",
+    "servinexa_commerce_checkout_metadata",
+    "servinexa_meta_stock_heads",
+  ])("readiness detects missing enabled %s after startup without requiring disabled commerce", async (table) => {
+    const connections = [{ commerce: {
+      ...item.commerce!,
+      checkout: commerceGatewayFixture,
+      manage_availability: true,
+    } }];
+    const client = await pool.connect();
+    try {
+      await verifyConfiguredMetaWorkflowSchemas(client, key, connections);
+      await client.query("BEGIN");
+      await client.query(`ALTER TABLE ${table} RENAME TO owned_unavailable_commerce`);
+      await expect(verifyConfiguredMetaWorkflowSchemas(client, key, connections))
+        .rejects.toMatchObject({ code: "42P01" });
+      await client.query("ROLLBACK");
+      await client.query("BEGIN");
+      await client.query(`ALTER TABLE ${table} RENAME TO owned_unavailable_commerce`);
+      await verifyConfiguredMetaWorkflowSchemas(client, key, []);
+    } finally { await client.query("ROLLBACK"); client.release(); }
+  });
   it.each([
     ["0.00001", "0.00001"],
     ["1e-5", "0.00001"],
@@ -1155,6 +1179,23 @@ describe("owned Meta commerce ingress, outbox and customer reads", () => {
         lifecycle: { assertServing: async () => {} },
       } as unknown as ControlPlane,
     });
+    const oversizedVersion = { ...pinned.version, definition: JSON.stringify({
+      ...JSON.parse(version.definition), messages: { browse: "x".repeat(1100) },
+    }) };
+    const oversizedItem = { ...item, fingerprint: grantFor({ ...pinned, version: oversizedVersion }).fingerprint };
+    const publicationQuery = vi.fn(async () => ({ rows: [{
+      app: JSON.stringify({ status: "active", environment: "production" }),
+      binding: JSON.stringify(binding), version: JSON.stringify(oversizedVersion),
+    }] }));
+    const serving = vi.fn(async () => {});
+    const oversizedRuntime = createMetaWorkflowRuntime({
+      pool: { query: publicationQuery } as unknown as Pool, key, clock, production,
+      configuration: { schema_version: 1, connections: [oversizedItem] }, marketCatalog: catalog,
+      control: { lifecycle: { assertServing: serving } } as unknown as ControlPlane,
+    });
+    await expect(oversizedRuntime.publication(oversizedItem)).rejects.toMatchObject({ code: "CHANNEL_RENDER_LIMIT" });
+    expect(publicationQuery).toHaveBeenCalledOnce();
+    expect(serving).not.toHaveBeenCalled();
     await runtime.publication(item);
     await runtime.credential(item);
     worker = new MetaWorkflowWorker({
@@ -1255,14 +1296,22 @@ describe("owned Meta commerce ingress, outbox and customer reads", () => {
       const calls=gateway.mock.calls.length;
       revalidate.mockImplementationOnce(async()=>{validActor=false;});
       view=await checkout("payment.verify",view.revision);
-      expect(view.operation.state).toBe("unknown");
+      expect(view.operation).toMatchObject({state:"rejected",code:"not_executed"});
       expect(gateway).toHaveBeenCalledTimes(calls);
       validActor=true;
-      view=await customer.checkout(currentActor,item.application_id,item.provider_connection_id,reference,{confirmProviderCalls:true},true);
+      view=await checkout("payment.verify",view.revision);
       revalidate.mockImplementationOnce(async()=>{currentActor.session_expires_at=clock()-1;});
       view=await checkout("payment.verify",view.revision);
-      expect(view.operation.state).toBe("unknown");
+      expect(view.operation).toMatchObject({state:"rejected",code:"not_executed"});
       expect(gateway).toHaveBeenCalledTimes(calls+1);
+      currentActor.session_expires_at=2000;
+      const denyDispatch=vi.spyOn(production,"executeApprovedPublication")
+        .mockRejectedValueOnce(new ControlRejected(403,"PRODUCTION_NOT_ALLOWED"));
+      try {
+        view=await checkout("payment.verify",view.revision);
+        expect(view.operation).toMatchObject({state:"rejected",code:"not_executed"});
+        expect(gateway).toHaveBeenCalledTimes(calls+1);
+      } finally {denyDispatch.mockRestore();}
       expect(bounded.totalCount).toBeLessThanOrEqual(2);
     } finally {guardPool=pool;update.mockRestore();observe.mockRestore();list.mockRestore();gateway.mockRestore();
       vi.unstubAllEnvs();await closeBounded();}

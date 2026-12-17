@@ -1,10 +1,21 @@
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { ControlClient } from "@servinexa/api-client";
-import type { MetaStockUpdate } from "@servinexa/contracts";
+import type {
+  CommerceCheckoutView,
+  MetaCommerceRequestPage,
+  MetaStockUpdate,
+} from "@servinexa/contracts";
 import MetaCommerce from "../components/meta-commerce";
 import { render } from "./render";
 import { languagePreference } from "../lib/locale";
+import { checkoutSnapshotFixture } from "../../tests/fixtures/commerce-checkout";
 
 function fixture() {
   const request = vi.fn<(path: string, body?: unknown) => Promise<unknown>>(
@@ -117,7 +128,9 @@ describe("Meta catalog and request presentation", () => {
       expect(
         request.mock.calls.every(([path]) => !path.endsWith("/catalog")),
       ).toBe(true);
-      expect(screen.getByText("Request received")).toBeInTheDocument();
+      expect(
+        screen.getByRole("heading", { name: "Request received 1" }),
+      ).toBeInTheDocument();
       expect(
         screen.getByText(
           new Date("1970-01-01T00:16:40Z").toLocaleString("en-US"),
@@ -133,6 +146,173 @@ describe("Meta catalog and request presentation", () => {
       errors.mockRestore();
     }
   });
+  it.each(["en", "fr"])(
+    "clears first-attempt errors only after a successful history reload, without retrying either operation in %s",
+    async (language) => {
+      localStorage.setItem(languagePreference, language);
+      const { client, request } = fixture();
+      const base = request.getMockImplementation()!;
+      let historyFails = false;
+      request.mockImplementation(async (path, body) => {
+        if (path.endsWith("/checkout") || path.endsWith("/stock-check"))
+          throw new Error("Rejected before saving intent");
+        if (path.endsWith("/requests") && historyFails)
+          throw new Error("History unavailable");
+        const value = await base(path, body);
+        return path.endsWith("/commerce")
+          ? { ...(value as object), checkout_configured: true }
+          : value;
+      });
+      const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+      try {
+        render(
+          <MetaCommerce
+            client={client}
+            application="owned"
+            connection="connection"
+            editable
+          />,
+        );
+        const load = await screen.findByRole("button", {
+          name:
+            language === "fr"
+              ? "Charger les demandes de commande"
+              : "Load order requests",
+        });
+        fireEvent.click(load);
+        const create = await screen.findByRole("button", {
+          name: language === "fr" ? "Créer le paiement" : "Create checkout",
+        });
+        fireEvent.click(create);
+        await screen.findByRole("alert");
+        const record = screen.getByRole("button", {
+          name:
+            language === "fr"
+              ? "Enregistrer la vérification du stock physique"
+              : "Record physical stock check",
+        });
+        fireEvent.click(record);
+        await waitFor(() =>
+          expect(screen.getAllByRole("alert")).toHaveLength(2),
+        );
+        expect(create).toBeDisabled();
+        expect(record).toBeDisabled();
+        historyFails = true;
+        fireEvent.click(load);
+        await waitFor(() =>
+          expect(screen.getAllByRole("alert")).toHaveLength(3),
+        );
+        expect(create).toBeDisabled();
+        expect(record).toBeDisabled();
+        fireEvent.click(
+          screen.getByRole("button", {
+            name:
+              language === "fr"
+                ? "Lire le catalogue Meta"
+                : "Read Meta catalog",
+          }),
+        );
+        await screen.findByText("Red dress");
+        expect(create).toBeDisabled();
+        expect(record).toBeDisabled();
+        historyFails = false;
+        fireEvent.click(load);
+        await waitFor(() => {
+          expect(create).toBeEnabled();
+          expect(record).toBeEnabled();
+        });
+        expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+        expect(
+          request.mock.calls.filter(([path]) => path.endsWith("/checkout")),
+        ).toHaveLength(1);
+        expect(
+          request.mock.calls.filter(([path]) => path.endsWith("/stock-check")),
+        ).toHaveLength(1);
+      } finally {
+        confirm.mockRestore();
+      }
+    },
+  );
+  it.each(["en", "fr"])(
+    "distinguishes every request and its nested copy controls in %s",
+    async (language) => {
+      localStorage.setItem(languagePreference, language);
+      const { client, request } = fixture();
+      const base = request.getMockImplementation()!;
+      request.mockImplementation(async (path, body) => {
+        const value = await base(path, body);
+        if (!path.endsWith("/requests")) return value;
+        const page = value as MetaCommerceRequestPage;
+        return {
+          ...page,
+          items: ["a", "b"].map((id) => ({
+            ...page.items[0],
+            reference: id.repeat(32),
+            bsuid: "synthetic-customer-" + id,
+            checkout: {
+              revision: 2,
+              snapshot: {
+                ...checkoutSnapshotFixture(),
+                expires_at: 4102444800,
+              },
+              operation: {
+                id: id.repeat(32),
+                command: "checkout.create",
+                state: "succeeded",
+              },
+            } satisfies CommerceCheckoutView,
+          })),
+        };
+      });
+      render(
+        <MetaCommerce
+          client={client}
+          application="owned"
+          connection="connection"
+          editable={false}
+        />,
+      );
+      fireEvent.click(
+        await screen.findByRole("button", {
+          name:
+            language === "fr"
+              ? "Charger les demandes de commande"
+              : "Load order requests",
+        }),
+      );
+      const articles = await screen.findAllByRole("article");
+      expect(articles).toHaveLength(2);
+      const copyNames: string[] = [];
+      articles.forEach((article, index) => {
+        const label =
+          (language === "fr" ? "Demande reçue " : "Request received ") +
+          (index + 1);
+        expect(
+          within(article).getByRole("heading", { level: 5, name: label }),
+        ).toBeVisible();
+        within(article)
+          .getAllByText(
+            language === "fr" ? "Détails techniques" : "Technical details",
+          )
+          .forEach((summary) => fireEvent.click(summary));
+        const copies = within(article).getAllByRole("button", {
+          name: language === "fr" ? /^Copier / : /^Copy /,
+        });
+        expect(copies).toHaveLength(6);
+        copies.forEach((button) => {
+          const name = button.getAttribute("aria-label")!;
+          expect(name).toContain(label);
+          copyNames.push(name);
+        });
+      });
+      expect(new Set(copyNames).size).toBe(copyNames.length);
+      expect(
+        request.mock.calls.every(
+          ([path]) => path.endsWith("/commerce") || path.endsWith("/requests"),
+        ),
+      ).toBe(true);
+    },
+  );
   it.each(["en", "fr"])(
     "keeps a failed initial status visible and retries without making provider calls in %s",
     async (language) => {
@@ -187,6 +367,93 @@ describe("Meta catalog and request presentation", () => {
       ).toBeVisible();
     },
   );
+  it("discards a delayed observation older than a catalog's unknown revision in both row and stock controls", async () => {
+    const { client, request } = fixture();
+    const base = request.getMockImplementation()!;
+    const accepted: MetaStockUpdate = {
+      revision: 2,
+      operation_id: "b".repeat(32),
+      state: "accepted",
+      availability: "in stock",
+      observed_availability: "in stock",
+      observed_at: 1000,
+    };
+    const unknown: MetaStockUpdate = {
+      revision: 3,
+      operation_id: "c".repeat(32),
+      state: "unknown",
+      availability: "out of stock",
+    };
+    let catalogReads = 0;
+    let resolve!: (update: MetaStockUpdate) => void;
+    request.mockImplementation(async (path, body) => {
+      if (path.endsWith("/observe"))
+        return new Promise<MetaStockUpdate>((done) => {
+          resolve = done;
+        });
+      const value = await base(path, body);
+      if (!path.endsWith("/catalog")) return value;
+      catalogReads++;
+      return {
+        products: [
+          {
+            id: "67890",
+            retailerId: "dress-red-M",
+            name: "Red dress",
+            price: "19.9900",
+            currency: "USD",
+            availability: catalogReads === 1 ? "in stock" : "out of stock",
+            stock_update: catalogReads === 2 ? unknown : accepted,
+          },
+        ],
+        hasMore: false,
+      };
+    });
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    try {
+      render(
+        <MetaCommerce
+          client={client}
+          application="owned"
+          connection="connection"
+          editable
+        />,
+      );
+      const read = await screen.findByRole("button", {
+        name: "Read Meta catalog",
+      });
+      fireEvent.click(read);
+      await screen.findByText("Red dress");
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: "Refresh Meta availability for Red dress",
+        }),
+      );
+      fireEvent.click(read);
+      await screen.findByText(/operator recovery is required/);
+      await act(async () =>
+        resolve({
+          ...accepted,
+          observed_availability: "in stock",
+          observed_at: 9999,
+        }),
+      );
+      const row = screen.getByText("Red dress").closest("li")!;
+      expect(row).toHaveTextContent("19.9900 USD — out of stock");
+      expect(screen.getByText(/operator recovery is required/)).toBeVisible();
+      expect(
+        screen.queryByRole("button", { name: /^Mark / }),
+      ).not.toBeInTheDocument();
+      fireEvent.click(read);
+      await waitFor(() => expect(catalogReads).toBe(3));
+      expect(screen.getByText(/operator recovery is required/)).toBeVisible();
+      expect(
+        screen.queryByRole("button", { name: /^Mark / }),
+      ).not.toBeInTheDocument();
+    } finally {
+      confirm.mockRestore();
+    }
+  });
   it("uses fresh catalog availability and shares an explicit observation with the row and next write", async () => {
     const { client, request } = fixture();
     const historical: MetaStockUpdate = {
@@ -303,6 +570,89 @@ describe("Meta catalog and request presentation", () => {
           }),
         ),
       );
+    } finally {
+      confirm.mockRestore();
+    }
+  });
+  it("uses a later catalog reading after an explicit observation at the same stock-head revision", async () => {
+    const { client, request } = fixture();
+    const base = request.getMockImplementation()!;
+    const head: MetaStockUpdate = {
+      revision: 2,
+      operation_id: "b".repeat(32),
+      state: "accepted",
+      availability: "in stock",
+    };
+    let catalogReads = 0;
+    request.mockImplementation(async (path, body) => {
+      if (path.endsWith("/observe"))
+        return {
+          ...head,
+          observed_availability: "in stock",
+          observed_at: 2000,
+        };
+      if (path.endsWith("/availability"))
+        return { ...head, revision: 3, state: "unknown" };
+      const value = await base(path, body);
+      if (!path.endsWith("/catalog")) return value;
+      catalogReads++;
+      return {
+        products: [
+          {
+            id: "67890",
+            retailerId: "dress-red-M",
+            name: "Red dress",
+            price: "19.9900",
+            currency: "USD",
+            availability: catalogReads === 1 ? "in stock" : "out of stock",
+            stock_update: head,
+          },
+        ],
+        hasMore: false,
+      };
+    });
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    try {
+      render(
+        <MetaCommerce
+          client={client}
+          application="owned"
+          connection="connection"
+          editable
+        />,
+      );
+      const read = await screen.findByRole("button", {
+        name: "Read Meta catalog",
+      });
+      fireEvent.click(read);
+      await screen.findByText("Red dress");
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: "Refresh Meta availability for Red dress",
+        }),
+      );
+      await screen.findByText(/Meta last reported: in stock/);
+      fireEvent.click(read);
+      const row = screen.getByText("Red dress").closest("li")!;
+      await waitFor(() =>
+        expect(row).toHaveTextContent("19.9900 USD — out of stock"),
+      );
+      fireEvent.click(
+        screen.getByRole("button", { name: "Mark Red dress as available" }),
+      );
+      await waitFor(() =>
+        expect(request).toHaveBeenLastCalledWith(
+          expect.stringContaining("/availability"),
+          expect.objectContaining({
+            expected_revision: 2,
+            expected_availability: "out of stock",
+          }),
+        ),
+      );
+      await screen.findByText(/operator recovery is required/);
+      expect(
+        screen.queryByRole("button", { name: /^Mark / }),
+      ).not.toBeInTheDocument();
     } finally {
       confirm.mockRestore();
     }

@@ -249,6 +249,77 @@ describe("direct Meta stock controls", () => {
       confirm.mockRestore();
     }
   });
+  it.each([1500, 3000])(
+    "keeps a physical check active through a history reload at %i and retains the newest timestamp",
+    async (historyAt) => {
+      let resolve!: (check: { checked_at: number }) => void;
+      const request = vi.fn(
+        () =>
+          new Promise<{ checked_at: number }>((done) => {
+            resolve = done;
+          }),
+      );
+      const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+      const client = { request } as unknown as ControlClient;
+      try {
+        const result = render(
+          <SellerStockCheck
+            client={client}
+            root={root}
+            reference="owned"
+            initial={{ checked_at: 1000 }}
+            historyRefresh={1}
+            enabled
+            editable
+          />,
+        );
+        fireEvent.click(
+          screen.getByRole("button", { name: "Record physical stock check" }),
+        );
+        result.rerender(
+          <SellerStockCheck
+            client={client}
+            root={root}
+            reference="owned"
+            initial={{ checked_at: historyAt }}
+            historyRefresh={2}
+            enabled
+            editable
+          />,
+        );
+        expect(
+          screen.getByRole("button", { name: "Record physical stock check" }),
+        ).toBeDisabled();
+        fireEvent.click(
+          screen.getByRole("button", { name: "Record physical stock check" }),
+        );
+        expect(request).toHaveBeenCalledOnce();
+        await act(async () => resolve({ checked_at: 2000 }));
+        const newestDate = new Date(
+          Math.max(historyAt, 2000) * 1000,
+        ).toLocaleString("en-US");
+        expect(screen.getByText(newestDate, { exact: false })).toBeVisible();
+        expect(
+          screen.getByRole("button", { name: "Record physical stock check" }),
+        ).toBeEnabled();
+        result.rerender(
+          <SellerStockCheck
+            client={client}
+            root={root}
+            reference="owned"
+            initial={{ checked_at: 1000 }}
+            historyRefresh={3}
+            enabled
+            editable
+          />,
+        );
+        expect(screen.getByText(newestDate, { exact: false })).toBeVisible();
+        expect(request).toHaveBeenCalledOnce();
+      } finally {
+        confirm.mockRestore();
+      }
+    },
+  );
   it("discards a delayed result after switching the product", async () => {
     let resolve!: (view: MetaStockUpdate) => void;
     const request = vi.fn(
