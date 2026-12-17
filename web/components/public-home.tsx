@@ -1016,10 +1016,43 @@ export default function PublicHome({
                 <li>
                   <span className={styles.stepNumber}>3</span>
                   <div>
-                    <h3>{t("Go live with Servinexa")}</h3>
+                    <h3>{t("Verify your workspace")}</h3>
                     <p>
                       {t(
-                        "Confirm your plan and supported connections with Servinexa, then request Production activation.",
+                        "Complete workspace verification with Servinexa for Production. The verification is reused across your apps and channels, subject to applicable requirements; Sandbox testing needs no business documents.",
+                      )}
+                    </p>
+                  </div>
+                </li>
+                <li>
+                  <span className={styles.stepNumber}>4</span>
+                  <div>
+                    <h3>{t("Connect your provider")}</h3>
+                    <p>
+                      {t(
+                        "Your business owns its provider accounts and consents to the required access. Complete provider onboarding directly, then agree a supported connection with Servinexa. A connection is not Production activation.",
+                      )}
+                    </p>
+                  </div>
+                </li>
+                <li>
+                  <span className={styles.stepNumber}>5</span>
+                  <div>
+                    <h3>{t("Publish the Production version")}</h3>
+                    <p>
+                      {t(
+                        "Prepare and test the Production configuration, then publish an immutable version. Saving, promotion and publication do not authorize real traffic.",
+                      )}
+                    </p>
+                  </div>
+                </li>
+                <li>
+                  <span className={styles.stepNumber}>6</span>
+                  <div>
+                    <h3>{t("Request activation with Servinexa")}</h3>
+                    <p>
+                      {t(
+                        "Agree commercial terms and request operator activation for the exact publication and qualified channel connection. A later publication needs its own release approval; signup and verification alone never grant Production access.",
                       )}
                     </p>
                   </div>
@@ -1218,7 +1251,7 @@ export default function PublicHome({
                   <dt>{t("Separate costs, clearly stated")}</dt>
                   <dd>
                     {t(
-                      "AI credits and channel-provider fees are separate from Runtime usage. Your agreed terms explain the charges.",
+                      "Your workspace plan and Runtime usage are platform charges. Channel-provider charges are separate, and optional AI assistance uses separate AI credits. Confirm each charge and who bills it in your agreed terms.",
                     )}
                   </dd>
                 </dl>
@@ -1294,7 +1327,7 @@ export default function PublicHome({
                   <summary>{t("Is AI required, and is it included?")}</summary>
                   <p>
                     {t(
-                      "You can build workflows manually. Where configured, AI assistance produces proposals for your review, not automatic publication. AI credits are separate from your workspace plan and provider fees.",
+                      "You can build workflows manually. Where configured, AI assistance produces proposals for your review, not automatic publication. AI credits start at zero and require a grant; they are separate from your workspace plan, Runtime usage and provider fees.",
                     )}
                   </p>
                 </details>
@@ -1318,7 +1351,7 @@ export default function PublicHome({
                   </summary>
                   <p>
                     {t(
-                      "The platform has USSD, Web Chat and WhatsApp channel models and HTTPS API integration contracts. Actual availability depends on the qualified adapter and configured provider. Managed Production currently supports approved Web Chat releases; creating a Sandbox does not activate a telecom or messaging provider.",
+                      "Managed Production supports approved Web Chat releases. A limited, approved Meta WhatsApp rollout has been demonstrated, but WhatsApp is not generally available. USSD still requires Production qualification; other channels follow their listed rollout status. A Sandbox or HTTPS API test does not activate a telecom or messaging provider.",
                     )}
                   </p>
                 </details>
@@ -1338,7 +1371,7 @@ export default function PublicHome({
                   </summary>
                   <p>
                     {t(
-                      "Arrange provider registration, access approval, numbers or shortcodes directly with your channel provider. Servinexa does not automatically create provider accounts, allocate shortcodes or include third-party charges.",
+                      "Your business owns its provider accounts and authorizes the permissions needed for a supported connection. Arrange registration, access approval, numbers or shortcodes directly with your provider. Servinexa does not automatically create provider accounts, allocate shortcodes or include third-party charges. Provider consent does not activate Production or imply provider endorsement of Servinexa.",
                     )}
                   </p>
                 </details>
@@ -1350,6 +1383,19 @@ export default function PublicHome({
                     {t(
                       "Runtime placement determines where execution and conversation storage run. Credentials are separate from authored workflows. Confirm data location, access, retention and backup requirements with Servinexa before Production.",
                     )}
+                  </p>
+                </details>
+                <details>
+                  <summary>
+                    {t(
+                      "Does every business need a separate Servinexa privacy policy?",
+                    )}
+                  </summary>
+                  <p>
+                    {t(
+                      "No. Servinexa uses one shared platform privacy framework. Each business remains responsible for its own customer-facing notice, purposes and required consent for its service. A provider connection does not replace those responsibilities.",
+                    )}{" "}
+                    <a href="/privacy">{t("Read the Privacy Policy")}</a>
                   </p>
                 </details>
               </div>
@@ -1368,7 +1414,17 @@ export default function PublicHome({
                   <summary>{t("Does publishing make my app live?")}</summary>
                   <p>
                     {t(
-                      "No. Publishing saves an immutable version. Production requires agreed commercial terms, supported channel configuration and explicit Servinexa operator activation.",
+                      "No. Publishing saves an immutable version. Production requires workspace verification, agreed commercial terms, a qualified channel connection and explicit Servinexa operator activation for that exact publication. A later publication is not automatically authorized.",
+                    )}
+                  </p>
+                </details>
+                <details>
+                  <summary>
+                    {t("Do I verify each app and channel separately?")}
+                  </summary>
+                  <p>
+                    {t(
+                      "No. Business verification belongs to your workspace and is reused across apps and channels, subject to applicable requirements and updates. Provider onboarding and exact-publication release approval remain separate. Sandbox testing needs no business documents.",
                     )}
                   </p>
                 </details>
