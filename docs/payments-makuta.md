@@ -136,6 +136,11 @@ associates the candidate without marking it paid. If the callback contains only
 reference through an authenticated, signed provider GET, then schedules the
 normal scoped amount/fee verification. Unknown or unrelated references are
 never assigned to an arbitrary customer.
+A fresh hint can replace an unverified candidate, but never an established
+transaction identity. A callback acknowledged while creation is still in flight
+retains its verification schedule even if that creation response subsequently
+times out. Pending reads that omit an optional checkout URL retain the existing
+validated link; verified terminal outcomes clear it.
 If both the create response and every callback are absent, there is no safe
 provider lookup key: the record remains `unknown`, with no fabricated result
 and no automatic financial re-submission.

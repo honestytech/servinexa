@@ -843,6 +843,133 @@ describe("owned durable payment journal", () => {
       );
     },
   );
+  it("preserves an acknowledged callback schedule when creation subsequently times out", async () => {
+    vi.mocked(provider.create).mockImplementationOnce(
+      async (_prepared, _input, reference, authorize) => {
+        await authorize();
+        await store.callback("synthetic-early-callback", [route], reference);
+        throw new Error("synthetic create response timeout");
+      },
+    );
+    const payment = await service.create(developer(), app, connection, input());
+    expect(payment.state).toBe("unknown");
+    expect(await worker().runOnce()).toBe(true);
+    expect(
+      (await service.page(developer(), app, connection)).items[0],
+    ).toMatchObject({
+      id: payment.id,
+      state: "paid",
+      provider_transaction_id: "synthetic-early-callback",
+    });
+    expect(provider.create).toHaveBeenCalledTimes(1);
+  });
+  it.each(["pending", "paid", "failed"] as const)(
+    "merges a matching late create checkout without regressing verified %s",
+    async (state) => {
+      vi.mocked(provider.verify).mockImplementationOnce(
+        async (transaction, _input, _reference, authorize) => {
+          await authorize();
+          return { id: transaction, state, checkout_url: null };
+        },
+      );
+      vi.mocked(provider.create).mockImplementationOnce(
+        async (_prepared, _input, reference, authorize) => {
+          await authorize();
+          await store.callback("synthetic-early-callback", [route], reference);
+          expect(await worker().runOnce()).toBe(true);
+          return { ...created(), id: "synthetic-early-callback" };
+        },
+      );
+      expect(
+        await service.create(developer(), app, connection, input()),
+      ).toMatchObject({
+        state,
+        checkout_url:
+          state === "pending" ? "https://pay.example/checkout" : null,
+      });
+      expect(provider.create).toHaveBeenCalledTimes(1);
+    },
+  );
+  it("retains a validated pending checkout through URL-less reads and clears it at completion", async () => {
+    const payment = await service.create(developer(), app, connection, input());
+    vi.mocked(provider.verify).mockImplementationOnce(
+      async (transaction, _input, _reference, authorize) => {
+        await authorize();
+        return { id: transaction, state: "pending", checkout_url: null };
+      },
+    );
+    now += 5;
+    expect(await worker().runOnce()).toBe(true);
+    expect(
+      (await service.page(developer(), app, connection)).items[0],
+    ).toMatchObject({
+      state: "pending",
+      checkout_url: payment.checkout_url,
+    });
+    await store.callback(payment.provider_transaction_id!, [route]);
+    expect(await worker().runOnce()).toBe(true);
+    expect(
+      (await service.page(developer(), app, connection)).items[0],
+    ).toMatchObject({
+      state: "paid",
+      checkout_url: null,
+    });
+  });
+  it.each(["paused", "in_flight"] as const)(
+    "replaces an unverified %s callback candidate without replacing an established identity",
+    async (timing) => {
+      vi.mocked(provider.create).mockRejectedValueOnce(
+        new Error("synthetic lost create"),
+      );
+      const payment = await service.create(
+        developer(),
+        app,
+        connection,
+        input(),
+      );
+      await store.callback(
+        "synthetic-wrong-hint",
+        [route],
+        payment.provider_reference,
+      );
+      await pool.query("UPDATE servinexa_payments SET auto_failures=9");
+      vi.mocked(provider.verify).mockImplementationOnce(
+        async (_transaction, _input, _reference, authorize) => {
+          await authorize();
+          if (timing === "in_flight")
+            await store.callback(
+              "synthetic-correct-hint",
+              [route],
+              payment.provider_reference,
+            );
+          throw new Error("synthetic invalid transaction hint");
+        },
+      );
+      expect(await worker().runOnce()).toBe(true);
+      if (timing === "paused")
+        await store.callback(
+          "synthetic-correct-hint",
+          [route],
+          payment.provider_reference,
+        );
+      expect(await worker().runOnce()).toBe(true);
+      const completed = (await service.page(developer(), app, connection))
+        .items[0]!;
+      expect(completed).toMatchObject({
+        state: "paid",
+        provider_transaction_id: "synthetic-correct-hint",
+      });
+      await store.callback(
+        "synthetic-conflicting-hint",
+        [route],
+        payment.provider_reference,
+      );
+      expect(
+        (await service.page(developer(), app, connection)).items[0],
+      ).toEqual(completed);
+      expect(provider.create).toHaveBeenCalledTimes(1);
+    },
+  );
   it("automatically checks known transactions when callbacks are lost", async () => {
     const payment = await service.create(developer(), app, connection, input());
     expect(await worker().runOnce()).toBe(false);

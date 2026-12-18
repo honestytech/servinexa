@@ -458,7 +458,20 @@ export class PostgresPayments implements PaymentStore {
     return this.transaction(async (client) => {
       const row = await this.row(client, scope, id),
         record = this.record(scope, row);
-      if (row.state !== "unknown") return record.view;
+      if (row.state !== "unknown") {
+        if (
+          row.state === "pending" &&
+          typeof result !== "string" &&
+          record.view.provider_transaction_id === result.id &&
+          !record.view.checkout_url &&
+          result.checkout_url
+        ) {
+          record.view.checkout_url = result.checkout_url;
+          await this.save(client, scope, record);
+          await this.audit(client, scope, id, "payment.create.pending");
+        }
+        return record.view;
+      }
       if (typeof result === "string") record.view.state = result;
       else {
         record.view.state = "pending";
@@ -473,7 +486,11 @@ export class PostgresPayments implements PaymentStore {
         [
           ...this.keys(scope),
           id,
-          record.view.state === "pending" ? this.clock() + 5 : null,
+          record.view.state === "pending"
+            ? Math.min(row.auto_check_at ?? Infinity, this.clock() + 5)
+            : record.view.state === "unknown"
+              ? row.auto_check_at
+              : null,
         ],
       );
       await this.audit(
@@ -599,7 +616,9 @@ export class PostgresPayments implements PaymentStore {
           if (record.view.state !== "failed" || result.state !== "pending")
             record.view.state = result.state;
           record.view.checkout_url =
-            record.view.state === "pending" ? result.checkout_url : null;
+            record.view.state === "pending"
+              ? (result.checkout_url ?? record.view.checkout_url)
+              : null;
         }
         await this.save(client, scope, record);
       }
@@ -842,9 +861,11 @@ export class PostgresPayments implements PaymentStore {
     }
     const scope = { route, application_id: route.application_id };
     const record = this.record(scope, row);
-    const candidate =
-      record.view.provider_transaction_id ?? record.automation?.candidate_id;
-    if (candidate && candidate !== providerId) return;
+    if (
+      record.view.provider_transaction_id &&
+      record.view.provider_transaction_id !== providerId
+    )
+      return;
     const pending = ["pending", "unknown"].includes(record.view.state);
     if (pending) record.automation = { candidate_id: providerId };
     record.view.callback_received = true;
