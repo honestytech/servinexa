@@ -181,6 +181,8 @@ describe("owned durable payment journal", () => {
         request,
       );
       route.view.fee_mode = "ADD";
+      route.view.operators = ["replacement"];
+      route.view.currencies = [{ code: "USD", minor_unit_exponent: 2 }];
       if (changed) route.binding = "f".repeat(64);
       if (changed)
         await expect(
@@ -201,6 +203,30 @@ describe("owned durable payment journal", () => {
         (await pool.query("SELECT count(*)::integer n FROM servinexa_payments"))
           .rows[0].n,
       ).toBe(1);
+    },
+  );
+  it.each(["operator", "currency"] as const)(
+    "refreshes stale fees before validating a removed %s without creating a fence",
+    async (removed) => {
+      route.view.fee_mode = "ADD";
+      if (removed === "operator") route.view.operators = ["replacement"];
+      else route.view.currencies = [{ code: "USD", minor_unit_exponent: 2 }];
+      const request = input();
+      await expect(
+        service.create(developer(), app, connection, request),
+      ).rejects.toMatchObject({ code: "PAYMENT_FEE_POLICY_CHANGED" });
+      await expect(
+        service.create(developer(), app, connection, {
+          ...request,
+          fee_mode: "ADD",
+        }),
+      ).rejects.toMatchObject({ code: "PAYMENT_INPUT_INVALID" });
+      expect(provider.prepare).not.toHaveBeenCalled();
+      expect(provider.create).not.toHaveBeenCalled();
+      expect(
+        (await pool.query("SELECT count(*)::integer n FROM servinexa_payments"))
+          .rows[0].n,
+      ).toBe(0);
     },
   );
   it("rejects a stale fee policy before fencing or dispatch and retains configured fees through automatic verification", async () => {
@@ -1971,6 +1997,7 @@ describe("owned durable payment journal", () => {
   });
   it("bounds callback-triggered reads per identified payment without draining another payment's verification capacity", async () => {
     const payment = await service.create(developer(), app, connection, input());
+    await pool.query("UPDATE servinexa_payments SET auto_poll_count=24");
     vi.mocked(provider.verify).mockImplementation(
       async (transaction, _input, _reference, authorize) => {
         await authorize();
@@ -2004,6 +2031,75 @@ describe("owned durable payment journal", () => {
       )?.state,
     ).toBe("paid");
     expect(provider.verify).toHaveBeenCalledTimes(21);
+  });
+  it("continues scheduled polling without letting capped callback hints accelerate it", async () => {
+    const payment = await service.create(developer(), app, connection, input());
+    vi.mocked(provider.verify).mockResolvedValueOnce({
+      ...created(),
+      id: payment.provider_transaction_id!,
+      state: "pending",
+    });
+    await store.callback(payment.provider_transaction_id!, [route]);
+    expect(await worker().runOnce()).toBe(true);
+    const due = (
+      await pool.query("SELECT auto_check_at FROM servinexa_payments")
+    ).rows[0].auto_check_at as number;
+    await pool.query(
+      "UPDATE servinexa_payment_callback_budgets SET minute_count=2,day_count=20",
+    );
+    for (let count = 0; count < 5; count++) {
+      await store.callback(payment.provider_transaction_id!, [route]);
+      expect(await worker().runOnce()).toBe(false);
+    }
+    expect(
+      (await pool.query("SELECT auto_check_at FROM servinexa_payments")).rows[0]
+        .auto_check_at,
+    ).toBe(due);
+    now = due;
+    expect(await worker().runOnce()).toBe(true);
+    expect(
+      (await service.page(developer(), app, connection)).items[0]?.state,
+    ).toBe("paid");
+    expect(
+      (await pool.query("SELECT auto_poll_count FROM servinexa_payments"))
+        .rows[0].auto_poll_count,
+    ).toBe(1);
+    expect(provider.verify).toHaveBeenCalledTimes(2);
+    expect(provider.create).toHaveBeenCalledOnce();
+  });
+  it("preserves exhausted callback backoff so duplicate hints cannot starve another due payment", async () => {
+    const payment = await service.create(developer(), app, connection, input());
+    await pool.query("UPDATE servinexa_payments SET auto_poll_count=24");
+    vi.mocked(provider.verify).mockResolvedValueOnce({
+      ...created(),
+      id: payment.provider_transaction_id!,
+      state: "pending",
+    });
+    await store.callback(payment.provider_transaction_id!, [route]);
+    expect(await worker().runOnce()).toBe(true);
+    await pool.query(
+      "UPDATE servinexa_payment_callback_budgets SET minute_count=2,day_count=20",
+    );
+    const other = await service.create(developer(), app, connection, input());
+    now += 5;
+    for (let count = 0; count < 5; count++)
+      await store.callback(payment.provider_transaction_id!, [route]);
+    expect(await worker().runOnce()).toBe(true);
+    expect(
+      (await service.page(developer(), app, connection)).items.find(
+        (item) => item.id === other.id,
+      )?.state,
+    ).toBe("paid");
+    expect(
+      (
+        await pool.query(
+          "SELECT auto_check_at FROM servinexa_payments WHERE id=$1",
+          [payment.id],
+        )
+      ).rows[0].auto_check_at,
+    ).toBe(86400);
+    expect(provider.verify).toHaveBeenCalledTimes(2);
+    expect(provider.create).toHaveBeenCalledTimes(2);
   });
   it.each([
     ["2001:4860:abcd:1234::1", "2001:4860:abcd:1234:ffff::2"],

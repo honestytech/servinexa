@@ -806,9 +806,10 @@ export class PostgresPayments implements PaymentStore {
         return null;
       }
       let limitedUntil: number | null = null;
+      let callbackCheck = outstandingCallback;
       await client.query("SAVEPOINT payment_read_budget");
       try {
-        if (outstandingCallback)
+        if (callbackCheck) {
           limitedUntil = await this.reserveReadBudget(
             client,
             this.protection.hash([
@@ -819,6 +820,15 @@ export class PostgresPayments implements PaymentStore {
             2,
             20,
           );
+          if (
+            limitedUntil &&
+            (recoveryProbe ||
+              (row.auto_poll_count < 24 && row.auto_failures < 10))
+          ) {
+            callbackCheck = false;
+            limitedUntil = null;
+          }
+        }
         if (recoveryProbe && !limitedUntil)
           // Keep the published schema while separating maintenance from account-discovery counters.
           limitedUntil = await this.reserveReadBudget(
@@ -836,7 +846,7 @@ export class PostgresPayments implements PaymentStore {
             scope,
             false,
             true,
-            !outstandingCallback && !recoveryProbe,
+            !callbackCheck && !recoveryProbe,
           );
       } catch (error) {
         if (
@@ -856,7 +866,7 @@ export class PostgresPayments implements PaymentStore {
         limitedUntil =
           Number(budget?.day) === day &&
           Number(budget?.day_count) >=
-            (outstandingCallback || recoveryProbe ? 100 : 80)
+            (callbackCheck || recoveryProbe ? 100 : 80)
             ? (day + 1) * 86400
             : (Math.floor(now / 60) + 1) * 60;
       }
@@ -878,9 +888,15 @@ export class PostgresPayments implements PaymentStore {
       const request = identifier();
       await client.query(
         `UPDATE servinexa_payments SET check_claim=$4,check_until=$5,auto_check_at=$5,
-        auto_poll_count=CASE WHEN callback_generation<=auto_observed_generation THEN least(auto_poll_count+1,24) ELSE auto_poll_count END
+        auto_poll_count=CASE WHEN $6 THEN least(auto_poll_count+1,24) ELSE auto_poll_count END
         WHERE tenant_id=$1 AND application_id=$2 AND id=$3`,
-        [...this.keys(scope), row.id, request, this.clock() + 30],
+        [
+          ...this.keys(scope),
+          row.id,
+          request,
+          this.clock() + 30,
+          !callbackCheck,
+        ],
       );
       return {
         scope,
@@ -980,14 +996,39 @@ export class PostgresPayments implements PaymentStore {
     )
       return;
     const pending = ["pending", "unknown"].includes(record.view.state);
+    const now = this.clock(),
+      minute = Math.floor(now / 60),
+      day = Math.floor(now / 86400);
+    const used = pending
+      ? (
+          await client.query(
+            "SELECT minute,minute_count,day,day_count FROM servinexa_payment_callback_budgets WHERE binding=$1",
+            [
+              this.protection.hash([
+                "callback.identified",
+                ...this.keys(scope),
+                row.id,
+              ]),
+            ],
+          )
+        ).rows[0]
+      : undefined;
+    const callbackAt =
+      Number(used?.day) === day && Number(used?.day_count) >= 20
+        ? (day + 1) * 86400
+        : Number(used?.minute) === minute && Number(used?.minute_count) >= 2
+          ? (minute + 1) * 60
+          : now;
     if (pending) record.automation = { candidate_id: providerId };
     record.view.callback_received = true;
     await this.save(client, scope, record);
     await client.query(
       `UPDATE servinexa_payments SET callback_received=true,callback_generation=callback_generation+1,auto_failures=0,
-        auto_check_at=CASE WHEN $4 THEN $5 ELSE auto_check_at END
+        auto_check_at=CASE WHEN $4 AND
+          (callback_generation<=auto_observed_generation OR auto_check_at IS NULL)
+          THEN least(coalesce(auto_check_at,$5),$5) ELSE auto_check_at END
         WHERE tenant_id=$1 AND application_id=$2 AND id=$3`,
-      [...this.keys(scope), row.id, pending, this.clock()],
+      [...this.keys(scope), row.id, pending, callbackAt],
     );
     if (!row.callback_received)
       await this.audit(client, scope, row.id, "payment.callback.received");

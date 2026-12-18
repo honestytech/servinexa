@@ -137,21 +137,21 @@ export class PaymentService {
   ) {
     const scope = this.scope(actor, app, connection, true),
       input = paymentInput(source);
-    if (
-      !scope.route.view.operators.includes(input.operator) ||
-      !scope.route.view.currencies.some(
-        (c) =>
-          c.code === input.currency &&
-          c.minor_unit_exponent === input.minor_unit_exponent,
-      )
-    )
-      throw new ControlRejected(422, "PAYMENT_INPUT_INVALID");
     let prepared!: PreparedPayment;
     const claimed = await this.store.claim(scope, input, (reference) => {
       if (
         (input.fee_mode ?? "DEDUCT") !== (scope.route.view.fee_mode ?? "DEDUCT")
       )
         throw new ControlRejected(422, "PAYMENT_FEE_POLICY_CHANGED");
+      if (
+        !scope.route.view.operators.includes(input.operator) ||
+        !scope.route.view.currencies.some(
+          (c) =>
+            c.code === input.currency &&
+            c.minor_unit_exponent === input.minor_unit_exponent,
+        )
+      )
+        throw new ControlRejected(422, "PAYMENT_INPUT_INVALID");
       try {
         prepared = scope.route.provider.prepare(input, reference);
       } catch (error) {

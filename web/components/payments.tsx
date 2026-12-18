@@ -593,9 +593,17 @@ function PaymentSession({
       document.getElementById(`${id}-reference`)?.focus();
     else if (!draft && focusAdd.current) {
       focusAdd.current = false;
-      document.getElementById(`${id}-add`)?.focus();
+      const restoreFocus = () => {
+        const add = document.getElementById(`${id}-add`);
+        const target =
+          add && !add.matches(":disabled, [aria-disabled='true']")
+            ? add
+            : document.getElementById(`${id}-heading`);
+        target?.focus();
+      };
+      restoreFocus();
       // Run again after a closing dialog restores its removed opener.
-      queueMicrotask(() => document.getElementById(`${id}-add`)?.focus());
+      queueMicrotask(restoreFocus);
     }
   }, [draft?.requestId, draft?.frozen]);
 
@@ -901,7 +909,7 @@ function PaymentSession({
 
   return (
     <section className={styles.panel} aria-labelledby={`${id}-heading`}>
-      <h3 id={`${id}-heading`}>
+      <h3 id={`${id}-heading`} tabIndex={-1}>
         {text(
           "Payments · UAT / test only",
           "Paiements · UAT / test uniquement",
@@ -1079,7 +1087,11 @@ function PaymentSession({
                     const minor =
                       currency &&
                       minorUnits(draft.amount, currency.minor_unit_exponent);
-                    if (!minor || !currency) {
+                    if (
+                      !minor ||
+                      !currency ||
+                      !connection.operators.includes(draft.operator)
+                    ) {
                       setNotice("invalid");
                       return;
                     }
@@ -1167,6 +1179,14 @@ function PaymentSession({
                         setDraft({ ...draft, currency: event.target.value })
                       }
                     >
+                      {!connection.currencies.some(
+                        (item) => item.code === draft.currency,
+                      ) && (
+                        <option value={draft.currency} disabled>
+                          {draft.currency}{" "}
+                          {text("(unavailable)", "(indisponible)")}
+                        </option>
+                      )}
                       {connection.currencies.map((item) => (
                         <option key={item.code} value={item.code}>
                           {item.code}
@@ -1210,6 +1230,12 @@ function PaymentSession({
                         setDraft({ ...draft, operator: event.target.value })
                       }
                     >
+                      {!connection.operators.includes(draft.operator) && (
+                        <option value={draft.operator} disabled>
+                          {operatorLabel(draft.operator, connection.mode, fr)}{" "}
+                          {text("(unavailable)", "(indisponible)")}
+                        </option>
+                      )}
                       {connection.operators.map((operator) => (
                         <option key={operator} value={operator}>
                           {operatorLabel(operator, connection.mode, fr)}
@@ -1507,6 +1533,10 @@ function PaymentSession({
           type="button"
           id={`${id}-cancel-unavailable`}
           onClick={() => {
+            focusAdd.current = true;
+            setSelected(
+              status?.enabled ? (status.connections[0]?.id ?? "") : "",
+            );
             setDraft(undefined);
             setConfirmation(undefined);
             setNotice(undefined);

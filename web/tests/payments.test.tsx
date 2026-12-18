@@ -113,11 +113,16 @@ function deferred<T>() {
 }
 
 describe("customer UAT payments", () => {
-  it.each([false, true])(
-    "keeps an accessible draft cancellation when refreshed settings remove the selected connection (disabled: %s)",
-    async (disabled) => {
+  it.each(["disabled", "empty", "replacement"])(
+    "keeps cancellation, focus and remaining routes accessible after refreshed settings become %s",
+    async (change) => {
       const { client, request } = fixture();
       const normal = request.getMockImplementation()!;
+      const replacement = {
+        ...connection,
+        id: "d".repeat(32),
+        name: "Replacement approved account",
+      };
       let reads = 0;
       request.mockImplementation((path, body) => {
         if (body)
@@ -125,7 +130,10 @@ describe("customer UAT payments", () => {
             new ApiError(422, "PAYMENT_FEE_POLICY_CHANGED"),
           );
         if (path.endsWith("/status") && ++reads > 1)
-          return Promise.resolve({ enabled: !disabled, connections: [] });
+          return Promise.resolve({
+            enabled: change !== "disabled",
+            connections: change === "replacement" ? [replacement] : [],
+          });
         return normal(path, body);
       });
       const activity = vi.fn();
@@ -141,17 +149,86 @@ describe("customer UAT payments", () => {
       await add("100");
       review();
       confirm();
-      await screen.findByText(
-        disabled
-          ? "Payments are disabled on this deployment."
-          : "No UAT payment connection has been approved.",
-      );
+      await screen.findByRole("button", { name: "Cancel payment" });
+      if (change !== "replacement")
+        await screen.findByText(
+          change === "disabled"
+            ? "Payments are disabled on this deployment."
+            : "No UAT payment connection has been approved.",
+        );
       expect(activity).toHaveBeenLastCalledWith(true);
       fireEvent.click(screen.getByRole("button", { name: "Cancel payment" }));
       await waitFor(() => expect(activity).toHaveBeenLastCalledWith(false));
+      if (change === "replacement") {
+        expect(screen.getByLabelText("UAT payment connection")).toHaveValue(
+          replacement.id,
+        );
+        expect(
+          screen.getByRole("button", { name: "Add UAT payment" }),
+        ).toHaveFocus();
+        await screen.findByRole("heading", { name: "UAT payment history" });
+        await waitFor(() =>
+          expect(request).toHaveBeenCalledWith(
+            expect.stringContaining(`/connections/${replacement.id}/payments`),
+            undefined,
+            "GET",
+            expect.any(AbortSignal),
+          ),
+        );
+      } else
+        expect(
+          screen.getByRole("heading", { name: "Payments · UAT / test only" }),
+        ).toHaveFocus();
       expect(posts(request)).toHaveLength(1);
     },
   );
+  it("preserves removed currency and operator choices visibly until explicitly replaced after a fee refresh", async () => {
+    const { client, request } = fixture();
+    const normal = request.getMockImplementation()!;
+    let reads = 0;
+    request.mockImplementation((path, body) => {
+      if (body)
+        return Promise.reject(new ApiError(422, "PAYMENT_FEE_POLICY_CHANGED"));
+      if (path.endsWith("/status") && ++reads > 1)
+        return Promise.resolve({
+          enabled: true,
+          connections: [
+            {
+              ...connection,
+              fee_mode: "ADD",
+              currencies: [{ code: "EUR", minor_unit_exponent: 2 }],
+              operators: ["NEW_OPERATOR"],
+            },
+          ],
+        });
+      return normal(path, body);
+    });
+    render(<Payments client={client} appId="test-app" admin active />);
+    await add("100");
+    review();
+    confirm();
+    await screen.findByRole("option", { name: "USD (unavailable)" });
+    expect(screen.getByLabelText("Currency")).toHaveValue("USD");
+    expect(screen.getByLabelText("Payment operator")).toHaveValue(
+      "TEST_MOBILE",
+    );
+    review();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.change(screen.getByLabelText("Currency"), {
+      target: { value: "EUR" },
+    });
+    review();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.change(screen.getByLabelText("Payment operator"), {
+      target: { value: "NEW_OPERATOR" },
+    });
+    review();
+    expect(screen.getByRole("dialog")).toBeVisible();
+    expect(screen.getByLabelText("Business reference")).toHaveValue(
+      "Authored-Order-7",
+    );
+    expect(posts(request)).toHaveLength(1);
+  });
   it.each([false, true])(
     "refreshes a stale fee policy without losing draft edits or automatically resending (failed refresh: %s)",
     async (failRefresh) => {

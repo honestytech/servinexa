@@ -113,6 +113,10 @@ Existing request fences are consulted before this rejection: an already sent
 request is replayed or returns an authority/uncertain conflict, never a false
 not-sent claim. Preserved drafts retain Cancel even if the refreshed deployment
 disables payments or removes the selected connection.
+Fee-policy refresh takes precedence over changed operator/currency availability
+for new requests. Removed draft choices remain visibly unavailable until explicitly
+reselected; cancellation selects an available connection and restores keyboard focus
+to Add or the payment heading.
 Legacy requests and routes without the field retain merchant-paid behavior.
 Changing to ADD changes route authority, not existing payment records or their
 references; finish outstanding payments under their original policy.
@@ -245,7 +249,10 @@ matching server-generated references, whose scoped recovery budgets are separate
 Callback-triggered verification additionally permits at most 2/minute and 20/day
 per identified payment, within the existing application allowance. Excess hints
 stay scheduled for the next window rather than repeatedly consuming other
-payments' provider-read capacity. Source keys use exact IPv4 addresses or
+payments' provider-read capacity. This allowance gates callback acceleration, not
+scheduled polling: baseline polls retain their separate limits and count, and
+duplicate hints preserve quota backoff instead of repeatedly advancing due work.
+Source keys use exact IPv4 addresses or
 canonical IPv6 /64 prefixes, including equivalent IPv4-mapped representations.
 Fresh-read eligibility persists separately from callback-generation failures;
 duplicate in-flight hints cannot turn retries back into fresh reads. Only

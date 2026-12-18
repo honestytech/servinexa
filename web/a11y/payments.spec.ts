@@ -1305,6 +1305,9 @@ test("a stale fee policy that disables payments preserves an accessible focused 
   await audit(page, panel);
   await cancel.click();
   await expect(cancel).toHaveCount(0);
+  await expect(
+    panel.getByRole("heading", { name: "Paiements · UAT / test uniquement" }),
+  ).toBeFocused();
   expect(posts).toBe(1);
 });
 
