@@ -113,6 +113,35 @@ function deferred<T>() {
 }
 
 describe("customer UAT payments", () => {
+  it.each([undefined, "DEDUCT", "ADD"] as const)(
+    "shows and confirms the configured %s fee policy without inventing fee amounts",
+    async (fee_mode) => {
+      const { client, request } = fixture({
+        connections: [{ ...connection, ...(fee_mode ? { fee_mode } : {}) }],
+      });
+      render(<Payments client={client} appId="test-app" admin active />);
+      await add("100");
+      review();
+      const dialog = within(screen.getByRole("dialog"));
+      expect(
+        dialog.getByText(
+          fee_mode === "ADD"
+            ? /customer pays the entered amount plus provider fees/
+            : /customer pays only the entered amount/,
+        ),
+      ).toBeVisible();
+      expect(posts(request)).toHaveLength(0);
+      confirm();
+      await waitFor(() => expect(posts(request)).toHaveLength(1));
+      expect(posts(request)[0]![1]).toMatchObject({
+        amount_minor: "10000",
+        currency: "USD",
+      });
+      if (fee_mode === "ADD")
+        expect(posts(request)[0]![1]).toHaveProperty("fee_mode", "ADD");
+      else expect(posts(request)[0]![1]).not.toHaveProperty("fee_mode");
+    },
+  );
   it("explains automatic confirmation without customer verification controls or treating a callback as paid", async () => {
     const { client, request } = fixture({
       page: {

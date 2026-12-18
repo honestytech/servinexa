@@ -2,6 +2,7 @@ import {
   isPaymentPhoneNumber,
   type CreatePayment,
   type PaymentAmount,
+  type PaymentFeeMode,
   type PaymentState,
 } from "@servinexa/contracts";
 import { ControlRejected } from "./control-policy.js";
@@ -34,6 +35,7 @@ export function paymentInput(source: unknown): CreatePayment {
     "confirmProviderCalls",
     ...(input.retry_of === undefined ? [] : ["retry_of"]),
     ...(input.email === undefined ? [] : ["email"]),
+    ...(input.fee_mode === undefined ? [] : ["fee_mode"]),
   ];
   if (
     Object.keys(input).sort().join(",") !== keys.sort().join(",") ||
@@ -50,12 +52,17 @@ export function paymentInput(source: unknown): CreatePayment {
     !Number.isInteger(input.minor_unit_exponent) ||
     input.minor_unit_exponent < 0 ||
     input.minor_unit_exponent > 6 ||
+    (input.fee_mode !== undefined &&
+      !["DEDUCT", "ADD"].includes(input.fee_mode)) ||
     (input.email !== undefined &&
       (!paymentText(input.email, 254) ||
         !/^[^\s@]+@[^\s@]+\.[^\s@]+$(?![\s\S])/.test(input.email)))
   )
     throw new ControlRejected(422, "PAYMENT_INPUT_INVALID");
-  return structuredClone(input);
+  const normalized = structuredClone(input);
+  // Keep legacy request digests unchanged for the default policy.
+  if (normalized.fee_mode === "DEDUCT") delete normalized.fee_mode;
+  return normalized;
 }
 export function paymentDecimal(amount: PaymentAmount): string {
   const digits = amount.amount_minor.padStart(
@@ -88,6 +95,26 @@ export function paymentMinor(value: unknown, exponent: number): string {
   digits = digits.replace(/^0+(?=[0-9])/, "");
   if (digits.length > 18) throw new Error("Amount exceeds limit");
   return digits;
+}
+export function paymentFeesBalance(
+  mode: PaymentFeeMode,
+  amount: string,
+  debited: unknown,
+  fee: unknown,
+  credited: unknown,
+): boolean {
+  const minor = (value: unknown): value is string =>
+    typeof value === "string" &&
+    /^(?:0|[1-9][0-9]{0,17})$(?![\s\S])/.test(value);
+  if (!minor(amount) || !minor(debited) || !minor(fee) || !minor(credited))
+    return false;
+  const gross = BigInt(amount),
+    debit = BigInt(debited),
+    fees = BigInt(fee),
+    net = BigInt(credited);
+  return mode === "DEDUCT"
+    ? debit === gross && net + fees === gross
+    : mode === "ADD" && debit === gross + fees && net === gross;
 }
 export interface PreparedPayment {
   body: Buffer;

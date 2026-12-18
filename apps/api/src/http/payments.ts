@@ -10,8 +10,10 @@ import type { PaymentService } from "../application/payment-service.js";
 import { paymentId, paymentOpaque } from "../application/payments.js";
 
 export interface PaymentCallbacks {
-  addresses: readonly string[];
-  proxy_addresses: readonly string[];
+  ip_filter?: {
+    addresses: readonly string[];
+    proxy_addresses: readonly string[];
+  };
   record: (id: string, reference?: string) => Promise<void>;
 }
 export function registerPayments(
@@ -141,17 +143,21 @@ export function registerPaymentPublicRoutes(
         `<!doctype html><html lang="${french ? "fr" : "en"}"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title><main><h1>${title}</h1><p>${message}</p></main></html>`,
       );
   });
-  if (!callbacks?.addresses.length) return;
+  if (!callbacks) return;
   app.post(MAKUTA_UAT_CALLBACK_PATH, { bodyLimit: 2048 }, async (request) => {
-    const peer = normalizedAddress(request.raw.socket.remoteAddress ?? "");
-    let source = peer;
-    if (callbacks.proxy_addresses.includes(peer)) {
-      const forwarded = request.headers["x-servinexa-payment-source-ip"];
-      source =
-        typeof forwarded === "string" && isIP(forwarded) ? forwarded : "";
+    if (callbacks.ip_filter) {
+      const peer = normalizedAddress(request.raw.socket.remoteAddress ?? "");
+      let source = peer;
+      if (callbacks.ip_filter.proxy_addresses.includes(peer)) {
+        const forwarded = request.headers["x-servinexa-payment-source-ip"];
+        source =
+          typeof forwarded === "string" && isIP(forwarded)
+            ? normalizedAddress(forwarded)
+            : "";
+      }
+      if (!callbacks.ip_filter.addresses.includes(source))
+        throw new ControlRejected(403, "PAYMENT_CALLBACK_SOURCE_REJECTED");
     }
-    if (!callbacks.addresses.includes(source))
-      throw new ControlRejected(403, "PAYMENT_CALLBACK_SOURCE_REJECTED");
     const body = request.body as Record<string, unknown> | null;
     if (
       body &&

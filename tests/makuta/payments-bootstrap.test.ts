@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Pool } from "pg";
+import { digest, MAKUTA_UAT_CALLBACK_PATH } from "@servinexa/contracts";
+import { createApp } from "../../apps/api/src/app.js";
 import type {
   ControlIdentity,
   CreatePayment,
@@ -16,6 +18,7 @@ const doubles = vi.hoisted(() => ({
     claim: vi.fn(),
     claimCheck: vi.fn(),
     finishCreate: vi.fn(),
+    callback: vi.fn(),
   },
   prepare: vi.fn(),
   create: vi.fn(),
@@ -118,8 +121,6 @@ function configuration(
         uat_no_real_debit_confirmed: true,
       },
     ],
-    callback_addresses: [],
-    callback_proxy_addresses: [],
   };
 }
 
@@ -142,6 +143,77 @@ describe("native payment approval-window composition", () => {
       state: "pending",
       checkout_url: null,
     });
+  });
+
+  it.each([undefined, false, true] as const)(
+    "applies configured callback filtering %s through native HTTP composition",
+    async (enabled) => {
+      const config = configuration(100, 100);
+      if (enabled !== undefined) config.callback_ip_filtering = enabled;
+      config.callback_addresses = ["8.8.8.8"];
+      const { service, callbacks } = createPayments(
+        {} as Pool,
+        config,
+        Buffer.alloc(32),
+        () => 110,
+        async () => {},
+      );
+      const app = createApp(undefined, {
+        payments: service,
+        paymentCallbacks: callbacks!,
+      });
+      try {
+        for (const remoteAddress of ["1.1.1.1", "8.8.8.8"]) {
+          const response = await app.inject({
+            method: "POST",
+            url: MAKUTA_UAT_CALLBACK_PATH,
+            remoteAddress,
+            payload: { txnId: "synthetic-txn" },
+          });
+          expect(response.statusCode).toBe(
+            enabled && remoteAddress !== "8.8.8.8" ? 403 : 200,
+          );
+        }
+        expect(doubles.store.callback).toHaveBeenCalledTimes(enabled ? 1 : 2);
+        expect(doubles.create).not.toHaveBeenCalled();
+        expect(doubles.verify).not.toHaveBeenCalled();
+      } finally {
+        await app.close();
+      }
+    },
+  );
+  it("preserves legacy DEDUCT route authority while fencing an explicit customer-paid policy change", async () => {
+    const bindings: string[] = [];
+    for (const fee_mode of [undefined, "DEDUCT", "ADD"] as const) {
+      const config = configuration(100, 100);
+      if (fee_mode) config.connections[0]!.fee_mode = fee_mode;
+      const { service } = createPayments(
+        {} as Pool,
+        config,
+        Buffer.alloc(32),
+        () => 110,
+        async () => {},
+      );
+      expect(
+        (await service.status(actor, application)).connections[0]?.fee_mode,
+      ).toBe(fee_mode ?? "DEDUCT");
+      await service.create(actor, application, connection, {
+        ...input,
+        ...(fee_mode === "ADD" ? { fee_mode } : {}),
+      });
+      bindings.push(doubles.store.claim.mock.calls.at(-1)![0].route.binding);
+    }
+    expect(bindings[0]).toBe(
+      digest([
+        "synthetic-account-authority",
+        actor.tenant_id,
+        application,
+        connection,
+        "servinexa_makuta",
+      ]),
+    );
+    expect(bindings[1]).toBe(bindings[0]);
+    expect(bindings[2]).not.toBe(bindings[0]);
   });
 
   it.each([

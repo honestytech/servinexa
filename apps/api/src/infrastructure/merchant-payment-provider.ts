@@ -8,6 +8,7 @@ import type { PaymentConnection } from "../config/makuta.js";
 import { protectedPaymentFile } from "../config/makuta.js";
 import {
   paymentOpaque,
+  paymentFeesBalance,
   PaymentNotDispatched,
   type PaymentProvider,
   type PreparedPayment,
@@ -72,6 +73,7 @@ export class MerchantPaymentProvider implements PaymentProvider {
     this.approved();
     const connection = this.#connection;
     if (
+      (input.fee_mode ?? "DEDUCT") !== (connection.fee_mode ?? "DEDUCT") ||
       !paymentOpaque(reference) ||
       !connection.operators.includes(input.operator) ||
       !connection.currencies.some(
@@ -94,7 +96,7 @@ export class MerchantPaymentProvider implements PaymentProvider {
           account_number: input.account_number,
           reason: input.reason,
           ...(input.email === undefined ? {} : { email: input.email }),
-          fee_mode: "DEDUCT",
+          fee_mode: connection.fee_mode ?? "DEDUCT",
         }),
       ),
     };
@@ -158,19 +160,20 @@ export class MerchantPaymentProvider implements PaymentProvider {
       source.currency !== amount.currency ||
       source.amount_minor !== amount.amount_minor ||
       source.minor_unit_exponent !== String(amount.minor_unit_exponent) ||
-      source.fee_mode !== "DEDUCT" ||
-      source.amount_debited_minor !== amount.amount_minor ||
+      (amount.fee_mode ?? "DEDUCT") !==
+        (this.#connection.fee_mode ?? "DEDUCT") ||
+      source.fee_mode !== (this.#connection.fee_mode ?? "DEDUCT") ||
       !["pending", "paid", "failed"].includes(source.state as string)
     )
       throw new Error("Merchant payment facts do not match");
-    const fee = source.fee_minor,
-      credited = source.amount_credited_minor;
     if (
-      typeof fee !== "string" ||
-      typeof credited !== "string" ||
-      !/^(?:0|[1-9][0-9]{0,17})$(?![\s\S])/.test(fee) ||
-      !/^(?:0|[1-9][0-9]{0,17})$(?![\s\S])/.test(credited) ||
-      BigInt(fee) + BigInt(credited) !== BigInt(amount.amount_minor)
+      !paymentFeesBalance(
+        this.#connection.fee_mode ?? "DEDUCT",
+        amount.amount_minor,
+        source.amount_debited_minor,
+        source.fee_minor,
+        source.amount_credited_minor,
+      )
     )
       throw new Error("Merchant payment deductions do not balance");
     return {

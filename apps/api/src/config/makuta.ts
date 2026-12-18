@@ -9,7 +9,7 @@ import {
 } from "node:fs";
 import { dirname, isAbsolute } from "node:path";
 import { isIP } from "node:net";
-import { parseJson } from "@servinexa/contracts";
+import { parseJson, type PaymentFeeMode } from "@servinexa/contracts";
 import {
   paymentId,
   paymentOpaque,
@@ -24,6 +24,7 @@ export interface PaymentConnectionBase {
   application_id: string;
   operators: string[];
   currencies: { code: string; minor_unit_exponent: number }[];
+  fee_mode?: PaymentFeeMode;
   checkout_origins: string[];
   approval_reference: string;
   approved_at: number;
@@ -60,8 +61,9 @@ export interface MakutaConfiguration {
   environment: "uat";
   makuta_account: MakutaAccount | null;
   connections: PaymentConnection[];
-  callback_addresses: string[];
-  callback_proxy_addresses: string[];
+  callback_ip_filtering?: boolean;
+  callback_addresses?: string[];
+  callback_proxy_addresses?: string[];
 }
 export function protectedPaymentFile(path: string, maximum = 65536): string {
   if (
@@ -120,24 +122,42 @@ export function makutaConfiguration(source: unknown): MakutaConfiguration {
   const config = source as MakutaConfiguration;
   if (
     Object.keys(config).sort().join(",") !==
-      "callback_addresses,callback_proxy_addresses,connections,environment,makuta_account,schema_version" ||
+      [
+        "connections",
+        "environment",
+        "makuta_account",
+        "schema_version",
+        ...[
+          "callback_ip_filtering",
+          "callback_addresses",
+          "callback_proxy_addresses",
+        ].filter((key) => Object.hasOwn(config, key)),
+      ]
+        .sort()
+        .join(",") ||
     config.schema_version !== 1 ||
     config.environment !== "uat" ||
     !Array.isArray(config.connections) ||
     config.connections.length > 20 ||
-    !Array.isArray(config.callback_addresses) ||
-    config.callback_addresses.length > 16 ||
-    !Array.isArray(config.callback_proxy_addresses) ||
-    config.callback_proxy_addresses.length > 4
+    (config.callback_ip_filtering !== undefined &&
+      typeof config.callback_ip_filtering !== "boolean") ||
+    (config.callback_addresses !== undefined &&
+      (!Array.isArray(config.callback_addresses) ||
+        config.callback_addresses.length > 16)) ||
+    (config.callback_proxy_addresses !== undefined &&
+      (!Array.isArray(config.callback_proxy_addresses) ||
+        config.callback_proxy_addresses.length > 4)) ||
+    (config.callback_ip_filtering === true &&
+      !config.callback_addresses?.length)
   )
     return fail();
-  if (config.callback_addresses.length)
+  if (config.callback_addresses?.length)
     new EgressPolicy({
       origin: "https://dev-pg.makuta.cash",
       addresses: config.callback_addresses,
     });
   if (
-    !config.callback_proxy_addresses.every((ip) => {
+    !(config.callback_proxy_addresses ?? []).every((ip) => {
       if (ip === "127.0.0.1" || ip === "::1") return true;
       if (typeof ip !== "string" || isIP(ip) !== 4) return false;
       const [first, second] = ip.split(".").map(Number);
@@ -234,6 +254,7 @@ export function makutaConfiguration(source: unknown): MakutaConfiguration {
       Object.keys(entry).sort().join(",") !==
         [
           ...keys,
+          ...(Object.hasOwn(entry, "fee_mode") ? ["fee_mode"] : []),
           ...(entry.mode === "merchant_api"
             ? ["endpoint", "addresses", "bearer_secret_file"]
             : []),
@@ -248,6 +269,8 @@ export function makutaConfiguration(source: unknown): MakutaConfiguration {
       !approval(entry) ||
       entry.uat_no_real_debit_confirmed !== true ||
       !["servinexa_makuta", "merchant_api"].includes(entry.mode) ||
+      (entry.fee_mode !== undefined &&
+        !["DEDUCT", "ADD"].includes(entry.fee_mode)) ||
       !Array.isArray(entry.operators) ||
       !entry.operators.length ||
       entry.operators.length > 20 ||

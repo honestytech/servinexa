@@ -1,6 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import type { PaymentView } from "@servinexa/contracts";
+import type { PaymentFeeMode, PaymentView } from "@servinexa/contracts";
 
 const app = {
   id: "synthetic-uat-app",
@@ -66,7 +66,11 @@ async function open(
   environment = "sandbox",
   record: Partial<typeof payment> = {},
   expiresAt = connection.expires_at,
-  options: { approvedAt?: number; holdFirstStatus?: boolean } = {},
+  options: {
+    approvedAt?: number;
+    holdFirstStatus?: boolean;
+    feeMode?: PaymentFeeMode;
+  } = {},
 ) {
   const writes: string[] = [];
   const paymentReads: string[] = [];
@@ -133,11 +137,13 @@ async function open(
             ...connection,
             expires_at: expiresAt,
             approved_at: options.approvedAt,
+            fee_mode: options.feeMode,
           },
           {
             ...connection,
             expires_at: expiresAt,
             approved_at: options.approvedAt,
+            fee_mode: options.feeMode,
             id: "d".repeat(32),
             name: "Synthetic merchant API",
             mode: "merchant_api",
@@ -1239,6 +1245,70 @@ test("proven-not-sent Retry preserves its reference and validates test phone/ema
   expect(writes).toEqual([]);
 });
 
+test("configured customer-paid fees are explicit and accessible before initiation in English and French", async ({
+  page,
+}) => {
+  const { panel, writes } = await open(
+    page,
+    "admin",
+    "sandbox",
+    {},
+    connection.expires_at,
+    { feeMode: "ADD" },
+  );
+  await panel
+    .getByRole("button", { name: "Add UAT payment", exact: true })
+    .click();
+  await expect(
+    panel.getByText(/customer pays the entered amount plus provider fees/),
+  ).toBeVisible();
+  await panel.getByLabel("Business reference").fill("Synthetic-Fee-Policy");
+  await panel
+    .getByLabel("Amount (decimal, no grouping)", { exact: true })
+    .fill("100");
+  await panel
+    .getByLabel("Test phone number (not a card number / PAN or PIN)", {
+      exact: true,
+    })
+    .fill("+15555550123");
+  await panel.getByLabel("Payment reason").fill("Synthetic authorized UAT");
+  await audit(page, panel);
+  await panel
+    .getByRole("button", { name: "Review UAT payment", exact: true })
+    .click();
+  await expect(
+    page
+      .getByRole("dialog")
+      .getByText(/customer pays the entered amount plus provider fees/),
+  ).toBeVisible();
+  await audit(page, page.getByRole("dialog"));
+  await page.keyboard.press("Escape");
+  await page
+    .getByRole("button", {
+      name: "Français — Passer l’interface en français",
+      exact: true,
+    })
+    .click();
+  await expect(
+    panel.getByText(
+      /client paie le montant saisi plus les frais du prestataire/,
+    ),
+  ).toBeVisible();
+  await expect(panel.getByLabel("Référence métier")).toHaveValue(
+    "Synthetic-Fee-Policy",
+  );
+  await panel
+    .getByRole("button", { name: "Examiner le paiement UAT", exact: true })
+    .click();
+  await expect(
+    page
+      .getByRole("dialog")
+      .getByText(/client paie le montant saisi plus les frais du prestataire/),
+  ).toBeVisible();
+  await audit(page, page.getByRole("dialog"));
+  expect(writes).toEqual([]);
+});
+
 test("UAT payment form, confirmation and merchant labels are accessible in English and French", async ({
   page,
 }) => {
@@ -1280,6 +1350,9 @@ test("UAT payment form, confirmation and merchant labels are accessible in Engli
     exact: true,
   });
   await review.click();
+  await expect(
+    page.getByRole("dialog").getByText(/customer pays only the entered amount/),
+  ).toBeVisible();
   await audit(page, page.getByRole("dialog"));
   await page.keyboard.press("Escape");
   await expect(review).toBeFocused();
@@ -1306,6 +1379,11 @@ test("UAT payment form, confirmation and merchant labels are accessible in Engli
     page.getByRole("dialog", {
       name: "Confirmer le paiement UAT et les contrôles automatiques du statut",
     }),
+  ).toBeVisible();
+  await expect(
+    page
+      .getByRole("dialog")
+      .getByText(/client paie uniquement le montant saisi/),
   ).toBeVisible();
   await audit(page, page.getByRole("dialog"));
   await page.keyboard.press("Escape");

@@ -33,6 +33,22 @@ const control = {
 } as unknown as ControlPlane;
 const headers = { authorization: "Bearer synthetic-owned-token" };
 describe("authenticated UAT payment HTTP composition", () => {
+  it("does not register native callbacks for an enabled service without native callback handling", async () => {
+    const app = createApp(control, { payments: {} as PaymentService });
+    try {
+      expect(
+        (
+          await app.inject({
+            method: "POST",
+            url: MAKUTA_UAT_CALLBACK_PATH,
+            payload: { txnId: "synthetic-txn" },
+          })
+        ).statusCode,
+      ).toBe(404);
+    } finally {
+      await app.close();
+    }
+  });
   it("keeps the default disabled and public URLs absent", async () => {
     const app = createApp(control);
     try {
@@ -161,8 +177,6 @@ describe("authenticated UAT payment HTTP composition", () => {
     const app = createApp(control, {
       payments: {} as PaymentService,
       paymentCallbacks: {
-        addresses: ["8.8.8.8"],
-        proxy_addresses: ["127.0.0.1"],
         record,
       },
     });
@@ -181,14 +195,7 @@ describe("authenticated UAT payment HTTP composition", () => {
             headers: { "x-forwarded-for": "8.8.8.8" },
           })
         ).statusCode,
-      ).toBe(403);
-      expect(record).not.toHaveBeenCalled();
-      await app.inject({
-        method: "POST",
-        url: MAKUTA_UAT_CALLBACK_PATH,
-        payload,
-        headers: { "x-servinexa-payment-source-ip": "8.8.8.8" },
-      });
+      ).toBe(200);
       expect(record).toHaveBeenCalledExactlyOnceWith("synthetic-txn");
       const returned = await app.inject(
         MAKUTA_UAT_RETURN_PATH + "?status=TS&otp=do-not-reflect-this",
@@ -209,29 +216,124 @@ describe("authenticated UAT payment HTTP composition", () => {
       await app.close();
     }
   });
-  it("accepts only the exact approved Docker proxy and overwritten provider source", async () => {
+  it.each([
+    "8.8.8.8",
+    "1.1.1.1",
+    "2001:4860:4860::8888",
+    "127.0.0.1",
+    "172.17.0.1",
+  ])(
+    "accepts an untrusted callback hint from %s without IP configuration",
+    async (peer) => {
+      const record = vi.fn(async () => {});
+      const app = createApp(control, {
+        payments: {} as PaymentService,
+        paymentCallbacks: {
+          record,
+        },
+      });
+      try {
+        expect(
+          (
+            await app.inject({
+              method: "POST",
+              url: MAKUTA_UAT_CALLBACK_PATH,
+              remoteAddress: peer,
+              headers: {
+                "x-servinexa-payment-source-ip": "not-an-address",
+                "x-forwarded-for": "untrusted",
+              },
+              payload: { txnId: "synthetic-txn", status: "TS" },
+            })
+          ).statusCode,
+        ).toBe(200);
+        expect(record).toHaveBeenCalledExactlyOnceWith("synthetic-txn");
+      } finally {
+        await app.close();
+      }
+    },
+  );
+  it("enforces an enabled allowlist and trusts source headers only from exact configured proxy peers", async () => {
     const record = vi.fn(async () => {});
     const app = createApp(control, {
       payments: {} as PaymentService,
       paymentCallbacks: {
-        addresses: ["8.8.8.8"],
-        proxy_addresses: ["172.17.0.1"],
         record,
+        ip_filter: {
+          addresses: ["8.8.8.8"],
+          proxy_addresses: ["172.17.0.1"],
+        },
       },
     });
-    const callback = (peer: string, header: string) =>
-      app.inject({
-        method: "POST",
-        url: MAKUTA_UAT_CALLBACK_PATH,
-        remoteAddress: peer,
-        headers: { "x-servinexa-payment-source-ip": header },
-        payload: { txnId: "synthetic-txn" },
-      });
+    const cases: {
+      peer: string;
+      headers?: Record<string, string>;
+      status: number;
+    }[] = [
+      { peer: "8.8.8.8", status: 200 },
+      { peer: "::ffff:8.8.8.8", status: 200 },
+      { peer: "1.1.1.1", status: 403 },
+      {
+        peer: "1.1.1.1",
+        headers: {
+          "x-servinexa-payment-source-ip": "8.8.8.8",
+          "x-forwarded-for": "8.8.8.8",
+        },
+        status: 403,
+      },
+      {
+        peer: "172.17.0.2",
+        headers: { "x-servinexa-payment-source-ip": "8.8.8.8" },
+        status: 403,
+      },
+      {
+        peer: "172.17.0.1",
+        headers: { "x-servinexa-payment-source-ip": "8.8.8.8" },
+        status: 200,
+      },
+      {
+        peer: "::ffff:172.17.0.1",
+        headers: { "x-servinexa-payment-source-ip": "::ffff:8.8.8.8" },
+        status: 200,
+      },
+      { peer: "172.17.0.1", status: 403 },
+      {
+        peer: "172.17.0.1",
+        headers: { "x-forwarded-for": "8.8.8.8" },
+        status: 403,
+      },
+      {
+        peer: "172.17.0.1",
+        headers: { "x-servinexa-payment-source-ip": "invalid" },
+        status: 403,
+      },
+      {
+        peer: "172.17.0.1",
+        headers: { "x-servinexa-payment-source-ip": "8.8.8.8, 1.1.1.1" },
+        status: 403,
+      },
+    ];
+    let accepted = 0;
     try {
-      expect((await callback("172.17.0.2", "8.8.8.8")).statusCode).toBe(403);
-      expect((await callback("172.17.0.1", "8.8.4.4")).statusCode).toBe(403);
-      expect((await callback("172.17.0.1", "8.8.8.8")).statusCode).toBe(200);
-      expect(record).toHaveBeenCalledExactlyOnceWith("synthetic-txn");
+      for (const { peer, headers, status } of cases) {
+        const response = await app.inject({
+          method: "POST",
+          url: MAKUTA_UAT_CALLBACK_PATH,
+          remoteAddress: peer,
+          headers: headers ?? {},
+          payload: { txnId: "synthetic-txn", status: "TS" },
+        });
+        expect(response.statusCode).toBe(status);
+        if (status === 200) accepted++;
+        else
+          expect(response.json()).toEqual({
+            error: "PAYMENT_CALLBACK_SOURCE_REJECTED",
+          });
+        expect(record).toHaveBeenCalledTimes(accepted);
+      }
+      expect(record.mock.calls).toEqual(
+        Array.from({ length: accepted }, () => ["synthetic-txn"]),
+      );
     } finally {
       await app.close();
     }
@@ -241,8 +343,6 @@ describe("authenticated UAT payment HTTP composition", () => {
     const app = createApp(control, {
       payments: {} as PaymentService,
       paymentCallbacks: {
-        addresses: ["8.8.8.8"],
-        proxy_addresses: ["127.0.0.1"],
         record,
       },
     });
@@ -259,7 +359,6 @@ describe("authenticated UAT payment HTTP composition", () => {
             await app.inject({
               method: "POST",
               url: MAKUTA_UAT_CALLBACK_PATH,
-              headers: { "x-servinexa-payment-source-ip": "8.8.8.8" },
               payload,
             })
           ).statusCode,
@@ -273,8 +372,6 @@ describe("authenticated UAT payment HTTP composition", () => {
     const app = createApp(control, {
       payments: {} as PaymentService,
       paymentCallbacks: {
-        addresses: ["8.8.8.8"],
-        proxy_addresses: ["127.0.0.1"],
         record: vi.fn(async () => {
           throw new ControlRejected(503, "PAYMENT_CALLBACK_BUSY");
         }),
@@ -286,7 +383,6 @@ describe("authenticated UAT payment HTTP composition", () => {
           await app.inject({
             method: "POST",
             url: MAKUTA_UAT_CALLBACK_PATH,
-            headers: { "x-servinexa-payment-source-ip": "8.8.8.8" },
             payload: { txnId: "synthetic-txn" },
           })
         ).statusCode,
@@ -300,8 +396,6 @@ describe("authenticated UAT payment HTTP composition", () => {
     const app = createApp(control, {
       payments: {} as PaymentService,
       paymentCallbacks: {
-        addresses: ["8.8.8.8"],
-        proxy_addresses: ["127.0.0.1"],
         record,
       },
     });
@@ -309,7 +403,6 @@ describe("authenticated UAT payment HTTP composition", () => {
       app.inject({
         method: "POST",
         url: MAKUTA_UAT_CALLBACK_PATH,
-        headers: { "x-servinexa-payment-source-ip": "8.8.8.8" },
         payload,
       });
     try {

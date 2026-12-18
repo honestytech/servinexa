@@ -10,6 +10,7 @@ import type { CreatePayment, PaymentAmount } from "@servinexa/contracts";
 import {
   PaymentNotDispatched,
   paymentDecimal,
+  paymentFeesBalance,
   paymentInput,
   paymentId,
   paymentMinor,
@@ -95,8 +96,6 @@ export class MakutaProvider implements PaymentProvider {
         environment: "uat",
         makuta_account: account,
         connections: [nativeConnection],
-        callback_addresses: [],
-        callback_proxy_addresses: [],
       });
       if (
         nativeConnection.mode !== "servinexa_makuta" ||
@@ -178,7 +177,8 @@ export class MakutaProvider implements PaymentProvider {
       !/^[A-Z]{3}$(?![\s\S])/.test(input.currency) ||
       !Number.isInteger(input.minor_unit_exponent) ||
       input.minor_unit_exponent < 0 ||
-      input.minor_unit_exponent > 6
+      input.minor_unit_exponent > 6 ||
+      (input.fee_mode ?? "DEDUCT") !== (this.#connection.fee_mode ?? "DEDUCT")
     )
       throw failure();
   }
@@ -211,7 +211,7 @@ export class MakutaProvider implements PaymentProvider {
         thirdPartyReference: reference,
         reason: input.reason,
         ...(input.email === undefined ? {} : { email: input.email }),
-        feeMode: "DEDUCT",
+        feeMode: this.#connection.fee_mode ?? "DEDUCT",
       };
       const body = Buffer.from(JSON.stringify(payload));
       const prepared = { body: Buffer.from(body) };
@@ -344,12 +344,17 @@ export class MakutaProvider implements PaymentProvider {
       (id !== undefined && response.id !== id) ||
       response.thirdPartyReference !== reference ||
       response.currency !== input.currency ||
-      response.feeMode !== "DEDUCT" ||
+      (input.fee_mode ?? "DEDUCT") !==
+        (this.#connection.fee_mode ?? "DEDUCT") ||
+      response.feeMode !== (this.#connection.fee_mode ?? "DEDUCT") ||
       minor(response.amount) !== input.amount_minor ||
-      minor(response.amountDebited) !== input.amount_minor ||
-      BigInt(minor(response.totalFee)) +
-        BigInt(minor(response.amountCredited)) !==
-        BigInt(input.amount_minor) ||
+      !paymentFeesBalance(
+        this.#connection.fee_mode ?? "DEDUCT",
+        input.amount_minor,
+        minor(response.amountDebited),
+        minor(response.totalFee),
+        minor(response.amountCredited),
+      ) ||
       (response.status !== undefined &&
         !["TS", "TF", "TP"].includes(String(response.status))) ||
       (!creation && response.status === undefined)

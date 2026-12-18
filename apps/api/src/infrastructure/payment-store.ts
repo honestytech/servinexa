@@ -382,6 +382,7 @@ export class PostgresPayments implements PaymentStore {
             amount_minor: input.amount_minor,
             currency: input.currency,
             minor_unit_exponent: input.minor_unit_exponent,
+            fee_mode: input.fee_mode ?? "DEDUCT",
             created_at: this.clock(),
             checked_at: null,
             callback_received: false,

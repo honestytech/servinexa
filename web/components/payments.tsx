@@ -729,6 +729,16 @@ function PaymentSession({
           "Merchant-owned API (not customer MAKUTA credentials)",
           "API du marchand (sans identifiants MAKUTA du client)",
         );
+  const feeDescription = (mode: CreatePayment["fee_mode"]) =>
+    mode === "ADD"
+      ? text(
+          "Fees are added to the customer's payment. The customer pays the entered amount plus provider fees; the merchant receives the entered amount.",
+          "Les frais s’ajoutent au paiement du client. Le client paie le montant saisi plus les frais du prestataire ; le marchand reçoit le montant saisi.",
+        )
+      : text(
+          "Fees are deducted from the merchant's proceeds. The customer pays only the entered amount; the merchant receives that amount minus provider fees.",
+          "Les frais sont déduits du montant reçu par le marchand. Le client paie uniquement le montant saisi ; le marchand reçoit ce montant moins les frais du prestataire.",
+        );
   function retry(payment: PaymentView) {
     if (
       !canCall ||
@@ -1038,6 +1048,9 @@ function PaymentSession({
                         amount_minor: minor,
                         currency: currency.code,
                         minor_unit_exponent: currency.minor_unit_exponent,
+                        ...(connection.fee_mode === "ADD"
+                          ? { fee_mode: "ADD" as const }
+                          : {}),
                         operator: draft.operator,
                         account_number: draft.phone,
                         reason: draft.reason,
@@ -1059,6 +1072,13 @@ function PaymentSession({
                           )
                         : text("New UAT payment", "Nouveau paiement UAT")}
                     </legend>
+                    <p>
+                      {feeDescription(
+                        draft.frozen
+                          ? draft.frozen.fee_mode
+                          : connection.fee_mode,
+                      )}
+                    </p>
                     {draft.retryOf && (
                       <p>
                         {text(
@@ -1446,6 +1466,7 @@ function PaymentSession({
             )}
           </p>
           <p>{route(connection!.mode)}</p>
+          <p>{feeDescription(confirmation.body.fee_mode)}</p>
           <p>
             {`${confirmation.body.business_reference} · ${decimal(confirmation.body, fr)} ${confirmation.body.currency}`}
           </p>

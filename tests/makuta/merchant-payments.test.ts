@@ -91,6 +91,62 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(directory, { recursive: true, force: true }));
 describe("merchant-owned API payment route", () => {
+  it("supports explicitly configured customer-paid fees with exact independent balance checks", async () => {
+    const request = vi.fn<PinnedTransport["request"]>(async () =>
+      reply({
+        fee_mode: "ADD",
+        amount_debited_minor: "10025",
+        fee_minor: "25",
+        amount_credited_minor: "10000",
+        amount_minor: "10000",
+      }),
+    );
+    const provider = new MerchantPaymentProvider(
+      { ...route, fee_mode: "ADD" },
+      () => 1100,
+      { request },
+    );
+    const payment = {
+      ...input(),
+      amount_minor: "10000",
+      fee_mode: "ADD" as const,
+    };
+    const prepared = provider.prepare(payment, "reference");
+    expect(JSON.parse(prepared.body.toString()).fee_mode).toBe("ADD");
+    expect(
+      await provider.create(prepared, payment, "reference", async () => {}),
+    ).toMatchObject({ state: "pending" });
+    expect(
+      await provider.verify(
+        "merchant-txn",
+        payment,
+        "reference",
+        async () => {},
+      ),
+    ).toMatchObject({ state: "paid" });
+    for (const change of [
+      { amount_debited_minor: "10026" },
+      { amount_credited_minor: "9999" },
+      { fee_mode: "DEDUCT" },
+    ]) {
+      request.mockResolvedValueOnce(
+        reply({
+          fee_mode: "ADD",
+          amount_debited_minor: "10025",
+          fee_minor: "25",
+          amount_credited_minor: "10000",
+          amount_minor: "10000",
+          ...change,
+        }),
+      );
+      await expect(
+        provider.verify("merchant-txn", payment, "reference", async () => {}),
+      ).rejects.toThrow();
+    }
+    expect(() =>
+      provider.prepare({ ...payment, fee_mode: "DEDUCT" }, "reference"),
+    ).toThrow();
+  });
   it("forwards exact minor units to the merchant API, not MAKUTA, and requires independent verification", async () => {
     const request = vi.fn<PinnedTransport["request"]>(async () => reply()),
       authorize = vi.fn(async () => {});
@@ -342,8 +398,6 @@ describe("disabled-by-default, operator-approved UAT configuration", () => {
     environment: "uat",
     makuta_account: null,
     connections: [route],
-    callback_addresses: [],
-    callback_proxy_addresses: [],
   });
   it("never enables from the credential handoff alone or accepts production mode", () => {
     expect(
@@ -364,6 +418,7 @@ describe("disabled-by-default, operator-approved UAT configuration", () => {
     { addresses: ["127.0.0.1"] },
     { expires_at: 10000000 },
     { merchant_reference: "customer-supplied-extra-field" },
+    { fee_mode: "UNSUPPORTED" },
   ])(
     "rejects missing authority, extra credentials and unsafe transport: %j",
     (change) => {
@@ -385,35 +440,63 @@ describe("disabled-by-default, operator-approved UAT configuration", () => {
     chmodSync(directory, 0o755);
     expect(() => protectedPaymentFile(route.bearer_secret_file)).toThrow();
   });
-  it("allows only explicitly listed loopback or exact private IPv4 callback proxy peers", () => {
-    for (const peer of [
-      "127.0.0.1",
-      "::1",
-      "172.17.0.1",
-      "10.0.0.1",
-      "192.168.1.1",
-    ])
+  it("makes callback filtering opt-in even when legacy address lists are configured", () => {
+    const legacy = {
+      ...configuration(),
+      callback_addresses: ["8.8.8.8"],
+      callback_proxy_addresses: ["172.17.0.1"],
+    };
+    expect(makutaConfiguration(legacy)).toEqual(legacy);
+    expect(makutaConfiguration(legacy).callback_ip_filtering ?? false).toBe(
+      false,
+    );
+    expect(
+      makutaConfiguration({
+        ...legacy,
+        callback_ip_filtering: true,
+      }).callback_ip_filtering,
+    ).toBe(true);
+    expect(() =>
+      makutaConfiguration({
+        ...configuration(),
+        callback_ip_filtering: false,
+        callback_addresses: [],
+        callback_proxy_addresses: [],
+      }),
+    ).not.toThrow();
+  });
+  it.each([
+    { callback_ip_filtering: "false" },
+    { callback_ip_filtering: null },
+    { callback_ip_filtering: true },
+    { callback_ip_filtering: true, callback_addresses: [] },
+    { callback_ip_filtering: true, callback_addresses: ["127.0.0.1"] },
+    { callback_addresses: ["8.8.8.0/24"] },
+    { callback_addresses: "8.8.8.8" },
+    { callback_addresses: Array(17).fill("8.8.8.8") },
+    { callback_proxy_addresses: ["8.8.8.8"] },
+    { callback_proxy_addresses: ["172.17.0.0/16"] },
+    { callback_proxy_addresses: null },
+    { callback_proxy_addresses: Array(5).fill("172.17.0.1") },
+  ])(
+    "rejects ambiguous or unsafe callback filtering configuration: %j",
+    (change) => {
+      expect(() =>
+        makutaConfiguration({ ...configuration(), ...change }),
+      ).toThrow();
+    },
+  );
+  it("accepts per-connection fee policies without requiring a policy on legacy routes", () => {
+    for (const fee_mode of ["DEDUCT", "ADD"] as const)
       expect(
         makutaConfiguration({
           ...configuration(),
-          callback_proxy_addresses: [peer],
-        }).callback_proxy_addresses,
-      ).toEqual([peer]);
-    for (const peer of [
-      "8.8.8.8",
-      "0.0.0.0",
-      "172.15.0.1",
-      "172.32.0.1",
-      "172.17.0.0/16",
-      "localhost",
-      "fd00::1",
-    ])
-      expect(() =>
-        makutaConfiguration({
-          ...configuration(),
-          callback_proxy_addresses: [peer],
-        }),
-      ).toThrow();
+          connections: [{ ...route, fee_mode }],
+        }).connections[0]?.fee_mode,
+      ).toBe(fee_mode);
+    expect(
+      makutaConfiguration(configuration()).connections[0]?.fee_mode,
+    ).toBeUndefined();
   });
 });
 describe("generic exact monetary inputs", () => {

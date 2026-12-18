@@ -155,6 +155,59 @@ describe("owned durable payment journal", () => {
     store = new PostgresPayments(pool, key, () => now, revalidate);
     service = new PaymentService(store, [route], () => now);
   });
+  it("replays the same default-fee request when DEDUCT is explicitly supplied without another financial call", async () => {
+    const request = input();
+    const first = await service.create(developer(), app, connection, request);
+    expect(
+      await service.create(developer(), app, connection, {
+        ...request,
+        fee_mode: "DEDUCT",
+      }),
+    ).toEqual(first);
+    expect(first.fee_mode).toBe("DEDUCT");
+    expect(provider.create).toHaveBeenCalledOnce();
+  });
+  it("rejects a stale fee policy before fencing or dispatch and retains configured fees through automatic verification", async () => {
+    route.view.fee_mode = "ADD";
+    await expect(
+      service.create(developer(), app, connection, input()),
+    ).rejects.toMatchObject({
+      status: 422,
+      code: "PAYMENT_INPUT_INVALID",
+    });
+    expect(provider.create).not.toHaveBeenCalled();
+    expect(
+      (await pool.query("SELECT count(*)::integer n FROM servinexa_payments"))
+        .rows[0].n,
+    ).toBe(0);
+    const request = { ...input(), fee_mode: "ADD" as const };
+    const payment = await service.create(developer(), app, connection, request);
+    expect(payment.fee_mode).toBe("ADD");
+    now += 5;
+    expect(await worker().runOnce()).toBe(true);
+    expect(provider.verify).toHaveBeenCalledWith(
+      payment.provider_transaction_id,
+      request,
+      payment.provider_reference,
+      expect.any(Function),
+    );
+    expect(
+      (await service.page(developer(), app, connection)).items[0],
+    ).toMatchObject({
+      state: "paid",
+      fee_mode: "ADD",
+    });
+    route.view.fee_mode = "DEDUCT";
+    await expect(
+      service.create(developer(), app, connection, {
+        ...input(),
+        fee_mode: "ADD",
+      }),
+    ).rejects.toMatchObject({
+      code: "PAYMENT_INPUT_INVALID",
+    });
+    expect(provider.create).toHaveBeenCalledOnce();
+  });
   it("persists an unknown fence before dispatch, releases its pool connection and suppresses concurrent creates", async () => {
     let release!: () => void, entered!: () => void;
     const waiting = new Promise<void>((resolve) => {
