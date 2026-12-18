@@ -138,8 +138,10 @@ export class PaymentService {
     const scope = this.scope(actor, app, connection, true),
       input = paymentInput(source);
     if (
-      (input.fee_mode ?? "DEDUCT") !==
-        (scope.route.view.fee_mode ?? "DEDUCT") ||
+      (input.fee_mode ?? "DEDUCT") !== (scope.route.view.fee_mode ?? "DEDUCT")
+    )
+      throw new ControlRejected(422, "PAYMENT_FEE_POLICY_CHANGED");
+    if (
       !scope.route.view.operators.includes(input.operator) ||
       !scope.route.view.currencies.some(
         (c) =>

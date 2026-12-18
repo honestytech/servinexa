@@ -907,9 +907,10 @@ export class PostgresPayments implements PaymentStore {
     providerId: string,
     routes: readonly RegisteredPaymentRoute[] = [],
     reference?: string,
+    source?: string,
   ) {
     await this.transaction((client) =>
-      this.recordCallback(client, providerId, routes, reference),
+      this.recordCallback(client, providerId, routes, reference, source),
     );
   }
   private async recordCallback(
@@ -917,6 +918,7 @@ export class PostgresPayments implements PaymentStore {
     providerId: string,
     routes: readonly RegisteredPaymentRoute[],
     reference?: string,
+    source?: string,
   ) {
     const hash = this.protection.hash(["provider", "makuta.uat", providerId]);
     const rows = (
@@ -935,7 +937,13 @@ export class PostgresPayments implements PaymentStore {
             entry.provider.lookupReference,
         );
         if (!route) throw new ControlRejected(503, "PAYMENT_CALLBACK_BUSY");
-        await this.enqueueCallbackLookup(client, route, providerId, routes);
+        await this.enqueueCallbackLookup(
+          client,
+          route,
+          providerId,
+          routes,
+          source,
+        );
       }
       if (!routes.some((entry) => entry.view.mode === "servinexa_makuta"))
         throw new ControlRejected(503, "PAYMENT_CALLBACK_BUSY");
@@ -980,6 +988,7 @@ export class PostgresPayments implements PaymentStore {
     route: RegisteredPaymentRoute,
     providerId: string,
     routes: readonly RegisteredPaymentRoute[],
+    source?: string,
   ) {
     const binding = route.provider.binding,
       now = this.clock();
@@ -987,6 +996,13 @@ export class PostgresPayments implements PaymentStore {
     await client.query(
       "SELECT pg_advisory_xact_lock(hashtextextended($1,770622))",
       [binding],
+    );
+    await client.query(
+      `UPDATE servinexa_payment_callback_jobs SET completed_at=$2,failed=true
+      WHERE binding=$1 AND id_hash IN
+      (SELECT id_hash FROM servinexa_payment_callback_jobs WHERE binding=$1 AND completed_at IS NULL
+      AND received_at<$3 AND (lease IS NULL OR lease_until<=$2) LIMIT 1000)`,
+      [binding, now, now - 86400],
     );
     await client.query(
       `DELETE FROM servinexa_payment_callback_jobs WHERE (binding,id_hash) IN
@@ -1020,6 +1036,21 @@ export class PostgresPayments implements PaymentStore {
       }
       return;
     }
+    if (source !== undefined) {
+      // Bound anonymous admissions separately from verified payment recovery and provider reads.
+      const admission = this.protection.hash(["callback.admission", binding]);
+      const peer = this.protection.hash(["callback.source", binding, source]);
+      if (
+        (await this.reserveReadBudget(client, admission, 8, 80)) ||
+        (await this.reserveReadBudget(client, peer, 2, 10))
+      )
+        throw new ControlRejected(429, "PAYMENT_CALLBACK_LIMIT");
+      await client.query(
+        `DELETE FROM servinexa_payment_callback_budgets WHERE binding IN
+        (SELECT binding FROM servinexa_payment_callback_budgets WHERE day<$1 LIMIT 100)`,
+        [Math.floor(now / 86400) - 1],
+      );
+    }
     if (
       Number(
         (
@@ -1028,13 +1059,14 @@ export class PostgresPayments implements PaymentStore {
             [binding],
           )
         ).rows[0].n,
-      ) >= 1000
+      ) >= (source === undefined ? 1000 : 100)
     )
       throw new ControlRejected(503, "PAYMENT_CALLBACK_BUSY");
     await client.query(
       `INSERT INTO servinexa_payment_callback_jobs(binding,id_hash,payload,received_at,next_attempt_at)
       VALUES($1,$2,$3,$4,$4) ON CONFLICT(binding,id_hash) DO UPDATE SET
       completed_at=NULL,failed=false,attempts=0,next_attempt_at=EXCLUDED.next_attempt_at,
+      received_at=EXCLUDED.received_at,
       generation=servinexa_payment_callback_jobs.generation+1
       WHERE servinexa_payment_callback_jobs.failed`,
       [
@@ -1074,12 +1106,18 @@ export class PostgresPayments implements PaymentStore {
         )
       ).rows[0];
       if (!job) return null;
-      const limitedUntil = await this.reserveReadBudget(
-        client,
+      const lane = this.protection.hash([
+        "callback.read",
         binding,
-        10,
-        100,
-      );
+        Number(job.attempts) === 0 ? "fresh" : "retry",
+      ]);
+      const limitedUntil =
+        (await this.reserveReadBudget(
+          client,
+          lane,
+          Number(job.attempts) === 0 ? 8 : 2,
+          Number(job.attempts) === 0 ? 80 : 20,
+        )) ?? (await this.reserveReadBudget(client, binding, 10, 100));
       if (limitedUntil) {
         await client.query(
           "UPDATE servinexa_payment_callback_jobs SET next_attempt_at=$3 WHERE binding=$1 AND id_hash=$2",

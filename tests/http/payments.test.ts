@@ -196,7 +196,11 @@ describe("authenticated UAT payment HTTP composition", () => {
           })
         ).statusCode,
       ).toBe(200);
-      expect(record).toHaveBeenCalledExactlyOnceWith("synthetic-txn");
+      expect(record).toHaveBeenCalledExactlyOnceWith(
+        "synthetic-txn",
+        undefined,
+        "127.0.0.1",
+      );
       const returned = await app.inject(
         MAKUTA_UAT_RETURN_PATH + "?status=TS&otp=do-not-reflect-this",
       );
@@ -247,12 +251,45 @@ describe("authenticated UAT payment HTTP composition", () => {
             })
           ).statusCode,
         ).toBe(200);
-        expect(record).toHaveBeenCalledExactlyOnceWith("synthetic-txn");
+        expect(record).toHaveBeenCalledExactlyOnceWith(
+          "synthetic-txn",
+          undefined,
+          peer,
+        );
       } finally {
         await app.close();
       }
     },
   );
+  it("attributes anonymous admission to an overwritten source header only through a configured proxy, even without filtering", async () => {
+    const record = vi.fn(async () => {});
+    const app = createApp(control, {
+      payments: {} as PaymentService,
+      paymentCallbacks: { record, proxy_addresses: ["172.17.0.1"] },
+    });
+    try {
+      for (const peer of ["172.17.0.1", "172.17.0.2"]) {
+        expect(
+          (
+            await app.inject({
+              method: "POST",
+              url: MAKUTA_UAT_CALLBACK_PATH,
+              remoteAddress: peer,
+              headers: { "x-servinexa-payment-source-ip": "8.8.8.8" },
+              payload: { txnId: "synthetic-txn" },
+            })
+          ).statusCode,
+        ).toBe(200);
+        expect(record).toHaveBeenLastCalledWith(
+          "synthetic-txn",
+          undefined,
+          peer === "172.17.0.1" ? "8.8.8.8" : peer,
+        );
+      }
+    } finally {
+      await app.close();
+    }
+  });
   it("enforces an enabled allowlist and trusts source headers only from exact configured proxy peers", async () => {
     const record = vi.fn(async () => {});
     const app = createApp(control, {
@@ -332,7 +369,11 @@ describe("authenticated UAT payment HTTP composition", () => {
         expect(record).toHaveBeenCalledTimes(accepted);
       }
       expect(record.mock.calls).toEqual(
-        Array.from({ length: accepted }, () => ["synthetic-txn"]),
+        Array.from({ length: accepted }, () => [
+          "synthetic-txn",
+          undefined,
+          "8.8.8.8",
+        ]),
       );
     } finally {
       await app.close();
@@ -420,6 +461,7 @@ describe("authenticated UAT payment HTTP composition", () => {
       expect(record).toHaveBeenCalledExactlyOnceWith(
         "synthetic-txn",
         paymentId,
+        "127.0.0.1",
       );
       for (const reference of [
         "../other",
@@ -433,7 +475,11 @@ describe("authenticated UAT payment HTTP composition", () => {
         });
       }
       expect(record).toHaveBeenCalledTimes(5);
-      expect(record).toHaveBeenLastCalledWith("synthetic-txn");
+      expect(record).toHaveBeenLastCalledWith(
+        "synthetic-txn",
+        undefined,
+        "127.0.0.1",
+      );
       expect(
         (await callback({ txnId: "synthetic-txn", data: "x".repeat(2048) }))
           .statusCode,

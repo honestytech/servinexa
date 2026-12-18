@@ -208,6 +208,7 @@ function PaymentSession({
   const [stoppingTracking, setStoppingTracking] = useState<string>();
   const [older, setOlder] = useState(false);
   const [statusError, setStatusError] = useState(false);
+  const [policyStale, setPolicyStale] = useState(false);
   const [historyError, setHistoryError] = useState(false);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -224,6 +225,7 @@ function PaymentSession({
     | "copy_failed"
     | "reference_exists"
     | "input_invalid"
+    | "fee_policy_changed"
     | "test_limit"
     | "route_expired"
     | "route_not_active"
@@ -263,7 +265,12 @@ function PaymentSession({
     connection.approved_at !== undefined &&
     connection.approved_at * 1000 > Math.max(now, Date.now());
   const canCall =
-    admin && status?.enabled && !!connection && !expired && !notYetActive;
+    admin &&
+    status?.enabled &&
+    !!connection &&
+    !expired &&
+    !notYetActive &&
+    !policyStale;
   const protectsExit = !!draft || busy || !!confirmation;
   const canStopTracking =
     !!draft?.frozen &&
@@ -425,6 +432,7 @@ function PaymentSession({
     setNotice(undefined);
     setBusy(false);
     setStatusError(false);
+    setPolicyStale(false);
     const controller = new AbortController();
     statusRead.current = controller;
     void boundedRequest(controller, 8_000, () =>
@@ -603,6 +611,28 @@ function PaymentSession({
     }
   }
 
+  async function refreshFeePolicy(current: number) {
+    const controller = new AbortController();
+    statusRead.current?.abort();
+    statusRead.current = controller;
+    setStatusError(false);
+    try {
+      const next = await boundedRequest(controller, 8_000, () =>
+        client.request<PaymentStatus>(
+          `${path}/status`,
+          undefined,
+          "GET",
+          controller.signal,
+        ),
+      );
+      if (current !== generation.current || controller.signal.aborted) return;
+      setStatus(next);
+      setPolicyStale(false);
+    } catch {
+      if (current === generation.current) setStatusError(true);
+    }
+  }
+
   async function send() {
     if (connection && connection.expires_at <= Date.now() / 1000) {
       setNow(Date.now());
@@ -665,31 +695,35 @@ function PaymentSession({
         const deadlineExpired = requestTimedOut(controller);
         const rejection =
           !deadlineExpired && error instanceof ApiError
-            ? error.status === 409 &&
-              error.message === "PAYMENT_REFERENCE_EXISTS"
-              ? "reference_exists"
+            ? error.status === 422 &&
+              error.message === "PAYMENT_FEE_POLICY_CHANGED"
+              ? "fee_policy_changed"
               : error.status === 409 &&
-                  error.message === "PAYMENT_RETRY_UNAVAILABLE"
-                ? "retry_unavailable"
-                : error.status === 422 &&
-                    error.message === "PAYMENT_INPUT_INVALID"
-                  ? "input_invalid"
-                  : error.status === 429 &&
-                      error.message === "PAYMENT_TEST_LIMIT"
-                    ? "test_limit"
-                    : error.status === 403 &&
-                        error.message === "PAYMENT_ROUTE_NOT_ACTIVE"
-                      ? "route_not_active"
+                  error.message === "PAYMENT_REFERENCE_EXISTS"
+                ? "reference_exists"
+                : error.status === 409 &&
+                    error.message === "PAYMENT_RETRY_UNAVAILABLE"
+                  ? "retry_unavailable"
+                  : error.status === 422 &&
+                      error.message === "PAYMENT_INPUT_INVALID"
+                    ? "input_invalid"
+                    : error.status === 429 &&
+                        error.message === "PAYMENT_TEST_LIMIT"
+                      ? "test_limit"
                       : error.status === 403 &&
-                          error.message === "PAYMENT_ROUTE_EXPIRED"
-                        ? "route_expired"
-                        : error.status === 409 &&
-                            error.message === "PAYMENT_APPLICATION_UNAVAILABLE"
-                          ? "application_unavailable"
-                          : error.status === 503 &&
-                              error.message === "PAYMENT_NOT_DISPATCHED"
-                            ? "not_dispatched"
-                            : undefined
+                          error.message === "PAYMENT_ROUTE_NOT_ACTIVE"
+                        ? "route_not_active"
+                        : error.status === 403 &&
+                            error.message === "PAYMENT_ROUTE_EXPIRED"
+                          ? "route_expired"
+                          : error.status === 409 &&
+                              error.message ===
+                                "PAYMENT_APPLICATION_UNAVAILABLE"
+                            ? "application_unavailable"
+                            : error.status === 503 &&
+                                error.message === "PAYMENT_NOT_DISPATCHED"
+                              ? "not_dispatched"
+                              : undefined
             : undefined;
         if (rejection) {
           setDraft(
@@ -697,6 +731,10 @@ function PaymentSession({
           );
           setConfirmation(undefined);
           setNotice(rejection);
+          if (rejection === "fee_policy_changed") {
+            setPolicyStale(true);
+            await refreshFeePolicy(current);
+          }
         } else {
           setNotice(deadlineExpired ? "request_timeout" : "uncertain");
           setConfirmation(undefined);
@@ -795,6 +833,10 @@ function PaymentSession({
       "This request was rejected before contacting the provider. Correct the test inputs and review again, or cancel.",
       "Cette demande a été rejetée avant tout contact avec le prestataire. Corrigez les données de test et examinez-la à nouveau, ou annulez.",
     ),
+    fee_policy_changed: text(
+      "The fee policy changed. This request was not sent. Review the updated fee policy and confirm again.",
+      "La politique de frais a changé. Cette demande n’a pas été envoyée. Examinez la nouvelle politique de frais et confirmez à nouveau.",
+    ),
     test_limit: text(
       "A UAT initiation limit was reached before a provider call. Minute/day initiation limits reset with their windows; the retained-payment cap does not reset. Contact the workspace operator for this permanent cap: waiting will not clear it. Automatic status checks have separate quotas and do not consume initiation limits. Cancel or review only after the applicable limit allows it.",
       "Une limite de lancement UAT a été atteinte avant tout appel au prestataire. Les limites de lancement par minute/jour se réinitialisent à la fin de leur période ; le plafond de paiements conservés ne se réinitialise pas. Contactez l’opérateur de l’espace pour ce plafond permanent : attendre ne le lèvera pas. Les contrôles automatiques du statut ont des quotas séparés et ne consomment pas les limites de lancement. Annulez ou réexaminez uniquement lorsque la limite applicable le permet.",
@@ -881,7 +923,14 @@ function PaymentSession({
         </MessageBar>
       )}
       {statusError && (
-        <Button type="button" onClick={() => setReload((value) => value + 1)}>
+        <Button
+          type="button"
+          onClick={() =>
+            policyStale
+              ? void refreshFeePolicy(generation.current)
+              : setReload((value) => value + 1)
+          }
+        >
           {text(
             "Reload payment settings",
             "Recharger la configuration des paiements",

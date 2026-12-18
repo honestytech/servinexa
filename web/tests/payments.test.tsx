@@ -113,6 +113,70 @@ function deferred<T>() {
 }
 
 describe("customer UAT payments", () => {
+  it.each([false, true])(
+    "refreshes a stale fee policy without losing draft edits or automatically resending (failed refresh: %s)",
+    async (failRefresh) => {
+      const { client, request } = fixture();
+      const normal = request.getMockImplementation()!;
+      let statusReads = 0,
+        creates = 0;
+      request.mockImplementation((path, body) => {
+        if (body && ++creates === 1)
+          return Promise.reject(
+            new ApiError(422, "PAYMENT_FEE_POLICY_CHANGED"),
+          );
+        if (!body && path.endsWith("/status") && ++statusReads > 1) {
+          if (failRefresh && statusReads === 2)
+            return Promise.reject(new Error("synthetic settings outage"));
+          return Promise.resolve({
+            enabled: true,
+            connections: [{ ...connection, fee_mode: "ADD" }],
+          });
+        }
+        return normal(path, body);
+      });
+      render(<Payments client={client} appId="test-app" admin active />);
+      await add("100");
+      review();
+      confirm();
+      await screen.findByText(/The fee policy changed/);
+      if (failRefresh) {
+        await screen.findByText("Payment settings unavailable.");
+        expect(
+          screen.getByRole("button", { name: "Review UAT payment" }),
+        ).toBeDisabled();
+        fireEvent.click(
+          screen.getByRole("button", { name: "Reload payment settings" }),
+        );
+      }
+      await screen.findByText(
+        /customer pays the entered amount plus provider fees/,
+      );
+      expect(screen.getByLabelText("Business reference")).toHaveValue(
+        "Authored-Order-7",
+      );
+      expect(
+        screen.getByLabelText("Amount (decimal, no grouping)"),
+      ).toHaveValue("100");
+      expect(screen.getByLabelText("Payment reason")).toHaveValue(
+        "Synthetic authorized test",
+      );
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(posts(request)).toHaveLength(1);
+      review();
+      expect(
+        within(screen.getByRole("dialog")).getByText(
+          /customer pays the entered amount plus provider fees/,
+        ),
+      ).toBeVisible();
+      confirm();
+      await waitFor(() => expect(posts(request)).toHaveLength(2));
+      expect(posts(request)[1]![1]).toMatchObject({
+        fee_mode: "ADD",
+        amount_minor: "10000",
+      });
+    },
+  );
   it.each([undefined, "DEDUCT", "ADD"] as const)(
     "shows and confirms the configured %s fee policy without inventing fee amounts",
     async (fee_mode) => {

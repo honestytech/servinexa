@@ -44,6 +44,8 @@ An operator prepares a separate protected configuration matching
   origins and dated approval reference, plus optional `fee_mode`;
 - optional `callback_ip_filtering` (default `false`), `callback_addresses`
   and `callback_proxy_addresses`. Address lists alone never enable filtering.
+  Upgrading a configuration with either list populated requires an explicit
+  `callback_ip_filtering: true` or `false`; restrictions are never silently removed.
 
 Callbacks accept any source by default. To enable source filtering, set
 `callback_ip_filtering: true` and provide a nonempty `callback_addresses`
@@ -65,7 +67,9 @@ CIDR ranges. For those peers only, the reverse proxy must overwrite
 `X-Servinexa-Payment-Source-IP` with the actual originating address; missing or
 invalid values are rejected. Unlisted peers cannot use that header or
 `X-Forwarded-For` to bypass filtering. With filtering disabled, both address
-lists and forwarding headers have no effect on admission.
+lists have no effect on IP admission. Trusted proxy headers still identify the
+source for discovery quotas. Configure exact proxy peers and overwrite the source
+header even with filtering off; otherwise all callers behind a proxy share its quota.
 
 Native account fields include the merchant reference, extension, OAuth client ID,
 absolute secret-file and PKCS#8 key-file paths, credential revision, separate
@@ -102,6 +106,9 @@ These are illustrative settings, not provider approval or a live configuration.
 The selected policy is shown before initiation. Requests bind the displayed
 policy (`fee_mode: "ADD"` is required for customer-paid fees); a policy change
 after display is rejected before creating a fence or calling a provider.
+The distinct `PAYMENT_FEE_POLICY_CHANGED` response refreshes Studio settings
+without clearing edits or resending. Updated fees require a new confirmation;
+if refreshing fails, initiation stays blocked until a successful settings retry.
 Legacy requests and routes without the field retain merchant-paid behavior.
 Changing to ADD changes route authority, not existing payment records or their
 references; finish outstanding payments under their original policy.
@@ -191,6 +198,8 @@ associates the candidate without marking it paid. If the callback contains only
 reference through an authenticated, signed provider GET, then schedules the
 normal scoped amount/fee verification. Unknown or unrelated references are
 never assigned to an arbitrary customer.
+Due scoped payment recovery takes priority over unassociated discovery jobs,
+so anonymous discovery traffic cannot continually preempt identified payments.
 A fresh hint can replace an unverified candidate, but never an established
 transaction identity. A callback acknowledged while creation is still in flight
 retains its verification schedule even if that creation response subsequently
@@ -221,6 +230,20 @@ durable read-budget table with domain-separated application keys, without
 rewriting migration bytes. Successful terminal verification ends recovery.
 Orphan callback discovery has its own account-bound 10/minute, 100/day budget,
 at most 1,000 pending encrypted jobs and one-day completed-job deduplication.
+Fresh discovery has a reserved 8/minute, 80/day share; retries use at most
+2/minute, 20/day within the aggregate budget, so unrelated retries cannot consume
+the fresh-read share. Public HTTP admissions of new/reactivated orphan hints
+have separate durable 8/minute, 80/day account and 2/minute, 10/day source limits,
+and at most 100 pending jobs. Duplicate retained hints coalesce without consuming
+new admission slots. Source counters are keyed hashes, not stored IP addresses;
+expired counters are pruned. These limits do not gate known transactions or
+matching server-generated references, whose scoped recovery budgets are separate.
+Unfinished orphan jobs expire after one day (excluding active leases); a later
+hint can reactivate them within admission limits. Admission quota exhaustion
+returns 429, and a full inbox returns 503, without falsely acknowledging new work.
+Unfiltered anonymous ingress cannot guarantee availability against a distributed
+attack; edge controls and provider-supported callback authentication remain
+necessary defenses for that threat. No unauthenticated payload establishes truth.
 An orphan lookup also ends after ten failed attempts and can be reactivated
 by a fresh callback. Fresh jobs precede repeated failures; a full inbox rejects
 new work with 503 rather than acknowledging a hint that was not durably stored.
@@ -316,9 +339,12 @@ Fee, debited and credited amounts are canonical nonnegative integer minor-unit
 strings. Under DEDUCT, debit equals the entered amount and fee plus credit
 equals that amount. Under ADD, credit equals the entered amount and debit
 equals that amount plus the fee. The response mode must match the connection;
-the mode label alone is insufficient. State is `pending`, `paid` or `failed`; checkout
-URL may be `null`. Only independent GET verification can establish paid. No unapproved URLs,
-redirects, cookies or provider response bodies are followed/forwarded.
+the mode label alone is insufficient.
+ADD debits alone may use the bounded nineteenth carry digit; entered amounts,
+fees and merchant credits retain their eighteen-digit limits.
+State is `pending`, `paid` or `failed`; checkout URL may be `null`. Only independent
+GET verification can establish paid. No unapproved URLs, redirects, cookies or
+provider response bodies are followed/forwarded.
 
 ## HTTP and callbacks
 

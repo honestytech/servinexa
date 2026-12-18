@@ -351,7 +351,11 @@ export class MakutaProvider implements PaymentProvider {
       !paymentFeesBalance(
         this.#connection.fee_mode ?? "DEDUCT",
         input.amount_minor,
-        minor(response.amountDebited),
+        paymentMinor(
+          response.amountDebited,
+          input.minor_unit_exponent,
+          this.#connection.fee_mode === "ADD" ? 19 : 18,
+        ),
         minor(response.totalFee),
         minor(response.amountCredited),
       ) ||

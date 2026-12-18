@@ -63,6 +63,7 @@ export function createPayments(
   );
   const callbacks: PaymentCallbacks | undefined = configuration.makuta_account
     ? {
+        proxy_addresses: [...(configuration.callback_proxy_addresses ?? [])],
         ...(configuration.callback_ip_filtering === true
           ? {
               ip_filter: {
@@ -73,7 +74,8 @@ export function createPayments(
               },
             }
           : {}),
-        record: (id, reference) => store.callback(id, routes, reference),
+        record: (id, reference, source) =>
+          store.callback(id, routes, reference, source),
       }
     : undefined;
   return {

@@ -75,7 +75,11 @@ export function paymentDecimal(amount: PaymentAmount): string {
         digits.slice(-amount.minor_unit_exponent)
     : digits;
 }
-export function paymentMinor(value: unknown, exponent: number): string {
+export function paymentMinor(
+  value: unknown,
+  exponent: number,
+  maximumDigits: 18 | 19 = 18,
+): string {
   if (typeof value !== "string" || value.length > 80)
     throw new Error("Invalid monetary response");
   const match =
@@ -93,7 +97,7 @@ export function paymentMinor(value: unknown, exponent: number): string {
     digits = digits.slice(0, shift) || "0";
   } else digits += "0".repeat(shift);
   digits = digits.replace(/^0+(?=[0-9])/, "");
-  if (digits.length > 18) throw new Error("Amount exceeds limit");
+  if (digits.length > maximumDigits) throw new Error("Amount exceeds limit");
   return digits;
 }
 export function paymentFeesBalance(
@@ -103,10 +107,16 @@ export function paymentFeesBalance(
   fee: unknown,
   credited: unknown,
 ): boolean {
-  const minor = (value: unknown): value is string =>
+  const minor = (value: unknown, maximumDigits = 18): value is string =>
     typeof value === "string" &&
-    /^(?:0|[1-9][0-9]{0,17})$(?![\s\S])/.test(value);
-  if (!minor(amount) || !minor(debited) || !minor(fee) || !minor(credited))
+    value.length <= maximumDigits &&
+    /^(?:0|[1-9][0-9]*)$(?![\s\S])/.test(value);
+  if (
+    !minor(amount) ||
+    !minor(debited, mode === "ADD" ? 19 : 18) ||
+    !minor(fee) ||
+    !minor(credited)
+  )
     return false;
   const gross = BigInt(amount),
     debit = BigInt(debited),

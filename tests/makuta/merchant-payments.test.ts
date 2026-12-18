@@ -91,6 +91,50 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(directory, { recursive: true, force: true }));
 describe("merchant-owned API payment route", () => {
+  it("accepts an ADD debit carry digit but rejects fees or debits beyond their bounded exact sum", async () => {
+    const payment = { ...input(), fee_mode: "ADD" as const };
+    const facts = {
+      fee_mode: "ADD",
+      fee_minor: "1",
+      amount_debited_minor: "1000000000000000000",
+      amount_credited_minor: payment.amount_minor,
+    };
+    const request = vi.fn<PinnedTransport["request"]>(async () => reply(facts));
+    const provider = new MerchantPaymentProvider(
+      { ...route, fee_mode: "ADD" },
+      () => 1100,
+      { request },
+    );
+    expect(
+      await provider.create(
+        provider.prepare(payment, "reference"),
+        payment,
+        "reference",
+        async () => {},
+      ),
+    ).toMatchObject({ state: "pending" });
+    expect(
+      await provider.verify(
+        "merchant-txn",
+        payment,
+        "reference",
+        async () => {},
+      ),
+    ).toMatchObject({ state: "paid" });
+    for (const change of [
+      {
+        fee_minor: "1000000000000000000",
+        amount_debited_minor: "1999999999999999999",
+      },
+      { amount_debited_minor: "10000000000000000000" },
+      { amount_debited_minor: "1000000000000000001" },
+    ]) {
+      request.mockResolvedValueOnce(reply({ ...facts, ...change }));
+      await expect(
+        provider.verify("merchant-txn", payment, "reference", async () => {}),
+      ).rejects.toThrow();
+    }
+  });
   it("supports explicitly configured customer-paid fees with exact independent balance checks", async () => {
     const request = vi.fn<PinnedTransport["request"]>(async () =>
       reply({
@@ -440,16 +484,22 @@ describe("disabled-by-default, operator-approved UAT configuration", () => {
     chmodSync(directory, 0o755);
     expect(() => protectedPaymentFile(route.bearer_secret_file)).toThrow();
   });
-  it("makes callback filtering opt-in even when legacy address lists are configured", () => {
+  it("requires an explicit filtering choice for populated legacy lists without changing the unrestricted default", () => {
     const legacy = {
       ...configuration(),
       callback_addresses: ["8.8.8.8"],
       callback_proxy_addresses: ["172.17.0.1"],
     };
-    expect(makutaConfiguration(legacy)).toEqual(legacy);
-    expect(makutaConfiguration(legacy).callback_ip_filtering ?? false).toBe(
-      false,
-    );
+    expect(() => makutaConfiguration(legacy)).toThrow();
+    expect(
+      makutaConfiguration(configuration()).callback_ip_filtering ?? false,
+    ).toBe(false);
+    expect(
+      makutaConfiguration({ ...legacy, callback_ip_filtering: false }),
+    ).toEqual({
+      ...legacy,
+      callback_ip_filtering: false,
+    });
     expect(
       makutaConfiguration({
         ...legacy,
@@ -477,6 +527,7 @@ describe("disabled-by-default, operator-approved UAT configuration", () => {
     { callback_proxy_addresses: ["8.8.8.8"] },
     { callback_proxy_addresses: ["172.17.0.0/16"] },
     { callback_proxy_addresses: null },
+    { callback_proxy_addresses: ["127.0.0.1"] },
     { callback_proxy_addresses: Array(5).fill("172.17.0.1") },
   ])(
     "rejects ambiguous or unsafe callback filtering configuration: %j",

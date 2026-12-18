@@ -150,7 +150,7 @@ describe("native payment approval-window composition", () => {
     async (enabled) => {
       const config = configuration(100, 100);
       if (enabled !== undefined) config.callback_ip_filtering = enabled;
-      config.callback_addresses = ["8.8.8.8"];
+      if (enabled !== undefined) config.callback_addresses = ["8.8.8.8"];
       const { service, callbacks } = createPayments(
         {} as Pool,
         config,

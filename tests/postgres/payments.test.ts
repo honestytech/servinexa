@@ -173,7 +173,7 @@ describe("owned durable payment journal", () => {
       service.create(developer(), app, connection, input()),
     ).rejects.toMatchObject({
       status: 422,
-      code: "PAYMENT_INPUT_INVALID",
+      code: "PAYMENT_FEE_POLICY_CHANGED",
     });
     expect(provider.create).not.toHaveBeenCalled();
     expect(
@@ -204,7 +204,7 @@ describe("owned durable payment journal", () => {
         fee_mode: "ADD",
       }),
     ).rejects.toMatchObject({
-      code: "PAYMENT_INPUT_INVALID",
+      code: "PAYMENT_FEE_POLICY_CHANGED",
     });
     expect(provider.create).toHaveBeenCalledOnce();
   });
@@ -1932,6 +1932,140 @@ describe("owned durable payment journal", () => {
     ).toBe("paid");
     expect(provider.lookupReference).toHaveBeenCalledTimes(1);
     expect(provider.create).toHaveBeenCalledTimes(1);
+  });
+  it("atomically limits an anonymous burst while prioritizing a correlated recovery from the same source", async () => {
+    vi.mocked(provider.create).mockRejectedValueOnce(
+      new Error("synthetic lost create"),
+    );
+    const payment = await service.create(developer(), app, connection, input());
+    provider.lookupReference = vi.fn(async () => {
+      throw new Error("unassociated reads must not preempt recovery");
+    });
+    const burst = await Promise.allSettled(
+      Array.from({ length: 3 }, (_, index) =>
+        store.callback(
+          "synthetic-burst-" + index,
+          [route],
+          undefined,
+          "8.8.8.8",
+        ),
+      ),
+    );
+    expect(
+      burst.filter((result) => result.status === "fulfilled"),
+    ).toHaveLength(2);
+    expect(
+      burst.filter((result) => result.status === "rejected"),
+    ).toMatchObject([
+      { reason: { status: 429, code: "PAYMENT_CALLBACK_LIMIT" } },
+    ]);
+    await store.callback(
+      "synthetic-correlated",
+      [route],
+      payment.provider_reference,
+      "8.8.8.8",
+    );
+    expect(await worker().runOnce()).toBe(true);
+    expect(
+      (await service.page(developer(), app, connection)).items[0]?.state,
+    ).toBe("paid");
+    expect(provider.lookupReference).not.toHaveBeenCalled();
+    expect(provider.create).toHaveBeenCalledOnce();
+  });
+  it("bounds anonymous source admissions without consuming another source's lost-create recovery capacity", async () => {
+    vi.mocked(provider.create).mockRejectedValueOnce(
+      new Error("synthetic lost create"),
+    );
+    const payment = await service.create(developer(), app, connection, input());
+    provider.lookupReference = vi.fn(async (transaction, authorize) => {
+      await authorize();
+      if (transaction !== "synthetic-legitimate")
+        throw new Error("synthetic unrelated hint");
+      return payment.provider_reference;
+    });
+    for (let count = 0; count < 10; count++) {
+      await store.callback(
+        "synthetic-noise-" + count,
+        [route],
+        undefined,
+        "8.8.8.8",
+      );
+      now += 61;
+    }
+    await expect(
+      store.callback("synthetic-over-limit", [route], undefined, "8.8.8.8"),
+    ).rejects.toMatchObject({ status: 429, code: "PAYMENT_CALLBACK_LIMIT" });
+    expect(
+      (
+        await pool.query(
+          "SELECT count(*)::integer n FROM servinexa_payment_callback_jobs",
+        )
+      ).rows[0].n,
+    ).toBe(10);
+    await store.callback("synthetic-legitimate", [route], undefined, "1.1.1.1");
+    for (let count = 0; count < 30; count++) {
+      await worker().runOnce();
+      if (
+        (await service.page(developer(), app, connection)).items[0]?.state ===
+        "paid"
+      )
+        break;
+      now += 61;
+    }
+    expect(
+      (await service.page(developer(), app, connection)).items[0]?.state,
+    ).toBe("paid");
+    expect(provider.create).toHaveBeenCalledOnce();
+  });
+  it("reserves fresh discovery reads after unrelated retries have exhausted their daily share", async () => {
+    vi.mocked(provider.create).mockRejectedValueOnce(
+      new Error("synthetic lost create"),
+    );
+    const payment = await service.create(developer(), app, connection, input());
+    provider.lookupReference = vi.fn(async (_transaction, authorize) => {
+      await authorize();
+      return payment.provider_reference;
+    });
+    await store.callback("synthetic-retry", [route]);
+    await pool.query("UPDATE servinexa_payment_callback_jobs SET attempts=1");
+    const retry = (await store.claimCallbackLookup(route))!;
+    await store.finishCallbackLookup(retry, null, [route]);
+    await pool.query(
+      "UPDATE servinexa_payment_callback_budgets SET day_count=20 WHERE binding<>$1",
+      [provider.binding],
+    );
+    now += 61;
+    await store.callback("synthetic-legitimate", [route], undefined, "1.1.1.1");
+    expect(await worker().runOnce()).toBe(true);
+    expect(provider.lookupReference).toHaveBeenCalledExactlyOnceWith(
+      "synthetic-legitimate",
+      expect.any(Function),
+    );
+    expect(await worker().runOnce()).toBe(true);
+    expect(
+      (await service.page(developer(), app, connection)).items[0]?.state,
+    ).toBe("paid");
+  });
+  it("expires a full legacy orphan inbox before admitting fresh anonymous work without losing live leases", async () => {
+    provider.lookupReference = vi.fn(async () => id());
+    await store.callback("synthetic-legacy", [route]);
+    const leased = (await store.claimCallbackLookup(route))!;
+    await pool.query(`INSERT INTO servinexa_payment_callback_jobs(binding,id_hash,payload,received_at,next_attempt_at)
+      SELECT binding,md5('synthetic-expiry-'||n::text),payload,received_at,next_attempt_at
+      FROM servinexa_payment_callback_jobs CROSS JOIN generate_series(1,999) n`);
+    await pool.query(
+      "UPDATE servinexa_payment_callback_jobs SET received_at=$1",
+      [now - 86401],
+    );
+    await store.callback("synthetic-fresh", [route], undefined, "1.1.1.1");
+    expect(
+      (
+        await pool.query(
+          "SELECT count(*)::integer n FROM servinexa_payment_callback_jobs WHERE completed_at IS NULL",
+        )
+      ).rows[0].n,
+    ).toBe(2);
+    await expect(store.assertCallbackLookup(leased)).resolves.toBeUndefined();
   });
   it("acknowledges existing durable jobs at capacity but rejects new orphan work", async () => {
     provider.lookupReference = vi.fn(async () => {

@@ -10,11 +10,16 @@ import type { PaymentService } from "../application/payment-service.js";
 import { paymentId, paymentOpaque } from "../application/payments.js";
 
 export interface PaymentCallbacks {
+  proxy_addresses?: readonly string[];
   ip_filter?: {
     addresses: readonly string[];
     proxy_addresses: readonly string[];
   };
-  record: (id: string, reference?: string) => Promise<void>;
+  record: (
+    id: string,
+    reference: string | undefined,
+    source: string,
+  ) => Promise<void>;
 }
 export function registerPayments(
   app: FastifyInstance,
@@ -145,17 +150,22 @@ export function registerPaymentPublicRoutes(
   });
   if (!callbacks) return;
   app.post(MAKUTA_UAT_CALLBACK_PATH, { bodyLimit: 2048 }, async (request) => {
+    const peer = normalizedAddress(request.raw.socket.remoteAddress ?? "");
+    const proxy = (
+      callbacks.proxy_addresses ??
+      callbacks.ip_filter?.proxy_addresses ??
+      []
+    ).includes(peer);
+    const forwarded = request.headers["x-servinexa-payment-source-ip"];
+    const source =
+      proxy && typeof forwarded === "string" && isIP(forwarded)
+        ? normalizedAddress(forwarded)
+        : peer;
     if (callbacks.ip_filter) {
-      const peer = normalizedAddress(request.raw.socket.remoteAddress ?? "");
-      let source = peer;
-      if (callbacks.ip_filter.proxy_addresses.includes(peer)) {
-        const forwarded = request.headers["x-servinexa-payment-source-ip"];
-        source =
-          typeof forwarded === "string" && isIP(forwarded)
-            ? normalizedAddress(forwarded)
-            : "";
-      }
-      if (!callbacks.ip_filter.addresses.includes(source))
+      if (
+        (proxy && !(typeof forwarded === "string" && isIP(forwarded))) ||
+        !callbacks.ip_filter.addresses.includes(source)
+      )
         throw new ControlRejected(403, "PAYMENT_CALLBACK_SOURCE_REJECTED");
     }
     const body = request.body as Record<string, unknown> | null;
@@ -165,9 +175,13 @@ export function registerPaymentPublicRoutes(
       !Array.isArray(body) &&
       paymentOpaque(body.txnId)
     ) {
-      if (paymentId(body.thirdPartyReference))
-        await callbacks.record(body.txnId, body.thirdPartyReference);
-      else await callbacks.record(body.txnId);
+      await callbacks.record(
+        body.txnId,
+        paymentId(body.thirdPartyReference)
+          ? body.thirdPartyReference
+          : undefined,
+        source,
+      );
     } else throw new ControlRejected(422, "PAYMENT_CALLBACK_INVALID");
     return { acknowledged: true };
   });

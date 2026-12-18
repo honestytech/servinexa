@@ -146,6 +146,49 @@ function fixture(
 }
 
 describe("native MAKUTA adapter", () => {
+  it.each([
+    { fee: "0.01", debit: "10000000000000000.00" },
+    { fee: "9999999999999999.99", debit: "19999999999999999.98" },
+  ])(
+    "accepts the exact ADD carry digit without expanding input or fee bounds: %j",
+    async ({ fee, debit }) => {
+      const payment = { ...input, fee_mode: "ADD" as const };
+      const facts = response({
+        feeMode: "ADD",
+        amountDebited: debit,
+        totalFee: fee,
+        amountCredited: "9999999999999999.99",
+      });
+      const { provider } = fixture(reply(facts), () => now, account, {
+        ...connection,
+        fee_mode: "ADD",
+      });
+      expect(
+        await provider.create(
+          provider.prepare(payment, reference),
+          payment,
+          reference,
+        ),
+      ).toMatchObject({ state: "pending" });
+      expect(
+        await provider.verify(providerId, payment, reference),
+      ).toMatchObject({ state: "paid" });
+      for (const change of [
+        { amountDebited: "999999999999999999.99" },
+        { totalFee: "10000000000000000.00" },
+      ]) {
+        const bad = fixture(
+          reply({ ...facts, ...change }),
+          () => now,
+          account,
+          { ...connection, fee_mode: "ADD" },
+        );
+        await expect(
+          bad.provider.verify(providerId, payment, reference),
+        ).rejects.toThrow();
+      }
+    },
+  );
   it("signs configured ADD requests and independently checks the customer surcharge and merchant net", async () => {
     const payment = {
       ...input,

@@ -148,7 +148,10 @@ export function makutaConfiguration(source: unknown): MakutaConfiguration {
       (!Array.isArray(config.callback_proxy_addresses) ||
         config.callback_proxy_addresses.length > 4)) ||
     (config.callback_ip_filtering === true &&
-      !config.callback_addresses?.length)
+      !config.callback_addresses?.length) ||
+    (config.callback_ip_filtering === undefined &&
+      (!!config.callback_addresses?.length ||
+        !!config.callback_proxy_addresses?.length))
   )
     return fail();
   if (config.callback_addresses?.length)

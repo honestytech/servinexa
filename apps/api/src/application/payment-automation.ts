@@ -57,7 +57,9 @@ export class PaymentAutomation {
         now >= route.view.expires_at
       )
         continue;
+      const claim = await this.journal.claimAutomatic(route);
       if (
+        !claim &&
         route.view.mode === "servinexa_makuta" &&
         route.provider.lookupReference
       ) {
@@ -80,7 +82,6 @@ export class PaymentAutomation {
           return true;
         }
       }
-      const claim = await this.journal.claimAutomatic(route);
       if (!claim) continue;
       let result: ProviderPayment | null = null;
       try {
