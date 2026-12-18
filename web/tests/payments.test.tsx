@@ -999,6 +999,165 @@ describe("customer UAT payments", () => {
     await screen.findByText("Unknown — awaiting automatic confirmation");
   });
 
+  it.each(["empty", "offline", "stalled"] as const)(
+    "allows explicitly confirmed local dismissal after %s recovery without cancellation, another create or a new ID",
+    async (recovery) => {
+      const { client, request } = fixture();
+      const normal = request.getMockImplementation()!;
+      const held = deferred<PaymentPage>();
+      const ids = vi.spyOn(crypto, "randomUUID");
+      let requestId: string | undefined;
+      let signal: AbortSignal | undefined;
+      request.mockImplementation(
+        (path, body, _method?: string, recoverySignal?: AbortSignal) => {
+          if (body) {
+            requestId = (body as { request_id: string }).request_id;
+            return Promise.reject(
+              new TypeError("synthetic uncertain initiation"),
+            );
+          }
+          if (path.includes("?request_id=")) {
+            signal = recoverySignal;
+            if (recovery === "offline")
+              return Promise.reject(
+                new TypeError("synthetic offline recovery"),
+              );
+            if (recovery === "stalled") return held.promise;
+          }
+          return normal(path, body);
+        },
+      );
+      const activity = vi.fn();
+      render(
+        <>
+          <LanguageSwitcher />
+          <Payments
+            client={client}
+            appId="test-app"
+            admin
+            active
+            onActivityChange={activity}
+          />
+        </>,
+      );
+      await add("1.23");
+      review();
+      confirm();
+      const stop = await screen.findByRole("button", {
+        name: "Stop tracking this request",
+      });
+      await waitFor(() => expect(stop).toBeEnabled());
+      if (recovery === "offline")
+        await screen.findByText(/History unavailable/);
+      fireEvent.click(stop);
+      const dialog = screen.getByRole("dialog");
+      expect(
+        within(dialog).getByText(
+          /It does not cancel the payment: the outcome remains unknown and the payment may still process/,
+        ),
+      ).toBeVisible();
+      fireEvent.click(
+        within(dialog).getByRole("button", { name: "Keep tracking" }),
+      );
+      expect(screen.getByLabelText("Business reference")).toBeDisabled();
+      expect(activity).toHaveBeenLastCalledWith(true);
+      expect(posts(request)).toHaveLength(1);
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: "Français — Passer l’interface en français",
+        }),
+      );
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: "Arrêter le suivi de cette demande",
+        }),
+      );
+      expect(
+        within(screen.getByRole("dialog")).getByText(
+          /Cela n’annule pas le paiement : son résultat reste inconnu et il peut encore être traité/,
+        ),
+      ).toBeVisible();
+      fireEvent.click(
+        within(screen.getByRole("dialog")).getByRole("button", {
+          name: "Confirmer l’arrêt du suivi",
+        }),
+      );
+      await screen.findByText(/^Le suivi local est arrêté/);
+      await waitFor(() =>
+        expect(
+          screen.getByRole("button", { name: "Ajouter un paiement UAT" }),
+        ).toHaveFocus(),
+      );
+      expect(
+        screen.getByRole("combobox", { name: "Connexion de paiement UAT" }),
+      ).toBeEnabled();
+      expect(screen.queryByLabelText("Référence métier")).toBeNull();
+      expect(activity).toHaveBeenLastCalledWith(false);
+      if (recovery === "stalled") {
+        expect(signal!.aborted).toBe(true);
+        await act(async () => {
+          held.resolve({
+            items: [{ ...payment, request_id: requestId }],
+            total: 1,
+            next_cursor: null,
+          });
+        });
+        expect(screen.queryByText("Paiement UAT suivi")).toBeNull();
+        expect(activity).toHaveBeenLastCalledWith(false);
+      }
+      expect(ids).toHaveBeenCalledTimes(1);
+      expect(posts(request)).toHaveLength(1);
+      ids.mockRestore();
+    },
+  );
+
+  it("automatically hands off a matching server record while local dismissal confirmation is open", async () => {
+    const { client, request } = fixture();
+    const normal = request.getMockImplementation()!;
+    const held = deferred<PaymentPage>();
+    let requestId: string | undefined;
+    request.mockImplementation((path, body) => {
+      if (body) {
+        requestId = (body as { request_id: string }).request_id;
+        return Promise.reject(new TypeError("synthetic uncertain initiation"));
+      }
+      if (path.includes("?request_id=")) return held.promise;
+      return normal(path, body);
+    });
+    const activity = vi.fn();
+    render(
+      <Payments
+        client={client}
+        appId="test-app"
+        admin
+        active
+        onActivityChange={activity}
+      />,
+    );
+    await add("1.23");
+    review();
+    confirm();
+    const stop = await screen.findByRole("button", {
+      name: "Stop tracking this request",
+    });
+    await waitFor(() => expect(stop).toBeEnabled());
+    fireEvent.click(stop);
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    await act(async () => {
+      held.resolve({
+        items: [{ ...payment, request_id: requestId }],
+        total: 1,
+        next_cursor: null,
+      });
+    });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.queryByLabelText("Business reference")).toBeNull();
+    expect(screen.getByText("Tracked UAT payment")).toBeInTheDocument();
+    expect(screen.queryByText(/^Local tracking stopped/)).toBeNull();
+    expect(activity).toHaveBeenLastCalledWith(false);
+    expect(posts(request)).toHaveLength(1);
+  });
+
   it.each(["ignores_signal", "rejects_on_abort"] as const)(
     "settles stalled initiation and recovery deadlines while retaining the original request and never resending (%s)",
     async (transport) => {
@@ -1059,6 +1218,12 @@ describe("customer UAT payments", () => {
         });
         expect(postSignal!.aborted).toBe(true);
         expect(screen.queryByRole("dialog")).toBeNull();
+        expect(
+          screen
+            .getAllByText("Stop tracking this request")
+            .find((node) => node.closest("button"))
+            ?.closest("button"),
+        ).toBeEnabled();
         expect(
           screen.getByText(/^The initiation response timed out/),
         ).toBeInTheDocument();

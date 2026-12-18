@@ -354,6 +354,125 @@ test("lost creation responses recover beyond the first history page by exact req
   await audit(page, tracked);
 });
 
+for (const recovery of ["empty", "offline"] as const) {
+  test(`confirmed local stop after ${recovery} recovery preserves unrelated authored edits and unknown outcome`, async ({
+    page,
+  }) => {
+    const { panel } = await open(page);
+    await page
+      .getByLabel("API action ID", { exact: true })
+      .fill("unrelated_authored_action");
+    const apiInput = page.locator('input[value="unrelated_authored_action"]');
+    let creates = 0;
+    await page.route(
+      "**/servinexa-api/control/api/payments/apps/*/connections/*/payments*",
+      async (route) => {
+        if (route.request().method() === "POST") {
+          ++creates;
+          return route.fulfill({
+            status: 503,
+            json: { error: "SYNTHETIC_UNCERTAIN_WRITE" },
+          });
+        }
+        if (recovery === "offline") return route.abort("internetdisconnected");
+        return route.fulfill({
+          json: { items: [], total: 0, next_cursor: null },
+        });
+      },
+    );
+    await panel
+      .getByRole("button", { name: "Add UAT payment", exact: true })
+      .click();
+    for (const [label, value] of [
+      ["Business reference", payment.business_reference],
+      ["Amount (decimal, no grouping)", "1.23"],
+      ["Test phone number (not a card number / PAN or PIN)", "+15555550123"],
+      ["Payment reason", "Synthetic local dismissal"],
+    ])
+      await panel.getByLabel(label!, { exact: true }).fill(value!);
+    await panel
+      .getByRole("button", { name: "Review UAT payment", exact: true })
+      .click();
+    await page
+      .getByRole("dialog")
+      .getByRole("button", { name: "Confirm UAT payment", exact: true })
+      .click();
+    if (recovery === "offline")
+      await expect(panel.getByText(/History unavailable/)).toBeVisible();
+    await panel
+      .getByRole("button", { name: "Stop tracking this request", exact: true })
+      .click();
+    await expect(
+      page
+        .getByRole("dialog")
+        .getByText(
+          /It does not cancel the payment: the outcome remains unknown and the payment may still process/,
+        ),
+    ).toBeVisible();
+    await audit(page, page.getByRole("dialog"));
+    await page
+      .getByRole("dialog")
+      .getByRole("button", { name: "Keep tracking", exact: true })
+      .click();
+    await expect(
+      panel.getByLabel("Business reference", { exact: true }),
+    ).toBeDisabled();
+    await expect(apiInput).toHaveValue("unrelated_authored_action");
+    expect(await guardedUnload(page)).toBe(true);
+    await page
+      .getByRole("button", {
+        name: "Français — Passer l’interface en français",
+        exact: true,
+      })
+      .click();
+    await panel
+      .getByRole("button", {
+        name: "Arrêter le suivi de cette demande",
+        exact: true,
+      })
+      .click();
+    await expect(
+      page
+        .getByRole("dialog")
+        .getByText(
+          /Cela n’annule pas le paiement : son résultat reste inconnu et il peut encore être traité/,
+        ),
+    ).toBeVisible();
+    await audit(page, page.getByRole("dialog"));
+    await page
+      .getByRole("dialog")
+      .getByRole("button", { name: "Confirmer l’arrêt du suivi", exact: true })
+      .click();
+    await expect(
+      panel.getByRole("button", {
+        name: "Ajouter un paiement UAT",
+        exact: true,
+      }),
+    ).toBeFocused();
+    await expect(
+      panel.getByRole("combobox", {
+        name: "Connexion de paiement UAT",
+        exact: true,
+      }),
+    ).toBeEnabled();
+    await expect(panel.getByText(/^Le suivi local est arrêté/)).toBeVisible();
+    await expect(apiInput).toHaveValue("unrelated_authored_action");
+    expect(await guardedUnload(page)).toBe(true);
+    await audit(page, panel);
+    await page
+      .getByRole("button", {
+        name: "English — Switch interface to English",
+        exact: true,
+      })
+      .click();
+    await page
+      .getByRole("button", { name: "Discard request edits", exact: true })
+      .click();
+    await expect.poll(() => guardedUnload(page)).toBe(false);
+    expect(creates).toBe(1);
+  });
+}
+
 test("automatic confirmation polls only the visible payment surface, retains drafts and stops at a confirmed terminal result", async ({
   page,
 }) => {

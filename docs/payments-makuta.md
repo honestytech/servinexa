@@ -182,6 +182,12 @@ An optional validated `request_id` filter performs an indexed, read-only lookup
 within that same tenant/app/connection, without a cursor. This lets a lost-create
 response hand off automatically to its exact durable record even after newer
 payments move it beyond the first history page. It never resubmits creation.
+Studio bounds creation waits to 30 seconds and history reads to eight seconds.
+An uncertain request stays frozen during read-only recovery. A separately
+confirmed Stop tracking action can dismiss that local draft, including offline,
+without cancelling payment, claiming failure, resending it or changing server
+fences. The payment may still process; this is not permission to start a
+replacement payment. Unrelated workspace edits remain protected.
 
 ## Merchant-owned API protocol
 

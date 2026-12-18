@@ -198,6 +198,7 @@ function PaymentSession({
   const [selected, setSelected] = useState("");
   const [page, setPage] = useState<PaymentPage>();
   const [recoveryRecord, setRecoveryRecord] = useState<PaymentView>();
+  const [stoppingTracking, setStoppingTracking] = useState<string>();
   const [older, setOlder] = useState(false);
   const [statusError, setStatusError] = useState(false);
   const [historyError, setHistoryError] = useState(false);
@@ -210,6 +211,7 @@ function PaymentSession({
     | "recorded"
     | "not_sent"
     | "request_timeout"
+    | "tracking_stopped"
     | "invalid"
     | "copied"
     | "copy_failed"
@@ -247,6 +249,13 @@ function PaymentSession({
     !!connection && connection.expires_at * 1000 <= Math.max(now, Date.now());
   const canCall = admin && status?.enabled && !!connection && !expired;
   const protectsExit = !!draft || busy || !!confirmation;
+  const canStopTracking =
+    !!draft?.frozen &&
+    ![...(page?.items ?? []), ...(recoveryRecord ? [recoveryRecord] : [])].some(
+      (payment) =>
+        payment.request_id === draft.frozen!.request_id &&
+        payment.connection_id === selected,
+    );
 
   const readHistory = useCallback(
     async (cursor?: string, replacePage = false, originalRequest?: string) => {
@@ -416,6 +425,9 @@ function PaymentSession({
       (payment) => payment.state === "unknown" || payment.state === "pending",
     );
   const recoveringRequest = draft?.frozen?.request_id;
+  useEffect(() => {
+    if (stoppingTracking !== recoveringRequest) setStoppingTracking(undefined);
+  }, [stoppingTracking, recoveringRequest]);
   const trackedRequest =
     recoveringRequest ??
     (recoveredPending ? recoveryRecord?.request_id : undefined);
@@ -472,6 +484,8 @@ function PaymentSession({
     else if (!draft && focusAdd.current) {
       focusAdd.current = false;
       document.getElementById(`${id}-add`)?.focus();
+      // Run again after a closing dialog restores its removed opener.
+      queueMicrotask(() => document.getElementById(`${id}-add`)?.focus());
     }
   }, [draft?.requestId, draft?.frozen]);
 
@@ -645,6 +659,10 @@ function PaymentSession({
     );
   }
   const messages = {
+    tracking_stopped: text(
+      "Local tracking stopped. This did not cancel the payment: its outcome remains unknown and it may still process. Do not start a replacement payment. Server-side duplicate protections remain.",
+      "Le suivi local est arrêté. Ceci n’a pas annulé le paiement : son résultat reste inconnu et il peut encore être traité. Ne lancez pas de paiement de remplacement. Les protections contre les doublons côté serveur restent en place.",
+    ),
     not_sent: text(
       "This request was not sent to the provider. No payment confirmation is pending for this attempt. If Retry is available, review a new request and explicitly confirm initiation; nothing is resent automatically.",
       "Cette demande n’a pas été envoyée au prestataire. Aucune confirmation de paiement n’est attendue pour cette tentative. Si Réessayer est disponible, examinez une nouvelle demande et confirmez explicitement son lancement ; aucun renvoi n’est automatique.",
@@ -1071,18 +1089,38 @@ function PaymentSession({
                     </Button>
                   </fieldset>
                   {draft.frozen ? (
-                    <Button
-                      type="button"
-                      disabled={!visible || busy || loading}
-                      onClick={() =>
-                        void history(undefined, false, draft.frozen!.request_id)
-                      }
-                    >
-                      {text(
-                        "Refresh original request (no provider call)",
-                        "Actualiser la demande d’origine (sans appel au prestataire)",
+                    <>
+                      <Button
+                        type="button"
+                        disabled={!visible || busy || loading}
+                        onClick={() =>
+                          void history(
+                            undefined,
+                            false,
+                            draft.frozen!.request_id,
+                          )
+                        }
+                      >
+                        {text(
+                          "Refresh original request (no provider call)",
+                          "Actualiser la demande d’origine (sans appel au prestataire)",
+                        )}
+                      </Button>
+                      {canStopTracking && (
+                        <Button
+                          type="button"
+                          disabled={!visible || busy}
+                          onClick={() =>
+                            setStoppingTracking(draft.frozen!.request_id)
+                          }
+                        >
+                          {text(
+                            "Stop tracking this request",
+                            "Arrêter le suivi de cette demande",
+                          )}
+                        </Button>
                       )}
-                    </Button>
+                    </>
                   ) : (
                     <Button
                       type="button"
@@ -1285,6 +1323,60 @@ function PaymentSession({
               onClick={() => void send()}
             >
               {text("Confirm UAT payment", "Confirmer le paiement UAT")}
+            </Button>
+          </div>
+        </Modal>
+      )}
+      {stoppingTracking && stoppingTracking === draft?.frozen?.request_id && (
+        <Modal
+          className={styles.panel}
+          busy={false}
+          aria-labelledby={`${id}-stop-tracking`}
+          onClose={() => setStoppingTracking(undefined)}
+        >
+          <h3 id={`${id}-stop-tracking`}>
+            {text(
+              "Stop tracking this request?",
+              "Arrêter le suivi de cette demande ?",
+            )}
+          </h3>
+          <p>
+            {text(
+              "Stopping tracking only dismisses this local payment draft and its exit protection. It does not cancel the payment: the outcome remains unknown and the payment may still process, even if a recovery read was empty or failed. No payment is resent, no business reference is generated, and server-side duplicate protections remain. Do not start a replacement payment.",
+              "Arrêter le suivi ferme uniquement ce brouillon de paiement local et retire sa protection de sortie. Cela n’annule pas le paiement : son résultat reste inconnu et il peut encore être traité, même si une lecture de récupération était vide ou a échoué. Aucun paiement n’est renvoyé, aucune référence métier n’est générée et les protections contre les doublons côté serveur restent en place. Ne lancez pas de paiement de remplacement.",
+            )}
+          </p>
+          <div className={styles.actions}>
+            <Button
+              type="button"
+              onClick={() => setStoppingTracking(undefined)}
+            >
+              {text("Keep tracking", "Continuer le suivi")}
+            </Button>
+            <Button
+              type="button"
+              disabled={!canStopTracking || !visible || busy}
+              onClick={() => {
+                if (!canStopTracking || !visible || busy) return;
+                historyRead.current?.abort();
+                ++historyGeneration.current;
+                setLoading(false);
+                focusAdd.current = true;
+                setDraft((previous) =>
+                  previous?.frozen?.request_id === stoppingTracking
+                    ? undefined
+                    : previous,
+                );
+                setConfirmation((previous) =>
+                  previous?.body.request_id === stoppingTracking
+                    ? undefined
+                    : previous,
+                );
+                setStoppingTracking(undefined);
+                setNotice("tracking_stopped");
+              }}
+            >
+              {text("Confirm stop tracking", "Confirmer l’arrêt du suivi")}
             </Button>
           </div>
         </Modal>
