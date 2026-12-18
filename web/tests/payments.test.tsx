@@ -136,6 +136,9 @@ describe("customer UAT payments", () => {
     );
     await screen.findByText(/no manual status check is needed/);
     expect(
+      screen.getByText(/merchant APIs may use daily read-only checks/),
+    ).toBeVisible();
+    expect(
       screen.getByText(/a callback alone is not proof of payment/),
     ).toBeVisible();
     expect(screen.queryByRole("button", { name: /Verify status/ })).toBeNull();
@@ -152,6 +155,11 @@ describe("customer UAT payments", () => {
     );
     expect(
       screen.getByText(/aucun contrôle manuel du statut n’est nécessaire/),
+    ).toBeVisible();
+    expect(
+      screen.getByText(
+        /les API des marchands peuvent faire l’objet de contrôles quotidiens en lecture seule/,
+      ),
     ).toBeVisible();
     expect(
       screen.getByText(/une notification seule, ne prouve pas le paiement/),
@@ -311,6 +319,316 @@ describe("customer UAT payments", () => {
       }
     },
   );
+
+  it("times out stalled status reads through the Studio client and permits a scoped Reload without accepting late settings", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    const held = deferred<Response>();
+    let signal: AbortSignal | undefined;
+    const fetch = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+      expect(init?.method).toBe("GET");
+      if (fetch.mock.calls.length === 1) {
+        signal = init!.signal!;
+        return held.promise;
+      }
+      return Promise.resolve(
+        new Response(JSON.stringify({ enabled: false, connections: [] })),
+      );
+    });
+    vi.stubGlobal("fetch", fetch);
+    try {
+      const client = new WorkspaceControlClient(
+        "https://control.example.test",
+        "synthetic-token",
+      );
+      const view = render(
+        <Payments client={client} appId="test-app" admin active />,
+      );
+      await act(async () => {});
+      await act(async () => {
+        vi.advanceTimersByTime(8_000);
+      });
+      expect(signal!.aborted).toBe(true);
+      expect(screen.queryByText("Loading payment settings…")).toBeNull();
+      expect(
+        screen.getByText("Payment settings unavailable."),
+      ).toBeInTheDocument();
+      await act(async () => {
+        fireEvent.click(
+          screen.getByRole("button", { name: "Reload payment settings" }),
+        );
+      });
+      expect(
+        screen.getByText("Payments are disabled on this deployment."),
+      ).toBeInTheDocument();
+      await act(async () => {
+        held.resolve(
+          new Response(
+            JSON.stringify({ enabled: true, connections: [connection] }),
+          ),
+        );
+      });
+      expect(
+        screen.queryByRole("button", { name: "Add UAT payment" }),
+      ).toBeNull();
+      expect(fetch).toHaveBeenCalledTimes(2);
+      view.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(["hide", "user", "app", "unmount"] as const)(
+    "cancels a stalled status read on %s and ignores its late response",
+    async (scope) => {
+      const held = deferred<Response>();
+      let signal: AbortSignal | undefined;
+      const fetch = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+        expect(init?.method).toBe("GET");
+        if (fetch.mock.calls.length === 1) {
+          signal = init!.signal!;
+          return held.promise;
+        }
+        return Promise.resolve(
+          new Response(JSON.stringify({ enabled: false, connections: [] })),
+        );
+      });
+      vi.stubGlobal("fetch", fetch);
+      const client = new WorkspaceControlClient(
+        "https://control.example.test",
+        "synthetic-token",
+      );
+      const view = render(
+        <Payments client={client} appId="test-app" admin active />,
+      );
+      await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+      if (scope === "unmount") view.unmount();
+      else
+        view.rerender(
+          <Payments
+            client={
+              scope === "user"
+                ? new WorkspaceControlClient(
+                    "https://control.example.test",
+                    "other-user",
+                  )
+                : client
+            }
+            appId={scope === "app" ? "other-app" : "test-app"}
+            admin
+            active={scope !== "hide"}
+          />,
+        );
+      expect(signal!.aborted).toBe(true);
+      await act(async () => {
+        held.resolve(
+          new Response(
+            JSON.stringify({ enabled: true, connections: [connection] }),
+          ),
+        );
+      });
+      if (scope === "hide")
+        view.rerender(
+          <Payments client={client} appId="test-app" admin active />,
+        );
+      if (scope !== "unmount") {
+        await screen.findByText("Payments are disabled on this deployment.");
+        expect(
+          screen.queryByRole("button", { name: "Add UAT payment" }),
+        ).toBeNull();
+        expect(fetch).toHaveBeenCalledTimes(2);
+        view.unmount();
+      } else expect(fetch).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("disables initiation before the approved start and enables it at the boundary with EN/FR guidance without sending anything", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    try {
+      const { client, request } = fixture({
+        connections: [{ ...connection, approved_at: Date.now() / 1000 + 60 }],
+      });
+      const view = render(
+        <>
+          <LanguageSwitcher />
+          <Payments client={client} appId="test-app" admin active />
+        </>,
+      );
+      await act(async () => {});
+      expect(
+        screen.getByText(/UAT approval is not active yet/),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: "Add UAT payment" }),
+      ).toBeDisabled();
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: "Français — Passer l’interface en français",
+        }),
+      );
+      expect(
+        screen.getByText(/L’approbation UAT n’est pas encore active/),
+      ).toBeInTheDocument();
+      await act(async () => {
+        vi.advanceTimersByTime(59_999);
+      });
+      expect(
+        screen.getByRole("button", { name: "Ajouter un paiement UAT" }),
+      ).toBeDisabled();
+      await act(async () => {
+        vi.advanceTimersByTime(1);
+      });
+      expect(
+        screen.getByRole("button", { name: "Ajouter un paiement UAT" }),
+      ).toBeEnabled();
+      expect(
+        screen.queryByText(/L’approbation UAT n’est pas encore active/),
+      ).toBeNull();
+      expect(posts(request)).toHaveLength(0);
+      view.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("retains off-page receipts across new payments and routes, polling one request at a time in fair rotation until terminal", async () => {
+    const merchant = {
+      ...connection,
+      id: "d".repeat(32),
+      name: "Authored merchant route",
+      mode: "merchant_api" as const,
+    };
+    const { client, request } = fixture({
+      connections: [connection, merchant],
+    });
+    const normal = request.getMockImplementation()!;
+    const records = new Map<string, PaymentView>();
+    const lookups: string[] = [];
+    const held = deferred<PaymentPage>();
+    request.mockImplementation((path, body) => {
+      if (path.endsWith("/status")) return normal(path, body);
+      const connectionId = path.split("/connections/")[1]!.split("/")[0]!;
+      if (body) {
+        const command = body as {
+          request_id: string;
+          business_reference: string;
+        };
+        const record = {
+          ...payment,
+          id: records.size === 0 ? "a".repeat(32) : "b".repeat(32),
+          request_id: command.request_id,
+          business_reference: command.business_reference,
+          connection_id: connectionId,
+          mode:
+            connectionId === merchant.id
+              ? ("merchant_api" as const)
+              : ("servinexa_makuta" as const),
+          state: "pending" as const,
+        };
+        records.set(command.request_id, record);
+        return Promise.resolve(record);
+      }
+      if (path.includes("?request_id=")) {
+        const requestId = path.split("?request_id=")[1]!;
+        expect(connectionId).toBe(records.get(requestId)!.connection_id);
+        lookups.push(requestId);
+        if (lookups.length === 1) return held.promise;
+        return Promise.resolve({
+          items: [{ ...records.get(requestId)!, state: "paid" }],
+          total: 1,
+          next_cursor: null,
+        });
+      }
+      return Promise.resolve({
+        items: Array.from({ length: 25 }, (_, index) => ({
+          ...payment,
+          id: index.toString(16).padStart(32, "e"),
+          business_reference: `Newer-${index}`,
+          connection_id: connectionId,
+          state: "paid",
+        })),
+        total: 100,
+        next_cursor: "older-payments",
+      });
+    });
+    const view = render(
+      <Payments client={client} appId="test-app" admin active />,
+    );
+    await add("1.23");
+    review();
+    confirm();
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Add UAT payment" }),
+      ).toBeEnabled(),
+    );
+    fireEvent.change(
+      screen.getByRole("combobox", { name: "UAT payment connection" }),
+      { target: { value: merchant.id } },
+    );
+    await add("2.34");
+    fireEvent.change(screen.getByLabelText("Business reference"), {
+      target: { value: "Another-authored-order" },
+    });
+    review();
+    confirm();
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Add UAT payment" }),
+      ).toBeEnabled(),
+    );
+    const tracked = () =>
+      screen.getByText(/Tracked UAT payments?/).closest("section")!;
+    expect(within(tracked()).getAllByRole("article")).toHaveLength(2);
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    try {
+      // Re-arm the visible polling effect under the controlled clock.
+      view.rerender(
+        <Payments client={client} appId="test-app" admin active={false} />,
+      );
+      view.rerender(<Payments client={client} appId="test-app" admin active />);
+      await act(async () => {});
+      await act(async () => {
+        vi.advanceTimersByTime(10_000);
+      });
+      expect(lookups).toEqual([[...records.keys()][0]]);
+      await act(async () => {
+        vi.advanceTimersByTime(1_000);
+      });
+      expect(lookups).toHaveLength(1);
+      await act(async () => {
+        held.resolve({
+          items: [records.values().next().value!],
+          total: 1,
+          next_cursor: null,
+        });
+      });
+      expect(within(tracked()).getAllByRole("article")).toHaveLength(2);
+      await act(async () => {
+        vi.advanceTimersByTime(10_000);
+      });
+      expect(lookups).toEqual([...records.keys()]);
+      await act(async () => {
+        vi.advanceTimersByTime(10_000);
+      });
+      expect(lookups).toEqual([...records.keys(), [...records.keys()][0]]);
+      await act(async () => {
+        vi.advanceTimersByTime(30_000);
+      });
+      expect(lookups).toHaveLength(3);
+      expect(
+        within(
+          screen.getByText("UAT payment history").closest("section")!,
+        ).getAllByRole("article"),
+      ).toHaveLength(25);
+      expect(
+        screen.getByText("Total recorded payments: 100"),
+      ).toBeInTheDocument();
+      expect(posts(request)).toHaveLength(2);
+      view.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 
   it("loads only on the first active visit, retaining the mounted draft afterward without eagerly loading another app", async () => {
     const { client, request } = fixture();
@@ -1482,6 +1800,7 @@ describe("customer UAT payments", () => {
     [422, "PAYMENT_INPUT_INVALID", /Correct the test inputs/],
     [429, "PAYMENT_TEST_LIMIT", /retained-payment cap does not reset/],
     [403, "PAYMENT_ROUTE_EXPIRED", /ask the workspace operator to renew/],
+    [403, "PAYMENT_ROUTE_NOT_ACTIVE", /not active yet/],
     [
       409,
       "PAYMENT_RETRY_UNAVAILABLE",
@@ -1534,6 +1853,7 @@ describe("customer UAT payments", () => {
     [422, "PAYMENT_INPUT_INVALID"],
     [429, "PAYMENT_TEST_LIMIT"],
     [403, "PAYMENT_ROUTE_EXPIRED"],
+    [403, "PAYMENT_ROUTE_NOT_ACTIVE"],
     [409, "PAYMENT_RETRY_UNAVAILABLE"],
     [409, "PAYMENT_APPLICATION_UNAVAILABLE"],
     [503, "PAYMENT_NOT_DISPATCHED"],

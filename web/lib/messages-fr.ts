@@ -46,6 +46,8 @@ export const frenchMessages: Record<string, string> = {
     "Contrôle automatique du statut du paiement UAT demandé",
   "Automatic UAT payment checks paused after unavailable reads — a matching provider callback resumes them automatically":
     "Contrôles automatiques du paiement UAT suspendus après des lectures indisponibles — une notification correspondante du prestataire les relance automatiquement",
+  "Automatic UAT payment checks paused or slowed — recovery follows the connection policy: scheduled merchant API checks or matching provider callbacks":
+    "Contrôles automatiques du paiement UAT suspendus ou espacés — la reprise suit la politique de connexion : contrôles planifiés de l’API du marchand ou notifications correspondantes du prestataire",
   "UAT payment callback received — provider confirmation still required":
     "Notification de paiement UAT reçue — confirmation du prestataire toujours nécessaire",
   "UAT payment verification: paid (test only)":

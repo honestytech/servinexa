@@ -66,10 +66,18 @@ async function open(
   environment = "sandbox",
   record: Partial<typeof payment> = {},
   expiresAt = connection.expires_at,
+  options: { approvedAt?: number; holdFirstStatus?: boolean } = {},
 ) {
   const writes: string[] = [];
   const paymentReads: string[] = [];
   const application = { ...app, environment };
+  let releaseStatus = () => {};
+  const statusGate = options.holdFirstStatus
+    ? new Promise<void>((resolve) => {
+        releaseStatus = resolve;
+      })
+    : Promise.resolve();
+  let statusReads = 0;
   await page.route("https://**", (route) => route.abort());
   await page.route("**/backend/admin/api/auth/config", (route) =>
     route.fulfill({ json: { configured: false, development: true } }),
@@ -116,14 +124,20 @@ async function open(
     else if (path.endsWith("/usage")) response = { configured: false };
     else if (path.endsWith("/bindings") || path.endsWith("/providers"))
       response = { items: [] };
-    else if (path.endsWith("/status") && path.startsWith("/payments/"))
+    else if (path.endsWith("/status") && path.startsWith("/payments/")) {
+      if (++statusReads === 1) await statusGate;
       response = {
         enabled: true,
         connections: [
-          { ...connection, expires_at: expiresAt },
           {
             ...connection,
             expires_at: expiresAt,
+            approved_at: options.approvedAt,
+          },
+          {
+            ...connection,
+            expires_at: expiresAt,
+            approved_at: options.approvedAt,
             id: "d".repeat(32),
             name: "Synthetic merchant API",
             mode: "merchant_api",
@@ -131,7 +145,7 @@ async function open(
           },
         ],
       };
-    else if (path.endsWith("/payments"))
+    } else if (path.endsWith("/payments"))
       response = {
         items: [{ ...payment, ...record }],
         total: 5,
@@ -172,11 +186,11 @@ async function open(
   const panel = page.getByRole("region", {
     name: /^(Payments · UAT \/ test only|Paiements · UAT \/ test uniquement)$/,
   });
-  if (environment === "sandbox")
+  if (environment === "sandbox" && !options.holdFirstStatus)
     await expect(
       panel.getByRole("article", { name: "UAT payment Synthetic-UAT-Order" }),
     ).toBeVisible();
-  return { panel, writes, paymentReads };
+  return { panel, writes, paymentReads, releaseStatus };
 }
 
 async function audit(page: Page, panel: Locator) {
@@ -472,6 +486,214 @@ for (const recovery of ["empty", "offline"] as const) {
     expect(creates).toBe(1);
   });
 }
+
+test("stalled payment settings reach localized Reload and recover without a provider call", async ({
+  page,
+}) => {
+  await page.clock.install();
+  const { panel, writes, releaseStatus } = await open(
+    page,
+    "admin",
+    "sandbox",
+    {},
+    connection.expires_at,
+    { holdFirstStatus: true },
+  );
+  await expect(
+    panel.getByText("Loading payment settings…", { exact: true }),
+  ).toBeVisible();
+  await page.clock.fastForward(8_000);
+  await expect(
+    panel.getByText("Payment settings unavailable.", { exact: true }),
+  ).toBeVisible();
+  await page
+    .getByRole("button", {
+      name: "Français — Passer l’interface en français",
+      exact: true,
+    })
+    .click();
+  await expect(
+    panel.getByText("Configuration des paiements indisponible.", {
+      exact: true,
+    }),
+  ).toBeVisible();
+  await audit(page, panel);
+  await panel
+    .getByRole("button", {
+      name: "Recharger la configuration des paiements",
+      exact: true,
+    })
+    .click();
+  await expect(panel.getByRole("article")).toHaveCount(1);
+  releaseStatus();
+  await audit(page, panel);
+  expect(writes).toEqual([]);
+});
+
+test("future UAT approval shows localized guidance until the exact start boundary without initiating a payment", async ({
+  page,
+}) => {
+  const start = new Date("2030-01-01T00:00:00Z");
+  await page.clock.install({ time: start });
+  const { panel, writes } = await open(
+    page,
+    "admin",
+    "sandbox",
+    {},
+    connection.expires_at,
+    { approvedAt: start.getTime() / 1000 + 60 },
+  );
+  await expect(panel.getByText(/UAT approval is not active yet/)).toBeVisible();
+  await expect(
+    panel.getByRole("button", { name: "Add UAT payment", exact: true }),
+  ).toBeDisabled();
+  await audit(page, panel);
+  await page
+    .getByRole("button", {
+      name: "Français — Passer l’interface en français",
+      exact: true,
+    })
+    .click();
+  await expect(
+    panel.getByText(/L’approbation UAT n’est pas encore active/),
+  ).toBeVisible();
+  await audit(page, panel);
+  await page.clock.fastForward(60_000);
+  await expect(
+    panel.getByRole("button", { name: "Ajouter un paiement UAT", exact: true }),
+  ).toBeEnabled();
+  await expect(
+    panel.getByText(/L’approbation UAT n’est pas encore active/),
+  ).toHaveCount(0);
+  expect(writes).toEqual([]);
+});
+
+test("multiple off-page payments retain both routes and use bounded round-robin refresh until each becomes terminal", async ({
+  page,
+}) => {
+  await page.clock.install();
+  const { panel } = await open(page);
+  const records = new Map<string, PaymentView>();
+  const lookups: string[] = [];
+  const attempts = new Map<string, number>();
+  let creates = 0;
+  await page.route(
+    "**/servinexa-api/control/api/payments/apps/*/connections/*/payments*",
+    async (route) => {
+      const url = new URL(route.request().url());
+      const connectionId = url.pathname
+        .split("/connections/")[1]!
+        .split("/")[0]!;
+      if (route.request().method() === "POST") {
+        const command = route.request().postDataJSON() as {
+          request_id: string;
+          business_reference: string;
+        };
+        const record = {
+          ...payment,
+          id: ++creates === 1 ? "a".repeat(32) : "b".repeat(32),
+          request_id: command.request_id,
+          business_reference: command.business_reference,
+          connection_id: connectionId,
+          mode:
+            creates === 1
+              ? ("servinexa_makuta" as const)
+              : ("merchant_api" as const),
+          state: "pending" as const,
+        };
+        records.set(command.request_id, record);
+        return route.fulfill({ json: record });
+      }
+      const requestId = url.searchParams.get("request_id");
+      if (requestId) {
+        expect(connectionId).toBe(records.get(requestId)!.connection_id);
+        lookups.push(requestId);
+        attempts.set(requestId, (attempts.get(requestId) ?? 0) + 1);
+        return route.fulfill({
+          json: {
+            items: [
+              {
+                ...records.get(requestId)!,
+                state: attempts.get(requestId)! >= 2 ? "paid" : "pending",
+              },
+            ],
+            total: 1,
+            next_cursor: null,
+          },
+        });
+      }
+      return route.fulfill({
+        json: {
+          items: Array.from({ length: 25 }, (_, index) => ({
+            ...payment,
+            id: index.toString(16).padStart(32, "e"),
+            business_reference: `Newer-${index}`,
+            connection_id: connectionId,
+            state: "paid",
+          })),
+          total: 100,
+          next_cursor: "older-payments",
+        },
+      });
+    },
+  );
+  for (const reference of ["Synthetic-first-order", "Synthetic-second-order"]) {
+    if (creates === 1)
+      await panel
+        .getByRole("combobox", { name: "UAT payment connection", exact: true })
+        .selectOption("d".repeat(32));
+    await panel
+      .getByRole("button", { name: "Add UAT payment", exact: true })
+      .click();
+    for (const [label, value] of [
+      ["Business reference", reference],
+      ["Amount (decimal, no grouping)", "1.23"],
+      ["Test phone number (not a card number / PAN or PIN)", "+15555550123"],
+      ["Payment reason", "Synthetic concurrent receipt tracking"],
+    ])
+      await panel.getByLabel(label!, { exact: true }).fill(value!);
+    await panel
+      .getByRole("button", { name: "Review UAT payment", exact: true })
+      .click();
+    await page
+      .getByRole("dialog")
+      .getByRole("button", { name: "Confirm UAT payment", exact: true })
+      .click();
+    await expect(
+      panel.getByRole("button", { name: "Add UAT payment", exact: true }),
+    ).toBeEnabled();
+  }
+  const tracked = panel.getByRole("region", {
+    name: "Tracked UAT payments",
+    exact: true,
+  });
+  await expect(tracked.getByRole("article")).toHaveCount(2);
+  await audit(page, tracked);
+  const ids = [...records.keys()];
+  for (let index = 0; index < 4; ++index) {
+    await page.clock.fastForward(10_000);
+    await expect.poll(() => lookups.length).toBe(index + 1);
+    expect(lookups[index]).toBe(ids[index % 2]);
+    await expect(
+      panel.getByRole("button", {
+        name: "Refresh history (no provider call)",
+        exact: true,
+      }),
+    ).toBeEnabled();
+  }
+  await page.clock.fastForward(30_000);
+  expect(lookups).toHaveLength(4);
+  expect(creates).toBe(2);
+  await expect(
+    panel.getByText("Total recorded payments: 100", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    panel
+      .getByRole("region", { name: "UAT payment history", exact: true })
+      .getByRole("article"),
+  ).toHaveCount(25);
+  await audit(page, panel);
+});
 
 test("automatic confirmation polls only the visible payment surface, retains drafts and stops at a confirmed terminal result", async ({
   page,
