@@ -252,6 +252,9 @@ stay scheduled for the next window rather than repeatedly consuming other
 payments' provider-read capacity. This allowance gates callback acceleration, not
 scheduled polling: baseline polls retain their separate limits and count, and
 duplicate hints preserve quota backoff instead of repeatedly advancing due work.
+Their independent baseline deadline is retained in the encrypted payment record,
+including across hints arriving during a provider read; an immediate callback
+follow-up cannot consume a baseline poll before that deadline.
 Source keys use exact IPv4 addresses or
 canonical IPv6 /64 prefixes, including equivalent IPv4-mapped representations.
 Fresh-read eligibility persists separately from callback-generation failures;

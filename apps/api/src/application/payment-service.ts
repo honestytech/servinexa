@@ -35,7 +35,7 @@ export interface PaymentScope extends PaymentContext {
 export interface PaymentRecord {
   input: CreatePayment;
   view: PaymentView;
-  automation?: { candidate_id: string };
+  automation?: { candidate_id?: string; poll_at?: number | null };
 }
 export interface PaymentStore {
   authorize(actor: ControlIdentity, application: string): Promise<void>;

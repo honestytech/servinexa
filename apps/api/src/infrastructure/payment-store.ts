@@ -485,6 +485,16 @@ export class PostgresPayments implements PaymentStore {
         record.view.checkout_url = result.checkout_url;
       }
       record.view.retry_eligible = record.view.state === "not_sent";
+      record.automation = {
+        ...record.automation,
+        poll_at:
+          record.view.state === "pending" ||
+          (record.view.state === "unknown" &&
+            scope.route.view.mode === "merchant_api" &&
+            scope.route.provider.findByReference)
+            ? this.clock() + 5
+            : (record.automation?.poll_at ?? null),
+      };
       await this.save(client, scope, record);
       await client.query(
         `UPDATE servinexa_payments SET auto_check_at=$4
@@ -630,7 +640,6 @@ export class PostgresPayments implements PaymentStore {
               ? (result.checkout_url ?? record.view.checkout_url)
               : null;
         }
-        await this.save(client, scope, record);
       }
       const failures = result ? 0 : Math.min(row.auto_failures + 1, 10);
       const observed =
@@ -644,6 +653,22 @@ export class PostgresPayments implements PaymentStore {
       const recoveringMerchant =
         scope.route.view.mode === "merchant_api" &&
         (failures >= 10 || row.auto_poll_count >= 24);
+      const delay = recoveringMerchant
+        ? 86400
+        : Math.min(
+            900,
+            (result ? 5 : 15) *
+              2 ** Math.min(result ? row.auto_poll_count : failures, 7),
+          );
+      record.automation = {
+        ...record.automation,
+        poll_at:
+          ["pending", "unknown"].includes(record.view.state) &&
+          (recoveringMerchant || (failures < 10 && row.auto_poll_count < 24))
+            ? this.clock() + delay
+            : null,
+      };
+      await this.save(client, scope, record);
       await client.query(
         `UPDATE servinexa_payments SET check_claim=NULL,check_until=NULL,auto_check_at=$4,
         auto_observed_generation=$5,auto_failures=$6
@@ -656,17 +681,11 @@ export class PostgresPayments implements PaymentStore {
             (failures < 10 &&
               (outstandingCallback || row.auto_poll_count < 24)))
             ? this.clock() +
-              (recoveringMerchant
-                ? 86400
-                : generation !== undefined &&
-                    generation !== row.callback_generation
-                  ? 0
-                  : Math.min(
-                      900,
-                      (result ? 5 : 15) *
-                        2 **
-                          Math.min(result ? row.auto_poll_count : failures, 7),
-                    ))
+              (!recoveringMerchant &&
+              generation !== undefined &&
+              generation !== row.callback_generation
+                ? 0
+                : delay)
             : null,
           observed,
           failures,
@@ -807,6 +826,10 @@ export class PostgresPayments implements PaymentStore {
       }
       let limitedUntil: number | null = null;
       let callbackCheck = outstandingCallback;
+      const pollAt =
+        record.automation?.poll_at === undefined
+          ? row.auto_check_at
+          : record.automation.poll_at;
       await client.query("SAVEPOINT payment_read_budget");
       try {
         if (callbackCheck) {
@@ -820,13 +843,16 @@ export class PostgresPayments implements PaymentStore {
             2,
             20,
           );
-          if (
-            limitedUntil &&
-            (recoveryProbe ||
-              (row.auto_poll_count < 24 && row.auto_failures < 10))
-          ) {
-            callbackCheck = false;
-            limitedUntil = null;
+          if (limitedUntil && pollAt !== null) {
+            if (
+              pollAt <= this.clock() &&
+              (recoveryProbe ||
+                (row.auto_poll_count < 24 && row.auto_failures < 10))
+            ) {
+              callbackCheck = false;
+              limitedUntil = null;
+            } else if (pollAt > this.clock())
+              limitedUntil = Math.min(limitedUntil, pollAt);
           }
         }
         if (recoveryProbe && !limitedUntil)
@@ -1019,7 +1045,15 @@ export class PostgresPayments implements PaymentStore {
         : Number(used?.minute) === minute && Number(used?.minute_count) >= 2
           ? (minute + 1) * 60
           : now;
-    if (pending) record.automation = { candidate_id: providerId };
+    if (pending)
+      record.automation = {
+        ...record.automation,
+        candidate_id: providerId,
+        poll_at:
+          record.automation?.poll_at === undefined
+            ? row.auto_check_at
+            : record.automation.poll_at,
+      };
     record.view.callback_received = true;
     await this.save(client, scope, record);
     await client.query(

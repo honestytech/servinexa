@@ -221,6 +221,7 @@ function PaymentSession({
     | "request_timeout"
     | "tracking_stopped"
     | "invalid"
+    | "options_unavailable"
     | "copied"
     | "copy_failed"
     | "reference_exists"
@@ -900,6 +901,10 @@ function PaymentSession({
       "Enter a positive exact amount using the configured currency precision.",
       "Saisissez un montant positif exact selon la précision de la devise configurée.",
     ),
+    options_unavailable: text(
+      "Select an available currency and payment operator before reviewing.",
+      "Sélectionnez une devise et un opérateur de paiement disponibles avant de vérifier.",
+    ),
     copied: text("ID copied.", "Identifiant copié."),
     copy_failed: text(
       "Copy unavailable. Select the ID to copy it.",
@@ -1084,14 +1089,18 @@ function PaymentSession({
                     const currency = connection.currencies.find(
                       (item) => item.code === draft.currency,
                     );
-                    const minor =
-                      currency &&
-                      minorUnits(draft.amount, currency.minor_unit_exponent);
                     if (
-                      !minor ||
                       !currency ||
                       !connection.operators.includes(draft.operator)
                     ) {
+                      setNotice("options_unavailable");
+                      return;
+                    }
+                    const minor = minorUnits(
+                      draft.amount,
+                      currency.minor_unit_exponent,
+                    );
+                    if (!minor) {
                       setNotice("invalid");
                       return;
                     }

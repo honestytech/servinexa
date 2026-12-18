@@ -2101,6 +2101,39 @@ describe("owned durable payment journal", () => {
     expect(provider.verify).toHaveBeenCalledTimes(2);
     expect(provider.create).toHaveBeenCalledTimes(2);
   });
+  it("preserves the independent polling deadline when duplicate hints arrive during every verification", async () => {
+    const payment = await service.create(developer(), app, connection, input());
+    vi.mocked(provider.verify).mockImplementation(
+      async (transaction, _input, _reference, authorize) => {
+        await authorize();
+        await store.callback(transaction, [route]);
+        return { ...created(), id: transaction, state: "pending" };
+      },
+    );
+    await store.callback(payment.provider_transaction_id!, [route]);
+    expect(await worker().runOnce()).toBe(true);
+    await pool.query(
+      "UPDATE servinexa_payment_callback_budgets SET minute_count=2,day_count=20",
+    );
+    for (let count = 0; count < 3; count++) {
+      expect(await worker().runOnce()).toBe(false);
+      const due = (
+        await pool.query("SELECT auto_check_at FROM servinexa_payments")
+      ).rows[0].auto_check_at as number;
+      expect(due).toBe(now + 5 * 2 ** count);
+      await store.callback(payment.provider_transaction_id!, [route]);
+      now = due - 0.125;
+      expect(await worker().runOnce()).toBe(false);
+      now = due;
+      expect(await worker().runOnce()).toBe(true);
+      expect(provider.verify).toHaveBeenCalledTimes(count + 2);
+    }
+    expect(
+      (await pool.query("SELECT auto_poll_count FROM servinexa_payments"))
+        .rows[0].auto_poll_count,
+    ).toBe(3);
+    expect(provider.create).toHaveBeenCalledOnce();
+  });
   it.each([
     ["2001:4860:abcd:1234::1", "2001:4860:abcd:1234:ffff::2"],
     ["2001:4860:0:1::1", "2001:4860:0000:0001::2"],

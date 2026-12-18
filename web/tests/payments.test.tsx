@@ -214,11 +214,22 @@ describe("customer UAT payments", () => {
     );
     review();
     expect(screen.queryByRole("dialog")).toBeNull();
+    expect(
+      screen.getByText(
+        "Select an available currency and payment operator before reviewing.",
+      ),
+    ).toBeVisible();
+    expect(screen.queryByText(/Enter a positive exact amount/)).toBeNull();
     fireEvent.change(screen.getByLabelText("Currency"), {
       target: { value: "EUR" },
     });
     review();
     expect(screen.queryByRole("dialog")).toBeNull();
+    expect(
+      screen.getByText(
+        "Select an available currency and payment operator before reviewing.",
+      ),
+    ).toBeVisible();
     fireEvent.change(screen.getByLabelText("Payment operator"), {
       target: { value: "NEW_OPERATOR" },
     });
