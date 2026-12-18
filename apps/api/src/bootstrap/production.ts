@@ -430,7 +430,8 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
     ? createPayments(pool, config.makuta, config.executionKey, clock, (actor, client) => identity.revalidate(actor, client))
     : undefined;
   const app = createApp(control, {
-    ...(payments ? { payments: payments.service, paymentCallbacks: payments.callbacks } : {}),
+    ...(payments ? { payments: payments.service } : {}),
+    ...(payments?.callbacks ? { paymentCallbacks: payments.callbacks } : {}),
     ...(config.metaWorkflow || activation?.managed || activation?.onboarding ? {
       metaCommerce: new MetaCommerce(pool, config.metaWorkflow ?? {schema_version:1,connections:[]}, config.executionKey,
         (actor, client) => identity.revalidate(actor, client), clock,

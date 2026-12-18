@@ -1,10 +1,12 @@
 export const MAKUTA_UAT_CALLBACK_PATH = "/api/v1/webhooks/payments/makuta/uat";
 export const MAKUTA_UAT_RETURN_PATH = "/payments/makuta/uat/return";
 
+export type PaymentFeeMode = "DEDUCT" | "ADD";
 export interface PaymentAmount {
   amount_minor: string;
   currency: string;
   minor_unit_exponent: number;
+  fee_mode?: PaymentFeeMode;
 }
 export interface CreatePayment extends PaymentAmount {
   request_id: string;
@@ -65,6 +67,7 @@ export interface PaymentConnectionView {
   mode: "servinexa_makuta" | "merchant_api";
   operators: string[];
   currencies: { code: string; minor_unit_exponent: number }[];
+  fee_mode?: PaymentFeeMode;
   approved_at?: number;
   expires_at: number;
 }

@@ -40,6 +40,7 @@ export function createPayments(
           connection.application_id,
           connection.id,
           connection.mode,
+          ...(connection.fee_mode === "ADD" ? ["fee_mode", "ADD"] : []),
         ]),
         provider,
         view: {
@@ -49,6 +50,7 @@ export function createPayments(
           mode: connection.mode,
           operators: [...connection.operators],
           currencies: structuredClone(connection.currencies),
+          fee_mode: connection.fee_mode ?? "DEDUCT",
           expires_at: Math.min(
             connection.expires_at,
             connection.mode === "servinexa_makuta"
@@ -59,13 +61,23 @@ export function createPayments(
       };
     },
   );
-  const callbacks: PaymentCallbacks = {
-    addresses: configuration.makuta_account
-      ? [...configuration.callback_addresses]
-      : [],
-    proxy_addresses: [...configuration.callback_proxy_addresses],
-    record: (id, reference) => store.callback(id, routes, reference),
-  };
+  const callbacks: PaymentCallbacks | undefined = configuration.makuta_account
+    ? {
+        proxy_addresses: [...(configuration.callback_proxy_addresses ?? [])],
+        ...(configuration.callback_ip_filtering === true
+          ? {
+              ip_filter: {
+                addresses: [...(configuration.callback_addresses ?? [])],
+                proxy_addresses: [
+                  ...(configuration.callback_proxy_addresses ?? []),
+                ],
+              },
+            }
+          : {}),
+        record: (id, reference, source) =>
+          store.callback(id, routes, reference, source),
+      }
+    : undefined;
   return {
     service: new PaymentService(store, routes, clock),
     callbacks,

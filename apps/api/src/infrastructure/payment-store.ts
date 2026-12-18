@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { paymentCallbackSource } from "./payment-callback-source.js";
 import type { Pool, PoolClient, QueryResultRow } from "pg";
 import {
   applicationEnvironment,
@@ -382,6 +383,7 @@ export class PostgresPayments implements PaymentStore {
             amount_minor: input.amount_minor,
             currency: input.currency,
             minor_unit_exponent: input.minor_unit_exponent,
+            fee_mode: input.fee_mode ?? "DEDUCT",
             created_at: this.clock(),
             checked_at: null,
             callback_received: false,
@@ -483,6 +485,16 @@ export class PostgresPayments implements PaymentStore {
         record.view.checkout_url = result.checkout_url;
       }
       record.view.retry_eligible = record.view.state === "not_sent";
+      record.automation = {
+        ...record.automation,
+        poll_at:
+          record.view.state === "pending" ||
+          (record.view.state === "unknown" &&
+            scope.route.view.mode === "merchant_api" &&
+            scope.route.provider.findByReference)
+            ? this.clock() + 5
+            : (record.automation?.poll_at ?? null),
+      };
       await this.save(client, scope, record);
       await client.query(
         `UPDATE servinexa_payments SET auto_check_at=$4
@@ -628,7 +640,6 @@ export class PostgresPayments implements PaymentStore {
               ? (result.checkout_url ?? record.view.checkout_url)
               : null;
         }
-        await this.save(client, scope, record);
       }
       const failures = result ? 0 : Math.min(row.auto_failures + 1, 10);
       const observed =
@@ -642,6 +653,22 @@ export class PostgresPayments implements PaymentStore {
       const recoveringMerchant =
         scope.route.view.mode === "merchant_api" &&
         (failures >= 10 || row.auto_poll_count >= 24);
+      const delay = recoveringMerchant
+        ? 86400
+        : Math.min(
+            900,
+            (result ? 5 : 15) *
+              2 ** Math.min(result ? row.auto_poll_count : failures, 7),
+          );
+      record.automation = {
+        ...record.automation,
+        poll_at:
+          ["pending", "unknown"].includes(record.view.state) &&
+          (recoveringMerchant || (failures < 10 && row.auto_poll_count < 24))
+            ? this.clock() + delay
+            : null,
+      };
+      await this.save(client, scope, record);
       await client.query(
         `UPDATE servinexa_payments SET check_claim=NULL,check_until=NULL,auto_check_at=$4,
         auto_observed_generation=$5,auto_failures=$6
@@ -654,17 +681,11 @@ export class PostgresPayments implements PaymentStore {
             (failures < 10 &&
               (outstandingCallback || row.auto_poll_count < 24)))
             ? this.clock() +
-              (recoveringMerchant
-                ? 86400
-                : generation !== undefined &&
-                    generation !== row.callback_generation
-                  ? 0
-                  : Math.min(
-                      900,
-                      (result ? 5 : 15) *
-                        2 **
-                          Math.min(result ? row.auto_poll_count : failures, 7),
-                    ))
+              (!recoveringMerchant &&
+              generation !== undefined &&
+              generation !== row.callback_generation
+                ? 0
+                : delay)
             : null,
           observed,
           failures,
@@ -804,9 +825,37 @@ export class PostgresPayments implements PaymentStore {
         return null;
       }
       let limitedUntil: number | null = null;
+      let callbackCheck = outstandingCallback;
+      const pollAt =
+        record.automation?.poll_at === undefined
+          ? row.auto_check_at
+          : record.automation.poll_at;
       await client.query("SAVEPOINT payment_read_budget");
       try {
-        if (recoveryProbe)
+        if (callbackCheck) {
+          limitedUntil = await this.reserveReadBudget(
+            client,
+            this.protection.hash([
+              "callback.identified",
+              ...this.keys(scope),
+              row.id,
+            ]),
+            2,
+            20,
+          );
+          if (limitedUntil && pollAt !== null) {
+            if (
+              pollAt <= this.clock() &&
+              (recoveryProbe ||
+                (row.auto_poll_count < 24 && row.auto_failures < 10))
+            ) {
+              callbackCheck = false;
+              limitedUntil = null;
+            } else if (pollAt > this.clock())
+              limitedUntil = Math.min(limitedUntil, pollAt);
+          }
+        }
+        if (recoveryProbe && !limitedUntil)
           // Keep the published schema while separating maintenance from account-discovery counters.
           limitedUntil = await this.reserveReadBudget(
             client,
@@ -823,7 +872,7 @@ export class PostgresPayments implements PaymentStore {
             scope,
             false,
             true,
-            !outstandingCallback && !recoveryProbe,
+            !callbackCheck && !recoveryProbe,
           );
       } catch (error) {
         if (
@@ -843,7 +892,7 @@ export class PostgresPayments implements PaymentStore {
         limitedUntil =
           Number(budget?.day) === day &&
           Number(budget?.day_count) >=
-            (outstandingCallback || recoveryProbe ? 100 : 80)
+            (callbackCheck || recoveryProbe ? 100 : 80)
             ? (day + 1) * 86400
             : (Math.floor(now / 60) + 1) * 60;
       }
@@ -865,9 +914,15 @@ export class PostgresPayments implements PaymentStore {
       const request = identifier();
       await client.query(
         `UPDATE servinexa_payments SET check_claim=$4,check_until=$5,auto_check_at=$5,
-        auto_poll_count=CASE WHEN callback_generation<=auto_observed_generation THEN least(auto_poll_count+1,24) ELSE auto_poll_count END
+        auto_poll_count=CASE WHEN $6 THEN least(auto_poll_count+1,24) ELSE auto_poll_count END
         WHERE tenant_id=$1 AND application_id=$2 AND id=$3`,
-        [...this.keys(scope), row.id, request, this.clock() + 30],
+        [
+          ...this.keys(scope),
+          row.id,
+          request,
+          this.clock() + 30,
+          !callbackCheck,
+        ],
       );
       return {
         scope,
@@ -906,9 +961,10 @@ export class PostgresPayments implements PaymentStore {
     providerId: string,
     routes: readonly RegisteredPaymentRoute[] = [],
     reference?: string,
+    source?: string,
   ) {
     await this.transaction((client) =>
-      this.recordCallback(client, providerId, routes, reference),
+      this.recordCallback(client, providerId, routes, reference, source),
     );
   }
   private async recordCallback(
@@ -916,6 +972,7 @@ export class PostgresPayments implements PaymentStore {
     providerId: string,
     routes: readonly RegisteredPaymentRoute[],
     reference?: string,
+    source?: string,
   ) {
     const hash = this.protection.hash(["provider", "makuta.uat", providerId]);
     const rows = (
@@ -934,7 +991,13 @@ export class PostgresPayments implements PaymentStore {
             entry.provider.lookupReference,
         );
         if (!route) throw new ControlRejected(503, "PAYMENT_CALLBACK_BUSY");
-        await this.enqueueCallbackLookup(client, route, providerId, routes);
+        await this.enqueueCallbackLookup(
+          client,
+          route,
+          providerId,
+          routes,
+          source,
+        );
       }
       if (!routes.some((entry) => entry.view.mode === "servinexa_makuta"))
         throw new ControlRejected(503, "PAYMENT_CALLBACK_BUSY");
@@ -959,14 +1022,54 @@ export class PostgresPayments implements PaymentStore {
     )
       return;
     const pending = ["pending", "unknown"].includes(record.view.state);
-    if (pending) record.automation = { candidate_id: providerId };
+    const resumesRecovery =
+      pending &&
+      (providerId !==
+        (record.view.provider_transaction_id ??
+          record.automation?.candidate_id) ||
+        (row.auto_check_at === null && row.check_claim === null));
+    const now = this.clock(),
+      minute = Math.floor(now / 60),
+      day = Math.floor(now / 86400);
+    const used = pending
+      ? (
+          await client.query(
+            "SELECT minute,minute_count,day,day_count FROM servinexa_payment_callback_budgets WHERE binding=$1",
+            [
+              this.protection.hash([
+                "callback.identified",
+                ...this.keys(scope),
+                row.id,
+              ]),
+            ],
+          )
+        ).rows[0]
+      : undefined;
+    const callbackAt =
+      Number(used?.day) === day && Number(used?.day_count) >= 20
+        ? (day + 1) * 86400
+        : Number(used?.minute) === minute && Number(used?.minute_count) >= 2
+          ? (minute + 1) * 60
+          : now;
+    if (pending)
+      record.automation = {
+        ...record.automation,
+        candidate_id: providerId,
+        poll_at:
+          record.automation?.poll_at === undefined
+            ? row.auto_check_at
+            : record.automation.poll_at,
+      };
     record.view.callback_received = true;
     await this.save(client, scope, record);
     await client.query(
-      `UPDATE servinexa_payments SET callback_received=true,callback_generation=callback_generation+1,auto_failures=0,
-        auto_check_at=CASE WHEN $4 THEN $5 ELSE auto_check_at END
+      `UPDATE servinexa_payments SET callback_received=true,callback_generation=callback_generation+1,
+        auto_failures=CASE WHEN $6 THEN 0 ELSE auto_failures END,
+        auto_check_at=CASE WHEN $4 AND
+          (callback_generation<=auto_observed_generation OR auto_check_at IS NULL)
+          THEN least(coalesce(auto_check_at,$5),$5) ELSE auto_check_at END
         WHERE tenant_id=$1 AND application_id=$2 AND id=$3`,
-      [...this.keys(scope), row.id, pending, this.clock()],
+      [...this.keys(scope), row.id, pending, callbackAt, resumesRecovery],
     );
     if (!row.callback_received)
       await this.audit(client, scope, row.id, "payment.callback.received");
@@ -979,6 +1082,7 @@ export class PostgresPayments implements PaymentStore {
     route: RegisteredPaymentRoute,
     providerId: string,
     routes: readonly RegisteredPaymentRoute[],
+    source?: string,
   ) {
     const binding = route.provider.binding,
       now = this.clock();
@@ -986,6 +1090,14 @@ export class PostgresPayments implements PaymentStore {
     await client.query(
       "SELECT pg_advisory_xact_lock(hashtextextended($1,770622))",
       [binding],
+    );
+    await client.query(
+      `UPDATE servinexa_payment_callback_jobs SET completed_at=$2,failed=true
+      WHERE binding=$1 AND id_hash IN
+      (SELECT id_hash FROM servinexa_payment_callback_jobs WHERE binding=$1 AND completed_at IS NULL
+      AND received_at<$3 AND (lease IS NULL OR lease_until<=$2) LIMIT 1000 FOR UPDATE SKIP LOCKED)
+      AND completed_at IS NULL AND received_at<$3 AND (lease IS NULL OR lease_until<=$2)`,
+      [binding, now, now - 86400],
     );
     await client.query(
       `DELETE FROM servinexa_payment_callback_jobs WHERE (binding,id_hash) IN
@@ -1019,6 +1131,25 @@ export class PostgresPayments implements PaymentStore {
       }
       return;
     }
+    if (source !== undefined) {
+      // Bound anonymous admissions separately from verified payment recovery and provider reads.
+      const admission = this.protection.hash(["callback.admission", binding]);
+      const peer = this.protection.hash([
+        "callback.source",
+        binding,
+        paymentCallbackSource(source),
+      ]);
+      if (
+        (await this.reserveReadBudget(client, admission, 8, 80)) ||
+        (await this.reserveReadBudget(client, peer, 2, 10))
+      )
+        throw new ControlRejected(429, "PAYMENT_CALLBACK_LIMIT");
+      await client.query(
+        `DELETE FROM servinexa_payment_callback_budgets WHERE day<$1 AND binding IN
+        (SELECT binding FROM servinexa_payment_callback_budgets WHERE day<$1 LIMIT 100)`,
+        [Math.floor(now / 86400) - 1],
+      );
+    }
     if (
       Number(
         (
@@ -1027,13 +1158,14 @@ export class PostgresPayments implements PaymentStore {
             [binding],
           )
         ).rows[0].n,
-      ) >= 1000
+      ) >= (source === undefined ? 1000 : 100)
     )
       throw new ControlRejected(503, "PAYMENT_CALLBACK_BUSY");
     await client.query(
       `INSERT INTO servinexa_payment_callback_jobs(binding,id_hash,payload,received_at,next_attempt_at)
       VALUES($1,$2,$3,$4,$4) ON CONFLICT(binding,id_hash) DO UPDATE SET
       completed_at=NULL,failed=false,attempts=0,next_attempt_at=EXCLUDED.next_attempt_at,
+      received_at=EXCLUDED.received_at,payload=EXCLUDED.payload,
       generation=servinexa_payment_callback_jobs.generation+1
       WHERE servinexa_payment_callback_jobs.failed`,
       [
@@ -1073,12 +1205,30 @@ export class PostgresPayments implements PaymentStore {
         )
       ).rows[0];
       if (!job) return null;
-      const limitedUntil = await this.reserveReadBudget(
-        client,
+      if (Number(job.received_at) < now - 86400) {
+        await client.query(
+          "UPDATE servinexa_payment_callback_jobs SET completed_at=$3,failed=true,lease=NULL,lease_until=NULL WHERE binding=$1 AND id_hash=$2",
+          [binding, job.id_hash, now],
+        );
+        return null;
+      }
+      const input = this.protection.open<{
+        provider_id: string;
+        read_attempted?: boolean;
+      }>(this.callbackAad(binding, job.id_hash), job.payload);
+      const fresh = input.read_attempted !== true && Number(job.attempts) === 0;
+      const lane = this.protection.hash([
+        "callback.read",
         binding,
-        10,
-        100,
-      );
+        fresh ? "fresh" : "retry",
+      ]);
+      const limitedUntil =
+        (await this.reserveReadBudget(
+          client,
+          lane,
+          fresh ? 8 : 2,
+          fresh ? 80 : 20,
+        )) ?? (await this.reserveReadBudget(client, binding, 10, 100));
       if (limitedUntil) {
         await client.query(
           "UPDATE servinexa_payment_callback_jobs SET next_attempt_at=$3 WHERE binding=$1 AND id_hash=$2",
@@ -1087,14 +1237,19 @@ export class PostgresPayments implements PaymentStore {
         return null;
       }
       const request = identifier();
-      const input = this.protection.open<{ provider_id: string }>(
-        this.callbackAad(binding, job.id_hash),
-        job.payload,
-      );
       await client.query(
         `UPDATE servinexa_payment_callback_jobs SET lease=$3,lease_until=$4,
-        next_attempt_at=$4,attempts=least(attempts+1,10) WHERE binding=$1 AND id_hash=$2`,
-        [binding, job.id_hash, request, now + 30],
+        next_attempt_at=$4,attempts=least(attempts+1,10),payload=$5 WHERE binding=$1 AND id_hash=$2`,
+        [
+          binding,
+          job.id_hash,
+          request,
+          now + 30,
+          this.protection.seal(this.callbackAad(binding, job.id_hash), {
+            ...input,
+            read_attempted: true,
+          }),
+        ],
       );
       return {
         route,

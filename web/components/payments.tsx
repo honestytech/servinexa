@@ -208,6 +208,7 @@ function PaymentSession({
   const [stoppingTracking, setStoppingTracking] = useState<string>();
   const [older, setOlder] = useState(false);
   const [statusError, setStatusError] = useState(false);
+  const [policyStale, setPolicyStale] = useState(false);
   const [historyError, setHistoryError] = useState(false);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -220,10 +221,12 @@ function PaymentSession({
     | "request_timeout"
     | "tracking_stopped"
     | "invalid"
+    | "options_unavailable"
     | "copied"
     | "copy_failed"
     | "reference_exists"
     | "input_invalid"
+    | "fee_policy_changed"
     | "test_limit"
     | "route_expired"
     | "route_not_active"
@@ -263,8 +266,15 @@ function PaymentSession({
     connection.approved_at !== undefined &&
     connection.approved_at * 1000 > Math.max(now, Date.now());
   const canCall =
-    admin && status?.enabled && !!connection && !expired && !notYetActive;
+    admin &&
+    status?.enabled &&
+    !!connection &&
+    !expired &&
+    !notYetActive &&
+    !policyStale;
   const protectsExit = !!draft || busy || !!confirmation;
+  const unavailableDraft =
+    !!draft && !draft.frozen && !busy && (!status?.enabled || !connection);
   const canStopTracking =
     !!draft?.frozen &&
     ![...(page?.items ?? []), ...recoveryRecordsList].some(
@@ -384,6 +394,10 @@ function PaymentSession({
   useEffect(() => {
     onActivityChange?.(protectsExit);
   }, [onActivityChange, protectsExit]);
+  useEffect(() => {
+    if (unavailableDraft)
+      document.getElementById(`${id}-cancel-unavailable`)?.focus();
+  }, [id, unavailableDraft]);
   useEffect(() => () => onActivityChange?.(false), [onActivityChange]);
 
   useEffect(() => {
@@ -425,6 +439,7 @@ function PaymentSession({
     setNotice(undefined);
     setBusy(false);
     setStatusError(false);
+    setPolicyStale(false);
     const controller = new AbortController();
     statusRead.current = controller;
     void boundedRequest(controller, 8_000, () =>
@@ -450,6 +465,7 @@ function PaymentSession({
     );
     return () => {
       controller.abort();
+      statusRead.current?.abort();
       createCall.current?.abort();
       ++generation.current;
       ++historyGeneration.current;
@@ -578,9 +594,17 @@ function PaymentSession({
       document.getElementById(`${id}-reference`)?.focus();
     else if (!draft && focusAdd.current) {
       focusAdd.current = false;
-      document.getElementById(`${id}-add`)?.focus();
+      const restoreFocus = () => {
+        const add = document.getElementById(`${id}-add`);
+        const target =
+          add && !add.matches(":disabled, [aria-disabled='true']")
+            ? add
+            : document.getElementById(`${id}-heading`);
+        target?.focus();
+      };
+      restoreFocus();
       // Run again after a closing dialog restores its removed opener.
-      queueMicrotask(() => document.getElementById(`${id}-add`)?.focus());
+      queueMicrotask(restoreFocus);
     }
   }, [draft?.requestId, draft?.frozen]);
 
@@ -600,6 +624,28 @@ function PaymentSession({
       if (current === generation.current) setNotice("copied");
     } catch {
       if (current === generation.current) setNotice("copy_failed");
+    }
+  }
+
+  async function refreshFeePolicy(current: number) {
+    const controller = new AbortController();
+    statusRead.current?.abort();
+    statusRead.current = controller;
+    setStatusError(false);
+    try {
+      const next = await boundedRequest(controller, 8_000, () =>
+        client.request<PaymentStatus>(
+          `${path}/status`,
+          undefined,
+          "GET",
+          controller.signal,
+        ),
+      );
+      if (current !== generation.current || controller.signal.aborted) return;
+      setStatus(next);
+      setPolicyStale(false);
+    } catch {
+      if (current === generation.current) setStatusError(true);
     }
   }
 
@@ -665,31 +711,35 @@ function PaymentSession({
         const deadlineExpired = requestTimedOut(controller);
         const rejection =
           !deadlineExpired && error instanceof ApiError
-            ? error.status === 409 &&
-              error.message === "PAYMENT_REFERENCE_EXISTS"
-              ? "reference_exists"
+            ? error.status === 422 &&
+              error.message === "PAYMENT_FEE_POLICY_CHANGED"
+              ? "fee_policy_changed"
               : error.status === 409 &&
-                  error.message === "PAYMENT_RETRY_UNAVAILABLE"
-                ? "retry_unavailable"
-                : error.status === 422 &&
-                    error.message === "PAYMENT_INPUT_INVALID"
-                  ? "input_invalid"
-                  : error.status === 429 &&
-                      error.message === "PAYMENT_TEST_LIMIT"
-                    ? "test_limit"
-                    : error.status === 403 &&
-                        error.message === "PAYMENT_ROUTE_NOT_ACTIVE"
-                      ? "route_not_active"
+                  error.message === "PAYMENT_REFERENCE_EXISTS"
+                ? "reference_exists"
+                : error.status === 409 &&
+                    error.message === "PAYMENT_RETRY_UNAVAILABLE"
+                  ? "retry_unavailable"
+                  : error.status === 422 &&
+                      error.message === "PAYMENT_INPUT_INVALID"
+                    ? "input_invalid"
+                    : error.status === 429 &&
+                        error.message === "PAYMENT_TEST_LIMIT"
+                      ? "test_limit"
                       : error.status === 403 &&
-                          error.message === "PAYMENT_ROUTE_EXPIRED"
-                        ? "route_expired"
-                        : error.status === 409 &&
-                            error.message === "PAYMENT_APPLICATION_UNAVAILABLE"
-                          ? "application_unavailable"
-                          : error.status === 503 &&
-                              error.message === "PAYMENT_NOT_DISPATCHED"
-                            ? "not_dispatched"
-                            : undefined
+                          error.message === "PAYMENT_ROUTE_NOT_ACTIVE"
+                        ? "route_not_active"
+                        : error.status === 403 &&
+                            error.message === "PAYMENT_ROUTE_EXPIRED"
+                          ? "route_expired"
+                          : error.status === 409 &&
+                              error.message ===
+                                "PAYMENT_APPLICATION_UNAVAILABLE"
+                            ? "application_unavailable"
+                            : error.status === 503 &&
+                                error.message === "PAYMENT_NOT_DISPATCHED"
+                              ? "not_dispatched"
+                              : undefined
             : undefined;
         if (rejection) {
           setDraft(
@@ -697,6 +747,10 @@ function PaymentSession({
           );
           setConfirmation(undefined);
           setNotice(rejection);
+          if (rejection === "fee_policy_changed") {
+            setPolicyStale(true);
+            await refreshFeePolicy(current);
+          }
         } else {
           setNotice(deadlineExpired ? "request_timeout" : "uncertain");
           setConfirmation(undefined);
@@ -728,6 +782,16 @@ function PaymentSession({
       : text(
           "Merchant-owned API (not customer MAKUTA credentials)",
           "API du marchand (sans identifiants MAKUTA du client)",
+        );
+  const feeDescription = (mode: CreatePayment["fee_mode"]) =>
+    mode === "ADD"
+      ? text(
+          "Fees are added to the customer's payment. The customer pays the entered amount plus provider fees; the merchant receives the entered amount.",
+          "Les frais s’ajoutent au paiement du client. Le client paie le montant saisi plus les frais du prestataire ; le marchand reçoit le montant saisi.",
+        )
+      : text(
+          "Fees are deducted from the merchant's proceeds. The customer pays only the entered amount; the merchant receives that amount minus provider fees.",
+          "Les frais sont déduits du montant reçu par le marchand. Le client paie uniquement le montant saisi ; le marchand reçoit ce montant moins les frais du prestataire.",
         );
   function retry(payment: PaymentView) {
     if (
@@ -785,6 +849,10 @@ function PaymentSession({
       "This request was rejected before contacting the provider. Correct the test inputs and review again, or cancel.",
       "Cette demande a été rejetée avant tout contact avec le prestataire. Corrigez les données de test et examinez-la à nouveau, ou annulez.",
     ),
+    fee_policy_changed: text(
+      "The fee policy changed. This request was not sent. Review the updated fee policy and confirm again.",
+      "La politique de frais a changé. Cette demande n’a pas été envoyée. Examinez la nouvelle politique de frais et confirmez à nouveau.",
+    ),
     test_limit: text(
       "A UAT initiation limit was reached before a provider call. Minute/day initiation limits reset with their windows; the retained-payment cap does not reset. Contact the workspace operator for this permanent cap: waiting will not clear it. Automatic status checks have separate quotas and do not consume initiation limits. Cancel or review only after the applicable limit allows it.",
       "Une limite de lancement UAT a été atteinte avant tout appel au prestataire. Les limites de lancement par minute/jour se réinitialisent à la fin de leur période ; le plafond de paiements conservés ne se réinitialise pas. Contactez l’opérateur de l’espace pour ce plafond permanent : attendre ne le lèvera pas. Les contrôles automatiques du statut ont des quotas séparés et ne consomment pas les limites de lancement. Annulez ou réexaminez uniquement lorsque la limite applicable le permet.",
@@ -833,6 +901,10 @@ function PaymentSession({
       "Enter a positive exact amount using the configured currency precision.",
       "Saisissez un montant positif exact selon la précision de la devise configurée.",
     ),
+    options_unavailable: text(
+      "Select an available currency and payment operator before reviewing.",
+      "Sélectionnez une devise et un opérateur de paiement disponibles avant de vérifier.",
+    ),
     copied: text("ID copied.", "Identifiant copié."),
     copy_failed: text(
       "Copy unavailable. Select the ID to copy it.",
@@ -842,7 +914,7 @@ function PaymentSession({
 
   return (
     <section className={styles.panel} aria-labelledby={`${id}-heading`}>
-      <h3 id={`${id}-heading`}>
+      <h3 id={`${id}-heading`} tabIndex={-1}>
         {text(
           "Payments · UAT / test only",
           "Paiements · UAT / test uniquement",
@@ -871,7 +943,14 @@ function PaymentSession({
         </MessageBar>
       )}
       {statusError && (
-        <Button type="button" onClick={() => setReload((value) => value + 1)}>
+        <Button
+          type="button"
+          onClick={() =>
+            policyStale
+              ? void refreshFeePolicy(generation.current)
+              : setReload((value) => value + 1)
+          }
+        >
           {text(
             "Reload payment settings",
             "Recharger la configuration des paiements",
@@ -1010,10 +1089,18 @@ function PaymentSession({
                     const currency = connection.currencies.find(
                       (item) => item.code === draft.currency,
                     );
-                    const minor =
-                      currency &&
-                      minorUnits(draft.amount, currency.minor_unit_exponent);
-                    if (!minor || !currency) {
+                    if (
+                      !currency ||
+                      !connection.operators.includes(draft.operator)
+                    ) {
+                      setNotice("options_unavailable");
+                      return;
+                    }
+                    const minor = minorUnits(
+                      draft.amount,
+                      currency.minor_unit_exponent,
+                    );
+                    if (!minor) {
                       setNotice("invalid");
                       return;
                     }
@@ -1038,6 +1125,9 @@ function PaymentSession({
                         amount_minor: minor,
                         currency: currency.code,
                         minor_unit_exponent: currency.minor_unit_exponent,
+                        ...(connection.fee_mode === "ADD"
+                          ? { fee_mode: "ADD" as const }
+                          : {}),
                         operator: draft.operator,
                         account_number: draft.phone,
                         reason: draft.reason,
@@ -1059,6 +1149,13 @@ function PaymentSession({
                           )
                         : text("New UAT payment", "Nouveau paiement UAT")}
                     </legend>
+                    <p>
+                      {feeDescription(
+                        draft.frozen
+                          ? draft.frozen.fee_mode
+                          : connection.fee_mode,
+                      )}
+                    </p>
                     {draft.retryOf && (
                       <p>
                         {text(
@@ -1091,6 +1188,14 @@ function PaymentSession({
                         setDraft({ ...draft, currency: event.target.value })
                       }
                     >
+                      {!connection.currencies.some(
+                        (item) => item.code === draft.currency,
+                      ) && (
+                        <option value={draft.currency} disabled>
+                          {draft.currency}{" "}
+                          {text("(unavailable)", "(indisponible)")}
+                        </option>
+                      )}
                       {connection.currencies.map((item) => (
                         <option key={item.code} value={item.code}>
                           {item.code}
@@ -1134,6 +1239,12 @@ function PaymentSession({
                         setDraft({ ...draft, operator: event.target.value })
                       }
                     >
+                      {!connection.operators.includes(draft.operator) && (
+                        <option value={draft.operator} disabled>
+                          {operatorLabel(draft.operator, connection.mode, fr)}{" "}
+                          {text("(unavailable)", "(indisponible)")}
+                        </option>
+                      )}
                       {connection.operators.map((operator) => (
                         <option key={operator} value={operator}>
                           {operatorLabel(operator, connection.mode, fr)}
@@ -1426,6 +1537,23 @@ function PaymentSession({
           )}
         </>
       )}
+      {unavailableDraft && (
+        <Button
+          type="button"
+          id={`${id}-cancel-unavailable`}
+          onClick={() => {
+            focusAdd.current = true;
+            setSelected(
+              status?.enabled ? (status.connections[0]?.id ?? "") : "",
+            );
+            setDraft(undefined);
+            setConfirmation(undefined);
+            setNotice(undefined);
+          }}
+        >
+          {text("Cancel payment", "Annuler le paiement")}
+        </Button>
+      )}
       {confirmation && (
         <Modal
           className={styles.panel}
@@ -1446,6 +1574,7 @@ function PaymentSession({
             )}
           </p>
           <p>{route(connection!.mode)}</p>
+          <p>{feeDescription(confirmation.body.fee_mode)}</p>
           <p>
             {`${confirmation.body.business_reference} · ${decimal(confirmation.body, fr)} ${confirmation.body.currency}`}
           </p>

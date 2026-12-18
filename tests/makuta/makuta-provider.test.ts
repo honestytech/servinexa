@@ -147,6 +147,93 @@ function fixture(
 
 describe("native MAKUTA adapter", () => {
   it.each([
+    { fee: "0.01", debit: "10000000000000000.00" },
+    { fee: "9999999999999999.99", debit: "19999999999999999.98" },
+  ])(
+    "accepts the exact ADD carry digit without expanding input or fee bounds: %j",
+    async ({ fee, debit }) => {
+      const payment = { ...input, fee_mode: "ADD" as const };
+      const facts = response({
+        feeMode: "ADD",
+        amountDebited: debit,
+        totalFee: fee,
+        amountCredited: "9999999999999999.99",
+      });
+      const { provider } = fixture(reply(facts), () => now, account, {
+        ...connection,
+        fee_mode: "ADD",
+      });
+      expect(
+        await provider.create(
+          provider.prepare(payment, reference),
+          payment,
+          reference,
+        ),
+      ).toMatchObject({ state: "pending" });
+      expect(
+        await provider.verify(providerId, payment, reference),
+      ).toMatchObject({ state: "paid" });
+      for (const change of [
+        { amountDebited: "999999999999999999.99" },
+        { totalFee: "10000000000000000.00" },
+      ]) {
+        const bad = fixture(
+          reply({ ...facts, ...change }),
+          () => now,
+          account,
+          { ...connection, fee_mode: "ADD" },
+        );
+        await expect(
+          bad.provider.verify(providerId, payment, reference),
+        ).rejects.toThrow();
+      }
+    },
+  );
+  it("signs configured ADD requests and independently checks the customer surcharge and merchant net", async () => {
+    const payment = {
+      ...input,
+      amount_minor: "10000",
+      fee_mode: "ADD" as const,
+    };
+    const facts = response({
+      feeMode: "ADD",
+      amount: "100.00",
+      amountDebited: "100.25",
+      totalFee: "0.25",
+      amountCredited: "100.00",
+    });
+    const { provider, calls } = fixture(reply(facts), () => now, account, {
+      ...connection,
+      fee_mode: "ADD",
+    });
+    const prepared = provider.prepare(payment, reference);
+    expect(provider.binding).toBe(fixture().provider.binding);
+    expect(prepared.body.toString()).toContain('"feeMode":"ADD"');
+    expect(await provider.create(prepared, payment, reference)).toMatchObject({
+      state: "pending",
+    });
+    expect(calls[1]?.request.body).toEqual(prepared.body);
+    expect(await provider.verify(providerId, payment, reference)).toMatchObject(
+      { state: "paid" },
+    );
+    for (const change of [
+      { amountDebited: "100.26" },
+      { amountCredited: "99.99" },
+      { feeMode: "DEDUCT" },
+    ]) {
+      const bad = fixture(reply({ ...facts, ...change }), () => now, account, {
+        ...connection,
+        fee_mode: "ADD",
+      });
+      await expect(
+        bad.provider.verify(providerId, payment, reference),
+      ).rejects.toThrow();
+    }
+    expect(() =>
+      provider.prepare({ ...payment, fee_mode: "DEDUCT" }, reference),
+    ).toThrow();
+  });
+  it.each([
     {
       profile: undefined,
       auth: "https://auth-dev-pg.makuta.cash",

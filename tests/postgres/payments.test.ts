@@ -155,6 +155,121 @@ describe("owned durable payment journal", () => {
     store = new PostgresPayments(pool, key, () => now, revalidate);
     service = new PaymentService(store, [route], () => now);
   });
+  it("replays the same default-fee request when DEDUCT is explicitly supplied without another financial call", async () => {
+    const request = input();
+    const first = await service.create(developer(), app, connection, request);
+    expect(
+      await service.create(developer(), app, connection, {
+        ...request,
+        fee_mode: "DEDUCT",
+      }),
+    ).toEqual(first);
+    expect(first.fee_mode).toBe("DEDUCT");
+    expect(provider.create).toHaveBeenCalledOnce();
+  });
+  it.each([false, true])(
+    "never reports an already dispatched replay as not sent after a fee-policy change (authority changed: %s)",
+    async (changed) => {
+      const request = input();
+      vi.mocked(provider.create).mockRejectedValueOnce(
+        new Error("synthetic lost create"),
+      );
+      const payment = await service.create(
+        developer(),
+        app,
+        connection,
+        request,
+      );
+      route.view.fee_mode = "ADD";
+      route.view.operators = ["replacement"];
+      route.view.currencies = [{ code: "USD", minor_unit_exponent: 2 }];
+      if (changed) route.binding = "f".repeat(64);
+      if (changed)
+        await expect(
+          service.create(developer(), app, connection, request),
+        ).rejects.toMatchObject({
+          status: 409,
+          code: "PAYMENT_REQUEST_CONFLICT",
+        });
+      else
+        expect(
+          await service.create(developer(), app, connection, request),
+        ).toMatchObject({
+          id: payment.id,
+          state: "unknown",
+        });
+      expect(provider.create).toHaveBeenCalledOnce();
+      expect(
+        (await pool.query("SELECT count(*)::integer n FROM servinexa_payments"))
+          .rows[0].n,
+      ).toBe(1);
+    },
+  );
+  it.each(["operator", "currency"] as const)(
+    "refreshes stale fees before validating a removed %s without creating a fence",
+    async (removed) => {
+      route.view.fee_mode = "ADD";
+      if (removed === "operator") route.view.operators = ["replacement"];
+      else route.view.currencies = [{ code: "USD", minor_unit_exponent: 2 }];
+      const request = input();
+      await expect(
+        service.create(developer(), app, connection, request),
+      ).rejects.toMatchObject({ code: "PAYMENT_FEE_POLICY_CHANGED" });
+      await expect(
+        service.create(developer(), app, connection, {
+          ...request,
+          fee_mode: "ADD",
+        }),
+      ).rejects.toMatchObject({ code: "PAYMENT_INPUT_INVALID" });
+      expect(provider.prepare).not.toHaveBeenCalled();
+      expect(provider.create).not.toHaveBeenCalled();
+      expect(
+        (await pool.query("SELECT count(*)::integer n FROM servinexa_payments"))
+          .rows[0].n,
+      ).toBe(0);
+    },
+  );
+  it("rejects a stale fee policy before fencing or dispatch and retains configured fees through automatic verification", async () => {
+    route.view.fee_mode = "ADD";
+    await expect(
+      service.create(developer(), app, connection, input()),
+    ).rejects.toMatchObject({
+      status: 422,
+      code: "PAYMENT_FEE_POLICY_CHANGED",
+    });
+    expect(provider.create).not.toHaveBeenCalled();
+    expect(
+      (await pool.query("SELECT count(*)::integer n FROM servinexa_payments"))
+        .rows[0].n,
+    ).toBe(0);
+    const request = { ...input(), fee_mode: "ADD" as const };
+    const payment = await service.create(developer(), app, connection, request);
+    expect(payment.fee_mode).toBe("ADD");
+    now += 5;
+    expect(await worker().runOnce()).toBe(true);
+    expect(provider.verify).toHaveBeenCalledWith(
+      payment.provider_transaction_id,
+      request,
+      payment.provider_reference,
+      expect.any(Function),
+    );
+    expect(
+      (await service.page(developer(), app, connection)).items[0],
+    ).toMatchObject({
+      state: "paid",
+      fee_mode: "ADD",
+    });
+    route.view.fee_mode = "DEDUCT";
+    await expect(
+      service.create(developer(), app, connection, {
+        ...input(),
+        fee_mode: "ADD",
+      }),
+    ).rejects.toMatchObject({
+      code: "PAYMENT_FEE_POLICY_CHANGED",
+    });
+    expect(provider.create).toHaveBeenCalledOnce();
+  });
   it("persists an unknown fence before dispatch, releases its pool connection and suppresses concurrent creates", async () => {
     let release!: () => void, entered!: () => void;
     const waiting = new Promise<void>((resolve) => {
@@ -1879,6 +1994,498 @@ describe("owned durable payment journal", () => {
     ).toBe("paid");
     expect(provider.lookupReference).toHaveBeenCalledTimes(1);
     expect(provider.create).toHaveBeenCalledTimes(1);
+  });
+  it("bounds callback-triggered reads per identified payment without draining another payment's verification capacity", async () => {
+    const payment = await service.create(developer(), app, connection, input());
+    await pool.query("UPDATE servinexa_payments SET auto_poll_count=24");
+    vi.mocked(provider.verify).mockImplementation(
+      async (transaction, _input, _reference, authorize) => {
+        await authorize();
+        return {
+          ...created(),
+          id: transaction,
+          state:
+            transaction === payment.provider_transaction_id
+              ? "pending"
+              : "paid",
+        };
+      },
+    );
+    for (let count = 0; count < 25; count++) {
+      await store.callback(
+        payment.provider_transaction_id!,
+        [route],
+        undefined,
+        "8.8.8.8",
+      );
+      await worker().runOnce();
+      now += 61;
+    }
+    expect(provider.verify).toHaveBeenCalledTimes(20);
+    const other = await service.create(developer(), app, connection, input());
+    now += 5;
+    expect(await worker().runOnce()).toBe(true);
+    expect(
+      (await service.page(developer(), app, connection)).items.find(
+        (item) => item.id === other.id,
+      )?.state,
+    ).toBe("paid");
+    expect(provider.verify).toHaveBeenCalledTimes(21);
+  });
+  it("continues scheduled polling without letting capped callback hints accelerate it", async () => {
+    const payment = await service.create(developer(), app, connection, input());
+    vi.mocked(provider.verify).mockResolvedValueOnce({
+      ...created(),
+      id: payment.provider_transaction_id!,
+      state: "pending",
+    });
+    await store.callback(payment.provider_transaction_id!, [route]);
+    expect(await worker().runOnce()).toBe(true);
+    const due = (
+      await pool.query("SELECT auto_check_at FROM servinexa_payments")
+    ).rows[0].auto_check_at as number;
+    await pool.query(
+      "UPDATE servinexa_payment_callback_budgets SET minute_count=2,day_count=20",
+    );
+    for (let count = 0; count < 5; count++) {
+      await store.callback(payment.provider_transaction_id!, [route]);
+      expect(await worker().runOnce()).toBe(false);
+    }
+    expect(
+      (await pool.query("SELECT auto_check_at FROM servinexa_payments")).rows[0]
+        .auto_check_at,
+    ).toBe(due);
+    now = due;
+    expect(await worker().runOnce()).toBe(true);
+    expect(
+      (await service.page(developer(), app, connection)).items[0]?.state,
+    ).toBe("paid");
+    expect(
+      (await pool.query("SELECT auto_poll_count FROM servinexa_payments"))
+        .rows[0].auto_poll_count,
+    ).toBe(1);
+    expect(provider.verify).toHaveBeenCalledTimes(2);
+    expect(provider.create).toHaveBeenCalledOnce();
+  });
+  it("preserves exhausted callback backoff so duplicate hints cannot starve another due payment", async () => {
+    const payment = await service.create(developer(), app, connection, input());
+    await pool.query("UPDATE servinexa_payments SET auto_poll_count=24");
+    vi.mocked(provider.verify).mockResolvedValueOnce({
+      ...created(),
+      id: payment.provider_transaction_id!,
+      state: "pending",
+    });
+    await store.callback(payment.provider_transaction_id!, [route]);
+    expect(await worker().runOnce()).toBe(true);
+    await pool.query(
+      "UPDATE servinexa_payment_callback_budgets SET minute_count=2,day_count=20",
+    );
+    const other = await service.create(developer(), app, connection, input());
+    now += 5;
+    for (let count = 0; count < 5; count++)
+      await store.callback(payment.provider_transaction_id!, [route]);
+    expect(await worker().runOnce()).toBe(true);
+    expect(
+      (await service.page(developer(), app, connection)).items.find(
+        (item) => item.id === other.id,
+      )?.state,
+    ).toBe("paid");
+    expect(
+      (
+        await pool.query(
+          "SELECT auto_check_at FROM servinexa_payments WHERE id=$1",
+          [payment.id],
+        )
+      ).rows[0].auto_check_at,
+    ).toBe(86400);
+    expect(provider.verify).toHaveBeenCalledTimes(2);
+    expect(provider.create).toHaveBeenCalledTimes(2);
+  });
+  it("preserves the independent polling deadline when duplicate hints arrive during every verification", async () => {
+    const payment = await service.create(developer(), app, connection, input());
+    vi.mocked(provider.verify).mockImplementation(
+      async (transaction, _input, _reference, authorize) => {
+        await authorize();
+        await store.callback(transaction, [route]);
+        return { ...created(), id: transaction, state: "pending" };
+      },
+    );
+    await store.callback(payment.provider_transaction_id!, [route]);
+    expect(await worker().runOnce()).toBe(true);
+    await pool.query(
+      "UPDATE servinexa_payment_callback_budgets SET minute_count=2,day_count=20",
+    );
+    for (let count = 0; count < 3; count++) {
+      expect(await worker().runOnce()).toBe(false);
+      const due = (
+        await pool.query("SELECT auto_check_at FROM servinexa_payments")
+      ).rows[0].auto_check_at as number;
+      expect(due).toBe(now + 5 * 2 ** count);
+      await store.callback(payment.provider_transaction_id!, [route]);
+      now = due - 0.125;
+      expect(await worker().runOnce()).toBe(false);
+      now = due;
+      expect(await worker().runOnce()).toBe(true);
+      expect(provider.verify).toHaveBeenCalledTimes(count + 2);
+    }
+    expect(
+      (await pool.query("SELECT auto_poll_count FROM servinexa_payments"))
+        .rows[0].auto_poll_count,
+    ).toBe(3);
+    expect(provider.create).toHaveBeenCalledOnce();
+  });
+  it("preserves failure backoff and pauses after ten failed reads despite duplicate in-flight and queued hints", async () => {
+    const payment = await service.create(developer(), app, connection, input());
+    vi.mocked(provider.verify).mockImplementation(
+      async (transaction, _input, _reference, authorize) => {
+        await authorize();
+        await store.callback(transaction, [route]);
+        throw new Error("synthetic provider outage");
+      },
+    );
+    await store.callback(payment.provider_transaction_id!, [route]);
+    expect(await worker().runOnce()).toBe(true);
+    await pool.query(
+      "UPDATE servinexa_payment_callback_budgets SET minute_count=2,day_count=20",
+    );
+    for (let failures = 1; failures <= 10; failures++) {
+      const row = (
+        await pool.query(
+          "SELECT auto_failures,auto_check_at,auto_poll_count FROM servinexa_payments",
+        )
+      ).rows[0];
+      expect(row.auto_failures).toBe(failures);
+      if (failures === 10) {
+        expect(row.auto_check_at).toBeNull();
+        expect(row.auto_poll_count).toBe(9);
+        break;
+      }
+      await store.callback(payment.provider_transaction_id!, [route]);
+      expect(await worker().runOnce()).toBe(false);
+      const due = (
+        await pool.query("SELECT auto_check_at FROM servinexa_payments")
+      ).rows[0].auto_check_at as number;
+      expect(due).toBe(now + Math.min(900, 15 * 2 ** failures));
+      now = due;
+      expect(await worker().runOnce()).toBe(true);
+    }
+    expect(provider.verify).toHaveBeenCalledTimes(10);
+    expect(await worker().runOnce()).toBe(false);
+    await store.callback(payment.provider_transaction_id!, [route]);
+    expect(
+      (
+        await pool.query(
+          "SELECT auto_failures,auto_check_at FROM servinexa_payments",
+        )
+      ).rows[0],
+    ).toEqual({ auto_failures: 0, auto_check_at: 86400 });
+    expect(provider.create).toHaveBeenCalledOnce();
+  });
+  it.each([
+    ["2001:4860:abcd:1234::1", "2001:4860:abcd:1234:ffff::2"],
+    ["2001:4860:0:1::1", "2001:4860:0000:0001::2"],
+    ["8.8.8.8", "::ffff:808:808"],
+  ])(
+    "shares discovery quotas for canonical source networks %s and %s",
+    async (first, second) => {
+      provider.lookupReference = vi.fn(async () => id());
+      await store.callback("synthetic-prefix-1", [route], undefined, first);
+      await store.callback("synthetic-prefix-2", [route], undefined, second);
+      await expect(
+        store.callback("synthetic-prefix-3", [route], undefined, second),
+      ).rejects.toMatchObject({
+        status: 429,
+        code: "PAYMENT_CALLBACK_LIMIT",
+      });
+      await expect(
+        store.callback(
+          "synthetic-other-prefix",
+          [route],
+          undefined,
+          "2001:4860:abcd:5678::1",
+        ),
+      ).resolves.toBeUndefined();
+    },
+  );
+  it("never restores fresh-read capacity for duplicate generations during a failed lookup", async () => {
+    provider.lookupReference = vi.fn(async () => id());
+    await store.callback("synthetic-duplicate", [route]);
+    let freshBudget: string | undefined;
+    for (let count = 0; count < 4; count++) {
+      const claim = (await store.claimCallbackLookup(route))!;
+      expect(claim).not.toBeNull();
+      if (count === 0)
+        freshBudget = (
+          await pool.query(
+            "SELECT binding FROM servinexa_payment_callback_budgets WHERE binding<>$1",
+            [provider.binding],
+          )
+        ).rows[0].binding;
+      await store.callback(
+        "synthetic-duplicate",
+        [route],
+        undefined,
+        "8.8.8.8",
+      );
+      await store.finishCallbackLookup(claim, null, [route]);
+      now += 61;
+    }
+    expect(
+      (
+        await pool.query(
+          "SELECT day_count FROM servinexa_payment_callback_budgets WHERE binding=$1",
+          [freshBudget],
+        )
+      ).rows[0].day_count,
+    ).toBe(1);
+  });
+  it("expires overdue claimed work before reserving any provider read budget, even without another callback", async () => {
+    provider.lookupReference = vi.fn(async () => id());
+    await store.callback("synthetic-expired", [route]);
+    await pool.query(
+      "UPDATE servinexa_payment_callback_jobs SET received_at=$1",
+      [now - 86401],
+    );
+    expect(await worker().runOnce()).toBe(false);
+    expect(provider.lookupReference).not.toHaveBeenCalled();
+    expect(
+      (
+        await pool.query(
+          "SELECT count(*)::integer n FROM servinexa_payment_callback_budgets",
+        )
+      ).rows[0].n,
+    ).toBe(0);
+    expect(
+      (
+        await pool.query(
+          "SELECT failed,completed_at FROM servinexa_payment_callback_jobs",
+        )
+      ).rows[0],
+    ).toMatchObject({ failed: true, completed_at: now });
+  });
+  it("does not expire a job concurrently being leased by another worker transaction", async () => {
+    provider.lookupReference = vi.fn(async () => id());
+    await store.callback("synthetic-concurrent-lease", [route]);
+    await pool.query(
+      "UPDATE servinexa_payment_callback_jobs SET received_at=$1",
+      [now - 86401],
+    );
+    const locker = await pool.connect();
+    let admission: Promise<void> | undefined;
+    let finished = false;
+    try {
+      await locker.query("BEGIN");
+      await locker.query(
+        "UPDATE servinexa_payment_callback_jobs SET lease=$1,lease_until=$2",
+        [id(), now + 30],
+      );
+      admission = store
+        .callback("synthetic-fresh-concurrent", [route], undefined, "1.1.1.1")
+        .then(() => {
+          finished = true;
+        });
+      await vi.waitFor(async () => {
+        const waiting = (
+          await pool.query(
+            "SELECT 1 FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE 'UPDATE servinexa_payment_callback_jobs SET completed_at%'",
+          )
+        ).rows.length;
+        expect(finished || waiting > 0).toBe(true);
+      });
+      await locker.query("COMMIT");
+      await admission;
+      expect(
+        (
+          await pool.query(
+            "SELECT completed_at FROM servinexa_payment_callback_jobs WHERE lease IS NOT NULL",
+          )
+        ).rows[0].completed_at,
+      ).toBeNull();
+    } finally {
+      await locker.query("ROLLBACK");
+      locker.release();
+      await admission;
+    }
+  });
+  it("does not prune a budget counter renewed while admission is waiting for its row lock", async () => {
+    provider.lookupReference = vi.fn(async () => id());
+    const day = Math.floor(now / 86400);
+    await pool.query(
+      "INSERT INTO servinexa_payment_callback_budgets VALUES($1,0,0,$2,100)",
+      [provider.binding, day - 2],
+    );
+    const locker = await pool.connect();
+    let admission: Promise<void> | undefined;
+    try {
+      await locker.query("BEGIN");
+      await locker.query(
+        "UPDATE servinexa_payment_callback_budgets SET day=$2 WHERE binding=$1",
+        [provider.binding, day],
+      );
+      admission = store.callback(
+        "synthetic-budget-race",
+        [route],
+        undefined,
+        "1.1.1.1",
+      );
+      await vi.waitFor(async () => {
+        expect(
+          (
+            await pool.query(
+              "SELECT 1 FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE 'DELETE FROM servinexa_payment_callback_budgets%'",
+            )
+          ).rows.length,
+        ).toBeGreaterThan(0);
+      });
+      await locker.query("COMMIT");
+      await admission;
+      expect(
+        (
+          await pool.query(
+            "SELECT day,day_count FROM servinexa_payment_callback_budgets WHERE binding=$1",
+            [provider.binding],
+          )
+        ).rows[0],
+      ).toEqual({ day: String(day), day_count: 100 });
+    } finally {
+      await locker.query("ROLLBACK");
+      locker.release();
+      await admission;
+    }
+  });
+  it("atomically limits an anonymous burst while prioritizing a correlated recovery from the same source", async () => {
+    vi.mocked(provider.create).mockRejectedValueOnce(
+      new Error("synthetic lost create"),
+    );
+    const payment = await service.create(developer(), app, connection, input());
+    provider.lookupReference = vi.fn(async () => {
+      throw new Error("unassociated reads must not preempt recovery");
+    });
+    const burst = await Promise.allSettled(
+      Array.from({ length: 3 }, (_, index) =>
+        store.callback(
+          "synthetic-burst-" + index,
+          [route],
+          undefined,
+          "8.8.8.8",
+        ),
+      ),
+    );
+    expect(
+      burst.filter((result) => result.status === "fulfilled"),
+    ).toHaveLength(2);
+    expect(
+      burst.filter((result) => result.status === "rejected"),
+    ).toMatchObject([
+      { reason: { status: 429, code: "PAYMENT_CALLBACK_LIMIT" } },
+    ]);
+    await store.callback(
+      "synthetic-correlated",
+      [route],
+      payment.provider_reference,
+      "8.8.8.8",
+    );
+    expect(await worker().runOnce()).toBe(true);
+    expect(
+      (await service.page(developer(), app, connection)).items[0]?.state,
+    ).toBe("paid");
+    expect(provider.lookupReference).not.toHaveBeenCalled();
+    expect(provider.create).toHaveBeenCalledOnce();
+  });
+  it("bounds anonymous source admissions without consuming another source's lost-create recovery capacity", async () => {
+    vi.mocked(provider.create).mockRejectedValueOnce(
+      new Error("synthetic lost create"),
+    );
+    const payment = await service.create(developer(), app, connection, input());
+    provider.lookupReference = vi.fn(async (transaction, authorize) => {
+      await authorize();
+      if (transaction !== "synthetic-legitimate")
+        throw new Error("synthetic unrelated hint");
+      return payment.provider_reference;
+    });
+    for (let count = 0; count < 10; count++) {
+      await store.callback(
+        "synthetic-noise-" + count,
+        [route],
+        undefined,
+        "8.8.8.8",
+      );
+      now += 61;
+    }
+    await expect(
+      store.callback("synthetic-over-limit", [route], undefined, "8.8.8.8"),
+    ).rejects.toMatchObject({ status: 429, code: "PAYMENT_CALLBACK_LIMIT" });
+    expect(
+      (
+        await pool.query(
+          "SELECT count(*)::integer n FROM servinexa_payment_callback_jobs",
+        )
+      ).rows[0].n,
+    ).toBe(10);
+    await store.callback("synthetic-legitimate", [route], undefined, "1.1.1.1");
+    for (let count = 0; count < 30; count++) {
+      await worker().runOnce();
+      if (
+        (await service.page(developer(), app, connection)).items[0]?.state ===
+        "paid"
+      )
+        break;
+      now += 61;
+    }
+    expect(
+      (await service.page(developer(), app, connection)).items[0]?.state,
+    ).toBe("paid");
+    expect(provider.create).toHaveBeenCalledOnce();
+  });
+  it("reserves fresh discovery reads after unrelated retries have exhausted their daily share", async () => {
+    vi.mocked(provider.create).mockRejectedValueOnce(
+      new Error("synthetic lost create"),
+    );
+    const payment = await service.create(developer(), app, connection, input());
+    provider.lookupReference = vi.fn(async (_transaction, authorize) => {
+      await authorize();
+      return payment.provider_reference;
+    });
+    await store.callback("synthetic-retry", [route]);
+    await pool.query("UPDATE servinexa_payment_callback_jobs SET attempts=1");
+    const retry = (await store.claimCallbackLookup(route))!;
+    await store.finishCallbackLookup(retry, null, [route]);
+    await pool.query(
+      "UPDATE servinexa_payment_callback_budgets SET day_count=20 WHERE binding<>$1",
+      [provider.binding],
+    );
+    now += 61;
+    await store.callback("synthetic-legitimate", [route], undefined, "1.1.1.1");
+    expect(await worker().runOnce()).toBe(true);
+    expect(provider.lookupReference).toHaveBeenCalledExactlyOnceWith(
+      "synthetic-legitimate",
+      expect.any(Function),
+    );
+    expect(await worker().runOnce()).toBe(true);
+    expect(
+      (await service.page(developer(), app, connection)).items[0]?.state,
+    ).toBe("paid");
+  });
+  it("expires a full legacy orphan inbox before admitting fresh anonymous work without losing live leases", async () => {
+    provider.lookupReference = vi.fn(async () => id());
+    await store.callback("synthetic-legacy", [route]);
+    const leased = (await store.claimCallbackLookup(route))!;
+    await pool.query(`INSERT INTO servinexa_payment_callback_jobs(binding,id_hash,payload,received_at,next_attempt_at)
+      SELECT binding,md5('synthetic-expiry-'||n::text),payload,received_at,next_attempt_at
+      FROM servinexa_payment_callback_jobs CROSS JOIN generate_series(1,999) n`);
+    await pool.query(
+      "UPDATE servinexa_payment_callback_jobs SET received_at=$1",
+      [now - 86401],
+    );
+    await store.callback("synthetic-fresh", [route], undefined, "1.1.1.1");
+    expect(
+      (
+        await pool.query(
+          "SELECT count(*)::integer n FROM servinexa_payment_callback_jobs WHERE completed_at IS NULL",
+        )
+      ).rows[0].n,
+    ).toBe(2);
+    await expect(store.assertCallbackLookup(leased)).resolves.toBeUndefined();
   });
   it("acknowledges existing durable jobs at capacity but rejects new orphan work", async () => {
     provider.lookupReference = vi.fn(async () => {

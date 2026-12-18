@@ -41,10 +41,35 @@ An operator prepares a separate protected configuration matching
 - `makuta_account`: the single Servinexa account, or `null` for merchant API only;
 - `connections`: explicit tenant/application routes, each with a stable resource
   ID, friendly name, mode, allowed operators, currency exponents, checkout
-  origins and dated approval reference;
-- `callback_addresses`: confirmed MAKUTA public IPv4 sources, empty until known;
-- `callback_proxy_addresses`: explicitly approved exact loopback or private IPv4
-  proxy peers, otherwise empty; never a subnet or a blanket private-network trust.
+  origins and dated approval reference, plus optional `fee_mode`;
+- optional `callback_ip_filtering` (default `false`), `callback_addresses`
+  and `callback_proxy_addresses`. Address lists alone never enable filtering.
+  Upgrading a configuration with either list populated requires an explicit
+  `callback_ip_filtering: true` or `false`; restrictions are never silently removed.
+
+Callbacks accept any source by default. To enable source filtering, set
+`callback_ip_filtering: true` and provide a nonempty `callback_addresses`
+allowlist of exact public IPv4 addresses (maximum 16). Missing or empty lists
+with filtering enabled fail configuration validation rather than opening access.
+For example, the following fragment illustrates the shape, not MAKUTA's actual
+addresses:
+
+```json
+{
+  "callback_ip_filtering": true,
+  "callback_addresses": ["8.8.8.8"],
+  "callback_proxy_addresses": ["172.17.0.1"]
+}
+```
+
+Proxy addresses are optional, exact loopback/private peers (maximum four), not
+CIDR ranges. For those peers only, the reverse proxy must overwrite
+`X-Servinexa-Payment-Source-IP` with the actual originating address; missing or
+invalid values are rejected. Unlisted peers cannot use that header or
+`X-Forwarded-For` to bypass filtering. With filtering disabled, both address
+lists have no effect on IP admission. Trusted proxy headers still identify the
+source for discovery quotas. Configure exact proxy peers and overwrite the source
+header even with filtering off; otherwise all callers behind a proxy share its quota.
 
 Native account fields include the merchant reference, extension, OAuth client ID,
 absolute secret-file and PKCS#8 key-file paths, credential revision, separate
@@ -62,9 +87,43 @@ Approvals expire within 30 days. Expired or future approval windows block
 provider calls, not API startup or access to existing payment history.
 Status exposes the effective approval start as well as expiry. A future route
 returns `PAYMENT_ROUTE_NOT_ACTIVE`, distinct from an expired approval.
-Allowed operators must individually support the requested **DEDUCT** fee
-arrangement. Do not approve OTP, QR or terminal
-methods that require a customer interaction this integration does not implement.
+Methods and currencies are selected per connection; they are not universal
+platform defaults. `fee_mode` is also per connection and defaults to **DEDUCT**
+when omitted: for an entered amount of 100, the customer pays 100 and the
+merchant receives 100 minus the provider's actual fees. An explicitly configured
+**ADD** connection instead charges 100 plus fees and credits the merchant 100.
+No fee rate or fixed charge is invented by Servinexa. For example:
+
+```json
+{
+  "operators": ["DRC_MPESA"],
+  "currencies": [{ "code": "CDF", "minor_unit_exponent": 2 }],
+  "fee_mode": "DEDUCT"
+}
+```
+
+These are illustrative settings, not provider approval or a live configuration.
+The selected policy is shown before initiation. Requests bind the displayed
+policy (`fee_mode: "ADD"` is required for customer-paid fees); a policy change
+after display is rejected before creating a fence or calling a provider.
+The distinct `PAYMENT_FEE_POLICY_CHANGED` response refreshes Studio settings
+without clearing edits or resending. Updated fees require a new confirmation;
+if refreshing fails, initiation stays blocked until a successful settings retry.
+Existing request fences are consulted before this rejection: an already sent
+request is replayed or returns an authority/uncertain conflict, never a false
+not-sent claim. Preserved drafts retain Cancel even if the refreshed deployment
+disables payments or removes the selected connection.
+Fee-policy refresh takes precedence over changed operator/currency availability
+for new requests. Removed draft choices remain visibly unavailable until explicitly
+reselected; cancellation selects an available connection and restores keyboard focus
+to Add or the payment heading.
+Legacy requests and routes without the field retain merchant-paid behavior.
+Changing to ADD changes route authority, not existing payment records or their
+references; finish outstanding payments under their original policy.
+The provider's returned fee mode and exact debit/fee/net balance must match the
+configured policy. Qualification still verifies that MAKUTA honors the setting.
+Do not approve OTP, QR or terminal methods that require a customer interaction
+this integration does not implement.
 
 The native account can select one fixed `endpoint_profile`:
 
@@ -117,9 +176,10 @@ units without conversion through a JavaScript floating-point number.
 
 Creation can establish only `pending`, never `paid`. Automatic authenticated
 verification must match provider reference, transaction ID, currency, gross
-amount, DEDUCT fees and customer debit. `TS` establishes paid; `TP` remains
-pending; `TF` records failure. A paid result never regresses. The merchant net
-amount is not the gross amount due against an invoice.
+amount, configured fee policy and customer debit. `TS` establishes paid; `TP`
+remains pending; `TF` records failure. A paid result never regresses. The recorded
+gross is the entered business amount, not necessarily merchant net or customer
+debit.
 Only exact approved HTTPS checkout origins are exposed; raw provider messages,
 QR payloads, OTPs, PAN, CVV and PIN are not displayed or retained.
 
@@ -138,7 +198,7 @@ business-reference slot, not the retained record's `not_sent` state alone;
 superseded attempts no longer offer Retry.
 Do not generate a new business reference to bypass an unknown attempt.
 MAKUTA has not supplied creation idempotency or a lookup by business reference.
-An authenticated callback for a known transaction durably accelerates its
+An untrusted callback hint for a known transaction durably accelerates its
 status check; its claimed success/failure never establishes payment itself.
 If the create response was lost, a matching callback `thirdPartyReference`
 associates the candidate without marking it paid. If the callback contains only
@@ -146,6 +206,8 @@ associates the candidate without marking it paid. If the callback contains only
 reference through an authenticated, signed provider GET, then schedules the
 normal scoped amount/fee verification. Unknown or unrelated references are
 never assigned to an arbitrary customer.
+Due scoped payment recovery takes priority over unassociated discovery jobs,
+so anonymous discovery traffic cannot continually preempt identified payments.
 A fresh hint can replace an unverified candidate, but never an established
 transaction identity. A callback acknowledged while creation is still in flight
 retains its verification schedule even if that creation response subsequently
@@ -176,6 +238,40 @@ durable read-budget table with domain-separated application keys, without
 rewriting migration bytes. Successful terminal verification ends recovery.
 Orphan callback discovery has its own account-bound 10/minute, 100/day budget,
 at most 1,000 pending encrypted jobs and one-day completed-job deduplication.
+Fresh discovery has a reserved 8/minute, 80/day share; retries use at most
+2/minute, 20/day within the aggregate budget, so unrelated retries cannot consume
+the fresh-read share. Public HTTP admissions of new/reactivated orphan hints
+have separate durable 8/minute, 80/day account and 2/minute, 10/day source limits,
+and at most 100 pending jobs. Duplicate retained hints coalesce without consuming
+new admission slots. Source counters are keyed hashes, not stored IP addresses;
+expired counters are pruned. These limits do not gate known transactions or
+matching server-generated references, whose scoped recovery budgets are separate.
+Callback-triggered verification additionally permits at most 2/minute and 20/day
+per identified payment, within the existing application allowance. Excess hints
+stay scheduled for the next window rather than repeatedly consuming other
+payments' provider-read capacity. This allowance gates callback acceleration, not
+scheduled polling: baseline polls retain their separate limits and count, and
+duplicate hints preserve quota backoff instead of repeatedly advancing due work.
+Their independent baseline deadline is retained in the encrypted payment record,
+including across hints arriving during a provider read; an immediate callback
+follow-up cannot consume a baseline poll before that deadline.
+Duplicate outstanding hints retain the failure count, exponential backoff and
+ten-failure pause. A new candidate or a hint received after recovery has paused
+can reactivate it, still subject to the same read allowances.
+Source keys use exact IPv4 addresses or
+canonical IPv6 /64 prefixes, including equivalent IPv4-mapped representations.
+Fresh-read eligibility persists separately from callback-generation failures;
+duplicate in-flight hints cannot turn retries back into fresh reads. Only
+quota-controlled readmission of a completed failed job restores fresh eligibility.
+Unfinished orphan jobs expire after one day (excluding active leases); a later
+hint can reactivate them within admission limits. Admission quota exhaustion
+returns 429, and a full inbox returns 503, without falsely acknowledging new work.
+Expiry is also checked at claim time before reserving read capacity. Expiry and
+counter pruning recheck eligibility under row locks to preserve leases and renewed
+budgets during concurrent work.
+Unfiltered anonymous ingress cannot guarantee availability against a distributed
+attack; edge controls and provider-supported callback authentication remain
+necessary defenses for that threat. No unauthenticated payload establishes truth.
 An orphan lookup also ends after ten failed attempts and can be reactivated
 by a fresh callback. Fresh jobs precede repeated failures; a full inbox rejects
 new work with 503 rather than acknowledging a hint that was not durably stored.
@@ -267,11 +363,16 @@ the same bounded backoff/daily recovery, never a creation retry. Responses use:
 }
 ```
 
-Fee and credited amounts are canonical nonnegative integer minor-unit strings;
-their exact sum must equal the debit and expected gross amount. A `DEDUCT`
-label alone is insufficient. State is `pending`, `paid` or `failed`; checkout
-URL may be `null`. Only independent GET verification can establish paid. No unapproved URLs,
-redirects, cookies or provider response bodies are followed/forwarded.
+Fee, debited and credited amounts are canonical nonnegative integer minor-unit
+strings. Under DEDUCT, debit equals the entered amount and fee plus credit
+equals that amount. Under ADD, credit equals the entered amount and debit
+equals that amount plus the fee. The response mode must match the connection;
+the mode label alone is insufficient.
+ADD debits alone may use the bounded nineteenth carry digit; entered amounts,
+fees and merchant credits retain their eighteen-digit limits.
+State is `pending`, `paid` or `failed`; checkout URL may be `null`. Only independent
+GET verification can establish paid. No unapproved URLs, redirects, cookies or
+provider response bodies are followed/forwarded.
 
 ## HTTP and callbacks
 
@@ -291,28 +392,29 @@ When enabled, the informational browser return is
 `/payments/makuta/uat/return`. Its query parameters never establish payment.
 The callback URL shared with MAKUTA remains exactly
 `https://servinexa.com/api/v1/webhooks/payments/makuta/uat`.
-The route is registered only with approved source addresses. It acknowledges
+The route is registered when the native MAKUTA account is configured. Source-IP
+restrictions are off by default and can be explicitly enabled as described above.
+It acknowledges
 only after recording a durable bounded hint/inbox item, never marks a payment
 paid from callback fields, and performs no provider call in the HTTP handler.
-Rejected sources return 403, malformed transaction IDs/bodies return 422 and a
+Malformed transaction IDs/bodies return 422 and a
 failed durable handoff is not acknowledged as delivered.
 The worker performs independent verification automatically afterward.
 The agreed URL is not evidence that the route has been deployed or activated;
 live changes still require explicit deployment approval and readiness checks.
-Default `X-Forwarded-For` is ignored. Behind an explicitly trusted local proxy,
-the proxy must **overwrite**, not append/preserve, the dedicated
-`X-Servinexa-Payment-Source-IP` header with the original socket source.
-Without that separately approved proxy configuration callbacks are not processed.
-In the accepted host-Nginx/Docker installation, the API normally sees an exact
-Docker bridge peer rather than host loopback. Approve the actual observed peer
-in `callback_proxy_addresses`; do not guess an address or allow its whole subnet.
-Keep the provider's public source IPs separately allowlisted and overwrite
-`X-Servinexa-Payment-Source-IP` from Nginx's `$remote_addr`, never from a caller's
-forwarded header. This is optional activation guidance, not a live proxy change.
+Admission through an IP allowlist never establishes payment truth. With
+filtering disabled, any caller can submit a bounded hint, but only independently
+authenticated, signed provider reads can
+establish a payment outcome after checking its original reference, scope,
+amount, currency and fees. Public hints can consume the bounded discovery queue
+and its separate read allowance; body limits, durable deduplication, queue limits
+and verification budgets remain enforced. No callback initiates a payment.
+Outbound authentication/gateway IPv4 pins and original-host TLS remain required;
+they constrain Servinexa's provider requests, not MAKUTA's callback source.
 
 External qualification still includes endpoint/environment agreement, a joint
-signature example, account/settlement acceptance, method-specific DEDUCT terms,
-UAT simulations, callback IPs/retries, and unknown-write support procedures.
+signature example, account/settlement acceptance, configured fee-policy behavior,
+UAT simulations, callback payload/retry behavior, and unknown-write support procedures.
 The local checks are synthetic and do not establish provider or production
 acceptance.
 

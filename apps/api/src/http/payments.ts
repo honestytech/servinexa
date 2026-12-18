@@ -10,9 +10,16 @@ import type { PaymentService } from "../application/payment-service.js";
 import { paymentId, paymentOpaque } from "../application/payments.js";
 
 export interface PaymentCallbacks {
-  addresses: readonly string[];
-  proxy_addresses: readonly string[];
-  record: (id: string, reference?: string) => Promise<void>;
+  proxy_addresses?: readonly string[];
+  ip_filter?: {
+    addresses: readonly string[];
+    proxy_addresses: readonly string[];
+  };
+  record: (
+    id: string,
+    reference: string | undefined,
+    source: string,
+  ) => Promise<void>;
 }
 export function registerPayments(
   app: FastifyInstance,
@@ -118,7 +125,9 @@ export function registerPayments(
   );
 }
 const normalizedAddress = (value: string) =>
-  value.startsWith("::ffff:") ? value.slice(7) : value;
+  value.startsWith("::ffff:") && isIP(value.slice(7)) === 4
+    ? value.slice(7)
+    : value;
 export function registerPaymentPublicRoutes(
   app: FastifyInstance,
   callbacks?: PaymentCallbacks,
@@ -141,17 +150,26 @@ export function registerPaymentPublicRoutes(
         `<!doctype html><html lang="${french ? "fr" : "en"}"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title><main><h1>${title}</h1><p>${message}</p></main></html>`,
       );
   });
-  if (!callbacks?.addresses.length) return;
+  if (!callbacks) return;
   app.post(MAKUTA_UAT_CALLBACK_PATH, { bodyLimit: 2048 }, async (request) => {
     const peer = normalizedAddress(request.raw.socket.remoteAddress ?? "");
-    let source = peer;
-    if (callbacks.proxy_addresses.includes(peer)) {
-      const forwarded = request.headers["x-servinexa-payment-source-ip"];
-      source =
-        typeof forwarded === "string" && isIP(forwarded) ? forwarded : "";
+    const proxy = (
+      callbacks.proxy_addresses ??
+      callbacks.ip_filter?.proxy_addresses ??
+      []
+    ).includes(peer);
+    const forwarded = request.headers["x-servinexa-payment-source-ip"];
+    const source =
+      proxy && typeof forwarded === "string" && isIP(forwarded)
+        ? normalizedAddress(forwarded)
+        : peer;
+    if (callbacks.ip_filter) {
+      if (
+        (proxy && !(typeof forwarded === "string" && isIP(forwarded))) ||
+        !callbacks.ip_filter.addresses.includes(source)
+      )
+        throw new ControlRejected(403, "PAYMENT_CALLBACK_SOURCE_REJECTED");
     }
-    if (!callbacks.addresses.includes(source))
-      throw new ControlRejected(403, "PAYMENT_CALLBACK_SOURCE_REJECTED");
     const body = request.body as Record<string, unknown> | null;
     if (
       body &&
@@ -159,9 +177,13 @@ export function registerPaymentPublicRoutes(
       !Array.isArray(body) &&
       paymentOpaque(body.txnId)
     ) {
-      if (paymentId(body.thirdPartyReference))
-        await callbacks.record(body.txnId, body.thirdPartyReference);
-      else await callbacks.record(body.txnId);
+      await callbacks.record(
+        body.txnId,
+        paymentId(body.thirdPartyReference)
+          ? body.thirdPartyReference
+          : undefined,
+        source,
+      );
     } else throw new ControlRejected(422, "PAYMENT_CALLBACK_INVALID");
     return { acknowledged: true };
   });
