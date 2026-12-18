@@ -255,6 +255,9 @@ duplicate hints preserve quota backoff instead of repeatedly advancing due work.
 Their independent baseline deadline is retained in the encrypted payment record,
 including across hints arriving during a provider read; an immediate callback
 follow-up cannot consume a baseline poll before that deadline.
+Duplicate outstanding hints retain the failure count, exponential backoff and
+ten-failure pause. A new candidate or a hint received after recovery has paused
+can reactivate it, still subject to the same read allowances.
 Source keys use exact IPv4 addresses or
 canonical IPv6 /64 prefixes, including equivalent IPv4-mapped representations.
 Fresh-read eligibility persists separately from callback-generation failures;

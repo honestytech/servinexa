@@ -1022,6 +1022,12 @@ export class PostgresPayments implements PaymentStore {
     )
       return;
     const pending = ["pending", "unknown"].includes(record.view.state);
+    const resumesRecovery =
+      pending &&
+      (providerId !==
+        (record.view.provider_transaction_id ??
+          record.automation?.candidate_id) ||
+        (row.auto_check_at === null && row.check_claim === null));
     const now = this.clock(),
       minute = Math.floor(now / 60),
       day = Math.floor(now / 86400);
@@ -1057,12 +1063,13 @@ export class PostgresPayments implements PaymentStore {
     record.view.callback_received = true;
     await this.save(client, scope, record);
     await client.query(
-      `UPDATE servinexa_payments SET callback_received=true,callback_generation=callback_generation+1,auto_failures=0,
+      `UPDATE servinexa_payments SET callback_received=true,callback_generation=callback_generation+1,
+        auto_failures=CASE WHEN $6 THEN 0 ELSE auto_failures END,
         auto_check_at=CASE WHEN $4 AND
           (callback_generation<=auto_observed_generation OR auto_check_at IS NULL)
           THEN least(coalesce(auto_check_at,$5),$5) ELSE auto_check_at END
         WHERE tenant_id=$1 AND application_id=$2 AND id=$3`,
-      [...this.keys(scope), row.id, pending, callbackAt],
+      [...this.keys(scope), row.id, pending, callbackAt, resumesRecovery],
     );
     if (!row.callback_received)
       await this.audit(client, scope, row.id, "payment.callback.received");

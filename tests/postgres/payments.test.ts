@@ -2134,6 +2134,53 @@ describe("owned durable payment journal", () => {
     ).toBe(3);
     expect(provider.create).toHaveBeenCalledOnce();
   });
+  it("preserves failure backoff and pauses after ten failed reads despite duplicate in-flight and queued hints", async () => {
+    const payment = await service.create(developer(), app, connection, input());
+    vi.mocked(provider.verify).mockImplementation(
+      async (transaction, _input, _reference, authorize) => {
+        await authorize();
+        await store.callback(transaction, [route]);
+        throw new Error("synthetic provider outage");
+      },
+    );
+    await store.callback(payment.provider_transaction_id!, [route]);
+    expect(await worker().runOnce()).toBe(true);
+    await pool.query(
+      "UPDATE servinexa_payment_callback_budgets SET minute_count=2,day_count=20",
+    );
+    for (let failures = 1; failures <= 10; failures++) {
+      const row = (
+        await pool.query(
+          "SELECT auto_failures,auto_check_at,auto_poll_count FROM servinexa_payments",
+        )
+      ).rows[0];
+      expect(row.auto_failures).toBe(failures);
+      if (failures === 10) {
+        expect(row.auto_check_at).toBeNull();
+        expect(row.auto_poll_count).toBe(9);
+        break;
+      }
+      await store.callback(payment.provider_transaction_id!, [route]);
+      expect(await worker().runOnce()).toBe(false);
+      const due = (
+        await pool.query("SELECT auto_check_at FROM servinexa_payments")
+      ).rows[0].auto_check_at as number;
+      expect(due).toBe(now + Math.min(900, 15 * 2 ** failures));
+      now = due;
+      expect(await worker().runOnce()).toBe(true);
+    }
+    expect(provider.verify).toHaveBeenCalledTimes(10);
+    expect(await worker().runOnce()).toBe(false);
+    await store.callback(payment.provider_transaction_id!, [route]);
+    expect(
+      (
+        await pool.query(
+          "SELECT auto_failures,auto_check_at FROM servinexa_payments",
+        )
+      ).rows[0],
+    ).toEqual({ auto_failures: 0, auto_check_at: 86400 });
+    expect(provider.create).toHaveBeenCalledOnce();
+  });
   it.each([
     ["2001:4860:abcd:1234::1", "2001:4860:abcd:1234:ffff::2"],
     ["2001:4860:0:1::1", "2001:4860:0000:0001::2"],
