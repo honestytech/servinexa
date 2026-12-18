@@ -114,6 +114,45 @@ function deferred<T>() {
 
 describe("customer UAT payments", () => {
   it.each([false, true])(
+    "keeps an accessible draft cancellation when refreshed settings remove the selected connection (disabled: %s)",
+    async (disabled) => {
+      const { client, request } = fixture();
+      const normal = request.getMockImplementation()!;
+      let reads = 0;
+      request.mockImplementation((path, body) => {
+        if (body)
+          return Promise.reject(
+            new ApiError(422, "PAYMENT_FEE_POLICY_CHANGED"),
+          );
+        if (path.endsWith("/status") && ++reads > 1)
+          return Promise.resolve({ enabled: !disabled, connections: [] });
+        return normal(path, body);
+      });
+      const activity = vi.fn();
+      render(
+        <Payments
+          client={client}
+          appId="test-app"
+          admin
+          active
+          onActivityChange={activity}
+        />,
+      );
+      await add("100");
+      review();
+      confirm();
+      await screen.findByText(
+        disabled
+          ? "Payments are disabled on this deployment."
+          : "No UAT payment connection has been approved.",
+      );
+      expect(activity).toHaveBeenLastCalledWith(true);
+      fireEvent.click(screen.getByRole("button", { name: "Cancel payment" }));
+      await waitFor(() => expect(activity).toHaveBeenLastCalledWith(false));
+      expect(posts(request)).toHaveLength(1);
+    },
+  );
+  it.each([false, true])(
     "refreshes a stale fee policy without losing draft edits or automatically resending (failed refresh: %s)",
     async (failRefresh) => {
       const { client, request } = fixture();

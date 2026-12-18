@@ -125,7 +125,9 @@ export function registerPayments(
   );
 }
 const normalizedAddress = (value: string) =>
-  value.startsWith("::ffff:") ? value.slice(7) : value;
+  value.startsWith("::ffff:") && isIP(value.slice(7)) === 4
+    ? value.slice(7)
+    : value;
 export function registerPaymentPublicRoutes(
   app: FastifyInstance,
   callbacks?: PaymentCallbacks,

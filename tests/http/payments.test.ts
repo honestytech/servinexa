@@ -224,6 +224,7 @@ describe("authenticated UAT payment HTTP composition", () => {
     "8.8.8.8",
     "1.1.1.1",
     "2001:4860:4860::8888",
+    "::ffff:808:808",
     "127.0.0.1",
     "172.17.0.1",
   ])(

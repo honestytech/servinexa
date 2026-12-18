@@ -1245,6 +1245,69 @@ test("proven-not-sent Retry preserves its reference and validates test phone/ema
   expect(writes).toEqual([]);
 });
 
+test("a stale fee policy that disables payments preserves an accessible focused Cancel action", async ({
+  page,
+}) => {
+  const { panel } = await open(page);
+  let posts = 0;
+  await page.route(`**/payments/apps/${app.id}/status`, (route) =>
+    route.fulfill({ json: { enabled: false, connections: [] } }),
+  );
+  await page.route(
+    `**/payments/apps/${app.id}/connections/${connection.id}/payments`,
+    (route) => {
+      if (route.request().method() !== "POST") return route.fallback();
+      posts++;
+      return route.fulfill({
+        status: 422,
+        json: { error: "PAYMENT_FEE_POLICY_CHANGED" },
+      });
+    },
+  );
+  await panel
+    .getByRole("button", { name: "Add UAT payment", exact: true })
+    .click();
+  await panel.getByLabel("Business reference").fill("Synthetic-Stale-Policy");
+  await panel
+    .getByLabel("Amount (decimal, no grouping)", { exact: true })
+    .fill("100");
+  await panel
+    .getByLabel("Test phone number (not a card number / PAN or PIN)", {
+      exact: true,
+    })
+    .fill("+15555550123");
+  await panel.getByLabel("Payment reason").fill("Synthetic authorized UAT");
+  await panel
+    .getByRole("button", { name: "Review UAT payment", exact: true })
+    .click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Confirm UAT payment", exact: true })
+    .click();
+  await expect(
+    panel.getByText("Payments are disabled on this deployment."),
+  ).toBeVisible();
+  await expect(
+    panel.getByRole("button", { name: "Cancel payment", exact: true }),
+  ).toBeFocused();
+  await audit(page, panel);
+  await page
+    .getByRole("button", {
+      name: "Français — Passer l’interface en français",
+      exact: true,
+    })
+    .click();
+  const cancel = panel.getByRole("button", {
+    name: "Annuler le paiement",
+    exact: true,
+  });
+  await expect(cancel).toBeVisible();
+  await audit(page, panel);
+  await cancel.click();
+  await expect(cancel).toHaveCount(0);
+  expect(posts).toBe(1);
+});
+
 test("configured customer-paid fees are explicit and accessible before initiation in English and French", async ({
   page,
 }) => {

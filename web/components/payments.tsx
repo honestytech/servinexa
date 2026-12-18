@@ -272,6 +272,8 @@ function PaymentSession({
     !notYetActive &&
     !policyStale;
   const protectsExit = !!draft || busy || !!confirmation;
+  const unavailableDraft =
+    !!draft && !draft.frozen && !busy && (!status?.enabled || !connection);
   const canStopTracking =
     !!draft?.frozen &&
     ![...(page?.items ?? []), ...recoveryRecordsList].some(
@@ -391,6 +393,10 @@ function PaymentSession({
   useEffect(() => {
     onActivityChange?.(protectsExit);
   }, [onActivityChange, protectsExit]);
+  useEffect(() => {
+    if (unavailableDraft)
+      document.getElementById(`${id}-cancel-unavailable`)?.focus();
+  }, [id, unavailableDraft]);
   useEffect(() => () => onActivityChange?.(false), [onActivityChange]);
 
   useEffect(() => {
@@ -458,6 +464,7 @@ function PaymentSession({
     );
     return () => {
       controller.abort();
+      statusRead.current?.abort();
       createCall.current?.abort();
       ++generation.current;
       ++historyGeneration.current;
@@ -1494,6 +1501,19 @@ function PaymentSession({
             </>
           )}
         </>
+      )}
+      {unavailableDraft && (
+        <Button
+          type="button"
+          id={`${id}-cancel-unavailable`}
+          onClick={() => {
+            setDraft(undefined);
+            setConfirmation(undefined);
+            setNotice(undefined);
+          }}
+        >
+          {text("Cancel payment", "Annuler le paiement")}
+        </Button>
       )}
       {confirmation && (
         <Modal

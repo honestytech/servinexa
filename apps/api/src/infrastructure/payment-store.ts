@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { paymentCallbackSource } from "./payment-callback-source.js";
 import type { Pool, PoolClient, QueryResultRow } from "pg";
 import {
   applicationEnvironment,
@@ -807,7 +808,18 @@ export class PostgresPayments implements PaymentStore {
       let limitedUntil: number | null = null;
       await client.query("SAVEPOINT payment_read_budget");
       try {
-        if (recoveryProbe)
+        if (outstandingCallback)
+          limitedUntil = await this.reserveReadBudget(
+            client,
+            this.protection.hash([
+              "callback.identified",
+              ...this.keys(scope),
+              row.id,
+            ]),
+            2,
+            20,
+          );
+        if (recoveryProbe && !limitedUntil)
           // Keep the published schema while separating maintenance from account-discovery counters.
           limitedUntil = await this.reserveReadBudget(
             client,
@@ -1001,7 +1013,8 @@ export class PostgresPayments implements PaymentStore {
       `UPDATE servinexa_payment_callback_jobs SET completed_at=$2,failed=true
       WHERE binding=$1 AND id_hash IN
       (SELECT id_hash FROM servinexa_payment_callback_jobs WHERE binding=$1 AND completed_at IS NULL
-      AND received_at<$3 AND (lease IS NULL OR lease_until<=$2) LIMIT 1000)`,
+      AND received_at<$3 AND (lease IS NULL OR lease_until<=$2) LIMIT 1000 FOR UPDATE SKIP LOCKED)
+      AND completed_at IS NULL AND received_at<$3 AND (lease IS NULL OR lease_until<=$2)`,
       [binding, now, now - 86400],
     );
     await client.query(
@@ -1039,14 +1052,18 @@ export class PostgresPayments implements PaymentStore {
     if (source !== undefined) {
       // Bound anonymous admissions separately from verified payment recovery and provider reads.
       const admission = this.protection.hash(["callback.admission", binding]);
-      const peer = this.protection.hash(["callback.source", binding, source]);
+      const peer = this.protection.hash([
+        "callback.source",
+        binding,
+        paymentCallbackSource(source),
+      ]);
       if (
         (await this.reserveReadBudget(client, admission, 8, 80)) ||
         (await this.reserveReadBudget(client, peer, 2, 10))
       )
         throw new ControlRejected(429, "PAYMENT_CALLBACK_LIMIT");
       await client.query(
-        `DELETE FROM servinexa_payment_callback_budgets WHERE binding IN
+        `DELETE FROM servinexa_payment_callback_budgets WHERE day<$1 AND binding IN
         (SELECT binding FROM servinexa_payment_callback_budgets WHERE day<$1 LIMIT 100)`,
         [Math.floor(now / 86400) - 1],
       );
@@ -1066,7 +1083,7 @@ export class PostgresPayments implements PaymentStore {
       `INSERT INTO servinexa_payment_callback_jobs(binding,id_hash,payload,received_at,next_attempt_at)
       VALUES($1,$2,$3,$4,$4) ON CONFLICT(binding,id_hash) DO UPDATE SET
       completed_at=NULL,failed=false,attempts=0,next_attempt_at=EXCLUDED.next_attempt_at,
-      received_at=EXCLUDED.received_at,
+      received_at=EXCLUDED.received_at,payload=EXCLUDED.payload,
       generation=servinexa_payment_callback_jobs.generation+1
       WHERE servinexa_payment_callback_jobs.failed`,
       [
@@ -1106,17 +1123,29 @@ export class PostgresPayments implements PaymentStore {
         )
       ).rows[0];
       if (!job) return null;
+      if (Number(job.received_at) < now - 86400) {
+        await client.query(
+          "UPDATE servinexa_payment_callback_jobs SET completed_at=$3,failed=true,lease=NULL,lease_until=NULL WHERE binding=$1 AND id_hash=$2",
+          [binding, job.id_hash, now],
+        );
+        return null;
+      }
+      const input = this.protection.open<{
+        provider_id: string;
+        read_attempted?: boolean;
+      }>(this.callbackAad(binding, job.id_hash), job.payload);
+      const fresh = input.read_attempted !== true && Number(job.attempts) === 0;
       const lane = this.protection.hash([
         "callback.read",
         binding,
-        Number(job.attempts) === 0 ? "fresh" : "retry",
+        fresh ? "fresh" : "retry",
       ]);
       const limitedUntil =
         (await this.reserveReadBudget(
           client,
           lane,
-          Number(job.attempts) === 0 ? 8 : 2,
-          Number(job.attempts) === 0 ? 80 : 20,
+          fresh ? 8 : 2,
+          fresh ? 80 : 20,
         )) ?? (await this.reserveReadBudget(client, binding, 10, 100));
       if (limitedUntil) {
         await client.query(
@@ -1126,14 +1155,19 @@ export class PostgresPayments implements PaymentStore {
         return null;
       }
       const request = identifier();
-      const input = this.protection.open<{ provider_id: string }>(
-        this.callbackAad(binding, job.id_hash),
-        job.payload,
-      );
       await client.query(
         `UPDATE servinexa_payment_callback_jobs SET lease=$3,lease_until=$4,
-        next_attempt_at=$4,attempts=least(attempts+1,10) WHERE binding=$1 AND id_hash=$2`,
-        [binding, job.id_hash, request, now + 30],
+        next_attempt_at=$4,attempts=least(attempts+1,10),payload=$5 WHERE binding=$1 AND id_hash=$2`,
+        [
+          binding,
+          job.id_hash,
+          request,
+          now + 30,
+          this.protection.seal(this.callbackAad(binding, job.id_hash), {
+            ...input,
+            read_attempted: true,
+          }),
+        ],
       );
       return {
         route,

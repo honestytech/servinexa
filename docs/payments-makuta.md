@@ -109,6 +109,10 @@ after display is rejected before creating a fence or calling a provider.
 The distinct `PAYMENT_FEE_POLICY_CHANGED` response refreshes Studio settings
 without clearing edits or resending. Updated fees require a new confirmation;
 if refreshing fails, initiation stays blocked until a successful settings retry.
+Existing request fences are consulted before this rejection: an already sent
+request is replayed or returns an authority/uncertain conflict, never a false
+not-sent claim. Preserved drafts retain Cancel even if the refreshed deployment
+disables payments or removes the selected connection.
 Legacy requests and routes without the field retain merchant-paid behavior.
 Changing to ADD changes route authority, not existing payment records or their
 references; finish outstanding payments under their original policy.
@@ -238,9 +242,20 @@ and at most 100 pending jobs. Duplicate retained hints coalesce without consumin
 new admission slots. Source counters are keyed hashes, not stored IP addresses;
 expired counters are pruned. These limits do not gate known transactions or
 matching server-generated references, whose scoped recovery budgets are separate.
+Callback-triggered verification additionally permits at most 2/minute and 20/day
+per identified payment, within the existing application allowance. Excess hints
+stay scheduled for the next window rather than repeatedly consuming other
+payments' provider-read capacity. Source keys use exact IPv4 addresses or
+canonical IPv6 /64 prefixes, including equivalent IPv4-mapped representations.
+Fresh-read eligibility persists separately from callback-generation failures;
+duplicate in-flight hints cannot turn retries back into fresh reads. Only
+quota-controlled readmission of a completed failed job restores fresh eligibility.
 Unfinished orphan jobs expire after one day (excluding active leases); a later
 hint can reactivate them within admission limits. Admission quota exhaustion
 returns 429, and a full inbox returns 503, without falsely acknowledging new work.
+Expiry is also checked at claim time before reserving read capacity. Expiry and
+counter pruning recheck eligibility under row locks to preserve leases and renewed
+budgets during concurrent work.
 Unfiltered anonymous ingress cannot guarantee availability against a distributed
 attack; edge controls and provider-supported callback authentication remain
 necessary defenses for that threat. No unauthenticated payload establishes truth.
