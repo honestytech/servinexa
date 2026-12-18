@@ -123,6 +123,37 @@ type Draft = {
 };
 type Confirmation = { kind: "create"; body: CreatePayment };
 
+async function boundedRequest<T>(
+  controller: AbortController,
+  milliseconds: number,
+  request: () => Promise<T>,
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      const error = new DOMException(
+        "Payment request deadline exceeded",
+        "TimeoutError",
+      );
+      controller.abort(error);
+      reject(error);
+    }, milliseconds);
+  });
+  try {
+    // Aborting fetch alone cannot settle a wrapper stalled before fetch.
+    return await Promise.race([Promise.resolve().then(request), deadline]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+function requestTimedOut(controller: AbortController): boolean {
+  return (
+    controller.signal.reason instanceof DOMException &&
+    controller.signal.reason.name === "TimeoutError"
+  );
+}
+
 export default function Payments(props: {
   client: ControlClient;
   appId: string;
@@ -177,6 +208,8 @@ function PaymentSession({
   const [notice, setNotice] = useState<
     | "uncertain"
     | "recorded"
+    | "not_sent"
+    | "request_timeout"
     | "invalid"
     | "copied"
     | "copy_failed"
@@ -195,6 +228,7 @@ function PaymentSession({
   const generation = useRef(0);
   const historyGeneration = useRef(0);
   const historyRead = useRef<AbortController>(undefined);
+  const createCall = useRef<AbortController>(undefined);
   const historyCursor = useRef<string>(undefined);
   const [documentVisible, setDocumentVisible] = useState(
     () => document.visibilityState === "visible",
@@ -221,18 +255,34 @@ function PaymentSession({
       const current = ++historyGeneration.current;
       const controller = new AbortController();
       historyRead.current = controller;
-      let timedOut = false;
-      const timeout = setTimeout(() => {
-        timedOut = true;
-        controller.abort();
-      }, 8_000);
       if (replacePage) setPage(undefined);
       setLoading(true);
       setHistoryError(false);
       try {
-        if (originalRequest) {
-          const recovery = await client.request<PaymentPage>(
-            `${paymentPath}?request_id=${encodeURIComponent(originalRequest)}`,
+        await boundedRequest(controller, 8_000, async () => {
+          if (originalRequest) {
+            const recovery = await client.request<PaymentPage>(
+              `${paymentPath}?request_id=${encodeURIComponent(originalRequest)}`,
+              undefined,
+              "GET",
+              controller.signal,
+            );
+            if (
+              current !== historyGeneration.current ||
+              controller.signal.aborted ||
+              !visibleRef.current
+            )
+              return;
+            const found = recovery.items.find(
+              (payment) =>
+                payment.request_id === originalRequest &&
+                payment.connection_id === selected,
+            );
+            if (found) setRecoveryRecord(found);
+          }
+          const next = await client.request<PaymentPage>(
+            paymentPath +
+              (cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""),
             undefined,
             "GET",
             controller.signal,
@@ -243,42 +293,33 @@ function PaymentSession({
             !visibleRef.current
           )
             return;
-          setRecoveryRecord(
-            recovery.items.find(
-              (payment) => payment.request_id === originalRequest,
-            ),
+          historyCursor.current = cursor;
+          setPage(next);
+          setOlder(!!cursor);
+          setRecoveryRecord((previous) =>
+            previous
+              ? (next.items.find(
+                  (payment) =>
+                    payment.id === previous.id &&
+                    payment.connection_id === previous.connection_id,
+                ) ?? previous)
+              : previous,
           );
-        }
-        const next = await client.request<PaymentPage>(
-          paymentPath + (cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""),
-          undefined,
-          "GET",
-          controller.signal,
-        );
-        if (
-          current !== historyGeneration.current ||
-          controller.signal.aborted ||
-          !visibleRef.current
-        )
-          return;
-        historyCursor.current = cursor;
-        setPage(next);
-        setOlder(!!cursor);
+        });
       } catch {
         if (
           current === historyGeneration.current &&
-          (!controller.signal.aborted || timedOut)
+          (!controller.signal.aborted || requestTimedOut(controller))
         )
           setHistoryError(true);
       } finally {
-        clearTimeout(timeout);
         if (current === historyGeneration.current) {
           historyRead.current = undefined;
           setLoading(false);
         }
       }
     },
-    [client, paymentPath],
+    [client, paymentPath, selected],
   );
 
   useEffect(() => {
@@ -344,6 +385,7 @@ function PaymentSession({
       );
     return () => {
       controller.abort();
+      createCall.current?.abort();
       ++generation.current;
       ++historyGeneration.current;
     };
@@ -366,25 +408,33 @@ function PaymentSession({
     };
   }, [readHistory, visible]);
 
-  const hasUnconfirmed = !!page?.items.some(
-    (payment) => payment.state === "unknown" || payment.state === "pending",
-  );
+  const recoveredPending =
+    recoveryRecord?.state === "unknown" || recoveryRecord?.state === "pending";
+  const hasUnconfirmed =
+    recoveredPending ||
+    !!page?.items.some(
+      (payment) => payment.state === "unknown" || payment.state === "pending",
+    );
   const recoveringRequest = draft?.frozen?.request_id;
+  const trackedRequest =
+    recoveringRequest ??
+    (recoveredPending ? recoveryRecord?.request_id : undefined);
+  useEffect(() => {
+    if (recoveryRecord?.state === "not_sent")
+      setNotice((previous) =>
+        previous === "recorded" ? "not_sent" : previous,
+      );
+  }, [recoveryRecord?.id, recoveryRecord?.state]);
   useEffect(() => {
     const requestId = draft?.frozen?.request_id;
-    if (
-      !requestId ||
-      busy ||
-      ![
-        ...(page?.items ?? []),
-        ...(recoveryRecord ? [recoveryRecord] : []),
-      ].some(
-        (payment) =>
-          payment.connection_id === selected &&
-          payment.request_id === requestId,
-      )
-    )
-      return;
+    const recorded = [
+      ...(page?.items ?? []),
+      ...(recoveryRecord ? [recoveryRecord] : []),
+    ].find(
+      (payment) =>
+        payment.connection_id === selected && payment.request_id === requestId,
+    );
+    if (!requestId || busy || !recorded) return;
     focusAdd.current = !!document
       .getElementById(`${id}-reference`)
       ?.closest("form")
@@ -395,21 +445,21 @@ function PaymentSession({
     setConfirmation((previous) =>
       previous?.body.request_id === requestId ? undefined : previous,
     );
-    setNotice("recorded");
+    setNotice(recorded.state === "not_sent" ? "not_sent" : "recorded");
   }, [draft?.frozen, busy, page, recoveryRecord, selected, id]);
 
   useEffect(() => {
-    if (!visible || (!hasUnconfirmed && !recoveringRequest) || loading || busy)
+    if (!visible || (!hasUnconfirmed && !trackedRequest) || loading || busy)
       return;
     const timer = setTimeout(
-      () => void readHistory(historyCursor.current, false, recoveringRequest),
+      () => void readHistory(historyCursor.current, false, trackedRequest),
       10_000,
     );
     return () => clearTimeout(timer);
   }, [
     visible,
     hasUnconfirmed,
-    recoveringRequest,
+    trackedRequest,
     loading,
     busy,
     page,
@@ -425,9 +475,13 @@ function PaymentSession({
     }
   }, [draft?.requestId, draft?.frozen]);
 
-  async function history(cursor?: string, afterMutation = false) {
+  async function history(
+    cursor?: string,
+    afterMutation = false,
+    originalRequest?: string,
+  ) {
     if ((!afterMutation && (loading || busy)) || !paymentPath) return;
-    await readHistory(cursor, afterMutation);
+    await readHistory(cursor, afterMutation, originalRequest);
   }
 
   async function copy(value: string) {
@@ -449,6 +503,7 @@ function PaymentSession({
     }
     if (
       !confirmation ||
+      !!draft?.frozen ||
       !canCall ||
       sending.current ||
       !active ||
@@ -457,8 +512,9 @@ function PaymentSession({
     )
       return;
     const command = confirmation;
-    const alreadyUncertain = !!draft?.frozen;
     const current = generation.current;
+    const controller = new AbortController();
+    createCall.current = controller;
     sending.current = true;
     setBusy(true);
     setNotice(undefined);
@@ -467,16 +523,29 @@ function PaymentSession({
     setLoading(false);
     setDraft((previous) => previous && { ...previous, frozen: command.body });
     try {
-      await client.request<PaymentView>(paymentPath, command.body);
+      const result = await boundedRequest(controller, 30_000, () =>
+        client.request<PaymentView>(
+          paymentPath,
+          command.body,
+          "POST",
+          controller.signal,
+        ),
+      );
       if (current !== generation.current) return;
       setDraft(undefined);
       setConfirmation(undefined);
-      setNotice("recorded");
+      if (
+        result.connection_id === selected &&
+        (!result.request_id || result.request_id === command.body.request_id)
+      )
+        setRecoveryRecord(result);
+      setNotice(result.state === "not_sent" ? "not_sent" : "recorded");
       await readHistory(undefined, true);
     } catch (error) {
       if (current === generation.current) {
+        const deadlineExpired = requestTimedOut(controller);
         const rejection =
-          error instanceof ApiError
+          !deadlineExpired && error instanceof ApiError
             ? error.status === 409 &&
               error.message === "PAYMENT_REFERENCE_EXISTS"
               ? "reference_exists"
@@ -500,26 +569,27 @@ function PaymentSession({
                           ? "not_dispatched"
                           : undefined
             : undefined;
-        if (!alreadyUncertain && rejection) {
+        if (rejection) {
           setDraft(
             (previous) => previous && { ...previous, frozen: undefined },
           );
           setConfirmation(undefined);
           setNotice(rejection);
         } else {
-          setNotice("uncertain");
-          // Keep this exact operation and body for an explicitly confirmed retry.
+          setNotice(deadlineExpired ? "request_timeout" : "uncertain");
           setConfirmation(undefined);
-          await readHistory(undefined, true);
+          setBusy(false);
+          sending.current = false;
+          void readHistory(undefined, true, command.body.request_id);
         }
         if (
-          !alreadyUncertain &&
           rejection &&
           ["application_unavailable", "not_dispatched"].includes(rejection)
         )
           await history(undefined, true);
       }
     } finally {
+      if (createCall.current === controller) createCall.current = undefined;
       if (current === generation.current) {
         sending.current = false;
         setBusy(false);
@@ -537,7 +607,52 @@ function PaymentSession({
           "Merchant-owned API (not customer MAKUTA credentials)",
           "API du marchand (sans identifiants MAKUTA du client)",
         );
+  function retry(payment: PaymentView) {
+    if (
+      !canCall ||
+      !connection ||
+      busy ||
+      draft ||
+      confirmation ||
+      payment.state !== "not_sent" ||
+      payment.retry_eligible !== true ||
+      payment.connection_id !== connection.id
+    )
+      return;
+    setNotice(undefined);
+    setDraft({
+      requestId: crypto.randomUUID().replaceAll("-", ""),
+      retryOf: payment.id,
+      reference: payment.business_reference,
+      amount: decimal(payment, fr),
+      currency: payment.currency,
+      operator: payment.operator,
+      phone: "",
+      reason: "",
+      email: "",
+    });
+  }
+  function renderRecord(payment: PaymentView) {
+    return (
+      <PaymentRecord
+        key={payment.id}
+        payment={payment}
+        route={route(payment.mode)}
+        canCall={!!canCall && !busy && !draft}
+        onCopy={copy}
+        onRetry={() => retry(payment)}
+      />
+    );
+  }
   const messages = {
+    not_sent: text(
+      "This request was not sent to the provider. No payment confirmation is pending for this attempt. If Retry is available, review a new request and explicitly confirm initiation; nothing is resent automatically.",
+      "Cette demande n’a pas été envoyée au prestataire. Aucune confirmation de paiement n’est attendue pour cette tentative. Si Réessayer est disponible, examinez une nouvelle demande et confirmez explicitement son lancement ; aucun renvoi n’est automatique.",
+    ),
+    request_timeout: text(
+      "The initiation response timed out. The outcome is unknown, not a cancelled or failed payment. The original request stays protected while the platform recovers it automatically through read-only records. Do not start a replacement payment.",
+      "Le délai de réponse du lancement est dépassé. Le résultat est inconnu, ce qui ne signifie pas un paiement annulé ou échoué. La demande d’origine reste protégée pendant sa récupération automatique à partir des enregistrements en lecture seule. Ne lancez pas de paiement de remplacement.",
+    ),
     input_invalid: text(
       "This request was rejected before contacting the provider. Correct the test inputs and review again, or cancel.",
       "Cette demande a été rejetée avant tout contact avec le prestataire. Corrigez les données de test et examinez-la à nouveau, ou annulez.",
@@ -575,8 +690,8 @@ function PaymentSession({
       "Cette référence métier appartient déjà à un paiement. Cette nouvelle demande n’a pas été envoyée. Consultez l’historique ; modifiez la référence uniquement pour un paiement réellement différent, ou annulez.",
     ),
     uncertain: text(
-      "Outcome uncertain. Do not create a replacement payment. Confirmation is automatic when the provider transaction can be identified. You may review the unchanged original request; financial creates are never automatically resent.",
-      "Résultat incertain. Ne créez pas de paiement de remplacement. La confirmation est automatique lorsque la transaction du prestataire peut être identifiée. Vous pouvez examiner la demande d’origine inchangée ; aucun paiement n’est renvoyé automatiquement.",
+      "Outcome uncertain. Do not create a replacement payment. Confirmation is automatic when the provider transaction can be identified. Recovery reads only the original request record; financial creates are never resent.",
+      "Résultat incertain. Ne créez pas de paiement de remplacement. La confirmation est automatique lorsque la transaction du prestataire peut être identifiée. La récupération consulte uniquement l’enregistrement de la demande d’origine ; aucun paiement n’est renvoyé.",
     ),
     recorded: text(
       "Request recorded. The platform confirms the provider outcome automatically. Pending, unknown or a callback alone is not proof of payment; do not create a replacement.",
@@ -958,14 +1073,14 @@ function PaymentSession({
                   {draft.frozen ? (
                     <Button
                       type="button"
-                      disabled={!canCall || busy}
+                      disabled={!visible || busy || loading}
                       onClick={() =>
-                        setConfirmation({ kind: "create", body: draft.frozen! })
+                        void history(undefined, false, draft.frozen!.request_id)
                       }
                     >
                       {text(
-                        "Review original UAT request",
-                        "Examiner la demande UAT d’origine",
+                        "Refresh original request (no provider call)",
+                        "Actualiser la demande d’origine (sans appel au prestataire)",
                       )}
                     </Button>
                   ) : (
@@ -1025,106 +1140,104 @@ function PaymentSession({
                   {messages[notice]}
                 </MessageBar>
               )}
-              <h4>
-                {text("UAT payment history", "Historique des paiements UAT")}
-              </h4>
-              <p>
-                {text(
-                  "Provider confirmation runs automatically on the platform. This view refreshes recorded results every 10 seconds while visible and a payment or original request is awaiting confirmation; refreshing history never calls a provider.",
-                  "La confirmation auprès du prestataire s’effectue automatiquement sur la plateforme. Cette vue actualise les résultats enregistrés toutes les 10 secondes lorsqu’elle est visible et qu’un paiement ou une demande d’origine attend sa confirmation ; actualiser l’historique n’appelle jamais un prestataire.",
+              {recoveryRecord &&
+                !page?.items.some(
+                  (payment) => payment.id === recoveryRecord.id,
+                ) && (
+                  <section
+                    className={styles.fields}
+                    aria-labelledby={`${id}-tracked-heading`}
+                  >
+                    <h4 id={`${id}-tracked-heading`}>
+                      {text("Tracked UAT payment", "Paiement UAT suivi")}
+                    </h4>
+                    <p>
+                      {recoveryRecord.state === "not_sent"
+                        ? text(
+                            "This unsent attempt is shown separately from paginated history. Any eligible Retry requires a new request and explicit initiation confirmation.",
+                            "Cette tentative non envoyée est affichée séparément de l’historique paginé. Tout nouvel essai admissible nécessite une nouvelle demande et une confirmation explicite de son lancement.",
+                          )
+                        : text(
+                            "This request is tracked separately from paginated history. Its recorded status updates automatically without resending the payment.",
+                            "Cette demande est suivie séparément de l’historique paginé. Son statut enregistré s’actualise automatiquement sans renvoyer le paiement.",
+                          )}
+                    </p>
+                    {renderRecord(recoveryRecord)}
+                  </section>
                 )}
-              </p>
-              {page && (
+              <section
+                className={styles.fields}
+                aria-labelledby={`${id}-history-heading`}
+              >
+                <h4 id={`${id}-history-heading`}>
+                  {text("UAT payment history", "Historique des paiements UAT")}
+                </h4>
                 <p>
                   {text(
-                    "Total recorded payments: ",
-                    "Total des paiements enregistrés : ",
+                    "For pending or unknown payments, provider confirmation runs automatically on the platform. This view refreshes recorded results every 10 seconds while visible and a payment or original request is awaiting confirmation; refreshing history never calls a provider.",
+                    "Pour les paiements en attente ou inconnus, la confirmation auprès du prestataire s’effectue automatiquement sur la plateforme. Cette vue actualise les résultats enregistrés toutes les 10 secondes lorsqu’elle est visible et qu’un paiement ou une demande d’origine attend sa confirmation ; actualiser l’historique n’appelle jamais un prestataire.",
                   )}
-                  {number(page.total)}
                 </p>
-              )}
-              <div className={styles.actions}>
-                <Button
-                  type="button"
-                  disabled={loading || busy}
-                  onClick={() => void history()}
-                >
-                  {text(
-                    older
-                      ? "Back to latest payments"
-                      : "Refresh history (no provider call)",
-                    older
-                      ? "Retour aux derniers paiements"
-                      : "Actualiser l’historique (sans appel au prestataire)",
-                  )}
-                </Button>
-                {page?.next_cursor && (
+                {page && (
+                  <p>
+                    {text(
+                      "Total recorded payments: ",
+                      "Total des paiements enregistrés : ",
+                    )}
+                    {number(page.total)}
+                  </p>
+                )}
+                <div className={styles.actions}>
                   <Button
                     type="button"
                     disabled={loading || busy}
-                    onClick={() => void history(page.next_cursor!)}
+                    onClick={() => void history()}
                   >
-                    {text("Next payment page", "Page suivante des paiements")}
+                    {text(
+                      older
+                        ? "Back to latest payments"
+                        : "Refresh history (no provider call)",
+                      older
+                        ? "Retour aux derniers paiements"
+                        : "Actualiser l’historique (sans appel au prestataire)",
+                    )}
                   </Button>
+                  {page?.next_cursor && (
+                    <Button
+                      type="button"
+                      disabled={loading || busy}
+                      onClick={() => void history(page.next_cursor!)}
+                    >
+                      {text("Next payment page", "Page suivante des paiements")}
+                    </Button>
+                  )}
+                </div>
+                {loading && (
+                  <p role="status">
+                    {text(
+                      "Loading payment history…",
+                      "Chargement de l’historique des paiements…",
+                    )}
+                  </p>
                 )}
-              </div>
-              {loading && (
-                <p role="status">
-                  {text(
-                    "Loading payment history…",
-                    "Chargement de l’historique des paiements…",
-                  )}
-                </p>
-              )}
-              {historyError && (
-                <MessageBar intent="error" role="status">
-                  {text(
-                    "History unavailable. Refresh history to retry without a provider call.",
-                    "Historique indisponible. Actualisez-le pour réessayer sans appel au prestataire.",
-                  )}
-                </MessageBar>
-              )}
-              {page?.items.length === 0 && (
-                <p>
-                  {text(
-                    "No recorded UAT payments.",
-                    "Aucun paiement UAT enregistré.",
-                  )}
-                </p>
-              )}
-              {page?.items.slice(0, 100).map((payment) => (
-                <PaymentRecord
-                  key={payment.id}
-                  payment={payment}
-                  route={route(payment.mode)}
-                  canCall={!!canCall && !busy && !draft}
-                  onCopy={copy}
-                  onRetry={() => {
-                    if (
-                      !canCall ||
-                      busy ||
-                      draft ||
-                      confirmation ||
-                      payment.state !== "not_sent" ||
-                      payment.retry_eligible !== true ||
-                      payment.connection_id !== connection.id
-                    )
-                      return;
-                    setNotice(undefined);
-                    setDraft({
-                      requestId: crypto.randomUUID().replaceAll("-", ""),
-                      retryOf: payment.id,
-                      reference: payment.business_reference,
-                      amount: decimal(payment, fr),
-                      currency: payment.currency,
-                      operator: payment.operator,
-                      phone: "",
-                      reason: "",
-                      email: "",
-                    });
-                  }}
-                />
-              ))}
+                {historyError && (
+                  <MessageBar intent="error" role="status">
+                    {text(
+                      "History unavailable. Refresh history to retry without a provider call.",
+                      "Historique indisponible. Actualisez-le pour réessayer sans appel au prestataire.",
+                    )}
+                  </MessageBar>
+                )}
+                {page?.items.length === 0 && (
+                  <p>
+                    {text(
+                      "No recorded UAT payments.",
+                      "Aucun paiement UAT enregistré.",
+                    )}
+                  </p>
+                )}
+                {page?.items.slice(0, 100).map(renderRecord)}
+              </section>
             </>
           )}
         </>

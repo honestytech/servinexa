@@ -6,7 +6,7 @@ import {
   within,
 } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { ApiError, ControlClient } from "@servinexa/api-client";
+import { ApiError, type ControlClient } from "@servinexa/api-client";
 import type {
   PaymentConnectionView,
   PaymentPage,
@@ -16,6 +16,7 @@ import Payments from "../components/payments";
 import ApplicationsActions from "../components/applications-actions";
 import LanguageSwitcher from "../components/language-switcher";
 import { render } from "./render";
+import { WorkspaceControlClient } from "../lib/sandbox-usage-events";
 
 const connection: PaymentConnectionView = {
   id: "c".repeat(32),
@@ -244,7 +245,7 @@ describe("customer UAT payments", () => {
           },
         );
         vi.stubGlobal("fetch", fetch);
-        const client = new ControlClient("synthetic-user-token");
+        const client = new WorkspaceControlClient("synthetic-user-token");
         const view = render(
           <Payments client={client} appId="test-app" admin active />,
         );
@@ -281,7 +282,7 @@ describe("customer UAT payments", () => {
         else if (transition === "user")
           view.rerender(
             <Payments
-              client={new ControlClient("another-synthetic-user")}
+              client={new WorkspaceControlClient("another-synthetic-user")}
               appId="test-app"
               admin
               active
@@ -327,7 +328,7 @@ describe("customer UAT payments", () => {
       "Authored-Order-7",
     );
     view.rerender(<Payments client={client} appId="test-app" admin active />);
-    expect(request).toHaveBeenCalledTimes(reads + 1);
+    await waitFor(() => expect(request).toHaveBeenCalledTimes(reads + 1));
     expect(screen.getByLabelText("Business reference")).toHaveValue(
       "Authored-Order-7",
     );
@@ -611,7 +612,9 @@ describe("customer UAT payments", () => {
     );
     expect(posts(request)).toHaveLength(1);
     expect(
-      screen.queryByRole("button", { name: "Review original UAT request" }),
+      screen.queryByRole("button", {
+        name: "Refresh original request (no provider call)",
+      }),
     ).toBeNull();
     expect(screen.queryByRole("dialog")).toBeNull();
   });
@@ -789,11 +792,14 @@ describe("customer UAT payments", () => {
           expect(path).toBe(
             `/payments/apps/test-app/connections/${connection.id}/payments?request_id=${creationRequest}`,
           );
+          if (lookups === 1)
+            return Promise.resolve({ items: [], total: 0, next_cursor: null });
           if (kind === "hidden") return held.promise;
           return Promise.resolve({
             items: [
               {
                 ...payment,
+                state: kind === "matching" && lookups >= 3 ? "paid" : "pending",
                 request_id:
                   kind === "legacy"
                     ? undefined
@@ -833,7 +839,7 @@ describe("customer UAT payments", () => {
         await act(async () => {
           vi.advanceTimersByTime(10_000);
         });
-        expect(lookups).toBe(1);
+        expect(lookups).toBe(2);
         if (kind === "hidden") {
           view.rerender(
             <Payments
@@ -863,7 +869,7 @@ describe("customer UAT payments", () => {
           screen.getByText("Total recorded payments: 100"),
         ).toBeInTheDocument();
         expect(
-          screen
+          within(screen.getByText("UAT payment history").closest("section")!)
             .getAllByRole("article", { hidden: true })
             .map((record) => record.getAttribute("aria-label")),
         ).toEqual(
@@ -872,11 +878,30 @@ describe("customer UAT payments", () => {
           ),
         );
         expect(
-          screen.queryByRole("article", {
-            name: `UAT payment ${payment.business_reference}`,
-            hidden: true,
-          }),
-        ).toBeNull();
+          screen
+            .getAllByRole("article", { hidden: true })
+            .some(
+              (record) =>
+                record.getAttribute("aria-label") ===
+                `UAT payment ${payment.business_reference}`,
+            ),
+        ).toBe(kind === "matching");
+        if (kind === "matching") {
+          expect(screen.getByText("Tracked UAT payment")).toBeInTheDocument();
+          await act(async () => {
+            vi.advanceTimersByTime(10_000);
+          });
+          expect(lookups).toBe(3);
+          await act(async () => {
+            vi.advanceTimersByTime(30_000);
+          });
+          expect(lookups).toBe(3);
+          expect(
+            within(
+              screen.getByText("Tracked UAT payment").closest("section")!,
+            ).getByText("Paid (UAT only)"),
+          ).toBeInTheDocument();
+        }
         expect(posts(request)).toHaveLength(1);
         view.unmount();
       } finally {
@@ -934,17 +959,29 @@ describe("customer UAT payments", () => {
   it("retains the exact create ID and body after network uncertainty and never automatically retries", async () => {
     const { client, request } = fixture();
     const normal = request.getMockImplementation()!;
-    let attempts = 0;
+    let recover = false;
+    let requestId: string | undefined;
     request.mockImplementation(async (path, body) => {
-      if (body && ++attempts === 1)
+      if (body) {
+        requestId = (body as { request_id: string }).request_id;
         throw new TypeError("synthetic transport uncertainty");
+      }
+      if (recover && path.includes("?request_id="))
+        return {
+          items: [{ ...payment, request_id: requestId }],
+          total: 1,
+          next_cursor: null,
+        };
       return normal(path, body);
     });
     render(<Payments client={client} appId="test-app" admin active />);
     await add("1.23");
     review();
     confirm();
-    await screen.findByRole("button", { name: "Review original UAT request" });
+    const refresh = await screen.findByRole("button", {
+      name: "Refresh original request (no provider call)",
+    });
+    await waitFor(() => expect(refresh).toBeEnabled());
     expect(
       screen.getByLabelText("Amount (decimal, no grouping)"),
     ).toBeDisabled();
@@ -953,15 +990,169 @@ describe("customer UAT payments", () => {
     ).toBeDisabled();
     expect(screen.queryByRole("button", { name: "Cancel payment" })).toBeNull();
     expect(posts(request)).toHaveLength(1);
-    fireEvent.click(
-      screen.getByRole("button", { name: "Review original UAT request" }),
+    recover = true;
+    fireEvent.click(refresh);
+    await waitFor(() =>
+      expect(screen.queryByLabelText("Business reference")).toBeNull(),
     );
     expect(posts(request)).toHaveLength(1);
-    confirm();
-    await waitFor(() => expect(posts(request)).toHaveLength(2));
-    expect(posts(request)[1]).toEqual(posts(request)[0]);
     await screen.findByText("Unknown — awaiting automatic confirmation");
   });
+
+  it.each(["ignores_signal", "rejects_on_abort"] as const)(
+    "settles stalled initiation and recovery deadlines while retaining the original request and never resending (%s)",
+    async (transport) => {
+      const { client, request } = fixture();
+      const normal = request.getMockImplementation()!;
+      const stranded = deferred<PaymentView>();
+      let postSignal: AbortSignal | undefined;
+      let recoverySignal: AbortSignal | undefined;
+      request.mockImplementation(
+        (path, body, _method?: string, signal?: AbortSignal) => {
+          if (body) {
+            postSignal = signal;
+            if (transport === "ignores_signal") return stranded.promise;
+            return new Promise((_resolve, reject) => {
+              signal!.addEventListener("abort", () => reject(signal!.reason), {
+                once: true,
+              });
+            });
+          }
+          if (path.includes("?request_id=")) {
+            recoverySignal = signal;
+            return new Promise((_resolve, reject) => {
+              if (transport === "rejects_on_abort")
+                signal!.addEventListener(
+                  "abort",
+                  () => reject(signal!.reason),
+                  { once: true },
+                );
+            });
+          }
+          return normal(path, body);
+        },
+      );
+      const activity = vi.fn();
+      const view = render(
+        <Payments
+          client={client}
+          appId="test-app"
+          admin
+          active
+          onActivityChange={activity}
+        />,
+      );
+      await add("1.23");
+      review();
+      vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+      try {
+        await act(async () => {
+          confirm();
+        });
+        await act(async () => {
+          vi.advanceTimersByTime(29_999);
+        });
+        expect(postSignal!.aborted).toBe(false);
+        expect(screen.getByRole("dialog")).toBeInTheDocument();
+        await act(async () => {
+          vi.advanceTimersByTime(1);
+        });
+        expect(postSignal!.aborted).toBe(true);
+        expect(screen.queryByRole("dialog")).toBeNull();
+        expect(
+          screen.getByText(/^The initiation response timed out/),
+        ).toBeInTheDocument();
+        expect(screen.getByLabelText("Business reference")).toBeDisabled();
+        expect(activity).toHaveBeenLastCalledWith(true);
+        await act(async () => {
+          vi.advanceTimersByTime(8_000);
+        });
+        expect(recoverySignal!.aborted).toBe(true);
+        expect(screen.queryByText("Loading payment history…")).toBeNull();
+        expect(screen.getByText(/History unavailable/)).toBeInTheDocument();
+        await act(async () => {
+          stranded.resolve({ ...payment, state: "paid" });
+          vi.advanceTimersByTime(60_000);
+        });
+        expect(posts(request)).toHaveLength(1);
+        expect(screen.getByLabelText("Business reference")).toBeDisabled();
+        expect(screen.queryByText("Paid (UAT only)")).toBeNull();
+        view.unmount();
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it.each(["create_response", "recovered_record"] as const)(
+    "presents proven-not-sent %s without promising automatic confirmation and requires explicit Retry",
+    async (source) => {
+      const { client, request } = fixture();
+      const normal = request.getMockImplementation()!;
+      let requestId: string | undefined;
+      const notSent = () => ({
+        ...payment,
+        request_id: requestId,
+        state: "not_sent",
+        retry_eligible: true,
+      });
+      request.mockImplementation((path, body) => {
+        if (body) {
+          requestId = (body as { request_id: string }).request_id;
+          return source === "create_response"
+            ? Promise.resolve(notSent())
+            : Promise.reject(new TypeError("synthetic lost create response"));
+        }
+        if (path.includes("?request_id="))
+          return Promise.resolve({
+            items: [notSent()],
+            total: 1,
+            next_cursor: null,
+          });
+        return normal(path, body);
+      });
+      render(
+        <>
+          <LanguageSwitcher />
+          <Payments client={client} appId="test-app" admin active />
+        </>,
+      );
+      await add("1.23");
+      review();
+      confirm();
+      await screen.findByText(
+        /No payment confirmation is pending for this attempt/,
+      );
+      await waitFor(() =>
+        expect(screen.queryByLabelText("Business reference")).toBeNull(),
+      );
+      expect(screen.queryByText(/^Request recorded\./)).toBeNull();
+      expect(
+        screen.queryByText(/Its recorded status updates automatically/),
+      ).toBeNull();
+      const retry = screen.getByRole("button", {
+        name: "Retry not-sent payment · Authored-Order-7",
+      });
+      expect(retry).toBeEnabled();
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: "Français — Passer l’interface en français",
+        }),
+      );
+      expect(
+        screen.getByText(
+          /Aucune confirmation de paiement n’est attendue pour cette tentative/,
+        ),
+      ).toBeVisible();
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: "Réessayer le paiement non envoyé · Authored-Order-7",
+        }),
+      );
+      expect(screen.getByLabelText("Motif du paiement")).toHaveValue("");
+      expect(posts(request)).toHaveLength(1);
+    },
+  );
 
   it("allows merchant API card-code payments without email while retaining native card requirements", async () => {
     const native = fixture();
@@ -1021,7 +1212,9 @@ describe("customer UAT payments", () => {
       screen.getByRole("button", { name: "Cancel payment" }),
     ).toBeEnabled();
     expect(
-      screen.queryByRole("button", { name: "Review original UAT request" }),
+      screen.queryByRole("button", {
+        name: "Refresh original request (no provider call)",
+      }),
     ).toBeNull();
     expect(posts(request)).toHaveLength(1);
     fireEvent.click(
@@ -1054,31 +1247,30 @@ describe("customer UAT payments", () => {
   it("does not unlock an already uncertain create request even if a later response claims a reference conflict", async () => {
     const { client, request } = fixture();
     const normal = request.getMockImplementation()!;
-    let attempts = 0;
+    let reads = 0;
     request.mockImplementation((path, body) => {
       if (body)
-        return Promise.reject(
-          ++attempts === 1
-            ? new TypeError("synthetic transport uncertainty")
-            : new ApiError(409, "PAYMENT_REFERENCE_EXISTS"),
-        );
+        return Promise.reject(new TypeError("synthetic transport uncertainty"));
+      if (path.includes("?request_id=")) {
+        ++reads;
+        return Promise.reject(new ApiError(409, "PAYMENT_REFERENCE_EXISTS"));
+      }
       return normal(path, body);
     });
     render(<Payments client={client} appId="test-app" admin active />);
     await add("1.23");
     review();
     confirm();
-    fireEvent.click(
-      await screen.findByRole("button", {
-        name: "Review original UAT request",
-      }),
-    );
-    confirm();
-    await waitFor(() => expect(posts(request)).toHaveLength(2));
+    const refresh = await screen.findByRole("button", {
+      name: "Refresh original request (no provider call)",
+    });
+    await waitFor(() => expect(refresh).toBeEnabled());
+    fireEvent.click(refresh);
+    await waitFor(() => expect(reads).toBe(2));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(screen.getByLabelText("Business reference")).toBeDisabled();
     expect(screen.queryByRole("button", { name: "Cancel payment" })).toBeNull();
-    expect(posts(request)[1]).toEqual(posts(request)[0]);
+    expect(posts(request)).toHaveLength(1);
   });
 
   it("reports drafts and unresolved calls to the exit guard, but not history-only inspection", async () => {
@@ -1150,7 +1342,9 @@ describe("customer UAT payments", () => {
         screen.getByRole("button", { name: "Cancel payment" }),
       ).toBeEnabled();
       expect(
-        screen.queryByRole("button", { name: "Review original UAT request" }),
+        screen.queryByRole("button", {
+          name: "Refresh original request (no provider call)",
+        }),
       ).toBeNull();
       fireEvent.click(screen.getByRole("button", { name: "Cancel payment" }));
       expect(
@@ -1183,16 +1377,16 @@ describe("customer UAT payments", () => {
     async (status, code) => {
       const { client, request } = fixture();
       const normal = request.getMockImplementation()!;
-      let attempts = 0;
-      request.mockImplementation((path, body) =>
-        body
-          ? Promise.reject(
-              ++attempts === 1
-                ? new TypeError("synthetic uncertain write")
-                : new ApiError(status, code),
-            )
-          : normal(path, body),
-      );
+      let reads = 0;
+      request.mockImplementation((path, body) => {
+        if (body)
+          return Promise.reject(new TypeError("synthetic uncertain write"));
+        if (path.includes("?request_id=")) {
+          ++reads;
+          return Promise.reject(new ApiError(status, code));
+        }
+        return normal(path, body);
+      });
 
       const activity = vi.fn();
       render(
@@ -1208,19 +1402,18 @@ describe("customer UAT payments", () => {
       review();
       confirm();
       const reconcile = await screen.findByRole("button", {
-        name: "Review original UAT request",
+        name: "Refresh original request (no provider call)",
       });
       await waitFor(() => expect(reconcile).toBeEnabled());
       fireEvent.click(reconcile);
-      confirm();
-      await waitFor(() => expect(posts(request)).toHaveLength(2));
+      await waitFor(() => expect(reads).toBe(2));
       await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
       expect(screen.getByLabelText("Business reference")).toBeDisabled();
       expect(
         screen.queryByRole("button", { name: "Cancel payment" }),
       ).toBeNull();
       expect(activity).toHaveBeenLastCalledWith(true);
-      expect(posts(request)[1]).toEqual(posts(request)[0]);
+      expect(posts(request)).toHaveLength(1);
     },
   );
 
@@ -1424,13 +1617,12 @@ describe("customer UAT payments", () => {
     review();
     confirm();
     const reconcile = await screen.findByRole("button", {
-      name: "Review original UAT request",
+      name: "Refresh original request (no provider call)",
     });
     await waitFor(() => expect(reconcile).toBeEnabled());
     fireEvent.click(reconcile);
-    confirm();
-    await waitFor(() => expect(posts(request)).toHaveLength(2));
-    expect(posts(request)[1]).toEqual(posts(request)[0]);
+    await waitFor(() => expect(reconcile).toBeEnabled());
+    expect(posts(request)).toHaveLength(1);
     expect(posts(request)[0]![1]).toHaveProperty("retry_of", payment.id);
   });
 

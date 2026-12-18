@@ -238,9 +238,18 @@ test("lost creation responses recover beyond the first history page by exact req
         return route.fulfill({
           json: {
             items: [
-              { ...payment, request_id: requestId, callback_received: true },
+              ...(lookups === 1
+                ? []
+                : [
+                    {
+                      ...payment,
+                      request_id: requestId,
+                      callback_received: true,
+                      state: lookups >= 3 ? "paid" : "pending",
+                    },
+                  ]),
             ],
-            total: 1,
+            total: lookups === 1 ? 0 : 1,
             next_cursor: null,
           },
         });
@@ -287,7 +296,7 @@ test("lost creation responses recover beyond the first history page by exact req
   ).toBeVisible();
   await expect(
     panel.getByRole("button", {
-      name: "Review original UAT request",
+      name: "Refresh original request (no provider call)",
       exact: true,
     }),
   ).toBeEnabled();
@@ -301,16 +310,24 @@ test("lost creation responses recover beyond the first history page by exact req
   await expect(
     panel.getByText("Total recorded payments: 100", { exact: true }),
   ).toBeVisible();
-  await expect(panel.getByRole("article")).toHaveCount(25);
-  await expect(panel.getByRole("article").first()).toHaveAccessibleName(
+  const history = panel.getByRole("region", {
+    name: "UAT payment history",
+    exact: true,
+  });
+  const tracked = panel.getByRole("region", {
+    name: "Tracked UAT payment",
+    exact: true,
+  });
+  await expect(history.getByRole("article")).toHaveCount(25);
+  await expect(history.getByRole("article").first()).toHaveAccessibleName(
     "UAT payment Newer-order-0",
   );
   await expect(
-    panel.getByRole("article", {
+    tracked.getByRole("article", {
       name: `UAT payment ${payment.business_reference}`,
       exact: true,
     }),
-  ).toHaveCount(0);
+  ).toBeVisible();
   await expect(panel.getByText("Paid (UAT only)", { exact: true })).toHaveCount(
     0,
   );
@@ -324,8 +341,17 @@ test("lost creation responses recover beyond the first history page by exact req
   await expect.poll(() => guardedUnload(page)).toBe(false);
   expect(creates).toBe(1);
   expect(reads).toBe(2);
-  expect(lookups).toBe(1);
+  expect(lookups).toBe(2);
   await audit(page, panel);
+  await page.clock.fastForward(10_000);
+  await expect(
+    tracked.getByText("Paid (UAT only)", { exact: true }),
+  ).toBeVisible();
+  expect(lookups).toBe(3);
+  await page.clock.fastForward(10_000);
+  expect(lookups).toBe(3);
+  expect(creates).toBe(1);
+  await audit(page, tracked);
 });
 
 test("automatic confirmation polls only the visible payment surface, retains drafts and stops at a confirmed terminal result", async ({
@@ -635,6 +661,8 @@ test("payment drafts, in-flight calls and uncertainty guard app exit; history an
   await panel
     .getByLabel("Payment reason", { exact: true })
     .fill("Synthetic guard regression");
+  await page.clock.install();
+  let creates = 0;
   let release!: () => void;
   const held = new Promise<void>((done) => {
     release = done;
@@ -643,6 +671,7 @@ test("payment drafts, in-flight calls and uncertainty guard app exit; history an
     "**/servinexa-api/control/api/payments/**/payments",
     async (route) => {
       if (route.request().method() !== "POST") return route.fallback();
+      ++creates;
       await held;
       await route.fulfill({
         status: 503,
@@ -663,16 +692,127 @@ test("payment drafts, in-flight calls and uncertainty guard app exit; history an
       .getByRole("button", { name: "Confirm UAT payment", exact: true }),
   ).toBeDisabled();
   expect(await guardedUnload(page)).toBe(true);
+  await expect.poll(() => creates).toBe(1);
+  await page.clock.fastForward(30_000);
+  await expect(
+    panel.getByText(/^The initiation response timed out/),
+  ).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   release();
   await expect(
     panel.getByRole("button", {
-      name: "Review original UAT request",
+      name: "Refresh original request (no provider call)",
       exact: true,
     }),
   ).toBeEnabled();
   expect(await guardedUnload(page)).toBe(true);
+  await page.clock.fastForward(20_000);
+  expect(creates).toBe(1);
   await audit(page, panel);
 });
+
+for (const source of ["create response", "exact recovery"] as const) {
+  test(`proven-not-sent ${source} gives accessible truthful Retry guidance in both languages`, async ({
+    page,
+  }) => {
+    const { panel } = await open(page);
+    let requestId: string | undefined;
+    let creates = 0;
+    const notSent = () => ({
+      ...payment,
+      request_id: requestId,
+      state: "not_sent",
+      retry_eligible: true,
+    });
+    await page.route(
+      "**/servinexa-api/control/api/payments/apps/*/connections/*/payments*",
+      async (route) => {
+        if (route.request().method() === "POST") {
+          ++creates;
+          requestId = (route.request().postDataJSON() as { request_id: string })
+            .request_id;
+          return route.fulfill(
+            source === "create response"
+              ? { json: notSent() }
+              : { status: 503, json: { error: "SYNTHETIC_UNCERTAIN_WRITE" } },
+          );
+        }
+        const exact = new URL(route.request().url()).searchParams.get(
+          "request_id",
+        );
+        if (exact) expect(exact).toBe(requestId);
+        return route.fulfill({
+          json: {
+            items: exact ? [notSent()] : [],
+            total: exact ? 1 : 0,
+            next_cursor: null,
+          },
+        });
+      },
+    );
+    await panel
+      .getByRole("button", { name: "Add UAT payment", exact: true })
+      .click();
+    await panel
+      .getByLabel("Business reference", { exact: true })
+      .fill("Synthetic-UAT-Order");
+    await panel
+      .getByLabel("Amount (decimal, no grouping)", { exact: true })
+      .fill("1.23");
+    await panel
+      .getByLabel("Test phone number (not a card number / PAN or PIN)", {
+        exact: true,
+      })
+      .fill("+15555550123");
+    await panel
+      .getByLabel("Payment reason", { exact: true })
+      .fill("Synthetic not-sent outcome");
+    await panel
+      .getByRole("button", { name: "Review UAT payment", exact: true })
+      .click();
+    await page
+      .getByRole("dialog")
+      .getByRole("button", { name: "Confirm UAT payment", exact: true })
+      .click();
+    await expect(
+      panel.getByText(/No payment confirmation is pending for this attempt/),
+    ).toBeVisible();
+    await expect(panel.getByText(/^Request recorded\./)).toHaveCount(0);
+    await expect(
+      panel.getByText(/Its recorded status updates automatically/),
+    ).toHaveCount(0);
+    await expect(
+      panel.getByRole("button", {
+        name: "Retry not-sent payment · Synthetic-UAT-Order",
+        exact: true,
+      }),
+    ).toBeEnabled();
+    expect(await guardedUnload(page)).toBe(false);
+    await audit(page, panel);
+    await page
+      .getByRole("button", {
+        name: "Français — Passer l’interface en français",
+        exact: true,
+      })
+      .click();
+    await expect(
+      panel.getByText(
+        /Aucune confirmation de paiement n’est attendue pour cette tentative/,
+      ),
+    ).toBeVisible();
+    await audit(page, panel);
+    await panel
+      .getByRole("button", {
+        name: "Réessayer le paiement non envoyé · Synthetic-UAT-Order",
+        exact: true,
+      })
+      .click();
+    await expect(
+      panel.getByLabel("Motif du paiement", { exact: true }),
+    ).toHaveValue("");
+    expect(creates).toBe(1);
+  });
+}
 
 test("proven-not-sent Retry preserves its reference and validates test phone/email before any new call", async ({
   page,
