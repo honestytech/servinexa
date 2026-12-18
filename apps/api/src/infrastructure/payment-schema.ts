@@ -3,6 +3,8 @@ import { readFileSync } from "node:fs";
 import type { Pool } from "pg";
 import { ControlRejected } from "../application/control-policy.js";
 import { advisoryLockId } from "./postgres-journal.js";
+import { PaymentProtection } from "./payment-protection.js";
+import type { PaymentRecord } from "../application/payment-service.js";
 
 const migration = () =>
   readFileSync(
@@ -26,6 +28,52 @@ const automationMigration = () =>
   );
 const automationDigest = () =>
   createHash("sha256").update(automationMigration()).digest("hex");
+async function backfillLegacyMerchantRecovery(
+  client: Pick<Pool, "query">,
+  key: Uint8Array,
+) {
+  const protection = new PaymentProtection(key);
+  let cursor = ["", "", ""];
+  for (;;) {
+    const rows = (
+      await client.query<{
+        tenant_id: string;
+        application_id: string;
+        connection_id: string;
+        id: string;
+        payload: Buffer;
+      }>(
+        `SELECT tenant_id,application_id,connection_id,id,payload FROM servinexa_payments
+        WHERE (tenant_id,application_id,id)>($1,$2,$3)
+        AND state='unknown' AND auto_check_at IS NULL
+        ORDER BY tenant_id,application_id,id LIMIT 100`,
+        cursor,
+      )
+    ).rows;
+    if (!rows.length) return;
+    for (const row of rows) {
+      const record = protection.open<PaymentRecord>(
+        [
+          "payments.v1",
+          row.tenant_id,
+          row.application_id,
+          row.connection_id,
+          row.id,
+        ],
+        row.payload,
+      );
+      if (record.view.mode === "merchant_api")
+        await client.query(
+          `UPDATE servinexa_payments SET auto_check_at=greatest(created_at+30,check_until)
+          WHERE tenant_id=$1 AND application_id=$2 AND id=$3
+          AND state='unknown' AND auto_check_at IS NULL`,
+          [row.tenant_id, row.application_id, row.id],
+        );
+    }
+    const last = rows.at(-1)!;
+    cursor = [last.tenant_id, last.application_id, last.id];
+  }
+}
 async function verifyBase(pool: Pick<Pool, "query">, key: Uint8Array) {
   const expected = digests(key),
     rows = (
@@ -109,6 +157,8 @@ export async function provisionPaymentSchema(
       ).rows[0].marker
     ) {
       await client.query(automationMigration());
+      // Only v1 has no automation pause decisions to preserve.
+      await backfillLegacyMerchantRecovery(client, key);
       await client.query(
         "INSERT INTO servinexa_payment_automation_metadata VALUES(true,$1)",
         [automationDigest()],

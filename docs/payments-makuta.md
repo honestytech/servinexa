@@ -89,13 +89,20 @@ Schema v2 adds the durable verification schedule, separate read budgets and
 encrypted callback-discovery inbox. The original v1 SQL, digest, encryption key,
 payment payloads and references are preserved; an existing v1 installation
 requires the explicitly approved additive upgrade before running the new worker.
+The v1-to-v2 provisioner also reads legacy unknown records in batches of at most
+100 and schedules merchant-reference recovery without changing encrypted payment
+bytes or either published SQL digest. This backfill runs only when adding v2;
+re-running provisioning never resets an existing v2 pause or schedule.
 This guide does not authorize deployment or change the accepted enabled features.
 
 ## Payment lifecycle and recovery
 
 Provider input is validated before allocating a payment record or business
 reference. Creation commits an encrypted, audited `unknown` record **before**
-dispatch.
+dispatch. For merchant routes supporting reference lookup, the same committed
+fence schedules a GET-only recovery after 30 seconds, even if the process exits
+before recording the create result. A normal create result brings verification
+forward to five seconds; neither recovery path repeats the financial POST.
 An identical request ID/body only returns that record. A business reference is
 fenced across routes within the tenant/application, preventing a routing change
 from creating a second attempt for the same payment.
@@ -172,12 +179,18 @@ at most 1,000 pending encrypted jobs and one-day completed-job deduplication.
 An orphan lookup also ends after ten failed attempts and can be reactivated
 by a fresh callback. Fresh jobs precede repeated failures; a full inbox rejects
 new work with 503 rather than acknowledging a hint that was not durably stored.
+Callbacks whose original payment route was removed or whose authority changed
+also return retryable 503 without acknowledging or changing the payment.
+Orphan hints require an available native account-bound discovery route; merchant
+routes or replacement authority cannot absorb otherwise unretained hints.
 No automatic read creates an unbounded per-request history table.
 Automatic audits record state transitions and the first repeated-failure pause,
 not every unchanged poll. Explicit customer operations retain their audits.
 
 The VM worker uses SQL leases, fencing, durable backoff and callback-generation
-watermarks. Restarts and duplicate callbacks do not lose work or resend
+watermarks. Indexed, nonlocking due-work probes avoid idle locking transactions;
+claims still recheck authority, quotas and leases inside their transactions.
+Restarts and duplicate callbacks do not lose work or resend
 creation. A callback arriving during a pending read schedules another check.
 Tenant/app, current binding, Sandbox availability and approval are rechecked
 before scoped provider reads; discovery uses separately bounded Servinexa

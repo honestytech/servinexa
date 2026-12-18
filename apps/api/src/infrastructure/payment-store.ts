@@ -390,8 +390,8 @@ export class PostgresPayments implements PaymentStore {
         await client.query(
           `INSERT INTO servinexa_payments
         (tenant_id,application_id,id,connection_id,request_id,request_digest,business_hash,binding,
-         provider_namespace,state,payload,created_at)
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'unknown',$10,$11)`,
+         provider_namespace,state,payload,created_at,auto_check_at)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'unknown',$10,$11,$12)`,
           [
             ...this.keys(scope),
             id,
@@ -403,6 +403,10 @@ export class PostgresPayments implements PaymentStore {
             scope.route.provider.realm,
             this.protection.seal(this.aad(scope, id), record),
             record.view.created_at,
+            scope.route.view.mode === "merchant_api" &&
+            scope.route.provider.findByReference
+              ? record.view.created_at + 30
+              : null,
           ],
         );
         await this.audit(client, scope, id, "payment.create.fenced");
@@ -489,11 +493,10 @@ export class PostgresPayments implements PaymentStore {
           record.view.state === "pending"
             ? Math.min(row.auto_check_at ?? Infinity, this.clock() + 5)
             : record.view.state === "unknown"
-              ? (row.auto_check_at ??
-                (scope.route.view.mode === "merchant_api" &&
+              ? scope.route.view.mode === "merchant_api" &&
                 scope.route.provider.findByReference
-                  ? this.clock() + 5
-                  : null))
+                ? Math.min(row.auto_check_at ?? Infinity, this.clock() + 5)
+                : row.auto_check_at
               : null,
         ],
       );
@@ -747,6 +750,14 @@ export class PostgresPayments implements PaymentStore {
     route: RegisteredPaymentRoute,
   ): Promise<AutomaticPaymentClaim | null> {
     const scope = { route, application_id: route.application_id };
+    const due = await this.pool.query(
+      `SELECT 1 FROM servinexa_payments
+      WHERE tenant_id=$1 AND application_id=$2 AND connection_id=$3 AND binding=$4
+      AND state IN ('unknown','pending') AND auto_check_at<=$5
+      AND (check_claim IS NULL OR check_until<=$5) LIMIT 1`,
+      [...this.keys(scope), route.view.id, route.binding, this.clock()],
+    );
+    if (!due.rows.length) return null;
     return this.transaction(async (client) => {
       if (!(await this.automaticAuthority(client, scope))) return null;
       await client.query(
@@ -922,13 +933,14 @@ export class PostgresPayments implements PaymentStore {
             entry.view.mode === "servinexa_makuta" &&
             entry.provider.lookupReference,
         );
-        if (route)
-          await this.enqueueCallbackLookup(client, route, providerId, routes);
+        if (!route) throw new ControlRejected(503, "PAYMENT_CALLBACK_BUSY");
+        await this.enqueueCallbackLookup(client, route, providerId, routes);
       }
+      if (!routes.some((entry) => entry.view.mode === "servinexa_makuta"))
+        throw new ControlRejected(503, "PAYMENT_CALLBACK_BUSY");
       return;
     }
     const row = rows[0]!;
-    if (reference !== undefined && reference !== row.id) return;
     const route = routes.find(
       (entry) =>
         entry.tenant_id === row.tenant_id &&
@@ -937,13 +949,8 @@ export class PostgresPayments implements PaymentStore {
         entry.view.mode === "servinexa_makuta" &&
         entry.binding === row.binding,
     );
-    if (!route) {
-      await client.query(
-        "UPDATE servinexa_payments SET callback_received=true WHERE tenant_id=$1 AND application_id=$2 AND id=$3",
-        [row.tenant_id, row.application_id, row.id],
-      );
-      return;
-    }
+    if (!route) throw new ControlRejected(503, "PAYMENT_CALLBACK_BUSY");
+    if (reference !== undefined && reference !== row.id) return;
     const scope = { route, application_id: route.application_id };
     const record = this.record(scope, row);
     if (
@@ -1048,6 +1055,12 @@ export class PostgresPayments implements PaymentStore {
     )
       return null;
     const binding = route.provider.binding;
+    const due = await this.pool.query(
+      `SELECT 1 FROM servinexa_payment_callback_jobs WHERE binding=$1 AND completed_at IS NULL
+      AND next_attempt_at<=$2 AND (lease IS NULL OR lease_until<=$2) LIMIT 1`,
+      [binding, this.clock()],
+    );
+    if (!due.rows.length) return null;
     return this.transaction(async (client) => {
       const now = this.clock();
       if (now < route.approved_at || now >= route.view.expires_at) return null;
