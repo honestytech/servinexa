@@ -8,9 +8,10 @@ export class WorkspaceControlClient extends ControlClient {
     path: string,
     data?: unknown,
     method = data === undefined ? "GET" : "POST",
+    signal?: AbortSignal,
   ): Promise<T> {
     try {
-      const result = await super.request<T>(path, data, method);
+      const result = await super.request<T>(path, data, method, signal);
       if (method !== "GET") this.changed();
       return result;
     } catch (error) {

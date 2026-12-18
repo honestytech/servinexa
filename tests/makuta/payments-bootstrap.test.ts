@@ -1,0 +1,210 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { Pool } from "pg";
+import type {
+  ControlIdentity,
+  CreatePayment,
+  PaymentView,
+} from "@servinexa/contracts";
+import type { MakutaConfiguration } from "../../apps/api/src/config/makuta.js";
+import { createPayments } from "../../apps/api/src/bootstrap/payments.js";
+
+const doubles = vi.hoisted(() => ({
+  store: {
+    authorize: vi.fn(),
+    assertDispatch: vi.fn(),
+    page: vi.fn(),
+    claim: vi.fn(),
+    claimCheck: vi.fn(),
+    finishCreate: vi.fn(),
+  },
+  prepare: vi.fn(),
+  create: vi.fn(),
+  verify: vi.fn(),
+}));
+vi.mock("../../apps/api/src/infrastructure/payment-store.js", () => ({
+  PostgresPayments: class {
+    constructor() {
+      return doubles.store;
+    }
+  },
+}));
+vi.mock("../../apps/api/src/infrastructure/makuta-provider.js", () => ({
+  MakutaProvider: class {
+    readonly realm = "makuta.uat";
+    readonly binding = "synthetic-account-authority";
+    readonly prepare = doubles.prepare;
+    readonly create = doubles.create;
+    readonly verify = doubles.verify;
+  },
+}));
+
+const application = "a".repeat(32);
+const connection = "b".repeat(32);
+const payment = "c".repeat(32);
+const actor: ControlIdentity = {
+  actor_id: "synthetic-actor",
+  tenant_id: "synthetic-tenant",
+  role: "admin",
+  development: false,
+  production_allowed: false,
+};
+const input: CreatePayment = {
+  request_id: "d".repeat(32),
+  business_reference: "synthetic-order",
+  operator: "DRC_MPESA",
+  account_number: "243800000001",
+  reason: "Synthetic payment",
+  amount_minor: "100",
+  currency: "USD",
+  minor_unit_exponent: 2,
+  confirmProviderCalls: true,
+};
+const view: PaymentView = {
+  id: payment,
+  mode: "servinexa_makuta",
+  connection_id: connection,
+  business_reference: input.business_reference,
+  provider_reference: "synthetic-provider-reference",
+  provider_transaction_id: "synthetic-provider-id",
+  operator: input.operator,
+  amount_minor: input.amount_minor,
+  currency: input.currency,
+  minor_unit_exponent: input.minor_unit_exponent,
+  state: "pending",
+  checkout_url: null,
+  created_at: 110,
+  checked_at: null,
+  callback_received: false,
+};
+function configuration(
+  accountApprovedAt: number,
+  connectionApprovedAt: number,
+): MakutaConfiguration {
+  return {
+    schema_version: 1,
+    environment: "uat",
+    makuta_account: {
+      servinexa_merchant_reference: "synthetic-merchant",
+      extension: "synthetic-extension",
+      client_id: "synthetic-client",
+      client_secret_file: "/synthetic/unread-secret",
+      private_key_file: "/synthetic/unread-key",
+      credential_revision: "synthetic-revision",
+      auth_addresses: ["8.8.8.8"],
+      gateway_addresses: ["1.1.1.1"],
+      approval_reference: "synthetic-account-approval",
+      approved_at: accountApprovedAt,
+      expires_at: 200,
+      servinexa_merchant_model_confirmed: true,
+    },
+    connections: [
+      {
+        id: connection,
+        name: "Synthetic route",
+        tenant_id: actor.tenant_id!,
+        application_id: application,
+        mode: "servinexa_makuta",
+        operators: [input.operator],
+        currencies: [
+          {
+            code: input.currency,
+            minor_unit_exponent: input.minor_unit_exponent,
+          },
+        ],
+        checkout_origins: ["https://dev-pg.makuta.cash"],
+        approval_reference: "synthetic-route-approval",
+        approved_at: connectionApprovedAt,
+        expires_at: 300,
+        uat_no_real_debit_confirmed: true,
+      },
+    ],
+    callback_addresses: [],
+    callback_proxy_addresses: [],
+  };
+}
+
+describe("native payment approval-window composition", () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    doubles.store.page.mockResolvedValue({
+      items: [view],
+      total: 1,
+      next_cursor: null,
+    });
+    doubles.store.claim.mockResolvedValue({
+      replay: false,
+      record: { input, view },
+    });
+    doubles.store.finishCreate.mockResolvedValue(view);
+    doubles.prepare.mockReturnValue({ body: Buffer.from("{}") });
+    doubles.create.mockResolvedValue({
+      id: view.provider_transaction_id,
+      state: "pending",
+      checkout_url: null,
+    });
+  });
+
+  it.each([
+    { accountApprovedAt: 110, connectionApprovedAt: 100 },
+    { accountApprovedAt: 100, connectionApprovedAt: 110 },
+  ])(
+    "waits for both approvals before claiming: %j",
+    async ({ accountApprovedAt, connectionApprovedAt }) => {
+      let now = 105;
+      const { service } = createPayments(
+        {} as Pool,
+        configuration(accountApprovedAt, connectionApprovedAt),
+        Buffer.alloc(32),
+        () => now,
+        async () => {},
+      );
+      expect(
+        (await service.status(actor, application)).connections,
+      ).toHaveLength(1);
+      expect(
+        (await service.status(actor, application)).connections[0]?.approved_at,
+      ).toBe(110);
+      expect(
+        (await service.page(actor, application, connection)).items,
+      ).toEqual([view]);
+      await expect(
+        service.create(actor, application, connection, input),
+      ).rejects.toMatchObject({
+        status: 403,
+        code: "PAYMENT_ROUTE_NOT_ACTIVE",
+      });
+      await expect(
+        service.verify(actor, application, connection, payment, {
+          request_id: "e".repeat(32),
+          confirmProviderCalls: true,
+        }),
+      ).rejects.toMatchObject({
+        status: 403,
+        code: "PAYMENT_ROUTE_NOT_ACTIVE",
+      });
+      expect(doubles.store.claim).not.toHaveBeenCalled();
+      expect(doubles.store.claimCheck).not.toHaveBeenCalled();
+      expect(doubles.prepare).not.toHaveBeenCalled();
+      expect(doubles.create).not.toHaveBeenCalled();
+      expect(doubles.verify).not.toHaveBeenCalled();
+
+      now = 110;
+      await expect(
+        service.create(actor, application, connection, input),
+      ).resolves.toEqual(view);
+      expect(doubles.store.claim).toHaveBeenCalledOnce();
+      expect(doubles.create).toHaveBeenCalledOnce();
+      expect(doubles.store.claim.mock.calls[0]![0].route.approved_at).toBe(110);
+
+      now = 200;
+      await expect(
+        service.create(actor, application, connection, input),
+      ).rejects.toMatchObject({
+        status: 403,
+        code: "PAYMENT_ROUTE_EXPIRED",
+      });
+      expect(doubles.store.claim).toHaveBeenCalledOnce();
+      expect(doubles.create).toHaveBeenCalledOnce();
+    },
+  );
+});

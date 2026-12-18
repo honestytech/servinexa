@@ -19,6 +19,7 @@ import { verifyProviderSchema } from "./provider-schema.js";
 import { verifyMetaWebhookSchema } from "../infrastructure/meta-webhook-ingress.js";
 import { verifyConfiguredMetaWorkflowSchemas } from "../infrastructure/meta-workflow-schema.js";
 import { verifyProductionActivationSchemas } from "./production-activation-schema.js";
+import { verifyPaymentSchema } from "../infrastructure/payment-schema.js";
 
 async function main() {
   const selected =
@@ -77,6 +78,8 @@ async function main() {
       await verifyMetaWebhookSchema(pool, selected.config.executionKey);
     if (selected.mode === "production" && selected.config.metaWorkflow)
       await verifyConfiguredMetaWorkflowSchemas(pool, selected.config.executionKey, selected.config.metaWorkflow.connections);
+    if (selected.mode === "production" && selected.config.makuta)
+      await verifyPaymentSchema(pool, selected.config.executionKey);
     if (selected.mode === "production")
       await verifyProductionActivationSchemas(pool, selected.config);
     app =
@@ -136,6 +139,8 @@ async function main() {
           await verifyMetaWebhookSchema(pool, selected.config.executionKey);
         if (selected.mode === "production" && selected.config.metaWorkflow)
           await verifyConfiguredMetaWorkflowSchemas(pool, selected.config.executionKey, selected.config.metaWorkflow.connections);
+        if (selected.mode === "production" && selected.config.makuta)
+          await verifyPaymentSchema(pool, selected.config.executionKey);
         if (selected.mode === "production")
           await verifyProductionActivationSchemas(pool, selected.config);
         return {

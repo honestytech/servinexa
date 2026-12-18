@@ -68,8 +68,10 @@ import {
 } from "./google-auth.js";
 import { managedMeta, scopedActivation, type ManagedMetaConfiguration } from "./managed-meta.js";
 import { metaOnboardingConfiguration, type MetaOnboardingConfiguration } from "./meta-onboarding.js";
+import { makuta, type MakutaConfiguration } from "./makuta.js";
 
 export interface ProductionConfig {
+  makuta?: MakutaConfiguration;
   scopedActivation?: true;
   metaOnboarding?: MetaOnboardingConfiguration;
   managedMeta?: ManagedMetaConfiguration;
@@ -167,6 +169,7 @@ export function productionConfig(env: NodeJS.ProcessEnv): ProductionConfig {
   const native = nativeUssd(env);
   const nativeWhatsAppConfig = nativeWhatsApp(env);
   const metaWorkflowConfig = metaWorkflow(env);
+  const makutaConfig = makuta(env);
   const scopedActivationConfig = scopedActivation(env);
   const metaOnboardingConfig = metaOnboardingConfiguration(env);
   const runtimeRetention = loadRuntimeRetentionCatalog(
@@ -292,6 +295,7 @@ export function productionConfig(env: NodeJS.ProcessEnv): ProductionConfig {
     ...(native ? { nativeUssd: native } : {}),
     ...(nativeWhatsAppConfig ? { nativeWhatsApp: nativeWhatsAppConfig } : {}),
     ...(metaWorkflowConfig ? { metaWorkflow: metaWorkflowConfig } : {}),
+    ...(makutaConfig ? { makuta: makutaConfig } : {}),
     ...(runtimeRetention ? { runtimeRetention } : {}),
     ...(policies ? { commercialPolicies: policies } : {}),
     ...(hybridDelivery ? { hybridDelivery } : {}),

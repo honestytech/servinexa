@@ -104,6 +104,7 @@ import MenuEditor from "./menu-editor";
 import PhoneSimulator from "./phone-simulator";
 import IntegrationsEditor from "./integrations-editor";
 import ApiIntegrations from "./api-integrations";
+import Payments from "./payments";
 import ApplicationsActions from "./applications-actions";
 import SandboxHttpIntegrations from "./sandbox-http-integrations";
 import TrustedPreview from "./trusted-preview";
@@ -214,6 +215,7 @@ export default function Dashboard({
     setRealApiOpen(false);
   }, [application?.id]);
   const [settingsDirty, setSettingsDirty] = useState(false);
+  const [paymentActivity, setPaymentActivity] = useState(false);
   const editHistory = useEditHistory<{
     menu: MenuConfig | null;
     experience: ExperienceDocument | null;
@@ -337,7 +339,12 @@ export default function Dashboard({
     apiRequestDirty ||
     draftTitle !== (currentDraft?.title ?? "");
   const unsavedWorkspace =
-    unsavedMenu || settingsDirty || !!proposal || !!instruction || !!question;
+    unsavedMenu ||
+    settingsDirty ||
+    paymentActivity ||
+    !!proposal ||
+    !!instruction ||
+    !!question;
 
   useEffect(() => {
     let active = true;
@@ -473,6 +480,7 @@ export default function Dashboard({
     setQuestion("");
     setDirty(false);
     setSettingsDirty(false);
+    setPaymentActivity(false);
     setDraftId("");
     setDraftTitle("");
     setPublishOpen(false);
@@ -2541,7 +2549,7 @@ export default function Dashboard({
               key={"connections." + application.id}
               active={page === "integrations"}
               environment={environment}
-              apiActions={
+              apiActions={(paymentSurfaceVisible) =>
                 api instanceof ControlWorkspace && experience ? (
                   <section className="api-studio-surface">
                     <ApiIntegrations
@@ -2574,6 +2582,15 @@ export default function Dashboard({
                         />
                       }
                     />
+                    {environment === "sandbox" && (
+                      <Payments
+                        client={api.control}
+                        onActivityChange={setPaymentActivity}
+                        appId={application.id}
+                        admin={identity?.role === "admin" && editable && !busy}
+                        active={paymentSurfaceVisible}
+                      />
+                    )}
                   </section>
                 ) : api instanceof ControlWorkspace ? null : (
                   <IntegrationsEditor

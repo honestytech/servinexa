@@ -228,6 +228,8 @@ try {
         selected.length,
         "tests/postgres/meta-webhook.test.ts",
       );
+    if (process.argv.includes("--payments"))
+      selected.splice(0, selected.length, "tests/postgres/payments.test.ts");
     if (process.argv.includes("--meta-workflow"))
       selected.splice(
         0,
@@ -282,6 +284,7 @@ try {
       !process.argv.includes("--meta-webhook") &&
       !process.argv.includes("--meta-workflow") &&
       !process.argv.includes("--scoped-activation") &&
+      !process.argv.includes("--payments") &&
       !process.argv.includes("--privacy")
     ) {
       const reference = spawnSync(

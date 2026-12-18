@@ -1,0 +1,84 @@
+export const MAKUTA_UAT_CALLBACK_PATH = "/api/v1/webhooks/payments/makuta/uat";
+export const MAKUTA_UAT_RETURN_PATH = "/payments/makuta/uat/return";
+
+export interface PaymentAmount {
+  amount_minor: string;
+  currency: string;
+  minor_unit_exponent: number;
+}
+export interface CreatePayment extends PaymentAmount {
+  request_id: string;
+  retry_of?: string;
+  business_reference: string;
+  operator: string;
+  account_number: string;
+  reason: string;
+  email?: string;
+  confirmProviderCalls: true;
+}
+export function isPaymentPhoneNumber(value: unknown): value is string {
+  if (
+    typeof value !== "string" ||
+    !/^\+?[1-9][0-9]{7,14}$(?![\s\S])/.test(value)
+  )
+    return false;
+  const digits = value.replace(/^\+/, "");
+  if (digits.length < 13) return true;
+  // A leading "+" must not let ambiguous card-like input bypass the no-PAN boundary.
+  let checksum = 0;
+  for (
+    let index = digits.length - 1, double = false;
+    index >= 0;
+    index--, double = !double
+  ) {
+    let digit = Number(digits[index]);
+    if (double) {
+      digit *= 2;
+      if (digit > 9) digit -= 9;
+    }
+    checksum += digit;
+  }
+  return checksum % 10 !== 0;
+}
+export type PaymentState =
+  "unknown" | "not_sent" | "pending" | "paid" | "failed";
+export interface PaymentView extends PaymentAmount {
+  id: string;
+  request_id?: string;
+  mode: "servinexa_makuta" | "merchant_api";
+  connection_id: string;
+  business_reference: string;
+  provider_reference: string;
+  provider_transaction_id: string | null;
+  operator: string;
+  state: PaymentState;
+  retry_eligible?: boolean;
+  checkout_url: string | null;
+  created_at: number;
+  checked_at: number | null;
+  callback_received: boolean;
+}
+export interface PaymentConnectionView {
+  id: string;
+  name: string;
+  environment: "uat";
+  mode: "servinexa_makuta" | "merchant_api";
+  operators: string[];
+  currencies: { code: string; minor_unit_exponent: number }[];
+  approved_at?: number;
+  expires_at: number;
+}
+export interface PaymentStatus {
+  enabled: boolean;
+  connections: PaymentConnectionView[];
+}
+export interface PaymentPage {
+  items: PaymentView[];
+  total: number;
+  next_cursor: string | null;
+}
+export interface VerifyPayment {
+  confirmProviderCalls: true;
+  request_id: string;
+  provider_transaction_id?: string;
+}

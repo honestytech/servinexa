@@ -34,6 +34,29 @@ export const frenchMessages: Record<string, string> = {
   "API connections could not be checked. Verify them in Applications & Actions.":
     "Les connexions API n’ont pas pu être vérifiées. Vérifiez-les dans Applications et actions.",
   ...scopedProductionFrench,
+  "UAT payment retry requested (previous request not sent)":
+    "Nouvel essai de paiement UAT demandé (demande précédente non envoyée)",
+  "UAT payment request recorded": "Demande de paiement UAT enregistrée",
+  "UAT payment outcome uncertain — awaiting automatic confirmation":
+    "Résultat du paiement UAT incertain — en attente de confirmation automatique",
+  "UAT payment request not sent": "Demande de paiement UAT non envoyée",
+  "UAT payment pending": "Paiement UAT en attente",
+  "UAT payment verification requested": "Vérification du paiement UAT demandée",
+  "Automatic UAT payment status check requested":
+    "Contrôle automatique du statut du paiement UAT demandé",
+  "Automatic UAT payment checks paused after unavailable reads — a matching provider callback resumes them automatically":
+    "Contrôles automatiques du paiement UAT suspendus après des lectures indisponibles — une notification correspondante du prestataire les relance automatiquement",
+  "Automatic UAT payment checks paused or slowed — recovery follows the connection policy: scheduled merchant API checks or matching provider callbacks":
+    "Contrôles automatiques du paiement UAT suspendus ou espacés — la reprise suit la politique de connexion : contrôles planifiés de l’API du marchand ou notifications correspondantes du prestataire",
+  "UAT payment callback received — provider confirmation still required":
+    "Notification de paiement UAT reçue — confirmation du prestataire toujours nécessaire",
+  "UAT payment verification: paid (test only)":
+    "Vérification du paiement UAT : payé (test uniquement)",
+  "UAT payment verification: pending":
+    "Vérification du paiement UAT : en attente",
+  "UAT payment verification: failed": "Vérification du paiement UAT : échec",
+  "UAT payment verification unavailable — outcome unconfirmed":
+    "Vérification du paiement UAT indisponible — résultat non confirmé",
   "Continue with email": "Continuer avec une adresse e-mail",
   "Email sign-in": "Connexion par e-mail",
   "Email address": "Adresse e-mail",
@@ -75,12 +98,14 @@ export const frenchMessages: Record<string, string> = {
     "Ajoutez une autre étape de fin avant de choisir un type avec des routes.",
   "Configure an API capability to use an API action.":
     "Configurez une capacité API pour utiliser une action API.",
-  "Native USSD · release candidate": "USSD natif · candidat à la mise en production",
+  "Native USSD · release candidate":
+    "USSD natif · candidat à la mise en production",
   "Create a binding candidate for this immutable publication. Operator approval, provider configuration and commercial admission are required before carrier execution. This does not allocate a shortcode.":
     "Créez une association candidate pour cette publication immuable. L’approbation de l’opérateur, la configuration du fournisseur et l’admission commerciale sont requises avant toute exécution via l’opérateur télécom. Aucun code court n’est attribué.",
   "Published version {0}": "Version publiée {0}",
   "Carrier service key": "Clé de service de l’opérateur télécom",
-  "Create USSD release candidate": "Créer un candidat USSD à la mise en production",
+  "Create USSD release candidate":
+    "Créer un candidat USSD à la mise en production",
   "Release candidate saved · not execution approval":
     "Candidat enregistré · ne vaut pas autorisation d’exécution",
   "Binding ID": "Identifiant de l’association",
@@ -146,7 +171,8 @@ export const frenchMessages: Record<string, string> = {
   "Promote an immutable sandbox version from Versions / Audit to create a production draft.":
     "Promouvez une version immuable du bac à sable depuis Versions / Audit pour créer un brouillon de production.",
   "Sandbox workspace": "Espace de travail en bac à sable",
-  "Build and test before going live": "Créez et testez avant la mise en service",
+  "Build and test before going live":
+    "Créez et testez avant la mise en service",
   "Open phone simulator": "Ouvrir le simulateur téléphonique",
   "Promote to production": "Promouvoir en production",
   "Promote to production: version {0}":
@@ -520,7 +546,8 @@ export const frenchMessages: Record<string, string> = {
     "La discussion Web est occupée. Réessayez dans quelques instants.",
   "Loading...": "Chargement...",
   "Checking your session...": "Vérification de votre session...",
-  "Your session could not be restored.": "Votre session n’a pas pu être rétablie.",
+  "Your session could not be restored.":
+    "Votre session n’a pas pu être rétablie.",
   Reason: "Motif",
   None: "Aucune",
   "Version {0}": "Version {0}",

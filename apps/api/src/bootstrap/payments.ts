@@ -1,0 +1,74 @@
+import type { Pool, PoolClient } from "pg";
+import { digest, type ControlIdentity } from "@servinexa/contracts";
+import {
+  PaymentService,
+  type RegisteredPaymentRoute,
+} from "../application/payment-service.js";
+import type { MakutaConfiguration } from "../config/makuta.js";
+import { MakutaProvider } from "../infrastructure/makuta-provider.js";
+import { MerchantPaymentProvider } from "../infrastructure/merchant-payment-provider.js";
+import { PostgresPayments } from "../infrastructure/payment-store.js";
+import type { PaymentCallbacks } from "../http/payments.js";
+import { PaymentAutomation } from "../application/payment-automation.js";
+
+export function createPayments(
+  pool: Pool,
+  configuration: MakutaConfiguration,
+  key: Uint8Array,
+  clock: () => number,
+  revalidate: (actor: ControlIdentity, client: PoolClient) => Promise<void>,
+) {
+  const store = new PostgresPayments(pool, key, clock, revalidate);
+  const routes: RegisteredPaymentRoute[] = configuration.connections.map(
+    (connection) => {
+      const provider =
+        connection.mode === "servinexa_makuta"
+          ? new MakutaProvider(configuration.makuta_account!, connection, clock)
+          : new MerchantPaymentProvider(connection, clock);
+      return {
+        tenant_id: connection.tenant_id,
+        application_id: connection.application_id,
+        approved_at: Math.max(
+          connection.approved_at,
+          connection.mode === "servinexa_makuta"
+            ? configuration.makuta_account!.approved_at
+            : connection.approved_at,
+        ),
+        binding: digest([
+          provider.binding,
+          connection.tenant_id,
+          connection.application_id,
+          connection.id,
+          connection.mode,
+        ]),
+        provider,
+        view: {
+          id: connection.id,
+          name: connection.name,
+          environment: "uat",
+          mode: connection.mode,
+          operators: [...connection.operators],
+          currencies: structuredClone(connection.currencies),
+          expires_at: Math.min(
+            connection.expires_at,
+            connection.mode === "servinexa_makuta"
+              ? configuration.makuta_account!.expires_at
+              : connection.expires_at,
+          ),
+        },
+      };
+    },
+  );
+  const callbacks: PaymentCallbacks = {
+    addresses: configuration.makuta_account
+      ? [...configuration.callback_addresses]
+      : [],
+    proxy_addresses: [...configuration.callback_proxy_addresses],
+    record: (id, reference) => store.callback(id, routes, reference),
+  };
+  return {
+    service: new PaymentService(store, routes, clock),
+    callbacks,
+    worker: new PaymentAutomation(store, routes, clock),
+  };
+}

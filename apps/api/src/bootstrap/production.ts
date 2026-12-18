@@ -1,4 +1,6 @@
 import { createHmac } from "node:crypto";
+import { createPayments } from "./payments.js";
+import { verifyPaymentSchema } from "../infrastructure/payment-schema.js";
 import {
   WhatsAppReview,
   ConfirmedReview,
@@ -424,7 +426,11 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
         clock,
       })
     : undefined;
+  const payments = config.makuta
+    ? createPayments(pool, config.makuta, config.executionKey, clock, (actor, client) => identity.revalidate(actor, client))
+    : undefined;
   const app = createApp(control, {
+    ...(payments ? { payments: payments.service, paymentCallbacks: payments.callbacks } : {}),
     ...(config.metaWorkflow || activation?.managed || activation?.onboarding ? {
       metaCommerce: new MetaCommerce(pool, config.metaWorkflow ?? {schema_version:1,connections:[]}, config.executionKey,
         (actor, client) => identity.revalidate(actor, client), clock,
@@ -600,6 +606,29 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
     ...(commercialOnboarding ? { commercialOnboarding } : {}),
   });
   app.addHook("onReady", () => verifyProductionActivationSchemas(pool, config));
+  if (payments) {
+    let timer: ReturnType<typeof setInterval> | undefined;
+    let cycle: Promise<unknown> | undefined;
+    app.addHook("onReady", async () => {
+      await verifyPaymentSchema(pool, config.executionKey);
+      timer = setInterval(() => {
+        if (cycle) return;
+        cycle = payments.worker
+          .runOnce()
+          .catch(() =>
+            console.error("Payment verification worker failed; durable work retained"),
+          )
+          .finally(() => {
+            cycle = undefined;
+          });
+      }, 2000);
+      timer.unref();
+    });
+    app.addHook("onClose", async () => {
+      if (timer) clearInterval(timer);
+      await cycle;
+    });
+  }
   if (config.sandboxHttp)
     app.addHook("onReady", () =>
       verifySandboxHttpSchema(pool, config.sandboxHttp!.key),

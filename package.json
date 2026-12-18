@@ -8,9 +8,10 @@
   },
   "scripts": {
     "typecheck": "pnpm build && pnpm --filter './packages/*' --filter @servinexa/api -r typecheck && tsc --noEmit",
-    "lint": "eslint apps/api packages tests/equivalence tests/postgres tests/http tests/control tests/scale scripts/*.ts --max-warnings 0",
+    "lint": "eslint apps/api packages tests/equivalence tests/postgres tests/http tests/makuta tests/control tests/scale scripts/*.ts --max-warnings 0",
     "test": "pnpm build && vitest run && node --test tests/hybrid/*.test.ts",
     "test:postgres": "pnpm build && node tests/postgres/run.ts",
+    "test:payments": "pnpm build && vitest run tests/makuta tests/http/payments.test.ts && node tests/postgres/run.ts --payments",
     "test:scale": "pnpm build && node --test tests/scale/fixture.test.ts && node tests/postgres/run.ts --scale",
     "test:hybrid": "pnpm build && node --test tests/hybrid/*.test.ts",
     "runtime:package": "pnpm build && node scripts/hybrid/package.ts",
