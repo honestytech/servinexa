@@ -837,7 +837,7 @@ describe("owned durable payment journal", () => {
       ).rows.map((row) => JSON.parse(row.document));
       expect(actions).toContainEqual(
         expect.objectContaining({
-          action: "payment.verify.automatic_requested",
+          action: "payment.verify." + state,
           actor_id: "system:payments",
         }),
       );
@@ -970,6 +970,185 @@ describe("owned durable payment journal", () => {
       expect(provider.create).toHaveBeenCalledTimes(1);
     },
   );
+  it("audits automatic transitions rather than every unchanged read, while retaining explicit-operation audits", async () => {
+    const payment = await service.create(developer(), app, connection, input());
+    const count = async () =>
+      Number(
+        (await pool.query("SELECT count(*) n FROM studio_audit")).rows[0].n,
+      );
+    const before = await count();
+    vi.mocked(provider.verify).mockImplementation(
+      async (transaction, _input, _reference, authorize) => {
+        await authorize();
+        return { id: transaction, state: "pending", checkout_url: null };
+      },
+    );
+    for (let attempt = 0; attempt < 3; attempt++) {
+      now = Number(
+        (await pool.query("SELECT auto_check_at FROM servinexa_payments"))
+          .rows[0].auto_check_at,
+      );
+      expect(await worker().runOnce()).toBe(true);
+    }
+    expect(await count()).toBe(before);
+    await service.verify(developer(), app, connection, payment.id, {
+      request_id: id(),
+      confirmProviderCalls: true,
+    });
+    expect(await count()).toBe(before + 2);
+  });
+  it.each(["poll_cap", "failure_pause"] as const)(
+    "automatically recovers merchant status through daily reads after %s without another financial POST",
+    async (reason) => {
+      route.view.mode = "merchant_api";
+      route.view.expires_at = now + 3 * 86400;
+      await service.create(developer(), app, connection, input());
+      await pool.query(
+        "UPDATE servinexa_payments SET auto_poll_count=$1,auto_failures=$2",
+        [reason === "poll_cap" ? 23 : 0, reason === "failure_pause" ? 9 : 0],
+      );
+      vi.mocked(provider.verify).mockImplementationOnce(
+        async (transaction, _input, _reference, authorize) => {
+          await authorize();
+          if (reason === "failure_pause")
+            throw new Error("synthetic merchant outage");
+          return { id: transaction, state: "pending", checkout_url: null };
+        },
+      );
+      now += 5;
+      expect(await worker().runOnce()).toBe(true);
+      expect(
+        Number(
+          (await pool.query("SELECT auto_check_at FROM servinexa_payments"))
+            .rows[0].auto_check_at,
+        ),
+      ).toBe(now + 86400);
+      now += 86399;
+      expect(await worker().runOnce()).toBe(false);
+      now += 1;
+      expect(await worker().runOnce()).toBe(true);
+      expect(
+        (await pool.query("SELECT state FROM servinexa_payments")).rows[0]
+          .state,
+      ).toBe("paid");
+      expect(provider.create).toHaveBeenCalledTimes(1);
+    },
+  );
+  it("bounds merchant maintenance reads separately without consuming normal read capacity for throttled probes", async () => {
+    route.view.mode = "merchant_api";
+    route.view.expires_at = now + 3 * 86400;
+    for (let index = 0; index < 3; index++)
+      await service.create(developer(), app, connection, input());
+    await pool.query(
+      "UPDATE servinexa_payments SET auto_poll_count=24,auto_check_at=$1",
+      [now],
+    );
+    vi.mocked(provider.verify).mockImplementation(
+      async (transaction, _input, _reference, authorize) => {
+        await authorize();
+        return { id: transaction, state: "pending", checkout_url: null };
+      },
+    );
+    expect(await worker().runOnce()).toBe(true);
+    expect(await worker().runOnce()).toBe(true);
+    expect(await worker().runOnce()).toBe(false);
+    expect(
+      (await pool.query("SELECT day_count FROM servinexa_payment_auto_budgets"))
+        .rows[0].day_count,
+    ).toBe(2);
+    expect(
+      (
+        await pool.query(
+          "SELECT day_count FROM servinexa_payment_callback_budgets",
+        )
+      ).rows[0].day_count,
+    ).toBe(2);
+    now += 60;
+    expect(await worker().runOnce()).toBe(true);
+    expect(provider.verify).toHaveBeenCalledTimes(3);
+    expect(provider.create).toHaveBeenCalledTimes(3);
+  });
+  it("recovers an unknown merchant creation by reference without replaying its financial POST", async () => {
+    route.view.mode = "merchant_api";
+    vi.mocked(provider.create).mockRejectedValueOnce(
+      new Error("synthetic lost merchant response"),
+    );
+    provider.findByReference = vi.fn<
+      NonNullable<PaymentProvider["findByReference"]>
+    >(async (_input, _reference, authorize) => {
+      await authorize();
+      return {
+        id: "synthetic-merchant-recovered",
+        state: "pending",
+        checkout_url: null,
+      };
+    });
+    const payment = await service.create(developer(), app, connection, input());
+    expect(payment.state).toBe("unknown");
+    now += 5;
+    expect(await worker().runOnce()).toBe(true);
+    expect(provider.findByReference).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ amount_minor: payment.amount_minor }),
+      payment.provider_reference,
+      expect.any(Function),
+    );
+    expect(provider.verify).not.toHaveBeenCalled();
+    now = Number(
+      (await pool.query("SELECT auto_check_at FROM servinexa_payments")).rows[0]
+        .auto_check_at,
+    );
+    expect(await worker().runOnce()).toBe(true);
+    expect(
+      (await service.page(developer(), app, connection)).items[0],
+    ).toMatchObject({
+      id: payment.id,
+      provider_transaction_id: "synthetic-merchant-recovered",
+      state: "paid",
+    });
+    expect(provider.create).toHaveBeenCalledTimes(1);
+  });
+  it("preserves fresh merchant reads when daily maintenance capacity is exhausted", async () => {
+    route.view.mode = "merchant_api";
+    route.view.expires_at = now + 3 * 86400;
+    await service.create(developer(), app, connection, input());
+    await pool.query(
+      "UPDATE servinexa_payments SET auto_poll_count=24,auto_check_at=$1",
+      [now],
+    );
+    vi.mocked(provider.verify).mockImplementation(
+      async (transaction, _input, _reference, authorize) => {
+        await authorize();
+        return { id: transaction, state: "pending", checkout_url: null };
+      },
+    );
+    expect(await worker().runOnce()).toBe(true);
+    await pool.query(
+      "UPDATE servinexa_payment_callback_budgets SET day_count=20",
+    );
+    await pool.query("UPDATE servinexa_payments SET auto_check_at=$1", [now]);
+    const fresh = await service.create(developer(), app, connection, input());
+    now += 5;
+    expect(await worker().runOnce()).toBe(true);
+    expect(provider.verify).toHaveBeenLastCalledWith(
+      fresh.provider_transaction_id,
+      expect.any(Object),
+      fresh.provider_reference,
+      expect.any(Function),
+    );
+    expect(await worker().runOnce()).toBe(false);
+    expect(
+      (await pool.query("SELECT day_count FROM servinexa_payment_auto_budgets"))
+        .rows[0].day_count,
+    ).toBe(2);
+    expect(
+      (
+        await pool.query(
+          "SELECT auto_check_at FROM servinexa_payments WHERE id<>$1",
+          [fresh.id],
+        )
+      ).rows[0].auto_check_at,
+    ).toBe(86400);
+  });
   it("automatically checks known transactions when callbacks are lost", async () => {
     const payment = await service.create(developer(), app, connection, input());
     expect(await worker().runOnce()).toBe(false);

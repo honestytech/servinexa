@@ -43,7 +43,8 @@ An operator prepares a separate protected configuration matching
   ID, friendly name, mode, allowed operators, currency exponents, checkout
   origins and dated approval reference;
 - `callback_addresses`: confirmed MAKUTA public IPv4 sources, empty until known;
-- `callback_proxy_addresses`: explicitly trusted local proxy peers, otherwise empty.
+- `callback_proxy_addresses`: explicitly approved exact loopback or private IPv4
+  proxy peers, otherwise empty; never a subnet or a blanket private-network trust.
 
 Native account fields include the merchant reference, extension, OAuth client ID,
 absolute secret-file and PKCS#8 key-file paths, credential revision, separate
@@ -59,6 +60,8 @@ Each route requires `uat_no_real_debit_confirmed: true`; native accounts require
 backed by actual provider confirmation, not flags to set speculatively.
 Approvals expire within 30 days. Expired or future approval windows block
 provider calls, not API startup or access to existing payment history.
+Status exposes the effective approval start as well as expiry. A future route
+returns `PAYMENT_ROUTE_NOT_ACTIVE`, distinct from an expired approval.
 Allowed operators must individually support the requested **DEDUCT** fee
 arrangement. Do not approve OTP, QR or terminal
 methods that require a customer interaction this integration does not implement.
@@ -158,12 +161,20 @@ after polling stops or explicit verification reaches its lifetime cap.
 Ten consecutive unavailable reads pause that callback generation without
 claiming a payment result; a fresh provider callback automatically reactivates
 verification. This prevents permanently invalid hints from monopolizing reads.
+Merchant API routes have no MAKUTA callback wake-up. After either bound they
+instead perform at most one recovery GET per payment per day. Maintenance probes
+have a separate 2/minute, 20/day application allowance within the overall
+automatic-read budget; fresh reads take priority. Counters reuse the published
+durable read-budget table with domain-separated application keys, without
+rewriting migration bytes. Successful terminal verification ends recovery.
 Orphan callback discovery has its own account-bound 10/minute, 100/day budget,
 at most 1,000 pending encrypted jobs and one-day completed-job deduplication.
 An orphan lookup also ends after ten failed attempts and can be reactivated
 by a fresh callback. Fresh jobs precede repeated failures; a full inbox rejects
 new work with 503 rather than acknowledging a hint that was not durably stored.
 No automatic read creates an unbounded per-request history table.
+Automatic audits record state transitions and the first repeated-failure pause,
+not every unchanged poll. Explicit customer operations retain their audits.
 
 The VM worker uses SQL leases, fencing, durable backoff and callback-generation
 watermarks. Restarts and duplicate callbacks do not lose work or resend
@@ -219,7 +230,12 @@ bypass it. Card details belong exclusively in approved provider-hosted checkout.
 The merchant API must preserve `reference` and prevent duplicate financial
 creation for it; Servinexa still never automatically repeats an unknown write.
 Authenticated `GET {endpoint}/{encoded-transaction-id}` verifies a known
-transaction independently. Both responses use:
+transaction independently. The merchant also implements read-only
+`GET {endpoint}/by-reference/{encoded-server-reference}` using the same bearer
+credential and response contract. This recovers a lost creation response
+without another financial POST; amount, currency, reference and fees are still
+independently validated. A missing/unavailable lookup remains unknown and uses
+the same bounded backoff/daily recovery, never a creation retry. Responses use:
 
 ```json
 {
@@ -265,6 +281,8 @@ The callback URL shared with MAKUTA remains exactly
 The route is registered only with approved source addresses. It acknowledges
 only after recording a durable bounded hint/inbox item, never marks a payment
 paid from callback fields, and performs no provider call in the HTTP handler.
+Rejected sources return 403, malformed transaction IDs/bodies return 422 and a
+failed durable handoff is not acknowledged as delivered.
 The worker performs independent verification automatically afterward.
 The agreed URL is not evidence that the route has been deployed or activated;
 live changes still require explicit deployment approval and readiness checks.
@@ -272,6 +290,12 @@ Default `X-Forwarded-For` is ignored. Behind an explicitly trusted local proxy,
 the proxy must **overwrite**, not append/preserve, the dedicated
 `X-Servinexa-Payment-Source-IP` header with the original socket source.
 Without that separately approved proxy configuration callbacks are not processed.
+In the accepted host-Nginx/Docker installation, the API normally sees an exact
+Docker bridge peer rather than host loopback. Approve the actual observed peer
+in `callback_proxy_addresses`; do not guess an address or allow its whole subnet.
+Keep the provider's public source IPs separately allowlisted and overwrite
+`X-Servinexa-Payment-Source-IP` from Nginx's `$remote_addr`, never from a caller's
+forwarded header. This is optional activation guidance, not a live proxy change.
 
 External qualification still includes endpoint/environment agreement, a joint
 signature example, account/settlement acceptance, method-specific DEDUCT terms,

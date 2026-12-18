@@ -10,7 +10,7 @@ export interface AutomaticPaymentClaim {
   scope: PaymentContext;
   record: PaymentRecord;
   request_id: string;
-  provider_id: string;
+  provider_id: string | null;
   callback_generation: string;
 }
 export interface AutomaticCallbackClaim {
@@ -84,12 +84,19 @@ export class PaymentAutomation {
       if (!claim) continue;
       let result: ProviderPayment | null = null;
       try {
-        result = await route.provider.verify(
-          claim.provider_id,
-          claim.record.input,
-          claim.record.view.provider_reference,
-          () => this.journal.assertAutomaticDispatch(claim),
-        );
+        const authorize = () => this.journal.assertAutomaticDispatch(claim);
+        result = claim.provider_id
+          ? await route.provider.verify(
+              claim.provider_id,
+              claim.record.input,
+              claim.record.view.provider_reference,
+              authorize,
+            )
+          : await route.provider.findByReference!(
+              claim.record.input,
+              claim.record.view.provider_reference,
+              authorize,
+            );
       } catch {
         // Failed reads cannot establish or reverse a payment.
       }

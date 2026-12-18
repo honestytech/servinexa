@@ -65,6 +65,7 @@ export interface PaymentConnectionView {
   mode: "servinexa_makuta" | "merchant_api";
   operators: string[];
   currencies: { code: string; minor_unit_exponent: number }[];
+  approved_at?: number;
   expires_at: number;
 }
 export interface PaymentStatus {

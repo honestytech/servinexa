@@ -131,6 +131,36 @@ describe("merchant-owned API payment route", () => {
       /never-return|private-provider|credential|account_number/,
     );
   });
+  it("recovers a lost creation through authenticated reference GET and validates immutable payment facts", async () => {
+    const request = vi.fn<PinnedTransport["request"]>(async () => reply());
+    const authorize = vi.fn(async () => {});
+    const provider = new MerchantPaymentProvider(route, () => 1100, {
+      request,
+    });
+    expect(
+      await provider.findByReference(input(), "reference", authorize),
+    ).toMatchObject({
+      id: "merchant-txn",
+      state: "paid",
+    });
+    expect(request.mock.calls[0]?.[1]).toMatchObject({
+      method: "GET",
+      url: "https://merchant.example/api/payments/by-reference/reference",
+      headers: { authorization: "Bearer synthetic-merchant-bearer-credential" },
+    });
+    expect(authorize).toHaveBeenCalledOnce();
+    request.mockResolvedValueOnce(reply({ reference: "another-reference" }));
+    await expect(
+      provider.findByReference(input(), "reference", authorize),
+    ).rejects.toThrow();
+    request.mockClear();
+    await expect(
+      provider.findByReference(input(), "reference", async () => {
+        throw new Error("synthetic revoked authority");
+      }),
+    ).rejects.toThrow();
+    expect(request).not.toHaveBeenCalled();
+  });
   it.each([
     { reference: "other" },
     { currency: "USD" },
@@ -354,6 +384,36 @@ describe("disabled-by-default, operator-approved UAT configuration", () => {
     chmodSync(route.bearer_secret_file, 0o600);
     chmodSync(directory, 0o755);
     expect(() => protectedPaymentFile(route.bearer_secret_file)).toThrow();
+  });
+  it("allows only explicitly listed loopback or exact private IPv4 callback proxy peers", () => {
+    for (const peer of [
+      "127.0.0.1",
+      "::1",
+      "172.17.0.1",
+      "10.0.0.1",
+      "192.168.1.1",
+    ])
+      expect(
+        makutaConfiguration({
+          ...configuration(),
+          callback_proxy_addresses: [peer],
+        }).callback_proxy_addresses,
+      ).toEqual([peer]);
+    for (const peer of [
+      "8.8.8.8",
+      "0.0.0.0",
+      "172.15.0.1",
+      "172.32.0.1",
+      "172.17.0.0/16",
+      "localhost",
+      "fd00::1",
+    ])
+      expect(() =>
+        makutaConfiguration({
+          ...configuration(),
+          callback_proxy_addresses: [peer],
+        }),
+      ).toThrow();
   });
 });
 describe("generic exact monetary inputs", () => {

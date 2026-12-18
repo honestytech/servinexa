@@ -162,20 +162,26 @@ describe("native payment approval-window composition", () => {
         (await service.status(actor, application)).connections,
       ).toHaveLength(1);
       expect(
+        (await service.status(actor, application)).connections[0]?.approved_at,
+      ).toBe(110);
+      expect(
         (await service.page(actor, application, connection)).items,
       ).toEqual([view]);
       await expect(
         service.create(actor, application, connection, input),
       ).rejects.toMatchObject({
         status: 403,
-        code: "PAYMENT_ROUTE_EXPIRED",
+        code: "PAYMENT_ROUTE_NOT_ACTIVE",
       });
       await expect(
         service.verify(actor, application, connection, payment, {
           request_id: "e".repeat(32),
           confirmProviderCalls: true,
         }),
-      ).rejects.toMatchObject({ status: 403, code: "PAYMENT_ROUTE_EXPIRED" });
+      ).rejects.toMatchObject({
+        status: 403,
+        code: "PAYMENT_ROUTE_NOT_ACTIVE",
+      });
       expect(doubles.store.claim).not.toHaveBeenCalled();
       expect(doubles.store.claimCheck).not.toHaveBeenCalled();
       expect(doubles.prepare).not.toHaveBeenCalled();

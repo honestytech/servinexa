@@ -103,10 +103,14 @@ export class MerchantPaymentProvider implements PaymentProvider {
     method: "POST" | "GET",
     id?: string,
     body: Uint8Array = Buffer.alloc(0),
+    lookup: "transaction" | "reference" = "transaction",
   ) {
     const url =
       this.#connection.endpoint +
-      (id === undefined ? "" : "/" + encodeURIComponent(id));
+      (id === undefined
+        ? ""
+        : (lookup === "reference" ? "/by-reference/" : "/") +
+          encodeURIComponent(id));
     try {
       this.approved();
       if (id !== undefined && !paymentOpaque(id))
@@ -211,5 +215,17 @@ export class MerchantPaymentProvider implements PaymentProvider {
     if (result.id !== id)
       throw new Error("Merchant transaction does not match");
     return result;
+  }
+  async findByReference(
+    input: PaymentAmount,
+    reference: string,
+    authorize: () => Promise<void>,
+  ) {
+    await authorize();
+    return this.result(
+      await this.request("GET", reference, Buffer.alloc(0), "reference"),
+      input,
+      reference,
+    );
   }
 }

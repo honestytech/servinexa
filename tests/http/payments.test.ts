@@ -172,12 +172,16 @@ describe("authenticated UAT payment HTTP composition", () => {
         status: "TS",
         message: "do-not-store-this",
       };
-      await app.inject({
-        method: "POST",
-        url: MAKUTA_UAT_CALLBACK_PATH,
-        payload,
-        headers: { "x-forwarded-for": "8.8.8.8" },
-      });
+      expect(
+        (
+          await app.inject({
+            method: "POST",
+            url: MAKUTA_UAT_CALLBACK_PATH,
+            payload,
+            headers: { "x-forwarded-for": "8.8.8.8" },
+          })
+        ).statusCode,
+      ).toBe(403);
       expect(record).not.toHaveBeenCalled();
       await app.inject({
         method: "POST",
@@ -201,6 +205,66 @@ describe("authenticated UAT payment HTTP composition", () => {
           })
         ).body,
       ).toContain("ne confirme pas");
+    } finally {
+      await app.close();
+    }
+  });
+  it("accepts only the exact approved Docker proxy and overwritten provider source", async () => {
+    const record = vi.fn(async () => {});
+    const app = createApp(control, {
+      payments: {} as PaymentService,
+      paymentCallbacks: {
+        addresses: ["8.8.8.8"],
+        proxy_addresses: ["172.17.0.1"],
+        record,
+      },
+    });
+    const callback = (peer: string, header: string) =>
+      app.inject({
+        method: "POST",
+        url: MAKUTA_UAT_CALLBACK_PATH,
+        remoteAddress: peer,
+        headers: { "x-servinexa-payment-source-ip": header },
+        payload: { txnId: "synthetic-txn" },
+      });
+    try {
+      expect((await callback("172.17.0.2", "8.8.8.8")).statusCode).toBe(403);
+      expect((await callback("172.17.0.1", "8.8.4.4")).statusCode).toBe(403);
+      expect((await callback("172.17.0.1", "8.8.8.8")).statusCode).toBe(200);
+      expect(record).toHaveBeenCalledExactlyOnceWith("synthetic-txn");
+    } finally {
+      await app.close();
+    }
+  });
+  it("rejects malformed callback bodies instead of falsely acknowledging delivery", async () => {
+    const record = vi.fn(async () => {});
+    const app = createApp(control, {
+      payments: {} as PaymentService,
+      paymentCallbacks: {
+        addresses: ["8.8.8.8"],
+        proxy_addresses: ["127.0.0.1"],
+        record,
+      },
+    });
+    try {
+      for (const payload of [
+        {},
+        { txnId: "" },
+        { txnId: "bad\n" },
+        { txnId: 123 },
+        [],
+      ])
+        expect(
+          (
+            await app.inject({
+              method: "POST",
+              url: MAKUTA_UAT_CALLBACK_PATH,
+              headers: { "x-servinexa-payment-source-ip": "8.8.8.8" },
+              payload,
+            })
+          ).statusCode,
+        ).toBe(422);
+      expect(record).not.toHaveBeenCalled();
     } finally {
       await app.close();
     }

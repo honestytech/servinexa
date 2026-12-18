@@ -90,7 +90,10 @@ export class PaymentService {
       enabled: true,
       connections: this.routes
         .filter((r) => r.tenant_id === tenant && r.application_id === app)
-        .map((r) => structuredClone(r.view)),
+        .map((r) => ({
+          ...structuredClone(r.view),
+          approved_at: r.approved_at,
+        })),
     };
   }
   private scope(
@@ -109,11 +112,9 @@ export class PaymentService {
         r.view.id === connection,
     );
     if (!route) throw new ControlRejected(404, "NOT_FOUND");
-    if (
-      write &&
-      (this.clock() < route.approved_at ||
-        this.clock() >= route.view.expires_at)
-    )
+    if (write && this.clock() < route.approved_at)
+      throw new ControlRejected(403, "PAYMENT_ROUTE_NOT_ACTIVE");
+    if (write && this.clock() >= route.view.expires_at)
       throw new ControlRejected(403, "PAYMENT_ROUTE_EXPIRED");
     return { actor, application_id: app, route };
   }

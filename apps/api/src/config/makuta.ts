@@ -8,6 +8,7 @@ import {
   statSync,
 } from "node:fs";
 import { dirname, isAbsolute } from "node:path";
+import { isIP } from "node:net";
 import { parseJson } from "@servinexa/contracts";
 import {
   paymentId,
@@ -136,9 +137,16 @@ export function makutaConfiguration(source: unknown): MakutaConfiguration {
       addresses: config.callback_addresses,
     });
   if (
-    !config.callback_proxy_addresses.every((ip) =>
-      ["127.0.0.1", "::1"].includes(ip),
-    )
+    !config.callback_proxy_addresses.every((ip) => {
+      if (ip === "127.0.0.1" || ip === "::1") return true;
+      if (typeof ip !== "string" || isIP(ip) !== 4) return false;
+      const [first, second] = ip.split(".").map(Number);
+      return (
+        first === 10 ||
+        (first === 172 && second! >= 16 && second! <= 31) ||
+        (first === 192 && second === 168)
+      );
+    })
   )
     return fail();
   const approval = (entry: {

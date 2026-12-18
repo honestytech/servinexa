@@ -150,7 +150,8 @@ export function registerPaymentPublicRoutes(
       source =
         typeof forwarded === "string" && isIP(forwarded) ? forwarded : "";
     }
-    if (!callbacks.addresses.includes(source)) return { acknowledged: true };
+    if (!callbacks.addresses.includes(source))
+      throw new ControlRejected(403, "PAYMENT_CALLBACK_SOURCE_REJECTED");
     const body = request.body as Record<string, unknown> | null;
     if (
       body &&
@@ -161,7 +162,7 @@ export function registerPaymentPublicRoutes(
       if (paymentId(body.thirdPartyReference))
         await callbacks.record(body.txnId, body.thirdPartyReference);
       else await callbacks.record(body.txnId);
-    }
+    } else throw new ControlRejected(422, "PAYMENT_CALLBACK_INVALID");
     return { acknowledged: true };
   });
 }
