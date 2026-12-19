@@ -12,6 +12,7 @@ import {
   paymentInput,
   paymentOpaque,
   PaymentNotDispatched,
+  type PaymentProviderDiagnostic,
   type PreparedPayment,
   type PaymentProvider,
   type ProviderPayment,
@@ -36,6 +37,10 @@ export interface PaymentRecord {
   input: CreatePayment;
   view: PaymentView;
   automation?: { candidate_id?: string; poll_at?: number | null };
+  provider_diagnostics?: {
+    creation?: PaymentProviderDiagnostic[];
+    verification?: PaymentProviderDiagnostic[];
+  };
 }
 export interface PaymentStore {
   authorize(actor: ControlIdentity, application: string): Promise<void>;
@@ -58,6 +63,7 @@ export interface PaymentStore {
     scope: PaymentScope,
     id: string,
     result: ProviderPayment | "unknown" | "not_sent",
+    diagnostics?: readonly PaymentProviderDiagnostic[],
   ): Promise<PaymentView>;
   claimCheck(
     scope: PaymentScope,
@@ -75,6 +81,7 @@ export interface PaymentStore {
     id: string,
     request: string,
     result: ProviderPayment | null,
+    diagnostics?: readonly PaymentProviderDiagnostic[],
   ): Promise<PaymentView>;
 }
 export class PaymentService {
@@ -161,6 +168,7 @@ export class PaymentService {
     });
     if (claimed.replay) return claimed.record.view;
     const record = claimed.record;
+    const diagnostics: PaymentProviderDiagnostic[] = [];
     let result: ProviderPayment | "unknown" | "not_sent";
     try {
       result = await scope.route.provider.create(
@@ -168,11 +176,19 @@ export class PaymentService {
         record.input,
         record.view.provider_reference,
         () => this.store.assertDispatch(scope, record.view.id),
+        (diagnostic) => {
+          if (diagnostics.length < 8) diagnostics.push(diagnostic);
+        },
       );
     } catch (error) {
       result = error instanceof PaymentNotDispatched ? "not_sent" : "unknown";
     }
-    const view = await this.store.finishCreate(scope, record.view.id, result);
+    const view = await this.store.finishCreate(
+      scope,
+      record.view.id,
+      result,
+      diagnostics,
+    );
     await this.store.authorize(actor, app);
     return view;
   }
@@ -216,12 +232,16 @@ export class PaymentService {
       return claimed.record.view;
     }
     let result: ProviderPayment | null = null;
+    const diagnostics: PaymentProviderDiagnostic[] = [];
     try {
       result = await scope.route.provider.verify(
         claimed.provider_id,
         claimed.record.input,
         claimed.record.view.provider_reference,
         () => this.store.assertDispatch(scope, id, input.request_id as string),
+        (diagnostic) => {
+          if (diagnostics.length < 8) diagnostics.push(diagnostic);
+        },
       );
     } catch {
       /* An unsuccessful read cannot establish or reverse payment. */
@@ -231,6 +251,7 @@ export class PaymentService {
       id,
       input.request_id,
       result,
+      diagnostics,
     );
     await this.store.authorize(actor, app);
     if (!result)

@@ -3,7 +3,7 @@ import type {
   PaymentRecord,
   RegisteredPaymentRoute,
 } from "./payment-service.js";
-import type { ProviderPayment } from "./payments.js";
+import type { PaymentProviderDiagnostic, ProviderPayment } from "./payments.js";
 import { ControlRejected } from "./control-policy.js";
 
 export interface AutomaticPaymentClaim {
@@ -37,6 +37,7 @@ export interface PaymentAutomationJournal {
   finishAutomatic(
     claim: AutomaticPaymentClaim,
     result: ProviderPayment | null,
+    diagnostics?: readonly PaymentProviderDiagnostic[],
   ): Promise<unknown>;
 }
 export class PaymentAutomation {
@@ -84,25 +85,31 @@ export class PaymentAutomation {
       }
       if (!claim) continue;
       let result: ProviderPayment | null = null;
+      const diagnostics: PaymentProviderDiagnostic[] = [];
       try {
         const authorize = () => this.journal.assertAutomaticDispatch(claim);
+        const observe = (diagnostic: PaymentProviderDiagnostic) => {
+          if (diagnostics.length < 8) diagnostics.push(diagnostic);
+        };
         result = claim.provider_id
           ? await route.provider.verify(
               claim.provider_id,
               claim.record.input,
               claim.record.view.provider_reference,
               authorize,
+              observe,
             )
           : await route.provider.findByReference!(
               claim.record.input,
               claim.record.view.provider_reference,
               authorize,
+              observe,
             );
       } catch {
         // Failed reads cannot establish or reverse a payment.
       }
       try {
-        await this.journal.finishAutomatic(claim, result);
+        await this.journal.finishAutomatic(claim, result, diagnostics);
       } catch (error) {
         if (
           !(error instanceof ControlRejected) ||

@@ -16,7 +16,10 @@ import {
   paymentMinor,
   paymentOpaque,
   paymentText,
+  paymentProviderDiagnostics,
   type PaymentProvider,
+  type PaymentProviderDiagnostic,
+  type PaymentProviderObserver,
   type PreparedPayment,
   type ProviderPayment,
 } from "../application/payments.js";
@@ -226,6 +229,45 @@ export class MakutaProvider implements PaymentProvider {
     }
   }
 
+  #diagnostic(
+    observe: PaymentProviderObserver | undefined,
+    stage: PaymentProviderDiagnostic["stage"],
+    code: PaymentProviderDiagnostic["code"],
+    response?: HttpReply,
+  ) {
+    if (!observe) return;
+    const correlation = [
+      response?.headers["x-request-id"],
+      response?.headers["x-correlation-id"],
+    ].find(
+      (value) =>
+        value &&
+        ![
+          this.#secret,
+          this.#account.client_id,
+          this.#account.extension,
+        ].includes(value) &&
+        /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(
+          value,
+        ),
+    );
+    const diagnostic = paymentProviderDiagnostics([
+      {
+        stage,
+        code,
+        observed_at: this.#clock(),
+        http_status: response?.status ?? null,
+        ...(correlation ? { correlation_id: correlation } : {}),
+      },
+    ])[0];
+    if (!diagnostic) return;
+    try {
+      observe(diagnostic);
+    } catch {
+      // Observability must not change a financial outcome or trigger a resend.
+    }
+  }
+
   async #request(
     policy: EgressPolicy,
     request: PreparedRequest,
@@ -233,6 +275,8 @@ export class MakutaProvider implements PaymentProvider {
     statuses: readonly number[],
     limit = 65536,
     onDispatch?: () => void,
+    observe?: PaymentProviderObserver,
+    stage: PaymentProviderDiagnostic["stage"] = "oauth",
   ): Promise<Record<string, unknown>> {
     assertPrivateTransport();
     this.#current();
@@ -245,6 +289,7 @@ export class MakutaProvider implements PaymentProvider {
         abort = () => reject(failure());
         signal.addEventListener("abort", abort, { once: true });
       });
+      this.#diagnostic(observe, stage, "REQUEST_ATTEMPTED");
       onDispatch?.();
       response = await Promise.race([
         deadline,
@@ -257,25 +302,47 @@ export class MakutaProvider implements PaymentProvider {
           statuses,
         ),
       ]);
+    } catch {
+      this.#diagnostic(
+        observe,
+        stage,
+        signal.aborted ? "TIMEOUT" : "TRANSPORT_FAILED",
+      );
+      throw failure();
     } finally {
       signal.removeEventListener("abort", abort);
     }
+    this.#diagnostic(observe, stage, "HTTP_RESPONSE_RECEIVED", response);
     signal.throwIfAborted();
+    if (!statuses.includes(response.status)) {
+      this.#diagnostic(observe, stage, "HTTP_STATUS_REJECTED", response);
+      throw failure();
+    }
     if (
-      !statuses.includes(response.status) ||
       response.payload.byteLength > limit ||
       (response.headers["content-encoding"] ?? "identity") !== "identity" ||
       !/^application\/json(?:\s*;|$)/i.test(
         response.headers["content-type"] ?? "",
       )
-    )
+    ) {
+      this.#diagnostic(observe, stage, "RESPONSE_FORMAT_REJECTED", response);
       throw failure();
-    return parsePaymentResponse(
-      new TextDecoder("utf-8", { fatal: true }).decode(response.payload),
-    );
+    }
+    try {
+      return parsePaymentResponse(
+        new TextDecoder("utf-8", { fatal: true }).decode(response.payload),
+      );
+    } catch {
+      this.#diagnostic(observe, stage, "RESPONSE_FORMAT_REJECTED", response);
+      throw failure();
+    }
   }
 
-  async #token(scope: "ctob" | "txn", signal: AbortSignal): Promise<string> {
+  async #token(
+    scope: "ctob" | "txn",
+    signal: AbortSignal,
+    observe?: PaymentProviderObserver,
+  ): Promise<string> {
     const response = await this.#request(
       this.#auth,
       {
@@ -303,6 +370,8 @@ export class MakutaProvider implements PaymentProvider {
       signal,
       [200],
       16384,
+      undefined,
+      observe,
     );
     if (
       typeof response.token_type !== "string" ||
@@ -311,8 +380,10 @@ export class MakutaProvider implements PaymentProvider {
       response.access_token.length > 4096 ||
       !/^[A-Za-z0-9._~+/-]{1,4096}=*$(?![\s\S])/.test(response.access_token) ||
       (response.scope !== undefined && response.scope !== "dev/" + scope)
-    )
+    ) {
+      this.#diagnostic(observe, "oauth", "OAUTH_RESPONSE_REJECTED");
       throw failure();
+    }
     return response.access_token;
   }
 
@@ -385,6 +456,7 @@ export class MakutaProvider implements PaymentProvider {
     input: CreatePayment,
     reference: string,
     authorize?: () => Promise<void>,
+    observe?: PaymentProviderObserver,
   ): Promise<ProviderPayment> {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 15000);
@@ -399,7 +471,7 @@ export class MakutaProvider implements PaymentProvider {
         !prepared.body.equals(saved.body)
       )
         throw failure();
-      const token = await this.#token("ctob", controller.signal);
+      const token = await this.#token("ctob", controller.signal, observe);
       this.#current();
       controller.signal.throwIfAborted();
       const body = Buffer.from(saved.body);
@@ -408,26 +480,29 @@ export class MakutaProvider implements PaymentProvider {
       await authorize?.();
       this.#current();
       controller.signal.throwIfAborted();
-      return this.#response(
-        await this.#request(
-          this.#gateway,
-          {
-            url: this.#gateway.origin + "/api/transactions/ctob",
-            method: "POST",
-            headers,
-            body,
-          },
-          controller.signal,
-          [200, 201],
-          65536,
-          () => {
-            dispatched = true;
-          },
-        ),
-        input,
-        reference,
-        true,
+      const response = await this.#request(
+        this.#gateway,
+        {
+          url: this.#gateway.origin + "/api/transactions/ctob",
+          method: "POST",
+          headers,
+          body,
+        },
+        controller.signal,
+        [200, 201],
+        65536,
+        () => {
+          dispatched = true;
+        },
+        observe,
+        "create",
       );
+      try {
+        return this.#response(response, input, reference, true);
+      } catch {
+        this.#diagnostic(observe, "create", "PAYMENT_RESPONSE_REJECTED");
+        throw failure();
+      }
     } catch {
       if (!dispatched) throw new PaymentNotDispatched("Payment not dispatched");
       throw failure();
@@ -441,6 +516,7 @@ export class MakutaProvider implements PaymentProvider {
     input: PaymentAmount,
     reference: string,
     authorize?: () => Promise<void>,
+    observe?: PaymentProviderObserver,
   ): Promise<ProviderPayment> {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 15000);
@@ -451,8 +527,14 @@ export class MakutaProvider implements PaymentProvider {
         id,
         authorize,
         controller.signal,
+        observe,
       );
-      return this.#response(response, input, reference, false, id);
+      try {
+        return this.#response(response, input, reference, false, id);
+      } catch {
+        this.#diagnostic(observe, "verify", "PAYMENT_RESPONSE_REJECTED");
+        throw failure();
+      }
     } catch {
       throw failure();
     } finally {
@@ -487,10 +569,11 @@ export class MakutaProvider implements PaymentProvider {
     id: string,
     authorize: (() => Promise<void>) | undefined,
     signal: AbortSignal,
+    observe?: PaymentProviderObserver,
   ): Promise<Record<string, unknown>> {
     this.#current();
     if (!paymentOpaque(id)) throw failure();
-    const token = await this.#token("txn", signal);
+    const token = await this.#token("txn", signal, observe);
     const path = "/api/transactions/" + encodeURIComponent(id);
     const headers = this.#headers(token, Buffer.from(path));
     await authorize?.();
@@ -504,6 +587,10 @@ export class MakutaProvider implements PaymentProvider {
       },
       signal,
       [200],
+      65536,
+      undefined,
+      observe,
+      "verify",
     );
   }
 }

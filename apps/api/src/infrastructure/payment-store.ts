@@ -22,7 +22,12 @@ import type {
   AutomaticCallbackClaim,
   AutomaticPaymentClaim,
 } from "../application/payment-automation.js";
-import { paymentId, type ProviderPayment } from "../application/payments.js";
+import {
+  paymentId,
+  paymentProviderDiagnostics,
+  type PaymentProviderDiagnostic,
+  type ProviderPayment,
+} from "../application/payments.js";
 import { PaymentProtection } from "./payment-protection.js";
 
 interface PaymentRow extends QueryResultRow {
@@ -460,10 +465,18 @@ export class PostgresPayments implements PaymentStore {
     scope: PaymentScope,
     id: string,
     result: ProviderPayment | "unknown" | "not_sent",
+    diagnostics?: readonly PaymentProviderDiagnostic[],
   ) {
     return this.transaction(async (client) => {
       const row = await this.row(client, scope, id),
         record = this.record(scope, row);
+      const observed = paymentProviderDiagnostics(diagnostics);
+      if (observed.length) {
+        record.provider_diagnostics = {
+          ...record.provider_diagnostics,
+          creation: observed,
+        };
+      }
       if (row.state !== "unknown") {
         if (
           row.state === "pending" &&
@@ -475,6 +488,8 @@ export class PostgresPayments implements PaymentStore {
           record.view.checkout_url = result.checkout_url;
           await this.save(client, scope, record);
           await this.audit(client, scope, id, "payment.create.pending");
+        } else if (observed.length) {
+          await this.save(client, scope, record);
         }
         return record.view;
       }
@@ -608,8 +623,16 @@ export class PostgresPayments implements PaymentStore {
     id: string,
     request: string,
     result: ProviderPayment | null,
+    diagnostics?: readonly PaymentProviderDiagnostic[],
   ) {
-    return this.completeCheck(scope, id, request, result);
+    return this.completeCheck(
+      scope,
+      id,
+      request,
+      result,
+      undefined,
+      diagnostics,
+    );
   }
   private async completeCheck(
     scope: PaymentContext & { actor?: ControlIdentity },
@@ -617,12 +640,20 @@ export class PostgresPayments implements PaymentStore {
     request: string,
     result: ProviderPayment | null,
     generation?: string,
+    diagnostics?: readonly PaymentProviderDiagnostic[],
   ) {
     return this.transaction(async (client) => {
       const row = await this.row(client, scope, id),
         record = this.record(scope, row);
       if (row.check_claim !== request)
         throw new ControlRejected(503, "PAYMENT_VERIFICATION_UNAVAILABLE");
+      const observedDiagnostics = paymentProviderDiagnostics(diagnostics);
+      if (observedDiagnostics.length) {
+        record.provider_diagnostics = {
+          ...record.provider_diagnostics,
+          verification: observedDiagnostics,
+        };
+      }
       const previousState = record.view.state;
       if (result) {
         if (
@@ -948,6 +979,7 @@ export class PostgresPayments implements PaymentStore {
   finishAutomatic(
     claim: AutomaticPaymentClaim,
     result: ProviderPayment | null,
+    diagnostics?: readonly PaymentProviderDiagnostic[],
   ) {
     return this.completeCheck(
       claim.scope,
@@ -955,6 +987,7 @@ export class PostgresPayments implements PaymentStore {
       claim.request_id,
       result,
       claim.callback_generation,
+      diagnostics,
     );
   }
   async callback(

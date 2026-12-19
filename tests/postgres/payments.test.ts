@@ -15,6 +15,7 @@ import { ControlRejected } from "../../apps/api/src/application/control-policy.j
 import { PaymentAutomation } from "../../apps/api/src/application/payment-automation.js";
 import {
   PaymentService,
+  type PaymentRecord,
   type RegisteredPaymentRoute,
 } from "../../apps/api/src/application/payment-service.js";
 import {
@@ -23,6 +24,7 @@ import {
   type ProviderPayment,
 } from "../../apps/api/src/application/payments.js";
 import { PostgresPayments } from "../../apps/api/src/infrastructure/payment-store.js";
+import { PaymentProtection } from "../../apps/api/src/infrastructure/payment-protection.js";
 import {
   provisionPaymentSchema,
   verifyPaymentSchema,
@@ -155,6 +157,125 @@ describe("owned durable payment journal", () => {
     store = new PostgresPayments(pool, key, () => now, revalidate);
     service = new PaymentService(store, [route], () => now);
   });
+  it("persists bounded redacted response diagnostics across restart without exposing them in history or retrying an unknown payment", async () => {
+    const request = input();
+    vi.mocked(provider.create).mockImplementationOnce(
+      async (_prepared, _input, _reference, authorize, observe) => {
+        await authorize();
+        for (let index = 0; index < 20; index++) {
+          const diagnostic = {
+            stage: "create" as const,
+            code: "HTTP_RESPONSE_RECEIVED" as const,
+            observed_at: now,
+            http_status: 400,
+            correlation_id: "private-email@example.test",
+            access_token: "never-retain-token",
+            payload: "never-retain-provider-body",
+          };
+          observe?.(diagnostic);
+        }
+        throw new Error("synthetic rejected response");
+      },
+    );
+    const payment = await service.create(developer(), app, connection, request);
+    expect(payment.state).toBe("unknown");
+    const row = (
+      await pool.query(
+        "SELECT payload FROM servinexa_payments WHERE tenant_id=$1 AND application_id=$2 AND id=$3",
+        ["owned", app, payment.id],
+      )
+    ).rows[0];
+    const record = new PaymentProtection(key).open<PaymentRecord>(
+      ["payments.v1", "owned", app, connection, payment.id],
+      row.payload,
+    );
+    expect(record.provider_diagnostics?.creation).toHaveLength(8);
+    expect(record.provider_diagnostics?.creation?.[0]).toEqual({
+      stage: "create",
+      code: "HTTP_RESPONSE_RECEIVED",
+      observed_at: now,
+      http_status: 400,
+    });
+    expect(JSON.stringify(record.provider_diagnostics)).not.toMatch(
+      /never-retain|private-email|access_token|payload/,
+    );
+    const restarted = new PaymentService(
+      new PostgresPayments(pool, key, () => now, revalidate),
+      [route],
+      () => now,
+    );
+    expect(
+      await restarted.create(developer(), app, connection, request),
+    ).toEqual(payment);
+    expect(provider.create).toHaveBeenCalledOnce();
+    expect(
+      JSON.stringify(await restarted.page(developer(), app, connection)),
+    ).not.toContain("provider_diagnostics");
+  });
+  it.each(["manual", "automatic"] as const)(
+    "retains creation and failed %s verification diagnostics without changing payment recovery",
+    async (mode) => {
+      vi.mocked(provider.create).mockImplementationOnce(
+        async (_prepared, _input, _reference, authorize, observe) => {
+          await authorize();
+          observe?.({
+            stage: "create",
+            code: "HTTP_RESPONSE_RECEIVED",
+            http_status: 201,
+            observed_at: now,
+          });
+          return created();
+        },
+      );
+      const payment = await service.create(
+        developer(),
+        app,
+        connection,
+        input(),
+      );
+      vi.mocked(provider.verify).mockImplementationOnce(
+        async (_id, _amount, _reference, authorize, observe) => {
+          await authorize();
+          observe?.({
+            stage: "verify",
+            code: "HTTP_STATUS_REJECTED",
+            http_status: 502,
+            observed_at: now,
+          });
+          throw new Error("synthetic provider read failure");
+        },
+      );
+      now += 5;
+      if (mode === "automatic") expect(await worker().runOnce()).toBe(true);
+      else
+        await expect(
+          service.verify(developer(), app, connection, payment.id, {
+            request_id: id(),
+            confirmProviderCalls: true,
+          }),
+        ).rejects.toMatchObject({ code: "PAYMENT_VERIFICATION_UNAVAILABLE" });
+      const row = (
+        await pool.query(
+          "SELECT payload FROM servinexa_payments WHERE tenant_id=$1 AND application_id=$2 AND id=$3",
+          ["owned", app, payment.id],
+        )
+      ).rows[0];
+      const record = new PaymentProtection(key).open<PaymentRecord>(
+        ["payments.v1", "owned", app, connection, payment.id],
+        row.payload,
+      );
+      expect(record.provider_diagnostics?.creation?.[0]).toMatchObject({
+        stage: "create",
+        http_status: 201,
+      });
+      expect(record.provider_diagnostics?.verification?.[0]).toMatchObject({
+        stage: "verify",
+        http_status: 502,
+      });
+      expect(record.view.state).toBe("pending");
+      expect(provider.create).toHaveBeenCalledOnce();
+    },
+  );
   it("replays the same default-fee request when DEDUCT is explicitly supplied without another financial call", async () => {
     const request = input();
     const first = await service.create(developer(), app, connection, request);
@@ -251,6 +372,7 @@ describe("owned durable payment journal", () => {
       payment.provider_transaction_id,
       request,
       payment.provider_reference,
+      expect.any(Function),
       expect.any(Function),
     );
     expect(
@@ -419,6 +541,7 @@ describe("owned durable payment journal", () => {
         expect(provider.findByReference).toHaveBeenCalledExactlyOnceWith(
           request,
           fenced.id,
+          expect.any(Function),
           expect.any(Function),
         );
         expect(provider.verify).not.toHaveBeenCalled();
@@ -1287,6 +1410,7 @@ describe("owned durable payment journal", () => {
       expect.objectContaining({ amount_minor: payment.amount_minor }),
       payment.provider_reference,
       expect.any(Function),
+      expect.any(Function),
     );
     expect(provider.verify).not.toHaveBeenCalled();
     now = Number(
@@ -1329,6 +1453,7 @@ describe("owned durable payment journal", () => {
       fresh.provider_transaction_id,
       expect.any(Object),
       fresh.provider_reference,
+      expect.any(Function),
       expect.any(Function),
     );
     expect(await worker().runOnce()).toBe(false);
@@ -1524,6 +1649,7 @@ describe("owned durable payment journal", () => {
       "synthetic-recovered",
       expect.any(Object),
       payment.provider_reference,
+      expect.any(Function),
       expect.any(Function),
     );
     expect(provider.create).toHaveBeenCalledTimes(1);
