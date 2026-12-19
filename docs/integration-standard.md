@@ -34,6 +34,15 @@ separately reviewed platform capability, not a provider-name switch in Runtime.
 5. Isolated synthetic acceptance fixtures, packaging proof and separately
    authorized live acceptance prerequisites. Local proof is not deployment.
 
+Array outputs require schema 1.3. Before importing them into a schema 1.0 or
+1.1 flow, explicitly convert the flow to schema 1.2 and review its navigation
+and text-template semantics; import never performs that legacy conversion.
+Import can then promote schema 1.2 to 1.3 without changing those semantics.
+Dynamic-list array bounds must leave room within the 32-choice menu limit for
+each enabled Return, Main menu and Goodbye choice. Entry menus omit Return and
+Main menu; node navigation overrides determine the remaining capacity. Oversized
+bounds are rejected, not silently truncated.
+
 ## Protected configuration
 
 Set `SERVINEXA_HTTP_OPERATIONS_CONFIG_FILE` to an **absolute**, API-owner-only
@@ -176,6 +185,12 @@ confirmed writes receive `confirmation:"confirmed"`. Static claims cannot
 override those fields. This is a reusable platform protocol, not a provider SDK.
 The proof never outlives upstream admission and is not retained in the journal.
 Public-key pinning and activation remain the independent service's responsibility.
+
+This profile hashes recursively key-sorted JSON after JavaScript `JSON.parse`,
+not exact wire bytes or lossless numeric tokens. Use it only with a verifier
+that processes the same native-JSON values. A lossless-processing provider needs
+a separately agreed proof profile; do not silently change this canonicalization.
+This does not change Runtime's lossless JSON representation.
 
 `path_parameters`, `query_parameters`, `body_parameters` and
 `output_parameters` are validated field mappings. Outputs use JSON pointers;

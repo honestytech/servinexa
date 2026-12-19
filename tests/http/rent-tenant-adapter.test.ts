@@ -594,7 +594,7 @@ test("local fixtures require all three opt-ins and approved destinations/configu
 });
 
 test.each([400, 401, 403, 404, 409, 422, 429, 500, 503, 302])(
-  "enrollment status %i is either definitive or uncertain, with no redirects or retries",
+  "legacy enrollment status %i remains uncertain without authoritative rejection evidence",
   async (status) => {
     const f = await fixture();
     try {
@@ -606,28 +606,10 @@ test.each([400, 401, 403, 404, 409, 422, 429, 500, 503, 302])(
         subject,
         signal(),
       );
-      if (status === 400)
-        expect(await prepared.execute()).toEqual({
-          result: "invalid",
-          cleared_code: "",
-        });
-      else
-        await expect(prepared.execute()).rejects.toMatchObject({
-          code:
-            status === 403
-              ? "access_denied"
-              : status === 404
-                ? "not_found"
-                : status >= 400 && status < 500
-                  ? "failed"
-                  : "unknown",
-          message:
-            status === 403 || status === 404
-              ? "FORBIDDEN"
-              : status >= 400 && status < 500
-                ? "PROVIDER_FAILED"
-                : "OUTCOME_UNKNOWN",
-        });
+      await expect(prepared.execute()).rejects.toMatchObject({
+        code: "unknown",
+        message: "OUTCOME_UNKNOWN",
+      });
       await expect(prepared.execute()).rejects.toMatchObject({
         code: "already_executed",
       });

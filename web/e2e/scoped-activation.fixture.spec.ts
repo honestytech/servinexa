@@ -3,6 +3,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { checkoutSnapshotFixture } from "../../tests/fixtures/commerce-checkout";
+import { controlApiPathname, controlApiRoute } from "./control-paths";
 import type {
   CommerceCheckoutView,
   MetaStockUpdate,
@@ -259,9 +260,9 @@ test("customer explicitly authorizes Meta and requests only an existing publicat
   await page.route("**/backend/admin/api/auth/config", (route) =>
     route.fulfill({ json: { configured: false, development: true } }),
   );
-  await page.route("**/servinexa-api/control/api/**", async (route) => {
+  await page.route(controlApiRoute(), async (route) => {
     const url = new URL(route.request().url());
-    const path = url.pathname.replace("/servinexa-api/control/api", "");
+    const path = controlApiPathname(url.pathname)!;
     const method = route.request().method();
     if (method !== "GET") writes.push(path);
     let response: unknown;
@@ -457,9 +458,9 @@ test("Meta commerce requires confirmed catalog reads and exposes scoped requests
   await page.route("**/backend/admin/api/auth/config", (route) =>
     route.fulfill({ json: { configured: false, development: true } }),
   );
-  await page.route("**/servinexa-api/control/api/**", async (route) => {
+  await page.route(controlApiRoute(), async (route) => {
     const url = new URL(route.request().url()),
-      path = url.pathname.replace("/servinexa-api/control/api", "");
+      path = controlApiPathname(url.pathname)!;
     let response: unknown;
     if (path === "/platform/me")
       response = {
@@ -759,9 +760,9 @@ test("Operator keeps global rules, qualification, publication grants and suspens
 }) => {
   const writes: string[] = [];
   const snapshot = { ...onboarding, workspace_approval: null };
-  await page.route("**/admin/servinexa-api/control/api/**", async (route) => {
+  await page.route(controlApiRoute(), async (route) => {
     const url = new URL(route.request().url());
-    const path = url.pathname.replace("/admin/servinexa-api/control/api", "");
+    const path = controlApiPathname(url.pathname)!;
     if (route.request().method() !== "GET") writes.push(path);
     let response: unknown;
     if (path === "/auth/config")

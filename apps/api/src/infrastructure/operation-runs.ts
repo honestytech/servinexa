@@ -368,6 +368,7 @@ export class OperationRuns {
     );
     const customer = Object.freeze({}),
       worker = Object.freeze({});
+    let workerExpires: number | undefined;
     const principal: TrustedPrincipal = {
       tenant_id: scope.tenant_id,
       actor_id: actor.actor_id,
@@ -399,14 +400,20 @@ export class OperationRuns {
       proofs: claimProofs,
       authenticator: {
         verify: (token, role) => {
-          current();
-          if (token === customer && role === "customer") return principal;
-          if (token === worker && ["executor", "reconciler"].includes(role))
+          if (token === customer && role === "customer") return current();
+          if (token === worker && ["executor", "reconciler"].includes(role)) {
+            if (workerExpires === undefined) current();
+            else if (workerExpires <= this.options.clock())
+              throw new ExecutionRejected("AUTH_REQUIRED");
             return {
               ...principal,
+              ...(workerExpires === undefined
+                ? {}
+                : { expires_at: workerExpires }),
               actor_id: "registered.operations.worker",
               roles: ["executor", "reconciler"],
             };
+          }
           throw new ExecutionRejected("AUTH_REQUIRED");
         },
         actor: (tenant, id) => {
@@ -473,6 +480,7 @@ export class OperationRuns {
         },
         true,
       );
+    let executedRead = false;
     let view =
       source.operation === "create"
         ? await service.create(customer, cid, definition, {
@@ -502,15 +510,13 @@ export class OperationRuns {
       )
         throw new ControlRejected(422, "INVALID_OPERATION_INPUT");
       const event = parseJson(source.event);
-      if (
+      const cancelled =
         event &&
         typeof event === "object" &&
         !Array.isArray(event) &&
         "type" in event &&
         event.type === "confirmation" &&
-        event.confirmed === false
-      )
-        lifecycle.erase = true;
+        event.confirmed === false;
       if (
         event &&
         typeof event === "object" &&
@@ -524,6 +530,7 @@ export class OperationRuns {
         revision: source.revision,
         turn_id: source.turn_id,
       });
+      if (cancelled) lifecycle.erase = true;
     } else if (source.operation === "confirm") {
       const request = view.outcome.state.pending?.request;
       if (registry.readOnly && request?.policy.effect === "write") {
@@ -558,23 +565,34 @@ export class OperationRuns {
         throw new ControlRejected(403, "REAL_OPERATION_CONSENT_REQUIRED");
       if (request && view.invocation_status === "ready") {
         lifecycle.erase = true;
+        executedRead = request.policy.effect === "read";
         inspectedInvocation = request.invocation_id;
         await audit.dispatch(request);
+        const executor = registry.executor
+          ? registry.executor(scope, admission)
+          : new OperationDispatcher({
+              scope,
+              operations: registry.operations,
+              admission,
+              key: this.options.key,
+              clock: this.options.clock,
+            });
         try {
-          view = await service.executeHttp(
-            worker,
-            cid,
-            request.invocation_id,
-            registry.executor
-              ? registry.executor(scope, admission)
-              : new OperationDispatcher({
-                  scope,
-                  operations: registry.operations,
-                  admission,
-                  key: this.options.key,
-                  clock: this.options.clock,
-                }),
-          );
+          view = await service.executeHttp(worker, cid, request.invocation_id, {
+            kind: executor.kind,
+            enabled: executor.enabled,
+            forClaim: (claimedService, token, claim) => {
+              if (
+                token !== worker ||
+                claim.conversation_id !== cid ||
+                claim.invocation_id !== request.invocation_id
+              )
+                throw new ExecutionRejected("CLAIM_INVALID");
+              // Caller freshness still gates dispatch; this lease only settles its acquired claim.
+              workerExpires = this.options.clock() + 300;
+              return executor.forClaim(claimedService, token, claim);
+            },
+          });
         } finally {
           await audit.reconcile();
         }
@@ -619,7 +637,7 @@ export class OperationRuns {
       state.completed;
     const node = definition.nodes[interaction.node_id];
     const pending = state.pending?.request;
-    return {
+    const response: OperationRunView = {
       mode: "registered_operations",
       run_id: run,
       revision: view.revision,
@@ -661,5 +679,12 @@ export class OperationRuns {
           }
         : {}),
     };
+    if (
+      executedRead &&
+      lastOperation?.status === "succeeded" &&
+      !state.completed
+    )
+      lifecycle.erase = false;
+    return response;
   }
 }

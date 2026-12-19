@@ -519,6 +519,7 @@ function readExperience(
       requireCondition(has(experience.messages, node.message));
     let targets: string[] = [];
     if (node.type === "menu") {
+      let listCapacity: number | undefined;
       if (node.list) {
         requireCondition(
           experience.schema_version === "1.3" && node.choices.length === 0,
@@ -534,6 +535,7 @@ function readExperience(
             source.sensitivity === "public",
           "List menus require a public array and scalar selection",
         );
+        listCapacity = source.max_items;
         const items = source.items;
         let value: ScalarSchema;
         if (items.type === "object") {
@@ -564,11 +566,12 @@ function readExperience(
           ...(navigation.goodbye_target ? ["99"] : []),
         ];
         requireCondition(
-          new Set(
-            node.choices
-              .map((choice) => choice.id)
-              .filter((key) => !reserved.includes(key)),
-          ).size +
+          (listCapacity ??
+            new Set(
+              node.choices
+                .map((choice) => choice.id)
+                .filter((key) => !reserved.includes(key)),
+            ).size) +
             reserved.length <=
             32,
           "Leave room for built-in navigation choices",

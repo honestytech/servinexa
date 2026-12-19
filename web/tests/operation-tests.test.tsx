@@ -319,30 +319,35 @@ describe("registered operation tests", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("reports missing admission as a blocker without asking for proofs or inventing success", async () => {
-    const api = clientWith();
-    api.operationRun.mockRejectedValue(
-      new Error("VERIFIED_TENANT_ADMISSION_REQUIRED"),
-    );
-    render(
-      <OperationTests
-        client={api.client}
-        appId="app"
-        document={document}
-        editable
-      />,
-    );
-    await start();
-    await screen.findByText(
-      /Complete verification through the approved channel/,
-    );
-    expect(api.operationRun).toHaveBeenCalledTimes(1);
-    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: executeLabel }),
-    ).not.toBeInTheDocument();
-    expect(screen.queryByText(/success/i)).not.toBeInTheDocument();
-  });
+  it.each([
+    "VERIFIED_TENANT_ADMISSION_REQUIRED",
+    "VERIFIED_OPERATION_ADMISSION_REQUIRED",
+    "VERIFIED_ADMISSION_REQUIRED",
+  ])(
+    "reports %s as an admission blocker without inventing success",
+    async (code) => {
+      const api = clientWith();
+      api.operationRun.mockRejectedValue(new Error(code));
+      render(
+        <OperationTests
+          client={api.client}
+          appId="app"
+          document={document}
+          editable
+        />,
+      );
+      await start();
+      await screen.findByText(
+        /Complete verification through the approved channel/,
+      );
+      expect(api.operationRun).toHaveBeenCalledTimes(1);
+      expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: executeLabel }),
+      ).not.toBeInTheDocument();
+      expect(screen.queryByText(/success/i)).not.toBeInTheDocument();
+    },
+  );
 
   it.each(["unknown", "pending", "network failure"])(
     "fences %s without retries and starts discovery with a new run ID",

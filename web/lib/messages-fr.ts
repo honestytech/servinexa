@@ -9,6 +9,9 @@ import { scopedProductionFrench } from "./scoped-production-messages-fr";
 
 export const frenchMessages: Record<string, string> = {
   "Create output variable": "Créer une variable de sortie",
+  "Create output variable for {0}": "Créer une variable de sortie pour {0}",
+  "Activate shared variables in Settings before creating array output variables.":
+    "Activez les variables partagées dans les paramètres avant de créer des variables de sortie de type tableau.",
   "Incompatible variable {0}": "Variable incompatible {0}",
   "Import menu": "Importer un menu",
   "Export menu": "Exporter le menu",
@@ -794,6 +797,8 @@ export const frenchMessages: Record<string, string> = {
   "Experience authoring": "Conception d’expérience",
   "Experience name": "Nom de l’expérience",
   "Selected step": "Étape sélectionnée",
+  "Item selected": "Élément sélectionné",
+  "Empty list": "Liste vide",
   "Step name": "Nom de l’étape",
   "Step message": "Message de l’étape",
   "Next step": "Étape suivante",

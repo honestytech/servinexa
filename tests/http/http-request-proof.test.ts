@@ -91,6 +91,9 @@ describe("Ed25519 request-bound HTTP proof", () => {
     expect(httpRequestBodyDigest(Buffer.from('{"x":1,"x":2}'))).toBe(
       hash('{"x":2}'),
     );
+    expect(
+      httpRequestBodyDigest(Buffer.from('{"x":9007199254740993}')),
+    ).toBe(hash('{"x":9007199254740992}'));
     expect(httpRequestBodyDigest(Buffer.from("[1,2]"))).not.toBe(
       httpRequestBodyDigest(Buffer.from("[2,1]")),
     );

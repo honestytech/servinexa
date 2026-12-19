@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import {
   canonicalJson,
   parseCapability,
@@ -97,4 +97,19 @@ it("retires without database access, waits for borrowed in-flight work and refus
   expect(f.protection.open("one", "state", stored)).not.toContain(
     "A".repeat(43),
   );
+});
+it("retires an idle private key on its timer without waiting for more journal traffic", () => {
+  vi.useFakeTimers();
+  try {
+    const f = fixture();
+    const release = f.acquire("one");
+    const stored = f.protection.seal("one", "state", f.state);
+    release();
+    vi.advanceTimersByTime(300_000);
+    expect(f.protection.open("one", "state", stored)).not.toContain(
+      "A".repeat(43),
+    );
+  } finally {
+    vi.useRealTimers();
+  }
 });

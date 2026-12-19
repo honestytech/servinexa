@@ -718,6 +718,7 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig, e
         pool,
         config.runtimeRetention,
         clock,
+        config.executionKey,
       );
       const purgeRuntime = async () => {
         const result = await retention?.purge();

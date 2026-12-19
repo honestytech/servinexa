@@ -466,6 +466,13 @@ export class TransitionEngine {
     if (result.status === "succeeded") {
       try {
         validatePayload(cap.outputs, result.outputs);
+        requireCondition(
+          this.#definition.schema_version === "1.3" ||
+            Object.keys(node.outputs).every((name) =>
+              has(result.outputs, name),
+            ),
+          "Mapped outputs must be present before schema 1.3",
+        );
         if (node.routing) {
           const route = result.outputs[node.routing.output];
           requireCondition(

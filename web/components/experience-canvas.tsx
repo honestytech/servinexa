@@ -177,6 +177,15 @@ function ExperienceNode({ data, selected }: NodeProps<ExperienceCard>) {
           {expandLabel}
         </Button>
       )}
+      {data.routes.some((route) => route.key.startsWith("list:")) && (
+        <ul className="flow-routes nodrag" aria-label={t("Menu choices")}>
+          {data.routes.map((route) => (
+            <li key={route.key}>
+              <span>{t(route.label)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
       {data.navigation.length > 0 && (
         <ul
           className="flow-routes flow-foot nodrag"
@@ -214,8 +223,12 @@ function ExperienceNode({ data, selected }: NodeProps<ExperienceCard>) {
           type="source"
           position={Position.Right}
           style={{ top: `${((index + 1) * 100) / (data.routes.length + 1)}%` }}
-          title={t("Connect {0}", { 0: route.label })}
-          aria-label={t("Connect {0}", { 0: route.label })}
+          title={t("Connect {0}", {
+            0: route.key.startsWith("list:") ? t(route.label) : route.label,
+          })}
+          aria-label={t("Connect {0}", {
+            0: route.key.startsWith("list:") ? t(route.label) : route.label,
+          })}
           role="img"
           isConnectable={data.editable}
         />
@@ -619,21 +632,7 @@ function CanvasDesigner({
   const orderedNodes = orderExperienceNodes(definition);
   const forwardTargets = new Set(
     Object.values(definition.nodes).flatMap((node) =>
-      node.type === "menu"
-        ? node.choices.flatMap((choice) =>
-            choice.target ? [choice.target] : [],
-          )
-        : node.type === "collect"
-          ? [node.next]
-          : node.type === "decision"
-            ? [node.default, ...node.cases.map((item) => item.target)]
-            : node.type === "action"
-              ? [
-                  node.success,
-                  node.failure,
-                  ...Object.values(node.routing?.targets ?? {}),
-                ]
-              : [],
+      stepRoutes(node).flatMap((route) => (route.target ? [route.target] : [])),
     ),
   );
   const cards: ExperienceCard[] = orderedNodes
@@ -743,6 +742,10 @@ function CanvasDesigner({
     if (node.type === "collect")
       link(node.next, t("Collected"), false, ["next"]);
     if (node.type === "menu") {
+      if (node.list)
+        stepRoutes(node).forEach((route) =>
+          link(route.target!, t(route.label), false, [route.key]),
+        );
       const routes = new Map<string, typeof node.choices>();
       node.choices
         .filter((choice) => choice.enabled !== false && choice.target)

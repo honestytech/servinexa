@@ -29,7 +29,7 @@ const integer: ScalarSchema = {
 };
 const records: ArraySchema = {
   type: "array",
-  maxItems: 32,
+  maxItems: 30,
   items: {
     type: "object",
     properties: { id: integer, name: text },
@@ -81,7 +81,7 @@ function fixture(array: ArraySchema = records) {
       items: {
         type: "array",
         items: array.items,
-        max_items: 32,
+        max_items: array.maxItems,
         sensitivity: "public",
         persistence: "conversation",
       },
@@ -454,7 +454,7 @@ it.each([
 it("uses the configured empty fallback and rejects API values as destination node IDs", () => {
   const { engine, pending } = fixture({
     type: "array",
-    maxItems: 32,
+    maxItems: 30,
     items: text,
   });
   const empty = engine.acceptResult(
@@ -577,6 +577,136 @@ it("clears both scalar and array optional mappings, including prior defaults, wi
   });
   expect(missing.state?.pending).toBeUndefined();
 });
+
+it.each(["1.0", "1.1", "1.2", "1.3"] as const)(
+  "preserves schema %s semantics for omitted optional mapped outputs",
+  (version) => {
+    const source = fixture();
+    const capability = cloneJson(source.capability);
+    capability.outputs = {
+      ...capability.outputs,
+      properties: { note: text },
+      required: [],
+    };
+    const definition = cloneJson(source.definition);
+    definition.schema_version = version;
+    definition.navigation = { history_return: false };
+    delete definition.variables.items;
+    if (definition.nodes.lookup!.type !== "action")
+      throw new Error("Expected lookup");
+    definition.nodes = {
+      lookup: {
+        ...definition.nodes.lookup!,
+        outputs: { note: "note" },
+        success: "end",
+      },
+      end: definition.nodes.end!,
+      failed: definition.nodes.failed!,
+    };
+    const options = { capabilities: [capability], result_key: key };
+    if (version === "1.0") {
+      expect(() => new TransitionEngine(definition, options)).toThrow();
+      return;
+    }
+    const engine = new TransitionEngine(parseExperience(definition), options);
+    const pending = engine.initialize({ execution_id: `optional.${version}` });
+    if (pending.status !== "pending") throw new Error("Expected lookup");
+    const omitted = engine.acceptResult(
+      pending.state,
+      result(pending.invocation, {}),
+    );
+    if (version === "1.3") {
+      expect(omitted).toMatchObject({
+        status: "completed",
+        state: { values: {} },
+      });
+      expect(requireState(omitted).values.note).toBeUndefined();
+    } else {
+      expect(omitted).toMatchObject({
+        status: "error",
+        error: { code: "invalid_result" },
+        state: pending.state,
+      });
+      expect(omitted.state?.values.note).toBe("previous");
+    }
+    expect(
+      engine.acceptResult(
+        pending.state,
+        result(pending.invocation, { note: "updated" }),
+      ),
+    ).toMatchObject({
+      status: "completed",
+      state: { values: { note: "updated" } },
+    });
+    expect(pending.state.values.note).toBe("previous");
+  },
+);
+
+it.each([
+  { entry: false, history: true, main: true, goodbye: false, capacity: 30 },
+  { entry: false, history: true, main: true, goodbye: true, capacity: 29 },
+  { entry: false, history: false, main: true, goodbye: false, capacity: 31 },
+  { entry: false, history: false, main: false, goodbye: false, capacity: 32 },
+  { entry: true, history: true, main: true, goodbye: false, capacity: 32 },
+  { entry: true, history: true, main: true, goodbye: true, capacity: 31 },
+])(
+  "reserves enabled list navigation slots at capacity $capacity (entry=$entry, goodbye=$goodbye)",
+  ({ entry, history, main, goodbye, capacity }) => {
+    const { definition, capability } = fixture();
+    if (
+      definition.nodes.list!.type !== "menu" ||
+      definition.nodes.review!.type !== "menu" ||
+      definition.variables.items!.type !== "array"
+    )
+      throw new Error("Expected list fixture");
+    capability.outputs.properties.items = { ...records, maxItems: capacity };
+    definition.variables.items!.max_items = capacity;
+    definition.nodes.list!.navigation = {
+      history_return: history,
+      main_menu_return: main,
+    };
+    if (goodbye) definition.navigation.goodbye_target = "end";
+    const rows = Array.from({ length: capacity }, (_, id) => ({
+      id,
+      name: `Item ${id}`,
+    }));
+    if (entry) {
+      definition.entry = "list";
+      definition.variables.items!.default = rows;
+      definition.nodes.review!.choices.push({
+        id: "refresh",
+        label: "Refresh",
+        target: "lookup",
+      });
+    }
+    const engine = new TransitionEngine(parseExperience(definition), {
+      capabilities: [capability],
+      result_key: key,
+    });
+    const initial = engine.initialize({ execution_id: "navigation.capacity" });
+    const menu =
+      initial.status === "pending"
+        ? engine.acceptResult(
+            initial.state,
+            result(initial.invocation, { items: rows }),
+          )
+        : initial;
+    expect(menu).toMatchObject({ status: "waiting" });
+    if (menu.status !== "waiting" || menu.interaction.type !== "menu")
+      throw new Error("Expected menu");
+    expect(menu.interaction.choices).toHaveLength(32);
+    expect(menu.interaction.choices[capacity - 1]).toMatchObject({
+      id: `list.${capacity}`,
+      label: `Item ${capacity - 1}`,
+    });
+    if (capacity < 32) {
+      definition.variables.items!.max_items++;
+      expect(() => parseExperience(definition)).toThrow(
+        "Leave room for built-in navigation choices",
+      );
+    }
+  },
+);
 
 it("routes an unavailable optional list to its empty fallback without fabricating values or adding an undisplayed menu to history", () => {
   const source = fixture({ ...records, minItems: 1 });

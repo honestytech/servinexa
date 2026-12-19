@@ -52,6 +52,25 @@ server {
         proxy_pass http://127.0.0.1:8120/public/web-chat/;
         add_header Cache-Control no-store always;
     }
+    location = /servinexa-api/api/v1/control/platform/onboarding/documents {
+        auth_basic off;
+        client_max_body_size 5m;
+        limit_req zone=servinexa_demo_api burst=5 nodelay;
+        proxy_pass http://127.0.0.1:8120/api/v1/control/platform/onboarding/documents;
+        add_header Cache-Control no-store always;
+    }
+    location ^~ /servinexa-api/api/v1/control/ {
+        auth_basic off;
+        limit_req zone=servinexa_demo_api burst=20 nodelay;
+        proxy_pass http://127.0.0.1:8120/api/v1/control/;
+        add_header Cache-Control no-store always;
+    }
+    location ^~ /admin/servinexa-api/api/v1/control/ {
+        auth_basic off;
+        limit_req zone=servinexa_demo_api burst=20 nodelay;
+        proxy_pass http://127.0.0.1:8120/api/v1/control/;
+        add_header Cache-Control no-store always;
+    }
     location = /servinexa-api/control/api/platform/onboarding/documents {
         auth_basic off;
         client_max_body_size 5m;

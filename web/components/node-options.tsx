@@ -7,6 +7,7 @@ import {
   isNumeric,
   parseCapability,
   parseJson,
+  supportsHistory,
   validateScalar,
   variableScalar,
   type ExperienceDefinition,
@@ -220,7 +221,11 @@ export default function NodeOptions({
   capabilities: string;
   onChange: (value: ExperienceNode) => void;
   onValidity: (field: string, valid: boolean) => void;
-  onAddVariable?: (name: string, variable: VariableDefinition) => void;
+  onAddVariable?: (
+    name: string,
+    variable: VariableDefinition,
+    node: ExperienceNode,
+  ) => void;
 }) {
   const { t } = useLocale();
   if (node.type === "collect") {
@@ -443,19 +448,34 @@ export default function NodeOptions({
                   </Select>
                   {direction === "outputs" &&
                     onAddVariable &&
-                    cap?.outputs.properties[field] && (
+                    cap?.outputs.properties[field]?.type === "array" &&
+                    !supportsHistory(definition.schema_version) && (
+                      <span className="muted small">
+                        {t(
+                          "Activate shared variables in Settings before creating array output variables.",
+                        )}
+                      </span>
+                    )}
+                  {direction === "outputs" &&
+                    onAddVariable &&
+                    cap?.outputs.properties[field] &&
+                    (cap.outputs.properties[field]!.type !== "array" ||
+                      supportsHistory(definition.schema_version)) && (
                       <Button
                         type="button"
+                        aria-label={t("Create output variable for {0}", {
+                          0: field,
+                        })}
                         onClick={() => {
                           const name = `api_${crypto.randomUUID().replaceAll("-", "")}`;
                           onAddVariable(
                             name,
                             fieldVariable(cap.outputs.properties[field]!),
+                            {
+                              ...node,
+                              outputs: { ...node.outputs, [field]: name },
+                            },
                           );
-                          onChange({
-                            ...node,
-                            outputs: { ...node.outputs, [field]: name },
-                          });
                         }}
                       >
                         {t("Create output variable")}

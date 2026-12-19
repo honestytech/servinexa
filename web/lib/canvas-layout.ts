@@ -11,9 +11,11 @@ export function orderExperienceNodes(
     let targets: string[] = [];
     switch (node.type) {
       case "menu":
-        targets = node.choices.flatMap((choice) =>
-          choice.enabled !== false && choice.target ? [choice.target] : [],
-        );
+        targets = node.list
+          ? [node.list.target, node.list.empty_target]
+          : node.choices.flatMap((choice) =>
+              choice.enabled !== false && choice.target ? [choice.target] : [],
+            );
         break;
       case "collect":
         targets = [node.next];

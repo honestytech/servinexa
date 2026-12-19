@@ -229,7 +229,7 @@ export function compileOpenApi(
       const field = resolve(rawField);
       if (
         (direction === "request" && field.readOnly === true) ||
-        (direction === "response" && field.writeOnly === true)
+        (direction !== "request" && field.writeOnly === true)
       )
         continue;
       if (!identifier(name))
@@ -657,6 +657,16 @@ export function importOpenApiOperation(
       },
     });
   const definition = parseExperienceDraft(parseJson(document.definition));
+  if (
+    (definition.schema_version === "1.0" ||
+      definition.schema_version === "1.1") &&
+    Object.values(capability.outputs.properties).some(
+      (field) => field.type === "array",
+    )
+  )
+    throw new Error(
+      "Convert this flow to schema 1.2 explicitly before importing array outputs.",
+    );
   const reference = definition.capability_refs[capability.id];
   if (
     Object.hasOwn(definition.capability_refs, capability.id) &&

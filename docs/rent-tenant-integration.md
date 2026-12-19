@@ -90,8 +90,8 @@ Native failures never fall back to it. Do not copy this adapter pattern for
 another business service; remove the compatibility implementation only after
 provider-native parity and live migration acceptance.
 
-The separate **Real API workflow test** panel in Sandbox **Connections
-(Applications & Actions)** uses the existing `TrustedExecutionService` journal,
+The separate **Real API workflow test** panel in Sandbox **Applications & Actions**
+under **Channels & testing** uses the existing `TrustedExecutionService` journal,
 confirmation evidence, authorization, signed results and durable one-use dispatch
 fence. Every real API call, including reads, needs an explicit **Authorize and
 execute** click. The dialing phone remains a **USSD, mock-only** simulator.

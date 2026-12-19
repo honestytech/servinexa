@@ -6,6 +6,7 @@ import {
   parseCapability,
   parseExperienceDraft,
   navigationFor,
+  supportsHistory,
   parseJson,
   type ExperienceDocument,
 } from "@servinexa/contracts";
@@ -235,12 +236,13 @@ export default function ExperienceInspector({
                     sources={choice.assign_from ?? {}}
                     onSourcesChange={(sources) =>
                       update((value) => {
-                        if (value.schema_version !== "1.2")
+                        if (!supportsHistory(value.schema_version)) {
                           value.navigation = {
                             history_return: true,
                             main_menu_return: true,
                           };
-                        value.schema_version = "1.2";
+                          value.schema_version = "1.2";
+                        }
                         const target = value.nodes[selected];
                         if (target?.type === "menu") {
                           target.choices[index]!.assign_from = sources;
@@ -251,12 +253,13 @@ export default function ExperienceInspector({
                     }
                     onChange={(assignments) =>
                       update((value) => {
-                        if (value.schema_version !== "1.2")
+                        if (!supportsHistory(value.schema_version)) {
                           value.navigation = {
                             history_return: true,
                             main_menu_return: true,
                           };
-                        value.schema_version = "1.2";
+                          value.schema_version = "1.2";
+                        }
                         const target = value.nodes[selected];
                         if (target?.type === "menu") {
                           target.choices[index]!.assign = assignments;
@@ -292,12 +295,13 @@ export default function ExperienceInspector({
                       }
                       onChange={(event) =>
                         update((value) => {
-                          if (value.schema_version !== "1.2")
+                          if (!supportsHistory(value.schema_version)) {
                             value.navigation = {
                               history_return: true,
                               main_menu_return: true,
                             };
-                          value.schema_version = "1.2";
+                            value.schema_version = "1.2";
+                          }
                           const target = value.nodes[selected];
                           if (
                             target?.type === "menu" ||
@@ -342,12 +346,13 @@ export default function ExperienceInspector({
               names={document.canvas.names}
               onChange={(routing) =>
                 update((value) => {
-                  if (value.schema_version !== "1.2")
+                  if (!supportsHistory(value.schema_version)) {
                     value.navigation = {
                       history_return: true,
                       main_menu_return: true,
                     };
-                  value.schema_version = "1.2";
+                    value.schema_version = "1.2";
+                  }
                   const target = value.nodes[selected];
                   if (target?.type === "action") {
                     if (routing) target.routing = routing;

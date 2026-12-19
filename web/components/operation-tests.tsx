@@ -198,7 +198,11 @@ function OperationTestSession({ client, appId, document, editable }: Props) {
         failure instanceof Error
           ? failure.message
           : (failure as { code?: string } | null)?.code;
-      if (code === "VERIFIED_TENANT_ADMISSION_REQUIRED") {
+      if (
+        code === "VERIFIED_TENANT_ADMISSION_REQUIRED" ||
+        code === "VERIFIED_OPERATION_ADMISSION_REQUIRED" ||
+        code === "VERIFIED_ADMISSION_REQUIRED"
+      ) {
         setAdmissionBlocked(true);
         setView(undefined);
       } else if (code === "READ_ONLY_OPERATION_INTEGRATION") {

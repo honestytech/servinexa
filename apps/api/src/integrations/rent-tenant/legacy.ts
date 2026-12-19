@@ -1,3 +1,4 @@
+import { digest } from "@servinexa/contracts";
 import type { InvocationJournal } from "../../application/journal.js";
 import {
   ControlPlane,
@@ -71,6 +72,12 @@ export function createLegacyRentTenantOperationRuns(options: {
         environment,
       );
       const value = {
+        sensitiveInputs: catalog
+          .filter((capability) => capability.id === "rent.tenant.enroll")
+          .map((capability) => ({
+            capability_digest: digest(capability),
+            fields: ["invitation_code"],
+          })),
         readOnly: !["enrollment", "fixture_enrollment"].includes(
           item.access_mode ?? "read_only",
         ),

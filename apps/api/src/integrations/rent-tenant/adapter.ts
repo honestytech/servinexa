@@ -452,8 +452,7 @@ export class RentTenantAdapter {
             this.#fixtureCertificate,
             [200],
           );
-          if (enrollment && reply.status === 400)
-            return { result: "invalid", cleared_code: "" };
+          if (enrollment && reply.status !== 200) return fail("unknown");
           if (reply.status >= 400 && reply.status < 500) {
             definitiveFailure = true;
             return fail(

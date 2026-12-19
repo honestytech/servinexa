@@ -5,6 +5,8 @@ import { rentTenantSystem } from "../control/rent-tenant-fixture.js";
 import { PrivateJournalValues } from "../../apps/api/dist/infrastructure/private-invocation-journal.js";
 import { NonRetainingJournalValues } from "../../apps/api/dist/infrastructure/non-retaining-journal.js";
 import { RetentionJournalEligibility } from "../../apps/api/dist/infrastructure/operation-retention.js";
+import { createLegacyRentTenantOperationRuns } from "../../apps/api/dist/integrations/rent-tenant/legacy.js";
+import { PostgresInvocationJournal } from "../../apps/api/dist/infrastructure/postgres-journal.js";
 
 describe.skipIf(!process.env.SERVINEXA_RENT_SERVICE_FIXTURE)(
   "non-retained invitation lifecycle",
@@ -202,8 +204,18 @@ describe.skipIf(!process.env.SERVINEXA_RENT_SERVICE_FIXTURE)(
       });
       expect(JSON.stringify(view)).not.toContain(secret);
       const conversation = cid(f, session.id);
-      const checkpoint = (await f.s.pool.query("SELECT state FROM runtime_conversations WHERE id=$1", [conversation])).rows[0]!;
-      const invocation = (await f.s.pool.query("SELECT * FROM runtime_invocations WHERE conversation_id=$1", [conversation])).rows[0]!;
+      const checkpoint = (
+        await f.s.pool.query(
+          "SELECT state FROM runtime_conversations WHERE id=$1",
+          [conversation],
+        )
+      ).rows[0]!;
+      const invocation = (
+        await f.s.pool.query(
+          "SELECT * FROM runtime_invocations WHERE conversation_id=$1",
+          [conversation],
+        )
+      ).rows[0]!;
       const eligibility = new RetentionJournalEligibility(f.s.key);
       expect(eligibility.completed(conversation, checkpoint.state)).toBe(true);
       expect(eligibility.known(conversation, invocation)).toBe(true);
@@ -225,6 +237,96 @@ describe.skipIf(!process.env.SERVINEXA_RENT_SERVICE_FIXTURE)(
       expect(response.statusCode).toBe(422);
       expect(f.calls).toHaveLength(0);
     });
+    it("also rejects a legacy compatibility workflow that downgrades invitation sensitivity", async () => {
+      const f = await setup();
+      const configuration = structuredClone(f.configuration);
+      configuration.connections[0]!.contract_mode = "legacy_raw_api";
+      const operations = createLegacyRentTenantOperationRuns({
+        control: f.s.control,
+        configuration,
+        journal: new PostgresInvocationJournal(f.s.pool),
+        key: f.s.key,
+        clock: () => f.clock.now,
+        allowLocalFixture: true,
+      });
+      const document = structuredClone(f.document);
+      const definition = JSON.parse(document.definition);
+      definition.variables.invite_code.sensitivity = "public";
+      document.definition = JSON.stringify(definition);
+      const run = f.session().id;
+      await expect(
+        operations.run(
+          f.actor,
+          f.application.id,
+          run,
+          { document, operation: "create" },
+          await f.proof(run),
+        ),
+      ).rejects.toMatchObject({
+        message: "SENSITIVE_OPERATION_INPUT_REQUIRED",
+      });
+      expect(f.calls).toHaveLength(0);
+    });
+    it("accepts draft API metadata without executing a provider call", async () => {
+      const f = await setup();
+      f.document.api_imports = {};
+      f.document.api_connections = {};
+      expect((await f.session().start()).interaction.node_id).toBe("home");
+      expect(f.calls).toHaveLength(0);
+    });
+    it("preserves private input across a successful intermediate read until its later confirmed write", async () => {
+      const f = await setup();
+      const definition = JSON.parse(f.document.definition);
+      definition.nodes.code_navigation.default = "private_input_read";
+      definition.variables.read_cleared_code = {
+        ...definition.variables.invite_code,
+      };
+      definition.nodes.private_input_read = {
+        ...definition.nodes.load_leases,
+        outputs: {
+          ...definition.nodes.load_leases.outputs,
+          cleared_code: "read_cleared_code",
+        },
+        success: "enroll",
+      };
+      f.document.definition = JSON.stringify(definition);
+      const lease = await f.rental.lease();
+      const invitation = await f.rental.invite(lease.id!);
+      const session = f.session();
+      await session.start();
+      await session.choose("Add my rental");
+      await session.value(invitation.invitation_token!);
+      expect(session.view.pending).toMatchObject({
+        capability_id: "rent.tenant.enroll",
+        status: "awaiting_confirmation",
+      });
+      await session.confirm();
+      expect(session.view.interaction.node_id).toBe("linked");
+      expect(f.calls.map((call) => call.method)).toEqual(["GET", "POST"]);
+    });
+    it("records the already-dispatched outcome after its caller admission expires", async () => {
+      const f = await setup({
+        afterEnrollment: async () => {
+          f.clock.now += 61;
+        },
+      });
+      vi.spyOn(Date, "now").mockImplementation(() => f.clock.now * 1000);
+      const lease = await f.rental.lease();
+      const invitation = await f.rental.invite(lease.id!);
+      const session = f.session();
+      await session.start();
+      await session.choose("Add my rental");
+      await session.value(invitation.invitation_token!);
+      await session.confirm();
+      expect(session.view.interaction.node_id).toBe("linked");
+      expect(session.view.last_operation).toMatchObject({
+        status: "succeeded",
+        dispatched: true,
+      });
+      f.restart();
+      expect((await session.send("get")).pending).toBeUndefined();
+      expect(f.calls).toHaveLength(1);
+    });
     it("preserves confirmation through stale or malformed client requests and key expiry during an in-flight provider call", async () => {
       const f = await setup({
         afterEnrollment: async () => {
@@ -238,17 +340,28 @@ describe.skipIf(!process.env.SERVINEXA_RENT_SERVICE_FIXTURE)(
       await session.start();
       await session.choose("Add my rental");
       await session.value(invitation.invitation_token!);
-      for (const revision of [
-        session.view.revision - 1,
-        session.view.revision,
-      ]) {
+      for (const [revision, event] of [
+        [
+          session.view.revision - 1,
+          JSON.stringify({ type: "confirmation", confirmed: false }),
+        ],
+        [session.view.revision, "malformed synthetic input"],
+        [
+          session.view.revision,
+          JSON.stringify({
+            type: "confirmation",
+            confirmed: false,
+            extra: true,
+          }),
+        ],
+      ] as const) {
         const rejected = await f.request(
           session.id,
           {
             document: f.document,
             operation: "input",
             revision,
-            event: "malformed synthetic input",
+            event,
             turn_id: randomBytes(16).toString("hex"),
           },
           await f.proof(session.id),

@@ -253,7 +253,7 @@ export default function OpenApiImport({
       )}
       {error && (
         <MessageBar role="alert">
-          {t("OpenAPI import failed: {0}", { 0: error })}
+          {t("OpenAPI import failed: {0}", { 0: t(error) })}
         </MessageBar>
       )}
       {notice && <MessageBar role="status">{t(notice)}</MessageBar>}

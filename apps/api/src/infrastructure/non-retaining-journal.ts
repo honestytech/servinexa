@@ -54,6 +54,7 @@ interface Context {
 }
 interface Generation {
   retiring?: boolean;
+  timer?: NodeJS.Timeout;
   id: string;
   key: Buffer;
   expires: number;
@@ -170,7 +171,9 @@ export class NonRetainingJournalValues implements JournalValueProtection {
     this.#invocations.set(row.id, row.conversation_id);
   }
   forget(cid: string) {
-    this.#generations.get(cid)?.key.fill(0);
+    const generation = this.#generations.get(cid);
+    clearTimeout(generation?.timer);
+    generation?.key.fill(0);
     this.#generations.delete(cid);
     if (!this.#contexts.get(cid)?.references) {
       this.#contexts.delete(cid);
@@ -211,6 +214,11 @@ export class NonRetainingJournalValues implements JournalValueProtection {
         expires: this.clock() + 300,
       };
       this.#generations.set(cid, generation);
+      const current = generation;
+      generation.timer = setTimeout(() => {
+        if (this.#generations.get(cid) === current) this.retire(cid);
+      }, 300_000);
+      generation.timer.unref();
     }
     return generation;
   }

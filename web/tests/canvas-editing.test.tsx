@@ -3,6 +3,7 @@ import { fireEvent, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   canonicalJson,
+  parseCapability,
   parseExperience,
   parseExperienceDraft,
   parseJson,
@@ -16,7 +17,9 @@ import {
   deleteCanvasSteps,
   duplicateCanvasSteps,
   editCanvas,
+  stepRoutes,
 } from "../lib/canvas-editing";
+import { orderExperienceNodes } from "../lib/canvas-layout";
 import { useEditHistory } from "../lib/use-edit-history";
 import CanvasStepEditor from "../components/canvas-step-editor";
 import { render } from "./render";
@@ -42,7 +45,83 @@ function fixture(name = "job-alert-shared.mock"): ExperienceDocument {
   };
 }
 
+function listFixture() {
+  return editCanvas(fixture(), (definition) => {
+    definition.schema_version = "1.3";
+    definition.variables.items = {
+      type: "array",
+      items: { type: "string", maxLength: 40 },
+      max_items: 3,
+      sensitivity: "public",
+      persistence: "conversation",
+    };
+    definition.variables.selected_item = {
+      type: "string",
+      max_length: 40,
+      sensitivity: "public",
+      persistence: "conversation",
+    };
+    definition.nodes.currency = {
+      type: "menu",
+      message: "currency",
+      choices: [],
+      list: {
+        variable: "items",
+        selected_variable: "selected_item",
+        target: "welcome",
+        empty_target: "goodbye",
+      },
+    };
+  });
+}
+
 describe("canvas draft operations", () => {
+  it("exposes and redirects both required list routes, remaps duplicates and protects incoming list links", () => {
+    const original = listFixture();
+    expect(stepRoutes(canvasDefinition(original).nodes.currency)).toEqual([
+      { key: "list:selection", label: "Item selected", target: "welcome" },
+      { key: "list:empty", label: "Empty list", target: "goodbye" },
+    ]);
+    expect(orderExperienceNodes(canvasDefinition(original))).toContainEqual({
+      id: "welcome",
+      depth: 1,
+    });
+    expect(orderExperienceNodes(canvasDefinition(original))).toContainEqual({
+      id: "goodbye",
+      depth: 1,
+    });
+    const redirected = connectStep(
+      connectStep(original, "currency", "list:selection", "domain"),
+      "currency",
+      "list:empty",
+      "welcome",
+    );
+    expect(canvasDefinition(redirected).nodes.currency).toMatchObject({
+      list: { target: "domain", empty_target: "welcome" },
+    });
+    expect(() => deleteCanvasSteps(redirected, ["domain"])).toThrow(
+      /Redirect incoming/,
+    );
+    for (const route of ["list:selection", "list:empty"])
+      expect(() => connectStep(original, "currency", route, null)).toThrow(
+        /required route/,
+      );
+    const duplicate = duplicateCanvasSteps(
+      redirected,
+      ["currency", "domain", "welcome"],
+      {},
+      "copy",
+    );
+    expect(
+      canvasDefinition(duplicate.document).nodes[duplicate.ids[0]!],
+    ).toMatchObject({
+      list: { target: duplicate.ids[1], empty_target: duplicate.ids[2] },
+    });
+    expect(canvasDefinition(original).nodes.currency).toMatchObject({
+      list: { target: "welcome", empty_target: "goodbye" },
+    });
+  });
+
   it("allows disconnected design work without weakening runtime validation or changing the original", () => {
     const original = fixture();
     const added = addCanvasStep(
@@ -702,4 +781,226 @@ it("selects end-screen variables and preserves exact integer decision values", (
   ).toMatchObject({
     display: ["message"],
   });
+});
+
+it("stages both list routes without offering authored choices and preserves schema, navigation and positions", () => {
+  const source = listFixture();
+  const original = {
+    ...source,
+    canvas: { ...source.canvas, positions: { currency: { x: 123, y: 456 } } },
+  };
+  const apply = vi.fn();
+  render(
+    <CanvasStepEditor
+      document={original}
+      id="currency"
+      onApply={apply}
+      onClose={() => {}}
+    />,
+  );
+  expect(
+    screen.queryByRole("button", { name: "Add choice" }),
+  ).not.toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("Item selected"), {
+    target: { value: "domain" },
+  });
+  fireEvent.change(screen.getByLabelText("Empty list"), {
+    target: { value: "welcome" },
+  });
+  fireEvent.click(screen.getByRole("tab", { name: "Behaviour" }));
+  fireEvent.click(screen.getByText("Navigation for this step"));
+  fireEvent.click(screen.getByRole("checkbox", { name: "99 · Goodbye" }));
+  expect(apply).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Apply step" }));
+  const changed = canvasDefinition(apply.mock.calls[0]![0]);
+  expect(changed.schema_version).toBe("1.3");
+  expect(changed.navigation).toEqual(canvasDefinition(original).navigation);
+  expect(changed.nodes.currency).toMatchObject({
+    choices: [],
+    list: { target: "domain", empty_target: "welcome" },
+    navigation: { goodbye: false },
+  });
+  expect(apply.mock.calls[0]![0].canvas.positions).toEqual(
+    original.canvas.positions,
+  );
+});
+
+it("retains schema 1.3 and shared navigation when applying an existing menu's choice assignments", () => {
+  const original = editCanvas(listFixture(), (definition) => {
+    definition.navigation.history_return = false;
+  });
+  const apply = vi.fn();
+  render(
+    <CanvasStepEditor
+      document={original}
+      id="domain"
+      onApply={apply}
+      onClose={() => {}}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Apply step" }));
+  expect(apply).toHaveBeenCalledOnce();
+  expect(canvasDefinition(apply.mock.calls[0]![0]).schema_version).toBe("1.3");
+  expect(canvasDefinition(apply.mock.calls[0]![0]).navigation).toEqual(
+    canvasDefinition(original).navigation,
+  );
+});
+
+it("excludes array variables from decision options and chooses a scalar default even when the array is first", () => {
+  const original = editCanvas(listFixture(), (definition) => {
+    definition.variables = {
+      items: definition.variables.items!,
+      ...definition.variables,
+    };
+    definition.nodes.check = {
+      type: "decision",
+      cases: [],
+      default: "goodbye",
+    };
+  });
+  const apply = vi.fn();
+  render(
+    <CanvasStepEditor
+      document={original}
+      id="check"
+      onApply={apply}
+      onClose={() => {}}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Add condition" }));
+  expect(
+    within(screen.getByLabelText("Variable")).queryByRole("option", {
+      name: "items",
+    }),
+  ).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Apply step" }));
+  expect(apply).toHaveBeenCalledOnce();
+  const node = canvasDefinition(apply.mock.calls[0]![0]).nodes.check;
+  expect(node.type).toBe("decision");
+  if (node.type !== "decision") throw new Error("Expected decision");
+  expect(
+    canvasDefinition(original).variables[node.cases[0]!.variable]!.type,
+  ).not.toBe("array");
+});
+
+it.each(["1.2", "1.3"] as const)(
+  "atomically stages an array output variable and mapping from schema %s without losing API routing or shared navigation",
+  (version) => {
+    const source = fixture("api-directed-process.mock");
+    const capabilities = (parseJson(source.capabilities) as unknown[]).map(
+      parseCapability,
+    );
+    capabilities[0]!.outputs.properties.items = {
+      type: "array",
+      items: { type: "string", maxLength: 40 },
+      maxItems: 3,
+    };
+    const original = editCanvas(
+      {
+        ...source,
+        capabilities: canonicalJson(capabilities, false),
+      },
+      (definition) => {
+        definition.schema_version = version;
+        definition.navigation.history_return = false;
+      },
+    );
+    const apply = vi.fn();
+    render(
+      <CanvasStepEditor
+        document={original}
+        id="decide"
+        onApply={apply}
+        onClose={() => {}}
+      />,
+    );
+    fireEvent.click(screen.getByRole("tab", { name: "Behaviour" }));
+    fireEvent.click(screen.getByText("Output mappings"));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Create output variable for items" }),
+    );
+    const variable = (
+      screen.getByLabelText("API output items") as HTMLSelectElement
+    ).value;
+    expect(variable).toMatch(/^api_[a-f0-9]{32}$/);
+    expect(apply).not.toHaveBeenCalled();
+    expect(canvasDefinition(original).variables[variable]).toBeUndefined();
+    fireEvent.click(screen.getByRole("button", { name: "Apply step" }));
+    expect(apply).toHaveBeenCalledOnce();
+    const changed = canvasDefinition(apply.mock.calls[0]![0]);
+    expect(changed.schema_version).toBe("1.3");
+    expect(changed.navigation).toEqual(canvasDefinition(original).navigation);
+    expect(changed.variables[variable]).toMatchObject({
+      type: "array",
+      max_items: 3,
+      items: { type: "string", maxLength: 40 },
+    });
+    expect(changed.nodes.decide).toMatchObject({
+      outputs: { items: variable },
+      routing: {
+        output: "next_node",
+        targets: { accepted: "accepted", review: "review" },
+      },
+    });
+  },
+);
+
+it("keeps legacy scalar output creation available but requires explicit conversion before creating arrays", () => {
+  const source = fixture("api-directed-process.mock");
+  const capabilities = (parseJson(source.capabilities) as unknown[]).map(
+    parseCapability,
+  );
+  capabilities[0]!.outputs.properties.items = {
+    type: "array",
+    items: { type: "string", maxLength: 40 },
+    maxItems: 3,
+  };
+  const original = editCanvas(
+    {
+      ...source,
+      capabilities: canonicalJson(capabilities, false),
+    },
+    (definition) => {
+      definition.schema_version = "1.1";
+      definition.navigation = { history_return: false };
+      const node = definition.nodes.decide;
+      if (node.type === "action") delete node.routing;
+    },
+  );
+  const apply = vi.fn();
+  render(
+    <CanvasStepEditor
+      document={original}
+      id="decide"
+      onApply={apply}
+      onClose={() => {}}
+    />,
+  );
+  fireEvent.click(screen.getByRole("tab", { name: "Behaviour" }));
+  fireEvent.click(screen.getByText("Output mappings"));
+  expect(
+    screen.queryByRole("button", { name: "Create output variable for items" }),
+  ).not.toBeInTheDocument();
+  expect(
+    screen.getByText(
+      "Activate shared variables in Settings before creating array output variables.",
+    ),
+  ).toBeVisible();
+  fireEvent.click(
+    screen.getByRole("button", { name: "Create output variable for message" }),
+  );
+  const variable = (
+    screen.getByLabelText("API output message") as HTMLSelectElement
+  ).value;
+  expect(variable).toMatch(/^api_[a-f0-9]{32}$/);
+  expect(apply).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Apply step" }));
+  expect(apply).toHaveBeenCalledOnce();
+  const changed = canvasDefinition(apply.mock.calls[0]![0]);
+  expect(changed.schema_version).toBe("1.1");
+  expect(changed.variables[variable]).toMatchObject({ type: "string" });
+  expect(changed.nodes.decide).toMatchObject({
+    outputs: { message: variable },
+  });
+  expect(changed.navigation).toEqual({ history_return: false });
 });

@@ -719,7 +719,7 @@ export default function ApiRequestEditor({
       )}
       {error && (
         <MessageBar role="alert">
-          {t("Request configuration error: {0}", { 0: error })}
+          {t("Request configuration error: {0}", { 0: t(error) })}
         </MessageBar>
       )}
       {notice && <MessageBar role="status">{t(notice)}</MessageBar>}

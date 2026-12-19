@@ -43,6 +43,7 @@ import { registerProductionMarket } from "./production-market.js";
 import { registerMetaOnboarding } from "./meta-onboarding.js";
 import { registerMetaCommerce } from "./meta-commerce.js";
 import { registerPayments } from "./payments.js";
+import { experienceDocumentProperties as document } from "./experience-document-schema.js";
 
 const root = "/control/api";
 const text = (maxLength: number, minLength = 1) => ({
@@ -56,41 +57,6 @@ const body = (
   required = Object.keys(properties),
 ) => ({ type: "object", properties, required, additionalProperties: false });
 const identifier = { type: "string", pattern: "^[a-f0-9]{32}$" };
-const canvas = body({
-  positions: {
-    type: "object",
-    maxProperties: 128,
-    additionalProperties: body({
-      x: { type: "number" },
-      y: { type: "number" },
-    }),
-  },
-  names: {
-    type: "object",
-    maxProperties: 128,
-    additionalProperties: text(120),
-  },
-});
-const document = {
-  definition: text(262144),
-  capabilities: text(262144),
-  canvas,
-  api_imports: {
-    type: "object",
-    maxProperties: 64,
-    propertyNames: { maxLength: 256 },
-    additionalProperties: body({
-      document: text(262144),
-      operation: text(4096),
-    }),
-  },
-  api_connections: {
-    type: "object",
-    maxProperties: 64,
-    propertyNames: { maxLength: 256 },
-    additionalProperties: identifier,
-  },
-};
 const documentBody = (extra: Record<string, unknown> = {}) =>
   body({ ...document, ...extra }, [
     "definition",

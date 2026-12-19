@@ -1,5 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
+import { controlApiRoute } from "./control-paths";
 
 for (const language of ["en", "fr"] as const) {
   test(`email code and Google sign-in are accessible in ${language}`, async ({
@@ -16,7 +17,7 @@ for (const language of ["en", "fr"] as const) {
     const codes: unknown[] = [];
     let signedIn = false;
     const expires = Math.floor(Date.now() / 1000) + 3600;
-    await page.route("**/servinexa-api/control/api/**", async (route) => {
+    await page.route(controlApiRoute(), async (route) => {
       const request = route.request();
       const path = new URL(request.url()).pathname;
       const fulfill = (body: unknown, status = 200) =>

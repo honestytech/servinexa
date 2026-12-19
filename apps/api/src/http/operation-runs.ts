@@ -5,6 +5,7 @@ import {
   type OperationRunRequest,
 } from "@servinexa/contracts";
 import { ControlRejected, requireRole } from "../application/control-policy.js";
+import { experienceDocumentProperties } from "./experience-document-schema.js";
 import type { OperationRuns } from "../infrastructure/operation-runs.js";
 
 export type OperationAdmission = (
@@ -66,11 +67,7 @@ export function registerOperationRuns(
               type: "object",
               required: ["definition", "capabilities", "canvas"],
               additionalProperties: false,
-              properties: {
-                definition: { type: "string", maxLength: 262144 },
-                capabilities: { type: "string", maxLength: 262144 },
-                canvas: { type: "object" },
-              },
+              properties: experienceDocumentProperties,
             },
             operation: {
               enum: ["create", "get", "input", "confirm", "execute", "recover"],
