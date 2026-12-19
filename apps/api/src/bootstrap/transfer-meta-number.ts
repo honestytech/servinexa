@@ -5,7 +5,9 @@ import { canonicalJson, parseJson } from "@servinexa/contracts";
 import { productionConfig, productionKeyDigest } from "../config/production.js";
 import { verifyDeploymentSchema } from "./schema.js";
 import { verifyProviderSchema } from "./provider-schema.js";
-import { metaNumberTransferManifest, PostgresMetaNumberTransfers } from "../infrastructure/meta-number-transfer.js";
+import {
+  metaNumberTransferManifest, metaNumberTransferRejectionReason, PostgresMetaNumberTransfers,
+} from "../infrastructure/meta-number-transfer.js";
 
 let pool: Pool | undefined, fd: number | undefined;
 try {
@@ -35,8 +37,10 @@ try {
   await verifyProviderSchema(pool, config.executionKey);
   const result = await new PostgresMetaNumberTransfers(pool, config.executionKey, () => Date.now() / 1000).transfer(manifest);
   console.log(JSON.stringify({ event: "servinexa.meta_number_transferred", ...result }));
-} catch {
-  console.error(JSON.stringify({ event: "servinexa.meta_number_transfer_rejected" }));
+} catch (error) {
+  console.error(JSON.stringify({
+    event: "servinexa.meta_number_transfer_rejected", reason: metaNumberTransferRejectionReason(error),
+  }));
   process.exitCode = 1;
 } finally {
   if (fd !== undefined) closeSync(fd);

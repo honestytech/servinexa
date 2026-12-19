@@ -18,6 +18,54 @@ const source = deploy.match(
 if (!source) throw new Error("Host-supplied activation preflight is required");
 afterAll(() => rmSync(directory, { recursive: true, force: true }));
 
+it.each([0, 7, "lost"] as const)("holds or fails closed on the deployment mutex (%s)", (exitCode) => {
+  const lock = deploy.match(/\n(acquire_deployment_lock\(\) \{[\s\S]*?\n\})/)?.[1];
+  const guard = deploy.match(/\n(assert_deployment_lock\(\) \{[\s\S]*?\n\})/)?.[1];
+  if (!lock || !guard) throw new Error("Production deployment mutex is required");
+  const fixture = mkdtempSync(join(directory, "deployment-lock-"));
+  const trace = resolve(fixture, "trace");
+  writeFileSync(join(fixture, "package.json"), '{"type":"commonjs"}');
+  writeFileSync(join(fixture, "docker"), `#!/usr/bin/env node
+    const fs = require('node:fs');
+    const input = require('node:readline').createInterface({ input: process.stdin });
+    const append = value => fs.appendFileSync(process.env.FIXTURE_LOCK_TRACE, value + '\\n');
+    let acquired = false;
+    input.on('line', line => {
+      if (!acquired) { acquired = true; append('acquired'); console.log('servinexa-deployment-locked'); }
+      if (line === 'drop-session') { append('lost'); process.exit(79); }
+      if (line === '\\\\q') { input.close(); process.stdin.destroy(); }
+    });
+    input.on('close', () => append('released'));
+    setTimeout(() => process.exit(79), 5000).unref();
+  `, { mode: 0o700 });
+  const result = spawnSync("bash", ["-c", `set -euo pipefail
+    ${lock}
+    ${guard}
+    fail() { printf '%s\\n' "$1" >&2; exit 1; }
+    database=synthetic POSTGRES_USER=synthetic POSTGRES_DB=synthetic
+    acquire_deployment_lock
+    ${exitCode === "lost" ? `
+      printf 'drop-session\\n' >&3
+      while kill -0 "$deployment_lock_pid" 2>/dev/null; do sleep 0.01; done
+      assert_deployment_lock
+    ` : ""}
+    printf 'preflight\\nup\\nreadiness\\n' >> "$FIXTURE_LOCK_TRACE"
+    exit ${exitCode === "lost" ? 0 : exitCode}
+  `], {
+    encoding: "utf8", timeout: 10000,
+    env: { ...process.env, PATH: resolve(fixture) + ":" + process.env.PATH, FIXTURE_LOCK_TRACE: trace },
+  });
+  expect(result.status, result.stderr).toBe(exitCode === "lost" ? 1 : exitCode);
+  if (exitCode === "lost") {
+    expect(result.stderr).toContain("Production deployment lock lost");
+    expect(readFileSync(trace, "utf8").trim().split("\n")).toEqual(["acquired", "lost"]);
+    return;
+  }
+  expect(readFileSync(trace, "utf8").trim().split("\n")).toEqual([
+    "acquired", "preflight", "up", "readiness", "released",
+  ]);
+});
+
 function invoke(
   environment: Record<string, string> = {},
   selected = ["false", "false", "false"],

@@ -214,6 +214,12 @@ rotation still use the current provider revision; the journal retains the
 original cutover revision. There may be a short fail-closed interval between
 the transfer commit and the qualified destination deployment. Do not repair
 that interval by changing original routing rows or removing their triggers.
+The transfer CLI and production deployer serialize through a database advisory
+lock held until deployment readiness. Use the current accepted deployer even
+when selecting a retained image; an old script cannot enforce these safeguards.
+This first transfer version refuses scoped commerce or stock history, including
+reserved checkouts. It does not migrate those subsystems or discard their
+journals to make a cutover pass.
 
 Static Meta HTTP actions may receive their referenced secret environments through
 the deployer's optional `--native-http-secrets /absolute/protected/actions.env`.
@@ -223,8 +229,10 @@ quotes and backslashes rather than interpolating credentials. Keep the directory
 private and the file owner-only. Use at most 32 distinct printable-ASCII
 `SERVINEXA_OPERATION_SECRET_*` entries, one literal `NAME=value` per line;
 other environment keys, duplicates, control characters and conflicts with the
-main production environment are rejected. Never print resolved Compose output
-for real credentials or commit this file.
+main production environment are rejected. This option delivers single-line
+tokens only, not PEM/request-proof signing keys or other multiline secrets.
+Literal `\n` sequences are not converted into newlines. Never print resolved
+Compose output for real credentials or commit this file.
 
 ### Shared inbox provisioning
 

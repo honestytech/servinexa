@@ -12,7 +12,9 @@ import type { MetaWebhookIngressConfiguration } from "../config/meta-webhook.js"
 import { ProviderCredentialCipher } from "./provider-credential-cipher.js";
 import { advisoryLockId } from "./postgres-journal.js";
 import { verifyMetaWebhookSchema } from "./meta-webhook-ingress.js";
-import { verifyMetaWorkflowSchema } from "./meta-workflow-schema.js";
+import {
+  verifyCommerceCheckoutSchema, verifyMetaCommerceSchema, verifyMetaStockSchema, verifyMetaWorkflowSchema,
+} from "./meta-workflow-schema.js";
 
 export interface MetaNumberTransferManifest {
   schema_version: 1;
@@ -50,6 +52,11 @@ type StoredTransfer = {
 const fail = (code = "META_NUMBER_TRANSFER_DENIED"): never => {
   throw new ControlRejected(409, code);
 };
+export function metaNumberTransferRejectionReason(error: unknown): string {
+  return error instanceof ControlRejected &&
+    /^META_NUMBER_TRANSFER_[A-Z0-9_]{1,80}$(?![\s\S])/.test(error.code)
+    ? error.code : "META_NUMBER_TRANSFER_REJECTED";
+}
 const exact = (value: unknown, keys: string): value is Record<string, unknown> =>
   !!value && typeof value === "object" && !Array.isArray(value) &&
   Object.keys(value).sort().join(",") === keys.split(",").sort().join(",");
@@ -85,6 +92,7 @@ export function metaNumberTransferManifest(value: unknown): MetaNumberTransferMa
     value.source.tenantId !== value.destination.tenantId ||
     value.source.phoneNumberId !== value.destination.phoneNumberId ||
     value.source.wabaId !== value.destination.wabaId ||
+    value.source.applicationId === value.destination.applicationId ||
     value.source.connectionId === value.destination.connectionId ||
     !hash(value.sourceProviderDigest) || !hash(value.destinationProviderDigest) ||
     !exact(value.destinationBinding, "bindingId,versionId,fingerprint") ||
@@ -202,7 +210,8 @@ export class PostgresMetaNumberTransfers {
     if (binding.id !== b.bindingId || binding.version_id !== b.versionId ||
       binding.channel !== "whatsapp" || binding.account_id !== d.connectionId ||
       binding.account_mode !== "business_owned" || binding.enabled !== true ||
-      binding.execution_mode !== "production" || version.id !== b.versionId ||
+      binding.execution_mode !== "production" || Object.hasOwn(binding, "sandbox_test_routing") ||
+      version.id !== b.versionId ||
       grantFor({ tenant_id: d.tenantId, application_id: d.applicationId, binding, version }).fingerprint !== b.fingerprint)
       fail("META_NUMBER_TRANSFER_PUBLICATION_CHANGED");
     if ((await client.query(
@@ -255,6 +264,58 @@ export class PostgresMetaNumberTransfers {
       [connections, now],
     )).rows[0].unsafe;
     if (unsafe) fail("META_NUMBER_TRANSFER_UNRESOLVED_WORK");
+    const optional = (await client.query(`SELECT
+      to_regclass('servinexa_meta_commerce_requests') commerce,
+      to_regclass('servinexa_commerce_checkouts') checkouts,
+      to_regclass('servinexa_commerce_operations') operations,
+      to_regclass('servinexa_meta_stock_heads') stock,
+      to_regclass('servinexa_meta_stock_operations') stock_operations`)).rows[0];
+    try {
+      if (optional.commerce) await verifyMetaCommerceSchema(client);
+      if (optional.checkouts || optional.operations) {
+        if (!optional.commerce || !optional.checkouts || !optional.operations)
+          return fail("META_NUMBER_TRANSFER_OPTIONAL_STATE_UNSUPPORTED");
+        await verifyCommerceCheckoutSchema(client);
+      }
+      if (optional.stock || optional.stock_operations) {
+        if (!optional.stock || !optional.stock_operations)
+          return fail("META_NUMBER_TRANSFER_OPTIONAL_STATE_UNSUPPORTED");
+        await verifyMetaStockSchema(client);
+      }
+    } catch { return fail("META_NUMBER_TRANSFER_OPTIONAL_STATE_UNSUPPORTED"); }
+    const values = [m.source.tenantId, m.source.applicationId, m.source.connectionId,
+      m.destination.applicationId, m.destination.connectionId];
+    const scoped = "tenant_id=$1 AND ((application_id=$2 AND connection_id=$3) OR (application_id=$4 AND connection_id=$5))";
+    for (const table of [
+      ...(optional.operations ? ["servinexa_commerce_operations"] : []),
+      ...(optional.stock_operations ? ["servinexa_meta_stock_operations"] : []),
+    ]) {
+      if ((await client.query(`SELECT 1 FROM ${table} WHERE ${scoped} AND state='unknown' LIMIT 1`, values)).rows.length)
+        fail("META_NUMBER_TRANSFER_UNRESOLVED_WORK");
+    }
+    // v1 cannot migrate checkout reservations or stock authority; retain all such history in place and refuse.
+    for (const table of [
+      ...(optional.commerce ? ["servinexa_meta_commerce_requests"] : []),
+      ...(optional.checkouts ? ["servinexa_commerce_checkouts"] : []),
+      ...(optional.stock ? ["servinexa_meta_stock_heads"] : []),
+      ...(optional.stock_operations ? ["servinexa_meta_stock_operations"] : []),
+    ]) {
+      if ((await client.query(`SELECT 1 FROM ${table} WHERE ${scoped} LIMIT 1`, values)).rows.length)
+        fail("META_NUMBER_TRANSFER_OPTIONAL_STATE_UNSUPPORTED");
+    }
+  }
+  private async sourceHasHistory(client: PoolClient, m: MetaNumberTransferManifest) {
+    return (await client.query(`SELECT
+      EXISTS(SELECT 1 FROM servinexa_meta_webhook_inbox
+        WHERE tenant_id=$1 AND application_id=$2 AND connection_id=$3) OR
+      EXISTS(SELECT 1 FROM servinexa_meta_workflow_peers WHERE connection_id=$3) OR
+      EXISTS(SELECT 1 FROM servinexa_meta_workflow_events WHERE connection_id=$3) OR
+      EXISTS(SELECT 1 FROM connect_channel_sessions s JOIN connect_bindings b ON b.id=s.binding_id
+        WHERE s.tenant_id=$1 AND s.application_id=$2 AND b.document::jsonb->>'account_id'=$3) OR
+      EXISTS(SELECT 1 FROM servinexa_meta_webhook_budgets
+        WHERE tenant_id=$1 AND application_id=$2 AND connection_id=$3
+          AND (app_slot<>$4 OR events<>0 OR bytes<>0)) present`,
+    [...scope(m.source), m.appSlot])).rows[0].present === true;
   }
   async transfer(input: MetaNumberTransferManifest): Promise<MetaNumberTransferResult> {
     const m = metaNumberTransferManifest(input), manifestDigest = digest(m);
@@ -262,6 +323,7 @@ export class PostgresMetaNumberTransfers {
     try {
       await client.query("BEGIN");
       await client.query("SET LOCAL lock_timeout='2s'; SET LOCAL statement_timeout='15s'");
+      await client.query("SELECT pg_advisory_xact_lock(hashtextextended('meta.number-transfer.deployment',770621))");
       await verifyMetaNumberTransferSchema(client, this.key);
       if ((await client.query(
         "SELECT deployment FROM servinexa_demo_metadata WHERE singleton=true",
@@ -274,6 +336,15 @@ export class PostgresMetaNumberTransfers {
         if (!(await client.query("SELECT pg_try_advisory_xact_lock($1::bigint) held", [
           advisoryLockId("meta.workflow.connection:" + connection).toString(),
         ])).rows[0].held) fail("META_NUMBER_TRANSFER_WORKER_BUSY");
+      }
+      // Real effect admission holds this shared tenant lock and provider/app SHARE locks through dispatch.
+      // Stock reservations precede that guard, so also serialize their existing scoped reservation lock.
+      await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,770622))",
+        [`scoped.production:${m.source.tenantId}`]);
+      for (const account of [m.source, m.destination].sort((a, b) =>
+        a.applicationId.localeCompare(b.applicationId) || a.connectionId.localeCompare(b.connectionId))) {
+        await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,770630))",
+          [canonicalJson(scope(account))]);
       }
       const previous = (await client.query<StoredTransfer>(
         "SELECT * FROM servinexa_meta_number_transfers WHERE phone_number_id=$1", [m.source.phoneNumberId],
@@ -311,15 +382,32 @@ export class PostgresMetaNumberTransfers {
         providers.push(p);
       }
       if (!same(providers[0]!.assets, providers[1]!.assets)) fail("META_NUMBER_TRANSFER_PROVIDER_CHANGED");
-      const business = (await client.query(
+      let business = (await client.query(
         "SELECT tenant_id FROM servinexa_meta_webhook_accounts WHERE app_id=$1 AND waba_id=$2 FOR SHARE",
         [m.appId, m.source.wabaId],
       )).rows[0];
-      const base = (await client.query<MetaNumberTransferOwner>(
+      let base = (await client.query<MetaNumberTransferOwner>(
         `SELECT tenant_id,application_id,connection_id FROM servinexa_meta_webhook_routes
          WHERE app_id=$1 AND waba_id=$2 AND phone_number_id=$3 FOR UPDATE`,
         [m.appId, m.source.wabaId, m.source.phoneNumberId],
       )).rows[0];
+      if ((!business || !base) && !previous) {
+        if (await this.sourceHasHistory(client, m)) fail("META_NUMBER_TRANSFER_ROUTE_CONFLICT");
+        await client.query(`INSERT INTO servinexa_meta_webhook_accounts(app_id,waba_id,tenant_id)
+          VALUES($1,$2,$3) ON CONFLICT DO NOTHING`, [m.appId, m.source.wabaId, m.source.tenantId]);
+        business = (await client.query(
+          "SELECT tenant_id FROM servinexa_meta_webhook_accounts WHERE app_id=$1 AND waba_id=$2 FOR SHARE",
+          [m.appId, m.source.wabaId],
+        )).rows[0];
+        if (business?.tenant_id !== m.source.tenantId) fail("META_NUMBER_TRANSFER_ROUTE_CONFLICT");
+        await client.query(`INSERT INTO servinexa_meta_webhook_routes
+          (app_id,waba_id,phone_number_id,tenant_id,application_id,connection_id)
+          VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING`,
+        [m.appId, m.source.wabaId, m.source.phoneNumberId, ...scope(m.source)]);
+        base = (await client.query<MetaNumberTransferOwner>(`SELECT tenant_id,application_id,connection_id
+          FROM servinexa_meta_webhook_routes WHERE app_id=$1 AND waba_id=$2 AND phone_number_id=$3 FOR UPDATE`,
+        [m.appId, m.source.wabaId, m.source.phoneNumberId])).rows[0];
+      }
       if (business?.tenant_id !== m.source.tenantId || !base || !same(base, owner(m.source)))
         fail("META_NUMBER_TRANSFER_ROUTE_CONFLICT");
       await this.publication(client, m);
@@ -341,6 +429,14 @@ export class PostgresMetaNumberTransfers {
       )).rows;
       const sourceBudgets = budgets.filter(b => b.connection_id === m.source.connectionId);
       const destinationBudgets = budgets.filter(b => b.connection_id === m.destination.connectionId);
+      if (!previous && sourceBudgets.length === 0) {
+        if (await this.sourceHasHistory(client, m)) fail("META_NUMBER_TRANSFER_BUDGET_CONFLICT");
+        const zero = (await client.query<{app_slot: string; connection_id: string; events: number; bytes: string}>(
+          `INSERT INTO servinexa_meta_webhook_budgets(app_slot,tenant_id,application_id,connection_id)
+           VALUES($1,$2,$3,$4) RETURNING app_slot,connection_id,events,bytes`, [m.appSlot, ...scope(m.source)],
+        )).rows[0]!;
+        sourceBudgets.push(zero);
+      }
       if (sourceBudgets.length !== 1 || sourceBudgets[0]!.app_slot !== m.appSlot ||
         (!previous && destinationBudgets.length !== 0) ||
         (previous && (destinationBudgets.length !== 1 || destinationBudgets[0]!.app_slot !== m.appSlot)))

@@ -181,7 +181,7 @@ if [[ -n "$native_http_secrets" ]]; then
   secret_names=" " secret_count=0
   while IFS= read -r line || [[ -n "$line" ]]; do
     [[ -n "$line" ]] || continue
-    [[ "$line" =~ ^(SERVINEXA_OPERATION_SECRET_[A-Z][A-Z0-9_]{0,95})=(.+)$ &&
+    [[ "$line" =~ ^(SERVINEXA_OPERATION_SECRET_[A-Z0-9_]{1,100})=(.+)$ &&
        "${#line}" -le 8192 ]] ||
       fail "Native action secrets require bounded explicit operation-secret entries only."
     secret_name="${BASH_REMATCH[1]}"
@@ -223,7 +223,14 @@ if [[ "$meta_onboarding" == true ]]; then
   compose+=(-f "$root/compose.gcp.meta-onboarding.yml")
 fi
 "${compose[@]}" config --quiet >/dev/null 2>&1 || fail "Invalid production composition."
+assert_deployment_lock() {
+  if [[ -n "${deployment_lock_pid:-}" ]]; then
+    kill -0 "$deployment_lock_pid" 2>/dev/null ||
+      fail "Production deployment lock lost; inspect privately. No automatic rollback."
+  fi
+}
 run() {
+  assert_deployment_lock
   if [[ "$dry_run" == true ]]; then printf '[dry-run]'; printf ' %q' "$@"; printf '\n'
   else "$@" >/dev/null 2>&1 || fail "Operation failed; inspect privately. No automatic rollback."; fi
 }
@@ -247,6 +254,40 @@ if [[ "$dry_run" == false ]]; then
 fi
 run docker volume inspect "$POSTGRES_VOLUME"
 for service in api studio operator; do run docker image inspect "servinexa-$service:$version"; done
+acquire_deployment_lock() {
+  deployment_lock_directory="$(mktemp -d /tmp/servinexa-production-lock.XXXXXXXX)"
+  deployment_lock_pid=""
+  release_deployment_lock() {
+    local result=$?
+    trap - EXIT INT TERM
+    if [[ -n "$deployment_lock_pid" ]] && kill -0 "$deployment_lock_pid" 2>/dev/null; then
+      printf '%s\n' "SELECT pg_advisory_unlock(hashtextextended('meta.number-transfer.deployment',770621));" '\q' >&3 2>/dev/null || true
+    fi
+    exec 3>&-
+    if [[ -n "$deployment_lock_pid" ]]; then wait "$deployment_lock_pid" 2>/dev/null || true; fi
+    rm -f -- "$deployment_lock_directory/input" "$deployment_lock_directory/output" "$deployment_lock_directory/error"
+    rmdir -- "$deployment_lock_directory"
+    return "$result"
+  }
+  trap release_deployment_lock EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  mkfifo "$deployment_lock_directory/input"
+  docker exec -i "$database" psql -X -qAt -v ON_ERROR_STOP=1 \
+    -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
+    < "$deployment_lock_directory/input" > "$deployment_lock_directory/output" \
+    2> "$deployment_lock_directory/error" &
+  deployment_lock_pid=$!
+  exec 3>"$deployment_lock_directory/input"
+  printf "%s\n" "SET statement_timeout='30s'; SELECT pg_advisory_lock(hashtextextended('meta.number-transfer.deployment',770621)); SELECT 'servinexa-deployment-locked';" >&3
+  local deadline=$((SECONDS + 35))
+  until grep -Fxq 'servinexa-deployment-locked' "$deployment_lock_directory/output" 2>/dev/null; do
+    [[ "$SECONDS" -lt "$deadline" ]] && kill -0 "$deployment_lock_pid" 2>/dev/null ||
+      fail "Cannot acquire the production deployment/number-transfer lock."
+    sleep 0.1
+  done
+}
+if [[ "$dry_run" == false ]]; then acquire_deployment_lock; fi
 current_authority=unknown
 if [[ "$dry_run" == false ]]; then
   current_api="$("${compose[@]}" ps -q api)" ||
@@ -348,6 +389,7 @@ if [[ "$dry_run" == false ]]; then
   for service in api studio operator; do
     deadline=$((SECONDS + 120))
     while [[ "$(docker inspect --format '{{.State.Health.Status}}' "$project-$service-1" 2>/dev/null)" != healthy ]]; do
+      assert_deployment_lock
       [[ "$SECONDS" -lt "$deadline" ]] || fail "Application health timed out; no automatic rollback."
       sleep 2
     done
@@ -356,4 +398,5 @@ fi
 if [[ "$public_homepage" == true ]]; then
   run bash "$root/scripts/check-public-origin.sh"
 fi
+assert_deployment_lock
 printf 'Production %s accepted for %s; database, schema and storage identity unchanged.\n' "$action" "$project"

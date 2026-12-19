@@ -119,6 +119,11 @@ it("forwards opaque native action secrets through a protected raw environment fi
   const output = invoke("deploy", {}, options);
   expect(output).toContain("compose.gcp.native-http-secrets.yml");
   expect(output).not.toContain(value);
+  for (const suffix of ["2FA_KEY", "A".repeat(100)]) {
+    writeFileSync(secrets, "SERVINEXA_OPERATION_SECRET_" + suffix + "=" + value + "\n");
+    expect(invoke("deploy", {}, options)).not.toContain(value);
+  }
+  writeFileSync(secrets, "SERVINEXA_OPERATION_SECRET_SYNTHETIC=" + value + "\n");
   expect(() => invoke("deploy", {}, ["--native-http-secrets", secrets])).toThrow();
   expect(() => invoke("deploy", {}, options, { SERVINEXA_FIXTURE_COMPOSE_VERSION: "2.29.9" })).toThrow();
   expect(() => invoke("deploy", { SERVINEXA_OPERATION_SECRET_SYNTHETIC: "conflicting" }, options)).toThrow();
