@@ -1,6 +1,70 @@
 # Rent tenant API integration
 
-## Implemented boundary
+## Current verified-phone contract
+
+The current provider contract is
+[`bc35fb3b7cb3ea4d37441f1da8a70c87ff6315d7`](https://github.com/honestytech/rent-service/tree/bc35fb3b7cb3ea4d37441f1da8a70c87ff6315d7).
+`demos/rent-service.tenant-http.json` is its exact manifest. Its embedded
+generation-time deployment label is historical; an independently approved
+operator handoff records provider deployment/enabled state. Neither establishes
+Servinexa publication, channel activation or live acceptance.
+
+`rentTenantPhoneBindings` in `integrations/rent-tenant/phone-bindings.js` builds
+the seven normalized, service-owned POST bindings from explicitly approved
+tenant/application, client, landlord, issuer, origin/IP, credential-reference and
+approval pins. Its explicit `verified_phone` profile rejects old signing fields.
+There is **no outgoing Ed25519 proof, JWT or new signing key** in this profile.
+Only the referenced existing tenant-only `tenants:access` bearer is used over
+the approved pinned HTTPS origin. Never substitute an aggregate/payment token.
+
+Use these bindings with the protected native-channel configuration. The shared
+HTTP executor sets `X-Rent-Tenant-Subject` from `verified_phone` context, not
+workflow inputs, simulator state, a caller header or an operator account.
+Authenticated USSD supplies its gateway-asserted international digits without
+country guessing; its protected connection must explicitly approve
+`verified_phone_format: "international_digits"`. National-number codecs require
+separate verified normalization and cannot claim this format. Signed Twilio
+WhatsApp and validated Meta messages supply
+their authenticated sender phone. The per-turn identity is scoped to the exact
+native conversation and never inserted into Runtime variables or journal state.
+Missing or noncanonical identity fails closed; Meta provider-only identities
+without a verified phone cannot use this profile. Native SMS is not implemented
+by this change.
+
+Every request sends `X-Rent-Operation-Version: 1.0`; contract version is `1.0`
+for enrollment and `1.1` for the six reads. Only enrollment binds
+`X-Rent-Tenant-Confirmation` to `confirmation`: the executor emits `confirmed`
+only behind the existing durable, exact-invocation confirmation/claim boundary.
+Caller headers and workflow booleans cannot supply this authority. Contact-phone
+matching does not enroll anyone; the service still requires a private,
+landlord-authorized invitation and enforces all rental authorization.
+
+Protected native workflows use the non-retaining journal lifecycle described
+below. Prepared channel turns omit collected values, and recovery requires fresh
+authenticated input rather than restoring an invitation from a stored event.
+Protected Twilio and Meta transport payloads use independent, short-lived
+RAM-only encryption keys before their first durable insert. Success, rejection,
+cancellation, thrown failures and expiry retire recovery authority; a restart
+cannot recover the keys. Ordinary durable encryption is not sufficient for this
+boundary because historical ciphertext must not remain recoverable.
+Authorized operator inspection returns safe session metadata and
+`inspection: "protected_session"`, not private Runtime state.
+An uncertain enrollment remains fenced; only separately authorized discovery
+can reconcile it. The optional old signed-profile harness below is compatibility
+evidence, not the phone-profile configuration or a production fallback.
+
+Source verification uses isolated synthetic providers and channel events.
+It does not call production business endpoints or establish actual live channel
+execution. Installing protected bindings still requires the exact existing
+publication, provider/channel/market approvals, destination pins and an approved
+deployment. This change does not publish, activate or deploy any of them.
+
+## Earlier signed-profile compatibility
+
+The remaining sections describe the earlier signed-profile compatibility host
+and its rehearsal, not provisioning for the current native verified-phone profile.
+
+### Implemented boundary
 
 Rent-service is an **optional external integration**, not a Servinexa dependency.
 The [independent integration standard](integration-standard.md) defines the normal
@@ -30,14 +94,15 @@ The raw DTOs do not satisfy every Studio output: navigation labels, exact money
 display, invalid-invitation results and receipt descriptions need provider-owned
 normalization. Do not claim that generic field mapping implements those rules.
 
-`demos/rent-service.tenant-http.json` is the secret-free provider manifest from
+The earlier signed-profile rehearsal uses the secret-free provider manifest from
 rent-service commit `5c6f7b6e640ec21ddf7bfa485526a090abd6ed02`
 ([provider change](https://github.com/honestytech/rent-service/pull/8)).
 It records exact schemas, versions, digests and admission/failure contracts.
 Its embedded status describes artifact-generation time, not deployment readiness.
-The later operator handoff reports deployment, with normalized endpoints
+The earlier operator handoff reported deployment, with normalized endpoints
 **disabled pending approved admission configuration**. This is a reported
-provider status, not Servinexa live acceptance or permission to activate it.
+historical provider status, not the current phone handoff, Servinexa live
+acceptance or permission to activate anything.
 
 The connected native rehearsal hosts provider-owned normalization and the actual
 provider admission verifier in a **test-only fixture** over real HTTP. Production
@@ -68,7 +133,7 @@ service-independent operations implementation; it has no rent-specific config
 field or adapter selection. Merely setting a rent environment variable does not
 install an integration in the default server.
 
-For ordinary hosting, prefer the service-neutral
+The earlier signed-profile configuration uses the service-neutral
 `SERVINEXA_HTTP_OPERATIONS_CONFIG_FILE` format. Its seven capabilities are the
 exact supplied contracts; bindings use the approved provider-owned endpoints,
 `permission: "rent.tenant"`, bearer credential references,
@@ -98,10 +163,10 @@ execute** click. The dialing phone remains a **USSD, mock-only** simulator.
 Saving a draft, previewing, configuring, confirming, or opening this panel does
 not execute an API call or publish anything.
 
-This implementation does **not** connect the existing native USSD, Meta or
-Twilio ingress to these operations. The signed admission bridge described below
-is a protected integration contract, not an already-installed verified identity
-provider or a production channel connection.
+That earlier test-host implementation does **not** connect native ingress.
+The current verified-phone native boundary is described above; neither profile
+is automatically installed as a production channel connection. The signed
+admission bridge below is not the phone profile's outgoing authentication.
 
 ## Local client, production backend, explicit enrollment approval
 

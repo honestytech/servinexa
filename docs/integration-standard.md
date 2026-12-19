@@ -28,9 +28,11 @@ separately reviewed platform capability, not a provider-name switch in Runtime.
 3. Operator-approved tenant/app scope, permission, origin/public IPv4 pins,
    credential references and approval interval. Credentials remain private and
    least-privileged; workflow JSON cannot select them.
-4. Verified channel admission and an approved stable opaque subject namespace.
-   A phone number, simulator user ID, lease ID, uploaded field or arbitrary header
-   is not authentication.
+4. Verified channel admission and an approved identity profile/namespace.
+   A provider may require a canonical phone verified by the authenticated
+   channel; a typed phone, simulator user ID, lease ID, uploaded field or
+   arbitrary header is not authentication. Internal journal identities remain
+   scoped opaque identifiers, not raw phone numbers.
 5. Isolated synthetic acceptance fixtures, packaging proof and separately
    authorized live acceptance prerequisites. Local proof is not deployment.
 
@@ -57,6 +59,11 @@ namespace or activation**. Replace all example scope, timestamps and references
 through operator approval. Supply the public key, independent 32-byte
 lowercase-hex subject mapping key and credential through the private API process
 environment, never shell arguments, Studio or chat.
+
+This example uses a signed inbound admission profile for explicit operation
+tests. It is not a requirement that every external provider accept request-proof
+JWTs. Native authenticated channels use their approved channel/session evidence;
+provider authentication follows the provider's exact approved contract.
 
 ```json
 {

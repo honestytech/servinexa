@@ -272,6 +272,7 @@ try {
         "tests/postgres/meta-webhook.test.ts",
         "tests/postgres/meta-whatsapp.test.ts",
         "tests/postgres/meta-commerce.test.ts",
+        "tests/postgres/transient-native-inputs.test.ts",
       );
     if (process.argv.includes("--scoped-activation"))
       selected.splice(

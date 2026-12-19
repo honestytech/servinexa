@@ -36,6 +36,8 @@ import {
 import type { MeterConversation } from "./runtime-meter.js";
 import type { CommercialMarketPolicyCatalog } from "../application/commercial-market-catalog.js";
 import { NativeChannelRuntime } from "./native-channel-runtime.js";
+import { nativeChannelContext } from "./native-channel-context.js";
+import type { VerifiedChannelIdentity } from "../application/channel-execution.js";
 
 export function createNativeUssd(options: {
   pool: Pool;
@@ -49,6 +51,12 @@ export function createNativeUssd(options: {
   marketCatalog?: CommercialMarketPolicyCatalog;
 }) {
   const { pool, control, configuration, key, clock, production } = options;
+  if (configuration.connections.some((item) =>
+    item.integrations.some((binding) =>
+      Object.values(binding.context_headers ?? {}).includes("verified_phone"),
+    ) && item.verified_phone_format !== "international_digits",
+  ))
+    throw new ControlRejected(403, "NATIVE_USSD_PHONE_FORMAT_NOT_APPROVED");
   if (options.fixtureCertificate && process.env.NODE_ENV !== "test")
     throw new Error("Owned native USSD test fixture only");
   if (
@@ -154,7 +162,11 @@ export function createNativeUssd(options: {
     );
   const credential = (item: NativeUssdConnection) =>
     resolveCredential(item.gateway_id === undefined ? item : gatewayFor(item));
-  const executorFor = (item: NativeUssdConnection, pinned: UssdPublication) => {
+  const executorFor = (
+    item: NativeUssdConnection,
+    pinned: UssdPublication,
+    identity?: VerifiedChannelIdentity,
+  ) => {
     const raw = parseJson(pinned.version.capabilities);
     if (!Array.isArray(raw))
       throw new ControlRejected(422, "INVALID_CAPABILITIES");
@@ -186,6 +198,10 @@ export function createNativeUssd(options: {
       integrations: item.integrations,
       secrets,
       resultKey: key,
+      clock,
+      verifiedContext: nativeChannelContext({
+        ...item, channel: "ussd", key,
+      }, identity),
       enableNonproduction: true,
       ...(options.fixtureCertificate
         ? { fixtureCertificate: options.fixtureCertificate }
@@ -249,19 +265,23 @@ export function createNativeUssd(options: {
         key,
         clock,
         grants: item.grants,
+        sensitiveInputs: item.integrations.map((binding) => ({
+          capability_digest: binding.capability_digest,
+          fields: binding.sensitive_inputs ?? [],
+        })),
         publication: () => publication(item),
-        executor: {
+        executor: (identity) => ({
           kind: "secure_http",
           enabled: true,
           forClaim: (service, token, claim) => ({
             execute: async (request) => {
               await credential(item);
               const pinned = await publication(item);
-              const executor = executorFor(item, pinned);
+              const executor = executorFor(item, pinned, identity);
               return executor.forClaim(service, token, claim).execute(request);
             },
           }),
-        },
+        }),
       }),
     );
   }
@@ -301,11 +321,11 @@ export function createNativeUssd(options: {
           undefined,
           admitted ? "admitted_conversation" : "new_conversation",
         ),
-      runtime: (binding) => {
+      runtime: (binding, identity) => {
         const selected = runtimes.get(binding);
         if (!selected)
           throw new ControlRejected(403, "NATIVE_EXECUTION_DENIED");
-        return selected;
+        return selected.forIdentity(identity);
       },
     },
   });

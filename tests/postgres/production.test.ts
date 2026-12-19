@@ -640,7 +640,7 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
       await enhanced.app.close();
     }
   });
-  it("authenticates customer-owned and managed native gateways with tenant-scoped routing and real HTTPS replay safety", async () => {
+  it("authenticates native gateways with scoped routing, non-retaining private input and real HTTPS replay safety", async () => {
     const server = await httpsFixture(true);
     const http = httpSystem(fixture.schema, server.origin, "POST", "bearer", {
       fixtureCertificate: server.certificate!,
@@ -652,6 +652,7 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
       const definition = parseExperience(
         http.bundles["service-request"]!.experience,
       );
+      definition.variables.description!.sensitivity = "sensitive";
       definition.name = "Owned native HTTPS request";
       definition.messages.submit = "Confirm owned HTTPS request.";
       definition.messages.done = "Owned HTTPS reference.";
@@ -743,12 +744,21 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
             version_id: version.id,
             fingerprint: digest({ binding: carrierBinding, version }),
             approval_ref: "synthetic-native-approval",
+            verified_phone_format: "international_digits",
             approved_at: now - 1,
             expires_at: now + 500,
             service_key: "779",
             provider_connection_id: connection,
             provider_revision: 2,
-            integrations: http.integrations,
+            integrations: http.integrations.map((binding) =>
+              binding.capability_id !== "demo.submit" ? binding : {
+                ...binding,
+                sensitive_inputs: ["description"],
+                context_headers: {
+                  "x-owned-verified-phone": "verified_phone" as const,
+                  "x-owned-confirmation": "confirmation" as const,
+                },
+              }),
             grants: [
               {
                 capability_id: "demo.submit",
@@ -839,6 +849,23 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
       };
       const app = make();
       await nativeReady();
+      const unapprovedPhoneFormat = structuredClone(configuration);
+      delete unapprovedPhoneFormat.connections[0]!.verified_phone_format;
+      expect(() => make(unapprovedPhoneFormat)).toThrow(
+        "NATIVE_USSD_PHONE_FORMAT_NOT_APPROVED",
+      );
+      await fixture.pool.query(`
+        CREATE TABLE owned_ussd_private_checkpoints(document text NOT NULL);
+        CREATE FUNCTION owned_capture_ussd_private_checkpoint() RETURNS trigger
+        LANGUAGE plpgsql AS $$
+        BEGIN
+          INSERT INTO owned_ussd_private_checkpoints VALUES(NEW.document);
+          RETURN NEW;
+        END $$;
+        CREATE TRIGGER owned_capture_ussd_private_checkpoint
+        AFTER INSERT OR UPDATE ON connect_ussd_sessions
+        FOR EACH ROW EXECUTE FUNCTION owned_capture_ussd_private_checkpoint();
+      `);
       expect(
         (
           await app.inject({
@@ -881,6 +908,8 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
           headers: {
             authorization: "Bearer " + auth,
             "content-type": "application/xml",
+            "x-rent-tenant-subject": "+12025550199",
+            "x-rent-tenant-confirmation": "confirmed",
           },
           payload: xml({
             ...fields,
@@ -908,11 +937,33 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
       ).toContain("Unknown USSD short code");
       expect((await send(app, 0, "")).body).toContain("category");
       expect((await send(app, 1, "synthetic")).statusCode).toBe(200);
-      expect((await send(app, 2, "Owned request")).body).toContain("Confirm");
+      const review = await send(app, 2, "Owned request");
+      expect(review.body).toContain("Confirm");
+      expect(review.body).not.toContain("Owned request");
       expect(server.requests).toHaveLength(0);
       const result = await send(app, 3, "1");
       expect(result.body).toContain("http-reference-001");
       expect(server.requests).toHaveLength(1);
+      expect(server.requests[0]!.headers["x-owned-verified-phone"]).toBe(
+        "+" + fields.MOBILE_NUMBER,
+      );
+      expect(server.requests[0]!.headers["x-owned-confirmation"]).toBe("confirmed");
+      const checkpoints = (
+        await fixture.pool.query<{ document: string }>(
+          "SELECT document FROM owned_ussd_private_checkpoints",
+        )
+      ).rows.map((row) => row.document);
+      expect(checkpoints.length).toBeGreaterThan(3);
+      expect(checkpoints.some((value) =>
+        JSON.parse(value).prepared?.private_input === true,
+      )).toBe(true);
+      expect(checkpoints.some((value) => value.includes("Owned request"))).toBe(false);
+      const inspection = await nativeService.inspect(
+        admin, appId, JSON.parse(checkpoints[0]!).id,
+      );
+      expect(inspection).toMatchObject({ inspection: "protected_session" });
+      expect(inspection.view).toBeUndefined();
+      expect(JSON.stringify(inspection)).not.toContain("Owned request");
       expect((await send(make(), 3, "1")).body).toBe(result.body);
       expect(server.requests).toHaveLength(1);
       expect((await send(app, 3, "2")).body).toContain(
@@ -2243,7 +2294,14 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
             whatsapp_number: "+243000000080",
             webhook_url: webhook,
             locale: "en",
-            integrations: http.integrations,
+            integrations: http.integrations.map((binding) =>
+              binding.capability_id !== "demo.submit" ? binding : {
+                ...binding,
+                context_headers: {
+                  "x-owned-verified-phone": "verified_phone" as const,
+                  "x-owned-confirmation": "confirmation" as const,
+                },
+              }),
             grants: [
               {
                 capability_id: "demo.submit",
@@ -2310,6 +2368,8 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
             "x-twilio-signature": badSignature
               ? "invalid"
               : twilio.getExpectedTwilioSignature(secret, webhook, fields),
+            "x-rent-tenant-subject": "+12025550199",
+            "x-rent-tenant-confirmation": "confirmed",
           },
           payload: new URLSearchParams(fields).toString(),
         });
@@ -2377,6 +2437,10 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
       expect(result.statusCode).toBe(200);
       expect(result.body).toContain("http-reference-001");
       expect(server.requests).toHaveLength(1);
+      expect(server.requests[0]!.headers["x-owned-verified-phone"]).toBe(
+        "+243000000081",
+      );
+      expect(server.requests[0]!.headers["x-owned-confirmation"]).toBe("confirmed");
       expect(await billing.list(operator, "default", "usage")).toMatchObject({
         items: [
           {

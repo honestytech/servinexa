@@ -1,12 +1,12 @@
 {
-  "manifest_version": "1.0",
+  "manifest_version": "1.1",
   "status": "locally_implemented_not_deployed_or_live_accepted",
-  "configuration": "RENT_TENANT_ADMISSION_CONFIG_FILE; endpoints disabled when absent. Set operations_enabled=false inside the retained config to withdraw endpoints without removing bound-client admission enforcement.",
+  "configuration": "RENT_TENANT_ADMISSION_CONFIG_FILE with origin and an existing tenant-only client allowlist; endpoints disabled when absent. Set operations_enabled=false inside the retained config to withdraw endpoints while retaining bound-client transport/context/confirmation enforcement. Legacy signing-key configurations must be explicitly replaced, not silently downgraded.",
   "headers": {
     "Authorization": "Bearer <existing landlord-scoped tenants:access credential>",
     "Content-Type": "application/json",
-    "X-Rent-Tenant-Subject": "<approved verified-admission subject; must equal signed sub>",
-    "X-Rent-Tenant-Admission": "<request-bound EdDSA JWT from the approved admission boundary>",
+    "X-Rent-Tenant-Subject": "<canonical E.164 phone, including +country-code, verified by the authenticated gateway's channel/session; never menu input>",
+    "X-Rent-Tenant-Confirmation": "<enrollment only: confirmed or cancelled, derived by the trusted gateway from the verified user-confirmation event>",
     "X-Rent-Operation-Version": "1.0",
     "X-Rent-Contract-Version": "<operation contract_version below>"
   },
@@ -456,34 +456,20 @@
   ],
   "digests": "SHA-256 of UTF-8 compact JSON, object keys recursively sorted by JavaScript string ordering; array order retained",
   "admission": {
-    "algorithm": "EdDSA (Ed25519), pinned SPKI public key; no remote key discovery",
-    "protected_header": {
-      "alg": "EdDSA",
-      "typ": "JWT",
-      "kid": "<configured key_id>"
-    },
-    "claims": {
-      "iss": "<credential tenant_issuer>",
-      "aud": "<configured canonical API origin>",
-      "client_id": "<existing credential client id; landlord scope remains server-owned>",
-      "sub": "<verified opaque subject, not a workflow input or phone number>",
-      "method": "POST",
-      "target": "<exact path above; query strings are forbidden on normalized operations>",
-      "body_sha256": "<digest of the entire JSON inputs body using the same canonicalization>",
-      "iat": "<integer issuance time in seconds>",
-      "exp": "<integer expiry, after iat and no more than 120 seconds later>",
-      "confirmation": "<enrollment only: confirmed or cancelled, attested by admission boundary>"
-    },
-    "maximum_age_seconds": 120,
-    "maximum_future_iat_skew_seconds": 30,
-    "bound_client_raw_routes": "The same admission proof is also required on raw tenant routes for these clients; bind it to each raw method, target and body",
-    "replay": "Proofs cannot be retargeted to another subject, client, method, resource or body. Identical replay within expiry is possible; ledger authorization/revocation is checked again. Enrollment is atomically deduplicated, not automatically retried."
+    "mode": "trusted_gateway_bearer",
+    "transport": "HTTPS at the configured origin; forwarded protocol/host trusted only from the single explicitly configured proxy IP. Plain HTTP is allowed only for a configured loopback origin with a loopback socket peer.",
+    "credential": "Existing allowlisted landlord-scoped client with only tenants:access. Issuer and landlord come from that credential, never request inputs. No separate signing/public keys, JWT or body signature.",
+    "identity_boundary": "Only the approved verified-admission boundary may hold/use this credential and construct verified-phone/confirmation headers. Strip untrusted incoming identity headers and never accept phones, issuers or confirmations from simulator/workflow inputs. Rent-service trusts this authenticated gateway assertion; it does not independently verify phone control.",
+    "phone_identity": "Use canonical E.164 as X-Rent-Tenant-Subject; reject local formats/spaces rather than guessing a country. Rent-service hashes it within the existing landlord/tenant_issuer scope. Phone format/contact-record matches do not authorize access: a separately approved invitation must establish the link. Existing opaque-subject links are not rewritten or automatically merged. Number changes/reassignment require explicit revocation and separately approved re-enrollment.",
+    "compromise": "Possession of this bearer credential authorizes subject assertions within its landlord/issuer scope. It must not be exposed to browsers, arbitrary workflow execution, public proxying, or generic caller-controlled dispatch.",
+    "bound_client_raw_routes": "The same transport and verified-phone checks apply to raw tenant routes for allowlisted clients; raw enrollment also requires X-Rent-Tenant-Confirmation=confirmed. Legacy unbound raw clients retain existing opaque-subject behavior.",
+    "retries": "No request-level signature expiry or anti-replay claim. Ledger authorization/revocation is checked on every request. Enrollment is atomically deduplicated, never automatically retried after an uncertain result."
   },
   "responses": {
     "200": "Exact capability output; enrollment result=ok or invalid, always cleared_code=''",
     "400": "Definitive INVALID_REQUEST/INVALID_CURSOR; no enrollment applied by this rejected request",
-    "401": "Definitive UNAUTHORIZED/TENANT_ADMISSION_REQUIRED; header alone is never authority",
-    "403": "Definitive FORBIDDEN, including unapproved client",
+    "401": "Definitive UNAUTHORIZED/TENANT_ADMISSION_REQUIRED; missing/invalid credential or canonical verified-phone subject. A phone/subject header alone is never authority.",
+    "403": "Definitive FORBIDDEN for unapproved client/permission, or TENANT_TRANSPORT_REQUIRED for a scheme/origin mismatch",
     "404": "Definitive NOT_FOUND for unknown, cross-scope or revoked resource",
     "409": "Definitive CONFIRMATION_REQUIRED/ENROLLMENT_CANCELLED; no enrollment applied. Reads can return LEASE_NOT_ACTIVE while the deposit is unfunded.",
     "413": "Definitive INVALID_REQUEST when emitted by rent-service: body too large; no enrollment applied",
@@ -499,8 +485,8 @@
       },
       "cleared_code": ""
     },
-    "sensitive_input": "Clear invitation input on every exit, including cancellation, validation failure and missing/uncertain responses. Never log invitation codes or admission proofs. A lost response cannot clear caller-owned state.",
-    "reconciliation": "Clear invitation input. With fresh admission proof, call rent.tenant.leases for the SAME landlord/issuer/subject and paginate all rentals. Never automatically resubmit enrollment."
+    "sensitive_input": "Clear invitation input on every exit, including cancellation, validation failure and missing/uncertain responses. Never log invitation codes or bearer credentials. A lost response cannot clear caller-owned state.",
+    "reconciliation": "Clear invitation input. Through the same authenticated trusted gateway, call rent.tenant.leases for the SAME landlord/issuer/verified subject and paginate all rentals. Never automatically resubmit enrollment."
   },
   "production_origin": "https://rent.servinexa.com is production, not staging; no live acceptance authorized"
 }

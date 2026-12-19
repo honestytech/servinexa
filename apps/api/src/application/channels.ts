@@ -34,6 +34,9 @@ import {
   executeChannelTurn,
   openChannelView,
   type PreparedChannelTurn,
+  type VerifiedChannelIdentity,
+  persistedChannelTurn,
+  restoredChannelTurn,
 } from "./channel-execution.js";
 import type {
   PhoneVerification,
@@ -172,7 +175,7 @@ export interface ChannelsOptions {
         application: string,
         connection: string,
       ): Promise<void>;
-      runtime(binding: string): StudioRuntime;
+      runtime(binding: string, identity?: VerifiedChannelIdentity): StudioRuntime;
       authorize<T>(
         publication: ChannelPublication,
         work: () => Promise<T>,
@@ -413,7 +416,11 @@ export class CanonicalChannels {
   #webChat() {
     if (!this.options.production) this.#local();
   }
-  #runtime(session?: ChannelSession, principal?: ControlIdentity) {
+  #runtime(
+    session?: ChannelSession,
+    principal?: ControlIdentity,
+    verifiedPhone?: string,
+  ) {
     if (session?.sandbox?.execution === "http") {
       if (
         !principal ||
@@ -460,7 +467,13 @@ export class CanonicalChannels {
       session?.channel === "whatsapp" &&
       this.options.production?.nativeWhatsApp
     )
-      return this.options.production.nativeWhatsApp.runtime(session.binding.id);
+      return this.options.production.nativeWhatsApp.runtime(
+        session.binding.id,
+        verifiedPhone ? {
+          phone: verifiedPhone,
+          conversation_id: session.simulation.id,
+        } : undefined,
+      );
     return (
       this.options.production?.runtime ?? this.options.control.options.runtime
     );
@@ -1160,8 +1173,11 @@ export class CanonicalChannels {
         )
           reject(409, "STALE_INTERACTION");
         if (!current) await save(session);
+        const runtime = this.#runtime(
+          session, principal, nativeUser ? "+" + nativeUser : undefined,
+        );
         const view = await openChannelView(
-          this.#runtime(session, principal),
+          runtime,
           actor,
           session.simulation,
         );
@@ -1214,7 +1230,7 @@ export class CanonicalChannels {
         )
           reject(409, "STALE_INTERACTION");
         if (!session.prepared) {
-          session.prepared = {
+          session.prepared = persistedChannelTurn(runtime, {
             ...(verifyingPhone
               ? { revision: view.revision }
               : prepare(
@@ -1226,14 +1242,14 @@ export class CanonicalChannels {
             message_id: messageId,
             digest: receipt.digest,
             sequence,
-          };
+          });
           await save(session);
         }
         const result = await executeChannelTurn(
-          this.#runtime(session, principal),
+          runtime,
           actor,
           session.simulation,
-          session.prepared,
+          restoredChannelTurn(session.prepared, input?.type === "text" ? input.text : undefined),
           this.options.identify("channel.turn", id + ":" + messageId),
           async (pending) => {
             if (session.phone_authenticated && !real) return true;

@@ -20,6 +20,11 @@ import {
   exactMockResponses,
   executeChannelTurn,
   openChannelView,
+  persistedChannelTurn,
+  restoredChannelTurn,
+  privateChannelRuntime,
+  type VerifiedChannelIdentity,
+  type PreparedChannelTurn,
 } from "./channel-execution.js";
 
 export class UssdFault extends Error {
@@ -92,7 +97,7 @@ export interface UssdSession {
   last_sequence: number;
   ended: boolean;
   simulation: StudioSimulation;
-  prepared?: {
+  prepared?: PreparedChannelTurn & {
     sequence: number;
     digest: string;
     revision: number;
@@ -138,7 +143,7 @@ export interface UssdOptions {
       work: () => Promise<T>,
       admitted: boolean,
     ) => Promise<T>;
-    runtime: (binding: string) => StudioRuntime;
+    runtime: (binding: string, identity?: VerifiedChannelIdentity) => StudioRuntime;
   };
 }
 export function renderUssd(
@@ -279,14 +284,23 @@ export class CanonicalUssd {
         session.version_id,
         true,
       );
-      return {
+      const runtime =
+        this.options.production?.runtime(session.binding_id) ??
+        this.options.runtime;
+      const metadata = {
         version_id: session.sandbox?.version_id ?? session.version_id,
         last_sequence: session.last_sequence,
         ended: session.ended,
-        ...(await (
-          this.options.production?.runtime(session.binding_id) ??
-          this.options.runtime
-        ).run(this.#actor(session), session.simulation, "get")),
+      };
+      if (privateChannelRuntime(runtime))
+        return {
+          ...metadata,
+          inspection: "protected_session" as const,
+          view: undefined,
+        };
+      return {
+        ...metadata,
+        ...(await runtime.run(this.#actor(session), session.simulation, "get")),
       };
     });
   }
@@ -454,8 +468,24 @@ export class CanonicalUssd {
           );
         const actor = this.#actor(session);
         const runtime =
-          this.options.production?.runtime(session.binding_id) ??
+          this.options.production?.runtime(session.binding_id, {
+            phone: "+" + fields.MOBILE_NUMBER,
+            conversation_id: session.simulation.id,
+          }) ??
           this.options.runtime;
+        if (fields.END_OF_SESSION === "TRUE" && privateChannelRuntime(runtime)) {
+          runtime.retirePrivateInputs(session.simulation.id);
+          const response: UssdResponse = {
+            USSD_BODY: "Session closed.",
+            END_OF_SESSION: "TRUE",
+          };
+          session.last_sequence = sequence;
+          session.ended = true;
+          session.receipts[String(sequence)] = { digest, response };
+          delete session.prepared;
+          await save(session, sequence);
+          return { id, response };
+        }
         let view = await openChannelView(runtime, actor, session.simulation);
         let invalid = false;
         if (!session.prepared) {
@@ -518,11 +548,11 @@ export class CanonicalUssd {
                 });
             }
           }
-          session.prepared = prepared;
+          session.prepared = persistedChannelTurn(runtime, prepared);
           // Persist the original event/revision before journal commitment: restart cannot manufacture a new turn.
           await save(session);
         }
-        const prepared = session.prepared;
+        const prepared = restoredChannelTurn(session.prepared, fields.USSD_BODY);
         if (fields.END_OF_SESSION === "FALSE") {
           const result = await executeChannelTurn(
             runtime,
@@ -540,7 +570,9 @@ export class CanonicalUssd {
             : renderUssd(
                 view.outcome.interaction,
                 invalid,
-                view.outcome.state.pending?.request.inputs,
+                privateChannelRuntime(runtime)
+                  ? undefined
+                  : view.outcome.state.pending?.request.inputs,
               );
         session.last_sequence = sequence;
         session.ended = response.END_OF_SESSION === "TRUE";

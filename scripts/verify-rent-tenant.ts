@@ -59,6 +59,7 @@ try {
     `import { TransitionEngine } from ${JSON.stringify(pathToFileURL(join(packaged, "node_modules/@servinexa/runtime/dist/index.js")).href)};`,
     `import { rentTenantCapabilities } from ${JSON.stringify(pathToFileURL(join(packaged, "dist/integrations/rent-tenant/contracts.js")).href)};`,
     `await import(${JSON.stringify(pathToFileURL(join(packaged, "dist/integrations/rent-tenant/bootstrap.js")).href)});`,
+    `await import(${JSON.stringify(pathToFileURL(join(packaged, "dist/integrations/rent-tenant/phone-bindings.js")).href)});`,
     `await import(${JSON.stringify(pathToFileURL(join(packaged, "dist/bootstrap/configured-http-operations.js")).href)});`,
     `const document = ${JSON.stringify(document)};`,
     `const manifest = ${JSON.stringify(manifest)};`,

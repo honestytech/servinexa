@@ -486,6 +486,10 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig, e
               ? (client, source) => metaWorker.enqueue(client, source)
               : undefined,
             activation?.managed,
+            metaWorker
+              ? (client, source, payload) =>
+                  metaWorker.protectIngress(client, source, payload)
+              : undefined,
           ),
         }
       : {}),

@@ -26,6 +26,7 @@ import type { ManagedMetaRegistry } from "../application/managed-meta.js";
 import { isStaticMetaExecutionProofDenial } from "./static-meta-execution-proof.js";
 import { MetaCatalogGraphClient, MetaCatalogGraphError } from "./meta-catalog-graph.js";
 import type { MeterConversation } from "./runtime-meter.js";
+import { isTransientInput, TransientInputProtection } from "./transient-input-protection.js";
 
 type Inbox = {
   event_key: string;
@@ -59,6 +60,7 @@ const terminalAuthorityFailure = (error: unknown, scopedStatic: boolean): error 
 export class MetaWorkflowWorker {
   private readonly protection: MetaProtection;
   private readonly turns: PostgresNativeWhatsAppStore;
+  private readonly transient: TransientInputProtection;
   constructor(
     private readonly options: {
       pool: Pool;
@@ -72,17 +74,50 @@ export class MetaWorkflowWorker {
       verifyCatalog?: (item: MetaWorkflowConnection, token: string) => Promise<void>;
       managed?: ManagedMetaRegistry<PoolClient, MetaWorkflowConnection>;
       meter?: MeterConversation;
+      transientInputs?: TransientInputProtection;
     },
   ) {
     if ((options.sender || options.verifyCatalog) && process.env.NODE_ENV !== "test")
       throw new Error("Owned Meta sender fixture only");
     this.protection = new MetaProtection(options.key);
+    this.transient = options.transientInputs ?? new TransientInputProtection();
     this.turns = new PostgresNativeWhatsAppStore(
       options.pool,
       options.key,
       options.clock,
       "meta",
+      this.transient,
     );
+  }
+  private protectedInputs(item: MetaWorkflowConnection) {
+    return item.integrations.some((integration) =>
+      integration.tenant_id === item.tenant_id && !!integration.sensitive_inputs?.length);
+  }
+  private inputPurpose(item: MetaWorkflowConnection, eventKey: string) {
+    return "meta.workflow.input.v1:" + canonicalJson([...this.scope(item), eventKey]);
+  }
+  /** Run before the ingress' durable seal and first INSERT (including its WAL). */
+  async protectIngress(client: PoolClient, source: AcceptedMetaWebhookEvent, payload: string) {
+    const account = source.event.account;
+    const item = this.options.runtime.connections.find((candidate) =>
+      candidate.tenant_id === account.tenantId &&
+      candidate.application_id === account.applicationId &&
+      candidate.provider_connection_id === account.connectionId) ??
+      await this.options.managed?.connection({
+        tenantId: account.tenantId, applicationId: account.applicationId,
+        connectionId: account.connectionId,
+      }, client);
+    if (item && !this.protectedInputs(item))
+      return payload;
+    const purpose = "meta.workflow.input.v1:" + canonicalJson([
+      this.options.ingress.appSlot, account.tenantId, account.applicationId, account.connectionId, source.eventKey,
+    ]);
+    const envelope = this.transient.seal(account.tenantId, purpose, payload);
+    return { payload: canonicalJson({
+      protected_input: envelope,
+      submitted_prices_digest: this.protection.identify(
+        "webhook-ingress.submitted-prices.v1", canonicalJson(source.event.submittedPrices ?? null)),
+    }), retire: () => this.transient.retireGeneration(envelope.generation) };
   }
   private scope(item: MetaWorkflowConnection) {
     return [
@@ -192,7 +227,12 @@ export class MetaWorkflowWorker {
         ).rows;
         for (const row of rows) {
           try {
-            await this.process(item, row);
+            try {
+              await this.process(item, row);
+            } finally {
+              this.transient.retire(this.inputPurpose(item, row.event_key));
+              this.transient.retire(item.provider_connection_id + ":" + row.event_key);
+            }
             result.processed++;
           } catch (error) {
             const code =
@@ -220,7 +260,8 @@ export class MetaWorkflowWorker {
                 ],
               );
             else {
-              const permanent = terminalAuthorityFailure(error, this.options.runtime.requiresInputProof(item)) || [
+              const permanent = this.protectedInputs(item) ||
+                terminalAuthorityFailure(error, this.options.runtime.requiresInputProof(item)) || [
                 "META_WORKFLOW_EXECUTION_CHANGED",
                 "META_WORKFLOW_UNSUPPORTED_MESSAGE",
                 "META_WORKFLOW_ROUTE_CHANGED",
@@ -232,6 +273,7 @@ export class MetaWorkflowWorker {
                 "CHANNEL_RENDER_LIMIT",
                 "META_COMMERCE_INVALID",
                 "META_COMMERCE_DISABLED",
+                "TRANSIENT_INPUT_UNAVAILABLE",
               ].includes(code);
               if (permanent) {
                 await lock.query("BEGIN");
@@ -333,7 +375,7 @@ export class MetaWorkflowWorker {
         await runtime.publication(item);
       throw new ControlRejected(409, "META_WORKFLOW_EXECUTION_CHANGED");
     }
-    const stored = object(
+    let stored = object(
       parseJson(
         this.protection.open<string>(
           "webhook-ingress.payload.v1:" +
@@ -342,6 +384,11 @@ export class MetaWorkflowWorker {
         ),
       ),
     );
+    if (isTransientInput(stored.protected_input))
+      stored = object(parseJson(this.transient.open(
+        this.inputPurpose(item, row.event_key), stored.protected_input)));
+    else if (this.protectedInputs(item))
+      throw new ControlRejected(409, "TRANSIENT_INPUT_UNAVAILABLE");
     const account = this.options.ingress.accounts.find(
       (account) => account.connectionId === item.provider_connection_id,
     ) ?? await this.options.managed?.route(item.waba_id, item.phone_number_id);
@@ -510,6 +557,8 @@ export class MetaWorkflowWorker {
       version: item.version_id,
       locale: item.locale,
       restart,
+      protectedInputs: this.protectedInputs(item),
+      tenant: item.tenant_id,
       identify: channels.options.identify,
       prepare: (session) => {
         if (

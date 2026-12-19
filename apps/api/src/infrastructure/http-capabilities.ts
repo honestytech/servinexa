@@ -148,7 +148,7 @@ export interface HttpIntegration {
   };
   request_proof?: HttpRequestProof;
   failure_response?: Record<string, Record<string, string | string[]>>;
-  context_headers?: Record<string, "subject">;
+  context_headers?: Record<string, "subject" | "verified_phone" | "confirmation">;
   sensitive_inputs?: string[];
   failure_codes?: Record<
     string,
@@ -237,7 +237,9 @@ function integration(
     Object.keys(value.context_headers).length > 8 ||
     Object.entries(value.context_headers).some(
       ([name, source]) =>
-        source !== "subject" ||
+        !["subject", "verified_phone", "confirmation"].includes(source) ||
+        (source === "confirmation" &&
+          (cap.policy.effect !== "write" || !cap.policy.confirmation_required)) ||
         !/^[a-z][a-z0-9-]{0,63}$(?![\s\S])/.test(name) ||
         name.startsWith("x-servinexa-") ||
         name.startsWith("x-forwarded-") ||
@@ -614,7 +616,7 @@ export interface HttpExecutorOptions {
     request: InvocationRequest,
     tenant: string,
     conversation: string,
-  ) => Promise<{ subject: string; expires_at?: number }>;
+  ) => Promise<{ subject: string; verified_phone?: string; expires_at?: number }>;
   beforeDispatch?: (
     request: InvocationRequest,
     context: Readonly<{ subject: string }> | undefined,
@@ -788,9 +790,20 @@ export class HttpCapabilityExecutor implements HttpExecutor {
       if (
         context &&
         (typeof context.subject !== "string" ||
-          !/^[A-Za-z0-9_-]{1,128}$(?![\s\S])/.test(context.subject))
+          !/^[A-Za-z0-9_-]{1,128}$(?![\s\S])/.test(context.subject) ||
+          (context.verified_phone !== undefined &&
+            (typeof context.verified_phone !== "string" ||
+              !/^\+[1-9][0-9]{1,14}$(?![\s\S])/.test(context.verified_phone))) ||
+          (context.expires_at !== undefined &&
+            (!Number.isFinite(context.expires_at) ||
+              context.expires_at <= this.#clock())))
       )
         throw new ConnectorError("InvalidVerifiedContext");
+      if (
+        Object.values(value.context_headers).includes("verified_phone") &&
+        !context?.verified_phone
+      )
+        throw new ConnectorError("VerifiedPhoneRequired");
       const resolved = new Map<string, string>();
       const references = new Set(Object.values(value.connector.header_secrets));
       for (const text of Object.values(value.connector.headers))
@@ -909,7 +922,8 @@ export class HttpCapabilityExecutor implements HttpExecutor {
         delete prepared.headers["idempotency-key"];
       for (const [header, source] of Object.entries(value.context_headers)) {
         if (!context) throw new ConnectorError("VerifiedContextRequired");
-        prepared.headers[header] = context[source];
+        prepared.headers[header] =
+          source === "confirmation" ? "confirmed" : context[source]!;
       }
       let proofExpiresAt: number | undefined;
       if (value.request_proof) {
@@ -960,6 +974,8 @@ export class HttpCapabilityExecutor implements HttpExecutor {
         claim.conversation_id,
       );
       if (canonicalJson(current ?? null) !== canonicalJson(context ?? null))
+        throw new ExecutionRejected("ACCESS_DENIED");
+      if (current?.expires_at !== undefined && current.expires_at <= this.#clock())
         throw new ExecutionRejected("ACCESS_DENIED");
       if (proofExpiresAt !== undefined && proofExpiresAt <= this.#clock())
         throw new ExecutionRejected("ACCESS_DENIED");
@@ -1032,6 +1048,7 @@ export class HttpCapabilityExecutor implements HttpExecutor {
               typeof value === "string" && value.length > 0,
           ),
       );
+      if (context?.verified_phone) protectedInputs.add(context.verified_phone);
       const sensitive = [
         ...resolved.values(),
         ...protectedInputs,
@@ -1039,7 +1056,9 @@ export class HttpCapabilityExecutor implements HttpExecutor {
           .filter(([key]) =>
             [
               "authorization",
-              ...Object.keys(value.context_headers),
+              ...Object.entries(value.context_headers)
+                .filter(([, source]) => source !== "confirmation")
+                .map(([name]) => name),
               ...(value.request_proof ? [value.request_proof.header] : []),
               ...Object.keys(value.connector.header_secrets).map((name) =>
                 name.toLowerCase(),
