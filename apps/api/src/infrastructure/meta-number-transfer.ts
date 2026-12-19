@@ -256,6 +256,15 @@ export class PostgresMetaNumberTransfers {
     if (!id(source.appSecret) || !id(approved.appSecret) ||
       !timingSafeEqual(Buffer.from(source.appSecret, "hex"), Buffer.from(approved.appSecret, "hex")))
       fail("META_NUMBER_TRANSFER_INGRESS_SECRET_CHANGED");
+    const destinations = new Map(approved.accounts.map(account => [account.phoneNumberId, account]));
+    const replacements = new Map([...transfers.map(row => row.manifest), m]
+      .map(transfer => [transfer.destination.phoneNumberId, transfer.destination]));
+    for (const original of source.accounts) {
+      const current = destinations.get(original.phoneNumberId), replacement = replacements.get(original.phoneNumberId);
+      if (!current || (!replacement && !same(current, original)) ||
+        (replacement && same({...original, revision: replacement.revision}, replacement) && current.revision < original.revision))
+        fail("META_NUMBER_TRANSFER_CONFIGURATION_CONFLICT");
+    }
   }
   private async publication(client: PoolClient, m: MetaNumberTransferManifest, application: StudioApplication) {
     const d = m.destination, b = m.destinationBinding;

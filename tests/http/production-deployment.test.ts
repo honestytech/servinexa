@@ -1,6 +1,6 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { afterAll, expect, it } from "vitest";
@@ -44,7 +44,8 @@ if (args[0] === 'compose') {
     }
     fs.appendFileSync(process.env.SERVINEXA_FIXTURE_SNAPSHOT_TRACE, JSON.stringify({
       snapshot, digest: crypto.createHash('sha256').update(fs.readFileSync(snapshot)).digest('hex'),
-      mode: fs.statSync(snapshot).mode & 0o777, argv: args
+      mode: fs.statSync(snapshot).mode & 0o777,
+      directoryMode: fs.statSync(require('node:path').dirname(snapshot)).mode & 0o777, argv: args
     }) + '\\n');
     if (process.env.SERVINEXA_FIXTURE_CONFIG_FAILURE) process.exit(79);
   }
@@ -60,6 +61,7 @@ function invoke(
   changes: Partial<typeof values> & Record<string, string> = {},
   options: string[] = [],
   environment: NodeJS.ProcessEnv = {},
+  script = "scripts/deploy-production.sh",
 ) {
   writeFileSync(
     envFile,
@@ -71,7 +73,7 @@ function invoke(
   return execFileSync(
     "bash",
     [
-      "scripts/deploy-production.sh",
+      script,
       action,
       "--env-file",
       envFile,
@@ -88,6 +90,7 @@ function invoke(
         DOCKER_HOST: "unix:///synthetic.sock",
         DOCKER_CONTEXT: "",
         SERVINEXA_FIXTURE_COMPOSE_VERSION: "2.30.0",
+        TMPDIR: directory,
         ...environment,
       },
     },
@@ -194,6 +197,84 @@ it("removes the validated snapshot when subsequent Compose validation fails", ()
   ], {SERVINEXA_FIXTURE_SNAPSHOT_TRACE: trace, SERVINEXA_FIXTURE_CONFIG_FAILURE: "true"})).toThrow();
   const captured = JSON.parse(readFileSync(trace, "utf8").trim()) as {snapshot: string};
   expect(existsSync(dirname(captured.snapshot))).toBe(false);
+});
+it("deploys from a read-only release using only an external owner-private runtime snapshot and cleans raw secrets", () => {
+  const release = join(directory, "read-only-release"), runtime = join(directory, "volatile-runtime-fixture");
+  mkdirSync(join(release, "scripts"), {recursive: true, mode: 0o700});
+  mkdirSync(runtime, {mode: 0o700});
+  const script = join(release, "scripts", "deploy-production.sh");
+  writeFileSync(script, readFileSync("scripts/deploy-production.sh"), {mode: 0o400});
+  const ingress = join(directory, "readonly-ingress.json"), workflow = join(directory, "readonly-workflow.json");
+  const secrets = join(directory, "readonly-native.env"), trace = join(directory, "readonly-trace");
+  const content = "SERVINEXA_OPERATION_SECRET_SYNTHETIC=owned-readonly-literal-value\n";
+  for (const file of [ingress, workflow]) writeFileSync(file, "{}", {mode: 0o600});
+  writeFileSync(secrets, content, {mode: 0o600});
+  chmodSync(join(release, "scripts"), 0o500);
+  chmodSync(release, 0o500);
+  try {
+    const output = invoke("deploy", {}, [
+      "--meta-webhook-ingress-config", ingress, "--meta-workflow-config", workflow, "--native-http-secrets", secrets,
+    ], {TMPDIR: runtime, SERVINEXA_FIXTURE_SNAPSHOT_TRACE: trace, deployment_lock_directory: release}, script);
+    const captured = JSON.parse(readFileSync(trace, "utf8").trim()) as {
+      snapshot: string; digest: string; directoryMode: number;
+    };
+    expect(captured.snapshot.startsWith(runtime + "/")).toBe(true);
+    expect(captured.snapshot.startsWith(release + "/")).toBe(false);
+    expect(captured.directoryMode).toBe(0o700);
+    expect(captured.digest).toBe(createHash("sha256").update(content).digest("hex"));
+    expect(existsSync(captured.snapshot)).toBe(false);
+    expect(readdirSync(runtime)).toEqual([]);
+    expect(readdirSync(release)).toEqual(["scripts"]);
+    expect(output + readFileSync(trace, "utf8")).not.toContain("owned-readonly-literal-value");
+  } finally { chmodSync(release, 0o700); chmodSync(join(release, "scripts"), 0o700); }
+});
+const runtimeSource = readFileSync("scripts/deploy-production.sh", "utf8")
+  .match(/<<'SERVINEXA_DEPLOYMENT_RUNTIME'\n([\s\S]*?)\nSERVINEXA_DEPLOYMENT_RUNTIME/)?.[1];
+if (!runtimeSource) throw new Error("Volatile deployment runtime allocation is required");
+it.each(["symlink", "writable"] as const)("rejects an unsafe dry-run runtime directory: %s", kind => {
+  const fixture = realpathSync(mkdtempSync(join(directory, "unsafe-runtime-")));
+  let runtime = fixture;
+  if (kind === "symlink") {
+    runtime = fixture + "-link";
+    symlinkSync(fixture, runtime);
+  } else chmodSync(fixture, 0o777);
+  const result = spawnSync("python3", ["-", "true"], {
+    input: runtimeSource, encoding: "utf8", timeout: 5000,
+    env: {...process.env, TMPDIR: runtime},
+  });
+  expect(result.status).not.toBe(0);
+  expect(result.stdout).toBe("");
+  expect(readdirSync(fixture)).toEqual([]);
+});
+it.each(["tmpfs", "ext4"] as const)("live deployment ignores TMPDIR and requires volatile /run storage: %s", filesystem => {
+  const fixture = realpathSync(mkdtempSync(join(directory, "runtime-policy-")));
+  const result = spawnSync("python3", ["-", "false"], {
+    input: `
+import builtins, io, os, sys
+sys.platform = "linux"
+os.umask(0o777)
+real_open, real_stat, real_file = os.open, os.stat, builtins.open
+fixture_runtime = os.environ["FIXTURE_VOLATILE_RUNTIME"]
+def pinned_open(path, flags, *args, **kwargs):
+    return real_open(fixture_runtime, flags) if path == "run" and "dir_fd" in kwargs else real_open(path, flags, *args, **kwargs)
+def named_stat(path, *args, **kwargs):
+    return real_stat(fixture_runtime, *args, **kwargs) if path == "/run" else real_stat(path, *args, **kwargs)
+def mountinfo(path, *args, **kwargs):
+    return io.StringIO("10 1 0:27 / /run rw - ${filesystem} fixture rw\\n") if path == "/proc/self/mountinfo" else real_file(path, *args, **kwargs)
+os.open, os.stat, builtins.open = pinned_open, named_stat, mountinfo
+` + runtimeSource,
+    encoding: "utf8", timeout: 5000,
+    env: {...process.env, TMPDIR: directory, FIXTURE_VOLATILE_RUNTIME: fixture},
+  });
+  if (filesystem === "tmpfs") {
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout.trim()).toMatch(/^\/run\/servinexa-production-[a-f0-9]{32}$/);
+    expect(readdirSync(fixture).map(name => statSync(join(fixture, name)).mode & 0o777)).toEqual([0o700]);
+  } else {
+    expect(result.status).not.toBe(0);
+    expect(result.stdout).toBe("");
+    expect(readdirSync(fixture)).toEqual([]);
+  }
 });
 it("bounds the captured value rather than the assignment line at 4096 literal bytes", () => {
   const ingress = join(directory, "bounded-ingress.json"), workflow = join(directory, "bounded-workflow.json");

@@ -25,10 +25,14 @@ Usage: bash scripts/deploy-production.sh status|deploy|rollback [OPTIONS]
 Production-only: Google authentication, retained images and existing storage.
 No Python/legacy application stack, simulation credentials, builds, provisioning or migrations.
 Host Python 3 standard-library support is required for file and lock supervision.
+Live deployment resources require volatile /run; dry-run fixtures may use an explicit owner-private TMPDIR.
 The existing database container must be running; storage cutover is a separate operation.
 EOF
 }
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+deployment_lock_directory=""
+deployment_lock_pid=""
+deployment_supervisor_pid=""
 action="${1:-}"
 if [[ "$action" == --help || "$action" == -h ]]; then usage; exit 0; fi
 [[ $# -gt 0 ]] || { usage; exit 1; }
@@ -78,12 +82,70 @@ initialize_deployment_resources() {
   [[ -z "${deployment_lock_directory:-}" ]] || return 0
   command -v python3 >/dev/null 2>&1 ||
     fail "Python 3 standard-library support is required for private snapshots and supervised deployment."
-  local mask
-  mask="$(umask)"
-  umask 077
-  deployment_lock_directory="$root/.servinexa-production-$$-$RANDOM-$RANDOM"
-  mkdir -m 700 -- "$deployment_lock_directory" || fail "Cannot create private deployment resources."
-  umask "$mask"
+  deployment_lock_directory="$(python3 - "$dry_run" <<'SERVINEXA_DEPLOYMENT_RUNTIME'
+import os
+import secrets
+import stat
+import sys
+
+descriptors = []
+created = None
+try:
+    fixture = sys.argv[1] == "true" and "TMPDIR" in os.environ
+    runtime = os.environ["TMPDIR"] if fixture else "/run"
+    if not os.path.isabs(runtime) or os.path.normpath(runtime) != runtime:
+        raise ValueError()
+    if not fixture:
+        if sys.platform != "linux":
+            raise ValueError()
+        mounts = []
+        with open("/proc/self/mountinfo", encoding="ascii") as source:
+            for line in source:
+                before, after = line.rstrip("\n").split(" - ", 1)
+                mount = before.split()[4]
+                if runtime == mount or runtime.startswith(mount.rstrip("/") + "/"):
+                    mounts.append((len(mount), int(before.split()[0]), after.split()[0]))
+        if not mounts or max(mounts)[2] != "tmpfs":
+            raise ValueError()
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    directory = os.open("/", flags)
+    descriptors.append(directory)
+    for part in runtime.split("/")[1:]:
+        if not part or part in (".", ".."):
+            raise ValueError()
+        directory = os.open(part, flags, dir_fd=directory)
+        descriptors.append(directory)
+    for descriptor in descriptors:
+        info = os.fstat(descriptor)
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid not in (0, os.geteuid()) or info.st_mode & 0o022:
+            raise ValueError()
+    if fixture and (os.fstat(directory).st_uid != os.geteuid() or os.fstat(directory).st_mode & 0o077):
+        raise ValueError()
+    os.umask(0o077)
+    for attempt in range(10):
+        name = "servinexa-production-" + secrets.token_hex(16)
+        try:
+            os.mkdir(name, 0o700, dir_fd=directory)
+            created = name
+            break
+        except FileExistsError:
+            pass
+    if created is None:
+        raise ValueError()
+    result = os.path.join(runtime, created)
+    held, named = os.fstat(directory), os.stat(runtime, follow_symlinks=False)
+    if (held.st_dev, held.st_ino) != (named.st_dev, named.st_ino):
+        raise ValueError()
+    print(result)
+except (OSError, ValueError):
+    if created is not None:
+        os.rmdir(created, dir_fd=directory)
+    sys.exit(1)
+finally:
+    for descriptor in reversed(descriptors):
+        os.close(descriptor)
+SERVINEXA_DEPLOYMENT_RUNTIME
+  )" || fail "Secure volatile /run runtime storage is required; dry-run fixtures require an explicit private TMPDIR."
   deployment_lock_pid=""
   deployment_supervisor_pid=""
   trap cleanup_deployment_resources EXIT

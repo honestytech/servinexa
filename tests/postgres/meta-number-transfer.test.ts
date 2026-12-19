@@ -654,6 +654,42 @@ describe("deployment-only static Meta number transfer", () => {
       await atomicDenial("META_NUMBER_TRANSFER_CONFIGURATION_CONFLICT", m, context);
     },
   );
+  it.each(["dropped", "changed", "preserved"] as const)(
+    "preserves the unrelated approved static source number before fencing: %s", async change => {
+      const selected = structuredClone(m);
+      await zeroHistorySource();
+      const unrelated = structuredClone(m.source);
+      m = selected;
+      const context = await admission();
+      context.sourceIngress!.accounts.push(unrelated);
+      if (change !== "dropped")
+        context.destinationIngress!.accounts.push(change === "changed" ? {...unrelated, connectionId: id()} : unrelated);
+      expect(context.sourceIngress!.accounts).toHaveLength(2);
+      if (change !== "preserved") {
+        await atomicDenial("META_NUMBER_TRANSFER_CONFIGURATION_CONFLICT", m, context);
+      } else {
+        const before = await immutable();
+        await service.transfer(m, context);
+        expect(await immutable()).toEqual(before);
+        expect(context.destinationIngress!.accounts.find(account => account.phoneNumberId === unrelated.phoneNumberId)).toEqual(unrelated);
+      }
+    },
+  );
+  it("applies current and retained transfer replacements without changing the original approved source mappings", async () => {
+    const retained = structuredClone(m);
+    await service.transfer(m, await admission());
+    const before = (await pool.query("SELECT * FROM servinexa_meta_number_transfers WHERE phone_number_id=$1",
+      [retained.source.phoneNumberId])).rows;
+    await zeroHistorySource();
+    const context = await admission();
+    context.sourceIngress!.accounts.push(retained.source);
+    const original = structuredClone(context.sourceIngress);
+    expect(context.destinationIngress!.accounts).toContainEqual(retained.destination);
+    await service.transfer(m, context);
+    expect(context.sourceIngress).toEqual(original);
+    expect((await pool.query("SELECT * FROM servinexa_meta_number_transfers WHERE phone_number_id=$1",
+      [retained.source.phoneNumberId])).rows).toEqual(before);
+  });
   it.each(["missing", "destination-as-source", "duplicate-phone", "connection", "revision", "slot", "app-id", "application", "tenant"] as const)(
     "rejects zero-history establishment without the exact independent source ingress proof: %s", async change => {
       await zeroHistorySource();

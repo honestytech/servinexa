@@ -58,7 +58,7 @@ function lockFixture() {
     setTimeout(() => process.exit(79), 20000).unref();
   `, {mode: 0o700});
   return {fixture, trace, environment: {
-    ...process.env, PATH: fixture + ":" + process.env.PATH, FIXTURE_LOCK_TRACE: trace,
+    ...process.env, PATH: fixture + ":" + process.env.PATH, TMPDIR: fixture, FIXTURE_LOCK_TRACE: trace,
     FIXTURE_BACKEND_LOSS: join(fixture, "backend-loss"),
   }};
 }
@@ -68,7 +68,9 @@ it.each([0, 7, "lost"] as const)("holds or fails closed on the deployment mutex 
   const result = spawnSync("bash", ["-c", `set -euo pipefail
     ${lockFunctions}
     fail() { printf '%s\\n' "$1" >&2; exit 1; }
-    root="$FIXTURE_ROOT" database=synthetic POSTGRES_USER=synthetic POSTGRES_DB=synthetic dry_run=false
+    root="$FIXTURE_ROOT" database=synthetic POSTGRES_USER=synthetic POSTGRES_DB=synthetic dry_run=true
+    initialize_deployment_resources
+    dry_run=false
     acquire_deployment_lock
     ${exitCode === "lost" ? `
       printf 'drop-session\\n' >&3
@@ -108,7 +110,9 @@ it.each(["rollout", "health"] as const)("aborts a blocked %s on backend-session 
   const result = spawnSync("bash", ["-c", `set -euo pipefail
     ${lockFunctions}
     fail() { printf '%s\\n' "$1" >&2; exit 1; }
-    root="$FIXTURE_ROOT" database=synthetic POSTGRES_USER=synthetic POSTGRES_DB=synthetic dry_run=false
+    root="$FIXTURE_ROOT" database=synthetic POSTGRES_USER=synthetic POSTGRES_DB=synthetic dry_run=true
+    initialize_deployment_resources
+    dry_run=false
     acquire_deployment_lock
     printf '%s' "$deployment_lock_directory" > "$FIXTURE_ROOT/resource-path"
     ${mode === "rollout" ? 'run node "$FIXTURE_BLOCKED"' : 'capture_into health node "$FIXTURE_BLOCKED"'}
@@ -140,7 +144,9 @@ it.each(["rollout", "captured-health"] as const)("cancels owned work and release
   const child = spawn("bash", ["-c", `set -euo pipefail
     ${lockFunctions}
     fail() { printf '%s\\n' "$1" >&2; exit 1; }
-    root="$FIXTURE_ROOT" database=synthetic POSTGRES_USER=synthetic POSTGRES_DB=synthetic dry_run=false
+    root="$FIXTURE_ROOT" database=synthetic POSTGRES_USER=synthetic POSTGRES_DB=synthetic dry_run=true
+    initialize_deployment_resources
+    dry_run=false
     acquire_deployment_lock
     printf '%s' "$deployment_lock_directory" > "$FIXTURE_ROOT/resource-path"
     ${mode === "rollout" ? 'run node "$FIXTURE_BLOCKED"' : 'capture_into health node "$FIXTURE_BLOCKED"'}

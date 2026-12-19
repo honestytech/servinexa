@@ -214,7 +214,8 @@ writable temporary directories are not accepted.
 The transaction rechecks credentials, assets, publication and unresolved work,
 including shared Production publication rules and unpublished app/version
 availability. Retained transfers must fit the same Meta app/slot and the
-100-account ingress limit. It then
+100-account ingress limit, and unrelated original account mappings must remain
+unchanged. It then
 revokes and expires the source connection, preserves history, and conservatively
 carries its retained inbox counters. Unknown sends, active leases, prepared or
 blocked work and an already-used destination refuse the transfer. Previously
