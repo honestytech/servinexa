@@ -366,6 +366,7 @@ export class PinnedTransport {
     signal: AbortSignal,
     fixtureCertificate?: string,
     bodyStatuses: readonly number[] = [200, 201, 203, 204, 205, 206],
+    onResponse?: (metadata: HttpResponseMetadata) => void,
   ): Promise<HttpReply> {
     assertPrivateTransport();
     policy.approve(prepared.url);
@@ -445,6 +446,11 @@ export class PinnedTransport {
             response.once("error", () =>
               rejectResponse(rejected("ApplicationCallFailed")),
             );
+            try {
+              onResponse?.(received);
+            } catch {
+              // Metadata observation must not change transport outcomes.
+            }
             const result: Record<string, string> = Object.create(
               null,
             ) as Record<string, string>;

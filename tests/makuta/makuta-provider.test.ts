@@ -150,6 +150,67 @@ function fixture(
 }
 
 describe("native MAKUTA adapter", () => {
+  it("preserves received HTTP metadata when the body stalls past the provider deadline without resending", async () => {
+    vi.useFakeTimers();
+    try {
+      const { provider, transport } = fixture();
+      const request = vi
+        .spyOn(transport, "request")
+        .mockResolvedValueOnce(
+          reply({ access_token: "synthetic-token", token_type: "Bearer" }),
+        )
+        .mockImplementationOnce(
+          async (
+            _policy,
+            _request,
+            _limit,
+            _signal,
+            _certificate,
+            _statuses,
+            onResponse,
+          ) => {
+            onResponse?.({
+              status: 200,
+              headers: {
+                "x-request-id": "12345678-1234-1234-1234-123456789abc",
+              },
+            });
+            return new Promise<HttpReply>(() => {});
+          },
+        );
+      const diagnostics: PaymentProviderDiagnostic[] = [];
+      const rejected = expect(
+        provider.create(
+          provider.prepare(input, reference),
+          input,
+          reference,
+          undefined,
+          (value) => diagnostics.push(value),
+        ),
+      ).rejects.toThrow("Payment provider outcome unknown");
+      await vi.advanceTimersByTimeAsync(15000);
+      await rejected;
+      expect(diagnostics.slice(-2)).toEqual([
+        {
+          stage: "create",
+          code: "HTTP_RESPONSE_RECEIVED",
+          http_status: 200,
+          observed_at: now,
+          correlation_id: "12345678-1234-1234-1234-123456789abc",
+        },
+        {
+          stage: "create",
+          code: "TIMEOUT",
+          http_status: 200,
+          observed_at: now,
+          correlation_id: "12345678-1234-1234-1234-123456789abc",
+        },
+      ]);
+      expect(request).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it.each(["create", "verify"] as const)(
     "never retains UUID bearer tokens echoed by OAuth or %s correlation headers",
     async (stage) => {

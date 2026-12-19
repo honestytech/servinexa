@@ -5,9 +5,16 @@ import {
   EgressPolicy,
   HttpResponseRejected,
   PinnedTransport,
+  type HttpResponseMetadata,
 } from "../../apps/api/src/infrastructure/http-egress.js";
 
-it.each(["encoded", "declared-size", "stream-size", "incomplete"] as const)(
+it.each([
+  "encoded",
+  "declared-size",
+  "stream-size",
+  "incomplete",
+  "timeout",
+] as const)(
   "retains bounded redacted HTTP metadata while still rejecting %s bodies",
   async (kind) => {
     const token = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
@@ -23,10 +30,10 @@ it.each(["encoded", "declared-size", "stream-size", "incomplete"] as const)(
           ? { "content-length": "1000" }
           : {}),
       });
-      if (kind === "incomplete") {
+      if (kind === "incomplete" || kind === "timeout") {
         response.flushHeaders();
         response.write("private-body");
-        setImmediate(() => response.destroy());
+        if (kind === "incomplete") setImmediate(() => response.destroy());
       } else response.end("private-body".repeat(10));
     });
     await new Promise<void>((resolve, reject) => {
@@ -35,6 +42,7 @@ it.each(["encoded", "declared-size", "stream-size", "incomplete"] as const)(
     });
     const origin = "http://127.0.0.1:" + (server.address() as AddressInfo).port;
     try {
+      const received: HttpResponseMetadata[] = [];
       const error = await new PinnedTransport()
         .request(
           new EgressPolicy({
@@ -48,8 +56,15 @@ it.each(["encoded", "declared-size", "stream-size", "incomplete"] as const)(
             headers: { authorization: "Bearer " + token },
             body: new Uint8Array(),
           },
-          kind === "incomplete" ? 1024 : 32,
-          AbortSignal.timeout(3000),
+          kind === "incomplete" || kind === "timeout" ? 1024 : 32,
+          AbortSignal.timeout(kind === "timeout" ? 100 : 3000),
+          undefined,
+          undefined,
+          (metadata) => {
+            received.push(metadata);
+            if (kind === "encoded")
+              throw new Error("synthetic observer failure");
+          },
         )
         .catch((cause: unknown) => cause);
       expect(error).toBeInstanceOf(HttpResponseRejected);
@@ -57,6 +72,7 @@ it.each(["encoded", "declared-size", "stream-size", "incomplete"] as const)(
         status: 200,
         headers: { "x-request-id": correlation },
       });
+      expect(received).toEqual([(error as HttpResponseRejected).response]);
       expect(
         JSON.stringify((error as HttpResponseRejected).response),
       ).not.toMatch(/aaaaaaaa|private-body|never-retain-header/);

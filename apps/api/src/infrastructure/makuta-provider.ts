@@ -290,6 +290,7 @@ export class MakutaProvider implements PaymentProvider {
     policy.approve(request.url);
     let abort = () => {};
     let response: HttpReply;
+    let received: HttpResponseMetadata | undefined;
     const bearer = request.headers.authorization?.startsWith("Bearer ")
       ? request.headers.authorization.slice(7)
       : undefined;
@@ -309,22 +310,28 @@ export class MakutaProvider implements PaymentProvider {
           signal,
           undefined,
           statuses,
+          (metadata) => {
+            received = metadata;
+          },
         ),
       ]);
     } catch (error) {
-      if (error instanceof HttpResponseRejected) {
+      const metadata =
+        received ??
+        (error instanceof HttpResponseRejected ? error.response : undefined);
+      if (metadata) {
         this.#diagnostic(
           observe,
           stage,
           "HTTP_RESPONSE_RECEIVED",
-          error.response,
+          metadata,
           bearer,
         );
         this.#diagnostic(
           observe,
           stage,
           signal.aborted ? "TIMEOUT" : "RESPONSE_FORMAT_REJECTED",
-          error.response,
+          metadata,
           bearer,
         );
       } else {
