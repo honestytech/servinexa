@@ -102,6 +102,8 @@ export function createHttpOperationRuns(options: {
     )
       throw new ControlRejected(422, "GENERIC_OPERATION_CONTRACT_REQUIRED");
     for (const binding of connection.bindings) {
+      if (binding.egress.local_fixture && process.env.NODE_ENV !== "test")
+        throw new ControlRejected(422, "FIXTURE_OPERATION_BINDING_FORBIDDEN");
       if (
         binding.tenant_id !== connection.tenant_id ||
         binding.integration_revision !== connection.revision ||

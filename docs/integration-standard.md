@@ -200,6 +200,10 @@ forwarding and Servinexa-managed headers cannot be supplied this way. Name
 sensitive inputs in `sensitive_inputs` (for example `["invitation_code"]`) and
 mark corresponding workflow variables sensitive. Raw and decoded response
 echoes of credentials, subjects or those inputs are rejected.
+Protected input schemas currently support strings only; numeric, boolean and
+array protected inputs are rejected during configuration rather than accepted
+without equivalent echo protection. Fixture loopback/plaintext egress bindings
+are rejected outside the isolated `NODE_ENV=test` environment.
 Configured operation bindings enforce sensitive variables for every protected
 input. Sensitive values are encrypted under bounded process-memory-only keys;
 the durable execution key opens only sanitized fallbacks. Completion,
@@ -208,6 +212,12 @@ transient key. Restarts expire pending private input rather than reconstructing
 it. Cached turns retain no input-bearing outcome. Older encrypted generations
 cannot reopen after retirement. Immutable digests, confirmations, attempts and
 one-use fences remain intact; never erase uncertainty to make retry possible.
+When private output removal changes a retained result, the journal first verifies
+the original signed result and authenticates its original digest inside the
+identity-bound encrypted envelope. Retention and explicit privacy cleanup can
+validate terminal status and that immutable digest without recovering the private
+outputs. Older redacted results lacking this evidence remain ineligible rather
+than bypassing integrity checks.
 
 An authenticated stale revision or malformed request is not a workflow exit and
 must not destroy another in-flight request. Borrowed contexts protect keys through

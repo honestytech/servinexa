@@ -1,4 +1,4 @@
-import { parseJson } from "@servinexa/contracts";
+import { parseInvocationResult, parseJson } from "@servinexa/contracts";
 import {
   retentionCompleted,
   retentionKnown,
@@ -8,6 +8,7 @@ import { PrivateJournalValues } from "./private-invocation-journal.js";
 import {
   retainedJournalFallback,
   retiredJournalCheckpoint,
+  retainedJournalResultDigest,
 } from "./non-retaining-journal.js";
 
 export interface OperationRetentionAudit {
@@ -67,6 +68,32 @@ export class RetentionJournalEligibility {
   }
   known(conversation: string, invocation: RetentionInvocation): boolean {
     try {
+      if (operationConversation(conversation) && invocation.result !== null) {
+        const authenticatedDigest = retainedJournalResultDigest(
+          this.values!,
+          invocation.id,
+          invocation.result,
+        );
+        if (authenticatedDigest !== undefined) {
+          const result = parseInvocationResult(
+            parseJson(
+              retainedJournalFallback(
+                this.values!,
+                invocation.id,
+                "result",
+                invocation.result,
+              ),
+            ),
+          );
+          return (
+            invocation.attempts > 0 &&
+            ["succeeded", "failed"].includes(invocation.status) &&
+            result.invocation_id === invocation.id &&
+            result.status === invocation.status &&
+            authenticatedDigest === invocation.result_digest
+          );
+        }
+      }
       return retentionKnown(
         operationConversation(conversation) && invocation.result !== null
           ? {

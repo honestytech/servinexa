@@ -50,13 +50,18 @@ export function apiInputReadiness(
       copy?: Record<string, string>,
     ) => edges.push({ from: id, to, add, copy });
     if (node.type === "menu") {
-      for (const choice of node.choices)
-        if (choice.enabled !== false && choice.target)
-          edge(
-            choice.target,
-            Object.keys(choice.assign ?? {}),
-            choice.assign_from,
-          );
+      if (node.list) {
+        edge(node.list.target, [node.list.selected_variable]);
+        edge(node.list.empty_target);
+      } else {
+        for (const choice of node.choices)
+          if (choice.enabled !== false && choice.target)
+            edge(
+              choice.target,
+              Object.keys(choice.assign ?? {}),
+              choice.assign_from,
+            );
+      }
     } else if (node.type === "collect") edge(node.next, [node.variable]);
     else if (node.type === "decision") {
       edge(node.default);

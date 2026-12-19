@@ -275,7 +275,9 @@ function integration(
     new Set(value.sensitive_inputs).size !== value.sensitive_inputs.length ||
     value.sensitive_inputs.some(
       (name) =>
-        typeof name !== "string" || !Object.hasOwn(cap.inputs.properties, name),
+        typeof name !== "string" ||
+        !Object.hasOwn(cap.inputs.properties, name) ||
+        cap.inputs.properties[name]!.type !== "string",
     )
   )
     reject();

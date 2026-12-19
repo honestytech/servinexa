@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { controlApiPathname } from "./control-paths";
 
 async function editStep(page: Page, id: string) {
   await page.getByRole("button", { name: "Fit view", exact: true }).click();
@@ -288,8 +289,8 @@ test("JobAlert 4308 shares session currency and opens a compact phone dialog", a
   const saving = page.waitForResponse(
     (response) =>
       response.request().method() === "POST" &&
-      /\/control\/api\/studio\/apps\/[a-f0-9]+\/drafts$/.test(
-        new URL(response.url()).pathname,
+      /^\/studio\/apps\/[a-f0-9]+\/drafts$/.test(
+        controlApiPathname(new URL(response.url()).pathname) ?? "",
       ),
   );
   await page.getByRole("button", { name: "Save draft", exact: true }).click();

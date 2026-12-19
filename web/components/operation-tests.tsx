@@ -177,6 +177,7 @@ function OperationTestSession({ client, appId, document, editable }: Props) {
     lock.current = true;
     setBusy(true);
     setError(undefined);
+    const submittedValue = value;
     setValue("");
     try {
       const id = start ? identifier() : runId;
@@ -207,6 +208,9 @@ function OperationTestSession({ client, appId, document, editable }: Props) {
         setView(undefined);
       } else if (code === "READ_ONLY_OPERATION_INTEGRATION") {
         setError("writeBlocked");
+      } else if (source.operation === "input" && code === "INVALID_VALUE") {
+        setValue(submittedValue);
+        setError("invalid");
       } else {
         setError("failed");
         setFenced(true);

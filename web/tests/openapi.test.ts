@@ -357,3 +357,86 @@ it("does not treat a failed or optional API output as guaranteed input to the ne
     apiInputReadiness(value).find((item) => item.node === "decide")?.ready,
   ).toBe(false);
 });
+
+function dynamicListDocument() {
+  const value = document();
+  const definition = parseExperienceDraft(parseJson(value.definition));
+  const action = definition.nodes.decide;
+  if (action.type !== "action") throw new Error("Missing action fixture");
+  const reference = definition.variables.reference;
+  if (!reference || reference.type === "array")
+    throw new Error("Missing scalar reference fixture");
+  definition.schema_version = "1.3";
+  definition.entry = "choose";
+  definition.variables.references = {
+    type: "array",
+    items: { type: "string", minLength: 1, maxLength: 32 },
+    max_items: 3,
+    sensitivity: "public",
+    persistence: "conversation",
+  };
+  definition.variables.empty_reference = {
+    ...reference,
+    default: "EMPTY",
+  };
+  definition.nodes.choose = {
+    type: "menu",
+    message: "request",
+    choices: [],
+    list: {
+      variable: "references",
+      selected_variable: "reference",
+      target: "decide",
+      empty_target: "empty_action",
+    },
+  };
+  definition.nodes.empty_action = {
+    ...action,
+    inputs: { reference: "empty_reference" },
+  };
+  value.definition = canonicalJson(definition);
+  return value;
+}
+
+it("recognizes HTTP actions on both dynamic-list routes and the selection's assigned variable", () => {
+  const value = dynamicListDocument();
+  expect(apiInputReadiness(value)).toEqual([
+    { node: "decide", field: "reference", variable: "reference", ready: true },
+    {
+      node: "empty_action",
+      field: "reference",
+      variable: "empty_reference",
+      ready: true,
+    },
+  ]);
+  expect(() => requireApiInputs(value)).not.toThrow();
+});
+
+it.each(["separate empty action", "merged action"])(
+  "does not initialize the selected variable on the dynamic-list empty route with a %s",
+  (route) => {
+    const value = dynamicListDocument();
+    const definition = parseExperienceDraft(parseJson(value.definition));
+    const empty = definition.nodes.empty_action;
+    if (empty.type !== "action") throw new Error("Missing empty action");
+    empty.inputs.reference = "reference";
+    if (route === "merged action") {
+      const menu = definition.nodes.choose;
+      if (menu.type !== "menu" || !menu.list)
+        throw new Error("Missing list menu");
+      menu.list.empty_target = "decide";
+      delete definition.nodes.empty_action;
+    }
+    value.definition = canonicalJson(definition);
+    const checks = apiInputReadiness(value);
+    if (route === "separate empty action") {
+      expect(checks.find((item) => item.node === "decide")?.ready).toBe(true);
+      expect(checks.find((item) => item.node === "empty_action")?.ready).toBe(
+        false,
+      );
+    } else {
+      expect(checks.find((item) => item.node === "decide")?.ready).toBe(false);
+    }
+    expect(() => requireApiInputs(value)).toThrow(/every route/);
+  },
+);

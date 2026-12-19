@@ -4,7 +4,10 @@ import {
   cloneJson,
   parseJson,
   parseState,
+  parseInvocationResult,
   digest,
+  unsignedResult,
+  verifyResult,
   type ExperienceDefinition,
   type CapabilityVersion,
   type InvocationRequest,
@@ -45,6 +48,7 @@ interface Envelope {
   fallback: Fallback;
   generation?: string;
   sealed?: string;
+  result_digest?: string;
 }
 interface Context {
   tenant: string;
@@ -95,6 +99,24 @@ export function retiredJournalCheckpoint(
     "unavailable" in envelope.fallback &&
     envelope.fallback.unavailable.terminal === true
   );
+}
+
+export function retainedJournalResultDigest(
+  values: PrivateJournalValues,
+  id: string,
+  value: string,
+): string | undefined {
+  if (!value.startsWith(prefix)) return undefined;
+  const envelope = JSON.parse(
+    values.open(id, "nonretained:result", value.slice(prefix.length)),
+  ) as Envelope;
+  if (
+    envelope.version !== 1 ||
+    (envelope.result_digest !== undefined &&
+      !/^[a-f0-9]{64}$/.test(envelope.result_digest))
+  )
+    throw new ExecutionRejected("PRIVATE_CHECKPOINT_INVALID");
+  return envelope.result_digest;
 }
 
 /** Persistent keys can open only the sanitized fallback, never transient inputs. */
@@ -332,6 +354,12 @@ export class NonRetainingJournalValues implements JournalValueProtection {
       fallback = { value: canonicalJson(clean) };
     }
     const envelope: Envelope = { version: 1, fallback };
+    if (field === "result" && transient) {
+      const result = parseInvocationResult(parseJson(value));
+      if (result.invocation_id !== id || !verifyResult(result, this.key))
+        throw new ExecutionRejected("PRIVATE_RESULT_INVALID");
+      envelope.result_digest = digest(unsignedResult(result));
+    }
     if (transient) {
       const generation = this.#generation(cid!, true)!;
       const iv = randomBytes(12);

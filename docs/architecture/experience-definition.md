@@ -227,11 +227,17 @@ Canvas positions remain presentation metadata rather than routing rules.
 Studio preserves schema 1.3 when editing existing choice assignments, navigation
 or API routing. Dynamic-list menus expose separate item-selected and empty-list
 routes on the canvas and in the step editor; both are required connections.
+Required HTTP input analysis follows both routes, initializing the selected
+variable only on the item-selected route.
 Creating an API output variable stages its definition and mapping together until
 **Apply step**, without publishing or executing the action. Array output variables
 upgrade an existing schema 1.2 draft to 1.3; legacy 1.0/1.1 drafts must explicitly
 activate shared variables in Settings first. Decision equality conditions offer
 only scalar variables.
+
+Registered-operation tests preserve input and the current workflow for correction
+after a definitive `INVALID_VALUE` input rejection. Uncertain input or execution
+outcomes remain fenced against resubmission.
 
 ## Development import and publishing
 

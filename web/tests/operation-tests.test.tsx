@@ -1,6 +1,6 @@
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import type { ControlClient } from "@servinexa/api-client";
+import { ApiError, type ControlClient } from "@servinexa/api-client";
 import type {
   ExperienceDocument,
   OperationRunRequest,
@@ -320,6 +320,125 @@ describe("registered operation tests", () => {
   });
 
   it.each([
+    {
+      type: "string",
+      sensitive: true,
+      invalid: "bad-code",
+      corrected: "VALID-001",
+    },
+    { type: "integer", sensitive: false, invalid: "999", corrected: "5" },
+  ])(
+    "keeps definitively rejected $type input editable in the same workflow until explicitly corrected",
+    async ({ type, sensitive, invalid, corrected }) => {
+      const api = clientWith();
+      api.operationRun
+        .mockResolvedValueOnce(
+          view("collect", 7, {
+            interaction: {
+              type: "collect",
+              node_id: "input",
+              message: "Authored bounded input",
+              input_type: type,
+              sensitive,
+            },
+          }),
+        )
+        .mockRejectedValueOnce(new ApiError(422, "INVALID_VALUE"))
+        .mockResolvedValueOnce(
+          view("pending", 8, { pending: pending("ready") }),
+        );
+      render(
+        <OperationTests
+          client={api.client}
+          appId="app"
+          document={document}
+          editable
+        />,
+      );
+      await start();
+      const input = await screen.findByLabelText("Workflow input");
+      fireEvent.change(input, { target: { value: invalid } });
+      fireEvent.click(
+        screen.getByRole("button", { name: "Continue workflow" }),
+      );
+      await screen.findByText("Enter a valid value for this workflow input.");
+      expect(input).toHaveValue(invalid);
+      expect(input).toBeEnabled();
+      expect(screen.getByText("Authored bounded input")).toBeInTheDocument();
+      expect(
+        screen.queryByText(/Do not retry the action/),
+      ).not.toBeInTheDocument();
+      expect(api.operationRun).toHaveBeenCalledTimes(2);
+      const rejected = api.operationRun.mock.calls[1]!;
+      expect(rejected[2]).toMatchObject({
+        operation: "input",
+        revision: 7,
+        event:
+          type === "string"
+            ? JSON.stringify({ type: "value", value: invalid })
+            : `{"type":"value","value":${invalid}}`,
+      });
+      fireEvent.change(input, { target: { value: corrected } });
+      expect(api.operationRun).toHaveBeenCalledTimes(2);
+      fireEvent.click(
+        screen.getByRole("button", { name: "Continue workflow" }),
+      );
+      await screen.findByRole("button", { name: executeLabel });
+      expect(api.operationRun).toHaveBeenCalledTimes(3);
+      const correction = api.operationRun.mock.calls[2]!;
+      expect(correction[1]).toBe(rejected[1]);
+      expect(correction[2]).toMatchObject({
+        operation: "input",
+        revision: 7,
+        event:
+          type === "string"
+            ? JSON.stringify({ type: "value", value: corrected })
+            : `{"type":"value","value":${corrected}}`,
+      });
+      expect(correction[2].turn_id).not.toBe(rejected[2].turn_id);
+      expect(
+        screen.queryByText("Enter a valid value for this workflow input."),
+      ).not.toBeInTheDocument();
+    },
+  );
+
+  it("fences an uncertain input submission instead of offering a potentially duplicate retry", async () => {
+    const api = clientWith();
+    api.operationRun
+      .mockResolvedValueOnce(
+        view("collect", 4, {
+          interaction: {
+            type: "collect",
+            node_id: "input",
+            message: "Authored input",
+            input_type: "string",
+            sensitive: true,
+          },
+        }),
+      )
+      .mockRejectedValueOnce(new Error("network failure"));
+    render(
+      <OperationTests
+        client={api.client}
+        appId="app"
+        document={document}
+        editable
+      />,
+    );
+    await start();
+    fireEvent.change(await screen.findByLabelText("Workflow input"), {
+      target: { value: "private-input" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Continue workflow" }));
+    await screen.findByText(/Do not retry the action/);
+    expect(screen.queryByLabelText("Workflow input")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Continue workflow" }),
+    ).not.toBeInTheDocument();
+    expect(api.operationRun).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
     "VERIFIED_TENANT_ADMISSION_REQUIRED",
     "VERIFIED_OPERATION_ADMISSION_REQUIRED",
     "VERIFIED_ADMISSION_REQUIRED",
@@ -349,16 +468,18 @@ describe("registered operation tests", () => {
     },
   );
 
-  it.each(["unknown", "pending", "network failure"])(
+  it.each(["unknown", "pending", "network failure", "INVALID_VALUE"])(
     "fences %s without retries and starts discovery with a new run ID",
     async (outcome) => {
       const api = clientWith();
       api.operationRun.mockResolvedValueOnce(
         view("pending", 1, { pending: pending("ready") }),
       );
-      if (outcome === "network failure")
+      if (outcome === "network failure" || outcome === "INVALID_VALUE")
         api.operationRun.mockRejectedValueOnce(
-          new Error("private provider body"),
+          new Error(
+            outcome === "INVALID_VALUE" ? outcome : "private provider body",
+          ),
         );
       else
         api.operationRun.mockResolvedValueOnce(

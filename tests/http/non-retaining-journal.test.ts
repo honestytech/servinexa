@@ -5,10 +5,15 @@ import {
   parseCapability,
   parseExperience,
   parseJson,
+  digest,
+  signResult,
+  unsignedResult,
 } from "@servinexa/contracts";
 import { TransitionEngine } from "@servinexa/runtime";
 import { NonRetainingJournalValues } from "../../apps/api/src/infrastructure/non-retaining-journal.js";
 import { PrivateJournalValues } from "../../apps/api/src/infrastructure/private-invocation-journal.js";
+import { RetentionJournalEligibility } from "../../apps/api/src/infrastructure/operation-retention.js";
+import type { InvocationRow } from "../../apps/api/src/application/journal.js";
 
 function fixture() {
   const document = JSON.parse(
@@ -36,7 +41,14 @@ function fixture() {
   state.values.invite_code = "A".repeat(43);
   const acquire = (id: string, tenant = "synthetic") =>
     protection.configure(id, definition, capabilities, tenant);
-  return { protection, clock, key, state: canonicalJson(state), acquire };
+  return {
+    protection,
+    clock,
+    key,
+    definition,
+    state: canonicalJson(state),
+    acquire,
+  };
 }
 it("keeps an in-flight key until its borrowed context releases, then expires it", () => {
   const f = fixture();
@@ -112,4 +124,79 @@ it("retires an idle private key on its timer without waiting for more journal tr
   } finally {
     vi.useRealTimers();
   }
+});
+it("authenticates terminal cleanup evidence after private outputs are erased without accepting changed journal facts", () => {
+  const f = fixture();
+  f.definition.variables.enrollment_result!.sensitivity = "sensitive";
+  const conversation = "operations." + "a".repeat(48);
+  const release = f.acquire(conversation);
+  const row: InvocationRow = {
+    id: "b".repeat(64),
+    conversation_id: conversation,
+    tenant_id: "synthetic",
+    idempotency_key: "c".repeat(64),
+    request: "{}",
+    request_digest: "d".repeat(64),
+    status: "succeeded",
+    attempts: 1,
+    claim_digest: null,
+    dispatch_started_at: 100,
+    integration_digest: null,
+    claimed_by: null,
+    lease_until: null,
+    confirmation_id: null,
+    authorized_by: null,
+    authorized_at: null,
+    result: null,
+    result_digest: null,
+    receipts: "[]",
+    last_error: null,
+    created_at: 100,
+    updated_at: 100,
+  };
+  f.protection.invocation(row);
+  const result = signResult(
+    {
+      invocation_id: row.id,
+      input_digest: "e".repeat(64),
+      capability_digest: "f".repeat(64),
+      status: "succeeded",
+      outputs: { result: "private-output" },
+    },
+    f.key,
+  );
+  const plaintext = canonicalJson(result);
+  expect(() =>
+    f.protection.seal(
+      row.id,
+      "result",
+      canonicalJson({
+        ...result,
+        signature: "0".repeat(64),
+      }),
+    ),
+  ).toThrow("PRIVATE_RESULT_INVALID");
+  row.result = f.protection.seal(row.id, "result", plaintext);
+  row.result_digest = digest(unsignedResult(result));
+  f.protection.retire(conversation);
+  release();
+  expect(f.protection.open(row.id, "result", row.result)).not.toContain(
+    "private-output",
+  );
+  const eligibility = new RetentionJournalEligibility(f.key);
+  expect(eligibility.known(conversation, row)).toBe(true);
+  for (const patch of [
+    { status: "unknown" as const },
+    { status: "failed" as const },
+    { result_digest: "0".repeat(64) },
+    { id: "c".repeat(64) },
+    { attempts: 0 },
+  ])
+    expect(eligibility.known(conversation, { ...row, ...patch })).toBe(false);
+  expect(
+    new RetentionJournalEligibility(new Uint8Array(32).fill(8)).known(
+      conversation,
+      row,
+    ),
+  ).toBe(false);
 });

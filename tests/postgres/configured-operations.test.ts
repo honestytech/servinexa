@@ -7,7 +7,7 @@ import {
   createHash,
 } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import {
   digest,
   type CapabilityVersion,
@@ -24,8 +24,35 @@ import { CONTROL_TOKENS } from "../control/fixture-data.js";
 
 const cleanup: (() => Promise<unknown>)[] = [];
 afterEach(async () => {
+  vi.unstubAllEnvs();
   for (const close of cleanup.splice(0).reverse()) await close();
 });
+
+it.each(["production", "development"])(
+  "rejects fixture HTTP bindings in %s before either provider is called",
+  async (environment) => {
+    const fixture = await setup();
+    vi.stubEnv("NODE_ENV", environment);
+    expect(fixture.operations).toThrow("FIXTURE_OPERATION_BINDING_FORBIDDEN");
+    expect(fixture.counts).toEqual([0, 0]);
+  },
+);
+
+it.each(["integer", "number", "boolean"] as const)(
+  "rejects protected %s inputs instead of permitting numeric or boolean echoes",
+  async (type) => {
+    const fixture = await setup();
+    const connection = fixture.configuration.connections[0]!;
+    const capability = connection.capabilities[0]!;
+    capability.inputs.properties.identifier =
+      type === "boolean" ? { type } : { type, minimum: 0, maximum: 999999 };
+    const binding = connection.bindings[0]!;
+    binding.capability_digest = digest(capability);
+    binding.sensitive_inputs = ["identifier"];
+    expect(fixture.operations).toThrow("InvalidHttpIntegration");
+    expect(fixture.counts).toEqual([0, 0]);
+  },
+);
 
 async function setup(postProof = false) {
   const system = await controlSystem();
