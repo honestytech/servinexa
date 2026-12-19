@@ -648,7 +648,7 @@ export class PostgresPayments implements PaymentStore {
       if (row.check_claim !== request)
         throw new ControlRejected(503, "PAYMENT_VERIFICATION_UNAVAILABLE");
       const observedDiagnostics = paymentProviderDiagnostics(diagnostics);
-      if (observedDiagnostics.length) {
+      if (diagnostics !== undefined) {
         record.provider_diagnostics = {
           ...record.provider_diagnostics,
           verification: observedDiagnostics,

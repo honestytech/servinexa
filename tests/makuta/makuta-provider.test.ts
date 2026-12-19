@@ -26,6 +26,7 @@ import type {
   PaymentConnection,
 } from "../../apps/api/src/config/makuta.js";
 import { MakutaProvider } from "../../apps/api/src/infrastructure/makuta-provider.js";
+import { HttpResponseRejected } from "../../apps/api/src/infrastructure/http-egress.js";
 import type {
   EgressPolicy,
   HttpReply,
@@ -149,6 +150,89 @@ function fixture(
 }
 
 describe("native MAKUTA adapter", () => {
+  it.each(["create", "verify"] as const)(
+    "never retains UUID bearer tokens echoed by OAuth or %s correlation headers",
+    async (stage) => {
+      const token = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+      const safe = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
+      const { provider, transport } = fixture();
+      const oauth = reply({ access_token: token, token_type: "Bearer" });
+      oauth.headers = { ...oauth.headers, "x-request-id": token };
+      const output = reply(response());
+      output.headers = {
+        ...output.headers,
+        "x-request-id": token,
+        "x-correlation-id": safe,
+      };
+      vi.spyOn(transport, "request")
+        .mockResolvedValueOnce(oauth)
+        .mockResolvedValueOnce(output);
+      const diagnostics: PaymentProviderDiagnostic[] = [];
+      const observe = (value: PaymentProviderDiagnostic) => {
+        diagnostics.push(value);
+      };
+      if (stage === "create")
+        await provider.create(
+          provider.prepare(input, reference),
+          input,
+          reference,
+          undefined,
+          observe,
+        );
+      else
+        await provider.verify(providerId, input, reference, undefined, observe);
+      expect(JSON.stringify(diagnostics)).not.toContain(token);
+      expect(diagnostics.at(-1)).toMatchObject({
+        stage,
+        http_status: 200,
+        correlation_id: safe,
+      });
+      expect(
+        diagnostics
+          .filter((value) => value.stage === "oauth")
+          .every((value) => value.correlation_id === undefined),
+      ).toBe(true);
+    },
+  );
+  it("preserves bounded HTTP evidence from rejected transport responses without treating them as successful payments", async () => {
+    const { provider, transport } = fixture();
+    vi.spyOn(transport, "request")
+      .mockResolvedValueOnce(
+        reply({ access_token: "synthetic-token", token_type: "Bearer" }),
+      )
+      .mockRejectedValueOnce(
+        new HttpResponseRejected("IncompleteResponse", {
+          status: 200,
+          headers: { "x-request-id": "12345678-1234-1234-1234-123456789abc" },
+        }),
+      );
+    const diagnostics: PaymentProviderDiagnostic[] = [];
+    await expect(
+      provider.create(
+        provider.prepare(input, reference),
+        input,
+        reference,
+        undefined,
+        (value) => diagnostics.push(value),
+      ),
+    ).rejects.toThrow("Payment provider outcome unknown");
+    expect(diagnostics.slice(-2)).toEqual([
+      {
+        stage: "create",
+        code: "HTTP_RESPONSE_RECEIVED",
+        http_status: 200,
+        observed_at: now,
+        correlation_id: "12345678-1234-1234-1234-123456789abc",
+      },
+      {
+        stage: "create",
+        code: "RESPONSE_FORMAT_REJECTED",
+        http_status: 200,
+        observed_at: now,
+        correlation_id: "12345678-1234-1234-1234-123456789abc",
+      },
+    ]);
+  });
   it("records rejected HTTP responses and safe correlation without retaining provider payloads or credentials", async () => {
     const output = reply(
       {

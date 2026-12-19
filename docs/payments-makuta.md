@@ -191,7 +191,8 @@ response diagnostics in the existing encrypted payment record. Creation keeps
 its own diagnostic history; verification replaces only the latest read history.
 Each history contains at most eight entries with an OAuth/create/verify stage,
 timestamp, allowlisted outcome code, HTTP status when available, and an optional
-UUID-shaped request correlation header. Raw request/response bodies, wallet
+UUID-shaped request correlation header. Correlations are omitted for OAuth and
+when bearer-token redaction cannot be verified. Raw request/response bodies, wallet
 details, tokens, cookies, signatures, arbitrary headers and exception messages
 are not retained. These diagnostics are not exposed in customer payment views
 or used as payment authority. `REQUEST_ATTEMPTED` is not proof of receipt;

@@ -273,6 +273,32 @@ describe("owned durable payment journal", () => {
         http_status: 502,
       });
       expect(record.view.state).toBe("pending");
+      vi.mocked(provider.verify).mockRejectedValueOnce(
+        new Error("synthetic failure before dispatch"),
+      );
+      now += 60;
+      if (mode === "automatic") expect(await worker().runOnce()).toBe(true);
+      else
+        await expect(
+          service.verify(developer(), app, connection, payment.id, {
+            request_id: id(),
+            confirmProviderCalls: true,
+          }),
+        ).rejects.toMatchObject({ code: "PAYMENT_VERIFICATION_UNAVAILABLE" });
+      const latest = (
+        await pool.query(
+          "SELECT payload FROM servinexa_payments WHERE tenant_id=$1 AND application_id=$2 AND id=$3",
+          ["owned", app, payment.id],
+        )
+      ).rows[0];
+      const updated = new PaymentProtection(key).open<PaymentRecord>(
+        ["payments.v1", "owned", app, connection, payment.id],
+        latest.payload,
+      );
+      expect(updated.provider_diagnostics?.creation).toEqual(
+        record.provider_diagnostics?.creation,
+      );
+      expect(updated.provider_diagnostics?.verification).toEqual([]);
       expect(provider.create).toHaveBeenCalledOnce();
     },
   );

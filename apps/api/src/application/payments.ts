@@ -181,7 +181,7 @@ export function paymentProviderDiagnostics(
         observed_at: item.observed_at,
         http_status: item.http_status,
         ...(typeof item.correlation_id === "string" &&
-        /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(
+        /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$(?![\s\S])/i.test(
           item.correlation_id,
         )
           ? { correlation_id: item.correlation_id }

@@ -347,6 +347,17 @@ export interface HttpReply {
   headers: Readonly<Record<string, string>>;
   payload: Uint8Array;
 }
+export type HttpResponseMetadata = Pick<HttpReply, "status" | "headers">;
+export class HttpResponseRejected extends ConnectorError {
+  readonly #response: HttpResponseMetadata;
+  constructor(code: string, response: HttpResponseMetadata) {
+    super(code);
+    this.#response = response;
+  }
+  get response(): HttpResponseMetadata {
+    return this.#response;
+  }
+}
 export class PinnedTransport {
   async request(
     policy: EgressPolicy,
@@ -376,6 +387,11 @@ export class PinnedTransport {
     };
     try {
       return await new Promise<HttpReply>((resolve, rejectResponse) => {
+        let received: HttpResponseMetadata | undefined;
+        const rejected = (code: string) =>
+          received
+            ? new HttpResponseRejected(code, received)
+            : new ConnectorError(code);
         const url = new URL(prepared.url);
         const headers = {
           ...prepared.headers,
@@ -404,8 +420,30 @@ export class PinnedTransport {
             insecureHTTPParser: false,
           },
           (response) => {
+            const correlation: Record<string, string> = {};
+            const bearer = prepared.headers.authorization?.startsWith("Bearer ")
+              ? prepared.headers.authorization.slice(7)
+              : undefined;
+            if (bearer) {
+              for (const name of ["x-request-id", "x-correlation-id"]) {
+                const value = response.headers[name];
+                if (
+                  typeof value === "string" &&
+                  !Object.values(prepared.headers).includes(value) &&
+                  value !== bearer &&
+                  /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$(?![\s\S])/i.test(
+                    value,
+                  )
+                )
+                  correlation[name] = value;
+              }
+            }
+            received = Object.freeze({
+              status: response.statusCode ?? 0,
+              headers: Object.freeze(correlation),
+            });
             response.once("error", () =>
-              rejectResponse(new ConnectorError("ApplicationCallFailed")),
+              rejectResponse(rejected("ApplicationCallFailed")),
             );
             const result: Record<string, string> = Object.create(
               null,
@@ -465,7 +503,7 @@ export class PinnedTransport {
             });
             response.once("end", () => {
               if (!response.complete)
-                rejectResponse(new ConnectorError("IncompleteResponse"));
+                rejectResponse(rejected("IncompleteResponse"));
               else
                 resolve({
                   status,
@@ -474,12 +512,12 @@ export class PinnedTransport {
                 });
             });
             response.once("aborted", () =>
-              rejectResponse(new ConnectorError("IncompleteResponse")),
+              rejectResponse(rejected("IncompleteResponse")),
             );
           },
         );
         request.once("error", () =>
-          rejectResponse(new ConnectorError("ApplicationCallFailed")),
+          rejectResponse(rejected("ApplicationCallFailed")),
         );
         request.end(prepared.body);
       });

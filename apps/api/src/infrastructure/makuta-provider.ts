@@ -33,8 +33,10 @@ import {
 import {
   assertPrivateTransport,
   EgressPolicy,
+  HttpResponseRejected,
   PinnedTransport,
   type HttpReply,
+  type HttpResponseMetadata,
 } from "./http-egress.js";
 import type { PreparedRequest } from "../application/connectors.js";
 import { parsePaymentResponse, safePaymentUrl } from "./payment-wire.js";
@@ -233,7 +235,8 @@ export class MakutaProvider implements PaymentProvider {
     observe: PaymentProviderObserver | undefined,
     stage: PaymentProviderDiagnostic["stage"],
     code: PaymentProviderDiagnostic["code"],
-    response?: HttpReply,
+    response?: HttpResponseMetadata,
+    bearer?: string,
   ) {
     if (!observe) return;
     const correlation = [
@@ -241,13 +244,16 @@ export class MakutaProvider implements PaymentProvider {
       response?.headers["x-correlation-id"],
     ].find(
       (value) =>
+        stage !== "oauth" &&
+        bearer !== undefined &&
         value &&
+        value !== bearer &&
         ![
           this.#secret,
           this.#account.client_id,
           this.#account.extension,
         ].includes(value) &&
-        /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(
+        /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$(?![\s\S])/i.test(
           value,
         ),
     );
@@ -284,6 +290,9 @@ export class MakutaProvider implements PaymentProvider {
     policy.approve(request.url);
     let abort = () => {};
     let response: HttpReply;
+    const bearer = request.headers.authorization?.startsWith("Bearer ")
+      ? request.headers.authorization.slice(7)
+      : undefined;
     try {
       const deadline = new Promise<never>((_resolve, reject) => {
         abort = () => reject(failure());
@@ -302,20 +311,49 @@ export class MakutaProvider implements PaymentProvider {
           statuses,
         ),
       ]);
-    } catch {
-      this.#diagnostic(
-        observe,
-        stage,
-        signal.aborted ? "TIMEOUT" : "TRANSPORT_FAILED",
-      );
+    } catch (error) {
+      if (error instanceof HttpResponseRejected) {
+        this.#diagnostic(
+          observe,
+          stage,
+          "HTTP_RESPONSE_RECEIVED",
+          error.response,
+          bearer,
+        );
+        this.#diagnostic(
+          observe,
+          stage,
+          signal.aborted ? "TIMEOUT" : "RESPONSE_FORMAT_REJECTED",
+          error.response,
+          bearer,
+        );
+      } else {
+        this.#diagnostic(
+          observe,
+          stage,
+          signal.aborted ? "TIMEOUT" : "TRANSPORT_FAILED",
+        );
+      }
       throw failure();
     } finally {
       signal.removeEventListener("abort", abort);
     }
-    this.#diagnostic(observe, stage, "HTTP_RESPONSE_RECEIVED", response);
+    this.#diagnostic(
+      observe,
+      stage,
+      "HTTP_RESPONSE_RECEIVED",
+      response,
+      bearer,
+    );
     signal.throwIfAborted();
     if (!statuses.includes(response.status)) {
-      this.#diagnostic(observe, stage, "HTTP_STATUS_REJECTED", response);
+      this.#diagnostic(
+        observe,
+        stage,
+        "HTTP_STATUS_REJECTED",
+        response,
+        bearer,
+      );
       throw failure();
     }
     if (
@@ -325,7 +363,13 @@ export class MakutaProvider implements PaymentProvider {
         response.headers["content-type"] ?? "",
       )
     ) {
-      this.#diagnostic(observe, stage, "RESPONSE_FORMAT_REJECTED", response);
+      this.#diagnostic(
+        observe,
+        stage,
+        "RESPONSE_FORMAT_REJECTED",
+        response,
+        bearer,
+      );
       throw failure();
     }
     try {
@@ -333,7 +377,13 @@ export class MakutaProvider implements PaymentProvider {
         new TextDecoder("utf-8", { fatal: true }).decode(response.payload),
       );
     } catch {
-      this.#diagnostic(observe, stage, "RESPONSE_FORMAT_REJECTED", response);
+      this.#diagnostic(
+        observe,
+        stage,
+        "RESPONSE_FORMAT_REJECTED",
+        response,
+        bearer,
+      );
       throw failure();
     }
   }
