@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
-  chmodSync, linkSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync,
+  chmodSync, linkSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync,
 } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { canonicalJson } from "@servinexa/contracts";
@@ -10,6 +10,11 @@ import type { MetaNumberTransferManifest } from "../infrastructure/meta-number-t
 import {
   assertMetaNumberTransferDeploymentApproval, readMetaNumberTransferManifest, readMetaNumberTransferSourceIngress,
 } from "./meta-number-transfer-manifest.js";
+
+vi.mock("node:fs", async importOriginal => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  return {...actual, openSync: vi.fn(actual.openSync)};
+});
 
 const deployment = "servinexa-demo-owned-reader";
 const manifest = (): MetaNumberTransferManifest => {
@@ -41,6 +46,7 @@ describe("protected deployment-only Meta transfer manifest reader", () => {
     };
   });
   afterEach(() => {
+    vi.mocked(openSync).mockReset();
     vi.restoreAllMocks();
     rmSync(directory, {recursive: true, force: true});
   });
@@ -48,6 +54,51 @@ describe("protected deployment-only Meta transfer manifest reader", () => {
   it.each([0o400, 0o600])("reads only a canonical, deployment-bound, owner-private manifest with mode %s", mode => {
     chmodSync(path, mode);
     expect(readMetaNumberTransferManifest(env, deployment)).toEqual(manifest());
+  });
+  it.each([0o720, 0o702, 0o770, 0o777])("rejects a writable naming directory even when the file is private: %s", mode => {
+    chmodSync(directory, mode);
+    try { expect(() => readMetaNumberTransferManifest(env, deployment)).toThrow(); }
+    finally { chmodSync(directory, 0o700); }
+  });
+  it("rejects a writable ancestor above an otherwise owner-private parent and manifest", () => {
+    const parent = join(directory, "private"), nested = join(parent, "transfer.json");
+    mkdirSync(parent, {mode: 0o700});
+    writeFileSync(nested, canonicalJson(manifest()), {mode: 0o600});
+    chmodSync(directory, 0o777);
+    try {
+      expect(() => readMetaNumberTransferManifest({
+        ...env, SERVINEXA_META_NUMBER_TRANSFER_MANIFEST_FILE: nested,
+      }, deployment)).toThrow();
+    } finally { chmodSync(directory, 0o700); }
+  });
+  it.each(["manifest", "source"] as const)("rejects an ancestor replacement before the final %s open", async kind => {
+    const actual = await vi.importActual<typeof import("node:fs")>("node:fs");
+    const original = directory + "-original";
+    if (kind === "source") writeFileSync(path, canonicalJson({
+      purpose: "meta-webhook-ingress", appSlot: manifest().appSlot, appId: manifest().appId,
+      appSecret: "1".repeat(32), verifyToken: "2".repeat(64), accounts: [manifest().source],
+    }));
+    const bytes = readFileSync(path);
+    let replaced = false;
+    vi.mocked(openSync).mockImplementation((entry, flags, mode) => {
+      if (!replaced && String(entry).endsWith("/transfer.json")) {
+        replaced = true;
+        renameSync(directory, original);
+        mkdirSync(directory, {mode: 0o700});
+        writeFileSync(path, bytes, {mode: 0o600});
+      }
+      return actual.openSync(entry, flags, mode);
+    });
+    try {
+      expect(() => kind === "manifest" ? readMetaNumberTransferManifest(env, deployment) :
+        readMetaNumberTransferSourceIngress({
+          ...env, SERVINEXA_META_NUMBER_TRANSFER_SOURCE_INGRESS_FILE: path,
+          SERVINEXA_META_NUMBER_TRANSFER_SOURCE_INGRESS_APPROVED: deployment,
+        }, deployment)).toThrow();
+      expect(replaced).toBe(true);
+    } finally {
+      if (replaced) { rmSync(directory, {recursive: true, force: true}); renameSync(original, directory); }
+    }
   });
   it.each(["missing", "relative", "nul", "directory", "symlink", "parent-symlink", "fifo"] as const)(
     "rejects an unsafe or non-regular manifest path: %s", kind => {

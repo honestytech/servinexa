@@ -342,7 +342,7 @@ export class PostgresMetaNumberTransfers {
   private async sourceHasHistory(client: PoolClient, m: MetaNumberTransferManifest) {
     return (await client.query(`SELECT
       EXISTS(SELECT 1 FROM servinexa_meta_webhook_inbox
-        WHERE tenant_id=$1 AND application_id=$2 AND connection_id=$3) OR
+        WHERE app_slot=$4 AND tenant_id=$1 AND application_id=$2 AND connection_id=$3) OR
       EXISTS(SELECT 1 FROM servinexa_meta_workflow_peers WHERE connection_id=$3) OR
       EXISTS(SELECT 1 FROM servinexa_meta_workflow_events WHERE connection_id=$3) OR
       EXISTS(SELECT 1 FROM connect_channel_sessions s JOIN connect_bindings b ON b.id=s.binding_id
@@ -505,10 +505,6 @@ export class PostgresMetaNumberTransfers {
       const headroom = { events: 10000 - budget.events, bytes: 67108864 - Number(budget.bytes) };
       if (headroom.events < m.minimumHeadroom.events || headroom.bytes < m.minimumHeadroom.bytes)
         fail("META_NUMBER_TRANSFER_BUDGET_HEADROOM");
-      if (!previous && (await client.query(
-        "SELECT 1 FROM servinexa_meta_webhook_inbox WHERE tenant_id=$1 AND application_id=$2 AND connection_id=$3 LIMIT 1",
-        scope(m.destination),
-      )).rows.length) fail("META_NUMBER_TRANSFER_DESTINATION_IN_USE");
       const cutoverAt = this.clock();
       if (!finite(cutoverAt) || cutoverAt < m.approval.approvedAt || cutoverAt >= m.approval.expiresAt)
         fail("META_NUMBER_TRANSFER_APPROVAL_EXPIRED");

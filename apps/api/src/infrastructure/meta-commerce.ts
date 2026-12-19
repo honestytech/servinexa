@@ -6,10 +6,12 @@ import type {
   MetaCommerceRequestPage,
   MetaCommerceStatus,
   CommerceCheckoutView,
+  ProviderConnection,
+  StudioApplication,
 } from "@servinexa/contracts";
-import { canonicalJson } from "@servinexa/contracts";
+import { applicationEnvironment, canonicalJson } from "@servinexa/contracts";
 import { ControlRejected, requireRole } from "../application/control-policy.js";
-import type { MetaWorkflowConfiguration } from "../config/meta-workflow.js";
+import type { MetaWorkflowConfiguration, MetaWorkflowConnection } from "../config/meta-workflow.js";
 import { MetaProtection } from "./meta-graph.js";
 import { verifyMetaCommerceSchema } from "./meta-workflow-schema.js";
 import {
@@ -117,6 +119,30 @@ export class MetaCommerce {
         actor, authority.transaction as PoolClient, application, connection, revision,
       );
     };
+  }
+  private async stockReservation(actor: ControlIdentity, client: PoolClient, configured: MetaWorkflowConnection) {
+    const {tenant_id: tenant, application_id: application, provider_connection_id: connection} = configured;
+    await this.validateScope(actor, client, application, connection, configured.provider_revision);
+    const row = (await client.query<{provider: ProviderConnection; application: string}>(
+      `SELECT c.document provider,a.document application FROM servinexa_provider_connections c
+       JOIN studio_applications a ON a.id=c.application_id AND a.tenant_id=c.tenant_id
+       WHERE c.tenant_id=$1 AND c.application_id=$2 AND c.id=$3`,
+      [tenant, application, connection],
+    )).rows[0];
+    if (!row) throw new ControlRejected(403, "PROVIDER_RUNTIME_SCOPE_DENIED");
+    const app = JSON.parse(row.application) as StudioApplication, provider = row.provider;
+    if (app.status !== "active" || app.offboarding || applicationEnvironment(app) !== "production" ||
+      provider.environment !== "production" || !provider.provider_approved || provider.expires_at <= this.clock() ||
+      canonicalJson(provider.assets) !== canonicalJson({
+        app_id: configured.app_id, waba_id: configured.waba_id,
+        phone_number_id: configured.phone_number_id, graph_version: configured.graph_version,
+      }))
+      throw new ControlRejected(403, "PROVIDER_RUNTIME_SCOPE_DENIED");
+    if ((await client.query("SELECT to_regclass('servinexa_meta_number_transfers') marker")).rows[0].marker &&
+      (await client.query(`SELECT 1 FROM servinexa_meta_number_transfers
+        WHERE tenant_id=$1 AND source_application_id=$2 AND source_connection_id=$3 LIMIT 1`,
+      [tenant, application, connection])).rows.length)
+      throw new ControlRejected(403, "PROVIDER_RUNTIME_SCOPE_DENIED");
   }
   status(
     actor: ControlIdentity,
@@ -391,6 +417,7 @@ export class MetaCommerce {
               actor.actor_id,
               input,
               port,
+              client => this.stockReservation(actor, client, configured),
             ),
       this.providerValidation(actor, application, connection, configured.provider_revision),
     );

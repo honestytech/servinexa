@@ -201,6 +201,9 @@ approved, protected ingress file through
 `SERVINEXA_META_NUMBER_TRANSFER_SOURCE_INGRESS_APPROVED=DEPLOY_ID`. Its exact
 source account and Meta app/slot must match; the destination configuration is
 not proof of original ownership.
+Both protected files must be owned by the command's user and reached through
+trusted, non-group/world-writable ancestors without symlink components. Shared
+writable temporary directories are not accepted.
 
 The transaction rechecks credentials, assets, publication and unresolved work,
 including shared Production publication rules and unpublished app/version

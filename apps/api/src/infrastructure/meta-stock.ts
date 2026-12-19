@@ -121,6 +121,7 @@ export class MetaStock {
     actor: string,
     input: unknown,
     port: MetaStockPort,
+    authorizeReservation: (client: PoolClient) => Promise<void>,
   ) {
     const command = stockInput(input);
     if (!metaAsset(product) || !metaAsset(catalog))
@@ -131,6 +132,7 @@ export class MetaStock {
         "SELECT pg_advisory_xact_lock(hashtextextended($1,770630))",
         [canonicalJson(scope)],
       );
+      await authorizeReservation(client);
       const prior = (
         await client.query<{
           request_digest: string;

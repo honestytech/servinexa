@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { Pool, type PoolClient } from "pg";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   canonicalJson, digest,
   type ChannelBinding, type ExperienceDefinition, type ProviderConnection, type StudioApplication, type StudioVersion,
@@ -25,6 +25,10 @@ import { advisoryLockId } from "../../apps/api/src/infrastructure/postgres-journ
 import { createOwnedRetentionCluster, type OwnedRetentionCluster } from "./owned-retention-cluster.js";
 import { metaWebhookBody, metaWebhookFixture, metaWebhookSignature } from "../fixtures/meta-webhook.js";
 import { contextCapability, contextExperience } from "../fixtures/channel-context.js";
+import { MetaCommerce } from "../../apps/api/src/infrastructure/meta-commerce.js";
+import { PostgresProviderSecrets } from "../../apps/api/src/infrastructure/provider-secrets.js";
+import type { MetaWorkflowConfiguration } from "../../apps/api/src/config/meta-workflow.js";
+import type { MetaStockPort } from "../../apps/api/src/application/meta-stock.js";
 
 const id = () => randomBytes(16).toString("hex");
 const eventKey = "a".repeat(64), peer = "b".repeat(64);
@@ -783,6 +787,69 @@ describe("deployment-only static Meta number transfer", () => {
     expect((await pool.query(
       "SELECT * FROM servinexa_meta_number_transfers WHERE phone_number_id=$1", [m.source.phoneNumberId],
     )).rows).toEqual(journal);
+  });
+  it("denies cached stock authority after transfer wins the reservation lock without leaving unknown source work", async () => {
+    const entered = Promise.withResolvers<void>(), resume = Promise.withResolvers<void>();
+    const port: MetaStockPort = {
+      update: vi.fn(async () => ({state: "unknown" as const})),
+      observe: vi.fn(async () => "in stock"),
+    };
+    const configuration: MetaWorkflowConfiguration = {schema_version: 1, connections: [{
+      tenant_id: m.source.tenantId, application_id: m.source.applicationId,
+      provider_connection_id: m.source.connectionId, provider_revision: m.source.revision,
+      app_id: m.appId, waba_id: m.source.wabaId, phone_number_id: m.source.phoneNumberId,
+      binding_id: sourceBinding.id, version_id: sourceBinding.version_id!, fingerprint: "a".repeat(64),
+      approval_ref: "owned-static-approval", approved_at: 900, expires_at: 2000,
+      market_id: "owned", eligibility: {country: "CD", sector: "owned", channel: "whatsapp",
+        provider: "meta_cloud", runtime_placement: "managed_gcp", processing_region: "owned"},
+      graph_version: "v27.0", graph_addresses: ["8.8.8.8"], locale: "en", integrations: [], grants: [], secrets: [],
+      commerce: {catalog_id: "12345", accept_order_requests: true, manage_availability: true, presentations: {browse: {type: "catalog"}}},
+    }]};
+    const commerce = new MetaCommerce(pool, configuration, key, async () => {}, () => now, undefined, undefined, {
+      run: async (_scope, work) => {
+        await new PostgresProviderSecrets(pool, key, () => now).resolve({
+          tenant: m.source.tenantId, application: m.source.applicationId, connection: m.source.connectionId,
+          environment: "production", revision: m.source.revision,
+        }, "access_token", {provider: "meta_cloud", assets: sourceProvider.assets, requiredSlots: ["access_token"]});
+        entered.resolve();
+        await resume.promise;
+        return work("12345", port);
+      },
+    });
+    const stock = commerce.availability({
+      actor_id: "owned-developer", tenant_id: m.source.tenantId, role: "admin",
+      development: false, production_allowed: false, session_expires_at: 2000,
+    }, m.source.applicationId, m.source.connectionId, "67890", {
+      request_id: id(), expected_revision: 0, retailer_id: "owned-product",
+      expected_availability: "in stock", availability: "out of stock", confirmProviderCalls: true,
+    }).then(result => ({result, error: undefined}), error => ({result: undefined, error}));
+    await Promise.race([entered.promise, stock.then(outcome => {
+      throw outcome.error ?? new Error("Owned stock reservation completed before its credential checkpoint");
+    })]);
+    const blocker = await pool.connect();
+    await blocker.query("BEGIN");
+    await blocker.query(`SELECT 1 FROM servinexa_provider_connections
+      WHERE tenant_id=$1 AND application_id=$2 AND id=$3 FOR SHARE`, accountScope());
+    const cutover = service.transfer(m, await admission())
+      .then(result => ({result, error: undefined}), error => ({result: undefined, error}));
+    try {
+      await waitForLock("FOR UPDATE OF p,a");
+      resume.resolve();
+      await waitForLock("hashtextextended($1,770630)");
+      await blocker.query("COMMIT");
+      expect((await cutover).error).toBeUndefined();
+      const after = await mutable(), history = await immutable();
+      expect((await stock).error).toMatchObject({code: "NOT_FOUND"});
+      expect(port.update).not.toHaveBeenCalled();
+      expect(await mutable()).toEqual(after);
+      expect(await immutable()).toEqual(history);
+      expect((await pool.query("SELECT 1 FROM servinexa_meta_stock_operations WHERE connection_id=$1",
+        [m.source.connectionId])).rows).toEqual([]);
+    } finally {
+      resume.resolve();
+      await blocker.query("ROLLBACK"); blocker.release();
+      await Promise.all([stock, cutover]);
+    }
   });
   it("admits the hundredth retained route but atomically refuses a hundred-and-first phone", async () => {
     let count = (await pool.query("SELECT count(*)::integer count FROM servinexa_meta_number_transfers")).rows[0].count as number;
