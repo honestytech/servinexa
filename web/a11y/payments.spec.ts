@@ -1,6 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import type { PaymentFeeMode, PaymentView } from "@servinexa/contracts";
+import { controlApiPathname, controlApiRoute } from "../e2e/control-paths";
 
 const app = {
   id: "synthetic-uat-app",
@@ -86,9 +87,9 @@ async function open(
   await page.route("**/backend/admin/api/auth/config", (route) =>
     route.fulfill({ json: { configured: false, development: true } }),
   );
-  await page.route("**/servinexa-api/control/api/**", async (route) => {
+  await page.route(controlApiRoute(), async (route) => {
     const url = new URL(route.request().url());
-    const path = url.pathname.replace("/servinexa-api/control/api", "");
+    const path = controlApiPathname(url.pathname) ?? "";
     if (route.request().method() !== "GET") writes.push(path);
     else if (path.startsWith("/payments/")) paymentReads.push(path);
     let response: unknown;
@@ -239,7 +240,7 @@ test("lost creation responses recover beyond the first history page by exact req
   let reads = 0;
   let lookups = 0;
   await page.route(
-    "**/servinexa-api/control/api/payments/apps/*/connections/*/payments*",
+    controlApiRoute("payments/apps/*/connections/*/payments*"),
     async (route) => {
       if (route.request().method() === "POST") {
         ++creates;
@@ -385,7 +386,7 @@ for (const recovery of ["empty", "offline"] as const) {
     const apiInput = page.locator('input[value="unrelated_authored_action"]');
     let creates = 0;
     await page.route(
-      "**/servinexa-api/control/api/payments/apps/*/connections/*/payments*",
+      controlApiRoute("payments/apps/*/connections/*/payments*"),
       async (route) => {
         if (route.request().method() === "POST") {
           ++creates;
@@ -584,7 +585,7 @@ test("multiple off-page payments retain both routes and use bounded round-robin 
   const attempts = new Map<string, number>();
   let creates = 0;
   await page.route(
-    "**/servinexa-api/control/api/payments/apps/*/connections/*/payments*",
+    controlApiRoute("payments/apps/*/connections/*/payments*"),
     async (route) => {
       const url = new URL(route.request().url());
       const connectionId = url.pathname
@@ -701,6 +702,58 @@ test("multiple off-page payments retain both routes and use bounded round-robin 
   await audit(page, panel);
 });
 
+test("automatic history refresh pauses after twelve cycles with accessible manual recovery in English and French", async ({
+  page,
+}) => {
+  await page.clock.install();
+  const { panel, writes, paymentReads } = await open(page);
+  const manual = panel.getByRole("button", {
+    name: "Refresh history (no provider call)",
+    exact: true,
+  });
+  await expect(manual).toBeEnabled();
+  const initialReads = paymentReads.length;
+  for (let index = 0; index < 12; ++index) {
+    await page.clock.fastForward(10_000);
+    await expect.poll(() => paymentReads.length).toBe(initialReads + index + 1);
+    await expect(manual).toBeEnabled();
+  }
+  await expect(
+    panel.getByText(
+      "Automatic history refresh is paused. Use Refresh history to load the latest recorded status.",
+    ),
+  ).toBeVisible();
+  await audit(page, panel);
+  await page.clock.fastForward(600_000);
+  expect(paymentReads).toHaveLength(initialReads + 12);
+  await manual.click();
+  await expect.poll(() => paymentReads.length).toBe(initialReads + 13);
+  await expect(manual).toBeEnabled();
+  await page.clock.fastForward(600_000);
+  expect(paymentReads).toHaveLength(initialReads + 13);
+  await page
+    .getByRole("button", {
+      name: "Français — Passer l’interface en français",
+      exact: true,
+    })
+    .click();
+  await expect(
+    panel.getByText(
+      "L’actualisation automatique de l’historique est en pause. Utilisez Actualiser l’historique pour consulter le dernier statut enregistré.",
+    ),
+  ).toBeVisible();
+  await expect(
+    panel.getByRole("button", {
+      name: "Actualiser l’historique (sans appel au prestataire)",
+      exact: true,
+    }),
+  ).toBeEnabled();
+  await audit(page, panel);
+  await page.clock.fastForward(600_000);
+  expect(paymentReads).toHaveLength(initialReads + 13);
+  expect(writes).toEqual([]);
+});
+
 test("automatic confirmation polls only the visible payment surface, retains drafts and stops at a confirmed terminal result", async ({
   page,
 }) => {
@@ -709,7 +762,7 @@ test("automatic confirmation polls only the visible payment surface, retains dra
   let reads = 0;
   let terminal = false;
   await page.route(
-    "**/servinexa-api/control/api/payments/apps/*/connections/*/payments",
+    controlApiRoute("payments/apps/*/connections/*/payments"),
     async (route) => {
       expect(route.request().method()).toBe("GET");
       ++reads;
@@ -826,7 +879,7 @@ test("retired not-sent history has no Retry and UAT limits distinguish temporary
   ).toBeVisible();
   let calls = 0;
   await page.route(
-    "**/servinexa-api/control/api/payments/apps/*/connections/*/payments",
+    controlApiRoute("payments/apps/*/connections/*/payments"),
     async (route) => {
       if (route.request().method() === "GET") return route.fallback();
       ++calls;
@@ -1014,18 +1067,15 @@ test("payment drafts, in-flight calls and uncertainty guard app exit; history an
   const held = new Promise<void>((done) => {
     release = done;
   });
-  await page.route(
-    "**/servinexa-api/control/api/payments/**/payments",
-    async (route) => {
-      if (route.request().method() !== "POST") return route.fallback();
-      ++creates;
-      await held;
-      await route.fulfill({
-        status: 503,
-        json: { error: "SYNTHETIC_UNCERTAIN_WRITE" },
-      });
-    },
-  );
+  await page.route(controlApiRoute("payments/**/payments"), async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    ++creates;
+    await held;
+    await route.fulfill({
+      status: 503,
+      json: { error: "SYNTHETIC_UNCERTAIN_WRITE" },
+    });
+  });
   await panel
     .getByRole("button", { name: "Review UAT payment", exact: true })
     .click();
@@ -1072,7 +1122,7 @@ for (const source of ["create response", "exact recovery"] as const) {
       retry_eligible: true,
     });
     await page.route(
-      "**/servinexa-api/control/api/payments/apps/*/connections/*/payments*",
+      controlApiRoute("payments/apps/*/connections/*/payments*"),
       async (route) => {
         if (route.request().method() === "POST") {
           ++creates;

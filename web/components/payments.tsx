@@ -24,6 +24,8 @@ import {
 } from "./ui";
 import { useLocale } from "../lib/i18n";
 
+const HISTORY_AUTO_REFRESH_LIMIT = 12;
+
 const useStyles = makeStyles({
   panel: {
     display: "grid",
@@ -211,6 +213,7 @@ function PaymentSession({
   const [policyStale, setPolicyStale] = useState(false);
   const [historyError, setHistoryError] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [automaticRefreshes, setAutomaticRefreshes] = useState(0);
   const [busy, setBusy] = useState(false);
   const [draft, setDraft] = useState<Draft>();
   const [confirmation, setConfirmation] = useState<Confirmation>();
@@ -474,6 +477,7 @@ function PaymentSession({
 
   useEffect(() => {
     setRecoveryRecords({});
+    setAutomaticRefreshes(0);
     pollPosition.current = 0;
     noticeRequest.current = undefined;
   }, [client, path]);
@@ -563,9 +567,16 @@ function PaymentSession({
   }, [draft?.frozen, busy, page, recoveryRecords, selected, id]);
 
   useEffect(() => {
-    if (!visible || (!hasUnconfirmed && !trackedRequest) || loading || busy)
+    if (
+      !visible ||
+      (!hasUnconfirmed && !trackedRequest) ||
+      loading ||
+      busy ||
+      automaticRefreshes >= HISTORY_AUTO_REFRESH_LIMIT
+    )
       return;
     const timer = setTimeout(() => {
+      setAutomaticRefreshes((previous) => previous + 1);
       const target = outstanding[pollPosition.current % outstanding.length];
       if (target) ++pollPosition.current;
       void readHistory(
@@ -582,6 +593,7 @@ function PaymentSession({
     trackedRequest,
     loading,
     busy,
+    automaticRefreshes,
     page,
     recoveryRecords,
     recoveringRequest,
@@ -680,6 +692,7 @@ function PaymentSession({
     const controller = new AbortController();
     createCall.current = controller;
     sending.current = true;
+    setAutomaticRefreshes(0);
     setBusy(true);
     setNotice(undefined);
     historyRead.current?.abort();
@@ -1451,8 +1464,8 @@ function PaymentSession({
                                 "Cette tentative non envoyée est affichée séparément de l’historique paginé. Tout nouvel essai admissible nécessite une nouvelle demande et une confirmation explicite de son lancement.",
                               )
                             : text(
-                                "This request is tracked separately from paginated history. Its recorded status updates automatically without resending the payment.",
-                                "Cette demande est suivie séparément de l’historique paginé. Son statut enregistré s’actualise automatiquement sans renvoyer le paiement.",
+                                "This request is tracked separately from paginated history. Its recorded status updates during bounded automatic refresh or when you refresh history manually, without resending the payment.",
+                                "Cette demande est suivie séparément de l’historique paginé. Son statut enregistré s’actualise pendant l’actualisation automatique limitée ou lorsque vous actualisez l’historique manuellement, sans renvoyer le paiement.",
                               )}
                         </p>
                         {renderRecord(record)}
@@ -1469,10 +1482,20 @@ function PaymentSession({
                 </h4>
                 <p>
                   {text(
-                    "For pending or unknown payments, provider confirmation runs automatically on the platform. While visible, recorded history refreshes every 10 seconds and outstanding requests are checked one at a time in rotation. Refreshing records never calls a provider or resends a payment. Recovery follows the connection policy: merchant APIs may use daily read-only checks; paused Servinexa MAKUTA checks may resume on a fresh matching provider callback. Delays never prove payment success or failure.",
-                    "Pour les paiements en attente ou inconnus, la confirmation auprès du prestataire s’effectue automatiquement sur la plateforme. Lorsque cette vue est visible, l’historique enregistré est actualisé toutes les 10 secondes et les demandes en attente sont consultées une par une, à tour de rôle. Actualiser les enregistrements n’appelle jamais un prestataire et ne renvoie aucun paiement. La reprise suit la politique de connexion : les API des marchands peuvent faire l’objet de contrôles quotidiens en lecture seule ; les contrôles Servinexa MAKUTA suspendus peuvent reprendre après une nouvelle notification correspondante du prestataire. Un délai ne prouve ni la réussite ni l’échec du paiement.",
+                    "For pending or unknown payments, provider confirmation runs automatically on the platform. While visible, recorded history refreshes every 10 seconds for up to 12 refreshes, then pauses until you confirm another UAT payment. Manual refresh remains available. Outstanding requests are checked one at a time in rotation. Refreshing records never calls a provider or resends a payment. Recovery follows the connection policy: merchant APIs may use daily read-only checks; paused Servinexa MAKUTA checks may resume on a fresh matching provider callback. Delays never prove payment success or failure.",
+                    "Pour les paiements en attente ou inconnus, la confirmation auprès du prestataire s’effectue automatiquement sur la plateforme. Lorsque cette vue est visible, l’historique enregistré est actualisé toutes les 10 secondes, jusqu’à 12 actualisations, puis s’arrête jusqu’à ce que vous confirmiez un autre paiement UAT. L’actualisation manuelle reste disponible. Les demandes en attente sont consultées une par une, à tour de rôle. Actualiser les enregistrements n’appelle jamais un prestataire et ne renvoie aucun paiement. La reprise suit la politique de connexion : les API des marchands peuvent faire l’objet de contrôles quotidiens en lecture seule ; les contrôles Servinexa MAKUTA suspendus peuvent reprendre après une nouvelle notification correspondante du prestataire. Un délai ne prouve ni la réussite ni l’échec du paiement.",
                   )}
                 </p>
+                {!loading &&
+                  automaticRefreshes >= HISTORY_AUTO_REFRESH_LIMIT &&
+                  (hasUnconfirmed || trackedRequest) && (
+                    <MessageBar intent="info" role="status">
+                      {text(
+                        "Automatic history refresh is paused. Use Refresh history to load the latest recorded status.",
+                        "L’actualisation automatique de l’historique est en pause. Utilisez Actualiser l’historique pour consulter le dernier statut enregistré.",
+                      )}
+                    </MessageBar>
+                  )}
                 {page && (
                   <p>
                     {text(

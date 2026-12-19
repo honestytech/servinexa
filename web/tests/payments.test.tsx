@@ -387,6 +387,140 @@ describe("customer UAT payments", () => {
     expect(posts(request)).toHaveLength(0);
   });
 
+  it.each(["pending", "unknown", "unavailable"] as const)(
+    "caps automatic history refresh for %s records without disabling manual reads or rearming on visibility changes",
+    async (state) => {
+      vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+      try {
+        const { client, request } = fixture({
+          page: {
+            items: [
+              {
+                ...payment,
+                state: state === "pending" ? "pending" : "unknown",
+              },
+            ],
+            total: 1,
+            next_cursor: null,
+          },
+        });
+        const normal = request.getMockImplementation()!;
+        let reads = 0;
+        request.mockImplementation((path, body) => {
+          if (!body && path.endsWith("/payments")) {
+            ++reads;
+            if (state === "unavailable" && reads > 1)
+              return Promise.reject(new Error("synthetic history unavailable"));
+          }
+          return normal(path, body);
+        });
+        const view = render(
+          <Payments client={client} appId="test-app" admin active />,
+        );
+        await act(async () => {});
+        for (let index = 0; index < 12; ++index)
+          await act(async () => {
+            vi.advanceTimersByTime(10_000);
+          });
+        expect(reads).toBe(13);
+        expect(
+          screen.getByText(
+            "Automatic history refresh is paused. Use Refresh history to load the latest recorded status.",
+          ),
+        ).toBeVisible();
+        await act(async () => {
+          vi.advanceTimersByTime(600_000);
+        });
+        expect(reads).toBe(13);
+        await act(async () => {
+          fireEvent.click(
+            screen.getByRole("button", {
+              name: "Refresh history (no provider call)",
+            }),
+          );
+        });
+        expect(reads).toBe(14);
+        view.rerender(
+          <Payments client={client} appId="test-app" admin active={false} />,
+        );
+        await act(async () => {
+          vi.advanceTimersByTime(60_000);
+        });
+        expect(reads).toBe(14);
+        view.rerender(
+          <Payments client={client} appId="test-app" admin active />,
+        );
+        await act(async () => {});
+        expect(reads).toBe(15);
+        await act(async () => {
+          vi.advanceTimersByTime(600_000);
+        });
+        expect(reads).toBe(15);
+        expect(posts(request)).toHaveLength(0);
+        view.unmount();
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+  it("restarts only a bounded refresh budget after a new explicitly confirmed test, without resending it", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    try {
+      const { client, request } = fixture({
+        page: { items: [payment], total: 1, next_cursor: null },
+      });
+      const view = render(
+        <Payments client={client} appId="test-app" admin active />,
+      );
+      await act(async () => {});
+      for (let index = 0; index < 12; ++index)
+        await act(async () => {
+          vi.advanceTimersByTime(10_000);
+        });
+      const paused =
+        "Automatic history refresh is paused. Use Refresh history to load the latest recorded status.";
+      expect(screen.getByText(paused)).toBeVisible();
+      fireEvent.click(screen.getByRole("button", { name: "Add UAT payment" }));
+      fireEvent.change(screen.getByLabelText("Business reference"), {
+        target: { value: "another-authorized-test" },
+      });
+      fireEvent.change(screen.getByLabelText("Amount (decimal, no grouping)"), {
+        target: { value: "100" },
+      });
+      fireEvent.change(
+        screen.getByLabelText(
+          "Test phone number (not a card number / PAN or PIN)",
+        ),
+        { target: { value: "+15555550123" } },
+      );
+      fireEvent.change(screen.getByLabelText("Payment reason"), {
+        target: { value: "Synthetic authorized test" },
+      });
+      review();
+      await act(async () => {
+        confirm();
+      });
+      expect(screen.queryByText(paused)).toBeNull();
+      const reads = () =>
+        request.mock.calls.filter(([path]) => path.endsWith("/payments"))
+          .length;
+      const before = reads();
+      for (let index = 0; index < 12; ++index)
+        await act(async () => {
+          vi.advanceTimersByTime(10_000);
+        });
+      expect(reads()).toBe(before + 12);
+      expect(screen.getByText(paused)).toBeVisible();
+      await act(async () => {
+        vi.advanceTimersByTime(600_000);
+      });
+      expect(reads()).toBe(before + 12);
+      expect(posts(request)).toHaveLength(1);
+      view.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it("polls read-only history at a bounded interval until the provider-confirmed result is terminal", async () => {
     vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
     try {
