@@ -70,6 +70,7 @@ import {
 import { managedMeta, scopedActivation, type ManagedMetaConfiguration } from "./managed-meta.js";
 import { metaOnboardingConfiguration, type MetaOnboardingConfiguration } from "./meta-onboarding.js";
 import { makuta, type MakutaConfiguration } from "./makuta.js";
+import { metaNumberTransfers } from "./meta-number-transfer.js";
 
 export interface ProductionConfig {
   httpOperations?: HttpOperationsConfiguration;
@@ -80,6 +81,7 @@ export interface ProductionConfig {
   metaWorkflow?: MetaWorkflowConfiguration;
   metaWebhookVerification?: MetaWebhookVerificationConfiguration;
   metaWebhookIngress?: MetaWebhookIngressConfiguration;
+  metaNumberTransfers?: true;
   metaReview?: MetaReviewConfiguration;
   whatsAppReview?: WhatsAppReviewConfiguration;
   emailAuth?: EmailAuthConfiguration;
@@ -143,6 +145,7 @@ export function productionConfig(env: NodeJS.ProcessEnv): ProductionConfig {
     webhook?.purpose === "meta-webhook-verification" ? webhook : undefined;
   const metaWebhookIngress =
     webhook?.purpose === "meta-webhook-ingress" ? webhook : undefined;
+  const metaNumberTransferConfig = metaNumberTransfers(env, !!metaWebhookIngress);
   const metaReview = metaReviewConfiguration(env, !!whatsAppReview);
   if (metaReview && whatsAppReview)
     metaReviewSenderConfiguration(metaReview, whatsAppReview);
@@ -293,6 +296,7 @@ export function productionConfig(env: NodeJS.ProcessEnv): ProductionConfig {
     ...(managedMetaConfig ? { managedMeta: managedMetaConfig } : {}),
     ...(metaWebhookVerification ? { metaWebhookVerification } : {}),
     ...(metaWebhookIngress ? { metaWebhookIngress } : {}),
+    ...(metaNumberTransferConfig ? { metaNumberTransfers: metaNumberTransferConfig } : {}),
     ...(metaReview ? { metaReview } : {}),
     ...(whatsAppReview ? { whatsAppReview } : {}),
     ...(emailAuth ? { emailAuth } : {}),

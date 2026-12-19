@@ -24,6 +24,7 @@ import {
   type StudioVersion,
   type ApplicationPromotion,
   type CommercialProfileChange,
+  type ProviderConnection,
 } from "@servinexa/contracts";
 import { controlSystem } from "../control/support.js";
 import { CONTROL_TOKENS } from "../control/fixture-data.js";
@@ -76,6 +77,16 @@ import {
 } from "../../apps/api/src/infrastructure/meta-webhook-ingress.js";
 import type { MetaWorkflowConfiguration } from "../../apps/api/src/config/meta-workflow.js";
 import type { MetaWebhookIngressConfiguration } from "../../apps/api/src/config/meta-webhook.js";
+import type { ProductionConfig } from "../../apps/api/src/config/production.js";
+import { provisionDeploymentSchema } from "../../apps/api/src/bootstrap/schema.js";
+import { provisionProviderSchema } from "../../apps/api/src/bootstrap/provider-schema.js";
+import { grantFor } from "../../apps/api/src/application/production.js";
+import { ProviderCredentialCipher } from "../../apps/api/src/infrastructure/provider-credential-cipher.js";
+import {
+  PostgresMetaNumberTransfers, provisionMetaNumberTransferSchema, type MetaNumberTransferManifest,
+} from "../../apps/api/src/infrastructure/meta-number-transfer.js";
+import { createOwnedRetentionCluster, type OwnedRetentionCluster } from "./owned-retention-cluster.js";
+import { metaWebhookBody, metaWebhookFixture, metaWebhookSignature } from "../fixtures/meta-webhook.js";
 
 describe("scoped production Web Chat on owned PostgreSQL", () => {
   let fixture: Awaited<ReturnType<typeof controlSystem>>,
@@ -5045,5 +5056,123 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
       );
     }
     expect(work).not.toHaveBeenCalled();
+  });
+});
+
+describe("production startup with retained Meta number transfers", () => {
+  let cluster: OwnedRetentionCluster, pool: Pool;
+  const key = randomBytes(32), deployment = "servinexa-demo-transfer-boot";
+  const now = Math.floor(Date.now() / 1000), id = () => randomBytes(16).toString("hex");
+  let original: MetaWebhookIngressConfiguration, prepared: MetaWebhookIngressConfiguration, replay: Buffer;
+  const configuration = (enabled = true, ingress = prepared): ProductionConfig => ({
+    deployment, executionKey: key, whatsappKey: key,
+    database: {host: "database", port: 5432, database: "servinexa_demo", user: "servinexa_demo", password: "owned-unused-password"},
+    google: {
+      clientId: "owned-transfer.apps.googleusercontent.com", clientSecret: "owned-unused-google-secret",
+      redirects: {customer: "https://owned.example.test/studio", operator: "https://owned.example.test/admin"},
+      operatorDomains: ["honestytech.cd"], operatorSubjects: ["owned-operator"], sessionSeconds: 300,
+    },
+    metaWebhookIngress: ingress, ...(enabled ? {metaNumberTransfers: true} : {}),
+  });
+  const history = async () => {
+    const snapshot: Record<string, unknown> = {};
+    for (const table of ["servinexa_meta_webhook_accounts", "servinexa_meta_webhook_routes",
+      "servinexa_meta_webhook_inbox", "servinexa_meta_webhook_budgets", "servinexa_meta_number_transfers",
+      "servinexa_meta_workflow_queue", "servinexa_meta_workflow_outbox", "servinexa_provider_connections"])
+      snapshot[table] = (await pool.query(`SELECT * FROM ${table} ORDER BY 1,2`)).rows;
+    return snapshot;
+  };
+  beforeAll(async () => {
+    cluster = await createOwnedRetentionCluster();
+    pool = new Pool({connectionString: cluster.schemaDatabaseUrl, max: 4, connectionTimeoutMillis: 3000});
+    await provisionDeploymentSchema(pool, deployment, "a".repeat(64));
+    await provisionProviderSchema(pool, key);
+    await provisionMetaWebhookSchema(pool, key, "meta-webhook-ingress-additive-v1");
+    await provisionMetaWorkflowSchema(pool, key, "meta-studio-workflow-additive-v1");
+    await provisionMetaNumberTransferSchema(pool, key, "meta-number-transfer-additive-v1");
+    original = metaWebhookFixture();
+    const source = {...original.accounts[0]!, tenantId: "default"};
+    const destination = {...source, applicationId: id(), connectionId: id()};
+    original.accounts = [source];
+    prepared = {...original, accounts: [destination]};
+    const cipher = new ProviderCredentialCipher(key), providers: ProviderConnection[] = [];
+    for (const account of [source, destination]) {
+      const application: StudioApplication = {
+        id: account.applicationId, tenant_id: account.tenantId, status: "active", environment: "production",
+        name: "Owned startup transfer", description: "", version: 1, created_at: now,
+      };
+      await pool.query("INSERT INTO studio_applications VALUES($1,$2,$3)",
+        [account.applicationId, account.tenantId, canonicalJson(application)]);
+      const provider: ProviderConnection = {
+        id: account.connectionId, application_id: account.applicationId, provider: "meta_cloud",
+        environment: "production", revision: 1, name: "Owned startup provider",
+        provider_reference: "owned-reviewed-provider", provider_approved: true, execution_enabled: false,
+        expires_at: now + 3600, changed_at: now, changed_by: "owned-developer", credential_slots: ["access_token"],
+        assets: {app_id: original.appId, waba_id: account.wabaId, phone_number_id: account.phoneNumberId, graph_version: "v27.0"},
+      };
+      providers.push(provider);
+      await pool.query("INSERT INTO servinexa_provider_connections VALUES($1,$2,$3,$4)",
+        [account.tenantId, account.applicationId, account.connectionId, provider]);
+      await pool.query("INSERT INTO servinexa_provider_credentials VALUES($1,$2,$3,'access_token',$4)", [
+        account.tenantId, account.applicationId, account.connectionId, cipher.seal({
+          tenant: account.tenantId, application: account.applicationId, connection: account.connectionId,
+          environment: "production", slot: "access_token",
+        }, "owned-startup-token-not-a-provider-credential"),
+      ]);
+    }
+    const version: StudioVersion = {
+      id: id(), draft_id: id(), version: 1, fingerprint: "a".repeat(64), published_by: "owned-developer",
+      published_at: now, capabilities: "[]", canvas: {positions: {}, names: {}},
+      definition: canonicalJson({...contextExperience, entry: "end", variables: {}, capability_refs: {},
+        messages: {end: "Owned startup fixture."}, nodes: {end: {type: "end", message: "end"}}}),
+    };
+    const binding: ChannelBinding = {
+      id: id(), name: "Owned destination", channel: "whatsapp", enabled: true, execution_mode: "production",
+      account_mode: "business_owned", account_id: destination.connectionId, version_id: version.id,
+    };
+    await pool.query("INSERT INTO studio_drafts VALUES($1,$2,'{}')", [version.draft_id, destination.applicationId]);
+    await pool.query("INSERT INTO studio_versions VALUES($1,$2,$3,1,$4)",
+      [version.id, destination.applicationId, canonicalJson(version), version.draft_id]);
+    await pool.query("INSERT INTO connect_bindings(id,application_id,document,tenant_id,version_id) VALUES($1,$2,$3,$4,$5)",
+      [binding.id, destination.applicationId, canonicalJson(binding), destination.tenantId, version.id]);
+    replay = metaWebhookBody([source], {id: "wamid.owned-production-transfer-replay"});
+    await new PostgresMetaWebhookIngress(pool, original, key, () => now).receive(metaWebhookSignature(original, replay), replay);
+    const manifest: MetaNumberTransferManifest = {
+      schema_version: 1, purpose: "meta-number-transfer", deployment, appSlot: original.appSlot, appId: original.appId,
+      source, destination, sourceProviderDigest: digest(providers[0]), destinationProviderDigest: digest(providers[1]),
+      destinationBinding: {bindingId: binding.id, versionId: version.id,
+        fingerprint: grantFor({tenant_id: destination.tenantId, application_id: destination.applicationId, binding, version}).fingerprint},
+      approval: {reference: "owned-explicit-startup-transfer", approvedAt: now - 60, expiresAt: now + 600},
+      minimumHeadroom: {events: 1, bytes: 1},
+    };
+    await new PostgresMetaNumberTransfers(pool, key, () => now).transfer(manifest, {
+      destinationIngress: prepared, sourceIngress: original,
+    });
+  });
+  afterAll(async () => { await pool?.end(); cluster?.close(); });
+  it("rejects app.ready when retained transfer enforcement is disabled", async () => {
+    const boot = createProductionPlatform(pool, configuration(false));
+    try { await expect(boot.app.ready()).rejects.toMatchObject({code: "META_NUMBER_TRANSFERS_REQUIRED"}); }
+    finally { await boot.app.close(); }
+  });
+  it("rejects app.ready when the configured static source omits the retained destination mapping", async () => {
+    const boot = createProductionPlatform(pool, configuration(true, original));
+    try { await expect(boot.app.ready()).rejects.toMatchObject({code: "META_NUMBER_TRANSFER_CONFIGURATION_CONFLICT"}); }
+    finally { await boot.app.close(); }
+  });
+  it("boots with the exact destination and ACKs a source-scope replay without copying or executing history", async () => {
+    const before = await history(), boot = createProductionPlatform(pool, configuration());
+    try {
+      await boot.app.ready();
+      const response = await boot.app.inject({
+        method: "POST", url: "/api/v1/webhooks/meta/whatsapp/" + prepared.appSlot,
+        headers: {"content-type": "application/json", "x-hub-signature-256": metaWebhookSignature(prepared, replay)},
+        payload: replay,
+      });
+      expect(response.statusCode).toBe(200);
+      expect(await history()).toEqual(before);
+      expect((await pool.query("SELECT 1 FROM servinexa_meta_webhook_inbox WHERE connection_id=$1",
+        [prepared.accounts[0]!.connectionId])).rows).toEqual([]);
+    } finally { await boot.app.close(); }
   });
 });

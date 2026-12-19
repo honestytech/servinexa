@@ -1,0 +1,5 @@
+services:
+  api:
+    environment:
+      SERVINEXA_META_NUMBER_TRANSFERS: approved
+      SERVINEXA_META_NUMBER_TRANSFERS_APPROVED: ${DEPLOY_ID:?Retain the immutable deployment identity}

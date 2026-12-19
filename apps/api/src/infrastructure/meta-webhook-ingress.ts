@@ -17,6 +17,7 @@ import {
   metaWebhookRouteKeys,
   type MetaWebhookAccount,
   type RoutedMetaWebhookEvent,
+  type MetaWebhookRoutePolicy,
 } from "../application/meta-webhook-ingress.js";
 import type { MetaWebhookIngressConfiguration } from "../config/meta-webhook.js";
 import { MetaProtection } from "./meta-graph.js";
@@ -127,6 +128,7 @@ export class PostgresMetaWebhookIngress {
     ) => Promise<void>,
     private readonly managed?: ManagedMetaRegistry<PoolClient>,
     private readonly preSeal?: MetaWebhookPreSeal,
+    private readonly routePolicy?: MetaWebhookRoutePolicy<PoolClient>,
   ) {
     if (key.length !== 32) throw new Error("Durable Meta webhook key required");
     this.config = structuredClone(configuration);
@@ -184,6 +186,27 @@ export class PostgresMetaWebhookIngress {
       await this.managed.assertRoute(client, account);
     }
     return { receiveOnly };
+  }
+  private assertReplay(
+    previous: { content_digest: string; payload: string },
+    digest: string,
+    scope: string[],
+    eventKey: string,
+    event: RoutedMetaWebhookEvent,
+  ) {
+    if (previous.content_digest !== digest)
+      fail(409, "META_REPLAY_CONFLICT");
+    const stored = parseJson(this.protection.open<string>(
+      "webhook-ingress.payload.v1:" + canonicalJson([...scope, eventKey]),
+      previous.payload,
+    )) as JsonObject;
+    if (stored.submitted_prices !== undefined &&
+      canonicalJson(stored.submitted_prices) !== canonicalJson(event.submittedPrices ?? null))
+      fail(409, "META_REPLAY_CONFLICT");
+    if (stored.submitted_prices_digest !== undefined &&
+      stored.submitted_prices_digest !== this.protection.identify(
+        "webhook-ingress.submitted-prices.v1", canonicalJson(event.submittedPrices ?? null)))
+      fail(409, "META_REPLAY_CONFLICT");
   }
   async receive(signature: unknown, bytes: Buffer): Promise<void> {
     if (
@@ -301,10 +324,19 @@ export class PostgresMetaWebhookIngress {
             asset,
           )
         ).rows[0];
+        const resolved = owner && this.routePolicy
+          ? await this.routePolicy.route(client, {
+              appSlot: this.appSlot,
+              appId: this.config.appId,
+              wabaId: account.wabaId,
+              phoneNumberId: account.phoneNumberId,
+            }, owner)
+          : { owner, previous: undefined };
         if (
-          owner?.tenant_id !== account.tenantId ||
-          owner.application_id !== account.applicationId ||
-          owner.connection_id !== account.connectionId
+          resolved.owner?.tenant_id !== account.tenantId ||
+          resolved.owner.application_id !== account.applicationId ||
+          resolved.owner.connection_id !== account.connectionId ||
+          (resolved.previous && resolved.previous.tenantId !== account.tenantId)
         )
           fail(409, "META_ACCOUNT_OWNERSHIP_CONFLICT");
         await client.query(
@@ -336,6 +368,30 @@ export class PostgresMetaWebhookIngress {
             "webhook-ingress.content.v1",
             event.record,
           );
+          if (resolved.previous) {
+            const old = resolved.previous;
+            const oldScope = [
+              this.appSlot, old.tenantId, old.applicationId, old.connectionId,
+            ];
+            const oldKey = this.protection.identify(
+              "webhook-ingress.event.v1",
+              canonicalJson([
+                ...oldScope, this.config.appId, old.wabaId, old.phoneNumberId,
+                event.identity,
+              ]),
+            );
+            const previousSource = (await client.query<{
+              content_digest: string; payload: string;
+            }>(
+              `SELECT content_digest,payload FROM servinexa_meta_webhook_inbox
+               WHERE app_slot=$1 AND tenant_id=$2 AND application_id=$3 AND connection_id=$4 AND event_key=$5`,
+              [...oldScope, oldKey],
+            )).rows[0];
+            if (previousSource) {
+              this.assertReplay(previousSource, digest, oldScope, oldKey, event);
+              continue;
+            }
+          }
           const previous = (
             await client.query<{
               content_digest: string;
@@ -348,19 +404,7 @@ export class PostgresMetaWebhookIngress {
             )
           ).rows[0];
           if (previous) {
-            if (previous.content_digest !== digest)
-              fail(409, "META_REPLAY_CONFLICT");
-            const stored = parseJson(this.protection.open<string>(
-              "webhook-ingress.payload.v1:" + canonicalJson([...scope, eventKey]),
-              previous.payload,
-            )) as JsonObject;
-            if (stored.submitted_prices !== undefined &&
-              canonicalJson(stored.submitted_prices) !== canonicalJson(event.submittedPrices ?? null))
-              fail(409, "META_REPLAY_CONFLICT");
-            if (stored.submitted_prices_digest !== undefined &&
-              stored.submitted_prices_digest !== this.protection.identify(
-                "webhook-ingress.submitted-prices.v1", canonicalJson(event.submittedPrices ?? null)))
-              fail(409, "META_REPLAY_CONFLICT");
+            this.assertReplay(previous, digest, scope, eventKey, event);
             continue;
           }
           const source = { event, eventKey, receivedAt: now };

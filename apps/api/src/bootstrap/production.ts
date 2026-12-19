@@ -95,6 +95,11 @@ import { MetaWorkflowWorker } from "../infrastructure/meta-workflow-worker.js";
 import { MetaCommerce } from "../infrastructure/meta-commerce.js";
 import { createScopedActivation } from "./scoped-activation.js";
 import { verifyProductionActivationSchemas } from "./production-activation-schema.js";
+import {
+  PostgresMetaNumberTransfers,
+  assertMetaNumberTransfersDisabled,
+  verifyMetaNumberTransferSchema,
+} from "../infrastructure/meta-number-transfer.js";
 
 export interface ProductionExtensions {
   operations?: (context: {
@@ -102,6 +107,8 @@ export interface ProductionExtensions {
   }) => Pick<LocalPlatformOptions, "operationRuns" | "operationAdmission">;
 }
 export function createProductionPlatform(pool: Pool, config: ProductionConfig, extensions: ProductionExtensions = {}) {
+  if (config.metaNumberTransfers && !config.metaWebhookIngress)
+    throw new Error("Meta number transfers require durable shared ingress");
   if (config.httpOperations && extensions.operations)
     throw new Error("Choose one protected operations configuration");
   if (
@@ -122,6 +129,9 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig, e
     throw new Error("Independent Sandbox-only key required");
   const clock = epochClock,
     newId = randomIdentifier;
+  const metaNumberTransferStore = config.metaNumberTransfers
+    ? new PostgresMetaNumberTransfers(pool, config.executionKey, clock)
+    : undefined;
   const authStore = new PostgresGoogleAuthStore(pool);
   const googleIdentity = new GoogleControlIdentity(
     config.google,
@@ -490,6 +500,7 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig, e
               ? (client, source, payload) =>
                   metaWorker.protectIngress(client, source, payload)
               : undefined,
+            metaNumberTransferStore,
           ),
         }
       : {}),
@@ -661,6 +672,14 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig, e
     app.addHook("onReady", () =>
       verifyMetaWebhookSchema(pool, config.executionKey),
     );
+  app.addHook("onReady", async () => {
+    if (metaNumberTransferStore) {
+      await verifyMetaNumberTransferSchema(pool, config.executionKey);
+      await metaNumberTransferStore.verifyConfiguration(config.metaWebhookIngress!);
+    } else {
+      await assertMetaNumberTransfersDisabled(pool);
+    }
+  });
   if (
     config.providerOnboarding ||
     nativeUssd ||

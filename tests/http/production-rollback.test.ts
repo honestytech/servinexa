@@ -1,8 +1,9 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  existsSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -18,16 +19,190 @@ const source = deploy.match(
 if (!source) throw new Error("Host-supplied activation preflight is required");
 afterAll(() => rmSync(directory, { recursive: true, force: true }));
 
+const lockFunctions = [
+  "initialize_deployment_resources", "cleanup_deployment_resources", "supervise_deployment_command",
+  "assert_deployment_lock", "capture", "capture_into", "run", "acquire_deployment_lock",
+].map(name => {
+  const found = deploy.match(new RegExp("\\n(" + name + "\\(\\) \\{[\\s\\S]*?\\n\\})"))?.[1];
+  if (!found) throw new Error("Missing deployment supervision helper: " + name);
+  return found;
+}).join("\n");
+function lockFixture() {
+  const fixture = resolve(mkdtempSync(join(directory, "deployment-lock-")));
+  const trace = join(fixture, "trace");
+  writeFileSync(join(fixture, "package.json"), '{"type":"commonjs"}');
+  writeFileSync(join(fixture, "docker"), `#!/usr/bin/env node
+    const fs = require('node:fs');
+    const input = require('node:readline').createInterface({ input: process.stdin });
+    const append = value => fs.appendFileSync(process.env.FIXTURE_LOCK_TRACE, value + '\\n');
+    let acquired = false, lost = false;
+    input.on('line', line => {
+      if (!acquired) {
+        acquired = true; append('acquired'); console.log('servinexa-deployment-locked:321'); return;
+      }
+      if (line === 'drop-session') { append('lost'); process.exit(79); }
+      if (line === '\\\\q') { input.close(); process.stdin.destroy(); return; }
+      if (fs.existsSync(process.env.FIXTURE_BACKEND_LOSS)) {
+        if (!lost) { lost = true; append('backend-lost-client-alive'); }
+        return;
+      }
+      const marker = line.match(/SELECT '(servinexa-deployment-heartbeat:[a-f0-9]+)'/);
+      if (marker) {
+        if (!line.includes('pg_backend_pid()=321') || !line.includes("current_setting('servinexa.deployment_owner',true)") ||
+          !line.includes("FROM pg_locks") || !line.includes("meta.number-transfer.deployment"))
+          process.exit(78);
+        console.log(marker[1]);
+      }
+    });
+    input.on('close', () => append('released'));
+    setTimeout(() => process.exit(79), 20000).unref();
+  `, {mode: 0o700});
+  return {fixture, trace, environment: {
+    ...process.env, PATH: fixture + ":" + process.env.PATH, TMPDIR: fixture, FIXTURE_LOCK_TRACE: trace,
+    FIXTURE_BACKEND_LOSS: join(fixture, "backend-loss"),
+  }};
+}
+
+it.each([0, 7, "lost"] as const)("holds or fails closed on the deployment mutex (%s)", (exitCode) => {
+  const {fixture, trace, environment} = lockFixture();
+  const result = spawnSync("bash", ["-c", `set -euo pipefail
+    ${lockFunctions}
+    fail() { printf '%s\\n' "$1" >&2; exit 1; }
+    root="$FIXTURE_ROOT" database=synthetic POSTGRES_USER=synthetic POSTGRES_DB=synthetic dry_run=true
+    initialize_deployment_resources
+    dry_run=false
+    acquire_deployment_lock
+    ${exitCode === "lost" ? `
+      printf 'drop-session\\n' >&3
+      while kill -0 "$deployment_lock_pid" 2>/dev/null; do sleep 0.01; done
+      assert_deployment_lock
+    ` : ""}
+    printf 'preflight\\nup\\nreadiness\\n' >> "$FIXTURE_LOCK_TRACE"
+    printf '%s' "$deployment_lock_directory" > "$FIXTURE_ROOT/resource-path"
+    exit ${exitCode === "lost" ? 0 : exitCode}
+  `], {
+    encoding: "utf8", timeout: 10000,
+    env: {...environment, FIXTURE_ROOT: fixture},
+  });
+  expect(result.status, result.stderr).toBe(exitCode === "lost" ? 1 : exitCode);
+  if (exitCode === "lost") {
+    expect(result.stderr).toContain("Production deployment lock lost");
+    expect(readFileSync(trace, "utf8").trim().split("\n")).toEqual(["acquired", "lost"]);
+    return;
+  }
+  expect(readFileSync(trace, "utf8").trim().split("\n")).toEqual([
+    "acquired", "preflight", "up", "readiness", "released",
+  ]);
+  expect(existsSync(readFileSync(join(fixture, "resource-path"), "utf8"))).toBe(false);
+});
+
+it.each(["rollout", "health"] as const)("aborts a blocked %s on backend-session loss while its Docker client remains alive", mode => {
+  const {fixture, trace, environment} = lockFixture();
+  const blocked = join(fixture, "blocked.cjs");
+  writeFileSync(blocked, `
+    const fs = require('node:fs');
+    const append = value => fs.appendFileSync(process.env.FIXTURE_LOCK_TRACE, value + '\\n');
+    append('blocked-${mode}');
+    fs.writeFileSync(process.env.FIXTURE_BACKEND_LOSS, 'synthetic backend disconnected, Docker client still alive');
+    process.on('SIGTERM', () => { append('blocked-command-aborted'); process.exit(143); });
+    setInterval(() => {}, 1000);
+  `);
+  const result = spawnSync("bash", ["-c", `set -euo pipefail
+    ${lockFunctions}
+    fail() { printf '%s\\n' "$1" >&2; exit 1; }
+    root="$FIXTURE_ROOT" database=synthetic POSTGRES_USER=synthetic POSTGRES_DB=synthetic dry_run=true
+    initialize_deployment_resources
+    dry_run=false
+    acquire_deployment_lock
+    printf '%s' "$deployment_lock_directory" > "$FIXTURE_ROOT/resource-path"
+    ${mode === "rollout" ? 'run node "$FIXTURE_BLOCKED"' : 'capture_into health node "$FIXTURE_BLOCKED"'}
+    printf 'accepted\\nrollback\\n' >> "$FIXTURE_LOCK_TRACE"
+  `], {
+    encoding: "utf8", timeout: 12000,
+    env: {...environment, FIXTURE_ROOT: fixture, FIXTURE_BLOCKED: blocked},
+  });
+  expect(result.status, result.stderr).toBe(mode === "rollout" ? 1 : 76);
+  expect(result.stderr).toContain("Production deployment lock lost");
+  const events = readFileSync(trace, "utf8").trim().split("\n");
+  expect(events).toContain("backend-lost-client-alive");
+  expect(events).toContain("blocked-command-aborted");
+  expect(events).not.toContain("accepted");
+  expect(events).not.toContain("rollback");
+  expect(events.at(-1)).toBe("released");
+  expect(existsSync(readFileSync(join(fixture, "resource-path"), "utf8"))).toBe(false);
+}, 15000);
+
+it.each(["rollout", "captured-health"] as const)("cancels owned work and releases the lock on wrapper-only SIGTERM during %s", async mode => {
+  const {fixture, trace, environment} = lockFixture(), blocked = join(fixture, "blocked-signal.cjs");
+  writeFileSync(blocked, `
+    const fs = require('node:fs');
+    fs.writeFileSync(process.env.FIXTURE_ROOT + '/owned-pids', process.pid + ',' + process.ppid);
+    process.on('SIGTERM', () => fs.appendFileSync(process.env.FIXTURE_LOCK_TRACE, 'blocked-command-aborted\\n'));
+    fs.appendFileSync(process.env.FIXTURE_LOCK_TRACE, 'blocked\\n');
+    setInterval(() => {}, 1000);
+  `);
+  const child = spawn("bash", ["-c", `set -euo pipefail
+    ${lockFunctions}
+    fail() { printf '%s\\n' "$1" >&2; exit 1; }
+    root="$FIXTURE_ROOT" database=synthetic POSTGRES_USER=synthetic POSTGRES_DB=synthetic dry_run=true
+    initialize_deployment_resources
+    dry_run=false
+    acquire_deployment_lock
+    printf '%s' "$deployment_lock_directory" > "$FIXTURE_ROOT/resource-path"
+    ${mode === "rollout" ? 'run node "$FIXTURE_BLOCKED"' : 'capture_into health node "$FIXTURE_BLOCKED"'}
+    printf 'accepted\\nrollback\\n' >> "$FIXTURE_LOCK_TRACE"
+  `], {env: {...environment, FIXTURE_ROOT: fixture, FIXTURE_BLOCKED: blocked}, stdio: ["ignore", "pipe", "pipe"]});
+  let stderr = "";
+  child.stderr.on("data", bytes => { stderr += String(bytes); });
+  child.stdout.resume();
+  const exited = new Promise<number | null>((resolve, reject) => {
+    child.once("close", resolve);
+    child.once("error", reject);
+  });
+  const deadline = Date.now() + 7000;
+  try {
+    while (!existsSync(trace) || !readFileSync(trace, "utf8").includes("blocked\n")) {
+      if (Date.now() >= deadline || child.exitCode !== null) throw new Error("Owned rollout did not block: " + stderr);
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    const pids = readFileSync(join(fixture, "owned-pids"), "utf8").split(",").map(Number);
+    child.kill("SIGTERM");
+    const code = await Promise.race([exited, new Promise<never>((_, reject) => {
+      setTimeout(() => reject(new Error("Wrapper cancellation was deferred")), 5000).unref();
+    })]);
+    expect(code, stderr).toBe(143);
+    const events = readFileSync(trace, "utf8").trim().split("\n");
+    expect(events).toContain("blocked-command-aborted");
+    expect(events).not.toContain("accepted");
+    expect(events).not.toContain("rollback");
+    expect(events.at(-1)).toBe("released");
+    expect(existsSync(readFileSync(join(fixture, "resource-path"), "utf8"))).toBe(false);
+    for (const pid of pids) expect(() => process.kill(pid, 0)).toThrow();
+    expect(deploy).not.toContain("$(capture ");
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) {
+      for (const pid of existsSync(join(fixture, "owned-pids")) ?
+        readFileSync(join(fixture, "owned-pids"), "utf8").split(",").map(Number) : []) {
+        try { process.kill(pid, "SIGTERM"); } catch { /* Owned fixture already exited. */ }
+      }
+      child.kill("SIGTERM");
+      await exited;
+    }
+  }
+}, 12000);
+
 function invoke(
   environment: Record<string, string> = {},
   selected = ["false", "false", "false"],
   verifier?: string,
   currentAuthority = "disabled",
+  transferVerifier?: string,
 ) {
   const image = mkdtempSync(join(directory, "retained-image-"));
   mkdirSync(join(image, "node_modules", "pg"), { recursive: true });
   mkdirSync(join(image, "dist", "config"), { recursive: true });
   mkdirSync(join(image, "dist", "bootstrap"), { recursive: true });
+  mkdirSync(join(image, "dist", "infrastructure"), { recursive: true });
   writeFileSync(join(image, "package.json"), '{"type":"module"}');
   writeFileSync(
     join(image, "node_modules", "pg", "package.json"),
@@ -40,6 +215,10 @@ function invoke(
       async query(sql) {
         if (process.env.FIXTURE_DATABASE_ERROR)
           throw Object.assign(new Error('Synthetic schema query failure'), {code:'42P01'});
+        if (sql.includes("to_regclass('servinexa_meta_number_transfers')"))
+          return {rows:[{transfers:process.env.FIXTURE_TRANSFER_HISTORY ? 'number_transfers' : null}]};
+        if (sql.includes('FROM servinexa_meta_number_transfers'))
+          return {rows:process.env.FIXTURE_TRANSFER_HISTORY === 'present' ? [{present:1}] : []};
         if (sql.includes("to_regclass('servinexa_production_scoped_grants')"))
           return {rows:[{grants:process.env.FIXTURE_TABLES === 'absent' ? null : 'scoped_grants'}]};
         if (sql.includes('FROM servinexa_production_scoped_grants'))
@@ -62,7 +241,8 @@ function invoke(
         database:{},
         ...(env.FIXTURE_SCOPED_CONFIG ? {scopedActivation:true} : {}),
         ...(env.FIXTURE_MANAGED_CONFIG ? {managedMeta:{}} : {}),
-        ...(env.FIXTURE_ONBOARDING_CONFIG ? {metaOnboarding:{}} : {})
+        ...(env.FIXTURE_ONBOARDING_CONFIG ? {metaOnboarding:{}} : {}),
+        ...(env.FIXTURE_TRANSFER_CONFIG ? {metaNumberTransfers:true,metaWebhookIngress:{accounts:[]}} : {})
       };
     }
   `,
@@ -72,10 +252,15 @@ function invoke(
       join(image, "dist", "bootstrap", "production-activation-schema.js"),
       verifier,
     );
+  if (transferVerifier !== undefined)
+    writeFileSync(
+      join(image, "dist", "infrastructure", "meta-number-transfer.js"),
+      transferVerifier,
+    );
   const env = { ...process.env };
   for (const key of Object.keys(env))
     if (
-      /^SERVINEXA_(?:SCOPED_ACTIVATION|MANAGED_META|META_ONBOARDING)(?:_|$)/.test(
+      /^SERVINEXA_(?:SCOPED_ACTIVATION|MANAGED_META|META_ONBOARDING|META_NUMBER_TRANSFERS)(?:_|$)/.test(
         key,
       )
     )
@@ -92,6 +277,28 @@ function invoke(
   );
 }
 
+it.each([
+  { FIXTURE_TRANSFER_HISTORY: "present" },
+  { SERVINEXA_META_NUMBER_TRANSFERS: "approved" },
+  { SERVINEXA_META_NUMBER_TRANSFERS_APPROVED: "synthetic-deployment" },
+])("rejects a target that cannot enforce existing or explicitly requested number transfers (%j)", (environment) => {
+  const result = invoke(environment);
+  expect(result.status).not.toBe(0);
+  expect(result.stderr).toContain("Persisted number transfers require an enforcing target image");
+});
+it("allows a pre-transfer image with an empty journal but verifies configured mappings in an enforcing target", () => {
+  expect(invoke({ FIXTURE_TRANSFER_HISTORY: "empty" }).status).toBe(0);
+  const result = invoke(
+    { FIXTURE_TRANSFER_HISTORY: "present", FIXTURE_TRANSFER_CONFIG: "true" },
+    undefined, undefined, "disabled",
+    `export async function verifyMetaNumberTransferSchema() {}
+     export class PostgresMetaNumberTransfers {
+       async verifyConfiguration() { process.stdout.write('transfer-configuration-verified'); }
+     }`,
+  );
+  expect(result.status, result.stderr).toBe(0);
+  expect(result.stdout).toBe("transfer-configuration-verified");
+});
 it.each(["absent", "empty"])(
   "retains feature-off rollback to a pre-PR image with %s scoped tables",
   (tables) => {

@@ -67,6 +67,30 @@ function ingressAccounts(value: unknown, allowManagedAccounts = false): MetaWebh
   return structuredClone(value) as MetaWebhookAccount[];
 }
 
+function webhookHeader(value: unknown): value is Record<string, unknown> & Pick<
+  MetaWebhookVerificationConfiguration, "appSlot" | "verifyToken"
+> {
+  const config = value as Record<string, unknown> | null;
+  return !!config &&
+    typeof config.appSlot === "string" && /^[a-z][a-z0-9-]{0,63}$(?![\s\S])/.test(config.appSlot) &&
+    typeof config.verifyToken === "string" && /^[a-f0-9]{64}$(?![\s\S])/.test(config.verifyToken);
+}
+
+export function parseMetaWebhookIngressConfiguration(
+  value: unknown,
+  allowManagedAccounts = false,
+): MetaWebhookIngressConfiguration {
+  if (!webhookHeader(value) ||
+    Object.keys(value).sort().join(",") !== "accounts,appId,appSecret,appSlot,purpose,verifyToken" ||
+    value.purpose !== "meta-webhook-ingress" || !asset(value.appId) || !id(value.appSecret))
+    throw new Error("Invalid Meta webhook ingress configuration");
+  return {
+    purpose: value.purpose, appSlot: value.appSlot, verifyToken: value.verifyToken,
+    appId: value.appId, appSecret: value.appSecret,
+    accounts: ingressAccounts(value.accounts, allowManagedAccounts),
+  };
+}
+
 export function metaWebhookConfiguration(
   env: NodeJS.ProcessEnv,
   allowManagedAccounts = false,
@@ -118,33 +142,10 @@ export function metaWebhookConfiguration(
       bytes.subarray(0, length),
     );
     parseJson(source);
-    const value = JSON.parse(source) as Record<string, unknown>;
-    if (
-      !value ||
-      typeof value.appSlot !== "string" ||
-      !/^[a-z][a-z0-9-]{0,63}$(?![\s\S])/.test(value.appSlot) ||
-      typeof value.verifyToken !== "string" ||
-      !/^[a-f0-9]{64}$(?![\s\S])/.test(value.verifyToken)
-    )
-      throw new Error();
-    if (mode === "durable_ingress") {
-      if (
-        Object.keys(value).sort().join(",") !==
-          "accounts,appId,appSecret,appSlot,purpose,verifyToken" ||
-        value.purpose !== "meta-webhook-ingress" ||
-        !asset(value.appId) ||
-        !id(value.appSecret)
-      )
-        throw new Error();
-      return {
-        purpose: value.purpose,
-        appSlot: value.appSlot,
-        verifyToken: value.verifyToken,
-        appId: value.appId,
-        appSecret: value.appSecret,
-        accounts: ingressAccounts(value.accounts, allowManagedAccounts),
-      };
-    }
+    const value: unknown = JSON.parse(source);
+    if (mode === "durable_ingress")
+      return parseMetaWebhookIngressConfiguration(value, allowManagedAccounts);
+    if (!webhookHeader(value)) throw new Error();
     if (
       Object.keys(value).sort().join(",") !== "appSlot,purpose,verifyToken" ||
       value.purpose !== "meta-webhook-verification"
