@@ -55,7 +55,7 @@ describe("deployment-only static Meta number transfer", () => {
       "servinexa_demo_metadata", "servinexa_meta_webhook_metadata", "servinexa_meta_workflow_metadata",
       "servinexa_meta_number_transfer_metadata", "servinexa_meta_webhook_accounts", "servinexa_meta_webhook_routes",
       "servinexa_meta_webhook_inbox", "studio_versions", "connect_bindings", "connect_channel_sessions",
-      "servinexa_meta_workflow_peers", "servinexa_meta_workflow_events", "runtime_conversations", "runtime_turns",
+      "servinexa_meta_workflow_peers", "servinexa_meta_workflow_events", "runtime_conversations", "runtime_turns", "runtime_invocations",
       "servinexa_provider_credentials", "servinexa_production_scoped_grants",
       "servinexa_meta_commerce_requests", "servinexa_commerce_checkouts", "servinexa_commerce_operations",
       "servinexa_meta_stock_heads", "servinexa_meta_stock_operations",
@@ -140,7 +140,7 @@ describe("deployment-only static Meta number transfer", () => {
       tenant_id: m.destination.tenantId, application_id: m.destination.applicationId, binding: destinationBinding, version,
     }).fingerprint;
   };
-  const waitForAdvisory = async (query: string) => {
+  const waitForLock = async (query: string) => {
     const deadline = Date.now() + 1000;
     while (Date.now() < deadline) {
       if ((await pool.query(`SELECT 1 FROM pg_stat_activity
@@ -148,7 +148,7 @@ describe("deployment-only static Meta number transfer", () => {
           AND query LIKE $1 LIMIT 1`, ["%" + query + "%"])).rows.length) return;
       await new Promise(resolve => setTimeout(resolve, 5));
     }
-    throw new Error("Owned transfer did not reach the expected advisory lock");
+    throw new Error("Owned transfer did not reach the expected lock");
   };
   beforeAll(async () => {
     cluster = await createOwnedRetentionCluster();
@@ -332,7 +332,7 @@ describe("deployment-only static Meta number transfer", () => {
     await client.query("SELECT pg_advisory_lock($1::bigint)", [worker]);
     const pending = service.transfer(m).then(result => ({result, error: undefined}), error => ({result: undefined, error}));
     try {
-      await waitForAdvisory("meta.number-transfer.deployment");
+      await waitForLock("meta.number-transfer.deployment");
       expect(await provider()).toEqual(before);
       await client.query("SELECT pg_advisory_unlock(hashtextextended('meta.number-transfer.deployment',770621))");
       expect((await pending).error).toMatchObject({code: "META_NUMBER_TRANSFER_WORKER_BUSY"});
@@ -359,7 +359,7 @@ describe("deployment-only static Meta number transfer", () => {
     await entered.promise;
     const pending = service.transfer(m).then(result => ({result, error: undefined}), error => ({result: undefined, error}));
     try {
-      await waitForAdvisory("770622");
+      await waitForLock("770622");
       expect(await provider()).toEqual(before);
       finish.resolve();
       await active;
@@ -379,7 +379,7 @@ describe("deployment-only static Meta number transfer", () => {
     await seedStock(client);
     const pending = service.transfer(m).then(result => ({result, error: undefined}), error => ({result: undefined, error}));
     try {
-      await waitForAdvisory("770630");
+      await waitForLock("770630");
       expect(await provider()).toEqual(before);
       await client.query("COMMIT");
       expect((await pending).error).toMatchObject({code: "META_NUMBER_TRANSFER_UNRESOLVED_WORK"});
@@ -393,6 +393,70 @@ describe("deployment-only static Meta number transfer", () => {
       else await seedCheckout(state === "unknown-commerce" ? "unknown" : state === "cart-history" ? "cart" : "reserved");
       await atomicDenial(state.startsWith("unknown") ? "META_NUMBER_TRANSFER_UNRESOLVED_WORK" :
         "META_NUMBER_TRANSFER_OPTIONAL_STATE_UNSUPPORTED");
+    },
+  );
+  it.each(["approval", "source-provider", "destination-provider"] as const)(
+    "rechecks %s expiry with a fresh clock after a blocking provider lock", async expiry => {
+      if (expiry === "approval") m.approval.expiresAt = 1001;
+      else {
+        const account = expiry === "source-provider" ? m.source : m.destination;
+        const document = {...(expiry === "source-provider" ? sourceProvider : destinationProvider), expires_at: 1001};
+        await pool.query("UPDATE servinexa_provider_connections SET document=$4 WHERE tenant_id=$1 AND application_id=$2 AND id=$3",
+          [account.tenantId, account.applicationId, account.connectionId, document]);
+        if (expiry === "source-provider") m.sourceProviderDigest = digest(document);
+        else m.destinationProviderDigest = digest(document);
+      }
+      const before = await mutable(), history = await immutable();
+      const client = await pool.connect();
+      await client.query("BEGIN");
+      await client.query(`SELECT id FROM servinexa_provider_connections
+        WHERE tenant_id=$1 AND application_id=$2 AND id=$3 FOR SHARE`, accountScope());
+      const pending = service.transfer(m).then(result => ({result, error: undefined}), error => ({result: undefined, error}));
+      try {
+        await waitForLock("FOR UPDATE OF p,a");
+        now = 1001;
+        await client.query("COMMIT");
+        expect((await pending).error).toMatchObject({
+          code: expiry === "approval" ? "META_NUMBER_TRANSFER_APPROVAL_EXPIRED" : "META_NUMBER_TRANSFER_PROVIDER_CHANGED",
+        });
+        expect(await mutable()).toEqual(before);
+        expect(await immutable()).toEqual(history);
+      } finally { await client.query("ROLLBACK"); client.release(); await pending; }
+    },
+  );
+  it("uses the fresh cutover time for fencing, journal, provider events and app audits", async () => {
+    let reads = 0;
+    const result = await new PostgresMetaNumberTransfers(pool, key, () => reads++ === 0 ? 1000 : 1000.5).transfer(m);
+    expect(result.transferredAt).toBe(1000.5);
+    expect(await provider()).toMatchObject({expires_at: 1000.5, changed_at: 1000.5});
+    expect((await pool.query("SELECT changed_at FROM servinexa_provider_events WHERE connection_id=$1",
+      [m.source.connectionId])).rows).toEqual([{changed_at: 1000.5}]);
+    expect((await pool.query("SELECT document FROM studio_audit WHERE document::jsonb->>'resource_id'=$1",
+      [result.manifestDigest])).rows.map(row => JSON.parse(row.document).created_at)).toEqual([1000.5, 1000.5]);
+  });
+  it.each(["prepared", "runtime-work"] as const)(
+    "does not inspect unrelated application sessions carrying historical source binding references: %s", async state => {
+      const application = id(), session = id(), simulation = id(), runtime = "native.whatsapp." + simulation;
+      await pool.query("INSERT INTO studio_applications VALUES($1,$2,$3)", [application, m.source.tenantId, canonicalJson({
+        id: application, tenant_id: m.source.tenantId, environment: "production", status: "active",
+        name: "Unrelated synthetic app", description: "", version: 1, created_at: 900,
+      })]);
+      await pool.query("INSERT INTO connect_channel_sessions VALUES($1,$2,$3,$4,$5)", [
+        session, sourceBinding.id, application, m.source.tenantId, canonicalJson({
+          id: session, simulation: {id: simulation}, ...(state === "prepared" ? {prepared: {message_id: "owned-unrelated"}} : {}),
+        }),
+      ]);
+      if (state === "runtime-work") {
+        await pool.query("INSERT INTO runtime_conversations VALUES($1,$2,'owned-actor',$3,'{}',$4,'[]','{}',0,900,900)",
+          [runtime, m.source.tenantId, id(), "f".repeat(64)]);
+        await pool.query(`INSERT INTO runtime_invocations
+          (id,tenant_id,conversation_id,idempotency_key,request,request_digest,status,attempts,receipts,created_at,updated_at)
+          VALUES($1,$2,$3,$4,'{}',$5,'unknown',1,'[]',900,900)`,
+        [id(), m.source.tenantId, runtime, id(), "f".repeat(64)]);
+      }
+      const before = await immutable();
+      await service.transfer(m);
+      expect(await immutable()).toEqual(before);
     },
   );
   it.each([false, true])("rejects destination tester routing even when enabled=%s and the publication fingerprint matches", async enabled => {

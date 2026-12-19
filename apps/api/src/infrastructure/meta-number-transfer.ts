@@ -253,15 +253,17 @@ export class PostgresMetaNumberTransfers {
        EXISTS(SELECT 1 FROM servinexa_meta_workflow_events
          WHERE connection_id=ANY($1::text[]) AND (lease_until>$2 OR (response IS NULL AND abandoned=false))) OR
        EXISTS(SELECT 1 FROM connect_channel_sessions s JOIN connect_bindings b ON b.id=s.binding_id
-         WHERE b.document::jsonb->>'account_id'=ANY($1::text[]) AND
+         WHERE s.tenant_id=$3 AND s.application_id=ANY($4::text[])
+         AND b.document::jsonb->>'account_id'=ANY($1::text[]) AND
          ((s.document::jsonb->'prepared' IS NOT NULL AND s.document::jsonb->'prepared'<>'null'::jsonb) OR
            s.document::jsonb#>>'{last,interaction,type}'='pending')) OR
        EXISTS(SELECT 1 FROM runtime_invocations i JOIN connect_channel_sessions s
          ON i.conversation_id='native.whatsapp.'||(s.document::jsonb#>>'{simulation,id}')
          AND i.tenant_id=s.tenant_id JOIN connect_bindings b ON b.id=s.binding_id
-         WHERE b.document::jsonb->>'account_id'=ANY($1::text[])
+         WHERE s.tenant_id=$3 AND s.application_id=ANY($4::text[])
+         AND b.document::jsonb->>'account_id'=ANY($1::text[])
          AND i.status IN ('awaiting_authorization','awaiting_confirmation','ready','claimed','unknown')) unsafe`,
-      [connections, now],
+      [connections, now, m.source.tenantId, [m.source.applicationId, m.destination.applicationId]],
     )).rows[0].unsafe;
     if (unsafe) fail("META_NUMBER_TRANSFER_UNRESOLVED_WORK");
     const optional = (await client.query(`SELECT
@@ -452,10 +454,16 @@ export class PostgresMetaNumberTransfers {
         "SELECT 1 FROM servinexa_meta_webhook_inbox WHERE tenant_id=$1 AND application_id=$2 AND connection_id=$3 LIMIT 1",
         scope(m.destination),
       )).rows.length) fail("META_NUMBER_TRANSFER_DESTINATION_IN_USE");
+      const cutoverAt = this.clock();
+      if (!finite(cutoverAt) || cutoverAt < m.approval.approvedAt || cutoverAt >= m.approval.expiresAt)
+        fail("META_NUMBER_TRANSFER_APPROVAL_EXPIRED");
+      if (providers.some((provider, index) => (index !== 0 || !previous) &&
+        (!finite(provider.expires_at) || provider.expires_at <= cutoverAt)))
+        fail("META_NUMBER_TRANSFER_PROVIDER_CHANGED");
       if (!previous) {
         const fenced: ProviderConnection = {
           ...providers[0]!, revision: m.source.revision + 1, provider_approved: false, execution_enabled: false,
-          expires_at: now, changed_at: now, changed_by: "operator.deployment",
+          expires_at: cutoverAt, changed_at: cutoverAt, changed_by: "operator.deployment",
         };
         await client.query(
           "UPDATE servinexa_provider_connections SET document=$4 WHERE tenant_id=$1 AND application_id=$2 AND id=$3",
@@ -464,7 +472,7 @@ export class PostgresMetaNumberTransfers {
         await client.query(
           `INSERT INTO servinexa_provider_events(tenant_id,application_id,connection_id,revision,actor_id,changed_at,action)
            VALUES($1,$2,$3,$4,'operator.deployment',$5,'meta_number_transferred')`,
-          [...scope(m.source), fenced.revision, now],
+          [...scope(m.source), fenced.revision, cutoverAt],
         );
         await client.query(
           `UPDATE servinexa_meta_workflow_queue SET state='quarantined',code='META_NUMBER_TRANSFERRED'
@@ -488,18 +496,18 @@ export class PostgresMetaNumberTransfers {
            VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
           [m.source.phoneNumberId, m.appId, m.source.wabaId, m.appSlot, m.source.tenantId,
             m.source.applicationId, m.source.connectionId, m.destination.applicationId, m.destination.connectionId,
-            m, manifestDigest, digest(fenced), now, budget.events, budget.bytes],
+            m, manifestDigest, digest(fenced), cutoverAt, budget.events, budget.bytes],
         );
         for (const application of new Set([m.source.applicationId, m.destination.applicationId])) {
           const auditId = randomBytes(16).toString("hex");
           await client.query("INSERT INTO studio_audit VALUES($1,$2,$3)", [auditId, application, canonicalJson({
             id: auditId, action: "meta_number_transferred", actor_id: "operator.deployment",
-            resource_id: manifestDigest, created_at: now,
+            resource_id: manifestDigest, created_at: cutoverAt,
           })]);
         }
       }
       await client.query("COMMIT");
-      return { manifestDigest, transferredAt: previous?.transferred_at ?? now, idempotent: !!previous, headroom };
+      return { manifestDigest, transferredAt: previous?.transferred_at ?? cutoverAt, idempotent: !!previous, headroom };
     } catch (error) {
       await client.query("ROLLBACK");
       throw error;
