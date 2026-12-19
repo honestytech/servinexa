@@ -28,7 +28,7 @@ const values = {
 writeFileSync(google, "{}", { mode: 0o600 });
 writeFileSync(
   join(directory, "docker"),
-  '#!/bin/sh\nif [ "$1" = context ]; then echo unix:///synthetic.sock; exit 0; fi\nif [ "$1" = compose ]; then exit 0; fi\nexit 79\n',
+  '#!/bin/sh\nif [ "$1" = context ]; then echo unix:///synthetic.sock; exit 0; fi\nif [ "$1" = compose ] && [ "$2" = version ]; then printf "%s\\n" "$SERVINEXA_FIXTURE_COMPOSE_VERSION"; exit 0; fi\nif [ "$1" = compose ]; then exit 0; fi\nexit 79\n',
   { mode: 0o700 },
 );
 afterAll(() => rmSync(directory, { recursive: true, force: true }));
@@ -36,6 +36,7 @@ function invoke(
   action = "deploy",
   changes: Partial<typeof values> & Record<string, string> = {},
   options: string[] = [],
+  environment: NodeJS.ProcessEnv = {},
 ) {
   writeFileSync(
     envFile,
@@ -63,6 +64,8 @@ function invoke(
         PATH: directory + ":" + process.env.PATH,
         DOCKER_HOST: "unix:///synthetic.sock",
         DOCKER_CONTEXT: "",
+        SERVINEXA_FIXTURE_COMPOSE_VERSION: "2.30.0",
+        ...environment,
       },
     },
   );
@@ -90,6 +93,48 @@ it("uses neutral retained images and existing external storage without migrating
     values.SERVINEXA_WHATSAPP_KEY,
   ])
     expect(output).not.toContain(secret);
+});
+it("selects transfer enforcement only with explicit durable ingress and never performs a transfer", () => {
+  expect(() => invoke("deploy", {}, ["--meta-number-transfers"])).toThrow();
+  const ingress = join(directory, "transfer-ingress.json");
+  writeFileSync(ingress, "{}", { mode: 0o600 });
+  const output = invoke("deploy", {}, [
+    "--meta-webhook-ingress-config", ingress, "--meta-number-transfers",
+  ]);
+  expect(output).toContain("compose.gcp.meta-number-transfers.yml");
+  expect(output).toContain("verifyMetaNumberTransferSchema");
+  expect(output).not.toContain("transfer-meta-number.js");
+});
+it("forwards opaque native action secrets through a protected raw environment file without logging their values", () => {
+  const ingress = join(directory, "secret-ingress.json");
+  const workflow = join(directory, "secret-workflow.json");
+  const secrets = join(directory, "native-actions.env");
+  const value = 'synthetic-$LITERAL-"quoted"-\\backslash#not-a-comment';
+  for (const file of [ingress, workflow]) writeFileSync(file, "{}", { mode: 0o600 });
+  writeFileSync(secrets, "SERVINEXA_OPERATION_SECRET_SYNTHETIC=" + value + "\n", { mode: 0o600 });
+  const options = [
+    "--meta-webhook-ingress-config", ingress, "--meta-workflow-config", workflow,
+    "--native-http-secrets", secrets,
+  ];
+  const output = invoke("deploy", {}, options);
+  expect(output).toContain("compose.gcp.native-http-secrets.yml");
+  expect(output).not.toContain(value);
+  expect(() => invoke("deploy", {}, ["--native-http-secrets", secrets])).toThrow();
+  expect(() => invoke("deploy", {}, options, { SERVINEXA_FIXTURE_COMPOSE_VERSION: "2.29.9" })).toThrow();
+  expect(() => invoke("deploy", { SERVINEXA_OPERATION_SECRET_SYNTHETIC: "conflicting" }, options)).toThrow();
+  for (const content of [
+    "",
+    "POSTGRES_PASSWORD=forbidden\n",
+    "SERVINEXA_OPERATION_SECRET_SYNTHETIC=one\nSERVINEXA_OPERATION_SECRET_SYNTHETIC=two\n",
+    "SERVINEXA_OPERATION_SECRET_SYNTHETIC=contains\0nul\n",
+    "SERVINEXA_OPERATION_SECRET_SYNTHETIC=contains\rcarriage-return\n",
+  ]) {
+    writeFileSync(secrets, content);
+    expect(() => invoke("deploy", {}, options)).toThrow();
+  }
+  writeFileSync(secrets, "SERVINEXA_OPERATION_SECRET_SYNTHETIC=value\n");
+  chmodSync(secrets, 0o644);
+  expect(() => invoke("deploy", {}, options)).toThrow();
 });
 it("keeps scalable activation opt-in and preflights authoritative schema without starting another worker", () => {
   const policy = join(directory, "owned-shared-policy.json");

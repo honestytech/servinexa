@@ -154,6 +154,97 @@ describe("owned PostgreSQL shared Meta webhook ingress", () => {
       ],
     );
   }
+  async function transferredIngress(source: MetaWebhookAccount) {
+    const target = {
+      ...source,
+      applicationId: randomBytes(16).toString("hex"),
+      connectionId: randomBytes(16).toString("hex"),
+    };
+    await install(target);
+    await changeProvider(source, {
+      revision: source.revision + 1,
+      provider_approved: false,
+      execution_enabled: false,
+      expires_at: clock(),
+    });
+    const accepted: string[] = [];
+    const service = new PostgresMetaWebhookIngress(
+      pool, { ...config, accounts: [target] }, key, clock,
+      async (_client, input) => { accepted.push(input.event.kind); },
+      undefined, undefined,
+      {
+        async route(_client, asset, owner) {
+          expect(asset.phoneNumberId).toBe(source.phoneNumberId);
+          expect(owner).toEqual({
+            tenant_id: source.tenantId,
+            application_id: source.applicationId,
+            connection_id: source.connectionId,
+          });
+          return {
+            owner: {
+              tenant_id: target.tenantId,
+              application_id: target.applicationId,
+              connection_id: target.connectionId,
+            },
+            previous: source,
+          };
+        },
+      },
+    );
+    return { target, service, accepted };
+  }
+  it.each(["pending", "quarantined"])(
+    "acknowledges a %s source replay after transfer without enqueuing or copying it",
+    async (state) => {
+      const source = config.accounts[0]!;
+      const bytes = metaWebhookBody([source]);
+      expect((await post(bytes)).statusCode).toBe(200);
+      await pool.query(
+        "UPDATE servinexa_meta_webhook_inbox SET state=$2 WHERE connection_id=$1",
+        [source.connectionId, state],
+      );
+      const original = await rows();
+      const { target, service, accepted } = await transferredIngress(source);
+      expect((await post(bytes, { service })).statusCode).toBe(200);
+      expect((await post(bytes, { service })).statusCode).toBe(200);
+      expect(accepted).toEqual([]);
+      expect(await rows()).toEqual(original);
+      expect((await pool.query(
+        "SELECT 1 FROM servinexa_meta_webhook_inbox WHERE connection_id=$1",
+        [target.connectionId],
+      )).rows).toHaveLength(0);
+    },
+  );
+  it("accepts a fresh message with a late source delivery status without redispatching the original message", async () => {
+    const source = config.accounts[0]!;
+    expect((await post(metaWebhookBody([source]))).statusCode).toBe(200);
+    const { target, service, accepted } = await transferredIngress(source);
+    const batch = JSON.parse(metaWebhookBody([target], { id: "wamid.after-transfer" }).toString());
+    batch.entry.push(...JSON.parse(metaWebhookBody([source], { status: "delivered" }).toString()).entry);
+    expect((await post(Buffer.from(JSON.stringify(batch)), { service })).statusCode).toBe(200);
+    expect(accepted.sort()).toEqual(["message", "status"]);
+    expect((await post(metaWebhookBody([source]), { service })).statusCode).toBe(200);
+    expect(accepted).toHaveLength(2);
+    expect((await pool.query(
+      "SELECT kind FROM servinexa_meta_webhook_inbox WHERE connection_id=$1",
+      [target.connectionId],
+    )).rows.map(row => row.kind).sort()).toEqual(["message", "status"]);
+    expect((await post(metaWebhookBody([source]))).statusCode).toBe(403);
+  });
+  it("preserves source replay conflict checks and rolls back a mixed destination batch", async () => {
+    const source = config.accounts[0]!;
+    expect((await post(metaWebhookBody([source]))).statusCode).toBe(200);
+    const { target, service, accepted } = await transferredIngress(source);
+    const batch = JSON.parse(metaWebhookBody([target], { id: "wamid.new-before-conflict" }).toString());
+    batch.entry.push(...JSON.parse(metaWebhookBody([target], { text: "Conflicting source replay" }).toString()).entry);
+    expect((await post(Buffer.from(JSON.stringify(batch)), { service })).statusCode).toBe(409);
+    expect(accepted).toEqual(["message"]);
+    expect((await pool.query(
+      "SELECT 1 FROM servinexa_meta_webhook_inbox WHERE connection_id=$1",
+      [target.connectionId],
+    )).rows).toHaveLength(0);
+    expect(await rows()).toHaveLength(1);
+  });
   it("routes multiple own numbers and partner accounts without merging identical sender/message IDs or trusting body tenants", async () => {
     const additional: MetaWebhookAccount = {
       ...config.accounts[0]!,

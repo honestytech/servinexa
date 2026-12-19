@@ -175,7 +175,58 @@ still includes retained messages and status events. This worker does not reset
 that budget or authorize a purge. Approved retention/budget release and
 unknown-delivery reconciliation remain prerequisites for unattended rollout.
 
-### Provisioning and release
+### Controlled number transfer
+
+A separately approved deployment operation can move an existing static number
+to an already-saved candidate in another app of the **same workspace**, without
+rewriting its immutable original routing or message history. This does not grant
+Production activation or provider approval. Version 1 permits one transfer per
+physical number; chained transfers and reversal are not supported.
+
+After a fresh backup has been demonstrably restored, explicitly provision the
+additive schema using `migrate:meta-number-transfer`, with
+`SERVINEXA_META_NUMBER_TRANSFER_SCHEMA_APPROVED` equal to `DEPLOY_ID`. The
+`transfer:meta-number` command separately requires
+`SERVINEXA_META_NUMBER_TRANSFER_APPROVED=DEPLOY_ID` and an absolute,
+owner-owned, owner-only canonical JSON file selected by
+`SERVINEXA_META_NUMBER_TRANSFER_MANIFEST_FILE`. The manifest pins both complete
+account scopes, their current provider-document digests, the exact destination
+binding/version fingerprint, a recorded consent reference with a maximum
+24-hour operational approval window, and minimum remaining inbox headroom.
+It contains no access token.
+
+The transaction rechecks credentials, assets, publication and unresolved work,
+revokes and expires the source connection, preserves history, and conservatively
+carries its retained inbox counters. Unknown sends, active leases, prepared or
+blocked work and an already-used destination refuse the transfer. Previously
+accepted source messages, including quarantined messages, remain replays after
+cutover and never execute in the destination. Send a fresh message only after
+the destination's independent activation is current.
+
+The new protected ingress configuration must select the destination account.
+Select `--meta-number-transfers` with `--meta-webhook-ingress-config` in the
+production-only deployer; this enables
+`SERVINEXA_META_NUMBER_TRANSFERS=approved` and deployment-bound
+`SERVINEXA_META_NUMBER_TRANSFERS_APPROVED`. Startup and deployment reject
+missing/mismatched transferred-number mappings or disabling enforcement while
+transfer history exists. Normal destination approval renewal and credential
+rotation still use the current provider revision; the journal retains the
+original cutover revision. There may be a short fail-closed interval between
+the transfer commit and the qualified destination deployment. Do not repair
+that interval by changing original routing rows or removing their triggers.
+
+Static Meta HTTP actions may receive their referenced secret environments through
+the deployer's optional `--native-http-secrets /absolute/protected/actions.env`.
+This requires explicit `--meta-workflow-config` and Compose **2.30 or later**:
+the separate overlay uses raw environment-file format, preserving dollar signs,
+quotes and backslashes rather than interpolating credentials. Keep the directory
+private and the file owner-only. Use at most 32 distinct printable-ASCII
+`SERVINEXA_OPERATION_SECRET_*` entries, one literal `NAME=value` per line;
+other environment keys, duplicates, control characters and conflicts with the
+main production environment are rejected. Never print resolved Compose output
+for real credentials or commit this file.
+
+### Shared inbox provisioning
 
 The shared-ingress file may be at most 64 KiB; the same owner-only file and
 deployment approval rules below apply. Unlike verification-only mode, ingress

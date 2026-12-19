@@ -16,6 +16,23 @@ export interface MetaWebhookAccount {
   wabaId: string;
   phoneNumberId: string;
 }
+export interface MetaWebhookRouteOwner {
+  tenant_id: string;
+  application_id: string;
+  connection_id: string;
+}
+export interface MetaWebhookRoutePolicy<Transaction> {
+  route(
+    transaction: Transaction,
+    asset: {
+      appSlot: string;
+      appId: string;
+      wabaId: string;
+      phoneNumberId: string;
+    },
+    immutableOwner: MetaWebhookRouteOwner,
+  ): Promise<{ owner: MetaWebhookRouteOwner; previous?: MetaWebhookAccount }>;
+}
 export interface RoutedMetaWebhookEvent {
   account: MetaWebhookAccount;
   kind: "message" | "status" | "unsupported";

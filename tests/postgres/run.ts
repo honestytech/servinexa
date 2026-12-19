@@ -248,6 +248,17 @@ try {
         selected.length,
         "tests/postgres/meta-webhook.test.ts",
       );
+    if (process.argv.includes("--meta-number-transfer"))
+      selected.splice(
+        0,
+        selected.length,
+        "tests/postgres/meta-number-transfer.test.ts",
+        "tests/postgres/meta-webhook.test.ts",
+        "tests/postgres/production.test.ts",
+        "tests/postgres/meta-whatsapp.test.ts",
+        "tests/postgres/meta-commerce.test.ts",
+        "tests/postgres/transient-native-inputs.test.ts",
+      );
     if (process.argv.includes("--rent-tenant"))
       selected.splice(
         0,

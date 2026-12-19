@@ -1,0 +1,387 @@
+import { randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { Pool } from "pg";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import {
+  canonicalJson, digest,
+  type ChannelBinding, type ProviderConnection, type StudioVersion,
+} from "@servinexa/contracts";
+import { grantFor } from "../../apps/api/src/application/production.js";
+import { provisionDeploymentSchema } from "../../apps/api/src/bootstrap/schema.js";
+import {
+  assertMetaNumberTransfersDisabled, metaNumberTransferManifest,
+  PostgresMetaNumberTransfers, provisionMetaNumberTransferSchema, verifyMetaNumberTransferSchema,
+  type MetaNumberTransferManifest,
+} from "../../apps/api/src/infrastructure/meta-number-transfer.js";
+import { PostgresMetaWebhookIngress, provisionMetaWebhookSchema } from "../../apps/api/src/infrastructure/meta-webhook-ingress.js";
+import { provisionMetaWorkflowSchema } from "../../apps/api/src/infrastructure/meta-workflow-schema.js";
+import { provisionScopedProductionGrantSchema } from "../../apps/api/src/infrastructure/scoped-production-grants.js";
+import { ProviderCredentialCipher } from "../../apps/api/src/infrastructure/provider-credential-cipher.js";
+import { advisoryLockId } from "../../apps/api/src/infrastructure/postgres-journal.js";
+import { createOwnedRetentionCluster, type OwnedRetentionCluster } from "./owned-retention-cluster.js";
+import { metaWebhookBody, metaWebhookFixture, metaWebhookSignature } from "../fixtures/meta-webhook.js";
+
+const id = () => randomBytes(16).toString("hex");
+const eventKey = "a".repeat(64), peer = "b".repeat(64);
+const deployment = "servinexa-demo-transfer-fixture";
+describe("deployment-only static Meta number transfer", () => {
+  let cluster: OwnedRetentionCluster, pool: Pool, service: PostgresMetaNumberTransfers;
+  const key = randomBytes(32);
+  let now = 1000, sequence = 0, m: MetaNumberTransferManifest;
+  let sourceProvider: ProviderConnection, destinationProvider: ProviderConnection;
+  let sourceBinding: ChannelBinding, destinationBinding: ChannelBinding;
+  let sourceSession: string;
+  const accountScope = () => [m.source.tenantId, m.source.applicationId, m.source.connectionId];
+  const sourceOwner = () => ({
+    tenant_id: m.source.tenantId, application_id: m.source.applicationId, connection_id: m.source.connectionId,
+  });
+  const destinationOwner = () => ({
+    tenant_id: m.destination.tenantId, application_id: m.destination.applicationId, connection_id: m.destination.connectionId,
+  });
+  const asset = () => ({
+    appSlot: m.appSlot, appId: m.appId, wabaId: m.source.wabaId, phoneNumberId: m.source.phoneNumberId,
+  });
+  const provider = async () => (await pool.query(
+    "SELECT document FROM servinexa_provider_connections WHERE tenant_id=$1 AND application_id=$2 AND id=$3",
+    accountScope(),
+  )).rows[0].document as ProviderConnection;
+  const immutable = async () => {
+    const result: Record<string, unknown> = {};
+    for (const table of [
+      "servinexa_demo_metadata", "servinexa_meta_webhook_metadata", "servinexa_meta_workflow_metadata",
+      "servinexa_meta_number_transfer_metadata", "servinexa_meta_webhook_accounts", "servinexa_meta_webhook_routes",
+      "servinexa_meta_webhook_inbox", "studio_versions", "connect_bindings", "connect_channel_sessions",
+      "servinexa_meta_workflow_peers", "servinexa_meta_workflow_events", "runtime_conversations", "runtime_turns",
+      "servinexa_provider_credentials", "servinexa_production_scoped_grants",
+    ]) result[table] = (await pool.query(`SELECT * FROM ${table} ORDER BY 1,2`)).rows;
+    return result;
+  };
+  const mutable = async () => ({
+    provider: await provider(),
+    transfers: (await pool.query("SELECT * FROM servinexa_meta_number_transfers ORDER BY phone_number_id")).rows,
+    budgets: (await pool.query("SELECT * FROM servinexa_meta_webhook_budgets ORDER BY 1,2,3,4")).rows,
+    queue: (await pool.query("SELECT * FROM servinexa_meta_workflow_queue ORDER BY ordinal")).rows,
+    outbox: (await pool.query("SELECT * FROM servinexa_meta_workflow_outbox ORDER BY ordinal")).rows,
+    events: (await pool.query("SELECT * FROM servinexa_provider_events ORDER BY id")).rows,
+    audits: (await pool.query("SELECT * FROM studio_audit ORDER BY id")).rows,
+  });
+  const atomicDenial = async (code: string, value = m) => {
+    const before = await mutable(), history = await immutable();
+    await expect(service.transfer(value)).rejects.toMatchObject({ code });
+    expect(await mutable()).toEqual(before);
+    expect(await immutable()).toEqual(history);
+  };
+  beforeAll(async () => {
+    cluster = await createOwnedRetentionCluster();
+    pool = new Pool({ connectionString: cluster.schemaDatabaseUrl, max: 4, connectionTimeoutMillis: 3000 });
+    await provisionDeploymentSchema(pool, deployment, "a".repeat(64));
+    await pool.query(readFileSync("apps/api/migrations/providers/0001_onboarding.sql", "utf8"));
+    await provisionMetaWebhookSchema(pool, key, "meta-webhook-ingress-additive-v1");
+    await provisionMetaWorkflowSchema(pool, key, "meta-studio-workflow-additive-v1");
+    await provisionScopedProductionGrantSchema(pool, "scoped-production-grants-additive-v1");
+    await assertMetaNumberTransfersDisabled(pool);
+    await provisionMetaNumberTransferSchema(pool, key, "meta-number-transfer-additive-v1");
+    await assertMetaNumberTransfersDisabled(pool);
+    service = new PostgresMetaNumberTransfers(pool, key, () => now);
+  });
+  afterAll(async () => { await pool?.end(); cluster?.close(); });
+  beforeEach(async () => {
+    now = 1000;
+    const tenant = "owned-" + id(), phone = String(155500000 + ++sequence), waba = String(456 + sequence);
+    const source = { tenantId: tenant, applicationId: id(), connectionId: id(), revision: 1, wabaId: waba, phoneNumberId: phone };
+    const destination = { ...source, applicationId: id(), connectionId: id(), revision: 2 };
+    await pool.query("INSERT INTO customers VALUES($1,'Owned synthetic workspace')", [tenant]);
+    const publications: {binding: ChannelBinding; version: StudioVersion}[] = [];
+    for (const account of [source, destination]) {
+      await pool.query("INSERT INTO studio_applications VALUES($1,$2,$3)", [account.applicationId, tenant, canonicalJson({
+        id: account.applicationId, tenant_id: tenant, environment: "production", status: "active",
+        name: "Synthetic app", description: "", version: 1, created_at: 900,
+      })]);
+      const draft = id(), versionId = id();
+      const version = {
+        id: versionId, draft_id: draft, version: 1, fingerprint: "c".repeat(64),
+        published_by: "owned-developer", published_at: 900, definition: "{}",
+      } as StudioVersion;
+      const binding: ChannelBinding = {
+        id: id(), name: "Owned candidate", channel: "whatsapp", enabled: true, execution_mode: "production",
+        account_mode: "business_owned", account_id: account.connectionId, version_id: versionId,
+      };
+      publications.push({ binding, version });
+      await pool.query("INSERT INTO studio_drafts VALUES($1,$2,'{}')", [draft, account.applicationId]);
+      await pool.query("INSERT INTO studio_versions VALUES($1,$2,$3,1,$4)", [versionId, account.applicationId, canonicalJson(version), draft]);
+      await pool.query("INSERT INTO connect_bindings(id,application_id,document,tenant_id,version_id) VALUES($1,$2,$3,$4,$5)",
+        [binding.id, account.applicationId, canonicalJson(binding), tenant, versionId]);
+    }
+    sourceBinding = publications[0]!.binding;
+    destinationBinding = publications[1]!.binding;
+    const makeProvider = (account: typeof source): ProviderConnection => ({
+      id: account.connectionId, application_id: account.applicationId, environment: "production", provider: "meta_cloud",
+      revision: account.revision, name: "Owned provider", provider_reference: "owned-provider-approval",
+      provider_approved: true, execution_enabled: false, credential_slots: ["access_token"],
+      changed_at: 900, changed_by: "owned-developer", expires_at: 10000,
+      assets: { app_id: "123", waba_id: waba, phone_number_id: phone, graph_version: "v27.0" },
+    });
+    sourceProvider = makeProvider(source);
+    destinationProvider = makeProvider(destination);
+    const cipher = new ProviderCredentialCipher(key);
+    for (const [index, account] of [source, destination].entries()) {
+      await pool.query("INSERT INTO servinexa_provider_connections VALUES($1,$2,$3,$4)",
+        [tenant, account.applicationId, account.connectionId, [sourceProvider, destinationProvider][index]]);
+      await pool.query("INSERT INTO servinexa_provider_credentials VALUES($1,$2,$3,'access_token',$4)", [
+        tenant, account.applicationId, account.connectionId, cipher.seal({
+          tenant, application: account.applicationId, connection: account.connectionId, environment: "production", slot: "access_token",
+        }, "owned-synthetic-shared-token"),
+      ]);
+    }
+    m = {
+      schema_version: 1, purpose: "meta-number-transfer", deployment, appSlot: "owned-static-transfer", appId: "123",
+      source, destination, sourceProviderDigest: digest(sourceProvider), destinationProviderDigest: digest(destinationProvider),
+      destinationBinding: {
+        bindingId: destinationBinding.id, versionId: publications[1]!.version.id,
+        fingerprint: grantFor({tenant_id: tenant, application_id: destination.applicationId, ...publications[1]!}).fingerprint,
+      },
+      approval: { reference: "owned-explicit-transfer-approval", approvedAt: 900, expiresAt: 2000 },
+      minimumHeadroom: { events: 100, bytes: 10000 },
+    };
+    await pool.query("INSERT INTO servinexa_meta_webhook_accounts VALUES($1,$2,$3)", [m.appId, source.wabaId, tenant]);
+    await pool.query("INSERT INTO servinexa_meta_webhook_routes VALUES($1,$2,$3,$4,$5,$6)",
+      [m.appId, source.wabaId, phone, tenant, source.applicationId, source.connectionId]);
+    await pool.query("INSERT INTO servinexa_meta_webhook_budgets VALUES($1,$2,$3,$4,7,1000)",
+      [m.appSlot, ...accountScope()]);
+    await pool.query(`INSERT INTO servinexa_meta_webhook_inbox VALUES($1,$2,$3,$4,$5,$6,$7,'message','pending',900,'owned-sealed-history')`,
+      [m.appSlot, ...accountScope(), eventKey, "d".repeat(64), "e".repeat(64)]);
+    await pool.query(`INSERT INTO servinexa_meta_workflow_queue(app_slot,tenant_id,application_id,connection_id,event_key,peer_hash,state,due_at)
+      VALUES($1,$2,$3,$4,$5,$6,'pending',900)`, [m.appSlot, ...accountScope(), eventKey, peer]);
+    await pool.query(`INSERT INTO servinexa_meta_workflow_outbox(app_slot,tenant_id,application_id,connection_id,event_key,peer_hash,scope_digest,payload,state,received_at)
+      VALUES($1,$2,$3,$4,$5,$6,$7,'owned-sealed-unsent','queued',900)`,
+      [m.appSlot, ...accountScope(), eventKey, peer, "f".repeat(64)]);
+    sourceSession = id();
+    const simulation = id();
+    await pool.query("INSERT INTO connect_channel_sessions VALUES($1,$2,$3,$4,$5)", [
+      sourceSession, sourceBinding.id, source.applicationId, tenant,
+      canonicalJson({ id: sourceSession, simulation: { id: simulation }, last: { interaction: { type: "menu" } } }),
+    ]);
+    await pool.query("INSERT INTO servinexa_meta_workflow_peers VALUES($1,$2,$3,$4,NULL)",
+      [source.connectionId, peer, simulation, sourceSession]);
+    await pool.query(`INSERT INTO servinexa_meta_workflow_events
+      (connection_id,message_id,peer_hash,scope_digest,request_digest,payload,response,claim,lease_until)
+      VALUES($1,$2,$3,$4,$4,'owned-history','owned-completed',$5,0)`,
+      [source.connectionId, eventKey, peer, "f".repeat(64), id()]);
+    await pool.query("INSERT INTO runtime_conversations VALUES($1,$2,'owned-actor',$3,'{}',$4,'[]','{}',0,900,900)",
+      ["native.whatsapp." + simulation, tenant, id(), "f".repeat(64)]);
+    await pool.query("INSERT INTO runtime_turns VALUES($1,$2,'owned-actor',$3,'{}',1,900)",
+      ["native.whatsapp." + simulation, id(), "f".repeat(64)]);
+    await pool.query(`INSERT INTO servinexa_production_scoped_grants
+      VALUES($1,$2,$3,$4,1,'active',5000,$5)`, [
+      tenant, source.applicationId, sourceBinding.id, sourceBinding.version_id,
+      {tenant_id: tenant, application_id: source.applicationId, binding_id: sourceBinding.id, publication_id: sourceBinding.version_id},
+    ]);
+  });
+  it("preserves immutable ownership, accounts, inbox, publications and execution history without granting production", async () => {
+    const before = await immutable();
+    const result = await service.transfer(m);
+    expect(result).toMatchObject({ idempotent: false, transferredAt: 1000, headroom: { events: 9993, bytes: 67107864 } });
+    expect(await immutable()).toEqual(before);
+    expect(await provider()).toMatchObject({
+      revision: 2, provider_approved: false, execution_enabled: false, expires_at: 1000,
+      changed_by: "operator.deployment",
+    });
+    expect((await pool.query("SELECT actor_id,action FROM servinexa_provider_events WHERE connection_id=$1", [m.source.connectionId])).rows)
+      .toEqual([{actor_id: "operator.deployment", action: "meta_number_transferred"}]);
+    expect((await pool.query("SELECT state,code FROM servinexa_meta_workflow_queue WHERE connection_id=$1", [m.source.connectionId])).rows)
+      .toEqual([{state: "quarantined", code: "META_NUMBER_TRANSFERRED"}]);
+    expect((await pool.query("SELECT state,code,attempts FROM servinexa_meta_workflow_outbox WHERE connection_id=$1", [m.source.connectionId])).rows)
+      .toEqual([{state: "failed", code: "META_NUMBER_TRANSFERRED", attempts: 0}]);
+    expect((await pool.query("SELECT application_id FROM studio_audit WHERE document::jsonb->>'resource_id'=$1 ORDER BY application_id",
+      [result.manifestDigest])).rows.map(r => r.application_id)).toEqual([m.source.applicationId, m.destination.applicationId].sort());
+    const client = await pool.connect();
+    try { expect(await service.route(client, asset(), sourceOwner())).toEqual({owner: destinationOwner(), previous: m.source}); }
+    finally { client.release(); }
+  });
+  it("carries cumulative budgets, reports headroom and remains idempotent without refencing", async () => {
+    await service.transfer(m);
+    const before = await mutable();
+    expect(await service.transfer(m)).toMatchObject({ idempotent: true, headroom: { events: 9993, bytes: 67107864 } });
+    expect(await mutable()).toEqual(before);
+    expect((await pool.query("SELECT events,bytes FROM servinexa_meta_webhook_budgets WHERE connection_id=$1",
+      [m.destination.connectionId])).rows).toEqual([{events: 7, bytes: "1000"}]);
+    await atomicDenial("META_NUMBER_TRANSFER_ALREADY_TRANSFERRED", {
+      ...m, approval: {...m.approval, reference: "different-approval"},
+    });
+    now = 2000;
+    await atomicDenial("META_NUMBER_TRANSFER_APPROVAL_EXPIRED");
+    now = 99999;
+    const client = await pool.connect();
+    try { expect((await service.route(client, asset(), sourceOwner())).owner).toEqual(destinationOwner()); }
+    finally { client.release(); }
+  });
+  it("requires the original metadata key, schema approval and dedicated database identity", async () => {
+    await expect(verifyMetaNumberTransferSchema(pool, randomBytes(32))).rejects.toMatchObject({code: "META_NUMBER_TRANSFER_SCHEMA_NOT_APPROVED"});
+    await expect(provisionMetaNumberTransferSchema(pool, key, "unapproved")).rejects.toThrow("Explicit");
+    const wrong = new Pool({connectionString: cluster.databaseUrl, max: 1});
+    try { await expect(provisionMetaNumberTransferSchema(wrong, key, "meta-number-transfer-additive-v1")).rejects.toThrow("dedicated"); }
+    finally { await wrong.end(); }
+    await provisionMetaNumberTransferSchema(pool, key, "meta-number-transfer-additive-v1");
+    await verifyMetaNumberTransferSchema(pool, key);
+  });
+  it.each(["unknown", "attempted", "provider-result", "blocked", "pending-peer", "lease", "unresolved", "prepared"] as const)(
+    "atomically refuses %s work", async state => {
+      if (state === "unknown") await pool.query("UPDATE servinexa_meta_workflow_outbox SET state='unknown' WHERE connection_id=$1", [m.source.connectionId]);
+      if (state === "attempted") await pool.query("UPDATE servinexa_meta_workflow_outbox SET attempts=1 WHERE connection_id=$1", [m.source.connectionId]);
+      if (state === "provider-result") await pool.query("UPDATE servinexa_meta_workflow_outbox SET provider_id='owned-result' WHERE connection_id=$1", [m.source.connectionId]);
+      if (state === "blocked") await pool.query("UPDATE servinexa_meta_workflow_queue SET state='blocked' WHERE connection_id=$1", [m.source.connectionId]);
+      if (state === "pending-peer") await pool.query("UPDATE servinexa_meta_workflow_peers SET pending_message=$2 WHERE connection_id=$1", [m.source.connectionId, eventKey]);
+      if (state === "lease") await pool.query("UPDATE servinexa_meta_workflow_events SET lease_until=1001 WHERE connection_id=$1", [m.source.connectionId]);
+      if (state === "unresolved") await pool.query("UPDATE servinexa_meta_workflow_events SET response=NULL WHERE connection_id=$1", [m.source.connectionId]);
+      if (state === "prepared") await pool.query("UPDATE connect_channel_sessions SET document=$2 WHERE id=$1", [sourceSession, '{"prepared":{"message_id":"owned"}}']);
+      await atomicDenial("META_NUMBER_TRANSFER_UNRESOLVED_WORK");
+    },
+  );
+  it("refuses a concurrent worker before changing source state", async () => {
+    const client = await pool.connect();
+    const lock = advisoryLockId("meta.workflow.connection:" + m.source.connectionId).toString();
+    try {
+      await client.query("SELECT pg_advisory_lock($1::bigint)", [lock]);
+      await atomicDenial("META_NUMBER_TRANSFER_WORKER_BUSY");
+    } finally { await client.query("SELECT pg_advisory_unlock($1::bigint)", [lock]); client.release(); }
+  });
+  it("rolls back fencing, cancellation, budget and journal writes if the final audit cannot commit", async () => {
+    const before = await mutable(), history = await immutable();
+    await pool.query(`CREATE FUNCTION owned_meta_transfer_audit_denial() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN RAISE EXCEPTION 'owned transaction interruption'; END; $$;
+      CREATE TRIGGER owned_meta_transfer_audit_denial BEFORE INSERT ON studio_audit
+      FOR EACH ROW EXECUTE FUNCTION owned_meta_transfer_audit_denial()`);
+    try {
+      await expect(service.transfer(m)).rejects.toThrow("owned transaction interruption");
+      expect(await mutable()).toEqual(before);
+      expect(await immutable()).toEqual(history);
+    } finally {
+      await pool.query(`DROP TRIGGER owned_meta_transfer_audit_denial ON studio_audit;
+        DROP FUNCTION owned_meta_transfer_audit_denial()`);
+    }
+  });
+  it("refuses ambiguous provider identities rather than touching another app's work", async () => {
+    await pool.query("INSERT INTO servinexa_provider_connections VALUES($1,$2,$3,$4)", [
+      m.source.tenantId, m.destination.applicationId, m.source.connectionId,
+      {...sourceProvider, application_id: m.destination.applicationId},
+    ]);
+    await atomicDenial("META_NUMBER_TRANSFER_PROVIDER_SCOPE_CONFLICT");
+  });
+  it.each(["event-budget", "byte-budget", "destination-budget", "credential", "provider", "publication", "deployment"] as const)(
+    "atomically refuses changed %s proofs", async changed => {
+      if (changed === "event-budget") m.minimumHeadroom.events = 9994;
+      if (changed === "byte-budget") m.minimumHeadroom.bytes = 67107865;
+      if (changed === "destination-budget") await pool.query("INSERT INTO servinexa_meta_webhook_budgets VALUES($1,$2,$3,$4,0,0)",
+        [m.appSlot, m.destination.tenantId, m.destination.applicationId, m.destination.connectionId]);
+      if (changed === "credential") await pool.query("UPDATE servinexa_provider_credentials SET ciphertext=$4 WHERE tenant_id=$1 AND application_id=$2 AND connection_id=$3", [
+        m.destination.tenantId, m.destination.applicationId, m.destination.connectionId, new ProviderCredentialCipher(key).seal({
+          tenant: m.destination.tenantId, application: m.destination.applicationId, connection: m.destination.connectionId,
+          environment: "production", slot: "access_token",
+        }, "owned-different-token"),
+      ]);
+      if (changed === "provider") await pool.query("UPDATE servinexa_provider_connections SET document=$4 WHERE tenant_id=$1 AND application_id=$2 AND id=$3",
+        [...accountScope(), {...sourceProvider, revision: 3}]);
+      if (changed === "publication") m.destinationBinding.fingerprint = "0".repeat(64);
+      if (changed === "deployment") m.deployment = "servinexa-demo-another";
+      await atomicDenial(
+        changed.endsWith("budget") && changed !== "destination-budget" ? "META_NUMBER_TRANSFER_BUDGET_HEADROOM" :
+          changed === "destination-budget" ? "META_NUMBER_TRANSFER_BUDGET_CONFLICT" :
+          changed === "credential" ? "META_NUMBER_TRANSFER_CREDENTIAL_CHANGED" :
+          changed === "provider" ? "META_NUMBER_TRANSFER_PROVIDER_CHANGED" :
+          changed === "publication" ? "META_NUMBER_TRANSFER_PUBLICATION_CHANGED" : "META_NUMBER_TRANSFER_DEPLOYMENT_CHANGED",
+      );
+    },
+  );
+  it("rejects malformed, cross-tenant, oversized-window and missing-headroom manifests", () => {
+    for (const invalid of [
+      {...m, extra: true}, {...m, destination: {...m.destination, tenantId: "different"}},
+      {...m, approval: {...m.approval, expiresAt: m.approval.approvedAt + 86401}},
+      {...m, minimumHeadroom: {events: 0, bytes: 1}}, {...m, minimumHeadroom: undefined},
+    ]) expect(() => metaNumberTransferManifest(invalid)).toThrow();
+    expect(metaNumberTransferManifest(m)).toEqual(m);
+  });
+  it("rejects stale approvals and changed destination proofs on idempotent retries", async () => {
+    await atomicDenial("META_NUMBER_TRANSFER_APPROVAL_EXPIRED", {...m, approval: {...m.approval, approvedAt: 1001}});
+    await service.transfer(m);
+    await pool.query("UPDATE servinexa_provider_connections SET document=$4 WHERE tenant_id=$1 AND application_id=$2 AND id=$3",
+      [m.destination.tenantId, m.destination.applicationId, m.destination.connectionId, {...destinationProvider, revision: 3}]);
+    await atomicDenial("META_NUMBER_TRANSFER_PROVIDER_CHANGED");
+  });
+  it("keeps ownership permanent, requires the feature and exact destination configuration, and forbids journal mutations", async () => {
+    await service.transfer(m);
+    await expect(assertMetaNumberTransfersDisabled(pool)).rejects.toMatchObject({code: "META_NUMBER_TRANSFERS_REQUIRED"});
+    const previous = (await pool.query<{manifest: MetaNumberTransferManifest}>(
+      "SELECT manifest FROM servinexa_meta_number_transfers WHERE phone_number_id<>$1", [m.source.phoneNumberId],
+    )).rows.map(row => row.manifest.destination);
+    const config = {...metaWebhookFixture(), appSlot: m.appSlot, appId: m.appId, accounts: [...previous, m.destination]};
+    now = 50000;
+    await service.verifyConfiguration(config);
+    await expect(service.verifyConfiguration({...config, accounts: [...previous, m.source]})).rejects.toMatchObject({code: "META_NUMBER_TRANSFER_CONFIGURATION_CONFLICT"});
+    await expect(service.verifyConfiguration({...config, appSlot: "wrong"})).rejects.toMatchObject({code: "META_NUMBER_TRANSFER_CONFIGURATION_CONFLICT"});
+    await expect(service.verifyConfiguration({...config, accounts: [...previous, {...m.destination, revision: 1}]})).rejects.toMatchObject({code: "META_NUMBER_TRANSFER_CONFIGURATION_CONFLICT"});
+    await expect(pool.query("UPDATE servinexa_meta_number_transfers SET app_slot='changed' WHERE phone_number_id=$1", [m.source.phoneNumberId])).rejects.toThrow("immutable");
+    await expect(pool.query("DELETE FROM servinexa_meta_number_transfer_metadata")).rejects.toThrow("immutable");
+    const client = await pool.connect();
+    try {
+      await expect(service.route(client, asset(), destinationOwner())).rejects.toMatchObject({code: "META_NUMBER_TRANSFER_ROUTE_CONFLICT"});
+      expect(await service.route(client, {...asset(), phoneNumberId: "999999"}, sourceOwner())).toEqual({owner: sourceOwner()});
+    } finally { client.release(); }
+  });
+  it("refuses startup when a transferred destination is omitted, even with an unrelated configured account", async () => {
+    await service.transfer(m);
+    const previous = (await pool.query<{manifest: MetaNumberTransferManifest}>(
+      "SELECT manifest FROM servinexa_meta_number_transfers WHERE phone_number_id<>$1", [m.source.phoneNumberId],
+    )).rows.map(row => row.manifest.destination);
+    const config = {...metaWebhookFixture(), appSlot: m.appSlot, appId: m.appId};
+    await expect(service.verifyConfiguration({...config, accounts: previous}))
+      .rejects.toMatchObject({code: "META_NUMBER_TRANSFER_CONFIGURATION_CONFLICT"});
+    await expect(service.verifyConfiguration({
+      ...config, accounts: [...previous, {...m.destination, phoneNumberId: "999999"}],
+    })).rejects.toMatchObject({code: "META_NUMBER_TRANSFER_CONFIGURATION_CONFLICT"});
+  });
+  it("refuses startup with an empty static account list when the journal contains a transfer", async () => {
+    await service.transfer(m);
+    await expect(service.verifyConfiguration({
+      ...metaWebhookFixture(), appSlot: m.appSlot, appId: m.appId, accounts: [],
+    })).rejects.toMatchObject({code: "META_NUMBER_TRANSFER_CONFIGURATION_CONFLICT"});
+  });
+  it("allows normal destination renewal and credential rotation while ingress rejects stale live revisions", async () => {
+    await service.transfer(m);
+    const journal = (await pool.query(
+      "SELECT * FROM servinexa_meta_number_transfers WHERE phone_number_id=$1", [m.source.phoneNumberId],
+    )).rows;
+    const fenced = await provider();
+    now = 1100;
+    const renewed = {...m.destination, revision: m.destination.revision + 1};
+    await pool.query("UPDATE servinexa_provider_connections SET document=$4 WHERE tenant_id=$1 AND application_id=$2 AND id=$3", [
+      renewed.tenantId, renewed.applicationId, renewed.connectionId,
+      {...destinationProvider, revision: renewed.revision, provider_reference: "owned-renewed-approval",
+        expires_at: 20000, changed_at: now, changed_by: "owned-developer"},
+    ]);
+    await pool.query("UPDATE servinexa_provider_credentials SET ciphertext=$4 WHERE tenant_id=$1 AND application_id=$2 AND connection_id=$3", [
+      renewed.tenantId, renewed.applicationId, renewed.connectionId, new ProviderCredentialCipher(key).seal({
+        tenant: renewed.tenantId, application: renewed.applicationId, connection: renewed.connectionId,
+        environment: "production", slot: "access_token",
+      }, "owned-legitimately-rotated-token"),
+    ]);
+    const previous = (await pool.query<{manifest: MetaNumberTransferManifest}>(
+      "SELECT manifest FROM servinexa_meta_number_transfers WHERE phone_number_id<>$1", [m.source.phoneNumberId],
+    )).rows.map(row => row.manifest.destination);
+    const config = {...metaWebhookFixture(), appSlot: m.appSlot, appId: m.appId, accounts: [...previous, renewed]};
+    await service.verifyConfiguration(config);
+    const body = metaWebhookBody([renewed], {id: "wamid.owned-after-renewal"});
+    await new PostgresMetaWebhookIngress(pool, config, key, () => now, undefined, undefined, undefined, service)
+      .receive(metaWebhookSignature(config, body), body);
+    expect((await pool.query(
+      "SELECT count(*)::int count FROM servinexa_meta_webhook_inbox WHERE connection_id=$1", [renewed.connectionId],
+    )).rows[0].count).toBe(1);
+    const stale = {...config, accounts: [...previous, m.destination]};
+    await expect(new PostgresMetaWebhookIngress(pool, stale, key, () => now, undefined, undefined, undefined, service)
+      .receive(metaWebhookSignature(stale, body), body)).rejects.toMatchObject({code: "META_ACCOUNT_DENIED"});
+    await atomicDenial("META_NUMBER_TRANSFER_PROVIDER_CHANGED");
+    expect(await provider()).toEqual(fenced);
+    expect((await pool.query(
+      "SELECT * FROM servinexa_meta_number_transfers WHERE phone_number_id=$1", [m.source.phoneNumberId],
+    )).rows).toEqual(journal);
+  });
+});

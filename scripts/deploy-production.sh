@@ -15,6 +15,8 @@ Usage: bash scripts/deploy-production.sh status|deploy|rollback [OPTIONS]
   --meta-webhook-config PATH     Enable callback verification only; message ingress stays inactive
   --meta-webhook-ingress-config PATH  Enable the approved durable own/partner inbox; no sends
   --meta-workflow-config PATH    Separately enable governed Studio execution and Meta replies
+  --meta-number-transfers        Enforce separately provisioned immutable number-transfer history
+  --native-http-secrets PATH     Owner-only raw action-secret environment file (Compose 2.30+)
   --scoped-activation-policy PATH  Enable independently governed grants using the shared approved catalog
   --managed-meta-config PATH      Enable indexed customer Meta routes using the shared app/pin template
   --meta-onboarding               Separately enable approved customer Embedded Signup
@@ -32,10 +34,11 @@ if [[ "$action" == --help || "$action" == -h ]]; then usage; exit 0; fi
 shift
 env_file="$root/.env.servinexa" version="" confirmation="" review_config="" meta_review_config="" meta_webhook_config="" meta_webhook_ingress_config="" meta_workflow_config=""
 scoped_policy="" managed_meta_config="" meta_onboarding=false
+meta_number_transfers=false native_http_secrets=""
 backup=false dry_run=false public_homepage=false
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --env-file|--version|--confirm-project|--whatsapp-review-config|--meta-review-config|--meta-webhook-config|--meta-webhook-ingress-config|--meta-workflow-config|--scoped-activation-policy|--managed-meta-config)
+    --env-file|--version|--confirm-project|--whatsapp-review-config|--meta-review-config|--meta-webhook-config|--meta-webhook-ingress-config|--meta-workflow-config|--scoped-activation-policy|--managed-meta-config|--native-http-secrets)
       [[ $# -ge 2 && -n "$2" && "$2" != --* ]] || fail "Missing option value."
       case "$1" in
         --env-file) env_file="$2" ;;
@@ -48,10 +51,12 @@ while [[ $# -gt 0 ]]; do
         --meta-workflow-config) meta_workflow_config="$2" ;;
         --scoped-activation-policy) scoped_policy="$2" ;;
         --managed-meta-config) managed_meta_config="$2" ;;
+        --native-http-secrets) native_http_secrets="$2" ;;
       esac
       shift 2 ;;
     --backup-confirmed) backup=true; shift ;;
     --meta-onboarding) meta_onboarding=true; shift ;;
+    --meta-number-transfers) meta_number_transfers=true; shift ;;
     --public-homepage) public_homepage=true; shift ;;
     --dry-run) dry_run=true; shift ;;
     *) fail "Unknown production option." ;;
@@ -155,6 +160,44 @@ if [[ -n "$meta_workflow_config" ]]; then
   export SERVINEXA_META_WORKFLOW_CONFIG_HOST="$meta_workflow_config"
   compose+=(-f "$root/compose.gcp.meta-workflow.yml")
 fi
+if [[ "$meta_number_transfers" == true ]]; then
+  [[ -n "$meta_webhook_ingress_config" ]] || fail "Number transfers require explicit durable shared ingress."
+  compose+=(-f "$root/compose.gcp.meta-number-transfers.yml")
+fi
+if [[ -n "$native_http_secrets" ]]; then
+  [[ -n "$meta_workflow_config" && "$native_http_secrets" == /* ]] ||
+    fail "Native action secrets require a protected absolute file and explicit Meta workflow configuration."
+  protected "$native_http_secrets"
+  compose_version="$(docker compose version --short)"
+  [[ "$compose_version" =~ ^v?([0-9]+)\.([0-9]+)\.([0-9]+)([-+].*)?$ ]] ||
+    fail "Cannot verify Compose raw environment-file support."
+  [[ "${BASH_REMATCH[1]}" -gt 2 ||
+     ( "${BASH_REMATCH[1]}" -eq 2 && "${BASH_REMATCH[2]}" -ge 30 ) ]] ||
+    fail "Native action secrets require Compose 2.30 or later."
+  [[ "$(wc -c < "$native_http_secrets")" -le 65536 ]] ||
+    fail "Native action secret file exceeds its limit."
+  cmp -s "$native_http_secrets" <(LC_ALL=C tr -d '\000-\011\013-\037\177-\377' < "$native_http_secrets") ||
+    fail "Native action secrets require printable ASCII with newline-separated entries."
+  secret_names=" " secret_count=0
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    [[ -n "$line" ]] || continue
+    [[ "$line" =~ ^(SERVINEXA_OPERATION_SECRET_[A-Z][A-Z0-9_]{0,95})=(.+)$ &&
+       "${#line}" -le 8192 ]] ||
+      fail "Native action secrets require bounded explicit operation-secret entries only."
+    secret_name="${BASH_REMATCH[1]}"
+    [[ "$secret_names" != *" $secret_name "* ]] || fail "Duplicate native action secret."
+    while IFS= read -r configured || [[ -n "$configured" ]]; do
+      [[ "${configured%$'\r'}" != "$secret_name="* ]] ||
+        fail "Native action secret conflicts with the production environment."
+    done < "$env_file"
+    secret_names+="$secret_name "
+    secret_count=$((secret_count + 1))
+    [[ "$secret_count" -le 32 ]] || fail "Too many native action secrets."
+  done < "$native_http_secrets"
+  [[ "$secret_count" -gt 0 ]] || fail "Native action secret file is empty."
+  export SERVINEXA_NATIVE_HTTP_SECRETS_HOST="$native_http_secrets"
+  compose+=(-f "$root/compose.gcp.native-http-secrets.yml")
+fi
 if [[ -n "$scoped_policy" ]]; then
   [[ "$scoped_policy" == /* ]] || fail "Select an absolute protected reusable policy catalog."
   protected "$scoped_policy"
@@ -250,6 +293,24 @@ if (selected[3] === 'enabled' && (!supported || !config.scopedActivation))
   throw new Error('Current API authority must be quiesced before selecting a non-enforcing target');
 const pool = new Pool({ ...config.database, max: 1, connectionTimeoutMillis: 3000, statement_timeout: 10000, query_timeout: 10000 });
 try {
+  const transferTable = (await pool.query("SELECT to_regclass('servinexa_meta_number_transfers') transfers")).rows[0].transfers;
+  const hasTransfers = transferTable &&
+    (await pool.query('SELECT 1 FROM servinexa_meta_number_transfers LIMIT 1')).rows.length > 0;
+  const transferRequested = (process.env.SERVINEXA_META_NUMBER_TRANSFERS ?? 'disabled') !== 'disabled' ||
+    Boolean(process.env.SERVINEXA_META_NUMBER_TRANSFERS_APPROVED) || Boolean(config.metaNumberTransfers);
+  const transferUrl = pathToFileURL(resolve('dist/infrastructure/meta-number-transfer.js'));
+  const transferFile = statSync(transferUrl, { throwIfNoEntry: false });
+  if ((hasTransfers || transferRequested) &&
+      (!transferFile?.isFile() || !config.metaNumberTransfers || !config.metaWebhookIngress))
+    throw new Error('Persisted number transfers require an enforcing target image and exact ingress configuration');
+  if (transferFile?.isFile()) {
+    const target = await import(transferUrl.href);
+    if (config.metaNumberTransfers) {
+      await target.verifyMetaNumberTransferSchema(pool, config.executionKey);
+      await new target.PostgresMetaNumberTransfers(pool, config.executionKey, () => Date.now() / 1000)
+        .verifyConfiguration(config.metaWebhookIngress);
+    } else await target.assertMetaNumberTransfersDisabled(pool);
+  }
   if (!config.scopedActivation) {
     const grants = (await pool.query("SELECT to_regclass('servinexa_production_scoped_grants') grants")).rows[0].grants;
     if (grants && (await pool.query('SELECT 1 FROM servinexa_production_scoped_grants LIMIT 1')).rows.length)
