@@ -85,13 +85,28 @@ initialize_deployment_resources() {
   mkdir -m 700 -- "$deployment_lock_directory" || fail "Cannot create private deployment resources."
   umask "$mask"
   deployment_lock_pid=""
+  deployment_supervisor_pid=""
   trap cleanup_deployment_resources EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM
 }
 cleanup_deployment_resources() {
   local result=$? attempt
-  trap - EXIT INT TERM
+  trap - EXIT
+  trap '' INT TERM
+  if [[ -n "${deployment_supervisor_pid:-}" ]]; then
+    if jobs -pr | grep -Fxq "$deployment_supervisor_pid"; then
+      kill -TERM "$deployment_supervisor_pid" 2>/dev/null || true
+    fi
+    for attempt in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+      kill -0 "$deployment_supervisor_pid" 2>/dev/null || break
+      sleep 0.1
+    done
+    if jobs -pr | grep -Fxq "$deployment_supervisor_pid"; then
+      kill -KILL "$deployment_supervisor_pid" 2>/dev/null || true
+    fi
+    wait "$deployment_supervisor_pid" 2>/dev/null || true
+  fi
   if [[ -n "${deployment_lock_pid:-}" ]]; then
     python3 - 3>&3 >/dev/null 2>&1 <<'SERVINEXA_RELEASE_LOCK' || true
 import os
@@ -117,7 +132,7 @@ SERVINEXA_RELEASE_LOCK
   fi
   if [[ -n "${deployment_lock_directory:-}" ]]; then
     rm -f -- "$deployment_lock_directory/input" "$deployment_lock_directory/output" \
-      "$deployment_lock_directory/error" "$deployment_lock_directory/native-http.env"
+      "$deployment_lock_directory/error" "$deployment_lock_directory/native-http.env" "$deployment_lock_directory/captured.output"
     rmdir -- "$deployment_lock_directory"
   fi
   return "$result"
@@ -340,7 +355,7 @@ fi
 supervise_deployment_command() {
   # The Python harness owns stdin; supervised commands must not read from it.
   python3 - "$deployment_lock_pid" "$deployment_lock_directory/output" \
-    "$deployment_backend_pid" "$deployment_lock_nonce" "$@" 3>&3 <<'SERVINEXA_DEPLOYMENT_SUPERVISOR'
+    "$deployment_backend_pid" "$deployment_lock_nonce" "$@" 3>&3 <<'SERVINEXA_DEPLOYMENT_SUPERVISOR' &
 import os
 import re
 import secrets
@@ -424,6 +439,11 @@ finally:
     if child is not None and child.poll() is None:
         stop_command()
 SERVINEXA_DEPLOYMENT_SUPERVISOR
+  deployment_supervisor_pid=$!
+  local result=0
+  wait "$deployment_supervisor_pid" || result=$?
+  deployment_supervisor_pid=""
+  return "$result"
 }
 assert_deployment_lock() {
   if [[ -n "${deployment_lock_pid:-}" ]]; then
@@ -438,6 +458,21 @@ capture() {
   if [[ "$result" == 76 ]]; then
     printf 'ERROR: Production deployment lock lost; inspect privately. No automatic rollback.\n' >&2
   fi
+  return "$result"
+}
+capture_into() {
+  local destination="$1" result=0 mask
+  shift
+  initialize_deployment_resources
+  mask="$(umask)"
+  umask 077
+  : > "$deployment_lock_directory/captured.output"
+  umask "$mask"
+  capture "$@" > "$deployment_lock_directory/captured.output" || result=$?
+  if [[ "$result" == 0 ]]; then
+    printf -v "$destination" '%s' "$(< "$deployment_lock_directory/captured.output")"
+  fi
+  rm -f -- "$deployment_lock_directory/captured.output"
   return "$result"
 }
 run() {
@@ -494,13 +529,13 @@ acquire_deployment_lock() {
 if [[ "$dry_run" == false ]]; then acquire_deployment_lock; fi
 current_authority=unknown
 if [[ "$dry_run" == false ]]; then
-  current_api="$(capture "${compose[@]}" ps -q api)" ||
+  capture_into current_api "${compose[@]}" ps -q api ||
     fail "Cannot inspect the current API authority."
   current_authority=disabled
   if [[ -n "$current_api" ]]; then
     [[ "$current_api" != *$'\n'* ]] || fail "Expected one current API container."
-    current_authority="$(capture docker exec "$current_api" node --input-type=module -e \
-      "import{productionConfig}from'./dist/config/production.js';const c=productionConfig(process.env);process.stdout.write([c.scopedActivation,c.managedMeta,c.metaOnboarding].some(Boolean)?'enabled':'disabled')" 2>/dev/null)" ||
+    capture_into current_authority docker exec "$current_api" node --input-type=module -e \
+      "import{productionConfig}from'./dist/config/production.js';const c=productionConfig(process.env);process.stdout.write([c.scopedActivation,c.managedMeta,c.metaOnboarding].some(Boolean)?'enabled':'disabled')" 2>/dev/null ||
       fail "Cannot inspect the current API authority."
     [[ "$current_authority" == enabled || "$current_authority" == disabled ]] ||
       fail "Invalid current API authority inspection."
@@ -594,7 +629,7 @@ if [[ "$dry_run" == false ]]; then
     deadline=$((SECONDS + 120))
     while true; do
       assert_deployment_lock
-      health="$(capture docker inspect --format '{{.State.Health.Status}}' "$project-$service-1" 2>/dev/null)" || health=unknown
+      capture_into health docker inspect --format '{{.State.Health.Status}}' "$project-$service-1" 2>/dev/null || health=unknown
       assert_deployment_lock
       [[ "$health" != healthy ]] || break
       [[ "$SECONDS" -lt "$deadline" ]] || fail "Application health timed out; no automatic rollback."

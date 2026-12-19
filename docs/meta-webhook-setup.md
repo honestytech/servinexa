@@ -183,7 +183,11 @@ rewriting its immutable original routing or message history. This does not grant
 Production activation or provider approval. Version 1 permits one transfer per
 physical number; chained transfers and reversal are not supported.
 
-After a fresh backup has been demonstrably restored, explicitly provision the
+After a fresh backup has been demonstrably restored, first roll out the qualified
+image using the original configuration while there is no retained transfer
+history. Verify that legacy workers have been retired: their already-resolved
+stock requests lack the new transaction-time authority check. Keep transfer
+enforcement off during this code-only rollout. Then explicitly provision the
 additive schema using `migrate:meta-number-transfer`, with
 `SERVINEXA_META_NUMBER_TRANSFER_SCHEMA_APPROVED` equal to `DEPLOY_ID`. The
 `transfer:meta-number` command separately requires
@@ -195,12 +199,14 @@ binding/version fingerprint, a recorded consent reference with a maximum
 24-hour operational approval window, and minimum remaining inbox headroom.
 It contains no access token.
 
-For a number without a persisted original route, also provide its original
+Every transfer, including an idempotent retry, also requires its original
 approved, protected ingress file through
 `SERVINEXA_META_NUMBER_TRANSFER_SOURCE_INGRESS_FILE`, with
-`SERVINEXA_META_NUMBER_TRANSFER_SOURCE_INGRESS_APPROVED=DEPLOY_ID`. Its exact
-source account and Meta app/slot must match; the destination configuration is
-not proof of original ownership.
+`SERVINEXA_META_NUMBER_TRANSFER_SOURCE_INGRESS_APPROVED=DEPLOY_ID`. The shared
+Meta app secret must remain unchanged; rotating it during cutover is unsupported.
+For a number without a persisted original route, its exact source account and
+Meta app/slot must also match; destination configuration is not proof of original
+ownership.
 Both protected files must be owned by the command's user and reached through
 trusted, non-group/world-writable ancestors without symlink components. Shared
 writable temporary directories are not accepted.

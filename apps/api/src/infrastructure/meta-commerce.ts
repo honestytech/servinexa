@@ -140,8 +140,8 @@ export class MetaCommerce {
       throw new ControlRejected(403, "PROVIDER_RUNTIME_SCOPE_DENIED");
     if ((await client.query("SELECT to_regclass('servinexa_meta_number_transfers') marker")).rows[0].marker &&
       (await client.query(`SELECT 1 FROM servinexa_meta_number_transfers
-        WHERE tenant_id=$1 AND source_application_id=$2 AND source_connection_id=$3 LIMIT 1`,
-      [tenant, application, connection])).rows.length)
+        WHERE tenant_id=$1 AND source_application_id=$2 AND source_connection_id=$3 AND phone_number_id=$4 LIMIT 1`,
+      [tenant, application, connection, configured.phone_number_id])).rows.length)
       throw new ControlRejected(403, "PROVIDER_RUNTIME_SCOPE_DENIED");
   }
   status(

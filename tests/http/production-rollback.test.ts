@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import {
   mkdirSync,
   mkdtempSync,
@@ -21,7 +21,7 @@ afterAll(() => rmSync(directory, { recursive: true, force: true }));
 
 const lockFunctions = [
   "initialize_deployment_resources", "cleanup_deployment_resources", "supervise_deployment_command",
-  "assert_deployment_lock", "capture", "run", "acquire_deployment_lock",
+  "assert_deployment_lock", "capture", "capture_into", "run", "acquire_deployment_lock",
 ].map(name => {
   const found = deploy.match(new RegExp("\\n(" + name + "\\(\\) \\{[\\s\\S]*?\\n\\})"))?.[1];
   if (!found) throw new Error("Missing deployment supervision helper: " + name);
@@ -111,7 +111,7 @@ it.each(["rollout", "health"] as const)("aborts a blocked %s on backend-session 
     root="$FIXTURE_ROOT" database=synthetic POSTGRES_USER=synthetic POSTGRES_DB=synthetic dry_run=false
     acquire_deployment_lock
     printf '%s' "$deployment_lock_directory" > "$FIXTURE_ROOT/resource-path"
-    ${mode === "rollout" ? 'run node "$FIXTURE_BLOCKED"' : 'health="$(capture node "$FIXTURE_BLOCKED")"'}
+    ${mode === "rollout" ? 'run node "$FIXTURE_BLOCKED"' : 'capture_into health node "$FIXTURE_BLOCKED"'}
     printf 'accepted\\nrollback\\n' >> "$FIXTURE_LOCK_TRACE"
   `], {
     encoding: "utf8", timeout: 12000,
@@ -127,6 +127,63 @@ it.each(["rollout", "health"] as const)("aborts a blocked %s on backend-session 
   expect(events.at(-1)).toBe("released");
   expect(existsSync(readFileSync(join(fixture, "resource-path"), "utf8"))).toBe(false);
 }, 15000);
+
+it.each(["rollout", "captured-health"] as const)("cancels owned work and releases the lock on wrapper-only SIGTERM during %s", async mode => {
+  const {fixture, trace, environment} = lockFixture(), blocked = join(fixture, "blocked-signal.cjs");
+  writeFileSync(blocked, `
+    const fs = require('node:fs');
+    fs.writeFileSync(process.env.FIXTURE_ROOT + '/owned-pids', process.pid + ',' + process.ppid);
+    process.on('SIGTERM', () => fs.appendFileSync(process.env.FIXTURE_LOCK_TRACE, 'blocked-command-aborted\\n'));
+    fs.appendFileSync(process.env.FIXTURE_LOCK_TRACE, 'blocked\\n');
+    setInterval(() => {}, 1000);
+  `);
+  const child = spawn("bash", ["-c", `set -euo pipefail
+    ${lockFunctions}
+    fail() { printf '%s\\n' "$1" >&2; exit 1; }
+    root="$FIXTURE_ROOT" database=synthetic POSTGRES_USER=synthetic POSTGRES_DB=synthetic dry_run=false
+    acquire_deployment_lock
+    printf '%s' "$deployment_lock_directory" > "$FIXTURE_ROOT/resource-path"
+    ${mode === "rollout" ? 'run node "$FIXTURE_BLOCKED"' : 'capture_into health node "$FIXTURE_BLOCKED"'}
+    printf 'accepted\\nrollback\\n' >> "$FIXTURE_LOCK_TRACE"
+  `], {env: {...environment, FIXTURE_ROOT: fixture, FIXTURE_BLOCKED: blocked}, stdio: ["ignore", "pipe", "pipe"]});
+  let stderr = "";
+  child.stderr.on("data", bytes => { stderr += String(bytes); });
+  child.stdout.resume();
+  const exited = new Promise<number | null>((resolve, reject) => {
+    child.once("close", resolve);
+    child.once("error", reject);
+  });
+  const deadline = Date.now() + 7000;
+  try {
+    while (!existsSync(trace) || !readFileSync(trace, "utf8").includes("blocked\n")) {
+      if (Date.now() >= deadline || child.exitCode !== null) throw new Error("Owned rollout did not block: " + stderr);
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    const pids = readFileSync(join(fixture, "owned-pids"), "utf8").split(",").map(Number);
+    child.kill("SIGTERM");
+    const code = await Promise.race([exited, new Promise<never>((_, reject) => {
+      setTimeout(() => reject(new Error("Wrapper cancellation was deferred")), 5000).unref();
+    })]);
+    expect(code, stderr).toBe(143);
+    const events = readFileSync(trace, "utf8").trim().split("\n");
+    expect(events).toContain("blocked-command-aborted");
+    expect(events).not.toContain("accepted");
+    expect(events).not.toContain("rollback");
+    expect(events.at(-1)).toBe("released");
+    expect(existsSync(readFileSync(join(fixture, "resource-path"), "utf8"))).toBe(false);
+    for (const pid of pids) expect(() => process.kill(pid, 0)).toThrow();
+    expect(deploy).not.toContain("$(capture ");
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) {
+      for (const pid of existsSync(join(fixture, "owned-pids")) ?
+        readFileSync(join(fixture, "owned-pids"), "utf8").split(",").map(Number) : []) {
+        try { process.kill(pid, "SIGTERM"); } catch { /* Owned fixture already exited. */ }
+      }
+      child.kill("SIGTERM");
+      await exited;
+    }
+  }
+}, 12000);
 
 function invoke(
   environment: Record<string, string> = {},

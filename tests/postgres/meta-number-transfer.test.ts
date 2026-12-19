@@ -58,7 +58,8 @@ describe("deployment-only static Meta number transfer", () => {
     const result: Record<string, unknown> = {};
     for (const table of [
       "servinexa_demo_metadata", "servinexa_meta_webhook_metadata", "servinexa_meta_workflow_metadata",
-      "servinexa_meta_number_transfer_metadata", "servinexa_meta_webhook_accounts", "servinexa_meta_webhook_routes",
+      "servinexa_meta_number_transfer_metadata", "servinexa_meta_number_transfer_guard_metadata",
+      "servinexa_meta_webhook_accounts", "servinexa_meta_webhook_routes",
       "servinexa_meta_webhook_inbox", "studio_versions", "connect_bindings", "connect_channel_sessions",
       "servinexa_meta_workflow_peers", "servinexa_meta_workflow_events", "runtime_conversations", "runtime_turns", "runtime_invocations",
       "servinexa_provider_credentials", "servinexa_production_scoped_grants",
@@ -82,8 +83,8 @@ describe("deployment-only static Meta number transfer", () => {
       [m.source.phoneNumberId],
     )).rows.map(row => row.manifest.destination);
     return {
-      destinationIngress: {appSlot: m.appSlot, appId: m.appId, accounts: [...retained, m.destination]},
-      sourceIngress: {appSlot: m.appSlot, appId: m.appId, accounts: [m.source]},
+      destinationIngress: {appSlot: m.appSlot, appId: m.appId, appSecret: "f".repeat(32), accounts: [...retained, m.destination]},
+      sourceIngress: {appSlot: m.appSlot, appId: m.appId, appSecret: "f".repeat(32), accounts: [m.source]},
     };
   };
   const atomicDenial = async (code: string, value = m, context?: MetaNumberTransferAdmission) => {
@@ -92,6 +93,17 @@ describe("deployment-only static Meta number transfer", () => {
     expect(await mutable()).toEqual(before);
     expect(await immutable()).toEqual(history);
   };
+  const stockConfiguration = (): MetaWorkflowConfiguration => ({schema_version: 1, connections: [{
+    tenant_id: m.source.tenantId, application_id: m.source.applicationId,
+    provider_connection_id: m.source.connectionId, provider_revision: m.source.revision,
+    app_id: m.appId, waba_id: m.source.wabaId, phone_number_id: m.source.phoneNumberId,
+    binding_id: sourceBinding.id, version_id: sourceBinding.version_id!, fingerprint: "a".repeat(64),
+    approval_ref: "owned-static-approval", approved_at: 900, expires_at: 2000,
+    market_id: "owned", eligibility: {country: "CD", sector: "owned", channel: "whatsapp",
+      provider: "meta_cloud", runtime_placement: "managed_gcp", processing_region: "owned"},
+    graph_version: "v27.0", graph_addresses: ["8.8.8.8"], locale: "en", integrations: [], grants: [], secrets: [],
+    commerce: {catalog_id: "12345", accept_order_requests: true, manage_availability: true, presentations: {browse: {type: "catalog"}}},
+  }]});
   const destinationAvailability = async (scope: "app" | "version", state: "paused" | "unpublished", client: Pick<Pool, "query"> = pool) => {
     const app = JSON.parse((await client.query("SELECT document FROM studio_applications WHERE id=$1",
       [m.destination.applicationId])).rows[0].document) as StudioApplication;
@@ -361,6 +373,65 @@ describe("deployment-only static Meta number transfer", () => {
     finally { await wrong.end(); }
     await provisionMetaNumberTransferSchema(pool, key, "meta-number-transfer-additive-v1");
     await verifyMetaNumberTransferSchema(pool, key);
+  });
+  it("additively upgrades a retained v1 fence and prevents truncating its journal or metadata", async () => {
+    await service.transfer(m, await admission());
+    const isolated = await createOwnedRetentionCluster();
+    const legacy = new Pool({connectionString: isolated.schemaDatabaseUrl, max: 2});
+    try {
+      await provisionDeploymentSchema(legacy, deployment, "a".repeat(64));
+      await legacy.query(readFileSync("apps/api/migrations/providers/0001_onboarding.sql", "utf8"));
+      await provisionMetaWebhookSchema(legacy, key, "meta-webhook-ingress-additive-v1");
+      await provisionMetaWorkflowSchema(legacy, key, "meta-studio-workflow-additive-v1");
+      await legacy.query(readFileSync("apps/api/migrations/meta-number-transfer/0001_transfer.sql", "utf8"));
+      const metadata = (await pool.query("SELECT * FROM servinexa_meta_number_transfer_metadata")).rows[0];
+      await legacy.query("INSERT INTO servinexa_meta_number_transfer_metadata VALUES(true,$1,$2)", [metadata.digest, metadata.key_digest]);
+      await legacy.query("INSERT INTO customers VALUES($1,'Owned retained v1 fixture')", [m.source.tenantId]);
+      for (const [table, predicate, parameters] of [
+        ["studio_applications", "id=ANY($1::text[])", [[m.source.applicationId, m.destination.applicationId]]],
+        ["servinexa_provider_connections", "application_id=ANY($1::text[])", [[m.source.applicationId, m.destination.applicationId]]],
+        ["servinexa_meta_number_transfers", "phone_number_id=$1", [m.source.phoneNumberId]],
+      ] as const) {
+        const rows = (await pool.query(`SELECT * FROM ${table} WHERE ${predicate}`, [...parameters])).rows;
+        for (const row of rows)
+          await legacy.query(`INSERT INTO ${table} SELECT * FROM jsonb_populate_record(NULL::${table},$1::jsonb)`, [canonicalJson(row)]);
+      }
+      const before = (await legacy.query("SELECT * FROM servinexa_meta_number_transfers")).rows;
+      const providersBefore = (await legacy.query("SELECT * FROM servinexa_provider_connections ORDER BY id")).rows;
+      await expect(verifyMetaNumberTransferSchema(legacy, key)).rejects.toMatchObject({code: "META_NUMBER_TRANSFER_SCHEMA_NOT_APPROVED"});
+      await provisionMetaNumberTransferSchema(legacy, key, "meta-number-transfer-additive-v1");
+      await provisionMetaNumberTransferSchema(legacy, key, "meta-number-transfer-additive-v1");
+      for (const target of ["servinexa_meta_number_transfers", "servinexa_meta_number_transfer_metadata",
+        "servinexa_meta_number_transfer_guard_metadata",
+        "servinexa_provider_connections CASCADE",
+        "servinexa_meta_number_transfers,servinexa_meta_number_transfer_metadata,servinexa_meta_number_transfer_guard_metadata CASCADE"])
+        await expect(legacy.query("TRUNCATE " + target)).rejects.toThrow("cannot be truncated");
+      expect((await legacy.query("SELECT * FROM servinexa_meta_number_transfers")).rows).toEqual(before);
+      expect((await legacy.query("SELECT * FROM servinexa_provider_connections ORDER BY id")).rows).toEqual(providersBefore);
+      expect((await legacy.query("SELECT * FROM servinexa_meta_number_transfer_metadata")).rows).toEqual([metadata]);
+      await expect(assertMetaNumberTransfersDisabled(legacy)).rejects.toMatchObject({code: "META_NUMBER_TRANSFERS_REQUIRED"});
+      const client = await legacy.connect();
+      try {
+        expect((await new PostgresMetaNumberTransfers(legacy, key, () => now).route(client, asset(), sourceOwner())).owner).toEqual(destinationOwner());
+        await client.query("BEGIN");
+        await client.query("ALTER TABLE servinexa_meta_number_transfers DISABLE TRIGGER servinexa_meta_number_transfers_no_truncate");
+        await expect(verifyMetaNumberTransferSchema(client, key)).rejects.toMatchObject({code: "META_NUMBER_TRANSFER_SCHEMA_NOT_APPROVED"});
+      } finally { await client.query("ROLLBACK"); client.release(); }
+      await verifyMetaNumberTransferSchema(legacy, key);
+    } finally { await legacy.end(); isolated.close(); }
+  });
+  it.each(["history", "zero-history"] as const)("requires unchanged independently approved ingress signing secrets for %s", async kind => {
+    if (kind === "zero-history") await zeroHistorySource();
+    const context = await admission();
+    context.destinationIngress!.appSecret = "e".repeat(32);
+    await atomicDenial("META_NUMBER_TRANSFER_INGRESS_SECRET_CHANGED", m, context);
+  });
+  it("requires original source ingress even with accepted history and never journals its signing secret", async () => {
+    const context = await admission();
+    await atomicDenial("META_NUMBER_TRANSFER_SOURCE_NOT_CONFIGURED", m, {...context, sourceIngress: undefined});
+    await service.transfer(m, context);
+    expect(JSON.stringify((await pool.query("SELECT * FROM servinexa_meta_number_transfers WHERE phone_number_id=$1",
+      [m.source.phoneNumberId])).rows)).not.toContain(context.sourceIngress!.appSecret);
   });
   it.each(["unknown", "attempted", "provider-result", "blocked", "pending-peer", "lease", "unresolved", "prepared"] as const)(
     "atomically refuses %s work", async state => {
@@ -794,17 +865,7 @@ describe("deployment-only static Meta number transfer", () => {
       update: vi.fn(async () => ({state: "unknown" as const})),
       observe: vi.fn(async () => "in stock"),
     };
-    const configuration: MetaWorkflowConfiguration = {schema_version: 1, connections: [{
-      tenant_id: m.source.tenantId, application_id: m.source.applicationId,
-      provider_connection_id: m.source.connectionId, provider_revision: m.source.revision,
-      app_id: m.appId, waba_id: m.source.wabaId, phone_number_id: m.source.phoneNumberId,
-      binding_id: sourceBinding.id, version_id: sourceBinding.version_id!, fingerprint: "a".repeat(64),
-      approval_ref: "owned-static-approval", approved_at: 900, expires_at: 2000,
-      market_id: "owned", eligibility: {country: "CD", sector: "owned", channel: "whatsapp",
-        provider: "meta_cloud", runtime_placement: "managed_gcp", processing_region: "owned"},
-      graph_version: "v27.0", graph_addresses: ["8.8.8.8"], locale: "en", integrations: [], grants: [], secrets: [],
-      commerce: {catalog_id: "12345", accept_order_requests: true, manage_availability: true, presentations: {browse: {type: "catalog"}}},
-    }]};
+    const configuration = stockConfiguration();
     const commerce = new MetaCommerce(pool, configuration, key, async () => {}, () => now, undefined, undefined, {
       run: async (_scope, work) => {
         await new PostgresProviderSecrets(pool, key, () => now).resolve({
@@ -850,6 +911,40 @@ describe("deployment-only static Meta number transfer", () => {
       await blocker.query("ROLLBACK"); blocker.release();
       await Promise.all([stock, cutover]);
     }
+  });
+  it.each(["transferred", "different"] as const)("scopes retired-source stock fencing to the transferred phone: %s", async kind => {
+    await service.transfer(m, await admission());
+    const configuration = stockConfiguration(), configured = configuration.connections[0]!;
+    const approved: ProviderConnection = {
+      ...await provider(), provider_approved: true, expires_at: 10000, revision: m.source.revision + 2,
+      assets: {...sourceProvider.assets, phone_number_id: kind === "transferred" ? m.source.phoneNumberId : "999999999"},
+    };
+    await pool.query("UPDATE servinexa_provider_connections SET document=$4 WHERE tenant_id=$1 AND application_id=$2 AND id=$3",
+      [...accountScope(), approved]);
+    configured.provider_revision = approved.revision;
+    configured.phone_number_id = approved.assets.phone_number_id!;
+    const update = vi.fn(async () => ({state: "accepted" as const}));
+    const commerce = new MetaCommerce(pool, configuration, key, async () => {}, () => now, undefined, undefined, {
+      run: (_scope, work) => work("12345", {update, observe: async () => "in stock"}),
+    });
+    const journal = (await pool.query("SELECT * FROM servinexa_meta_number_transfers ORDER BY phone_number_id")).rows;
+    const result = commerce.availability({
+      actor_id: "owned-developer", tenant_id: m.source.tenantId, role: "admin",
+      development: false, production_allowed: false, session_expires_at: 2000,
+    }, m.source.applicationId, m.source.connectionId, "67890", {
+      request_id: id(), expected_revision: 0, retailer_id: "owned-product",
+      expected_availability: "in stock", availability: "out of stock", confirmProviderCalls: true,
+    });
+    if (kind === "transferred") {
+      await expect(result).rejects.toMatchObject({code: "PROVIDER_RUNTIME_SCOPE_DENIED"});
+      expect(update).not.toHaveBeenCalled();
+      expect((await pool.query("SELECT 1 FROM servinexa_meta_stock_operations WHERE connection_id=$1",
+        [m.source.connectionId])).rows).toEqual([]);
+    } else {
+      expect(await result).toMatchObject({state: "accepted"});
+      expect(update).toHaveBeenCalledOnce();
+    }
+    expect((await pool.query("SELECT * FROM servinexa_meta_number_transfers ORDER BY phone_number_id")).rows).toEqual(journal);
   });
   it("admits the hundredth retained route but atomically refuses a hundred-and-first phone", async () => {
     let count = (await pool.query("SELECT count(*)::integer count FROM servinexa_meta_number_transfers")).rows[0].count as number;
