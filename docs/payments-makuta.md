@@ -316,9 +316,13 @@ authenticated keyset cursors. While visible, Studio refreshes unresolved history
 every ten seconds for at most twelve automatic cycles per app session or
 explicitly confirmed new test, then displays a paused notice. Failed reads count
 toward that limit. Manual refresh and returning to the panel do not reset it;
-manual history/original-request reads remain available. This UI limit does not
-cancel payments, alter their status or change the independent server-side
-confirmation/recovery policy. History reads do not issue provider verification requests.
+manual history/original-request reads remain available. Manual history refresh
+looks up one outstanding request by ID on its owning connection in the same fair
+rotation before loading the selected connection's latest page, so off-page and
+other-connection receipts remain recoverable after automatic refresh pauses.
+This UI limit does not cancel payments, alter their status or change the
+independent server-side confirmation/recovery policy. History reads do not issue
+provider verification requests.
 An optional validated `request_id` filter performs an indexed, read-only lookup
 within that same tenant/app/connection, without a cursor. This lets a lost-create
 response hand off automatically to its exact durable record even after newer

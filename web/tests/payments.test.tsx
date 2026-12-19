@@ -463,6 +463,129 @@ describe("customer UAT payments", () => {
       }
     },
   );
+  it.each(["older page", "another connection"])(
+    "manually rotates off-page tracked receipts from %s after the cap without rearming automatic refresh",
+    async (location) => {
+      vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+      try {
+        const other = {
+          ...connection,
+          id: "d".repeat(32),
+          name: "Another approved account",
+        };
+        const records = ["first", "second"].map((name, index) => ({
+          ...payment,
+          id: String(index).repeat(32),
+          request_id: `${name}-request`,
+          business_reference: `${name}-tracked-order`,
+          state: "pending" as const,
+        }));
+        const { client, request } = fixture({
+          connections: [connection, other],
+        });
+        const normal = request.getMockImplementation()!;
+        let initial = true;
+        let paid = false;
+        const lookups: string[] = [];
+        request.mockImplementation((path, body) => {
+          if (path.endsWith("/status")) return normal(path, body);
+          if (path.includes("?request_id=")) {
+            const requestId = path.split("?request_id=")[1]!;
+            expect(path).toContain(`/connections/${connection.id}/`);
+            lookups.push(requestId);
+            return Promise.resolve({
+              items: [
+                {
+                  ...records.find((record) => record.request_id === requestId)!,
+                  state: paid ? "paid" : "pending",
+                },
+              ],
+              total: 1,
+              next_cursor: null,
+            });
+          }
+          const items = initial ? records : [];
+          initial = false;
+          return Promise.resolve({
+            items,
+            total: items.length,
+            next_cursor: null,
+          });
+        });
+        const view = render(
+          <Payments client={client} appId="test-app" admin active />,
+        );
+        await act(async () => {});
+        if (location === "another connection")
+          await act(async () => {
+            fireEvent.change(screen.getByLabelText("UAT payment connection"), {
+              target: { value: other.id },
+            });
+          });
+        for (let index = 0; index < 12; ++index)
+          await act(async () => {
+            vi.advanceTimersByTime(10_000);
+          });
+        expect(lookups).toEqual(
+          Array.from(
+            { length: 12 },
+            (_, index) => records[index % 2]!.request_id,
+          ),
+        );
+        expect(
+          screen.getByText(
+            "Automatic history refresh is paused. Use Refresh history to load the latest recorded status.",
+          ),
+        ).toBeVisible();
+        paid = true;
+        const refresh = () =>
+          fireEvent.click(
+            screen.getByRole("button", {
+              name: "Refresh history (no provider call)",
+            }),
+          );
+        await act(async () => {
+          refresh();
+        });
+        expect(lookups).toHaveLength(13);
+        expect(lookups[12]).toBe(records[0]!.request_id);
+        expect(
+          within(
+            screen.getByRole("article", {
+              name: `UAT payment ${records[0]!.business_reference}`,
+            }),
+          ).getByText("Paid (UAT only)"),
+        ).toBeVisible();
+        expect(
+          within(
+            screen.getByRole("article", {
+              name: `UAT payment ${records[1]!.business_reference}`,
+            }),
+          ).getByText("Pending", { exact: true }),
+        ).toBeVisible();
+        await act(async () => {
+          vi.advanceTimersByTime(600_000);
+        });
+        expect(lookups).toHaveLength(13);
+        await act(async () => {
+          refresh();
+        });
+        expect(lookups).toHaveLength(14);
+        expect(lookups[13]).toBe(records[1]!.request_id);
+        expect(
+          within(
+            screen.getByRole("article", {
+              name: `UAT payment ${records[1]!.business_reference}`,
+            }),
+          ).getByText("Paid (UAT only)"),
+        ).toBeVisible();
+        expect(posts(request)).toHaveLength(0);
+        view.unmount();
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
   it("restarts only a bounded refresh budget after a new explicitly confirmed test, without resending it", async () => {
     vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
     try {

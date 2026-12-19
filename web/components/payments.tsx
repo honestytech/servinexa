@@ -626,7 +626,17 @@ function PaymentSession({
     originalRequest?: string,
   ) {
     if ((!afterMutation && (loading || busy)) || !paymentPath) return;
-    await readHistory(cursor, afterMutation, originalRequest);
+    const target =
+      !cursor && !afterMutation && !originalRequest
+        ? outstanding[pollPosition.current % outstanding.length]
+        : undefined;
+    if (target) ++pollPosition.current;
+    await readHistory(
+      cursor,
+      afterMutation,
+      originalRequest ?? target?.requestId,
+      target?.connectionId,
+    );
   }
 
   async function copy(value: string) {
