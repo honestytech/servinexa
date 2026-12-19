@@ -212,6 +212,7 @@ function PaymentSession({
   const [statusError, setStatusError] = useState(false);
   const [policyStale, setPolicyStale] = useState(false);
   const [historyError, setHistoryError] = useState(false);
+  const [recoveryError, setRecoveryError] = useState(false);
   const [loading, setLoading] = useState(false);
   const [automaticRefreshes, setAutomaticRefreshes] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -314,14 +315,26 @@ function PaymentSession({
       if (replacePage) setPage(undefined);
       setLoading(true);
       setHistoryError(false);
+      setRecoveryError(false);
       try {
-        await boundedRequest(controller, 8_000, async () => {
-          if (originalRequest) {
-            const recovery = await client.request<PaymentPage>(
-              `${path}/connections/${encodeURIComponent(originalConnection)}/payments?request_id=${encodeURIComponent(originalRequest)}`,
-              undefined,
-              "GET",
-              controller.signal,
+        if (originalRequest) {
+          const recoveryController = new AbortController();
+          const abortRecovery = () =>
+            recoveryController.abort(controller.signal.reason);
+          controller.signal.addEventListener("abort", abortRecovery, {
+            once: true,
+          });
+          try {
+            const recovery = await boundedRequest(
+              recoveryController,
+              8_000,
+              () =>
+                client.request<PaymentPage>(
+                  `${path}/connections/${encodeURIComponent(originalConnection)}/payments?request_id=${encodeURIComponent(originalRequest)}`,
+                  undefined,
+                  "GET",
+                  recoveryController.signal,
+                ),
             );
             if (
               current !== historyGeneration.current ||
@@ -335,7 +348,19 @@ function PaymentSession({
                 payment.connection_id === originalConnection,
             );
             if (found) rememberRecord(originalRequest, found);
+          } catch {
+            if (
+              current !== historyGeneration.current ||
+              controller.signal.aborted ||
+              !visibleRef.current
+            )
+              return;
+            setRecoveryError(true);
+          } finally {
+            controller.signal.removeEventListener("abort", abortRecovery);
           }
+        }
+        await boundedRequest(controller, 8_000, async () => {
           const next = await client.request<PaymentPage>(
             paymentPath +
               (cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""),
@@ -487,6 +512,7 @@ function PaymentSession({
     setOlder(false);
     historyCursor.current = undefined;
     setHistoryError(false);
+    setRecoveryError(false);
   }, [client, paymentPath]);
 
   useEffect(() => {
@@ -1547,6 +1573,14 @@ function PaymentSession({
                       "Chargement de l’historique des paiements…",
                     )}
                   </p>
+                )}
+                {recoveryError && (
+                  <MessageBar intent="warning" role="status">
+                    {text(
+                      "A tracked request could not be refreshed. Existing receipts and request IDs are retained. Refresh history to retry without a provider call.",
+                      "Une demande suivie n’a pas pu être actualisée. Les reçus et identifiants de demande existants sont conservés. Actualisez l’historique pour réessayer sans appel au prestataire.",
+                    )}
+                  </MessageBar>
                 )}
                 {historyError && (
                   <MessageBar intent="error" role="status">

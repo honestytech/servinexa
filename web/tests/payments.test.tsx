@@ -586,6 +586,97 @@ describe("customer UAT payments", () => {
       }
     },
   );
+  it.each(["rejected", "stalled"])(
+    "loads available history after a %s tracked-receipt lookup without losing the receipt or restarting automatic refresh",
+    async (failure) => {
+      vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+      try {
+        const receipt = {
+          ...payment,
+          request_id: "tracked-request",
+          state: "pending" as const,
+        };
+        const fresh = {
+          ...payment,
+          id: "f".repeat(32),
+          business_reference: "Fresh selected history",
+          state: "paid" as const,
+        };
+        const { client, request } = fixture();
+        const normal = request.getMockImplementation()!;
+        let failing = false;
+        let reads = 0;
+        request.mockImplementation((path, body) => {
+          if (path.endsWith("/status")) return normal(path, body);
+          if (path.includes("?request_id=")) {
+            if (failing)
+              return failure === "rejected"
+                ? Promise.reject(new Error("synthetic lookup unavailable"))
+                : new Promise<never>(() => {});
+            return Promise.resolve({
+              items: [receipt],
+              total: 1,
+              next_cursor: null,
+            });
+          }
+          const items = ++reads === 1 ? [receipt] : failing ? [fresh] : [];
+          return Promise.resolve({
+            items,
+            total: items.length,
+            next_cursor: null,
+          });
+        });
+        const view = render(
+          <Payments client={client} appId="test-app" admin active />,
+        );
+        await act(async () => {});
+        for (let index = 0; index < 12; ++index)
+          await act(async () => {
+            vi.advanceTimersByTime(10_000);
+          });
+        expect(reads).toBe(13);
+        failing = true;
+        await act(async () => {
+          fireEvent.click(
+            screen.getByRole("button", {
+              name: "Refresh history (no provider call)",
+            }),
+          );
+        });
+        if (failure === "stalled")
+          await act(async () => {
+            vi.advanceTimersByTime(8_000);
+          });
+        expect(reads).toBe(14);
+        expect(
+          screen.getByRole("article", {
+            name: "UAT payment Fresh selected history",
+          }),
+        ).toBeVisible();
+        expect(
+          within(
+            screen.getByRole("article", {
+              name: `UAT payment ${receipt.business_reference}`,
+            }),
+          ).getByText("Pending", { exact: true }),
+        ).toBeVisible();
+        expect(
+          screen.getByText(
+            "A tracked request could not be refreshed. Existing receipts and request IDs are retained. Refresh history to retry without a provider call.",
+          ),
+        ).toBeVisible();
+        expect(screen.queryByText(/^History unavailable/)).toBeNull();
+        await act(async () => {
+          vi.advanceTimersByTime(600_000);
+        });
+        expect(reads).toBe(14);
+        expect(posts(request)).toHaveLength(0);
+        view.unmount();
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
   it("restarts only a bounded refresh budget after a new explicitly confirmed test, without resending it", async () => {
     vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
     try {
@@ -1843,7 +1934,7 @@ describe("customer UAT payments", () => {
       });
       await waitFor(() => expect(stop).toBeEnabled());
       if (recovery === "offline")
-        await screen.findByText(/History unavailable/);
+        await screen.findByText(/A tracked request could not be refreshed/);
       fireEvent.click(stop);
       const dialog = screen.getByRole("dialog");
       expect(
@@ -2029,7 +2120,10 @@ describe("customer UAT payments", () => {
         });
         expect(recoverySignal!.aborted).toBe(true);
         expect(screen.queryByText("Loading payment history…")).toBeNull();
-        expect(screen.getByText(/History unavailable/)).toBeInTheDocument();
+        expect(
+          screen.getByText(/A tracked request could not be refreshed/),
+        ).toBeInTheDocument();
+        expect(screen.queryByText(/History unavailable/)).toBeNull();
         await act(async () => {
           stranded.resolve({ ...payment, state: "paid" });
           vi.advanceTimersByTime(60_000);

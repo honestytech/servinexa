@@ -320,6 +320,10 @@ manual history/original-request reads remain available. Manual history refresh
 looks up one outstanding request by ID on its owning connection in the same fair
 rotation before loading the selected connection's latest page, so off-page and
 other-connection receipts remain recoverable after automatic refresh pauses.
+Lookup failures retain the tracked receipt and show a separate localized warning
+without preventing the selected history page from loading. Lookup and page reads
+have independent eight-second deadlines; hiding or changing scope cancels the
+active read and prevents the next stage.
 This UI limit does not cancel payments, alter their status or change the
 independent server-side confirmation/recovery policy. History reads do not issue
 provider verification requests.

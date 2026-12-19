@@ -419,7 +419,9 @@ for (const recovery of ["empty", "offline"] as const) {
       .getByRole("button", { name: "Confirm UAT payment", exact: true })
       .click();
     if (recovery === "offline")
-      await expect(panel.getByText(/History unavailable/)).toBeVisible();
+      await expect(
+        panel.getByText(/A tracked request could not be refreshed/),
+      ).toBeVisible();
     await panel
       .getByRole("button", { name: "Stop tracking this request", exact: true })
       .click();
@@ -706,7 +708,9 @@ test("automatic history refresh pauses after twelve cycles with accessible manua
   page,
 }) => {
   await page.clock.install();
-  const { panel, writes, paymentReads } = await open(page);
+  const { panel, writes, paymentReads } = await open(page, "admin", "sandbox", {
+    request_id: "synthetic-tracked-request",
+  });
   const manual = panel.getByRole("button", {
     name: "Refresh history (no provider call)",
     exact: true,
@@ -715,7 +719,9 @@ test("automatic history refresh pauses after twelve cycles with accessible manua
   const initialReads = paymentReads.length;
   for (let index = 0; index < 12; ++index) {
     await page.clock.fastForward(10_000);
-    await expect.poll(() => paymentReads.length).toBe(initialReads + index + 1);
+    await expect
+      .poll(() => paymentReads.length)
+      .toBe(initialReads + (index + 1) * 2);
     await expect(manual).toBeEnabled();
   }
   await expect(
@@ -725,12 +731,31 @@ test("automatic history refresh pauses after twelve cycles with accessible manua
   ).toBeVisible();
   await audit(page, panel);
   await page.clock.fastForward(600_000);
-  expect(paymentReads).toHaveLength(initialReads + 12);
+  expect(paymentReads).toHaveLength(initialReads + 24);
   await manual.click();
-  await expect.poll(() => paymentReads.length).toBe(initialReads + 13);
+  await expect.poll(() => paymentReads.length).toBe(initialReads + 26);
   await expect(manual).toBeEnabled();
   await page.clock.fastForward(600_000);
-  expect(paymentReads).toHaveLength(initialReads + 13);
+  expect(paymentReads).toHaveLength(initialReads + 26);
+  await page.route(
+    controlApiRoute("payments/apps/*/connections/*/payments*"),
+    async (route) => {
+      const url = new URL(route.request().url());
+      if (!url.searchParams.has("request_id")) return route.fallback();
+      paymentReads.push(url.pathname);
+      await route.fulfill({
+        status: 503,
+        json: { error: "SYNTHETIC_LOOKUP_UNAVAILABLE" },
+      });
+    },
+  );
+  await manual.click();
+  await expect.poll(() => paymentReads.length).toBe(initialReads + 28);
+  await expect(manual).toBeEnabled();
+  await expect(
+    panel.getByText(/A tracked request could not be refreshed/),
+  ).toBeVisible();
+  await audit(page, panel);
   await page
     .getByRole("button", {
       name: "Français — Passer l’interface en français",
@@ -748,9 +773,12 @@ test("automatic history refresh pauses after twelve cycles with accessible manua
       exact: true,
     }),
   ).toBeEnabled();
+  await expect(
+    panel.getByText(/Une demande suivie n’a pas pu être actualisée/),
+  ).toBeVisible();
   await audit(page, panel);
   await page.clock.fastForward(600_000);
-  expect(paymentReads).toHaveLength(initialReads + 13);
+  expect(paymentReads).toHaveLength(initialReads + 28);
   expect(writes).toEqual([]);
 });
 
