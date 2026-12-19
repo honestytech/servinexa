@@ -11,20 +11,29 @@ existing Studio control plane, using that application's current base version.
 This handoff does not add a file-upload button to Studio, save a server-side
 draft, publish a version, or bind a WhatsApp account.
 
-The seven `rent.tenant.*` operations now have a bundled server-side adapter
+The seven `rent.tenant.*` operations use generic, protected HTTP bindings
 and governed, explicit Sandbox operation tests. See
 [configuration and integration gates](../docs/rent-tenant-integration.md).
-The standalone rent-service `integrations/servinexa/tenant-api.ts` remains the
-read-only reference, not a production module dependency.
-The workflow uses `invitation_code`; the adapter translates that to
-rent-service's existing `invitation_token` HTTP body field. Do not put an actual
-invitation or service credential into this public document.
+The current verified-phone profile follows the exact provider-owned normalized
+contract in `rent-service.tenant-http.json`, pinned to rent-service commit
+`bc35fb3b7cb3ea4d37441f1da8a70c87ff6315d7`. Enrollment sends
+`invitation_code` unchanged; no rental normalization happens in Servinexa.
+Do not put an actual invitation or service credential into this public document.
+
+Only the opt-in `legacy_raw_api` compatibility adapter translates
+`invitation_code` to the older raw API's `invitation_token`. The earlier
+signed-subject compatibility profile uses an opaque admission subject and
+request proofs. Neither is the current verified-phone profile or its fallback.
+Provider reference code remains test-only, not a production module dependency.
 
 Real requests use Servinexa's approved scoped HTTP transport, protected server
 configuration and durable execution controls. An operator must configure these
-and approve verified channel admission before calls are possible. Supply
-the opaque rental subject only from trusted channel admission, never from menu
-inputs or a user-entered phone number. Redact invitation values from ingress,
+and approve verified channel admission before calls are possible. The current
+profile sets `X-Rent-Tenant-Subject` server-side from the authenticated channel's
+canonical E.164 phone, never menu inputs, workflow variables or caller headers.
+It uses the existing tenant-only HTTPS bearer without an outgoing JWT/proof.
+Enrollment confirmation comes only from the verified renter confirmation event.
+Redact invitation values from ingress,
 execution journals and logs. A read must always recheck active rental access.
 The schema 1.3 draft does not initiate payments or process provider callbacks.
 The dialing phone remains USSD/mock-only; the separate Real API workflow test

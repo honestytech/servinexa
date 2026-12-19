@@ -107,7 +107,31 @@ export class MetaWorkflowWorker {
         tenantId: account.tenantId, applicationId: account.applicationId,
         connectionId: account.connectionId,
       }, client);
-    if (item && !this.protectedInputs(item))
+    const dropped = () => ({
+      payload: canonicalJson({
+        protected_input_dropped: "META_WORKFLOW_INPUT_NOT_QUEUEABLE",
+        submitted_prices_digest: this.protection.identify(
+          "webhook-ingress.submitted-prices.v1", canonicalJson(source.event.submittedPrices ?? null)),
+      }),
+      quarantine: true,
+    });
+    if (source.event.kind === "unsupported" || !item) return dropped();
+    if (source.event.kind === "status") return payload;
+    if (item.provider_revision !== account.revision ||
+      source.receivedAt < item.approved_at || source.receivedAt >= item.expires_at)
+      return dropped();
+    if (this.protectedInputs(item)) {
+      const event = object(object(parseJson(source.event.record)).event);
+      if (event.type !== "text" && !(event.type === "order" && item.commerce?.accept_order_requests))
+        return dropped();
+    }
+    try {
+      this.options.runtime.executionFence(item);
+    } catch (error) {
+      if (isStaticMetaExecutionProofDenial(error)) return dropped();
+      throw error;
+    }
+    if (!this.protectedInputs(item))
       return payload;
     const purpose = "meta.workflow.input.v1:" + canonicalJson([
       this.options.ingress.appSlot, account.tenantId, account.applicationId, account.connectionId, source.eventKey,

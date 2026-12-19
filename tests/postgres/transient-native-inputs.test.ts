@@ -357,7 +357,7 @@ describe("owned PostgreSQL non-retaining native transport snapshots", () => {
       .rejects.toMatchObject({ code: "META_REPLAY_CONFLICT" });
     expect(await fixture.read()).toEqual(row);
   });
-  it("protects the first durable Meta INSERT when a fixed protected connection's revision has changed", async () => {
+  it("drops the original body without allocating a RAM key when a fixed protected connection's revision has changed", async () => {
     const fixture = await metaFixture();
     fixture.config.accounts[0]!.revision = 2;
     await pool.query(
@@ -370,8 +370,8 @@ describe("owned PostgreSQL non-retaining native transport snapshots", () => {
     await service.receive(metaWebhookSignature(fixture.config, body), body);
     const row = await fixture.read(), stored = fixture.unpack(row);
     expect(JSON.stringify(stored)).not.toContain(invitation);
-    expect(transient.open(fixture.inputPurpose(row.event_key), stored.protected_input)).toContain(invitation);
-    transient.retire(fixture.inputPurpose(row.event_key));
+    expect(stored).toMatchObject({ protected_input_dropped: "META_WORKFLOW_INPUT_NOT_QUEUEABLE" });
+    expect(stored).not.toHaveProperty("protected_input");
   });
   it.each(["unknown connection", "managed lookup miss"])("never persists durable-key-only plaintext for an %s", async (lookup) => {
     const fixture = await metaFixture(false);
@@ -390,7 +390,8 @@ describe("owned PostgreSQL non-retaining native transport snapshots", () => {
     await service.receive(metaWebhookSignature(fixture.config, body), body);
     const row = await fixture.read(), stored = fixture.unpack(row);
     expect(JSON.stringify(stored)).not.toContain(invitation);
-    expect(transient.open(fixture.inputPurpose(row.event_key), stored.protected_input)).toContain(invitation);
+    expect(stored).toMatchObject({ protected_input_dropped: "META_WORKFLOW_INPUT_NOT_QUEUEABLE" });
+    expect(stored).not.toHaveProperty("protected_input");
     if (lookup === "managed lookup miss") expect(connection).toHaveBeenCalledOnce();
     transient.retire(fixture.inputPurpose(row.event_key));
   });
@@ -439,5 +440,40 @@ describe("owned PostgreSQL non-retaining native transport snapshots", () => {
       expect(saturated.turn).not.toHaveBeenCalled();
       expect(await saturated.read()).toEqual(dropped);
     } finally { transient.retire(occupied); }
+  });
+  it("does not reserve transient slots for status, unsupported or unknown-connection events ahead of a legitimate private message", async () => {
+    transient = new TransientInputProtection({ tenantEntries: 2 });
+    const fixture = await metaFixture();
+    const receive = (body: Buffer) => fixture.ingress.receive(metaWebhookSignature(fixture.config, body), body);
+    await receive(metaWebhookBody(fixture.config.accounts, { id: "wamid.synthetic.status", status: "sent" }));
+    const unsupported = JSON.parse(metaWebhookBody(fixture.config.accounts).toString());
+    const value = unsupported.entry[0].changes[0].value;
+    delete value.messages;
+    value.errors = [{ code: 123, message: invitation }];
+    await receive(Buffer.from(JSON.stringify(unsupported)));
+    const image = JSON.parse(metaWebhookBody(fixture.config.accounts, { id: "wamid.synthetic.image" }).toString());
+    const imageMessage = image.entry[0].changes[0].value.messages[0];
+    delete imageMessage.text;
+    imageMessage.type = "image";
+    imageMessage.image = { caption: invitation, id: "synthetic-image" };
+    await receive(Buffer.from(JSON.stringify(image)));
+    fixture.runtime.connections.splice(0);
+    await receive(metaWebhookBody(fixture.config.accounts, { id: "wamid.synthetic.unknown", text: invitation }));
+    fixture.runtime.connections.push(fixture.item);
+    await receive(metaWebhookBody(fixture.config.accounts, { id: "wamid.synthetic.legitimate", text: invitation }));
+    const rows = (await pool.query<{event_key: string; payload: string; kind: string; state: string}>(
+      "SELECT event_key,payload,kind,state FROM servinexa_meta_webhook_inbox WHERE connection_id=$1",
+      [fixture.item.provider_connection_id],
+    )).rows;
+    expect(rows).toHaveLength(5);
+    expect(rows.filter((row) => "protected_input" in fixture.unpack(row))).toHaveLength(1);
+    expect(rows.filter((row) => row.state === "quarantined")).toHaveLength(3);
+    for (const row of rows.filter((row) => row.state === "quarantined")) {
+      expect(JSON.stringify(fixture.unpack(row))).not.toContain(invitation);
+      expect(fixture.unpack(row)).not.toHaveProperty("protected_input");
+    }
+    expect(fixture.turn).not.toHaveBeenCalled();
+    expect(await fixture.worker.runOnce()).toMatchObject({ processed: 1, accepted: 1 });
+    expect(fixture.turn).toHaveBeenCalledOnce();
   });
 });

@@ -47,6 +47,11 @@ RAM-only encryption keys before their first durable insert. Success, rejection,
 cancellation, thrown failures and expiry retire recovery authority; a restart
 cannot recover the keys. Ordinary durable encryption is not sufficient for this
 boundary because historical ciphertext must not remain recoverable.
+Failure after journal commitment but before the channel checkpoint also retires
+the private generation. A fresh authenticated redelivery cannot reopen the
+invitation from that journal; ordinary nonprivate interrupted turns retain their
+existing recovery behavior. Rejected stale messages do not retire an accepted
+in-flight turn.
 Authorized operator inspection returns safe session metadata and
 `inspection: "protected_session"`, not private Runtime state.
 An uncertain enrollment remains fenced; only separately authorized discovery

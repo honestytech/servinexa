@@ -36,6 +36,7 @@ import {
   type PreparedChannelTurn,
   type VerifiedChannelIdentity,
   persistedChannelTurn,
+  privateChannelRuntime,
   restoredChannelTurn,
 } from "./channel-execution.js";
 import type {
@@ -1174,142 +1175,157 @@ export class CanonicalChannels {
           reject(409, "STALE_INTERACTION");
         if (!current) await save(session);
         const runtime = this.#runtime(
-          session, principal, nativeUser ? "+" + nativeUser : undefined,
-        );
-        const view = await openChannelView(
-          runtime,
-          actor,
-          session.simulation,
-        );
-        const verifyingPhone =
-          session.phone_verification &&
-          ["phone", "code"].includes(session.phone_verification.step);
-        let phoneInput =
-          verifyingPhone && input?.type === "text" ? input.text : undefined;
-        let normalized = input;
-        if (
-          channel === "whatsapp" &&
-          input?.type === "selection" &&
-          view.outcome.interaction.type === "confirmation" &&
-          ["confirm", "decline"].includes(input.choice_id)
-        )
-          normalized = {
-            type: "confirmation",
-            confirmed: input.choice_id === "confirm",
-          };
-        if (
-          channel === "whatsapp" &&
-          input?.type === "text" &&
-          view.outcome.interaction.type === "menu"
-        ) {
-          const index = /^[1-9][0-9]*$/.test(input.text)
-            ? Number(input.text) - 1
-            : -1;
-          const choices = view.outcome.interaction.choices;
-          const reserved = choices.find(
-            (item) => item.id === input.text && isNavigationChoice(item),
-          );
-          const choice = reserved
-            ? reserved
-            : choices.every((item) => /^[0-9]+$/.test(item.id))
-              ? choices.find((item) => item.id === input.text)
-              : choices[index];
-          normalized = {
-            type: "selection",
-            choice_id: choice?.enabled ? choice.id : "invalid_input",
-          };
-        }
-        if (
-          channel === "whatsapp" &&
-          normalized?.type === "confirmation" &&
-          replyTo !==
-            this.options.identify(
-              "channel.outbound",
-              id + ":" + session.last_sequence,
-            )
-        )
-          reject(409, "STALE_INTERACTION");
-        if (!session.prepared) {
-          session.prepared = persistedChannelTurn(runtime, {
-            ...(verifyingPhone
-              ? { revision: view.revision }
-              : prepare(
-                  normalized,
-                  view.outcome.interaction,
-                  view.revision,
-                  view.outcome.state.pending?.request.input_digest,
-                )),
-            message_id: messageId,
-            digest: receipt.digest,
-            sequence,
-          });
-          await save(session);
-        }
-        const result = await executeChannelTurn(
-          runtime,
-          actor,
-          session.simulation,
-          restoredChannelTurn(session.prepared, input?.type === "text" ? input.text : undefined),
-          this.options.identify("channel.turn", id + ":" + messageId),
-          async (pending) => {
-            if (session.phone_authenticated && !real) return true;
-            if (!this.options.phoneVerification) {
-              if (real || (this.options.production && !session.sandbox))
-                reject(503, "PHONE_VERIFICATION_UNAVAILABLE");
-              return true;
-            }
-            const request = pending.outcome.state.pending?.request;
-            if (!request) return reject(409, "NO_PENDING_INVOCATION");
-            const result = await this.options.phoneVerification.require(
-              {
-                tenant: session.tenant_id,
-                application: real
-                  ? session.sandbox!.application_id
-                  : session.application_id,
-                binding: session.binding.id,
-                conversation: session.id,
-                mock: !real && (!this.options.production || !!session.sandbox),
-              },
-              request,
-              session.phone_verification,
-              phoneInput,
-              async (state) => {
-                session.phone_verification = state;
-                await save(session);
-              },
-            );
-            phoneInput = undefined;
-            return result.allowed;
-          },
-        );
-        session.last_sequence = sequence;
-        session.last_inbound_at = inboundAt ?? now;
-        session.last = this.#snapshot(
           session,
-          result.view.outcome.interaction,
-          result.invalid,
+          principal,
+          nativeUser ? "+" + nativeUser : undefined,
         );
-        if (channel === "whatsapp") {
-          const outboundId = this.options.identify(
-            "channel.outbound",
-            id + ":" + sequence,
+        let attempted = false;
+        try {
+          const view = await openChannelView(
+            runtime,
+            actor,
+            session.simulation,
           );
-          session.outbound[outboundId] = {
-            id: outboundId,
-            sequence,
-            message: renderWhatsApp(session.last),
-            status: "queued",
-          };
+          const verifyingPhone =
+            session.phone_verification &&
+            ["phone", "code"].includes(session.phone_verification.step);
+          let phoneInput =
+            verifyingPhone && input?.type === "text" ? input.text : undefined;
+          let normalized = input;
+          if (
+            channel === "whatsapp" &&
+            input?.type === "selection" &&
+            view.outcome.interaction.type === "confirmation" &&
+            ["confirm", "decline"].includes(input.choice_id)
+          )
+            normalized = {
+              type: "confirmation",
+              confirmed: input.choice_id === "confirm",
+            };
+          if (
+            channel === "whatsapp" &&
+            input?.type === "text" &&
+            view.outcome.interaction.type === "menu"
+          ) {
+            const index = /^[1-9][0-9]*$/.test(input.text)
+              ? Number(input.text) - 1
+              : -1;
+            const choices = view.outcome.interaction.choices;
+            const reserved = choices.find(
+              (item) => item.id === input.text && isNavigationChoice(item),
+            );
+            const choice = reserved
+              ? reserved
+              : choices.every((item) => /^[0-9]+$/.test(item.id))
+                ? choices.find((item) => item.id === input.text)
+                : choices[index];
+            normalized = {
+              type: "selection",
+              choice_id: choice?.enabled ? choice.id : "invalid_input",
+            };
+          }
+          if (
+            channel === "whatsapp" &&
+            normalized?.type === "confirmation" &&
+            replyTo !==
+              this.options.identify(
+                "channel.outbound",
+                id + ":" + session.last_sequence,
+              )
+          )
+            reject(409, "STALE_INTERACTION");
+          if (!session.prepared) {
+            session.prepared = persistedChannelTurn(runtime, {
+              ...(verifyingPhone
+                ? { revision: view.revision }
+                : prepare(
+                    normalized,
+                    view.outcome.interaction,
+                    view.revision,
+                    view.outcome.state.pending?.request.input_digest,
+                  )),
+              message_id: messageId,
+              digest: receipt.digest,
+              sequence,
+            });
+            attempted = true;
+            await save(session);
+          }
+          attempted = true;
+          const result = await executeChannelTurn(
+            runtime,
+            actor,
+            session.simulation,
+            restoredChannelTurn(
+              session.prepared,
+              input?.type === "text" ? input.text : undefined,
+            ),
+            this.options.identify("channel.turn", id + ":" + messageId),
+            async (pending) => {
+              if (session.phone_authenticated && !real) return true;
+              if (!this.options.phoneVerification) {
+                if (real || (this.options.production && !session.sandbox))
+                  reject(503, "PHONE_VERIFICATION_UNAVAILABLE");
+                return true;
+              }
+              const request = pending.outcome.state.pending?.request;
+              if (!request) return reject(409, "NO_PENDING_INVOCATION");
+              const result = await this.options.phoneVerification.require(
+                {
+                  tenant: session.tenant_id,
+                  application: real
+                    ? session.sandbox!.application_id
+                    : session.application_id,
+                  binding: session.binding.id,
+                  conversation: session.id,
+                  mock:
+                    !real && (!this.options.production || !!session.sandbox),
+                },
+                request,
+                session.phone_verification,
+                phoneInput,
+                async (state) => {
+                  session.phone_verification = state;
+                  await save(session);
+                },
+              );
+              phoneInput = undefined;
+              return result.allowed;
+            },
+          );
+          session.last_sequence = sequence;
+          session.last_inbound_at = inboundAt ?? now;
+          session.last = this.#snapshot(
+            session,
+            result.view.outcome.interaction,
+            result.invalid,
+          );
+          if (channel === "whatsapp") {
+            const outboundId = this.options.identify(
+              "channel.outbound",
+              id + ":" + sequence,
+            );
+            session.outbound[outboundId] = {
+              id: outboundId,
+              sequence,
+              message: renderWhatsApp(session.last),
+              status: "queued",
+            };
+          }
+          delete session.prepared;
+          await save(session, [
+            { ...receipt, response: session.last },
+            ...(eventReceipt
+              ? [{ ...eventReceipt, response: session.last }]
+              : []),
+          ]);
+          await finishTurn?.();
+          return session.last;
+        } catch (error) {
+          if (attempted && privateChannelRuntime(runtime))
+            runtime.retirePrivateInputs(session.simulation.id);
+          throw error;
         }
-        delete session.prepared;
-        await save(session, [
-          { ...receipt, response: session.last },
-          ...(eventReceipt
-            ? [{ ...eventReceipt, response: session.last }]
-            : []),
-        ]);
-        await finishTurn?.();
-        return session.last;
       }),
     );
   }

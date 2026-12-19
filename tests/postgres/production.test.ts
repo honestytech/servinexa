@@ -52,13 +52,14 @@ import {
 import type { NativeUssdConfiguration } from "../../apps/api/src/config/native-ussd.js";
 import twilio from "twilio";
 import { createNativeWhatsApp } from "../../apps/api/src/infrastructure/native-whatsapp.js";
+import { NativeChannelRuntime } from "../../apps/api/src/infrastructure/native-channel-runtime.js";
 import {
   PostgresNativeWhatsAppStore,
   provisionNativeWhatsAppSchema,
   verifyNativeWhatsAppSchema,
 } from "../../apps/api/src/infrastructure/native-whatsapp-store.js";
 import type { NativeWhatsAppConfiguration } from "../../apps/api/src/config/native-whatsapp.js";
-import { CanonicalChannels } from "../../apps/api/src/application/channels.js";
+import { CanonicalChannels, type ChannelSession } from "../../apps/api/src/application/channels.js";
 import { BillingService } from "../../apps/api/src/application/billing.js";
 import { PostgresBillingRepository } from "../../apps/api/src/infrastructure/billing-repository.js";
 import { managedConversationMeter } from "../../apps/api/src/infrastructure/runtime-meter.js";
@@ -964,6 +965,39 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
       expect(inspection).toMatchObject({ inspection: "protected_session" });
       expect(inspection.view).toBeUndefined();
       expect(JSON.stringify(inspection)).not.toContain("Owned request");
+      const failedSession = { SESSION_ID: "owned-private-save-failure" };
+      expect((await send(app, 0, "", secret, failedSession)).body).toContain("category");
+      expect((await send(app, 1, "synthetic", secret, failedSession)).statusCode).toBe(200);
+      await fixture.pool.query(`
+        CREATE FUNCTION owned_fail_private_confirmation_checkpoint() RETURNS trigger
+        LANGUAGE plpgsql AS $$
+        BEGIN
+          IF (NEW.document::jsonb->>'last_sequence')::int = 2 THEN
+            RAISE EXCEPTION 'Owned private checkpoint failure';
+          END IF;
+          RETURN NEW;
+        END $$;
+        CREATE TRIGGER owned_fail_private_confirmation_checkpoint
+        BEFORE INSERT OR UPDATE ON connect_ussd_sessions
+        FOR EACH ROW EXECUTE FUNCTION owned_fail_private_confirmation_checkpoint();
+      `);
+      const failedInput = "Owned ephemeral invitation";
+      expect((await send(app, 2, failedInput, secret, failedSession)).statusCode).toBe(503);
+      await fixture.pool.query(`
+        DROP TRIGGER owned_fail_private_confirmation_checkpoint ON connect_ussd_sessions;
+        DROP FUNCTION owned_fail_private_confirmation_checkpoint();
+      `);
+      const recovered = await send(app, 2, failedInput, secret, failedSession);
+      expect(recovered.body).toContain("<fault>");
+      expect(recovered.body).toContain("<int>409</int>");
+      expect(recovered.body).not.toContain("Confirm owned HTTPS request");
+      expect(server.requests).toHaveLength(1);
+      const failedCheckpoints = await fixture.pool.query<{ document: string }>(
+        "SELECT document FROM owned_ussd_private_checkpoints",
+      );
+      expect(failedCheckpoints.rows.some((row) =>
+        row.document.includes(failedInput),
+      )).toBe(false);
       expect((await send(make(), 3, "1")).body).toBe(result.body);
       expect(server.requests).toHaveLength(1);
       expect((await send(app, 3, "2")).body).toContain(
@@ -2001,7 +2035,12 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
       await server.close();
     }
   });
-  it("runs provider-authenticated Twilio WhatsApp only after exact approval and confirmation, with durable replay and revocation fences", async () => {
+  it.each(["ordinary", "protected restart", "protected unknown", "protected claimed"] as const)(
+    "runs provider-authenticated Twilio WhatsApp only after exact approval and confirmation, with durable replay and revocation fences (%s)",
+    async (recovery) => {
+    const protectedInputs = recovery !== "ordinary";
+    const unresolved = recovery === "protected unknown" || recovery === "protected claimed";
+    const invocationStatus = recovery === "protected claimed" ? "claimed" : "unknown";
     const server = await httpsFixture(true);
     const http = httpSystem(fixture.schema, server.origin, "POST", "bearer", {
       fixtureCertificate: server.certificate!,
@@ -2016,6 +2055,7 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
     });
     let nativeNow = now + 0.125;
     const nativeClock = () => nativeNow;
+    let restoreFault = () => {};
     try {
       const admin = await system.control.options.identity.verify(tokens.admin);
       // Isolate this ledger from later commercial scenarios, retaining the actual publication.
@@ -2050,7 +2090,7 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
         currency: "CDF",
         minor_unit_exponent: 2,
         subscription_minor: "20",
-        included_usage_quantity: "2",
+        included_usage_quantity: protectedInputs ? "3" : "2",
         usage_unit_minor: "1",
         usage_metric: "conversation",
         overage_enabled: false,
@@ -2076,6 +2116,7 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
       const definition = parseExperience(
         http.bundles["service-request"]!.experience,
       );
+      if (protectedInputs) definition.variables.description!.sensitivity = "sensitive";
       definition.name = "Owned WhatsApp HTTPS request";
       definition.messages.submit = "Confirm owned WhatsApp HTTPS request.";
       definition.messages.done = "Owned WhatsApp HTTPS reference.";
@@ -2297,6 +2338,7 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
             integrations: http.integrations.map((binding) =>
               binding.capability_id !== "demo.submit" ? binding : {
                 ...binding,
+                ...(protectedInputs ? { sensitive_inputs: ["description"] } : {}),
                 context_headers: {
                   "x-owned-verified-phone": "verified_phone" as const,
                   "x-owned-confirmation": "confirmation" as const,
@@ -2379,7 +2421,8 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
       expect(
         (
           await fixture.pool.query(
-            "SELECT count(*) count FROM native_whatsapp_events",
+            "SELECT count(*) count FROM native_whatsapp_events WHERE connection_id=$1",
+            [connection],
           )
         ).rows[0].count,
       ).toBe("0");
@@ -2410,6 +2453,80 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
       expect((await send(app, 0, "start")).body).toContain("1. Submit request");
       expect((await send(app, 1, "1")).body).toContain("category");
       expect((await send(app, 2, "synthetic")).statusCode).toBe(200);
+      if (protectedInputs) {
+        let captured: ChannelSession | undefined;
+        const original = NativeChannelRuntime.prototype.forIdentity;
+        let interrupt = true;
+        const fault = vi.spyOn(NativeChannelRuntime.prototype, "forIdentity").mockImplementation(function (this: NativeChannelRuntime, identity) {
+          const runtime = original.call(this, identity);
+          return {
+            ...runtime,
+            run: async (...args: Parameters<NativeChannelRuntime["run"]>) => {
+              if (!interrupt || args[2] !== "input") return runtime.run(...args);
+              interrupt = false;
+              captured = JSON.parse((await fixture.pool.query(
+                "SELECT document FROM connect_channel_sessions WHERE id=$1", [args[1].id],
+              )).rows[0].document) as ChannelSession;
+              if (unresolved) {
+                await runtime.run(...args);
+                const changed = await fixture.pool.query(
+                  `UPDATE runtime_invocations SET status=$3,attempts=1,dispatch_started_at=$2
+                   WHERE conversation_id=$1 RETURNING id`,
+                  ["native.whatsapp." + args[1].id, nativeNow, invocationStatus],
+                );
+                expect(changed.rowCount).toBe(1);
+              }
+              throw new Error("Owned interruption after private prepared save");
+            },
+          };
+        });
+        restoreFault = () => fault.mockRestore();
+        const failed = await send(app, 100, "Owned private failure invitation");
+        expect(failed.statusCode, failed.body).toBe(503);
+        expect(captured?.prepared?.private_input).toBe(true);
+        expect(JSON.stringify(captured)).not.toContain("Owned private failure invitation");
+        const failedSession = captured!;
+        const retained = JSON.parse((await fixture.pool.query(
+          "SELECT document FROM connect_channel_sessions WHERE id=$1", [failedSession.id],
+        )).rows[0].document);
+        if (unresolved) {
+          expect(retained.native_input_recovery).toBe("required");
+          expect(retained.prepared).toEqual(failedSession.prepared);
+          const before = (await fixture.pool.query(
+            "SELECT * FROM runtime_invocations WHERE conversation_id=$1",
+            ["native.whatsapp." + failedSession.simulation.id],
+          )).rows;
+          expect(before).toHaveLength(1);
+          expect(before[0]).toMatchObject({ status: invocationStatus, attempts: 1 });
+          for (const number of [100, 101]) {
+            const blocked = await send(app, number, number === 100 ? "Owned private failure invitation" : "start");
+            expect(blocked.statusCode).toBe(409);
+            expect(blocked.body).toContain("NATIVE_WHATSAPP_RECOVERY_REQUIRED");
+          }
+          expect((await fixture.pool.query(
+            "SELECT * FROM runtime_invocations WHERE conversation_id=$1",
+            ["native.whatsapp." + failedSession.simulation.id],
+          )).rows).toEqual(before);
+          expect((await fixture.pool.query(
+            "SELECT 1 FROM native_whatsapp_events WHERE connection_id=$1 AND message_id=$2",
+            [connection, "SM" + (101).toString(16).padStart(32, "0")],
+          )).rowCount).toBe(0);
+          expect(server.requests).toHaveLength(0);
+          return;
+        }
+        expect(retained.native_input_recovery).toBe("restart");
+        expect(retained.prepared).toBeUndefined();
+        const restarted = await send(app, 101, "start");
+        expect(restarted.statusCode).toBe(200);
+        expect(restarted.body).toContain("1. Submit request");
+        expect((await fixture.pool.query(
+          `SELECT session_id FROM native_whatsapp_peers WHERE connection_id=$1
+           AND peer_hash=$2`,
+          [connection, createHmac("sha256", executionKey).update(connection + ":whatsapp:+243000000081").digest("hex")],
+        )).rows[0].session_id).not.toBe(failedSession.id);
+        expect((await send(app, 102, "1")).body).toContain("category");
+        expect((await send(app, 103, "synthetic")).body).toContain("Describe");
+      }
       const challenge = await send(app, 3, "Owned WhatsApp request");
       expect(challenge.body).toContain("CONFIRM ");
       expect(server.requests).toHaveLength(0);
@@ -2443,6 +2560,12 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
       expect(server.requests[0]!.headers["x-owned-confirmation"]).toBe("confirmed");
       expect(await billing.list(operator, "default", "usage")).toMatchObject({
         items: [
+          ...(protectedInputs ? [{
+            data: {
+              quantity: "1",
+              source: { channel: "whatsapp", binding_id: candidate.id },
+            },
+          }] : []),
           {
             data: {
               quantity: "1",
@@ -2463,13 +2586,13 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
       ).toBe(429);
       expect(
         (await billing.list(operator, "default", "usage")).items,
-      ).toHaveLength(2);
+      ).toHaveLength(protectedInputs ? 3 : 2);
       expect((await send(await make(), 6, confirmation)).body).toBe(
         result.body,
       );
       expect(
         (await billing.list(operator, "default", "usage")).items,
-      ).toHaveLength(2);
+      ).toHaveLength(protectedInputs ? 3 : 2);
       expect(server.requests).toHaveLength(1);
       expect((await send(app, 6, "different")).statusCode).toBe(409);
       nativeNow = now + 501;
@@ -2487,6 +2610,7 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
       expect((await send(app, 6, confirmation)).statusCode).toBe(403);
       expect(server.requests).toHaveLength(1);
     } finally {
+      restoreFault();
       vi.stubEnv("NODE_ENV", "production");
       vi.stubEnv("CONNECTOR_WHATSAPP_OWNED_TEST", previousSecret);
       await Promise.all(apps.map((app) => app.close()));
