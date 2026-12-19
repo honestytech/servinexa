@@ -26,6 +26,7 @@ import {
 } from "../../scripts/local-rent-tenant.ts";
 import { studioProxy } from "../control/proxy.ts";
 import { Pool } from "pg";
+import { ControlClient } from "@servinexa/api-client";
 
 const keys = {
   username: "rent-local",
@@ -151,21 +152,35 @@ it("does not pass provider credentials or arbitrary Node preloads to Next", () =
   expect(env.SERVINEXA_RENT_FRONTEND_LOGIN).toBe("/owned/login.json");
 });
 it.each([
-  [200, 200, false, false],
-  [302, 200, false, false],
-  [401, 503, true, false],
-  [401, 200, true, true],
+  [200, 200, 200, false, false],
+  [302, 200, 200, false, false],
+  [401, 503, 200, true, false],
+  [401, 200, 404, true, false],
+  [401, 200, 200, true, true],
 ])(
-  "requires anonymous 401 then authenticated success for Studio readiness (%i / %i)",
+  "requires protected Studio and working workspace login routes for readiness (%i / %i / %i)",
   async (
     anonymousStatus,
     authenticatedStatus,
+    onboardingStatus,
     protectedExpected,
     readyExpected,
   ) => {
     const calls: (string | undefined)[] = [];
     const server = createServer((request, response) => {
       calls.push(request.headers.authorization);
+      if (request.url === "/servinexa-api/api/v1/control/platform/me") {
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end(JSON.stringify({ tenant_id: "default", role: "admin" }));
+        return;
+      }
+      if (request.url === "/servinexa-api/api/v1/control/platform/onboarding") {
+        response.writeHead(onboardingStatus, {
+          "content-type": "application/json",
+        });
+        response.end(JSON.stringify({ profile: { name: "Owned workspace" } }));
+        return;
+      }
       response.writeHead(
         request.headers.authorization ? authenticatedStatus : anonymousStatus,
       );
@@ -185,11 +200,13 @@ it.each([
         keys.accessToken,
       ),
     ).toEqual({ protected: protectedExpected, ready: readyExpected });
-    expect(calls).toEqual(
-      protectedExpected
-        ? [undefined, "Bearer " + keys.accessToken]
-        : [undefined],
-    );
+    expect(calls).toEqual([
+      undefined,
+      ...(protectedExpected ? ["Bearer " + keys.accessToken] : []),
+      ...(protectedExpected && authenticatedStatus === 200
+        ? ["Bearer " + keys.accessToken, "Bearer " + keys.accessToken]
+        : []),
+    ]);
   },
 );
 async function upgradeStatus(address: string, authorization?: string) {
@@ -289,14 +306,14 @@ it.runIf(process.env.SERVINEXA_RENT_RUNNER_SMOKE === "true")(
     const runner = pathToFileURL(
       path.resolve("scripts/local-rent-tenant.ts"),
     ).href;
-    const launch = async () => {
+    const launch = async (studioPort?: number) => {
       let diagnostics = "";
       const child = spawn(
         process.execPath,
         [
           "--input-type=module",
           "-e",
-          `import {runLocalRentTenant} from ${JSON.stringify(runner)}; runLocalRentTenant().catch(e=>{ console.error(e.message); process.exitCode=1; });`,
+          `import {runLocalRentTenant} from ${JSON.stringify(runner)}; runLocalRentTenant(${JSON.stringify({ studioPort })}).catch(e=>{ console.error(e.message); process.exitCode=1; });`,
         ],
         {
           env: {
@@ -436,6 +453,22 @@ it.runIf(process.env.SERVINEXA_RENT_RUNNER_SMOKE === "true")(
       readFileSync("demos/rent-service.studio.json", "utf8"),
     );
     const proxyOrigin = new URL(first.ready.studio).origin;
+    for (const base of [first.ready.api, proxyOrigin + "/servinexa-api"]) {
+      const workspace = new ControlClient(login.accessToken, base);
+      expect(await workspace.identity()).toMatchObject({
+        tenant_id: "default",
+        role: "admin",
+      });
+      expect(await workspace.request("/platform/onboarding")).toMatchObject({
+        profile: { name: "Local fixture" },
+        production_configured: false,
+        production_allowed: false,
+        documents_configured: false,
+      });
+      expect(await workspace.applications()).toMatchObject({
+        items: [expect.objectContaining({ id: first.ready.applicationId })],
+      });
+    }
     expect(
       (
         await fetch(proxyOrigin + "/servinexa-api/api/v1/control/auth/config", {
@@ -507,7 +540,8 @@ it.runIf(process.env.SERVINEXA_RENT_RUNNER_SMOKE === "true")(
     expect(existsSync(path.join(root, "postgres", "postmaster.pid"))).toBe(
       false,
     );
-    const second = await launch();
+    const second = await launch(Number(new URL(first.ready.studio).port));
+    expect(second.ready.studio).toBe(first.ready.studio);
     expect(second.ready.applicationId).toBe(first.ready.applicationId);
     expect(privateFile(path.join(root, "execution.key"))).toBe(key);
     expect(JSON.parse(privateFile(path.join(root, "login.json")))).toEqual(

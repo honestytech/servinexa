@@ -30,6 +30,7 @@ import net from "node:net";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { Pool } from "pg";
+import { API_PATHS } from "@servinexa/contracts";
 import { studioProxy } from "../tests/control/proxy.ts";
 
 interface LoginKeys {
@@ -158,7 +159,41 @@ export async function privateStudioReadiness(
     signal: AbortSignal.timeout(2000),
   });
   await authenticated.body?.cancel();
-  return { protected: true, ready: authenticated.ok };
+  if (!authenticated.ok) return { protected: true, ready: false };
+  const headers = { authorization: "Bearer " + accessToken };
+  const identity = await fetch(
+    address + "/servinexa-api" + API_PATHS.control + "/platform/me",
+    { headers, redirect: "manual", signal: AbortSignal.timeout(2000) },
+  );
+  if (!identity.ok) {
+    await identity.body?.cancel();
+    return { protected: true, ready: false };
+  }
+  const actor = (await identity.json()) as {
+    tenant_id?: unknown;
+    role?: unknown;
+  };
+  if (
+    !actor?.tenant_id ||
+    typeof actor.tenant_id !== "string" ||
+    actor.role === "operator"
+  )
+    return { protected: true, ready: false };
+  const onboarding = await fetch(
+    address + "/servinexa-api" + API_PATHS.control + "/platform/onboarding",
+    { headers, redirect: "manual", signal: AbortSignal.timeout(2000) },
+  );
+  if (!onboarding.ok) {
+    await onboarding.body?.cancel();
+    return { protected: true, ready: false };
+  }
+  const workspace = (await onboarding.json()) as {
+    profile?: { name?: unknown };
+  };
+  return {
+    protected: true,
+    ready: typeof workspace?.profile?.name === "string",
+  };
 }
 export function acquireOwnership(directory: string) {
   const file = path.join(directory, "runner.lock");
@@ -282,7 +317,9 @@ function preserveFrontendTypes(buildDirectory: string) {
     );
   };
 }
-export async function runLocalRentTenant() {
+export async function runLocalRentTenant(
+  options: { studioPort?: number } = {},
+) {
   if (
     process.env.NODE_ENV === "production" ||
     process.env.SERVINEXA_TEST_DATABASE_URL ||
@@ -476,6 +513,10 @@ export async function runLocalRentTenant() {
       await import("../apps/api/dist/infrastructure/studio-runtime.js");
     const { PostgresInvocationJournal } =
       await import("../apps/api/dist/infrastructure/postgres-journal.js");
+    const { PlatformService } =
+      await import("../apps/api/dist/application/platform.js");
+    const { PostgresPlatformRepository } =
+      await import("../apps/api/dist/infrastructure/platform-repository.js");
     const { epochClock, randomIdentifier } =
       await import("../apps/api/dist/infrastructure/development-auth.js");
     class PrivateIdentity extends DevelopmentControlIdentity {
@@ -581,6 +622,12 @@ export async function runLocalRentTenant() {
       secretsFile: path.join(directory, "secrets.json"),
     });
     app = createApp(control, {
+      platform: new PlatformService(
+        new PostgresPlatformRepository(pool, epochClock, randomIdentifier),
+        epochClock,
+        { default: [] },
+        randomIdentifier,
+      ),
       operationRuns: integration,
       operationAdmission: integration.proof.bind(integration),
     });
@@ -642,6 +689,7 @@ export async function runLocalRentTenant() {
     if (!ready || stopRequested)
       throw new Error("Private owned Studio did not become ready");
     proxy = await studioProxy(web, web, api, {
+      ...(options.studioPort === undefined ? {} : { port: options.studioPort }),
       authorize: (value, url = "") => {
         if (localAuthorization(keys)(value)) return true;
         const prefix = ["/servinexa-api/", "/admin/servinexa-api/"].find(
