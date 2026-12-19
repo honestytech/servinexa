@@ -23,7 +23,8 @@ Usage: bash scripts/deploy-production.sh status|deploy|rollback [OPTIONS]
   --dry-run             Validate configuration and print commands without mutations
 
 Production-only: Google authentication, retained images and existing storage.
-No Python/legacy stack, simulation credentials, builds, provisioning or migrations.
+No Python/legacy application stack, simulation credentials, builds, provisioning or migrations.
+Host Python 3 standard-library support is required for file and lock supervision.
 The existing database container must be running; storage cutover is a separate operation.
 EOF
 }
@@ -72,6 +73,140 @@ protected() {
   local mode
   mode="$(stat -c '%a' "$1" 2>/dev/null || stat -f '%Lp' "$1")"
   [[ "$mode" == 400 || "$mode" == 600 ]] || fail "Configuration must be owner-only."
+}
+initialize_deployment_resources() {
+  [[ -z "${deployment_lock_directory:-}" ]] || return 0
+  command -v python3 >/dev/null 2>&1 ||
+    fail "Python 3 standard-library support is required for private snapshots and supervised deployment."
+  local mask
+  mask="$(umask)"
+  umask 077
+  deployment_lock_directory="$root/.servinexa-production-$$-$RANDOM-$RANDOM"
+  mkdir -m 700 -- "$deployment_lock_directory" || fail "Cannot create private deployment resources."
+  umask "$mask"
+  deployment_lock_pid=""
+  trap cleanup_deployment_resources EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+}
+cleanup_deployment_resources() {
+  local result=$? attempt
+  trap - EXIT INT TERM
+  if [[ -n "${deployment_lock_pid:-}" ]]; then
+    python3 - 3>&3 >/dev/null 2>&1 <<'SERVINEXA_RELEASE_LOCK' || true
+import os
+try:
+    os.set_blocking(3, False)
+    os.write(3, b"SELECT pg_advisory_unlock(hashtextextended('meta.number-transfer.deployment',770621));\n\\q\n")
+except OSError:
+    pass
+SERVINEXA_RELEASE_LOCK
+    exec 3>&-
+    for attempt in 1 2 3 4 5 6 7 8 9 10; do
+      kill -0 "$deployment_lock_pid" 2>/dev/null || break
+      sleep 0.1
+    done
+    if jobs -pr | grep -Fxq "$deployment_lock_pid"; then
+      kill -TERM "$deployment_lock_pid" 2>/dev/null || true
+      sleep 0.1
+      if jobs -pr | grep -Fxq "$deployment_lock_pid"; then
+        kill -KILL "$deployment_lock_pid" 2>/dev/null || true
+      fi
+    fi
+    wait "$deployment_lock_pid" 2>/dev/null || true
+  fi
+  if [[ -n "${deployment_lock_directory:-}" ]]; then
+    rm -f -- "$deployment_lock_directory/input" "$deployment_lock_directory/output" \
+      "$deployment_lock_directory/error" "$deployment_lock_directory/native-http.env"
+    rmdir -- "$deployment_lock_directory"
+  fi
+  return "$result"
+}
+snapshot_native_http_secrets() {
+  initialize_deployment_resources
+  python3 - "$native_http_secrets" "$deployment_lock_directory" "$env_file" "$root" <<'SERVINEXA_NATIVE_SECRET_SNAPSHOT'
+import os
+import re
+import stat
+import sys
+
+def snapshot():
+    source, destination, configuration, root = sys.argv[1:]
+    trusted = {0, os.geteuid(), os.stat(root, follow_symlinks=False).st_uid}
+    if os.geteuid() == 0 and os.environ.get("SUDO_UID", "").isdigit():
+        trusted.add(int(os.environ["SUDO_UID"]))
+    descriptors = []
+    def opened(path, flags, parent=None, mode=0o600):
+        fd = os.open(path, flags | os.O_NOFOLLOW | os.O_CLOEXEC, mode, dir_fd=parent)
+        descriptors.append(fd)
+        return fd
+    def identity(info):
+        return (info.st_dev, info.st_ino, info.st_uid, info.st_mode, info.st_nlink,
+                info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+    try:
+        if not os.path.isabs(source) or os.path.normpath(source) != source:
+            raise ValueError()
+        parts = source.split("/")[1:]
+        parent = opened("/", os.O_RDONLY | os.O_DIRECTORY)
+        for component in parts[:-1]:
+            parent = opened(component, os.O_RDONLY | os.O_DIRECTORY, parent)
+            info = os.fstat(parent)
+            if info.st_uid not in trusted or info.st_mode & 0o022:
+                raise ValueError()
+        info = os.fstat(parent)
+        if info.st_mode & 0o077 or not info.st_mode & 0o100:
+            raise ValueError()
+        before = os.stat(parts[-1], dir_fd=parent, follow_symlinks=False)
+        fd = opened(parts[-1], os.O_RDONLY | os.O_NONBLOCK, parent)
+        info = os.fstat(fd)
+        if (identity(before) != identity(info) or not stat.S_ISREG(info.st_mode) or
+                info.st_uid not in trusted or stat.S_IMODE(info.st_mode) not in (0o400, 0o600) or
+                info.st_nlink != 1 or info.st_size < 1 or info.st_size > 65536):
+            raise ValueError()
+        data = bytearray()
+        while len(data) <= 65536:
+            chunk = os.read(fd, min(8192, 65537 - len(data)))
+            if not chunk:
+                break
+            data.extend(chunk)
+        if (len(data) != info.st_size or identity(os.fstat(fd)) != identity(info) or
+                identity(os.stat(parts[-1], dir_fd=parent, follow_symlinks=False)) != identity(info)):
+            raise ValueError()
+        text = data.decode("ascii")
+        if any(ord(char) < 32 and char != "\n" or ord(char) > 126 for char in text):
+            raise ValueError()
+        with open(configuration, encoding="utf-8") as stream:
+            configured = {line.split("=", 1)[0] for line in stream}
+        names = set()
+        for line in text.split("\n"):
+            if not line:
+                continue
+            entry = re.fullmatch(r"(SERVINEXA_OPERATION_SECRET_[A-Z0-9_]{1,100})=(.+)", line)
+            if not entry or len(entry[2]) > 4096 or entry[1] in names or entry[1] in configured:
+                raise ValueError()
+            names.add(entry[1])
+        if not names or len(names) > 32:
+            raise ValueError()
+        target = opened(destination, os.O_RDONLY | os.O_DIRECTORY)
+        info = os.fstat(target)
+        if info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o700:
+            raise ValueError()
+        output = opened("native-http.env", os.O_WRONLY | os.O_CREAT | os.O_EXCL, target)
+        with os.fdopen(os.dup(output), "wb") as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.fchmod(output, 0o400)
+    finally:
+        for fd in reversed(descriptors):
+            os.close(fd)
+
+try:
+    snapshot()
+except Exception:
+    print("Native action secrets require a stable trusted owner-private file, private parent and bounded literal values.", file=sys.stderr)
+    sys.exit(1)
+SERVINEXA_NATIVE_SECRET_SNAPSHOT
 }
 protected "$env_file"
 read_value() {
@@ -167,35 +302,14 @@ fi
 if [[ -n "$native_http_secrets" ]]; then
   [[ -n "$meta_workflow_config" && "$native_http_secrets" == /* ]] ||
     fail "Native action secrets require a protected absolute file and explicit Meta workflow configuration."
-  protected "$native_http_secrets"
   compose_version="$(docker compose version --short)"
   [[ "$compose_version" =~ ^v?([0-9]+)\.([0-9]+)\.([0-9]+)([-+].*)?$ ]] ||
     fail "Cannot verify Compose raw environment-file support."
   [[ "${BASH_REMATCH[1]}" -gt 2 ||
      ( "${BASH_REMATCH[1]}" -eq 2 && "${BASH_REMATCH[2]}" -ge 30 ) ]] ||
     fail "Native action secrets require Compose 2.30 or later."
-  [[ "$(wc -c < "$native_http_secrets")" -le 65536 ]] ||
-    fail "Native action secret file exceeds its limit."
-  cmp -s "$native_http_secrets" <(LC_ALL=C tr -d '\000-\011\013-\037\177-\377' < "$native_http_secrets") ||
-    fail "Native action secrets require printable ASCII with newline-separated entries."
-  secret_names=" " secret_count=0
-  while IFS= read -r line || [[ -n "$line" ]]; do
-    [[ -n "$line" ]] || continue
-    [[ "$line" =~ ^(SERVINEXA_OPERATION_SECRET_[A-Z0-9_]{1,100})=(.+)$ &&
-       "${#line}" -le 8192 ]] ||
-      fail "Native action secrets require bounded explicit operation-secret entries only."
-    secret_name="${BASH_REMATCH[1]}"
-    [[ "$secret_names" != *" $secret_name "* ]] || fail "Duplicate native action secret."
-    while IFS= read -r configured || [[ -n "$configured" ]]; do
-      [[ "${configured%$'\r'}" != "$secret_name="* ]] ||
-        fail "Native action secret conflicts with the production environment."
-    done < "$env_file"
-    secret_names+="$secret_name "
-    secret_count=$((secret_count + 1))
-    [[ "$secret_count" -le 32 ]] || fail "Too many native action secrets."
-  done < "$native_http_secrets"
-  [[ "$secret_count" -gt 0 ]] || fail "Native action secret file is empty."
-  export SERVINEXA_NATIVE_HTTP_SECRETS_HOST="$native_http_secrets"
+  snapshot_native_http_secrets || fail "Native action secret snapshot rejected."
+  export SERVINEXA_NATIVE_HTTP_SECRETS_HOST="$deployment_lock_directory/native-http.env"
   compose+=(-f "$root/compose.gcp.native-http-secrets.yml")
 fi
 if [[ -n "$scoped_policy" ]]; then
@@ -223,16 +337,119 @@ if [[ "$meta_onboarding" == true ]]; then
   compose+=(-f "$root/compose.gcp.meta-onboarding.yml")
 fi
 "${compose[@]}" config --quiet >/dev/null 2>&1 || fail "Invalid production composition."
+supervise_deployment_command() {
+  # The Python harness owns stdin; supervised commands must not read from it.
+  python3 - "$deployment_lock_pid" "$deployment_lock_directory/output" \
+    "$deployment_backend_pid" "$deployment_lock_nonce" "$@" 3>&3 <<'SERVINEXA_DEPLOYMENT_SUPERVISOR'
+import os
+import re
+import secrets
+import signal
+import subprocess
+import sys
+import time
+
+client, output, backend, owner = sys.argv[1:5]
+command = sys.argv[5:]
+child = None
+class LostSession(Exception):
+    pass
+def interrupted(signum, frame):
+    raise LostSession()
+signal.signal(signal.SIGTERM, interrupted)
+signal.signal(signal.SIGINT, interrupted)
+def stop_command():
+    if child is None or child.poll() is not None:
+        return
+    try:
+        os.killpg(child.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        pass
+    try:
+        child.wait(timeout=1)
+    except subprocess.TimeoutExpired:
+        pass
+    try:
+        os.killpg(child.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    child.wait()
+def heartbeat():
+    marker = "servinexa-deployment-heartbeat:" + secrets.token_hex(16)
+    with open(output, "rb") as stream:
+        stream.seek(0, os.SEEK_END)
+        query = (
+            "WITH k AS (SELECT hashtextextended('meta.number-transfer.deployment',770621) value) "
+            "SELECT '" + marker + "' FROM k WHERE pg_backend_pid()=" + backend +
+            " AND current_setting('servinexa.deployment_owner',true)='" + owner + "'"
+            " AND EXISTS(SELECT 1 FROM pg_locks WHERE pid=pg_backend_pid() AND locktype='advisory'"
+            " AND classid=((k.value>>32)&4294967295)::oid AND objid=(k.value&4294967295)::oid"
+            " AND objsubid=1 AND mode='ExclusiveLock' AND granted);\n"
+        ).encode("ascii")
+        try:
+            os.kill(int(client), 0)
+            os.set_blocking(3, False)
+            if os.write(3, query) != len(query):
+                raise LostSession()
+        except OSError:
+            raise LostSession() from None
+        deadline = time.monotonic() + 2
+        received = b""
+        while time.monotonic() < deadline:
+            received += stream.read(4096)
+            if marker.encode("ascii") in received.splitlines():
+                return
+            if len(received) > 65536:
+                raise LostSession()
+            time.sleep(0.05)
+    raise LostSession()
+try:
+    if not backend.isdigit() or not re.fullmatch(r"[a-z0-9-]+", owner):
+        raise LostSession()
+    heartbeat()
+    if command:
+        child = subprocess.Popen(command, start_new_session=True, close_fds=True)
+        checked = time.monotonic()
+        while child.poll() is None:
+            if time.monotonic() - checked >= 0.5:
+                heartbeat()
+                checked = time.monotonic()
+            time.sleep(0.05)
+        heartbeat()
+        sys.exit(child.returncode if child.returncode >= 0 else 128 - child.returncode)
+except (LostSession, OSError):
+    stop_command()
+    sys.exit(76)
+finally:
+    if child is not None and child.poll() is None:
+        stop_command()
+SERVINEXA_DEPLOYMENT_SUPERVISOR
+}
 assert_deployment_lock() {
   if [[ -n "${deployment_lock_pid:-}" ]]; then
-    kill -0 "$deployment_lock_pid" 2>/dev/null ||
+    supervise_deployment_command >/dev/null 2>&1 ||
       fail "Production deployment lock lost; inspect privately. No automatic rollback."
   fi
+}
+capture() {
+  if [[ -z "${deployment_lock_pid:-}" ]]; then "$@"; return; fi
+  local result=0
+  supervise_deployment_command "$@" || result=$?
+  if [[ "$result" == 76 ]]; then
+    printf 'ERROR: Production deployment lock lost; inspect privately. No automatic rollback.\n' >&2
+  fi
+  return "$result"
 }
 run() {
   assert_deployment_lock
   if [[ "$dry_run" == true ]]; then printf '[dry-run]'; printf ' %q' "$@"; printf '\n'
-  else "$@" >/dev/null 2>&1 || fail "Operation failed; inspect privately. No automatic rollback."; fi
+  else
+    local result=0
+    capture "$@" >/dev/null 2>&1 || result=$?
+    [[ "$result" != 76 ]] ||
+      fail "Production deployment lock lost; inspect privately. No automatic rollback."
+    [[ "$result" == 0 ]] || fail "Operation failed; inspect privately. No automatic rollback."
+  fi
 }
 if [[ "$action" == status ]]; then "${compose[@]}" ps; exit; fi
 if [[ "$dry_run" == false ]]; then
@@ -255,23 +472,8 @@ fi
 run docker volume inspect "$POSTGRES_VOLUME"
 for service in api studio operator; do run docker image inspect "servinexa-$service:$version"; done
 acquire_deployment_lock() {
-  deployment_lock_directory="$(mktemp -d /tmp/servinexa-production-lock.XXXXXXXX)"
-  deployment_lock_pid=""
-  release_deployment_lock() {
-    local result=$?
-    trap - EXIT INT TERM
-    if [[ -n "$deployment_lock_pid" ]] && kill -0 "$deployment_lock_pid" 2>/dev/null; then
-      printf '%s\n' "SELECT pg_advisory_unlock(hashtextextended('meta.number-transfer.deployment',770621));" '\q' >&3 2>/dev/null || true
-    fi
-    exec 3>&-
-    if [[ -n "$deployment_lock_pid" ]]; then wait "$deployment_lock_pid" 2>/dev/null || true; fi
-    rm -f -- "$deployment_lock_directory/input" "$deployment_lock_directory/output" "$deployment_lock_directory/error"
-    rmdir -- "$deployment_lock_directory"
-    return "$result"
-  }
-  trap release_deployment_lock EXIT
-  trap 'exit 130' INT
-  trap 'exit 143' TERM
+  initialize_deployment_resources
+  deployment_lock_nonce="servinexa-$$-$RANDOM-$RANDOM"
   mkfifo "$deployment_lock_directory/input"
   docker exec -i "$database" psql -X -qAt -v ON_ERROR_STOP=1 \
     -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
@@ -279,23 +481,25 @@ acquire_deployment_lock() {
     2> "$deployment_lock_directory/error" &
   deployment_lock_pid=$!
   exec 3>"$deployment_lock_directory/input"
-  printf "%s\n" "SET statement_timeout='30s'; SELECT pg_advisory_lock(hashtextextended('meta.number-transfer.deployment',770621)); SELECT 'servinexa-deployment-locked';" >&3
+  printf "%s\n" "SET statement_timeout='30s'; SELECT pg_advisory_lock(hashtextextended('meta.number-transfer.deployment',770621)); SELECT set_config('servinexa.deployment_owner','$deployment_lock_nonce',false); SET statement_timeout='2s'; SELECT 'servinexa-deployment-locked:'||pg_backend_pid();" >&3
   local deadline=$((SECONDS + 35))
-  until grep -Fxq 'servinexa-deployment-locked' "$deployment_lock_directory/output" 2>/dev/null; do
+  until grep -Eq '^servinexa-deployment-locked:[0-9]+$' "$deployment_lock_directory/output" 2>/dev/null; do
     [[ "$SECONDS" -lt "$deadline" ]] && kill -0 "$deployment_lock_pid" 2>/dev/null ||
       fail "Cannot acquire the production deployment/number-transfer lock."
     sleep 0.1
   done
+  deployment_backend_pid="$(sed -n 's/^servinexa-deployment-locked:\([0-9][0-9]*\)$/\1/p' "$deployment_lock_directory/output")"
+  assert_deployment_lock
 }
 if [[ "$dry_run" == false ]]; then acquire_deployment_lock; fi
 current_authority=unknown
 if [[ "$dry_run" == false ]]; then
-  current_api="$("${compose[@]}" ps -q api)" ||
+  current_api="$(capture "${compose[@]}" ps -q api)" ||
     fail "Cannot inspect the current API authority."
   current_authority=disabled
   if [[ -n "$current_api" ]]; then
     [[ "$current_api" != *$'\n'* ]] || fail "Expected one current API container."
-    current_authority="$(docker exec "$current_api" node --input-type=module -e \
+    current_authority="$(capture docker exec "$current_api" node --input-type=module -e \
       "import{productionConfig}from'./dist/config/production.js';const c=productionConfig(process.env);process.stdout.write([c.scopedActivation,c.managedMeta,c.metaOnboarding].some(Boolean)?'enabled':'disabled')" 2>/dev/null)" ||
       fail "Cannot inspect the current API authority."
     [[ "$current_authority" == enabled || "$current_authority" == disabled ]] ||
@@ -388,10 +592,13 @@ run "${compose[@]}" up -d --no-deps --no-build --pull never api studio operator
 if [[ "$dry_run" == false ]]; then
   for service in api studio operator; do
     deadline=$((SECONDS + 120))
-    while [[ "$(docker inspect --format '{{.State.Health.Status}}' "$project-$service-1" 2>/dev/null)" != healthy ]]; do
+    while true; do
       assert_deployment_lock
+      health="$(capture docker inspect --format '{{.State.Health.Status}}' "$project-$service-1" 2>/dev/null)" || health=unknown
+      assert_deployment_lock
+      [[ "$health" != healthy ]] || break
       [[ "$SECONDS" -lt "$deadline" ]] || fail "Application health timed out; no automatic rollback."
-      sleep 2
+      run sleep 2
     done
   done
 fi

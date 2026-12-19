@@ -3,6 +3,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  existsSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -18,31 +19,56 @@ const source = deploy.match(
 if (!source) throw new Error("Host-supplied activation preflight is required");
 afterAll(() => rmSync(directory, { recursive: true, force: true }));
 
-it.each([0, 7, "lost"] as const)("holds or fails closed on the deployment mutex (%s)", (exitCode) => {
-  const lock = deploy.match(/\n(acquire_deployment_lock\(\) \{[\s\S]*?\n\})/)?.[1];
-  const guard = deploy.match(/\n(assert_deployment_lock\(\) \{[\s\S]*?\n\})/)?.[1];
-  if (!lock || !guard) throw new Error("Production deployment mutex is required");
-  const fixture = mkdtempSync(join(directory, "deployment-lock-"));
-  const trace = resolve(fixture, "trace");
+const lockFunctions = [
+  "initialize_deployment_resources", "cleanup_deployment_resources", "supervise_deployment_command",
+  "assert_deployment_lock", "capture", "run", "acquire_deployment_lock",
+].map(name => {
+  const found = deploy.match(new RegExp("\\n(" + name + "\\(\\) \\{[\\s\\S]*?\\n\\})"))?.[1];
+  if (!found) throw new Error("Missing deployment supervision helper: " + name);
+  return found;
+}).join("\n");
+function lockFixture() {
+  const fixture = resolve(mkdtempSync(join(directory, "deployment-lock-")));
+  const trace = join(fixture, "trace");
   writeFileSync(join(fixture, "package.json"), '{"type":"commonjs"}');
   writeFileSync(join(fixture, "docker"), `#!/usr/bin/env node
     const fs = require('node:fs');
     const input = require('node:readline').createInterface({ input: process.stdin });
     const append = value => fs.appendFileSync(process.env.FIXTURE_LOCK_TRACE, value + '\\n');
-    let acquired = false;
+    let acquired = false, lost = false;
     input.on('line', line => {
-      if (!acquired) { acquired = true; append('acquired'); console.log('servinexa-deployment-locked'); }
+      if (!acquired) {
+        acquired = true; append('acquired'); console.log('servinexa-deployment-locked:321'); return;
+      }
       if (line === 'drop-session') { append('lost'); process.exit(79); }
-      if (line === '\\\\q') { input.close(); process.stdin.destroy(); }
+      if (line === '\\\\q') { input.close(); process.stdin.destroy(); return; }
+      if (fs.existsSync(process.env.FIXTURE_BACKEND_LOSS)) {
+        if (!lost) { lost = true; append('backend-lost-client-alive'); }
+        return;
+      }
+      const marker = line.match(/SELECT '(servinexa-deployment-heartbeat:[a-f0-9]+)'/);
+      if (marker) {
+        if (!line.includes('pg_backend_pid()=321') || !line.includes("current_setting('servinexa.deployment_owner',true)") ||
+          !line.includes("FROM pg_locks") || !line.includes("meta.number-transfer.deployment"))
+          process.exit(78);
+        console.log(marker[1]);
+      }
     });
     input.on('close', () => append('released'));
-    setTimeout(() => process.exit(79), 5000).unref();
-  `, { mode: 0o700 });
+    setTimeout(() => process.exit(79), 20000).unref();
+  `, {mode: 0o700});
+  return {fixture, trace, environment: {
+    ...process.env, PATH: fixture + ":" + process.env.PATH, FIXTURE_LOCK_TRACE: trace,
+    FIXTURE_BACKEND_LOSS: join(fixture, "backend-loss"),
+  }};
+}
+
+it.each([0, 7, "lost"] as const)("holds or fails closed on the deployment mutex (%s)", (exitCode) => {
+  const {fixture, trace, environment} = lockFixture();
   const result = spawnSync("bash", ["-c", `set -euo pipefail
-    ${lock}
-    ${guard}
+    ${lockFunctions}
     fail() { printf '%s\\n' "$1" >&2; exit 1; }
-    database=synthetic POSTGRES_USER=synthetic POSTGRES_DB=synthetic
+    root="$FIXTURE_ROOT" database=synthetic POSTGRES_USER=synthetic POSTGRES_DB=synthetic dry_run=false
     acquire_deployment_lock
     ${exitCode === "lost" ? `
       printf 'drop-session\\n' >&3
@@ -50,10 +76,11 @@ it.each([0, 7, "lost"] as const)("holds or fails closed on the deployment mutex 
       assert_deployment_lock
     ` : ""}
     printf 'preflight\\nup\\nreadiness\\n' >> "$FIXTURE_LOCK_TRACE"
+    printf '%s' "$deployment_lock_directory" > "$FIXTURE_ROOT/resource-path"
     exit ${exitCode === "lost" ? 0 : exitCode}
   `], {
     encoding: "utf8", timeout: 10000,
-    env: { ...process.env, PATH: resolve(fixture) + ":" + process.env.PATH, FIXTURE_LOCK_TRACE: trace },
+    env: {...environment, FIXTURE_ROOT: fixture},
   });
   expect(result.status, result.stderr).toBe(exitCode === "lost" ? 1 : exitCode);
   if (exitCode === "lost") {
@@ -64,7 +91,42 @@ it.each([0, 7, "lost"] as const)("holds or fails closed on the deployment mutex 
   expect(readFileSync(trace, "utf8").trim().split("\n")).toEqual([
     "acquired", "preflight", "up", "readiness", "released",
   ]);
+  expect(existsSync(readFileSync(join(fixture, "resource-path"), "utf8"))).toBe(false);
 });
+
+it.each(["rollout", "health"] as const)("aborts a blocked %s on backend-session loss while its Docker client remains alive", mode => {
+  const {fixture, trace, environment} = lockFixture();
+  const blocked = join(fixture, "blocked.cjs");
+  writeFileSync(blocked, `
+    const fs = require('node:fs');
+    const append = value => fs.appendFileSync(process.env.FIXTURE_LOCK_TRACE, value + '\\n');
+    append('blocked-${mode}');
+    fs.writeFileSync(process.env.FIXTURE_BACKEND_LOSS, 'synthetic backend disconnected, Docker client still alive');
+    process.on('SIGTERM', () => { append('blocked-command-aborted'); process.exit(143); });
+    setInterval(() => {}, 1000);
+  `);
+  const result = spawnSync("bash", ["-c", `set -euo pipefail
+    ${lockFunctions}
+    fail() { printf '%s\\n' "$1" >&2; exit 1; }
+    root="$FIXTURE_ROOT" database=synthetic POSTGRES_USER=synthetic POSTGRES_DB=synthetic dry_run=false
+    acquire_deployment_lock
+    printf '%s' "$deployment_lock_directory" > "$FIXTURE_ROOT/resource-path"
+    ${mode === "rollout" ? 'run node "$FIXTURE_BLOCKED"' : 'health="$(capture node "$FIXTURE_BLOCKED")"'}
+    printf 'accepted\\nrollback\\n' >> "$FIXTURE_LOCK_TRACE"
+  `], {
+    encoding: "utf8", timeout: 12000,
+    env: {...environment, FIXTURE_ROOT: fixture, FIXTURE_BLOCKED: blocked},
+  });
+  expect(result.status, result.stderr).toBe(mode === "rollout" ? 1 : 76);
+  expect(result.stderr).toContain("Production deployment lock lost");
+  const events = readFileSync(trace, "utf8").trim().split("\n");
+  expect(events).toContain("backend-lost-client-alive");
+  expect(events).toContain("blocked-command-aborted");
+  expect(events).not.toContain("accepted");
+  expect(events).not.toContain("rollback");
+  expect(events.at(-1)).toBe("released");
+  expect(existsSync(readFileSync(join(fixture, "resource-path"), "utf8"))).toBe(false);
+}, 15000);
 
 function invoke(
   environment: Record<string, string> = {},

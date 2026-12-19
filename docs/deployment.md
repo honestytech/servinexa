@@ -812,6 +812,11 @@ ingress change, not a bypass of application authentication.
 
 ## Files and compatibility exceptions
 
+The production deployer requires host Python 3 standard-library support for
+checked private-file snapshots and PostgreSQL-session/process supervision, in
+addition to Bash and Docker/Compose. This is operator tooling, not a Python API
+or Runtime fallback; application services remain the retained Node images.
+
 ```text
 /opt/servinexa/
   current -> releases/<accepted-tag>

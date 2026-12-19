@@ -8,7 +8,7 @@ import { canonicalJson } from "@servinexa/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MetaNumberTransferManifest } from "../infrastructure/meta-number-transfer.js";
 import {
-  assertMetaNumberTransferDeploymentApproval, readMetaNumberTransferManifest,
+  assertMetaNumberTransferDeploymentApproval, readMetaNumberTransferManifest, readMetaNumberTransferSourceIngress,
 } from "./meta-number-transfer-manifest.js";
 
 const deployment = "servinexa-demo-owned-reader";
@@ -144,4 +144,59 @@ describe("protected deployment-only Meta transfer manifest reader", () => {
       {DEPLOY_ID: "", [key]: ""},
     ]) expect(() => assertMetaNumberTransferDeploymentApproval(approvals, deployment, operation)).toThrow();
   });
+  const sourceConfiguration = () => ({
+    purpose: "meta-webhook-ingress", appSlot: manifest().appSlot, appId: manifest().appId,
+    appSecret: "1".repeat(32), verifyToken: "2".repeat(64), accounts: [manifest().source],
+  });
+  const sourceApproval = (env: NodeJS.ProcessEnv, path: string): NodeJS.ProcessEnv => ({
+    ...env, SERVINEXA_META_NUMBER_TRANSFER_SOURCE_INGRESS_FILE: path,
+    SERVINEXA_META_NUMBER_TRANSFER_SOURCE_INGRESS_APPROVED: deployment,
+  });
+  it("never substitutes the prepared destination ingress for an absent source proof", () => {
+    writeFileSync(path, canonicalJson({...sourceConfiguration(), accounts: [manifest().destination]}));
+    expect(readMetaNumberTransferSourceIngress({
+      ...env, SERVINEXA_META_WEBHOOK_CONFIG_FILE: path, SERVINEXA_META_WEBHOOK_APPROVED: deployment,
+    }, deployment)).toBeUndefined();
+  });
+  it("reads the separately approved original source mount, not the prepared destination configuration", () => {
+    const sourcePath = join(directory, "source.json"), original = sourceConfiguration();
+    writeFileSync(sourcePath, JSON.stringify(original, null, 2), {mode: 0o400});
+    writeFileSync(path, canonicalJson({...original, accounts: [manifest().destination]}));
+    expect(readMetaNumberTransferSourceIngress(sourceApproval({
+      ...env, SERVINEXA_META_WEBHOOK_CONFIG_FILE: path,
+    }, sourcePath), deployment)).toEqual(original);
+  });
+  it.each(["missing-approval", "wrong-approval", "missing-file", "deployment", "action-approval"] as const)(
+    "requires distinct deployment-bound source-proof approval: %s", change => {
+      writeFileSync(path, canonicalJson(sourceConfiguration()));
+      const approval = sourceApproval(env, path);
+      if (change === "missing-approval") delete approval.SERVINEXA_META_NUMBER_TRANSFER_SOURCE_INGRESS_APPROVED;
+      if (change === "wrong-approval") approval.SERVINEXA_META_NUMBER_TRANSFER_SOURCE_INGRESS_APPROVED = "another-deployment";
+      if (change === "missing-file") delete approval.SERVINEXA_META_NUMBER_TRANSFER_SOURCE_INGRESS_FILE;
+      if (change === "deployment") approval.DEPLOY_ID = "another-deployment";
+      if (change === "action-approval") delete approval.SERVINEXA_META_NUMBER_TRANSFER_APPROVED;
+      expect(() => readMetaNumberTransferSourceIngress(approval, deployment)).toThrow("Protected deployment-approved source");
+    },
+  );
+  it.each(["symlink", "public", "oversized", "invalid-utf8", "verification-only", "duplicate-phone"] as const)(
+    "applies protected-file and shared ingress admission to the source proof: %s", change => {
+      let candidate = path;
+      writeFileSync(path, canonicalJson(sourceConfiguration()));
+      if (change === "symlink") {
+        candidate = join(directory, "linked-source.json");
+        symlinkSync(path, candidate);
+      }
+      if (change === "public") chmodSync(path, 0o644);
+      if (change === "oversized") writeFileSync(path, " ".repeat(65537));
+      if (change === "invalid-utf8") writeFileSync(path, Buffer.from([0xc3, 0x28]));
+      if (change === "verification-only") writeFileSync(path, canonicalJson({
+        purpose: "meta-webhook-verification", appSlot: "owned-reader", verifyToken: "2".repeat(64),
+      }));
+      if (change === "duplicate-phone") writeFileSync(path, canonicalJson({
+        ...sourceConfiguration(), accounts: [manifest().source, manifest().destination],
+      }));
+      expect(() => readMetaNumberTransferSourceIngress(sourceApproval(env, candidate), deployment))
+        .toThrow("Protected deployment-approved source");
+    },
+  );
 });

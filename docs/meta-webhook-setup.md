@@ -195,7 +195,17 @@ binding/version fingerprint, a recorded consent reference with a maximum
 24-hour operational approval window, and minimum remaining inbox headroom.
 It contains no access token.
 
+For a number without a persisted original route, also provide its original
+approved, protected ingress file through
+`SERVINEXA_META_NUMBER_TRANSFER_SOURCE_INGRESS_FILE`, with
+`SERVINEXA_META_NUMBER_TRANSFER_SOURCE_INGRESS_APPROVED=DEPLOY_ID`. Its exact
+source account and Meta app/slot must match; the destination configuration is
+not proof of original ownership.
+
 The transaction rechecks credentials, assets, publication and unresolved work,
+including shared Production publication rules and unpublished app/version
+availability. Retained transfers must fit the same Meta app/slot and the
+100-account ingress limit. It then
 revokes and expires the source connection, preserves history, and conservatively
 carries its retained inbox counters. Unknown sends, active leases, prepared or
 blocked work and an already-used destination refuse the transfer. Previously
@@ -214,8 +224,18 @@ rotation still use the current provider revision; the journal retains the
 original cutover revision. There may be a short fail-closed interval between
 the transfer commit and the qualified destination deployment. Do not repair
 that interval by changing original routing rows or removing their triggers.
+If a transfer-aware API restarts during this interval, its startup guard rejects
+the old ingress configuration and the entire API can remain unavailable, not
+just the transferred number. Prepare and validate the destination ingress,
+workflow, policy selection and secret delivery before committing the transfer,
+and deploy the qualified enforcing image with that configuration immediately
+afterward. If interrupted, resume that prepared deployment; disabling transfer
+enforcement or starting an old image is not a recovery procedure.
 The transfer CLI and production deployer serialize through a database advisory
-lock held until deployment readiness. Use the current accepted deployer even
+lock held until deployment readiness. Bounded heartbeats verify the original
+PostgreSQL session and lock throughout blocking commands; loss stops supervised
+client processes but does not undo committed transfers or partial Docker changes.
+Use the current accepted deployer even
 when selecting a retained image; an old script cannot enforce these safeguards.
 This first transfer version refuses scoped commerce or stock history, including
 reserved checkouts. It does not migrate those subsystems or discard their
@@ -226,8 +246,12 @@ the deployer's optional `--native-http-secrets /absolute/protected/actions.env`.
 This requires explicit `--meta-workflow-config` and Compose **2.30 or later**:
 the separate overlay uses raw environment-file format, preserving dollar signs,
 quotes and backslashes rather than interpolating credentials. Keep the directory
-private and the file owner-only. Use at most 32 distinct printable-ASCII
-`SERVINEXA_OPERATION_SECRET_*` entries, one literal `NAME=value` per line;
+private and the file owner-only, owned by root or the trusted invoking/deployment
+owner. Symlinks, hard links and unsafe parent directories are rejected. The
+deployer securely opens and validates an owner-private snapshot; Compose reads
+only that snapshot, which is removed on exit, never the mutable source path.
+Use at most 32 distinct printable-ASCII `SERVINEXA_OPERATION_SECRET_*` entries,
+one literal `NAME=value` per line with a value of at most 4,096 bytes;
 other environment keys, duplicates, control characters and conflicts with the
 main production environment are rejected. This option delivers single-line
 tokens only, not PEM/request-proof signing keys or other multiline secrets.

@@ -7,7 +7,8 @@ import {
 } from "@servinexa/contracts";
 import { ControlRejected } from "../application/control-policy.js";
 import type { MetaWebhookAccount } from "../application/meta-webhook-ingress.js";
-import { grantFor } from "../application/production.js";
+import { grantFor, productionPublication } from "../application/production.js";
+import { availabilityOf } from "../application/application-lifecycle.js";
 import type { MetaWebhookIngressConfiguration } from "../config/meta-webhook.js";
 import { ProviderCredentialCipher } from "./provider-credential-cipher.js";
 import { advisoryLockId } from "./postgres-journal.js";
@@ -40,6 +41,13 @@ export interface MetaNumberTransferResult {
   transferredAt: number;
   idempotent: boolean;
   headroom: { events: number; bytes: number };
+}
+export type MetaNumberTransferIngressApproval = Pick<
+  MetaWebhookIngressConfiguration, "appSlot" | "appId" | "accounts"
+>;
+export interface MetaNumberTransferAdmission {
+  destinationIngress: MetaNumberTransferIngressApproval | undefined;
+  sourceIngress?: MetaNumberTransferIngressApproval | undefined;
 }
 type StoredTransfer = {
   manifest: MetaNumberTransferManifest;
@@ -180,12 +188,9 @@ export class PostgresMetaNumberTransfers {
       !same(owner(m.source), immutableOwner)) return fail("META_NUMBER_TRANSFER_ROUTE_CONFLICT");
     return { owner: owner(m.destination), previous: m.source };
   }
-  async verifyConfiguration(config: MetaWebhookIngressConfiguration) {
-    const transfers = (await this.pool.query<StoredTransfer>(
-      "SELECT manifest FROM servinexa_meta_number_transfers ORDER BY phone_number_id LIMIT $1",
-      [config.accounts.length + 1],
-    )).rows;
-    if (transfers.length > config.accounts.length) fail("META_NUMBER_TRANSFER_CONFIGURATION_CONFLICT");
+  private assertConfiguration(config: MetaNumberTransferIngressApproval, transfers: Pick<StoredTransfer, "manifest">[]) {
+    if (config.accounts.length > 100 || transfers.length > config.accounts.length)
+      fail("META_NUMBER_TRANSFER_CONFIGURATION_CONFLICT");
     const configured = new Map(config.accounts.map(account => [account.phoneNumberId, account]));
     for (const row of transfers) {
       const m = metaNumberTransferManifest(row.manifest);
@@ -196,7 +201,30 @@ export class PostgresMetaNumberTransfers {
         fail("META_NUMBER_TRANSFER_CONFIGURATION_CONFLICT");
     }
   }
-  private async publication(client: PoolClient, m: MetaNumberTransferManifest) {
+  async verifyConfiguration(config: MetaWebhookIngressConfiguration) {
+    const transfers = (await this.pool.query<StoredTransfer>(
+      "SELECT manifest FROM servinexa_meta_number_transfers ORDER BY phone_number_id LIMIT $1",
+      [Math.min(config.accounts.length, 100) + 1],
+    )).rows;
+    this.assertConfiguration(config, transfers);
+  }
+  private prospectiveConfiguration(
+    m: MetaNumberTransferManifest,
+    approved: MetaNumberTransferIngressApproval | undefined,
+    transfers: StoredTransfer[],
+    previous: StoredTransfer | undefined,
+  ) {
+    if (transfers.length + (previous ? 0 : 1) > 100) fail("META_NUMBER_TRANSFER_ACCOUNT_LIMIT");
+    if (!approved || approved.appSlot !== m.appSlot || approved.appId !== m.appId ||
+      !Array.isArray(approved.accounts) || approved.accounts.length > 100 ||
+      !approved.accounts.every(validAccount) ||
+      new Set(approved.accounts.map(account => account.phoneNumberId)).size !== approved.accounts.length)
+      return fail("META_NUMBER_TRANSFER_CONFIGURATION_CONFLICT");
+    const destination = approved.accounts.find(account => account.phoneNumberId === m.destination.phoneNumberId);
+    if (!destination || !same(destination, m.destination)) fail("META_NUMBER_TRANSFER_CONFIGURATION_CONFLICT");
+    this.assertConfiguration(approved, previous ? transfers : [...transfers, {manifest: m}]);
+  }
+  private async publication(client: PoolClient, m: MetaNumberTransferManifest, application: StudioApplication) {
     const d = m.destination, b = m.destinationBinding;
     const row = (await client.query<{ binding: string; version: string }>(
       `SELECT b.document binding,v.document version FROM connect_bindings b
@@ -214,6 +242,11 @@ export class PostgresMetaNumberTransfers {
       version.id !== b.versionId ||
       grantFor({ tenant_id: d.tenantId, application_id: d.applicationId, binding, version }).fingerprint !== b.fingerprint)
       fail("META_NUMBER_TRANSFER_PUBLICATION_CHANGED");
+    if ([availabilityOf(application), availabilityOf(application, version.id)].some(record =>
+      !["active", "paused"].includes(record.state))) fail("META_NUMBER_TRANSFER_APPLICATION_UNAVAILABLE");
+    try {
+      productionPublication({tenant_id: d.tenantId, application_id: d.applicationId, binding, version});
+    } catch { fail("META_NUMBER_TRANSFER_PUBLICATION_UNSUPPORTED"); }
     if ((await client.query(
       `SELECT 1 FROM connect_bindings WHERE application_id=$1 AND document::jsonb->>'account_id'=$2 AND id<>$3 LIMIT 1`,
       [d.applicationId, d.connectionId, b.bindingId],
@@ -319,8 +352,19 @@ export class PostgresMetaNumberTransfers {
           AND (app_slot<>$4 OR events<>0 OR bytes<>0)) present`,
     [...scope(m.source), m.appSlot])).rows[0].present === true;
   }
-  async transfer(input: MetaNumberTransferManifest): Promise<MetaNumberTransferResult> {
+  async transfer(
+    input: MetaNumberTransferManifest,
+    admission: MetaNumberTransferAdmission,
+  ): Promise<MetaNumberTransferResult> {
     const m = metaNumberTransferManifest(input), manifestDigest = digest(m);
+    const ingress = admission?.destinationIngress ? {
+      appSlot: admission.destinationIngress.appSlot, appId: admission.destinationIngress.appId,
+      accounts: structuredClone(admission.destinationIngress.accounts),
+    } : undefined;
+    const sourceIngress = admission?.sourceIngress ? {
+      appSlot: admission.sourceIngress.appSlot, appId: admission.sourceIngress.appId,
+      accounts: structuredClone(admission.sourceIngress.accounts),
+    } : undefined;
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
@@ -333,6 +377,13 @@ export class PostgresMetaNumberTransfers {
       const now = this.clock();
       if (!finite(now) || now < m.approval.approvedAt || now >= m.approval.expiresAt)
         fail("META_NUMBER_TRANSFER_APPROVAL_EXPIRED");
+      const transfers = (await client.query<StoredTransfer>(
+        "SELECT * FROM servinexa_meta_number_transfers ORDER BY phone_number_id LIMIT 101",
+      )).rows;
+      const previous = transfers.find(row => row.manifest.source.phoneNumberId === m.source.phoneNumberId);
+      if (previous && (previous.manifest_digest !== manifestDigest || !same(previous.manifest, m)))
+        fail("META_NUMBER_TRANSFER_ALREADY_TRANSFERRED");
+      this.prospectiveConfiguration(m, ingress, transfers, previous);
       // Take the worker's connection locks before provider/app locks, as the worker does.
       for (const connection of [m.source.connectionId, m.destination.connectionId].sort()) {
         if (!(await client.query("SELECT pg_try_advisory_xact_lock($1::bigint) held", [
@@ -348,11 +399,6 @@ export class PostgresMetaNumberTransfers {
         await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,770630))",
           [canonicalJson(scope(account))]);
       }
-      const previous = (await client.query<StoredTransfer>(
-        "SELECT * FROM servinexa_meta_number_transfers WHERE phone_number_id=$1", [m.source.phoneNumberId],
-      )).rows[0];
-      if (previous && (previous.manifest_digest !== manifestDigest || !same(previous.manifest, m)))
-        fail("META_NUMBER_TRANSFER_ALREADY_TRANSFERRED");
       const rows = (await client.query<{ provider: ProviderConnection; application: string }>(
         `SELECT p.document provider,a.document application FROM servinexa_provider_connections p
          JOIN studio_applications a ON a.id=p.application_id AND a.tenant_id=p.tenant_id
@@ -366,6 +412,7 @@ export class PostgresMetaNumberTransfers {
         [[m.source.connectionId, m.destination.connectionId]],
       )).rows.length !== 2) fail("META_NUMBER_TRANSFER_PROVIDER_SCOPE_CONFLICT");
       const providers: ProviderConnection[] = [];
+      const applications: StudioApplication[] = [];
       for (const [index, account] of [m.source, m.destination].entries()) {
         const row = rows.find(row => row.provider.id === account.connectionId && row.provider.application_id === account.applicationId);
         if (!row) return fail();
@@ -382,8 +429,16 @@ export class PostgresMetaNumberTransfers {
           digest(p) !== (isFenced ? previous.fenced_provider_digest : index === 0 ? m.sourceProviderDigest : m.destinationProviderDigest))
           fail("META_NUMBER_TRANSFER_PROVIDER_CHANGED");
         providers.push(p);
+        applications.push(app);
       }
       if (!same(providers[0]!.assets, providers[1]!.assets)) fail("META_NUMBER_TRANSFER_PROVIDER_CHANGED");
+      if (!previous && !await this.sourceHasHistory(client, m) &&
+        (!sourceIngress || sourceIngress.appSlot !== m.appSlot || sourceIngress.appId !== m.appId ||
+          !Array.isArray(sourceIngress.accounts) || sourceIngress.accounts.length > 100 ||
+          !sourceIngress.accounts.every(validAccount) ||
+          new Set(sourceIngress.accounts.map(account => account.phoneNumberId)).size !== sourceIngress.accounts.length ||
+          !sourceIngress.accounts.some(account => same(account, m.source))))
+        fail("META_NUMBER_TRANSFER_SOURCE_NOT_CONFIGURED");
       let business = (await client.query(
         "SELECT tenant_id FROM servinexa_meta_webhook_accounts WHERE app_id=$1 AND waba_id=$2 FOR SHARE",
         [m.appId, m.source.wabaId],
@@ -412,7 +467,7 @@ export class PostgresMetaNumberTransfers {
       }
       if (business?.tenant_id !== m.source.tenantId || !base || !same(base, owner(m.source)))
         fail("META_NUMBER_TRANSFER_ROUTE_CONFLICT");
-      await this.publication(client, m);
+      await this.publication(client, m, applications[1]!);
       await this.continuity(client, m, providers);
       await this.quiescent(client, m, now);
       const managed = (await client.query("SELECT to_regclass('servinexa_managed_meta_routes') marker")).rows[0].marker;

@@ -1,11 +1,13 @@
-import { execFileSync } from "node:child_process";
-import { randomBytes } from "node:crypto";
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { hostname, tmpdir } from "node:os";
-import { join } from "node:path";
+import { execFileSync, spawnSync } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
+import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { hostname } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import { afterAll, expect, it } from "vitest";
 
-const directory = mkdtempSync(join(tmpdir(), "servinexa-production-wrapper-"));
+mkdirSync("test-results", {recursive: true});
+const directory = realpathSync(mkdtempSync(join("test-results", "servinexa-production-wrapper-")));
+writeFileSync(join(directory, "package.json"), '{"type":"commonjs"}');
 const envFile = join(directory, "production.env");
 const google = join(directory, "google.json");
 const values = {
@@ -28,7 +30,28 @@ const values = {
 writeFileSync(google, "{}", { mode: 0o600 });
 writeFileSync(
   join(directory, "docker"),
-  '#!/bin/sh\nif [ "$1" = context ]; then echo unix:///synthetic.sock; exit 0; fi\nif [ "$1" = compose ] && [ "$2" = version ]; then printf "%s\\n" "$SERVINEXA_FIXTURE_COMPOSE_VERSION"; exit 0; fi\nif [ "$1" = compose ]; then exit 0; fi\nexit 79\n',
+  `#!/usr/bin/env node
+const fs = require('node:fs'), crypto = require('node:crypto');
+const args = process.argv.slice(2);
+if (args[0] === 'context') { console.log('unix:///synthetic.sock'); process.exit(0); }
+if (args[0] === 'compose' && args[1] === 'version') { console.log(process.env.SERVINEXA_FIXTURE_COMPOSE_VERSION); process.exit(0); }
+if (args[0] === 'compose') {
+  if (args.includes('config') && process.env.SERVINEXA_FIXTURE_SNAPSHOT_TRACE) {
+    const snapshot = process.env.SERVINEXA_NATIVE_HTTP_SECRETS_HOST;
+    if (process.env.SERVINEXA_FIXTURE_REPLACE_SECRET) {
+      fs.renameSync(process.env.SERVINEXA_FIXTURE_REPLACE_SECRET, process.env.SERVINEXA_FIXTURE_REPLACE_SECRET + '.before');
+      fs.writeFileSync(process.env.SERVINEXA_FIXTURE_REPLACE_SECRET, 'SERVINEXA_OPERATION_SECRET_SYNTHETIC=unvalidated-replacement\\n', {mode:0o600});
+    }
+    fs.appendFileSync(process.env.SERVINEXA_FIXTURE_SNAPSHOT_TRACE, JSON.stringify({
+      snapshot, digest: crypto.createHash('sha256').update(fs.readFileSync(snapshot)).digest('hex'),
+      mode: fs.statSync(snapshot).mode & 0o777, argv: args
+    }) + '\\n');
+    if (process.env.SERVINEXA_FIXTURE_CONFIG_FAILURE) process.exit(79);
+  }
+  process.exit(0);
+}
+process.exit(79);
+`,
   { mode: 0o700 },
 );
 afterAll(() => rmSync(directory, { recursive: true, force: true }));
@@ -140,6 +163,144 @@ it("forwards opaque native action secrets through a protected raw environment fi
   writeFileSync(secrets, "SERVINEXA_OPERATION_SECRET_SYNTHETIC=value\n");
   chmodSync(secrets, 0o644);
   expect(() => invoke("deploy", {}, options)).toThrow();
+});
+it("uses only the validated private snapshot even if the original is replaced before Compose reads it, and removes it afterward", () => {
+  const ingress = join(directory, "snapshot-ingress.json"), workflow = join(directory, "snapshot-workflow.json");
+  const secrets = join(directory, "snapshot-native.env"), trace = join(directory, "snapshot-trace");
+  for (const file of [ingress, workflow]) writeFileSync(file, "{}", {mode: 0o600});
+  const content = 'SERVINEXA_OPERATION_SECRET_SYNTHETIC=owned-$literal-"opaque"\\\\bytes#value\n';
+  writeFileSync(secrets, content, {mode: 0o600});
+  const options = ["--meta-webhook-ingress-config", ingress, "--meta-workflow-config", workflow, "--native-http-secrets", secrets];
+  const output = invoke("deploy", {}, options, {
+    SERVINEXA_FIXTURE_COMPOSE_VERSION: "5.7.0", SERVINEXA_FIXTURE_SNAPSHOT_TRACE: trace,
+    SERVINEXA_FIXTURE_REPLACE_SECRET: secrets,
+  });
+  const captured = JSON.parse(readFileSync(trace, "utf8").trim()) as {snapshot: string; digest: string; mode: number};
+  expect(captured.snapshot).not.toBe(secrets);
+  expect(captured.mode).toBe(0o400);
+  expect(captured.digest).toBe(createHash("sha256").update(content).digest("hex"));
+  expect(readFileSync(secrets, "utf8")).toContain("unvalidated-replacement");
+  expect(existsSync(captured.snapshot)).toBe(false);
+  expect(existsSync(dirname(captured.snapshot))).toBe(false);
+  expect(output + readFileSync(trace, "utf8")).not.toContain(content.split("=")[1]!.trim());
+});
+it("removes the validated snapshot when subsequent Compose validation fails", () => {
+  const ingress = join(directory, "failed-snapshot-ingress.json"), workflow = join(directory, "failed-snapshot-workflow.json");
+  const secrets = join(directory, "failed-native.env"), trace = join(directory, "failed-snapshot-trace");
+  for (const file of [ingress, workflow]) writeFileSync(file, "{}", {mode: 0o600});
+  writeFileSync(secrets, "SERVINEXA_OPERATION_SECRET_SYNTHETIC=owned-failed-value\n", {mode: 0o600});
+  expect(() => invoke("rollback", {}, [
+    "--meta-webhook-ingress-config", ingress, "--meta-workflow-config", workflow, "--native-http-secrets", secrets,
+  ], {SERVINEXA_FIXTURE_SNAPSHOT_TRACE: trace, SERVINEXA_FIXTURE_CONFIG_FAILURE: "true"})).toThrow();
+  const captured = JSON.parse(readFileSync(trace, "utf8").trim()) as {snapshot: string};
+  expect(existsSync(dirname(captured.snapshot))).toBe(false);
+});
+it("bounds the captured value rather than the assignment line at 4096 literal bytes", () => {
+  const ingress = join(directory, "bounded-ingress.json"), workflow = join(directory, "bounded-workflow.json");
+  const secrets = join(directory, "bounded-native.env");
+  for (const file of [ingress, workflow]) writeFileSync(file, "{}", {mode: 0o600});
+  const options = ["--meta-webhook-ingress-config", ingress, "--meta-workflow-config", workflow, "--native-http-secrets", secrets];
+  for (const value of ["a".repeat(4095), "b".repeat(4096), "c".repeat(4095) + "="]) {
+    writeFileSync(secrets, "SERVINEXA_OPERATION_SECRET_" + "A".repeat(100) + "=" + value + "\n", {mode: 0o600});
+    expect(invoke("deploy", {}, options)).not.toContain(value);
+  }
+  writeFileSync(secrets, "SERVINEXA_OPERATION_SECRET_SYNTHETIC=" + "d".repeat(4097) + "\n");
+  expect(() => invoke("deploy", {}, options)).toThrow();
+});
+it("refuses symlinks, hard links and a writable or non-private source ancestry", () => {
+  const ingress = join(directory, "protected-ingress.json"), workflow = join(directory, "protected-workflow.json");
+  const secrets = join(directory, "protected-native.env"), linked = join(directory, "linked-native.env");
+  for (const file of [ingress, workflow]) writeFileSync(file, "{}", {mode: 0o600});
+  writeFileSync(secrets, "SERVINEXA_OPERATION_SECRET_SYNTHETIC=owned-private-value\n", {mode: 0o600});
+  const options = (path: string) => ["--meta-webhook-ingress-config", ingress, "--meta-workflow-config", workflow, "--native-http-secrets", path];
+  symlinkSync(secrets, linked);
+  expect(() => invoke("deploy", {}, options(linked))).toThrow();
+  rmSync(linked);
+  linkSync(secrets, linked);
+  expect(() => invoke("deploy", {}, options(secrets))).toThrow();
+  rmSync(linked);
+  const shared = join(directory, "shared"), privateChild = join(shared, "private");
+  mkdirSync(privateChild, {recursive: true, mode: 0o700});
+  const nested = join(privateChild, "native.env");
+  writeFileSync(nested, readFileSync(secrets), {mode: 0o600});
+  chmodSync(shared, 0o777);
+  expect(() => invoke("deploy", {}, options(nested))).toThrow();
+  chmodSync(shared, 0o700);
+  chmodSync(privateChild, 0o755);
+  expect(() => invoke("deploy", {}, options(nested))).toThrow();
+});
+const snapshotSource = readFileSync("scripts/deploy-production.sh", "utf8")
+  .match(/<<'SERVINEXA_NATIVE_SECRET_SNAPSHOT'\n([\s\S]*?)\nSERVINEXA_NATIVE_SECRET_SNAPSHOT/)?.[1];
+if (!snapshotSource) throw new Error("Secure native-secret snapshot admission is required");
+function snapshotWith(prefix: string) {
+  const fixture = realpathSync(mkdtempSync(join(directory, "native-admission-")));
+  const source = join(fixture, "native.env"), output = join(fixture, "snapshot"), configuration = join(fixture, "production.env");
+  mkdirSync(output, {mode: 0o700});
+  writeFileSync(source, "SERVINEXA_OPERATION_SECRET_SYNTHETIC=owned-original-value\n", {mode: 0o600});
+  writeFileSync(configuration, "DEPLOY_ID=servinexa-demo-synthetic\n", {mode: 0o600});
+  const result = spawnSync("python3", ["-", source, output, configuration, resolve(".")], {
+    input: prefix + "\n" + snapshotSource, encoding: "utf8", timeout: 5000,
+  });
+  return {result, output};
+}
+it.each(["file", "parent"] as const)("rejects an untrusted %s owner without requiring privileged fixture ownership changes", owner => {
+  const {result, output} = snapshotWith(`
+import os, stat, sys
+from types import SimpleNamespace
+real_fstat, real_stat = os.fstat, os.stat
+parent_inode = real_stat(os.path.dirname(sys.argv[1])).st_ino
+def changed(info):
+    if ${owner === "file" ? "stat.S_ISREG(info.st_mode)" : "info.st_ino == parent_inode"}:
+        fields = {name: getattr(info, name) for name in dir(info) if name.startswith("st_")}
+        fields["st_uid"] = 4294967000
+        return SimpleNamespace(**fields)
+    return info
+os.fstat = lambda *a, **k: changed(real_fstat(*a, **k))
+os.stat = lambda *a, **k: changed(real_stat(*a, **k))
+`);
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain("stable trusted owner-private");
+  expect(existsSync(join(output, "native-http.env"))).toBe(false);
+});
+it("accepts a root-owned secret inside the trusted deployment user's private parent when invoked as root", () => {
+  const {result, output} = snapshotWith(`
+import os, stat, sys
+from types import SimpleNamespace
+real_fstat, real_stat = os.fstat, os.stat
+target_inode = real_stat(sys.argv[2]).st_ino
+def changed(info):
+    if stat.S_ISREG(info.st_mode) or info.st_ino == target_inode:
+        fields = {name: getattr(info, name) for name in dir(info) if name.startswith("st_")}
+        fields["st_uid"] = 0
+        return SimpleNamespace(**fields)
+    return info
+os.geteuid = lambda: 0
+os.fstat = lambda *a, **k: changed(real_fstat(*a, **k))
+os.stat = lambda *a, **k: changed(real_stat(*a, **k))
+`);
+  expect(result.status, result.stderr).toBe(0);
+  expect(readFileSync(join(output, "native-http.env"), "utf8"))
+    .toBe("SERVINEXA_OPERATION_SECRET_SYNTHETIC=owned-original-value\n");
+});
+it("rejects replacement between the directory-entry check and no-follow descriptor validation", () => {
+  const {result, output} = snapshotWith(`
+import os, sys
+real_open = os.open
+replaced = False
+def opened(path, flags, *a, **k):
+    global replaced
+    if path == "native.env" and k.get("dir_fd") is not None and not replaced:
+        replaced = True
+        os.rename(sys.argv[1], sys.argv[1] + ".before")
+        with open(sys.argv[1], "w") as stream:
+            stream.write("SERVINEXA_OPERATION_SECRET_SYNTHETIC=unvalidated-replacement\\\\n")
+        os.chmod(sys.argv[1], 0o600)
+    return real_open(path, flags, *a, **k)
+os.open = opened
+`);
+  expect(result.status).toBe(1);
+  expect(result.stderr).not.toContain("unvalidated-replacement");
+  expect(existsSync(join(output, "native-http.env"))).toBe(false);
 });
 it("keeps scalable activation opt-in and preflights authoritative schema without starting another worker", () => {
   const policy = join(directory, "owned-shared-policy.json");
