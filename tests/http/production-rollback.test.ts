@@ -23,11 +23,13 @@ function invoke(
   selected = ["false", "false", "false"],
   verifier?: string,
   currentAuthority = "disabled",
+  transferVerifier?: string,
 ) {
   const image = mkdtempSync(join(directory, "retained-image-"));
   mkdirSync(join(image, "node_modules", "pg"), { recursive: true });
   mkdirSync(join(image, "dist", "config"), { recursive: true });
   mkdirSync(join(image, "dist", "bootstrap"), { recursive: true });
+  mkdirSync(join(image, "dist", "infrastructure"), { recursive: true });
   writeFileSync(join(image, "package.json"), '{"type":"module"}');
   writeFileSync(
     join(image, "node_modules", "pg", "package.json"),
@@ -40,6 +42,10 @@ function invoke(
       async query(sql) {
         if (process.env.FIXTURE_DATABASE_ERROR)
           throw Object.assign(new Error('Synthetic schema query failure'), {code:'42P01'});
+        if (sql.includes("to_regclass('servinexa_meta_number_transfers')"))
+          return {rows:[{transfers:process.env.FIXTURE_TRANSFER_HISTORY ? 'number_transfers' : null}]};
+        if (sql.includes('FROM servinexa_meta_number_transfers'))
+          return {rows:process.env.FIXTURE_TRANSFER_HISTORY === 'present' ? [{present:1}] : []};
         if (sql.includes("to_regclass('servinexa_production_scoped_grants')"))
           return {rows:[{grants:process.env.FIXTURE_TABLES === 'absent' ? null : 'scoped_grants'}]};
         if (sql.includes('FROM servinexa_production_scoped_grants'))
@@ -62,7 +68,8 @@ function invoke(
         database:{},
         ...(env.FIXTURE_SCOPED_CONFIG ? {scopedActivation:true} : {}),
         ...(env.FIXTURE_MANAGED_CONFIG ? {managedMeta:{}} : {}),
-        ...(env.FIXTURE_ONBOARDING_CONFIG ? {metaOnboarding:{}} : {})
+        ...(env.FIXTURE_ONBOARDING_CONFIG ? {metaOnboarding:{}} : {}),
+        ...(env.FIXTURE_TRANSFER_CONFIG ? {metaNumberTransfers:true,metaWebhookIngress:{accounts:[]}} : {})
       };
     }
   `,
@@ -72,10 +79,15 @@ function invoke(
       join(image, "dist", "bootstrap", "production-activation-schema.js"),
       verifier,
     );
+  if (transferVerifier !== undefined)
+    writeFileSync(
+      join(image, "dist", "infrastructure", "meta-number-transfer.js"),
+      transferVerifier,
+    );
   const env = { ...process.env };
   for (const key of Object.keys(env))
     if (
-      /^SERVINEXA_(?:SCOPED_ACTIVATION|MANAGED_META|META_ONBOARDING)(?:_|$)/.test(
+      /^SERVINEXA_(?:SCOPED_ACTIVATION|MANAGED_META|META_ONBOARDING|META_NUMBER_TRANSFERS)(?:_|$)/.test(
         key,
       )
     )
@@ -92,6 +104,28 @@ function invoke(
   );
 }
 
+it.each([
+  { FIXTURE_TRANSFER_HISTORY: "present" },
+  { SERVINEXA_META_NUMBER_TRANSFERS: "approved" },
+  { SERVINEXA_META_NUMBER_TRANSFERS_APPROVED: "synthetic-deployment" },
+])("rejects a target that cannot enforce existing or explicitly requested number transfers (%j)", (environment) => {
+  const result = invoke(environment);
+  expect(result.status).not.toBe(0);
+  expect(result.stderr).toContain("Persisted number transfers require an enforcing target image");
+});
+it("allows a pre-transfer image with an empty journal but verifies configured mappings in an enforcing target", () => {
+  expect(invoke({ FIXTURE_TRANSFER_HISTORY: "empty" }).status).toBe(0);
+  const result = invoke(
+    { FIXTURE_TRANSFER_HISTORY: "present", FIXTURE_TRANSFER_CONFIG: "true" },
+    undefined, undefined, "disabled",
+    `export async function verifyMetaNumberTransferSchema() {}
+     export class PostgresMetaNumberTransfers {
+       async verifyConfiguration() { process.stdout.write('transfer-configuration-verified'); }
+     }`,
+  );
+  expect(result.status, result.stderr).toBe(0);
+  expect(result.stdout).toBe("transfer-configuration-verified");
+});
 it.each(["absent", "empty"])(
   "retains feature-off rollback to a pre-PR image with %s scoped tables",
   (tables) => {
