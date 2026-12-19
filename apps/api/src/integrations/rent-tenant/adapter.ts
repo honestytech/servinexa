@@ -115,18 +115,32 @@ function paymentStatus(row: JsonObject): string {
     ? "Confirmed"
     : "Not applied - contact your landlord";
 }
-function bounded(value: Json, depth = 0): void {
+function bounded(
+  value: Json,
+  privateValues: readonly string[],
+  depth = 0,
+): void {
   if (depth > 16 || value instanceof PythonFloat) fail("failed");
   if (typeof value === "string") {
-    if (!value.isWellFormed() || [...value].length > 4096) fail("failed");
+    if (
+      !value.isWellFormed() ||
+      [...value].length > 4096 ||
+      privateValues.some((secret) => value.includes(secret))
+    )
+      fail("failed");
   } else if (Array.isArray(value)) {
     if (value.length > 32) fail("failed");
-    value.forEach((item) => bounded(item, depth + 1));
+    value.forEach((item) => bounded(item, privateValues, depth + 1));
   } else if (value && typeof value === "object") {
     if (Object.keys(value).length > 64) fail("failed");
     for (const [key, item] of Object.entries(value)) {
-      if (!key.isWellFormed() || key.length > 128) fail("failed");
-      bounded(item, depth + 1);
+      if (
+        !key.isWellFormed() ||
+        key.length > 128 ||
+        privateValues.some((secret) => key.includes(secret))
+      )
+        fail("failed");
+      bounded(item, privateValues, depth + 1);
     }
   }
 }
@@ -474,7 +488,11 @@ export class RentTenantAdapter {
           const data = parseJson(
             new TextDecoder("utf-8", { fatal: true }).decode(reply.payload),
           );
-          bounded(data);
+          bounded(data, [
+            credential,
+            subject,
+            ...(enrollment ? [values.invitation_code!] : []),
+          ]);
           if (
             enrollment &&
             this.#expectedEnrollmentLeaseId &&

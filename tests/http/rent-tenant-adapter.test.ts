@@ -279,6 +279,74 @@ test("the seven operations use scoped credentials, exact tenant paths and refere
   }
 });
 
+test.each([
+  ["credential", credential, false],
+  ["escaped credential", credential, true],
+  ["subject", subject, false],
+  ["escaped subject", subject, true],
+] as const)(
+  "rejects a decoded %s echo before truncating a public label",
+  async (_name, secret, escaped) => {
+    const f = await fixture();
+    try {
+      f.response.body = JSON.stringify({
+        leases: [
+          {
+            lease_id: "lease-1",
+            unit_label: "Apartment".padEnd(35, " ") + secret,
+            currency: "CDF",
+          },
+        ],
+        next_cursor: null,
+      });
+      if (escaped)
+        f.response.body = f.response.body.replace(
+          secret,
+          [...secret]
+            .map(
+              (character) =>
+                "\\u" + character.charCodeAt(0).toString(16).padStart(4, "0"),
+            )
+            .join(""),
+        );
+      await expect(
+        (
+          await f.adapter.prepare("rent.tenant.leases", page, subject, signal())
+        ).execute(),
+      ).rejects.toMatchObject({ code: "failed", message: "PROVIDER_FAILED" });
+      expect(f.requests).toHaveLength(1);
+    } finally {
+      await f.close();
+    }
+  },
+);
+
+test("an enrollment response echoing its private invitation remains uncertain and cannot redispatch", async () => {
+  const f = await fixture();
+  try {
+    f.response.body = JSON.stringify({
+      id: invitation,
+      lease_id: "lease-1",
+    });
+    const prepared = await f.adapter.prepare(
+      "rent.tenant.enroll",
+      { invitation_code: invitation },
+      subject,
+      signal(),
+    );
+    await expect(prepared.execute()).rejects.toMatchObject({
+      code: "unknown",
+      message: "OUTCOME_UNKNOWN",
+    });
+    await expect(prepared.execute()).rejects.toMatchObject({
+      code: "already_executed",
+    });
+    expect(f.requests).toHaveLength(1);
+  } finally {
+    await f.close();
+  }
+});
+
 test("read-only is the default and blocks enrollment before credential access while preserving explicit reads", async () => {
   const f = await fixture();
   try {
