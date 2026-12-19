@@ -92,15 +92,40 @@ export function productionPublication(publication: ChannelPublication) {
   const { binding, version } = publication;
   const definition = parseExperience(parseJson(version.definition));
   const nativeChannel = ["ussd", "whatsapp"].includes(binding.channel);
-  const hybridHttp = binding.channel === "web_chat" && binding.runtime_placement === "hybrid";
+  const hybridHttp =
+    binding.channel === "web_chat" && binding.runtime_placement === "hybrid";
   const capabilities = parseJson(version.capabilities);
+  const parsedCapabilities =
+    (nativeChannel || hybridHttp) &&
+    Array.isArray(capabilities) &&
+    capabilities.length <= 64
+      ? capabilities.map(parseCapability)
+      : [];
   const nativeCapabilities =
     (nativeChannel || hybridHttp) &&
     Array.isArray(capabilities) &&
     capabilities.length <= 64 &&
-    capabilities.every(
-      (item) => parseCapability(item).execution.kind === "http",
+    parsedCapabilities.every(
+      (capability) =>
+        capability.execution.kind === "http" ||
+        (nativeChannel && capability.execution.kind === "generic_operation"),
     );
+  const unsupportedAction = Object.values(definition.nodes).some((node) => {
+    if (node.type !== "action") return false;
+    if (hybridHttp) return node.confirmation_required !== true;
+    const ref = definition.capability_refs[node.capability];
+    if (!ref) return true;
+    const capability = parsedCapabilities.find(
+      (item) => item.id === ref.id && item.contract_version === ref.version,
+    );
+    return (
+      !capability ||
+      (capability.execution.kind === "http" && !node.confirmation_required) ||
+      (capability.policy.effect === "write" &&
+        (!node.confirmation_required ||
+          !capability.policy.confirmation_required))
+    );
+  });
   if (
     (!nativeChannel && binding.channel !== "web_chat") ||
     binding.execution_mode !== "production" ||
@@ -109,15 +134,13 @@ export function productionPublication(publication: ChannelPublication) {
     binding.version_id !== version.id ||
     Object.keys(binding.responses ?? {}).length ||
     (nativeChannel || hybridHttp
-      ? !nativeCapabilities ||
-        Object.values(definition.nodes).some(
-          (node) =>
-            node.type === "action" && node.confirmation_required !== true,
-        )
+      ? !nativeCapabilities || unsupportedAction
       : canonicalJson(capabilities) !== "[]" ||
         Object.keys(definition.capability_refs).length ||
-        Object.values(definition.nodes).some((node) => node.type === "action"))
-    || (binding.runtime_placement !== undefined && !hybridHttp)
+        Object.values(definition.nodes).some(
+          (node) => node.type === "action",
+        )) ||
+    (binding.runtime_placement !== undefined && !hybridHttp)
   )
     throw new ControlRejected(409, "PRODUCTION_PUBLICATION_UNSUPPORTED");
 }

@@ -24,6 +24,9 @@ approvals. A historical "source-only" label does not override that dated record.
 | [Enterprise scale and persistence](architecture/enterprise-scale-and-persistence.md) | Storage choices, bounded concurrency, durability and measured capacity gates                             |
 | [Environments and Runtime placement](environments-and-runtime-placement.md)          | No-document sandbox, governed promotion, GCP Studio and optional on-premises Runtime                     |
 | [Sandbox API integrations](sandbox-http-integrations.md)                             | Real bounded HTTPS tests, isolated credentials, preflight and unsupported channel scope                  |
+| [Independent integration standard](integration-standard.md)                          | Generic capability bindings, verified admission, request-bound proofs and private-input lifecycle        |
+| [Rent tenant integration](rent-tenant-integration.md)                                 | Optional normalized tenant API example, isolated rehearsal and separately approved production handoff    |
+| [API naming](api-naming.md)                                                         | Shared versioned namespaces, authenticated compatibility aliases and unversioned health probes           |
 | [Native USSD Production](native-ussd-production.md)                                  | Market-scoped carrier authentication, exact approvals, confirmed HTTPS actions and session metering      |
 | [Native Twilio WhatsApp](native-whatsapp-production.md)                              | Signed BSP ingress, exact market/publication approval, bound confirmation and durable replay             |
 | [Shared Meta callback](meta-webhook-setup.md)                                        | Own/partner account routing and encrypted durable inbox; separate verification-only and activation gates |

@@ -299,6 +299,8 @@ export const flowSettingsFrench: Record<string, string> = {
   "OpenAPI operation": "Opération OpenAPI",
   "Import operation": "Importer l’opération",
   "OpenAPI import failed: {0}": "Échec de l’import OpenAPI : {0}",
+  "Convert this flow to schema 1.2 explicitly before importing array outputs.":
+    "Convertissez explicitement ce parcours au schéma 1.2 avant d’importer des sorties de type tableau.",
   "Operation imported. Input variables were added without fabricated defaults. Map them in the API step and collect required values on every incoming route.":
     "Opération importée. Les variables d’entrée ont été ajoutées sans valeurs par défaut inventées. Associez-les dans l’étape API et collectez les valeurs obligatoires sur chaque chemin entrant.",
   "Import external API contracts from OpenAPI. Collect required request variables in the flow; configure connections and mock responses here.":

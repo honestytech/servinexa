@@ -1,5 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
+import { controlApiPathname } from "./control-paths";
 
 async function openMobileNavigation(page: Page) {
   await page.waitForLoadState("load");
@@ -186,7 +187,7 @@ test("public Studio guide is bilingual, linked and usable without signing in", a
   await page.emulateMedia({ reducedMotion: "reduce" });
   const privateRequests: string[] = [];
   page.on("request", (request) => {
-    if (new URL(request.url()).pathname.includes("/control/api/"))
+    if (controlApiPathname(new URL(request.url()).pathname) !== undefined)
       privateRequests.push(request.url());
   });
   await page.goto("/");
@@ -305,7 +306,7 @@ test("dedicated public pages are bilingual, accessible and honest about channel 
 }, info) => {
   const privateRequests: string[] = [];
   page.on("request", (request) => {
-    if (new URL(request.url()).pathname.includes("/control/api/"))
+    if (controlApiPathname(new URL(request.url()).pathname) !== undefined)
       privateRequests.push(request.url());
   });
   await page.emulateMedia({ reducedMotion: "reduce" });

@@ -1023,7 +1023,7 @@ describe("global policy and workspace boundaries", () => {
     expect(fetcher).not.toHaveBeenCalled();
     await api.request("/operator/me");
     await api.request(path);
-    expect(fetcher.mock.calls[1][0]).toBe("/owned-fixture/control/api" + path);
+    expect(fetcher.mock.calls[1][0]).toBe("/owned-fixture/api/v1/control" + path);
     api.invalidate();
     await expect(api.request(path)).rejects.toMatchObject({ status: 401 });
   });

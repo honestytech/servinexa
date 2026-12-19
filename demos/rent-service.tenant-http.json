@@ -1,0 +1,492 @@
+{
+  "manifest_version": "1.1",
+  "status": "locally_implemented_not_deployed_or_live_accepted",
+  "configuration": "RENT_TENANT_ADMISSION_CONFIG_FILE with origin and an existing tenant-only client allowlist; endpoints disabled when absent. Set operations_enabled=false inside the retained config to withdraw endpoints while retaining bound-client transport/context/confirmation enforcement. Legacy signing-key configurations must be explicitly replaced, not silently downgraded.",
+  "headers": {
+    "Authorization": "Bearer <existing landlord-scoped tenants:access credential>",
+    "Content-Type": "application/json",
+    "X-Rent-Tenant-Subject": "<canonical E.164 phone, including +country-code, verified by the authenticated gateway's channel/session; never menu input>",
+    "X-Rent-Tenant-Confirmation": "<enrollment only: confirmed or cancelled, derived by the trusted gateway from the verified user-confirmation event>",
+    "X-Rent-Operation-Version": "1.0",
+    "X-Rent-Contract-Version": "<operation contract_version below>"
+  },
+  "operations": [
+    {
+      "operation_id": "rent.tenant.leases",
+      "operation_version": "1.0",
+      "contract_version": "1.1",
+      "method": "POST",
+      "path": "/api/v1/tenant/operations/leases",
+      "input_mapping": "Capability inputs are the entire JSON body; no identity or credential inputs",
+      "inputs": {
+        "type": "object",
+        "properties": {
+          "cursor": {
+            "type": "string",
+            "maxLength": 36
+          },
+          "page_size": {
+            "type": "string",
+            "maxLength": 1,
+            "enum": ["1", "2", "3"]
+          }
+        },
+        "required": ["cursor", "page_size"],
+        "additionalProperties": false
+      },
+      "output_mapping": "HTTP 200 JSON root is the exact capability output",
+      "outputs": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "maxItems": 32,
+            "items": {
+              "type": "object",
+              "properties": {
+                "label": {
+                  "type": "string",
+                  "maxLength": 120
+                },
+                "value": {
+                  "type": "string",
+                  "maxLength": 64
+                }
+              },
+              "required": ["label", "value"],
+              "additionalProperties": false
+            }
+          },
+          "next_cursor": {
+            "type": "string",
+            "maxLength": 36
+          },
+          "cleared_code": {
+            "type": "string",
+            "maxLength": 43
+          }
+        },
+        "required": ["items", "next_cursor", "cleared_code"],
+        "additionalProperties": false
+      },
+      "policy": {
+        "effect": "read",
+        "risk": "R0",
+        "confirmation_required": false
+      },
+      "contract_sha256": "21787963002c3fbde32ec1bf234c9b1be0553ac4ab21b152d3cfb8507f0d9322",
+      "input_schema_sha256": "278d8909359873b0e8a4d2f155ae91f8adaeb81899afbc6b6bbd9ff7147373fa",
+      "output_schema_sha256": "c0d588017193b963268278c297e6a0efacf78f65d86a2d491204c6275e45f235"
+    },
+    {
+      "operation_id": "rent.tenant.enroll",
+      "operation_version": "1.0",
+      "contract_version": "1.0",
+      "method": "POST",
+      "path": "/api/v1/tenant/operations/enroll",
+      "input_mapping": "Capability inputs are the entire JSON body; no identity or credential inputs",
+      "inputs": {
+        "type": "object",
+        "properties": {
+          "invitation_code": {
+            "type": "string",
+            "maxLength": 43
+          }
+        },
+        "required": ["invitation_code"],
+        "additionalProperties": false
+      },
+      "output_mapping": "HTTP 200 JSON root is the exact capability output",
+      "outputs": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "maxLength": 16
+          },
+          "cleared_code": {
+            "type": "string",
+            "maxLength": 43
+          }
+        },
+        "required": ["result", "cleared_code"],
+        "additionalProperties": false
+      },
+      "policy": {
+        "effect": "write",
+        "risk": "R1",
+        "confirmation_required": true
+      },
+      "contract_sha256": "c0270574fb07856f3829953420aca63057acbfa9d4fb47eb4220979155ff32d0",
+      "input_schema_sha256": "89947b7413230c44884a0f18610a8a6523ca20bacd40782abbe6c03ececa2cba",
+      "output_schema_sha256": "a8ee298e4534f73afa8869ea842fb8fc0a1fe95eb1652c0fec164b5e1e45562f"
+    },
+    {
+      "operation_id": "rent.tenant.lease",
+      "operation_version": "1.0",
+      "contract_version": "1.1",
+      "method": "POST",
+      "path": "/api/v1/tenant/operations/lease",
+      "input_mapping": "Capability inputs are the entire JSON body; no identity or credential inputs",
+      "inputs": {
+        "type": "object",
+        "properties": {
+          "lease_id": {
+            "type": "string",
+            "maxLength": 64
+          }
+        },
+        "required": ["lease_id"],
+        "additionalProperties": false
+      },
+      "output_mapping": "HTTP 200 JSON root is the exact capability output",
+      "outputs": {
+        "type": "object",
+        "properties": {
+          "unit_label": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "activation_status": {
+            "type": "string",
+            "maxLength": 16
+          },
+          "deposit_currency": {
+            "type": "string",
+            "maxLength": 3
+          },
+          "deposit_required_minor": {
+            "type": "string",
+            "maxLength": 22
+          },
+          "deposit_paid_minor": {
+            "type": "string",
+            "maxLength": 22
+          },
+          "deposit_balance_minor": {
+            "type": "string",
+            "maxLength": 22
+          },
+          "deposit_balance_display": {
+            "type": "string",
+            "maxLength": 100
+          }
+        },
+        "required": [
+          "unit_label",
+          "activation_status",
+          "deposit_currency",
+          "deposit_required_minor",
+          "deposit_paid_minor",
+          "deposit_balance_minor",
+          "deposit_balance_display"
+        ],
+        "additionalProperties": false
+      },
+      "policy": {
+        "effect": "read",
+        "risk": "R0",
+        "confirmation_required": false
+      },
+      "contract_sha256": "403bade174b2ce1e28379632c91c17cd068096a6f710c7648f8da787934059e5",
+      "input_schema_sha256": "d262012a4f336c296badbe7d16de34430d2de4bf47f860c5300974718f21f24d",
+      "output_schema_sha256": "b8a8f1ef75549dec802d5ba22ef6f1d6a756b64f581ece1ad68bbccdb9fa0d1d"
+    },
+    {
+      "operation_id": "rent.tenant.charges",
+      "operation_version": "1.0",
+      "contract_version": "1.1",
+      "method": "POST",
+      "path": "/api/v1/tenant/operations/charges",
+      "input_mapping": "Capability inputs are the entire JSON body; no identity or credential inputs",
+      "inputs": {
+        "type": "object",
+        "properties": {
+          "lease_id": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "cursor": {
+            "type": "string",
+            "maxLength": 36
+          },
+          "page_size": {
+            "type": "string",
+            "maxLength": 1,
+            "enum": ["1", "2", "3"]
+          }
+        },
+        "required": ["lease_id", "cursor", "page_size"],
+        "additionalProperties": false
+      },
+      "output_mapping": "HTTP 200 JSON root is the exact capability output",
+      "outputs": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "maxItems": 32,
+            "items": {
+              "type": "object",
+              "properties": {
+                "label": {
+                  "type": "string",
+                  "maxLength": 120
+                },
+                "value": {
+                  "type": "string",
+                  "maxLength": 64
+                }
+              },
+              "required": ["label", "value"],
+              "additionalProperties": false
+            }
+          },
+          "next_cursor": {
+            "type": "string",
+            "maxLength": 36
+          }
+        },
+        "required": ["items", "next_cursor"],
+        "additionalProperties": false
+      },
+      "policy": {
+        "effect": "read",
+        "risk": "R0",
+        "confirmation_required": false
+      },
+      "contract_sha256": "b638a42c4c1b30c13aa63e61f0c31effe30b563089e88253a6a9c3c8ec5779f4",
+      "input_schema_sha256": "36887857073180da813bb4fff0dae15d501503028855097b1da03cf7ca5b91f3",
+      "output_schema_sha256": "ac6cd6d73fd93ddca80f8b0065101403b11083095effcc49b9b6a3fa3a900b7f"
+    },
+    {
+      "operation_id": "rent.tenant.charge",
+      "operation_version": "1.0",
+      "contract_version": "1.1",
+      "method": "POST",
+      "path": "/api/v1/tenant/operations/charge",
+      "input_mapping": "Capability inputs are the entire JSON body; no identity or credential inputs",
+      "inputs": {
+        "type": "object",
+        "properties": {
+          "lease_id": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "charge_id": {
+            "type": "string",
+            "maxLength": 64
+          }
+        },
+        "required": ["lease_id", "charge_id"],
+        "additionalProperties": false
+      },
+      "output_mapping": "HTTP 200 JSON root is the exact capability output",
+      "outputs": {
+        "type": "object",
+        "properties": {
+          "period": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "currency": {
+            "type": "string",
+            "maxLength": 3
+          },
+          "amount_minor": {
+            "type": "string",
+            "maxLength": 18
+          },
+          "paid_minor": {
+            "type": "string",
+            "maxLength": 18
+          },
+          "balance_minor": {
+            "type": "string",
+            "maxLength": 18
+          },
+          "status": {
+            "type": "string",
+            "maxLength": 16
+          },
+          "balance_display": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "paid_display": {
+            "type": "string",
+            "maxLength": 100
+          }
+        },
+        "required": [
+          "period",
+          "currency",
+          "amount_minor",
+          "paid_minor",
+          "balance_minor",
+          "status",
+          "balance_display",
+          "paid_display"
+        ],
+        "additionalProperties": false
+      },
+      "policy": {
+        "effect": "read",
+        "risk": "R0",
+        "confirmation_required": false
+      },
+      "contract_sha256": "d675329650c5aa1613fafdb850aab47c4ac6254d2ff419320bcc07e7a9af434f",
+      "input_schema_sha256": "067ebbe98c62f4e57b84bceef86281a78b9a48cd3b2bf8d8af9cadb7bdcf176c",
+      "output_schema_sha256": "3b566e3a23dcc972fcda57715072638b46079c38e0fdb531a80f42bd9a9f88c1"
+    },
+    {
+      "operation_id": "rent.tenant.payments",
+      "operation_version": "1.0",
+      "contract_version": "1.1",
+      "method": "POST",
+      "path": "/api/v1/tenant/operations/payments",
+      "input_mapping": "Capability inputs are the entire JSON body; no identity or credential inputs",
+      "inputs": {
+        "type": "object",
+        "properties": {
+          "lease_id": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "charge_id": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "cursor": {
+            "type": "string",
+            "maxLength": 36
+          },
+          "page_size": {
+            "type": "string",
+            "maxLength": 1,
+            "enum": ["1", "2", "3"]
+          }
+        },
+        "required": ["lease_id", "charge_id", "cursor", "page_size"],
+        "additionalProperties": false
+      },
+      "output_mapping": "HTTP 200 JSON root is the exact capability output",
+      "outputs": {
+        "type": "object",
+        "properties": {
+          "payment_text": {
+            "type": "string",
+            "maxLength": 3500
+          },
+          "next_cursor": {
+            "type": "string",
+            "maxLength": 36
+          },
+          "has_more": {
+            "type": "boolean"
+          }
+        },
+        "required": ["payment_text", "next_cursor", "has_more"],
+        "additionalProperties": false
+      },
+      "policy": {
+        "effect": "read",
+        "risk": "R0",
+        "confirmation_required": false
+      },
+      "contract_sha256": "5ed2087b5373e70186373d7ea302366f976705c3ffda46036dc7906b9281625d",
+      "input_schema_sha256": "d353ccb1cdd6fe668c9fed4d7d5e14efae90ea8f590ce3fd98e9094fb62e8f93",
+      "output_schema_sha256": "4ec2d1da18a9365aa608a4a9a420831112b054cf483c72a2d262bf136a3a3f9c"
+    },
+    {
+      "operation_id": "rent.tenant.receipts",
+      "operation_version": "1.0",
+      "contract_version": "1.1",
+      "method": "POST",
+      "path": "/api/v1/tenant/operations/receipts",
+      "input_mapping": "Capability inputs are the entire JSON body; no identity or credential inputs",
+      "inputs": {
+        "type": "object",
+        "properties": {
+          "lease_id": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "cursor": {
+            "type": "string",
+            "maxLength": 36
+          },
+          "page_size": {
+            "type": "string",
+            "maxLength": 1,
+            "enum": ["1", "2", "3"]
+          }
+        },
+        "required": ["lease_id", "cursor", "page_size"],
+        "additionalProperties": false
+      },
+      "output_mapping": "HTTP 200 JSON root is the exact capability output",
+      "outputs": {
+        "type": "object",
+        "properties": {
+          "payment_text": {
+            "type": "string",
+            "maxLength": 3500
+          },
+          "next_cursor": {
+            "type": "string",
+            "maxLength": 36
+          },
+          "has_more": {
+            "type": "boolean"
+          }
+        },
+        "required": ["payment_text", "next_cursor", "has_more"],
+        "additionalProperties": false
+      },
+      "policy": {
+        "effect": "read",
+        "risk": "R0",
+        "confirmation_required": false
+      },
+      "contract_sha256": "60b7d5ee664bebba82a90b2cbc66d0a82ab646d6016e86aab9fd076acb01d5b6",
+      "input_schema_sha256": "36887857073180da813bb4fff0dae15d501503028855097b1da03cf7ca5b91f3",
+      "output_schema_sha256": "4ec2d1da18a9365aa608a4a9a420831112b054cf483c72a2d262bf136a3a3f9c"
+    }
+  ],
+  "digests": "SHA-256 of UTF-8 compact JSON, object keys recursively sorted by JavaScript string ordering; array order retained",
+  "admission": {
+    "mode": "trusted_gateway_bearer",
+    "transport": "HTTPS at the configured origin; forwarded protocol/host trusted only from the single explicitly configured proxy IP. Plain HTTP is allowed only for a configured loopback origin with a loopback socket peer.",
+    "credential": "Existing allowlisted landlord-scoped client with only tenants:access. Issuer and landlord come from that credential, never request inputs. No separate signing/public keys, JWT or body signature.",
+    "identity_boundary": "Only the approved verified-admission boundary may hold/use this credential and construct verified-phone/confirmation headers. Strip untrusted incoming identity headers and never accept phones, issuers or confirmations from simulator/workflow inputs. Rent-service trusts this authenticated gateway assertion; it does not independently verify phone control.",
+    "phone_identity": "Use canonical E.164 as X-Rent-Tenant-Subject; reject local formats/spaces rather than guessing a country. Rent-service hashes it within the existing landlord/tenant_issuer scope. Phone format/contact-record matches do not authorize access: a separately approved invitation must establish the link. Existing opaque-subject links are not rewritten or automatically merged. Number changes/reassignment require explicit revocation and separately approved re-enrollment.",
+    "compromise": "Possession of this bearer credential authorizes subject assertions within its landlord/issuer scope. It must not be exposed to browsers, arbitrary workflow execution, public proxying, or generic caller-controlled dispatch.",
+    "bound_client_raw_routes": "The same transport and verified-phone checks apply to raw tenant routes for allowlisted clients; raw enrollment also requires X-Rent-Tenant-Confirmation=confirmed. Legacy unbound raw clients retain existing opaque-subject behavior.",
+    "retries": "No request-level signature expiry or anti-replay claim. Ledger authorization/revocation is checked on every request. Enrollment is atomically deduplicated, never automatically retried after an uncertain result."
+  },
+  "responses": {
+    "200": "Exact capability output; enrollment result=ok or invalid, always cleared_code=''",
+    "400": "Definitive INVALID_REQUEST/INVALID_CURSOR; no enrollment applied by this rejected request",
+    "401": "Definitive UNAUTHORIZED/TENANT_ADMISSION_REQUIRED; missing/invalid credential or canonical verified-phone subject. A phone/subject header alone is never authority.",
+    "403": "Definitive FORBIDDEN for unapproved client/permission, or TENANT_TRANSPORT_REQUIRED for a scheme/origin mismatch",
+    "404": "Definitive NOT_FOUND for unknown, cross-scope or revoked resource",
+    "409": "Definitive CONFIRMATION_REQUIRED/ENROLLMENT_CANCELLED; no enrollment applied. Reads can return LEASE_NOT_ACTIVE while the deposit is unfunded.",
+    "413": "Definitive INVALID_REQUEST when emitted by rent-service: body too large; no enrollment applied",
+    "415": "Definitive INVALID_REQUEST when emitted by rent-service: unsupported content type; no enrollment applied",
+    "500": "Read INTERNAL_ERROR; enrollment ENROLLMENT_OUTCOME_UNKNOWN",
+    "transport": "Timeout (including 408/504), lost response, disconnect, intermediary error or response without the expected service envelope means unknown enrollment outcome, never invalid or successful"
+  },
+  "enrollment_errors": {
+    "shape": {
+      "error": {
+        "code": "<safe code>",
+        "outcome": "not_applied | unknown"
+      },
+      "cleared_code": ""
+    },
+    "sensitive_input": "Clear invitation input on every exit, including cancellation, validation failure and missing/uncertain responses. Never log invitation codes or bearer credentials. A lost response cannot clear caller-owned state.",
+    "reconciliation": "Clear invitation input. Through the same authenticated trusted gateway, call rent.tenant.leases for the SAME landlord/issuer/verified subject and paginate all rentals. Never automatically resubmit enrollment."
+  },
+  "production_origin": "https://rent.servinexa.com is production, not staging; no live acceptance authorized"
+}

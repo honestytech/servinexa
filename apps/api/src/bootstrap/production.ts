@@ -20,7 +20,9 @@ import { verifyWhatsAppReviewSchema } from "./whatsapp-review-schema.js";
 import { whatsAppReviewTarget } from "../config/whatsapp-review.js";
 import { DEFAULT_SANDBOX_LIMITS } from "@servinexa/contracts";
 import type { Pool } from "pg";
-import { createApp } from "../app.js";
+import { createApp, type LocalPlatformOptions } from "../app.js";
+import type { InvocationJournal } from "../application/journal.js";
+import { createConfiguredHttpOperations } from "./configured-http-operations.js";
 import { ControlPlane, ControlRejected } from "../application/control-plane.js";
 import { AuthorPreviewRuntime } from "../infrastructure/studio-runtime.js";
 import {
@@ -94,7 +96,14 @@ import { MetaCommerce } from "../infrastructure/meta-commerce.js";
 import { createScopedActivation } from "./scoped-activation.js";
 import { verifyProductionActivationSchemas } from "./production-activation-schema.js";
 
-export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
+export interface ProductionExtensions {
+  operations?: (context: {
+    control: ControlPlane; journal: InvocationJournal; key: Uint8Array; clock: () => number;
+  }) => Pick<LocalPlatformOptions, "operationRuns" | "operationAdmission">;
+}
+export function createProductionPlatform(pool: Pool, config: ProductionConfig, extensions: ProductionExtensions = {}) {
+  if (config.httpOperations && extensions.operations)
+    throw new Error("Choose one protected operations configuration");
   if (
     config.whatsAppReview &&
     (config.google.operatorDomains.length !== 1 ||
@@ -429,7 +438,13 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
   const payments = config.makuta
     ? createPayments(pool, config.makuta, config.executionKey, clock, (actor, client) => identity.revalidate(actor, client))
     : undefined;
+  const operationContext = { control, journal: new PostgresInvocationJournal(pool), key: config.executionKey, clock };
+  const operations = extensions.operations?.(operationContext) ??
+    (config.httpOperations ? { operationRuns: createConfiguredHttpOperations({
+      ...operationContext, configuration: config.httpOperations,
+    }) } : undefined);
   const app = createApp(control, {
+    ...operations,
     ...(payments ? { payments: payments.service } : {}),
     ...(payments?.callbacks ? { paymentCallbacks: payments.callbacks } : {}),
     ...(config.metaWorkflow || activation?.managed || activation?.onboarding ? {
@@ -471,6 +486,10 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
               ? (client, source) => metaWorker.enqueue(client, source)
               : undefined,
             activation?.managed,
+            metaWorker
+              ? (client, source, payload) =>
+                  metaWorker.protectIngress(client, source, payload)
+              : undefined,
           ),
         }
       : {}),
@@ -703,6 +722,7 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
         pool,
         config.runtimeRetention,
         clock,
+        config.executionKey,
       );
       const purgeRuntime = async () => {
         const result = await retention?.purge();

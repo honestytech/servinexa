@@ -31,6 +31,8 @@ import type {
   NativeWhatsAppConnection,
 } from "../config/native-whatsapp.js";
 import { NativeChannelRuntime } from "./native-channel-runtime.js";
+import { nativeChannelContext } from "./native-channel-context.js";
+import type { VerifiedChannelIdentity } from "../application/channel-execution.js";
 import { PostgresInvocationJournal } from "./postgres-journal.js";
 import { PostgresProviderSecrets } from "./provider-secrets.js";
 import {
@@ -177,6 +179,7 @@ export function createNativeWhatsApp(options: {
   const executorFor = (
     item: NativeWhatsAppConnection,
     pinned: ChannelPublication,
+    identity?: VerifiedChannelIdentity,
   ) => {
     const raw = parseJson(pinned.version.capabilities);
     if (!Array.isArray(raw)) return fail(422, "INVALID_CAPABILITIES");
@@ -211,6 +214,10 @@ export function createNativeWhatsApp(options: {
       integrations: item.integrations,
       secrets,
       resultKey: key,
+      clock,
+      verifiedContext: nativeChannelContext({
+        ...item, channel: "whatsapp", key,
+      }, identity),
       enableNonproduction: true,
       ...(options.fixtureCertificate
         ? { fixtureCertificate: options.fixtureCertificate }
@@ -226,19 +233,23 @@ export function createNativeWhatsApp(options: {
         key,
         clock,
         grants: item.grants,
+        sensitiveInputs: item.integrations.map((binding) => ({
+          capability_digest: binding.capability_digest,
+          fields: binding.sensitive_inputs ?? [],
+        })),
         publication: () => publication(item),
-        executor: {
+        executor: (identity) => ({
           kind: "secure_http",
           enabled: true,
           forClaim: (service, token, claim) => ({
             execute: async (request) => {
               await credential(item);
-              return executorFor(item, await publication(item))
+              return executorFor(item, await publication(item), identity)
                 .forClaim(service, token, claim)
                 .execute(request);
             },
           }),
-        },
+        }),
       }),
     ]),
   );
@@ -311,8 +322,8 @@ export function createNativeWhatsApp(options: {
       ).rows[0];
       if (!row) fail(403, "CHANNEL_ACCOUNT_DENIED");
     },
-    runtime: (binding) =>
-      runtimes.get(binding) ?? fail(403, "NATIVE_EXECUTION_DENIED"),
+    runtime: (binding, identity) =>
+      (runtimes.get(binding) ?? fail(403, "NATIVE_EXECUTION_DENIED")).forIdentity(identity),
     authorize: async (candidate, work, admitted) => {
       const item = connections.find(
         (item) => item.binding_id === candidate.binding.id,
@@ -380,6 +391,10 @@ export function createNativeWhatsApp(options: {
         "admitted_conversation",
       );
       const pending = await store.claim({
+        protectedInputs: item.integrations.some(
+          (binding) => !!binding.sensitive_inputs?.length,
+        ),
+        tenant: item.tenant_id,
         connection,
         peer: createHmac("sha256", key)
           .update(connection + ":" + fields.From)

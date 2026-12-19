@@ -10,6 +10,7 @@ import {
   digest,
   equalScalar,
   navigationFor,
+  supportsHistory,
   parseCapability,
   parseExperience,
   parseInput,
@@ -19,7 +20,9 @@ import {
   validateMapping,
   validatePayload,
   validateScalar,
+  validateValue,
   variableScalar,
+  variableValue,
   verifyResult,
   unsignedResult,
   type ActionNode,
@@ -31,6 +34,7 @@ import {
   type InvocationResult,
   type Scalar,
   type ScalarSchema,
+  type ValueSchema,
   type ChannelContext,
 } from "@servinexa/contracts";
 
@@ -104,13 +108,20 @@ export function safeStateSummary(state: ExecutionState): unknown {
   if (result.pending)
     for (const key of Object.keys(result.pending.request.inputs))
       result.pending.request.inputs[key] = "[redacted]";
+  for (const snapshot of Object.values(result.menu_snapshots ?? {})) {
+    snapshot.message = "[redacted]";
+    for (const choice of snapshot.choices) {
+      choice.label = "[redacted]";
+      choice.value = "[redacted]";
+    }
+  }
   return result;
 }
 
 export class TransitionEngine {
   readonly #definition: ExperienceDefinition;
   readonly #digest: string;
-  readonly #schemas = new Map<string, ScalarSchema>();
+  readonly #schemas = new Map<string, ValueSchema>();
   readonly #collectSchemas = new Map<string, ScalarSchema>();
   readonly #actions = new Map<string, CapabilityVersion>();
   readonly #resultKey: Uint8Array | undefined;
@@ -126,7 +137,7 @@ export class TransitionEngine {
     this.#digest = digest(this.#definition);
     this.#resultKey = options.result_key?.slice();
     for (const [key, variable] of Object.entries(this.#definition.variables))
-      this.#schemas.set(key, variableScalar(variable));
+      this.#schemas.set(key, variableValue(variable));
     for (const [key, node] of Object.entries(this.#definition.nodes))
       if (node.type === "collect")
         this.#collectSchemas.set(
@@ -211,7 +222,7 @@ export class TransitionEngine {
       schema_version: definition.schema_version,
       definition_digest: this.#digest,
       current_node: definition.entry,
-      values: Object.create(null) as Record<string, Scalar>,
+      values: Object.create(null) as ExecutionState["values"],
       completed: node.type === "end",
       expected_input: this.#expectation(node),
       transition_count: 0,
@@ -225,7 +236,8 @@ export class TransitionEngine {
       state.execution_id = options.execution_id;
       state.receipts = {};
     }
-    if (definition.schema_version === "1.2") state.history = [];
+    if (supportsHistory(definition.schema_version)) state.history = [];
+    if (definition.schema_version === "1.3") state.menu_snapshots = {};
     if (options.context) state.context = cloneJson(options.context);
     for (const [name, variable] of Object.entries(definition.variables))
       if (variable.default !== undefined) state.values[name] = variable.default;
@@ -270,7 +282,7 @@ export class TransitionEngine {
           ? input.value
           : undefined;
     if (
-      this.#definition.schema_version === "1.2" &&
+      supportsHistory(this.#definition.schema_version) &&
       (node.type === "menu" || node.type === "collect")
     ) {
       const navigation = navigationFor(this.#definition, checked.current_node);
@@ -293,6 +305,8 @@ export class TransitionEngine {
           main
             ? this.#definition.entry
             : (history.at(-1) ?? this.#definition.entry),
+          false,
+          !main && history.length > 0,
         );
         candidate.history = main ? [] : history.slice(0, -1);
         return this.#settle(candidate, checked);
@@ -323,13 +337,27 @@ export class TransitionEngine {
           "A menu requires a choice selection.",
           checked,
         );
+      if (node.list) {
+        const choice = checked.menu_snapshots?.[
+          checked.current_node
+        ]?.choices.find((item) => item.id === input.choice_id);
+        if (!choice)
+          return this.#error(
+            "invalid_choice",
+            "Select a displayed list choice.",
+            checked,
+          );
+        candidate = this.#move(checked, node.list.target);
+        candidate.values[node.list.selected_variable] = cloneJson(choice.value);
+        return this.#settle(candidate, checked);
+      }
       const choice = node.choices.find(
         (choice) =>
           choice.id === input.choice_id &&
           (!choice.when ||
             (has(checked.values, choice.when.variable) &&
               equalScalar(
-                checked.values[choice.when.variable]!,
+                checked.values[choice.when.variable]! as Scalar,
                 choice.when.equals,
               ))),
       );
@@ -347,7 +375,7 @@ export class TransitionEngine {
           choice.assign_from ?? {},
         )) {
           requireCondition(has(checked.values, source));
-          validateScalar(this.#schemas.get(target)!, checked.values[source]);
+          validateValue(this.#schemas.get(target)!, checked.values[source]);
           candidate.values[target] = cloneJson(checked.values[source]!);
         }
       } catch {
@@ -439,7 +467,11 @@ export class TransitionEngine {
       try {
         validatePayload(cap.outputs, result.outputs);
         requireCondition(
-          Object.keys(node.outputs).every((name) => has(result.outputs, name)),
+          this.#definition.schema_version === "1.3" ||
+            Object.keys(node.outputs).every((name) =>
+              has(result.outputs, name),
+            ),
+          "Mapped outputs must be present before schema 1.3",
         );
         if (node.routing) {
           const route = result.outputs[node.routing.output];
@@ -465,9 +497,11 @@ export class TransitionEngine {
     const candidate = this.#move(checked, target);
     if (result.status === "succeeded")
       for (const [name, variable] of Object.entries(node.outputs))
-        candidate.values[variable] = result.outputs[name]!;
+        if (has(result.outputs, name))
+          candidate.values[variable] = cloneJson(result.outputs[name]!);
+        else delete candidate.values[variable];
     candidate.receipts![result.invocation_id] = receipt;
-    return this.#settle(candidate, checked);
+    return this.#settle(candidate, candidate);
   }
 
   #expectation(
@@ -497,7 +531,7 @@ export class TransitionEngine {
       const node = has(this.#definition.nodes, checked.current_node)
         ? this.#definition.nodes[checked.current_node]
         : undefined;
-      if (checked.schema_version === "1.2")
+      if (supportsHistory(checked.schema_version))
         requireCondition(
           checked.history !== undefined &&
             checked.history.every((id) =>
@@ -545,7 +579,39 @@ export class TransitionEngine {
       );
       for (const [name, value] of Object.entries(checked.values)) {
         requireCondition(this.#schemas.has(name));
-        validateScalar(this.#schemas.get(name)!, value);
+        validateValue(this.#schemas.get(name)!, value);
+      }
+      for (const [id, snapshot] of Object.entries(
+        checked.menu_snapshots ?? {},
+      )) {
+        const menu = this.#definition.nodes[id];
+        requireCondition(menu?.type === "menu" && menu.list);
+        const source = this.#definition.variables[menu.list.variable]!;
+        requireCondition(
+          source.type === "array" &&
+            snapshot.choices.length <= source.max_items &&
+            (snapshot.choices.length === 0 ||
+              snapshot.choices.length >= (source.min_items ?? 0)),
+        );
+        const valueSchema =
+          source.items.type === "object"
+            ? source.items.properties[menu.list.value_field!]!
+            : source.items;
+        const values: Scalar[] = [];
+        for (const [index, choice] of snapshot.choices.entries()) {
+          requireCondition(
+            choice.id === `list.${index + 1}` &&
+              !values.some((value) => equalScalar(value, choice.value)),
+          );
+          validateScalar(
+            variableScalar(
+              this.#definition.variables[menu.list.selected_variable]!,
+            ),
+            choice.value,
+          );
+          validateScalar(valueSchema, choice.value);
+          values.push(choice.value);
+        }
       }
       return checked;
     } catch {
@@ -556,11 +622,17 @@ export class TransitionEngine {
     }
   }
 
-  #move(state: ExecutionState, target: string): ExecutionState {
+  #move(
+    state: ExecutionState,
+    target: string,
+    recordHistory = true,
+    preserveSnapshot = false,
+  ): ExecutionState {
     const moved = cloneJson(state),
       node = this.#definition.nodes[target]!;
     if (
-      this.#definition.schema_version === "1.2" &&
+      recordHistory &&
+      supportsHistory(this.#definition.schema_version) &&
       ["menu", "collect"].includes(
         this.#definition.nodes[state.current_node]!.type,
       ) &&
@@ -574,6 +646,8 @@ export class TransitionEngine {
     moved.completed = node.type === "end";
     moved.transition_count++;
     delete moved.pending;
+    if (!preserveSnapshot && node.type === "menu" && node.list)
+      delete moved.menu_snapshots?.[target];
     return moved;
   }
 
@@ -597,7 +671,10 @@ export class TransitionEngine {
         inputs[name] = value;
       } else {
         requireCondition(has(state.values, variable));
-        inputs[name] = state.values[variable]!;
+        const schema = this.#schemas.get(variable)!;
+        requireCondition(schema.type !== "array");
+        validateScalar(schema, state.values[variable]);
+        inputs[name] = state.values[variable] as Scalar;
       }
     }
     validatePayload(cap.inputs, inputs);
@@ -635,7 +712,61 @@ export class TransitionEngine {
       automatic = 0;
     const checkpoint = original ?? initial;
     let node = this.#definition.nodes[state.current_node]!;
-    while (node.type === "decision") {
+    while (node.type === "decision" || (node.type === "menu" && node.list)) {
+      if (node.type === "menu") {
+        const list = node.list!;
+        try {
+          if (!state.menu_snapshots?.[state.current_node]) {
+            const items = state.values[list.variable];
+            requireCondition(items === undefined || Array.isArray(items));
+            const values: Scalar[] = [];
+            const choices =
+              items?.map((item, index) => {
+                const value = list.value_field
+                  ? (item as Record<string, Scalar>)[list.value_field]
+                  : (item as Scalar);
+                const rawLabel = list.label_field
+                  ? (item as Record<string, Scalar>)[list.label_field]
+                  : value;
+                validateScalar(
+                  variableScalar(
+                    this.#definition.variables[list.selected_variable]!,
+                  ),
+                  value,
+                );
+                requireCondition(
+                  !values.some((previous) => equalScalar(previous, value)),
+                );
+                values.push(value);
+                const label =
+                  typeof rawLabel === "string"
+                    ? rawLabel
+                    : canonicalJson(rawLabel, false);
+                requireCondition(codePointLength(label) <= 120);
+                return { id: `list.${index + 1}`, label, value };
+              }) ?? [];
+            state = cloneJson(state);
+            state.menu_snapshots ??= {};
+            state.menu_snapshots[state.current_node] = {
+              message: choices.length
+                ? this.#render(
+                    this.#definition.messages[node.message]!,
+                    state,
+                    4096,
+                  )
+                : "",
+              choices,
+            };
+          }
+          if (state.menu_snapshots![state.current_node]!.choices.length) break;
+        } catch {
+          return this.#error(
+            "invalid_value",
+            "API list requires valid, unique bounded choices.",
+            checkpoint,
+          );
+        }
+      }
       if (automatic === MAX_AUTOMATIC_TRANSITIONS)
         return this.#error(
           "automatic_transition_limit",
@@ -650,8 +781,9 @@ export class TransitionEngine {
           checkpoint,
           { node_id: state.current_node },
         );
-      let target = node.default;
-      for (const branch of node.cases) {
+      let target =
+        node.type === "menu" ? node.list!.empty_target : node.default;
+      for (const branch of node.type === "decision" ? node.cases : []) {
         if (!has(state.values, branch.variable))
           return this.#error(
             "missing_variable",
@@ -659,12 +791,14 @@ export class TransitionEngine {
             checkpoint,
             { node_id: state.current_node, variable: branch.variable },
           );
-        if (equalScalar(state.values[branch.variable]!, branch.value)) {
+        if (
+          equalScalar(state.values[branch.variable]! as Scalar, branch.value)
+        ) {
           target = branch.target;
           break;
         }
       }
-      state = this.#move(state, target);
+      state = this.#move(state, target, node.type !== "menu");
       automatic++;
       node = this.#definition.nodes[state.current_node]!;
     }
@@ -679,32 +813,30 @@ export class TransitionEngine {
       );
     }
     const render = (text: string, limit: number) => {
-      if (this.#definition.schema_version !== "1.2") return text;
-      const result = text.replace(
-        /\{([A-Za-z0-9][A-Za-z0-9_.-]{0,63})\}/g,
-        (_, name: string) => {
-          requireCondition(has(state.values, name));
-          const value = state.values[name]!;
-          return typeof value === "string"
-            ? value
-            : canonicalJson(value, false);
-        },
-      );
-      requireCondition(codePointLength(result) <= limit);
-      return result;
+      return this.#render(text, state, limit);
     };
     let message: string;
     let choices: Extract<Interaction, { type: "menu" }>["choices"] = [];
     try {
-      message = render(this.#definition.messages[node.message]!, 4096);
-      if (node.type === "menu")
+      message =
+        node.type === "menu" && node.list
+          ? state.menu_snapshots![state.current_node]!.message
+          : render(this.#definition.messages[node.message]!, 4096);
+      if (node.type === "menu" && node.list) {
+        const snapshot = state.menu_snapshots![state.current_node]!;
+        choices = snapshot.choices.map(({ id, label }) => ({
+          id,
+          label,
+          enabled: true,
+        }));
+      } else if (node.type === "menu")
         choices = node.choices
           .filter(
             (choice) =>
               !choice.when ||
               (has(state.values, choice.when.variable) &&
                 equalScalar(
-                  state.values[choice.when.variable]!,
+                  state.values[choice.when.variable]! as Scalar,
                   choice.when.equals,
                 )),
           )
@@ -714,7 +846,7 @@ export class TransitionEngine {
             enabled: choice.enabled!,
           }));
       if (
-        this.#definition.schema_version === "1.2" &&
+        supportsHistory(this.#definition.schema_version) &&
         (node.type === "menu" || node.type === "collect")
       ) {
         const french = this.#definition.default_locale.startsWith("fr");
@@ -758,8 +890,12 @@ export class TransitionEngine {
       }
     } catch {
       return this.#error(
-        "missing_variable",
-        "Text requires initialized public variables within display limits.",
+        node.type === "menu" && node.list
+          ? "invalid_value"
+          : "missing_variable",
+        node.type === "menu" && node.list
+          ? "API choices exceed the menu display or navigation limits."
+          : "Text requires initialized public variables within display limits.",
         checkpoint,
         { node_id: state.current_node },
       );
@@ -832,7 +968,7 @@ export class TransitionEngine {
           );
         interaction.data = Object.fromEntries(
           node.display.map((key) => [key, state.values[key]!]),
-        );
+        ) as Record<string, Scalar>;
       }
     }
     return {
@@ -860,6 +996,21 @@ export class TransitionEngine {
       ? { status: "error", error, state: cloneJson(state) }
       : { status: "error", error };
   }
+  #render(text: string, state: ExecutionState, limit: number): string {
+    if (!supportsHistory(this.#definition.schema_version)) return text;
+    const result = text.replace(
+      /\{([A-Za-z0-9][A-Za-z0-9_.-]{0,63})\}/g,
+      (_, name: string) => {
+        requireCondition(
+          has(state.values, name) && this.#schemas.get(name)?.type !== "array",
+        );
+        const value = state.values[name]!;
+        return typeof value === "string" ? value : canonicalJson(value, false);
+      },
+    );
+    requireCondition(codePointLength(result) <= limit);
+    return result;
+  }
 }
 
 export function requireState(outcome: TransitionOutcome): ExecutionState {
@@ -872,4 +1023,7 @@ export function requireState(outcome: TransitionOutcome): ExecutionState {
 export * from "./hybrid-settlement.js";
 export * from "./hybrid-web-chat.js";
 export * from "./hybrid-offline.js";
-export { validateHybridGatewayPolicy, type HybridGatewayPolicy } from "./hybrid-gateway.js";
+export {
+  validateHybridGatewayPolicy,
+  type HybridGatewayPolicy,
+} from "./hybrid-gateway.js";

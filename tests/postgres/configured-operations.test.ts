@@ -1,0 +1,523 @@
+import {
+  createHmac,
+  generateKeyPairSync,
+  randomBytes,
+  sign,
+  verify,
+  createHash,
+} from "node:crypto";
+import { readFileSync } from "node:fs";
+import { afterEach, expect, it, vi } from "vitest";
+import {
+  digest,
+  type CapabilityVersion,
+  type ExperienceDocument,
+  type OperationRunView,
+} from "@servinexa/contracts";
+import { createApp } from "../../apps/api/src/app.js";
+import { createConfiguredHttpOperations } from "../../apps/api/src/bootstrap/configured-http-operations.js";
+import { parseConnector } from "../../apps/api/src/application/connectors.js";
+import { PostgresInvocationJournal } from "../../apps/api/src/infrastructure/postgres-journal.js";
+import type { HttpOperationsConfiguration } from "../../apps/api/src/config/http-operations.js";
+import { controlSystem } from "../control/support.js";
+import { CONTROL_TOKENS } from "../control/fixture-data.js";
+import { PrivateJournalValues } from "../../apps/api/src/infrastructure/private-invocation-journal.js";
+import { retainedJournalFallback } from "../../apps/api/src/infrastructure/non-retaining-journal.js";
+
+const cleanup: (() => Promise<unknown>)[] = [];
+afterEach(async () => {
+  vi.unstubAllEnvs();
+  for (const close of cleanup.splice(0).reverse()) await close();
+});
+
+it.each(["production", "development"])(
+  "rejects fixture HTTP bindings in %s before either provider is called",
+  async (environment) => {
+    const fixture = await setup();
+    vi.stubEnv("NODE_ENV", environment);
+    expect(fixture.operations).toThrow("FIXTURE_OPERATION_BINDING_FORBIDDEN");
+    expect(fixture.counts).toEqual([0, 0]);
+  },
+);
+
+it.each(["integer", "number", "boolean"] as const)(
+  "rejects protected %s inputs instead of permitting numeric or boolean echoes",
+  async (type) => {
+    const fixture = await setup();
+    const connection = fixture.configuration.connections[0]!;
+    const capability = connection.capabilities[0]!;
+    capability.inputs.properties.identifier =
+      type === "boolean" ? { type } : { type, minimum: 0, maximum: 999999 };
+    const binding = connection.bindings[0]!;
+    binding.capability_digest = digest(capability);
+    binding.sensitive_inputs = ["identifier"];
+    expect(fixture.operations).toThrow("InvalidHttpIntegration");
+    expect(fixture.counts).toEqual([0, 0]);
+  },
+);
+
+async function setup(
+  postProof = false,
+  protectedEcho?: "embedded" | "escaped" | "numeric",
+) {
+  const system = await controlSystem();
+  cleanup.push(async () => {
+    await system.app.close();
+    await system.pool.end();
+  });
+  const actor = {
+    ...(await system.identity.verify(CONTROL_TOKENS.admin)),
+    development: false,
+    session_expires_at: Math.floor(Date.now() / 1000) + 3600,
+  };
+  const pair = generateKeyPairSync("ed25519");
+  const outbound = generateKeyPairSync("ed25519");
+  const clock = () => Math.floor(Date.now() / 1000);
+  const environment: NodeJS.ProcessEnv = {
+    OPERATION_PUBLIC_KEY: pair.publicKey
+      .export({ type: "spki", format: "pem" })
+      .toString(),
+    OPERATION_MAPPING_KEY: randomBytes(32).toString("hex"),
+    SERVINEXA_OPERATION_SECRET_REQUEST_SIGNER: outbound.privateKey
+      .export({ type: "pkcs8", format: "pem" })
+      .toString(),
+  };
+  const configuration: HttpOperationsConfiguration = {
+    schema_version: 1,
+    connections: [],
+    secret_references: [],
+  };
+  const documents: ExperienceDocument[] = [];
+  const counts = [0, 0];
+  const echoed = [false, false];
+  const unavailable = [false, false];
+  for (const [index, provider] of ["catalog", "support"].entries()) {
+    const app = await system.control.createApplication(
+      actor,
+      provider,
+      "",
+      "sandbox",
+    );
+    const token = randomBytes(32).toString("base64url");
+    const variable = "SERVINEXA_OPERATION_SECRET_PROVIDER_" + index;
+    environment[variable] = token;
+    const subject = createHmac(
+      "sha256",
+      Buffer.from(environment.OPERATION_MAPPING_KEY!, "hex"),
+    )
+      .update(
+        JSON.stringify([
+          "servinexa.subject.v1",
+          actor.tenant_id,
+          app.id,
+          provider,
+          "verified_subject_fixture_01",
+        ]),
+      )
+      .digest("base64url");
+    const service = createApp();
+    service.route({
+      method: postProof ? "POST" : "GET",
+      url: postProof ? "/records" : "/records/:identifier",
+      async handler(request, reply) {
+        counts[index]!++;
+        if (
+          request.headers.authorization !== "Bearer " + token ||
+          request.headers["x-verified-subject"] !== subject
+        )
+          return reply.code(403).send({ error: "FORBIDDEN" });
+        if (postProof) {
+          const [header, body, signature] = String(
+            request.headers["x-request-proof"],
+          ).split(".");
+          const claims = JSON.parse(
+            Buffer.from(body!, "base64url").toString("utf8"),
+          );
+          if (
+            !verify(
+              null,
+              Buffer.from(header + "." + body),
+              outbound.publicKey,
+              Buffer.from(signature!, "base64url"),
+            ) ||
+            claims.sub !== subject ||
+            claims.client_id !== provider ||
+            claims.method !== "POST" ||
+            claims.target !== request.url ||
+            claims.aud !== origin ||
+            claims.body_sha256 !==
+              createHash("sha256")
+                .update(JSON.stringify(request.body))
+                .digest("hex") ||
+            claims.confirmation !== undefined
+          )
+            return reply.code(403).send({ error: "FORBIDDEN" });
+        }
+        if (unavailable[index])
+          return reply.code(500).send({ error: "UNAVAILABLE" });
+        if (protectedEcho && index === 0) {
+          if (protectedEcho === "escaped")
+            return reply
+              .type("application/json")
+              .send(
+                '{"result":{"status":"Entered code: \\u0031\\u0032\\u0033\\u0034"}}',
+              );
+          if (protectedEcho === "numeric")
+            return reply
+              .type("application/json")
+              .send('{"result":{"status":1.234e3}}');
+          return {
+            result: {
+              status:
+                "Entered code: " +
+                (
+                  (postProof ? request.body : request.params) as {
+                    identifier: string;
+                  }
+                ).identifier,
+            },
+          };
+        }
+        return {
+          result: {
+            status: echoed[index]
+              ? token
+              : index === 0
+                ? "available"
+                : "unknown",
+          },
+        };
+      },
+    });
+    const origin = await service.listen({ host: "127.0.0.1", port: 0 });
+    cleanup.push(() => service.close());
+    const source = JSON.parse(
+      readFileSync("demos/status-inquiry.mock.json", "utf8"),
+    );
+    const capability: CapabilityVersion = {
+      ...source.capabilities[0],
+      id: provider + ".lookup",
+      execution: {
+        kind: "generic_operation",
+        operation_id: provider + ".lookup",
+        operation_version: "1.0",
+      },
+    };
+    const permission = provider + ".read";
+    if (protectedEcho) {
+      source.experience.variables.identifier.sensitivity = "sensitive";
+      if (protectedEcho === "numeric") {
+        capability.outputs.properties.status = {
+          type: "number",
+          minimum: 0,
+          maximum: 9999999,
+        };
+        source.experience.variables.status = {
+          type: "number",
+          minimum: 0,
+          maximum: 9999999,
+          sensitivity: "public",
+          persistence: "conversation",
+        };
+      } else
+        capability.outputs.properties.status = {
+          type: "string",
+          maxLength: 32,
+        };
+    }
+    source.experience.schema_version = "1.3";
+    source.experience.messages.done = "Result: {status}";
+    source.experience.capability_refs.lookup.id = capability.id;
+    source.experience.nodes.lookup.authorization.permission = permission;
+    documents.push({
+      definition: JSON.stringify(source.experience),
+      capabilities: JSON.stringify([capability]),
+      canvas: { positions: {}, names: {} },
+    });
+    const revision = app.id + ".v1";
+    configuration.connections.push({
+      tenant_id: actor.tenant_id!,
+      application_id: app.id,
+      revision,
+      permission,
+      approved_at: clock() - 1,
+      expires_at: clock() + 3600,
+      capabilities: [capability],
+      bindings: [
+        {
+          tenant_id: actor.tenant_id!,
+          capability_id: capability.id,
+          version: capability.contract_version,
+          integration_revision: revision,
+          capability_digest: digest(capability),
+          transport: postProof
+            ? { method: "POST", path: "/records", read_only: true }
+            : { method: "GET", path: "/records/{identifier}" },
+          ...(postProof
+            ? {
+                request_proof: {
+                  profile: "ed25519_request_jwt_v1" as const,
+                  header: "x-request-proof",
+                  private_key_reference: "CONNECTOR_REQUEST_SIGNER",
+                  key_id: "approved-fixture",
+                  issuer: "fixture-issuer",
+                  audience: origin,
+                  claims: { client_id: provider },
+                },
+              }
+            : {}),
+          connector: parseConnector({
+            base_url: origin,
+            auth_type: "bearer",
+            auth_secret: "CONNECTOR_PROVIDER",
+            timeout_seconds: 2,
+          }),
+          egress: { origin, addresses: ["127.0.0.1"], local_fixture: true },
+          context_headers: { "x-verified-subject": "subject" },
+          ...(postProof
+            ? { body_parameters: { identifier: "identifier" } }
+            : { path_parameters: { identifier: "identifier" } }),
+          output_parameters: { status: "/result/status" },
+          ...(protectedEcho ? { sensitive_inputs: ["identifier"] } : {}),
+          success_contract: "HTTP 200 contains the declared result status.",
+          definitive_failure_statuses: [403],
+          failure_codes: { "403": "FORBIDDEN" },
+          failure_contract:
+            "HTTP 403 denies access without applying an operation.",
+        },
+      ],
+      admission: {
+        tenant_id: actor.tenant_id!,
+        application_id: app.id,
+        permission,
+        admission_issuer: "https://verified.admission.invalid",
+        admission_audience: "servinexa.operations",
+        admission_public_key_environment: "OPERATION_PUBLIC_KEY",
+        subject_key_environment: "OPERATION_MAPPING_KEY",
+        channels: ["ussd"],
+        subject_prefix: "servinexa.subject.v1",
+        subject_namespace: [provider],
+        claim_bindings: { provider },
+      },
+    });
+    configuration.secret_references.push({
+      tenant: actor.tenant_id!,
+      revision,
+      reference: "CONNECTOR_PROVIDER",
+      environment: variable,
+    });
+    if (postProof)
+      configuration.secret_references.push({
+        tenant: actor.tenant_id!,
+        revision,
+        reference: "CONNECTOR_REQUEST_SIGNER",
+        environment: "SERVINEXA_OPERATION_SECRET_REQUEST_SIGNER",
+      });
+  }
+  const operations = () =>
+    createConfiguredHttpOperations({
+      control: system.control,
+      journal: new PostgresInvocationJournal(system.pool),
+      key: system.key,
+      clock,
+      configuration,
+      environment,
+    });
+  async function journey(
+    index: number,
+    identifier = "record-01",
+    mutateProof = false,
+    beforeExecute?: () => void,
+  ) {
+    const connection = configuration.connections[index]!;
+    const run = randomBytes(16).toString("hex");
+    const payload = {
+      sub: "verified_subject_fixture_01",
+      jti: randomBytes(16).toString("hex"),
+      iss: connection.admission.admission_issuer,
+      aud: connection.admission.admission_audience,
+      iat: clock(),
+      exp: clock() + 60,
+      verified_at: clock(),
+      admission: "verified-channel",
+      channel: "ussd",
+      tenant_id: actor.tenant_id,
+      application_id: connection.application_id,
+      actor_id: actor.actor_id,
+      run_id: run,
+      provider: connection.admission.subject_namespace[0],
+    };
+    const header = Buffer.from(
+      JSON.stringify({ alg: "EdDSA", typ: "JWT" }),
+    ).toString("base64url");
+    const body = Buffer.from(JSON.stringify(payload)).toString("base64url");
+    const signingInput = header + "." + body;
+    const proof =
+      signingInput +
+      "." +
+      sign(
+        null,
+        Buffer.from(signingInput),
+        mutateProof
+          ? generateKeyPairSync("ed25519").privateKey
+          : pair.privateKey,
+      ).toString("base64url");
+    const privateOperations = protectedEcho ? operations() : undefined;
+    let view: OperationRunView;
+    async function send(operation: "create" | "input" | "execute") {
+      view = await (privateOperations ?? operations()).run(
+        actor,
+        connection.application_id,
+        run,
+        {
+          document: documents[index]!,
+          operation,
+          ...(view! ? { revision: view.revision } : {}),
+          ...(operation === "input"
+            ? {
+                turn_id: randomBytes(16).toString("hex"),
+                event: JSON.stringify({ type: "value", value: identifier }),
+              }
+            : {}),
+          ...(operation === "execute" ? { confirmed: true } : {}),
+        },
+        proof,
+      );
+    }
+    await send("create");
+    await send("input");
+    expect(counts[index]).toBe(0);
+    beforeExecute?.();
+    await send("execute");
+    return view!;
+  }
+  return {
+    system,
+    operations,
+    journey,
+    counts,
+    echoed,
+    unavailable,
+    configuration,
+    environment,
+  };
+}
+
+it("integrates two independent providers using only protected configuration and the same executor", async () => {
+  const fixture = await setup();
+  const first = await fixture.journey(0);
+  const second = await fixture.journey(1);
+  expect(first.interaction.message).toContain("available");
+  expect(second.interaction.message).toContain("unknown");
+  expect(first.last_operation).toMatchObject({
+    status: "succeeded",
+    dispatched: true,
+  });
+  expect(second.last_operation).toMatchObject({
+    status: "succeeded",
+    dispatched: true,
+  });
+  expect(fixture.counts).toEqual([1, 1]);
+});
+
+it.each(["embedded", "escaped", "numeric"] as const)(
+  "rejects a short protected input echoed as %s without retaining its public output",
+  async (mode) => {
+    const fixture = await setup(true, mode);
+    const view = await fixture.journey(0, "1234");
+    expect(view.last_operation).toMatchObject({
+      status: "failed",
+      dispatched: true,
+    });
+    expect(fixture.counts).toEqual([1, 0]);
+    const rows = await fixture.system.pool.query(
+      "SELECT id,result FROM runtime_invocations",
+    );
+    expect(rows.rows).toHaveLength(1);
+    const row = rows.rows[0]!;
+    const result = JSON.parse(
+      retainedJournalFallback(
+        new PrivateJournalValues(fixture.system.key),
+        row.id,
+        "result",
+        row.result,
+      ),
+    );
+    expect(result.outputs).toEqual({});
+  },
+);
+
+it("rejects forged admission and traversal before either provider is called", async () => {
+  const fixture = await setup();
+  await expect(fixture.journey(0, "record-01", true)).rejects.toMatchObject({
+    status: 403,
+  });
+  const traversal = await fixture.journey(1, "../private");
+  expect(traversal.last_operation).toMatchObject({
+    status: "failed",
+    dispatched: false,
+  });
+  expect(fixture.counts).toEqual([0, 0]);
+});
+
+it("rejects credential echoes and reserved context headers without exposing secrets", async () => {
+  const fixture = await setup();
+  fixture.echoed[0] = true;
+  const view = await fixture.journey(0);
+  expect(view.last_operation).toMatchObject({
+    status: "failed",
+    dispatched: true,
+  });
+  expect(JSON.stringify(view)).not.toContain(
+    fixture.environment.SERVINEXA_OPERATION_SECRET_PROVIDER_0,
+  );
+  fixture.configuration.connections[0]!.bindings[0]!.context_headers = {
+    authorization: "subject",
+  };
+  expect(fixture.operations).toThrow();
+});
+
+it("pins the approved HTTP mapping across reloads before any dispatch", async () => {
+  const fixture = await setup();
+  await expect(
+    fixture.journey(0, "record-01", false, () => {
+      fixture.configuration.connections[0]!.bindings[0]!.transport!.path =
+        "/replacement/{identifier}";
+    }),
+  ).rejects.toMatchObject({
+    status: 409,
+    message: "OPERATION_CONFIGURATION_CONFLICT",
+  });
+  expect(fixture.counts).toEqual([0, 0]);
+});
+
+it("supports request-signed read-only POST for two independent configured providers", async () => {
+  const fixture = await setup(true);
+  expect((await fixture.journey(0)).interaction.message).toContain("available");
+  expect((await fixture.journey(1)).last_operation).toMatchObject({
+    status: "succeeded",
+    dispatched: true,
+  });
+  expect(fixture.counts).toEqual([1, 1]);
+});
+
+it("fails an approved POST read on provider outage without classifying it as an uncertain write", async () => {
+  const fixture = await setup(true);
+  fixture.unavailable[0] = true;
+  expect((await fixture.journey(0)).last_operation).toMatchObject({
+    status: "failed",
+    dispatched: true,
+    error_code: "PROVIDER_UNAVAILABLE",
+  });
+  expect(fixture.counts).toEqual([1, 0]);
+});
+
+it("requires the scoped private signer and explicit POST-read approval before dispatch", async () => {
+  const fixture = await setup(true);
+  delete fixture.environment.SERVINEXA_OPERATION_SECRET_REQUEST_SIGNER;
+  await expect(fixture.journey(0)).rejects.toMatchObject({ status: 503 });
+  delete fixture.configuration.connections[0]!.bindings[0]!.transport!
+    .read_only;
+  expect(fixture.operations).toThrow();
+  expect(fixture.counts).toEqual([0, 0]);
+});

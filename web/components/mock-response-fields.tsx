@@ -8,13 +8,73 @@ import {
   parseJson,
   validatePayload,
   validateScalar,
+  validateValue,
   type Scalar,
+  type FlowValue,
+  type ArraySchema,
 } from "@servinexa/contracts";
 import { Button, Input, Label, MessageBar, Select, Textarea } from "./ui";
 import { DraftValueInput } from "./node-options";
 import { useLocale } from "../lib/i18n";
 import { randomMockResponse } from "../lib/mock-values";
 import { apiTemplate } from "../lib/api-templates";
+
+function ArrayValueInput({
+  label,
+  value,
+  schema,
+  onChange,
+  onValidity,
+}: {
+  label: string;
+  value: FlowValue | undefined;
+  schema: ArraySchema;
+  onChange: (value: FlowValue) => void;
+  onValidity: (valid: boolean) => void;
+}) {
+  const { t } = useLocale();
+  const serialized = value === undefined ? "" : canonicalJson(value, false);
+  const [text, setText] = useState(serialized);
+  const [invalid, setInvalid] = useState(false);
+  const validity = useRef(onValidity);
+  validity.current = onValidity;
+  useEffect(() => {
+    setText(serialized);
+    setInvalid(false);
+    validity.current(true);
+  }, [serialized]);
+  useEffect(() => () => validity.current(true), []);
+  return (
+    <Label>
+      {label}
+      <Textarea
+        aria-label={label}
+        value={text}
+        rows={3}
+        maxLength={32768}
+        aria-invalid={invalid}
+        onChange={(event) => {
+          setText(event.target.value);
+          try {
+            const value = parseJson(event.target.value);
+            validateValue(schema, value);
+            onChange(value);
+            setInvalid(false);
+            onValidity(true);
+          } catch {
+            setInvalid(true);
+            onValidity(false);
+          }
+        }}
+      />
+      {invalid && (
+        <span role="alert">
+          {t("Value does not match the variable type or bounds.")}
+        </span>
+      )}
+    </Label>
+  );
+}
 
 export default function MockResponseFields({
   capabilities,
@@ -45,12 +105,12 @@ export default function MockResponseFields({
   const raw = parseJson(capabilities);
   const items = Array.isArray(raw) ? raw.map(parseCapability) : [];
   let responses: Record<string, string> = {};
-  const outputFor = (key: string): Record<string, Scalar> => {
+  const outputFor = (key: string): Record<string, FlowValue> => {
     try {
       const output = parseJson(responses[key] ?? "{}");
       if (!output || typeof output !== "object" || Array.isArray(output))
         return {};
-      return output as Record<string, Scalar>;
+      return output as Record<string, FlowValue>;
     } catch {
       return {};
     }
@@ -91,7 +151,7 @@ export default function MockResponseFields({
         const key = cap.id + ":" + cap.contract_version;
         const fields = direction === "inputs" ? cap.inputs : cap.outputs;
         const output = outputFor(key);
-        const update = (name: string, next: Scalar | undefined) => {
+        const update = (name: string, next: FlowValue | undefined) => {
           const payload = { ...output };
           if (next === undefined) delete payload[name];
           else payload[name] = next;
@@ -223,8 +283,10 @@ export default function MockResponseFields({
               );
               const required = fields.required.includes(name);
               const options =
-                schema.enum ??
-                (schema.type === "boolean" ? [true, false] : null);
+                schema.type === "array"
+                  ? null
+                  : (schema.enum ??
+                    (schema.type === "boolean" ? [true, false] : null));
               return (
                 <div
                   className="mock-response-field"
@@ -239,7 +301,9 @@ export default function MockResponseFields({
                           update(
                             name,
                             event.target.checked
-                              ? (schema.enum?.[0] ??
+                              ? schema.type === "array"
+                                ? []
+                                : (schema.enum?.[0] ??
                                   (schema.type === "string"
                                     ? ""
                                     : schema.type === "boolean"
@@ -253,7 +317,20 @@ export default function MockResponseFields({
                     </Label>
                   )}
                   {(required || Object.hasOwn(output, name)) &&
-                    (options ? (
+                    (schema.type === "array" ? (
+                      <ArrayValueInput
+                        label={label}
+                        value={output[name]}
+                        schema={schema}
+                        onChange={(next) => update(name, next)}
+                        onValidity={(valid) =>
+                          setInvalidFields((current) => ({
+                            ...current,
+                            [key + ":" + name]: !valid,
+                          }))
+                        }
+                      />
+                    ) : options ? (
                       <Label>
                         {name}
                         {required ? " *" : ""}
@@ -263,7 +340,7 @@ export default function MockResponseFields({
                             output[name] === undefined
                               ? ""
                               : options.findIndex((option) =>
-                                  equalScalar(option, output[name]!),
+                                  equalScalar(option, output[name]! as Scalar),
                                 )
                           }
                           onChange={(event) => {
@@ -291,7 +368,7 @@ export default function MockResponseFields({
                       <DraftValueInput
                         label={label}
                         caption={name}
-                        value={output[name]}
+                        value={output[name] as Scalar | undefined}
                         parse={(text) => {
                           const parsed =
                             schema.type === "string" ? text : parseJson(text);

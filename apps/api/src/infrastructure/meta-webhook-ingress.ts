@@ -107,6 +107,12 @@ export interface AcceptedMetaWebhookEvent {
   eventKey: string;
   receivedAt: number;
 }
+/** Transform before any durable write; retire is also called on an uncertain COMMIT. */
+export type MetaWebhookPreSeal = (
+  client: PoolClient,
+  source: AcceptedMetaWebhookEvent,
+  payload: string,
+) => Promise<string | { payload: string; retire?: () => void; quarantine?: boolean }>;
 export class PostgresMetaWebhookIngress {
   private readonly protection: MetaProtection;
   private readonly config: MetaWebhookIngressConfiguration;
@@ -120,6 +126,7 @@ export class PostgresMetaWebhookIngress {
       source: AcceptedMetaWebhookEvent,
     ) => Promise<void>,
     private readonly managed?: ManagedMetaRegistry<PoolClient>,
+    private readonly preSeal?: MetaWebhookPreSeal,
   ) {
     if (key.length !== 32) throw new Error("Durable Meta webhook key required");
     this.config = structuredClone(configuration);
@@ -232,6 +239,7 @@ export class PostgresMetaWebhookIngress {
       groups.set(group, entries);
     }
     const client = await this.pool.connect();
+    const retire: (() => void)[] = [];
     try {
       await client.query("BEGIN");
       await client.query("SET LOCAL statement_timeout='5s'");
@@ -349,16 +357,39 @@ export class PostgresMetaWebhookIngress {
             if (stored.submitted_prices !== undefined &&
               canonicalJson(stored.submitted_prices) !== canonicalJson(event.submittedPrices ?? null))
               fail(409, "META_REPLAY_CONFLICT");
+            if (stored.submitted_prices_digest !== undefined &&
+              stored.submitted_prices_digest !== this.protection.identify(
+                "webhook-ingress.submitted-prices.v1", canonicalJson(event.submittedPrices ?? null)))
+              fail(409, "META_REPLAY_CONFLICT");
             continue;
           }
+          const source = { event, eventKey, receivedAt: now };
+          const plaintext = canonicalJson({
+            app_id: this.config.appId,
+            account,
+            record: parseJson(event.record),
+            ...(event.submittedPrices ? { submitted_prices: event.submittedPrices } : {}),
+          });
+          let transformed: Awaited<ReturnType<MetaWebhookPreSeal>>;
+          try {
+            transformed = this.preSeal ? await this.preSeal(client, source, plaintext) : plaintext;
+          } catch (error) {
+            if (!(error instanceof ControlRejected) || error.code !== "TRANSIENT_INPUT_CAPACITY") throw error;
+            transformed = {
+              payload: canonicalJson({
+                protected_input_dropped: "TRANSIENT_INPUT_CAPACITY",
+                submitted_prices_digest: this.protection.identify(
+                  "webhook-ingress.submitted-prices.v1", canonicalJson(event.submittedPrices ?? null)),
+              }),
+              quarantine: true,
+            };
+          }
+          if (typeof transformed !== "string" && transformed.retire) retire.push(transformed.retire);
+          const dropped = typeof transformed !== "string" && transformed.quarantine === true;
+          const quarantine = event.kind === "unsupported" || dropped;
           const payload = this.protection.seal(
             "webhook-ingress.payload.v1:" + canonicalJson([...scope, eventKey]),
-            canonicalJson({
-              app_id: this.config.appId,
-              account,
-              record: parseJson(event.record),
-              ...(event.submittedPrices ? { submitted_prices: event.submittedPrices } : {}),
-            }),
+            typeof transformed === "string" ? transformed : transformed.payload,
           );
           const reservation = await client.query(
             `UPDATE servinexa_meta_webhook_budgets SET events=events+1,bytes=bytes+$5
@@ -377,17 +408,18 @@ export class PostgresMetaWebhookIngress {
               digest,
               routeDigest,
               event.kind,
-              event.kind === "unsupported" ? "quarantined" : "pending",
+              quarantine ? "quarantined" : "pending",
               now,
               payload,
             ],
           );
-          if (!receiveOnly)
+          if (!receiveOnly && !dropped)
             await this.accepted?.(client, { event, eventKey, receivedAt: now });
         }
       }
       await client.query("COMMIT");
     } catch (error) {
+      for (const cleanup of retire) cleanup();
       await client.query("ROLLBACK");
       throw error;
     } finally {

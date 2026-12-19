@@ -211,6 +211,13 @@ export interface StudioSimulation extends ExperienceDocument {
   responses: Record<string, string>;
 }
 export interface StudioAudit {
+  operation_configuration_digest?: string;
+  operation?: {
+    conversation_id: string;
+    capability_id: string;
+    invocation_id: string;
+    status: "dispatching" | "succeeded" | "failed" | "unknown";
+  };
   tester_routing?: {
     binding_id: string;
     revision: number;

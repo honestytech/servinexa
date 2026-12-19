@@ -15,6 +15,7 @@ import type {
 } from "@servinexa/contracts";
 import { fixtureMenu } from "../tests/fixtures";
 import { commercialCases } from "./commercial-cases";
+import { controlApiRoot, controlApiRoute } from "./control-paths";
 const adminToken = process.env.SERVINEXA_STUDIO_ADMIN_TOKEN;
 if (!adminToken?.startsWith("fixture-studio-admin-"))
   throw new Error("Owned development browser fixture required");
@@ -653,7 +654,7 @@ async function createLocalProductionFixture(
   template: string | { label: string } = "0",
 ) {
   const headers = { Authorization: `Bearer ${adminToken}` };
-  const api = "/servinexa-api/control/api";
+  const api = controlApiRoot;
   const templatesResponse = await page.request.get(`${api}/studio/templates`, {
     headers,
   });
@@ -775,12 +776,12 @@ test("document-free Sandbox authoring promotes an immutable version to a separat
   page,
 }, info) => {
   const headers = { Authorization: `Bearer ${adminToken}` };
-  const api = "/servinexa-api/control/api";
+  const api = controlApiRoot;
   const name = `Environment journey ${info.project.name} ${crypto.randomUUID()}`;
   const savedMessage = "Authored sandbox welcome, saved and published.";
   const dirtyMessage = "Unsaved sandbox welcome must stay on this canvas.";
   await page.route(
-    "**/servinexa-api/control/api/studio/templates",
+    controlApiRoute("studio/templates"),
     async (route) => {
       expect(route.request().method()).toBe("GET");
       await route.fulfill({ json: { items: [] } });
@@ -1043,7 +1044,7 @@ test("app and version availability has accessible confirmations and scoped chann
   page,
 }, info) => {
   const headers = { Authorization: `Bearer ${adminToken}` };
-  const api = "/servinexa-api/control/api";
+  const api = controlApiRoot;
   const name = `Availability ${info.project.name}`;
   const created = await page.request.post(`${api}/studio/apps`, {
     headers,
@@ -2280,7 +2281,7 @@ test("operator production controls record attested scope and suspend without cha
   const changes: Record<string, unknown>[] = [];
   // Transport-only production UI fixture; the real owned backend remains a sandbox.
   await page.route(
-    "**/servinexa-api/control/api/platform/tenants/*/production",
+    controlApiRoute("platform/tenants/*/production"),
     async (route) => {
       if (route.request().method() === "POST") {
         const body = route.request().postDataJSON() as Record<string, unknown>;
@@ -2926,7 +2927,7 @@ test("confirmation, French UI and separate operator authorization", async ({
   await connect(page);
   await create(page, "Synthetic write browser " + crypto.randomUUID(), "1");
   const headers = { Authorization: `Bearer ${adminToken}` };
-  const api = "/servinexa-api/control/api";
+  const api = controlApiRoot;
   const templatesResponse = await page.request.get(`${api}/studio/templates`, {
     headers,
   });

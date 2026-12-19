@@ -54,9 +54,9 @@ function backend(extra: Record<string, unknown> = {}) {
     ...extra,
   };
   const fetcher = vi.fn(async (url: string, init: RequestInit) => {
-    expect(url.startsWith("/servinexa-api/control/api/")).toBe(true);
+    expect(url.startsWith("/servinexa-api/api/v1/control/")).toBe(true);
     expect(init.cache).toBe("no-store");
-    const key = `${init.method ?? "GET"} ${url.replace("/servinexa-api/control/api", "")}`;
+    const key = `${init.method ?? "GET"} ${url.replace("/servinexa-api/api/v1/control", "")}`;
     if (!(key in routes))
       throw new Error("Unexpected canonical request: " + key);
     return new Response(JSON.stringify(routes[key]), { status: 200 });

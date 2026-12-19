@@ -7,6 +7,8 @@ import type {
   SandboxTestRoutingChange,
 } from "@servinexa/contracts";
 import {
+  API_PATHS,
+  canonicalApiPath,
   applicationEnvironment,
   canonicalJson,
   digest,
@@ -27,6 +29,7 @@ import { registerBilling } from "./billing.js";
 import { registerCommercialOnboarding } from "./commercial-onboarding.js";
 import type { AvailabilityChange } from "../application/application-lifecycle.js";
 import { registerSandboxHttp } from "./sandbox-http.js";
+import { registerOperationRuns } from "./operation-runs.js";
 import { registerProviderOnboarding } from "./provider-onboarding.js";
 import { registerPhoneVerification } from "./phone-verification.js";
 import { registerApplicationOffboarding } from "./application-offboarding.js";
@@ -40,6 +43,7 @@ import { registerProductionMarket } from "./production-market.js";
 import { registerMetaOnboarding } from "./meta-onboarding.js";
 import { registerMetaCommerce } from "./meta-commerce.js";
 import { registerPayments } from "./payments.js";
+import { experienceDocumentProperties as document } from "./experience-document-schema.js";
 
 const root = "/control/api";
 const text = (maxLength: number, minLength = 1) => ({
@@ -53,41 +57,6 @@ const body = (
   required = Object.keys(properties),
 ) => ({ type: "object", properties, required, additionalProperties: false });
 const identifier = { type: "string", pattern: "^[a-f0-9]{32}$" };
-const canvas = body({
-  positions: {
-    type: "object",
-    maxProperties: 128,
-    additionalProperties: body({
-      x: { type: "number" },
-      y: { type: "number" },
-    }),
-  },
-  names: {
-    type: "object",
-    maxProperties: 128,
-    additionalProperties: text(120),
-  },
-});
-const document = {
-  definition: text(262144),
-  capabilities: text(262144),
-  canvas,
-  api_imports: {
-    type: "object",
-    maxProperties: 64,
-    propertyNames: { maxLength: 256 },
-    additionalProperties: body({
-      document: text(262144),
-      operation: text(4096),
-    }),
-  },
-  api_connections: {
-    type: "object",
-    maxProperties: 64,
-    propertyNames: { maxLength: 256 },
-    additionalProperties: identifier,
-  },
-};
 const documentBody = (extra: Record<string, unknown> = {}) =>
   body({ ...document, ...extra }, [
     "definition",
@@ -253,7 +222,7 @@ export async function registerControlPlane(
       reply.header("Cache-Control", "no-store");
       const header = request.headers.authorization;
       const verifier =
-        request.routeOptions.url?.startsWith(root + "/channels/web-chat/") &&
+        canonicalApiPath(request.routeOptions.url ?? "").startsWith(API_PATHS.control + "/channels/web-chat/") &&
         local.chatIdentity
           ? local.chatIdentity
           : control.options.identity;
@@ -276,6 +245,7 @@ export async function registerControlPlane(
     await registerHybridOffline(scoped, actor, local.hybridOffline);
     registerApplicationOffboarding(scoped, actor, local.applicationOffboarding);
     registerSandboxHttp(scoped, actor, local.sandboxHttp);
+    registerOperationRuns(scoped, actor, local.operationRuns, local.operationAdmission);
     registerProviderOnboarding(scoped, actor, local.providerOnboarding);
     registerMetaCommerce(scoped, actor, local.metaCommerce);
     registerPayments(scoped, actor, local.payments);

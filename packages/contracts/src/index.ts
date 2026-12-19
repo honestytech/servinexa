@@ -1,4 +1,5 @@
 export * from "./json.js";
+export * from "./api-paths.js";
 export * from "./models.js";
 export * from "./validation.js";
 export * from "./invocations.js";
@@ -16,6 +17,7 @@ export * from "./provider-onboarding.js";
 export * from "./openapi.js";
 export * from "./xml.js";
 export * from "./context.js";
+export * from "./operations.js";
 export * from "./phone-verification.js";
 export * from "./whatsapp-review.js";
 export * from "./scoped-production-grants.js";

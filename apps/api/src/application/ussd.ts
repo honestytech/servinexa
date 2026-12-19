@@ -20,6 +20,11 @@ import {
   exactMockResponses,
   executeChannelTurn,
   openChannelView,
+  persistedChannelTurn,
+  restoredChannelTurn,
+  privateChannelRuntime,
+  type VerifiedChannelIdentity,
+  type PreparedChannelTurn,
 } from "./channel-execution.js";
 
 export class UssdFault extends Error {
@@ -92,7 +97,7 @@ export interface UssdSession {
   last_sequence: number;
   ended: boolean;
   simulation: StudioSimulation;
-  prepared?: {
+  prepared?: PreparedChannelTurn & {
     sequence: number;
     digest: string;
     revision: number;
@@ -138,7 +143,7 @@ export interface UssdOptions {
       work: () => Promise<T>,
       admitted: boolean,
     ) => Promise<T>;
-    runtime: (binding: string) => StudioRuntime;
+    runtime: (binding: string, identity?: VerifiedChannelIdentity) => StudioRuntime;
   };
 }
 export function renderUssd(
@@ -279,14 +284,23 @@ export class CanonicalUssd {
         session.version_id,
         true,
       );
-      return {
+      const runtime =
+        this.options.production?.runtime(session.binding_id) ??
+        this.options.runtime;
+      const metadata = {
         version_id: session.sandbox?.version_id ?? session.version_id,
         last_sequence: session.last_sequence,
         ended: session.ended,
-        ...(await (
-          this.options.production?.runtime(session.binding_id) ??
-          this.options.runtime
-        ).run(this.#actor(session), session.simulation, "get")),
+      };
+      if (privateChannelRuntime(runtime))
+        return {
+          ...metadata,
+          inspection: "protected_session" as const,
+          view: undefined,
+        };
+      return {
+        ...metadata,
+        ...(await runtime.run(this.#actor(session), session.simulation, "get")),
       };
     });
   }
@@ -454,100 +468,127 @@ export class CanonicalUssd {
           );
         const actor = this.#actor(session);
         const runtime =
-          this.options.production?.runtime(session.binding_id) ??
+          this.options.production?.runtime(session.binding_id, {
+            phone: "+" + fields.MOBILE_NUMBER,
+            conversation_id: session.simulation.id,
+          }) ??
           this.options.runtime;
-        let view = await openChannelView(runtime, actor, session.simulation);
-        let invalid = false;
-        if (!session.prepared) {
-          const prepared: NonNullable<UssdSession["prepared"]> = {
-            sequence,
-            digest,
-            revision: view.revision,
+        if (fields.END_OF_SESSION === "TRUE" && privateChannelRuntime(runtime)) {
+          runtime.retirePrivateInputs(session.simulation.id);
+          const response: UssdResponse = {
+            USSD_BODY: "Session closed.",
+            END_OF_SESSION: "TRUE",
           };
-          const interaction = view.outcome.interaction;
-          if (sequence > 0 && fields.END_OF_SESSION === "FALSE") {
-            if (interaction.type === "menu") {
-              const index = /^[1-9][0-9]*$/.test(fields.USSD_BODY)
-                ? Number(fields.USSD_BODY) - 1
-                : -1;
-              const reserved = interaction.choices.find(
-                (item) =>
-                  item.id === fields.USSD_BODY && isNavigationChoice(item),
-              );
-              const choice =
-                reserved ??
-                (interaction.choices.every((item) => /^[0-9]+$/.test(item.id))
-                  ? interaction.choices.find(
-                      (item) => item.id === fields.USSD_BODY,
-                    )
-                  : interaction.choices[index]);
-              let invalidChoice = "invalid_input";
-              while (
-                interaction.choices.some(
-                  (choice) => choice.id === invalidChoice,
+          session.last_sequence = sequence;
+          session.ended = true;
+          session.receipts[String(sequence)] = { digest, response };
+          delete session.prepared;
+          await save(session, sequence);
+          return { id, response };
+        }
+        try {
+          let view = await openChannelView(runtime, actor, session.simulation);
+          let invalid = false;
+          if (!session.prepared) {
+            const prepared: NonNullable<UssdSession["prepared"]> = {
+              sequence,
+              digest,
+              revision: view.revision,
+            };
+            const interaction = view.outcome.interaction;
+            if (sequence > 0 && fields.END_OF_SESSION === "FALSE") {
+              if (interaction.type === "menu") {
+                const index = /^[1-9][0-9]*$/.test(fields.USSD_BODY)
+                  ? Number(fields.USSD_BODY) - 1
+                  : -1;
+                const reserved = interaction.choices.find(
+                  (item) =>
+                    item.id === fields.USSD_BODY && isNavigationChoice(item),
+                );
+                const choice =
+                  reserved ??
+                  (interaction.choices.every((item) => /^[0-9]+$/.test(item.id))
+                    ? interaction.choices.find(
+                        (item) => item.id === fields.USSD_BODY,
+                      )
+                    : interaction.choices[index]);
+                let invalidChoice = "invalid_input";
+                while (
+                  interaction.choices.some(
+                    (choice) => choice.id === invalidChoice,
+                  )
                 )
-              )
-                invalidChoice += "_";
-              prepared.event = canonicalJson({
-                type: "selection",
-                choice_id: choice?.enabled ? choice.id : invalidChoice,
-              });
-            } else if (interaction.type === "collect") {
-              let value: unknown = fields.USSD_BODY;
-              if (interaction.input_schema.type !== "string") {
-                try {
-                  value = parseJson(fields.USSD_BODY);
-                } catch {
-                  value = fields.USSD_BODY;
-                }
-              }
-              prepared.event = canonicalJson({ type: "value", value });
-            } else if (interaction.type === "confirmation") {
-              if (fields.USSD_BODY === "1")
-                prepared.confirm_digest =
-                  view.outcome.state.pending!.request.input_digest;
-              else
-                prepared.event = canonicalJson({
-                  type: "confirmation",
-                  confirmed: false,
-                });
-              if (!["1", "2"].includes(fields.USSD_BODY))
+                  invalidChoice += "_";
                 prepared.event = canonicalJson({
                   type: "selection",
-                  choice_id: "invalid_input",
+                  choice_id: choice?.enabled ? choice.id : invalidChoice,
                 });
+              } else if (interaction.type === "collect") {
+                let value: unknown = fields.USSD_BODY;
+                if (interaction.input_schema.type !== "string") {
+                  try {
+                    value = parseJson(fields.USSD_BODY);
+                  } catch {
+                    value = fields.USSD_BODY;
+                  }
+                }
+                prepared.event = canonicalJson({ type: "value", value });
+              } else if (interaction.type === "confirmation") {
+                if (fields.USSD_BODY === "1")
+                  prepared.confirm_digest =
+                    view.outcome.state.pending!.request.input_digest;
+                else
+                  prepared.event = canonicalJson({
+                    type: "confirmation",
+                    confirmed: false,
+                  });
+                if (!["1", "2"].includes(fields.USSD_BODY))
+                  prepared.event = canonicalJson({
+                    type: "selection",
+                    choice_id: "invalid_input",
+                  });
+              }
             }
+            session.prepared = persistedChannelTurn(runtime, prepared);
+            // Persist turn identity/revision before journal commitment; private values stay transient.
+            await save(session);
           }
-          session.prepared = prepared;
-          // Persist the original event/revision before journal commitment: restart cannot manufacture a new turn.
-          await save(session);
-        }
-        const prepared = session.prepared;
-        if (fields.END_OF_SESSION === "FALSE") {
-          const result = await executeChannelTurn(
-            runtime,
-            actor,
-            session.simulation,
-            prepared,
-            this.options.identify("turn", id + ":" + sequence),
+          const prepared = restoredChannelTurn(
+            session.prepared,
+            fields.USSD_BODY,
           );
-          view = result.view;
-          invalid = result.invalid;
+          if (fields.END_OF_SESSION === "FALSE") {
+            const result = await executeChannelTurn(
+              runtime,
+              actor,
+              session.simulation,
+              prepared,
+              this.options.identify("turn", id + ":" + sequence),
+            );
+            view = result.view;
+            invalid = result.invalid;
+          }
+          const response: UssdResponse =
+            fields.END_OF_SESSION === "TRUE"
+              ? { USSD_BODY: "Session closed.", END_OF_SESSION: "TRUE" }
+              : renderUssd(
+                  view.outcome.interaction,
+                  invalid,
+                  privateChannelRuntime(runtime)
+                    ? undefined
+                    : view.outcome.state.pending?.request.inputs,
+                );
+          session.last_sequence = sequence;
+          session.ended = response.END_OF_SESSION === "TRUE";
+          session.receipts[String(sequence)] = { digest, response };
+          delete session.prepared;
+          await save(session, sequence);
+          return { id, response };
+        } catch (error) {
+          if (privateChannelRuntime(runtime))
+            runtime.retirePrivateInputs(session.simulation.id);
+          throw error;
         }
-        const response: UssdResponse =
-          fields.END_OF_SESSION === "TRUE"
-            ? { USSD_BODY: "Session closed.", END_OF_SESSION: "TRUE" }
-            : renderUssd(
-                view.outcome.interaction,
-                invalid,
-                view.outcome.state.pending?.request.inputs,
-              );
-        session.last_sequence = sequence;
-        session.ended = response.END_OF_SESSION === "TRUE";
-        session.receipts[String(sequence)] = { digest, response };
-        delete session.prepared;
-        await save(session, sequence);
-        return { id, response };
       };
       return this.options.production
         ? this.options.production.authorize(publication, process, !!existing)

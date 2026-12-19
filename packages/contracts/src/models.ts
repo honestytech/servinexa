@@ -56,6 +56,44 @@ export const ObjectSchemaModel = Type.Object(
   options,
 );
 export type ObjectSchema = Static<typeof ObjectSchemaModel>;
+export const ArraySchemaModel = Type.Object(
+  {
+    type: Type.Literal("array"),
+    items: Type.Union([ScalarSchemaModel, ObjectSchemaModel]),
+    minItems: Type.Optional(Type.Integer({ minimum: 0, maximum: 32 })),
+    maxItems: Type.Integer({ minimum: 0, maximum: 32 }),
+  },
+  options,
+);
+export type ArraySchema = Static<typeof ArraySchemaModel>;
+export type ValueSchema = ScalarSchema | ArraySchema;
+export type FlowValue = Scalar | Scalar[] | Record<string, Scalar>[];
+export const FlowValueSchema = Type.Union([
+  ScalarValueSchema,
+  Type.Array(ScalarValueSchema, { maxItems: 32 }),
+  Type.Array(
+    Type.Record(IdentifierSchema, ScalarValueSchema, {
+      maxProperties: 32,
+      additionalProperties: false,
+    }),
+    { maxItems: 32 },
+  ),
+]);
+export const ResponseObjectSchemaModel = Type.Object(
+  {
+    ...ObjectSchemaModel.properties,
+    properties: Type.Record(
+      IdentifierSchema,
+      Type.Union([ScalarSchemaModel, ArraySchemaModel]),
+      {
+        maxProperties: 32,
+        additionalProperties: false,
+      },
+    ),
+  },
+  options,
+);
+export type ResponseObjectSchema = Static<typeof ResponseObjectSchemaModel>;
 export const CapabilityReferenceSchema = Type.Object(
   { id: IdentifierSchema, version: VersionSchema },
   options,
@@ -78,7 +116,7 @@ export const CapabilitySchema = Type.Object(
     id: IdentifierSchema,
     contract_version: VersionSchema,
     inputs: ObjectSchemaModel,
-    outputs: ObjectSchemaModel,
+    outputs: ResponseObjectSchemaModel,
     execution: Type.Union([
       Type.Object(
         {
@@ -118,7 +156,7 @@ export const CapabilitySchema = Type.Object(
 export type CapabilityVersion = Static<typeof CapabilitySchema>;
 export type CapabilityPolicy = Static<typeof CapabilityPolicySchema>;
 
-export const VariableSchema = Type.Object(
+const ScalarVariableSchema = Type.Object(
   {
     type: ScalarSchemaModel.properties.type,
     sensitivity: Type.Union(
@@ -136,6 +174,32 @@ export const VariableSchema = Type.Object(
   },
   options,
 );
+export const VariableSchema = Type.Union([
+  ScalarVariableSchema,
+  Type.Object(
+    {
+      type: Type.Literal("array"),
+      items: ArraySchemaModel.properties.items,
+      min_items: ArraySchemaModel.properties.minItems,
+      max_items: ArraySchemaModel.properties.maxItems,
+      sensitivity: ScalarVariableSchema.properties.sensitivity,
+      persistence: Type.Literal("conversation"),
+      default: Type.Optional(
+        Type.Union([
+          Type.Array(ScalarValueSchema, { maxItems: 32 }),
+          Type.Array(
+            Type.Record(IdentifierSchema, ScalarValueSchema, {
+              maxProperties: 32,
+              additionalProperties: false,
+            }),
+            { maxItems: 32 },
+          ),
+        ]),
+      ),
+    },
+    options,
+  ),
+]);
 export type VariableDefinition = Static<typeof VariableSchema>;
 export const CollectValidationSchema = Type.Object(
   {
@@ -160,6 +224,19 @@ export const MenuNodeSchema = Type.Object(
     type: Type.Literal("menu"),
     message: IdentifierSchema,
     navigation: Type.Optional(NodeNavigationSchema),
+    list: Type.Optional(
+      Type.Object(
+        {
+          variable: IdentifierSchema,
+          selected_variable: IdentifierSchema,
+          target: IdentifierSchema,
+          empty_target: IdentifierSchema,
+          label_field: Type.Optional(IdentifierSchema),
+          value_field: Type.Optional(IdentifierSchema),
+        },
+        options,
+      ),
+    ),
     choices: Type.Array(
       Type.Object(
         {
@@ -283,6 +360,7 @@ export const ExperienceSchema = Type.Object(
       Type.Literal("1.0"),
       Type.Literal("1.1"),
       Type.Literal("1.2"),
+      Type.Literal("1.3"),
     ]),
     id: IdentifierSchema,
     name: Text(120),
@@ -336,6 +414,9 @@ export type ExperienceDefinition = Omit<
     goodbye_target?: string;
   };
 };
+export function supportsHistory(schemaVersion: string): boolean {
+  return schemaVersion === "1.2" || schemaVersion === "1.3";
+}
 
 export const InvocationRequestSchema = Type.Object(
   {
@@ -373,7 +454,7 @@ export const InvocationResultSchema = Type.Object(
       ),
     ),
     outputs: Type.Optional(
-      Type.Record(IdentifierSchema, ScalarValueSchema, {
+      Type.Record(IdentifierSchema, FlowValueSchema, {
         maxProperties: 32,
         additionalProperties: false,
       }),
@@ -386,7 +467,7 @@ export const InvocationResultSchema = Type.Object(
 export type InvocationResult = Omit<
   Static<typeof InvocationResultSchema>,
   "outputs"
-> & { outputs: Record<string, Scalar> };
+> & { outputs: Record<string, FlowValue> };
 export const PendingSchema = Type.Object(
   {
     request: InvocationRequestSchema,
@@ -423,13 +504,37 @@ export const StateSchema = Type.Object(
       Type.Literal("1.0"),
       Type.Literal("1.1"),
       Type.Literal("1.2"),
+      Type.Literal("1.3"),
     ]),
     definition_digest: DigestSchema,
     current_node: IdentifierSchema,
     context: Type.Optional(ChannelContextSchema),
     history: Type.Optional(Type.Array(IdentifierSchema, { maxItems: 128 })),
+    menu_snapshots: Type.Optional(
+      Type.Record(
+        IdentifierSchema,
+        Type.Object(
+          {
+            message: Text(4096),
+            choices: Type.Array(
+              Type.Object(
+                {
+                  id: IdentifierSchema,
+                  label: Text(120),
+                  value: ScalarValueSchema,
+                },
+                options,
+              ),
+              { maxItems: 32 },
+            ),
+          },
+          options,
+        ),
+        { maxProperties: 128, additionalProperties: false },
+      ),
+    ),
     values: Type.Optional(
-      Type.Record(IdentifierSchema, ScalarValueSchema, {
+      Type.Record(IdentifierSchema, FlowValueSchema, {
         maxProperties: 64,
         additionalProperties: false,
       }),
@@ -461,7 +566,7 @@ export type ExecutionState = Omit<
   "state_version" | "values" | "completed" | "transition_count" | "pending"
 > & {
   state_version: "1.0" | "1.1";
-  values: Record<string, Scalar>;
+  values: Record<string, FlowValue>;
   completed: boolean;
   transition_count: number;
   pending?: PendingInvocation;

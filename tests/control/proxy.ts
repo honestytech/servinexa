@@ -2,7 +2,15 @@ import http from "node:http";
 import net from "node:net";
 import { once } from "node:events";
 
-export async function studioProxy(web: string, operator: string, api?: string) {
+export async function studioProxy(
+  web: string,
+  operator: string,
+  api?: string,
+  options: {
+    authorize?: (authorization: string | undefined, url?: string) => boolean;
+    port?: number;
+  } = {},
+) {
   const sockets = new Set<net.Socket>();
   const destination = (url: string) => {
     const parsed = new URL(url, web);
@@ -24,6 +32,16 @@ export async function studioProxy(web: string, operator: string, api?: string) {
     return target;
   };
   const server = http.createServer((request, response) => {
+    if (
+      options.authorize &&
+      !options.authorize(request.headers.authorization, request.url)
+    ) {
+      response.writeHead(401, {
+        "WWW-Authenticate": 'Basic realm="Private local Studio"',
+      });
+      response.end();
+      return;
+    }
     const target = destination(request.url ?? "/");
     const upstream = http.request(
       {
@@ -50,6 +68,15 @@ export async function studioProxy(web: string, operator: string, api?: string) {
     socket.on("close", () => sockets.delete(socket));
   });
   server.on("upgrade", (request, socket, head) => {
+    if (
+      options.authorize &&
+      !options.authorize(request.headers.authorization, request.url)
+    ) {
+      socket.end(
+        'HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm="Private local Studio"\r\nConnection: close\r\nContent-Length: 0\r\n\r\n',
+      );
+      return;
+    }
     const target = destination(request.url ?? "/");
     const upstream = net.connect(Number(target.port), target.hostname, () => {
       const headers = request.rawHeaders.reduce(
@@ -70,7 +97,7 @@ export async function studioProxy(web: string, operator: string, api?: string) {
     socket.on("close", () => upstream.destroy());
     upstream.on("close", () => socket.destroy());
   });
-  server.listen(0, "127.0.0.1");
+  server.listen(options.port ?? 0, "127.0.0.1");
   await once(server, "listening");
   const address = server.address();
   if (!address || typeof address === "string")

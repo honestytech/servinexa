@@ -32,6 +32,8 @@ import type {
   MetaWorkflowConnection,
 } from "../config/meta-workflow.js";
 import { NativeChannelRuntime } from "./native-channel-runtime.js";
+import { nativeChannelContext } from "./native-channel-context.js";
+import type { VerifiedChannelIdentity } from "../application/channel-execution.js";
 import { PostgresInvocationJournal } from "./postgres-journal.js";
 import { PostgresProviderSecrets } from "./provider-secrets.js";
 import {
@@ -184,6 +186,7 @@ export function createMetaWorkflowRuntime(options: {
   const executorFor = (
     item: MetaWorkflowConnection,
     pinned: ChannelPublication,
+    identity?: VerifiedChannelIdentity,
   ) => {
     const raw = parseJson(pinned.version.capabilities);
     if (!Array.isArray(raw)) return fail(422, "INVALID_CAPABILITIES");
@@ -218,6 +221,10 @@ export function createMetaWorkflowRuntime(options: {
       integrations: item.integrations,
       secrets,
       resultKey: key,
+      clock,
+      verifiedContext: nativeChannelContext({
+        ...item, channel: "whatsapp", key,
+      }, identity),
       enableNonproduction: true,
       ...(options.fixtureCertificate
         ? { fixtureCertificate: options.fixtureCertificate }
@@ -243,19 +250,23 @@ export function createMetaWorkflowRuntime(options: {
         key,
         clock,
         grants: item.grants,
+        sensitiveInputs: item.integrations.map((binding) => ({
+          capability_digest: binding.capability_digest,
+          fields: binding.sensitive_inputs ?? [],
+        })),
         publication: () => publication(item),
-        executor: {
+        executor: (identity) => ({
           kind: "secure_http",
           enabled: true,
           forClaim: (service, token, claim) => ({
             execute: async (request) => {
               await credential(item);
-              return executorFor(item, await publication(item))
+              return executorFor(item, await publication(item), identity)
                 .forClaim(service, token, claim)
                 .execute(request);
             },
           }),
-        },
+        }),
       });
     runtimes.delete(item.binding_id);
     runtimes.set(item.binding_id, { fingerprint, runtime });
@@ -322,8 +333,8 @@ export function createMetaWorkflowRuntime(options: {
       ).rows[0];
       if (!row) fail(403, "CHANNEL_ACCOUNT_DENIED");
     },
-    runtime: (binding) =>
-      runtimes.get(binding)?.runtime ?? fail(403, "NATIVE_EXECUTION_DENIED"),
+    runtime: (binding, identity) =>
+      (runtimes.get(binding)?.runtime ?? fail(403, "NATIVE_EXECUTION_DENIED")).forIdentity(identity),
     authorize: (candidate, work, admitted) => authorize(candidate, work, admitted),
   };
   return {

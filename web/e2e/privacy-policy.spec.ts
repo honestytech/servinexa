@@ -1,12 +1,13 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
+import { controlApiPathname } from "./control-paths";
 
 test("privacy is public, refresh-safe, bilingual and readable with a stable deletion anchor", async ({
   page,
 }) => {
   const privateRequests: string[] = [];
   page.on("request", (request) => {
-    if (new URL(request.url()).pathname.includes("/control/api/"))
+    if (controlApiPathname(new URL(request.url()).pathname) !== undefined)
       privateRequests.push(request.url());
   });
   await page.emulateMedia({ reducedMotion: "reduce" });

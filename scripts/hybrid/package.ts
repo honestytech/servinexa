@@ -115,6 +115,7 @@ export function packageHybrid(output: string, repository = process.cwd()) {
     "application/authorization",
     "infrastructure/http-egress",
     "infrastructure/http-capabilities",
+    "infrastructure/http-request-proof",
     "infrastructure/development-auth",
   ]) {
     const target = join(output, "adapters", `${file}.js`);

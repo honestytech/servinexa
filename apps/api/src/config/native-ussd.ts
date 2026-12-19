@@ -28,6 +28,7 @@ export interface NativeUssdGateway extends NativeUssdCredentialSource {
   expires_at: number;
 }
 interface NativeUssdPublicationConnection {
+  verified_phone_format?: "international_digits";
   market_id: string;
   eligibility: CommercialMarketScope;
   tenant_id: string;
@@ -175,7 +176,10 @@ export function nativeUssdConfiguration(
           item.service_key,
         ]);
     if (
-      Object.keys(item).length !== keys.length + authenticationKeys.length ||
+      Object.keys(item).length !== keys.length + authenticationKeys.length +
+        (Object.hasOwn(item, "verified_phone_format") ? 1 : 0) ||
+      (Object.hasOwn(item, "verified_phone_format") &&
+        item.verified_phone_format !== "international_digits") ||
       [...keys, ...authenticationKeys].some(
         (key) => !Object.hasOwn(item, key),
       ) ||
@@ -253,7 +257,9 @@ export function nativeUssdConfiguration(
     for (const integration of item.integrations) {
       if (
         integration.tenant_id !== item.tenant_id ||
-        integration.egress?.local_fixture
+        integration.egress?.local_fixture ||
+        (Object.values(integration.context_headers ?? {}).includes("verified_phone") &&
+          item.verified_phone_format !== "international_digits")
       )
         throw invalid();
       new EgressPolicy(integration.egress);

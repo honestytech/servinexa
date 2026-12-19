@@ -39,7 +39,9 @@ export function retentionKnown(invocation: RetentionInvocation): boolean {
   if (invocation.attempts === 0)
     return (
       invocation.status === "failed" &&
-      invocation.last_error === "DECLINED" &&
+      ["DECLINED", "PRIVATE_INPUT_EXPIRED"].includes(
+        invocation.last_error ?? "",
+      ) &&
       invocation.dispatch_started_at === null &&
       invocation.result === null &&
       invocation.result_digest === null &&

@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
+import { controlApiRoot } from "./control-paths";
 
-const api = "/servinexa-api/control/api";
+const api = controlApiRoot;
 async function openCommercial(page: Page) {
   await page
     .locator("summary")

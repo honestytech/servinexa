@@ -12,6 +12,20 @@ import {
 } from "@servinexa/contracts";
 
 export const HYBRID_ABI = "servinexa-runtime/1";
+function requireQualifiedHybridSchema(
+  experience: ExperienceDefinition,
+  capabilities: readonly CapabilityVersion[],
+): void {
+  requireCondition(
+    experience.schema_version !== "1.3" &&
+      capabilities.every((capability) =>
+        Object.values(capability.outputs.properties).every(
+          (field) => field.type !== "array",
+        ),
+      ),
+    "Schema 1.3 and response arrays are not qualified for this bounded hybrid Runtime",
+  );
+}
 export type HybridScope = {
   tenantId: string;
   environment: "sandbox" | "production";
@@ -443,18 +457,22 @@ export function validateHybridPayload(
     "Hybrid payload hash or dependencies mismatch",
   );
   const experience = parseExperience(payload.experience);
+  requireQualifiedHybridSchema(experience, []);
   if (payload.business !== undefined) {
     const approval = payload.business;
     exact(
       approval,
       "kind,approvedAt,expiresAt,scope,bindingId,publicationId,fingerprint,definitionDigest,capabilitiesDigest,enrollmentId,releaseId,runtimeDigest,machineKeyId,approvalRef,marketProfileId,marketApprovalRef,marketScopeDigest,workspaceApprovalRevision,activationRevision,authority,phonePolicy" +
-      (approval.actionPolicyDigest === undefined ? "" : ",actionPolicyDigest"),
+        (approval.actionPolicyDigest === undefined
+          ? ""
+          : ",actionPolicyDigest"),
     );
     scope(approval.scope, approval.scope);
     requireCondition(
       approval.kind === "servinexa.business-publication/1" &&
         approval.authority === "managed-business-publication" &&
-        (approval.phonePolicy === "no-end-user-authority" || approval.phonePolicy === "twilio-verify-per-action") &&
+        (approval.phonePolicy === "no-end-user-authority" ||
+          approval.phonePolicy === "twilio-verify-per-action") &&
         approval.scope.environment === "production" &&
         [
           approval.bindingId,
@@ -483,16 +501,22 @@ export function validateHybridPayload(
         approval.definitionDigest === digest(experience) &&
         approval.capabilitiesDigest === digest(payload.capabilities) &&
         (approval.phonePolicy === "no-end-user-authority"
-          ? payload.capabilities.length === 0 && approval.actionPolicyDigest === undefined
-          : payload.capabilities.length > 0 && hash(approval.actionPolicyDigest)) &&
+          ? payload.capabilities.length === 0 &&
+            approval.actionPolicyDigest === undefined
+          : payload.capabilities.length > 0 &&
+            hash(approval.actionPolicyDigest)) &&
         payload.operations === undefined,
       "Unapproved business publication or capability authority",
     );
     if (approval.phonePolicy === "twilio-verify-per-action") {
       const projected = hybridHttpPayloadFromDocument({
-        definition: canonicalJson(experience), capabilities: canonicalJson(payload.capabilities),
+        definition: canonicalJson(experience),
+        capabilities: canonicalJson(payload.capabilities),
       });
-      requireCondition(digest(projected.experience) === digest(experience), "Invalid hybrid HTTP publication");
+      requireCondition(
+        digest(projected.experience) === digest(experience),
+        "Invalid hybrid HTTP publication",
+      );
       return experience;
     }
   }
@@ -512,6 +536,7 @@ export function validateHybridPayload(
     "Hybrid dependencies require exact approved operation grants",
   );
   const catalog = payload.capabilities.map(parseCapability);
+  requireQualifiedHybridSchema(experience, catalog);
   requireCondition(
     new Set(catalog.map((cap) => `${cap.id}:${cap.contract_version}`)).size ===
       catalog.length,
@@ -601,13 +626,27 @@ export function hybridHttpPayloadFromDocument(
 ): HybridPayload {
   const experience = parseExperience(parseJson(document.definition));
   const raw = parseJson(document.capabilities);
-  requireCondition(Array.isArray(raw) && raw.length > 0 && raw.length <= 16, "Bounded hybrid HTTP catalog required");
-  const capabilities = raw.map(parseCapability);
   requireCondition(
-    capabilities.every((cap) => cap.execution.kind === "http" && cap.policy.confirmation_required) &&
-    new Set(capabilities.map((cap) => `${cap.id}:${cap.contract_version}`)).size === capabilities.length &&
-    Object.values(experience.capability_refs).every((ref) => capabilities.some((cap) => cap.id === ref.id && cap.contract_version === ref.version)) &&
-    Object.values(experience.nodes).every((node) => node.type !== "action" || node.confirmation_required === true),
+    Array.isArray(raw) && raw.length > 0 && raw.length <= 16,
+    "Bounded hybrid HTTP catalog required",
+  );
+  const capabilities = raw.map(parseCapability);
+  requireQualifiedHybridSchema(experience, capabilities);
+  requireCondition(
+    capabilities.every(
+      (cap) =>
+        cap.execution.kind === "http" && cap.policy.confirmation_required,
+    ) &&
+      new Set(capabilities.map((cap) => `${cap.id}:${cap.contract_version}`))
+        .size === capabilities.length &&
+      Object.values(experience.capability_refs).every((ref) =>
+        capabilities.some(
+          (cap) => cap.id === ref.id && cap.contract_version === ref.version,
+        ),
+      ) &&
+      Object.values(experience.nodes).every(
+        (node) => node.type !== "action" || node.confirmation_required === true,
+      ),
     "Hybrid HTTP actions require per-action confirmation",
   );
   return { experience, capabilities };

@@ -480,7 +480,7 @@ describe("Sandbox authoritative quota UX", () => {
       ).rejects.toThrow(code);
       await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2));
       expect(fetcher.mock.calls[1]![0]).toBe(
-        "/fixture/control/api/studio/sandbox-usage",
+        "/fixture/api/v1/control/studio/sandbox-usage",
       );
     },
   );
@@ -508,7 +508,7 @@ describe("operator commercial transport", () => {
       "/billing/tenants/tenant-alpha/records/invoice?offset=0&limit=10",
     );
     expect(fetcher.mock.calls.at(-1)![0]).toBe(
-      "/fixture/control/api/billing/tenants/tenant-alpha/records/invoice?offset=0&limit=10",
+      "/fixture/api/v1/control/billing/tenants/tenant-alpha/records/invoice?offset=0&limit=10",
     );
     await expect(
       api.request("/billing/tenants/tenant-alpha/plans", {}),

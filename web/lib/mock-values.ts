@@ -4,9 +4,11 @@ import {
   PythonFloat,
   validatePayload,
   validateScalar,
-  type ObjectSchema,
+  type ResponseObjectSchema,
   type Scalar,
   type ScalarSchema,
+  type ValueSchema,
+  type FlowValue,
 } from "@servinexa/contracts";
 
 function randomInteger(minimum: bigint, maximum: bigint) {
@@ -52,11 +54,28 @@ function randomScalar(schema: ScalarSchema): Scalar {
   return schema.minimum!;
 }
 
-export function randomMockResponse(schema: ObjectSchema) {
+export function randomMockResponse(schema: ResponseObjectSchema) {
+  const randomValue = (schema: ValueSchema): FlowValue => {
+    if (schema.type !== "array") return randomScalar(schema);
+    const count = schema.minItems ?? Math.min(schema.maxItems, 2);
+    if (schema.items.type === "object") {
+      const properties = schema.items.properties;
+      return Array.from({ length: count }, () =>
+        Object.fromEntries(
+          Object.entries(properties).map(([name, field]) => [
+            name,
+            randomScalar(field),
+          ]),
+        ),
+      );
+    }
+    const items = schema.items;
+    return Array.from({ length: count }, () => randomScalar(items));
+  };
   const response = Object.fromEntries(
     Object.entries(schema.properties).map(([field, schema]) => [
       field,
-      randomScalar(schema),
+      randomValue(schema),
     ]),
   );
   validatePayload(schema, response);

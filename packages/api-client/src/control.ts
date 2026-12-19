@@ -1,4 +1,5 @@
 import {
+  API_PATHS,
   canonicalJson,
   type ConnectIntegration,
   type ExperienceDocument,
@@ -30,6 +31,9 @@ import {
   type SandboxHttpTestResult,
   type SandboxTestRoutingSettings,
   type SandboxTestRoutingChange,
+  type OperationRunRequest,
+  type OperationRunPolicy,
+  type OperationRunView,
 } from "@servinexa/contracts";
 import { ApiError } from "./api.js";
 import type { ScopedControlIdentity } from "./scoped-production.js";
@@ -223,18 +227,28 @@ export class ControlClient {
     data?: unknown,
     method = data === undefined ? "GET" : "POST",
     signal?: AbortSignal,
+    admissionProof?: string,
   ): Promise<T> {
-    const response = await fetch(this.base + "/control/api" + path, {
-      method,
-      headers: {
-        Authorization: `Bearer ${this.token}`,
-        ...(data === undefined ? {} : { "Content-Type": "application/json" }),
+    const response = await fetch(
+      this.base +
+        (path.startsWith(API_PATHS.control + "/")
+          ? path
+          : API_PATHS.control + path),
+      {
+        method,
+        headers: {
+          Authorization: `Bearer ${this.token}`,
+          ...(admissionProof
+            ? { "X-Servinexa-Channel-Admission": admissionProof }
+            : {}),
+          ...(data === undefined ? {} : { "Content-Type": "application/json" }),
+        },
+        ...(data === undefined ? {} : { body: JSON.stringify(data) }),
+        cache: "no-store",
+        redirect: "error",
+        ...(signal ? { signal } : {}),
       },
-      ...(data === undefined ? {} : { body: JSON.stringify(data) }),
-      cache: "no-store",
-      redirect: "error",
-      ...(signal ? { signal } : {}),
-    });
+    );
     const result = (await response.json()) as T & { error?: string };
     if (!response.ok)
       throw new ApiError(
@@ -246,11 +260,30 @@ export class ControlClient {
   identity() {
     return this.request<ScopedControlIdentity>("/platform/me");
   }
+  operationPolicy(appId: string) {
+    return this.request<OperationRunPolicy>(
+      `${API_PATHS.control}/studio/apps/${appId}/operation-runs`,
+    );
+  }
+  operationRun(
+    appId: string,
+    runId: string,
+    source: OperationRunRequest,
+    admissionProof?: string,
+  ) {
+    return this.request<OperationRunView>(
+      `${API_PATHS.control}/studio/apps/${appId}/operation-runs/${runId}`,
+      { ...source, document: this.document(source.document) },
+      "POST",
+      undefined,
+      admissionProof,
+    );
+  }
   sandboxUsage() {
     return this.request<SandboxUsage | null>("/studio/sandbox-usage");
   }
   async upload<T>(path: string, file: File): Promise<T> {
-    const response = await fetch(this.base + "/control/api" + path, {
+    const response = await fetch(this.base + API_PATHS.control + path, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${this.token}`,

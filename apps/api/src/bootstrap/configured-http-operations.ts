@@ -1,0 +1,97 @@
+import { ControlRejected } from "../application/control-plane.js";
+import { secretReferences } from "../application/connectors.js";
+import { EnvironmentSecrets } from "../infrastructure/http-capabilities.js";
+import { VerifiedOperationAdmissions } from "../infrastructure/verified-operation-admission.js";
+import { httpOperationsConfiguration } from "../config/http-operations.js";
+import type { HttpOperationsConfiguration } from "../config/http-operations.js";
+import { createHttpOperationRuns } from "./http-operations.js";
+
+export function createConfiguredHttpOperations(
+  options: Pick<
+    Parameters<typeof createHttpOperationRuns>[0],
+    "control" | "journal" | "key" | "clock"
+  > & {
+    configuration: HttpOperationsConfiguration;
+    environment?: NodeJS.ProcessEnv;
+  },
+) {
+  const configuration = httpOperationsConfiguration(options.configuration);
+  const environment = options.environment ?? process.env;
+  const secrets = new EnvironmentSecrets(
+    configuration.secret_references,
+    environment,
+  );
+  const admission = new Map(
+    configuration.connections.map((connection) => [
+      JSON.stringify([connection.tenant_id, connection.application_id]),
+      new VerifiedOperationAdmissions(
+        connection.admission,
+        options.clock,
+        environment,
+      ),
+    ]),
+  );
+  const secretNames = [
+    ...configuration.secret_references.map(
+      (reference) => reference.environment,
+    ),
+    ...configuration.connections.map(
+      (connection) => connection.admission.subject_key_environment,
+    ),
+  ];
+  return createHttpOperationRuns({
+    ...options,
+    connections: configuration.connections,
+    secrets,
+    admission(proof, scope) {
+      const verifier = admission.get(
+        JSON.stringify([scope.tenant_id, scope.application_id]),
+      );
+      if (!verifier)
+        throw new ControlRejected(403, "VERIFIED_ADMISSION_REQUIRED");
+      return verifier.verify(proof, scope);
+    },
+    isCredential: (value) =>
+      secretNames.some(
+        (name) =>
+          !!environment[name] &&
+          environment[name]!.length >= 8 &&
+          value.includes(environment[name]!),
+      ),
+    checkAvailability(connection) {
+      const source = configuration.connections.find(
+        (item) =>
+          item.tenant_id === connection.tenant_id &&
+          item.application_id === connection.application_id,
+      )!;
+      try {
+        if (
+          environment[source.admission.subject_key_environment] ===
+          Buffer.from(options.key).toString("hex")
+        )
+          throw new Error("Independent secrets required");
+        for (const binding of connection.bindings)
+          for (const reference of new Set([
+            ...secretReferences(binding.connector),
+            ...(binding.request_proof
+              ? [binding.request_proof.private_key_reference]
+              : []),
+          ])) {
+            const credential = secrets.resolve(
+              connection.tenant_id,
+              connection.revision,
+              reference,
+            );
+            if (
+              credential ===
+                environment[source.admission.subject_key_environment] ||
+              credential === Buffer.from(options.key).toString("hex")
+            )
+              throw new Error("Independent secrets required");
+          }
+      } catch {
+        throw new ControlRejected(503, "SCOPED_OPERATION_CREDENTIAL_REQUIRED");
+      }
+    },
+  });
+}

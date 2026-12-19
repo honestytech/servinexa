@@ -8,8 +8,9 @@ export async function createRuntimeRetention(
   pool: Pool,
   catalog: RuntimeRetentionCatalog | undefined,
   clock: () => number,
+  key?: Uint8Array,
 ) {
   if (!catalog) return undefined;
   await verifyRuntimeRetentionSchema(pool);
-  return new PostgresRuntimeRetention(pool, catalog, clock);
+  return new PostgresRuntimeRetention(pool, catalog, clock, key);
 }

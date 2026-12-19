@@ -75,6 +75,7 @@ import CanonicalUssdPanel from "./canonical-ussd";
 import CanonicalChannelsPanel from "./canonical-channels";
 import NativeWhatsAppCandidate from "./native-whatsapp-candidate";
 import PhoneVerificationSettingsPanel from "./phone-verification-settings";
+import OperationTests from "./operation-tests";
 import PromoteVersion, { PromotionAuditDetails } from "./promote-version";
 import {
   appEnvironment,
@@ -2643,6 +2644,15 @@ export default function Dashboard({
                 api instanceof ControlWorkspace ? (
                   environment === "sandbox" ? (
                     <>
+                      {experience && (
+                        <OperationTests
+                          key={"operations." + application.id}
+                          client={api.control}
+                          appId={application.id}
+                          document={experience}
+                          editable={editable && !busy}
+                        />
+                      )}
                       <PhoneVerificationSettingsPanel
                         key={"phone.verification." + application.id}
                         client={api.control}
