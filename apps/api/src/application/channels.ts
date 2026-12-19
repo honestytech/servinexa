@@ -323,6 +323,7 @@ export function validateChannelPresentation(
     const variableLength = (name: string) => {
       const variable = definition.variables[name];
       if (!variable) return 4096;
+      if (variable.type === "array") return 4096;
       return variable.type === "string" ? (variable.max_length ?? 4096) :
         Math.max(128, ...[variable.minimum, variable.maximum]
           .filter((value) => value !== undefined).map((value) => {
@@ -339,9 +340,10 @@ export function validateChannelPresentation(
       return length;
     };
     if (node.type === "collect") {
+      const variable = definition.variables[node.variable];
       const minimum =
         node.validation?.min_length ??
-        definition.variables[node.variable]?.min_length ??
+        (variable?.type === "string" ? variable.min_length : undefined) ??
         0;
       if (minimum > 2048) reject(422, "CHANNEL_INPUT_LIMIT");
     }

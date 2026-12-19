@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { loadHttpOperationsConfiguration, type HttpOperationsConfiguration } from "./http-operations.js";
 import {
   metaWebhookConfiguration,
   type MetaWebhookVerificationConfiguration,
@@ -71,6 +72,7 @@ import { metaOnboardingConfiguration, type MetaOnboardingConfiguration } from ".
 import { makuta, type MakutaConfiguration } from "./makuta.js";
 
 export interface ProductionConfig {
+  httpOperations?: HttpOperationsConfiguration;
   makuta?: MakutaConfiguration;
   scopedActivation?: true;
   metaOnboarding?: MetaOnboardingConfiguration;
@@ -116,6 +118,7 @@ export interface ProductionConfig {
   };
 }
 export function productionConfig(env: NodeJS.ProcessEnv): ProductionConfig {
+  const httpOperations = loadHttpOperationsConfiguration(env);
   if (
     env.SERVINEXA_MODE !== "production" ||
     env.NODE_ENV !== "production" ||
@@ -283,6 +286,7 @@ export function productionConfig(env: NodeJS.ProcessEnv): ProductionConfig {
       "Invalid production feature configuration or document retention",
     );
   return {
+    ...(httpOperations ? { httpOperations } : {}),
     google,
     ...(scopedActivationConfig ? { scopedActivation: scopedActivationConfig } : {}),
     ...(metaOnboardingConfig ? { metaOnboarding: metaOnboardingConfig } : {}),

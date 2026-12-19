@@ -553,7 +553,7 @@ describe("assessed draft snapshot presentation and explicit operator configurati
     await api.request("/operator/me");
     await billing.invoiceBasis("workspace", basis);
     expect(fetcher.mock.calls.at(-1)?.[0]).toBe(
-      "/fixture/control/api/billing/tenants/workspace/invoice-bases",
+      "/fixture/api/v1/control/billing/tenants/workspace/invoice-bases",
     );
     expect(JSON.parse(fetcher.mock.calls.at(-1)?.[1]?.body as string)).toEqual(
       basis,
@@ -564,7 +564,7 @@ describe("assessed draft snapshot presentation and explicit operator configurati
       basis_id: basis.id,
     });
     expect(fetcher.mock.calls.at(-1)?.[0]).toBe(
-      "/fixture/control/api/billing/tenants/workspace/invoice-snapshots",
+      "/fixture/api/v1/control/billing/tenants/workspace/invoice-snapshots",
     );
     await billing.list("workspace", "invoice_snapshot", 0, 10);
     await expect(

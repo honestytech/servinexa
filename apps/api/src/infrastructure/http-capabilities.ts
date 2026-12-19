@@ -10,11 +10,16 @@ import {
   xmlName,
   signResult,
   validatePayload,
+  validateValue,
+  isNumeric,
   type CapabilityVersion,
   type InvocationRequest,
   type InvocationResult,
   type JsonObject,
   type Scalar,
+  type FlowValue,
+  type ValueSchema,
+  type Json,
 } from "@servinexa/contracts";
 import {
   ConnectorClient,
@@ -40,6 +45,11 @@ import {
   PinnedTransport,
   type EgressConfiguration,
 } from "./http-egress.js";
+import {
+  parseHttpRequestProof,
+  signHttpRequestProof,
+  type HttpRequestProof,
+} from "./http-request-proof.js";
 
 export interface SecretProvider {
   resolve(
@@ -48,6 +58,34 @@ export interface SecretProvider {
     reference: string,
     signal?: AbortSignal,
   ): string | Promise<string>;
+}
+function responseValue(
+  data: Json,
+  path: string,
+  schema: ValueSchema,
+): FlowValue {
+  if (schema.type !== "array") return pointer(data, path, 4096, true) as Scalar;
+  let current = data;
+  for (const encoded of path ? path.split("/").slice(1) : []) {
+    const part = encoded.replaceAll("~1", "/").replaceAll("~0", "~");
+    if (Array.isArray(current)) {
+      if (!/^(0|[1-9][0-9]*)$/.test(part))
+        throw new ConnectorError("InvalidPointer");
+      const index = Number(part);
+      if (!Number.isSafeInteger(index) || index >= current.length)
+        throw new ConnectorError("MissingMapping");
+      current = current[index]!;
+    } else if (
+      current &&
+      typeof current === "object" &&
+      !isNumeric(current) &&
+      Object.hasOwn(current, part)
+    )
+      current = (current as JsonObject)[part]!;
+    else throw new ConnectorError("MissingMapping");
+  }
+  validateValue(schema, current);
+  return cloneJson(current);
 }
 export class EnvironmentSecrets implements SecretProvider {
   readonly #references = new Map<string, string>();
@@ -58,6 +96,7 @@ export class EnvironmentSecrets implements SecretProvider {
       reference: string;
       environment: string;
     }[],
+    private readonly environment: NodeJS.ProcessEnv = process.env,
   ) {
     for (const entry of references) {
       if (!/^[A-Z][A-Z0-9_]{0,127}$(?![\s\S])/.test(entry.environment))
@@ -76,7 +115,7 @@ export class EnvironmentSecrets implements SecretProvider {
     const name = this.#references.get(
       canonicalJson([tenant, revision, reference]),
     );
-    const value = name ? process.env[name] : undefined;
+    const value = name ? this.environment[name] : undefined;
     if (!value) throw new ConnectorError("UnavailableScopedSecret");
     return value;
   }
@@ -102,8 +141,24 @@ export interface HttpIntegration {
   idempotency_contract?: string;
   request_limit?: number;
   response_limit?: number;
+  transport?: {
+    method: Extract<CapabilityVersion["execution"], { kind: "http" }>["method"];
+    path: string;
+    read_only?: true;
+  };
+  request_proof?: HttpRequestProof;
+  failure_response?: Record<string, Record<string, string | string[]>>;
+  context_headers?: Record<string, "subject">;
+  sensitive_inputs?: string[];
+  failure_codes?: Record<
+    string,
+    "FORBIDDEN" | "PROVIDER_FAILED" | "VALIDATION_FAILED" | "RATE_LIMITED"
+  >;
 }
-type Integration = Required<HttpIntegration>;
+type Integration = Omit<Required<HttpIntegration>, "request_proof"> & {
+  generic_operation: boolean;
+  request_proof?: HttpRequestProof;
+};
 const pathSlot = /\{([A-Za-z0-9][A-Za-z0-9_.-]{0,63})\}/g;
 function integration(
   source: HttpIntegration,
@@ -123,6 +178,12 @@ function integration(
     idempotency_contract: "",
     request_limit: 65536,
     response_limit: 65536,
+    transport: { method: "GET" as const, path: "/" },
+    context_headers: {},
+    generic_operation: false,
+    sensitive_inputs: [],
+    failure_codes: {},
+    failure_response: {},
   };
   const value: Integration = {
     ...defaults,
@@ -132,7 +193,16 @@ function integration(
   const reject = (): never => {
     throw new ConnectorError("InvalidHttpIntegration");
   };
-  if (cap.execution.kind !== "http") return reject();
+  const execution = transportExecution(source, cap);
+  value.generic_operation = cap.execution.kind === "generic_operation";
+  value.transport = {
+    method: execution.method,
+    path: execution.path,
+    ...(source.transport?.read_only === true
+      ? { read_only: true as const }
+      : {}),
+  };
+  value.context_headers = source.context_headers ?? {};
   if (
     typeof value.xml_root !== "string" ||
     (value.xml_root && !xmlName(value.xml_root))
@@ -152,8 +222,61 @@ function integration(
     reject();
   if (
     value.capability_digest !== digest(cap) ||
-    value.integration_revision !== cap.execution.integration_revision ||
+    (cap.execution.kind === "http" &&
+      value.integration_revision !== cap.execution.integration_revision) ||
+    !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$(?![\s\S])/.test(
+      value.integration_revision,
+    ) ||
     !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/.test(value.tenant_id)
+  )
+    reject();
+  if (
+    !value.context_headers ||
+    typeof value.context_headers !== "object" ||
+    Array.isArray(value.context_headers) ||
+    Object.keys(value.context_headers).length > 8 ||
+    Object.entries(value.context_headers).some(
+      ([name, source]) =>
+        source !== "subject" ||
+        !/^[a-z][a-z0-9-]{0,63}$(?![\s\S])/.test(name) ||
+        name.startsWith("x-servinexa-") ||
+        name.startsWith("x-forwarded-") ||
+        [
+          "authorization",
+          "proxy-authorization",
+          "forwarded",
+          "te",
+          "upgrade",
+          "expect",
+          "trailer",
+          "keep-alive",
+          "cookie",
+          "host",
+          "content-type",
+          "content-length",
+          "accept",
+          "accept-encoding",
+          "connection",
+          "transfer-encoding",
+          "idempotency-key",
+          "x-servinexa-invocation-id",
+        ].includes(name) ||
+        [
+          ...Object.keys(value.connector.headers),
+          ...Object.keys(value.connector.header_secrets),
+          value.connector.auth_header,
+        ].some((header) => header.toLowerCase() === name),
+    )
+  )
+    reject();
+  if (
+    !Array.isArray(value.sensitive_inputs) ||
+    value.sensitive_inputs.length > 32 ||
+    new Set(value.sensitive_inputs).size !== value.sensitive_inputs.length ||
+    value.sensitive_inputs.some(
+      (name) =>
+        typeof name !== "string" || !Object.hasOwn(cap.inputs.properties, name),
+    )
   )
     reject();
   const policy = new EgressPolicy(value.egress, customerNetwork);
@@ -163,6 +286,22 @@ function integration(
     addresses: [...policy.addresses],
     local_fixture: policy.local_fixture,
   };
+  if (source.request_proof !== undefined) {
+    value.request_proof = parseHttpRequestProof(
+      source.request_proof,
+      value.egress.origin,
+    );
+    if (
+      !value.generic_operation ||
+      [
+        ...Object.keys(value.connector.headers),
+        ...Object.keys(value.connector.header_secrets),
+        ...Object.keys(value.context_headers),
+        value.connector.auth_header,
+      ].some((name) => name.toLowerCase() === value.request_proof!.header)
+    )
+      reject();
+  }
   value.success_statuses = [...new Set(value.success_statuses)];
   value.definitive_failure_statuses = [
     ...new Set(value.definitive_failure_statuses),
@@ -202,6 +341,63 @@ function integration(
     ) ||
     value.definitive_failure_statuses.some(
       (code) => !Number.isInteger(code) || code < 400 || code > 599,
+    )
+  )
+    reject();
+  if (
+    value.generic_operation &&
+    cap.policy.effect === "write" &&
+    value.definitive_failure_statuses.some((status) => status >= 500)
+  )
+    reject();
+  if (
+    !value.failure_response ||
+    typeof value.failure_response !== "object" ||
+    Array.isArray(value.failure_response) ||
+    Object.entries(value.failure_response).some(
+      ([status, checks]) =>
+        !value.definitive_failure_statuses.includes(Number(status)) ||
+        !/^[45][0-9]{2}$/.test(status) ||
+        !checks ||
+        typeof checks !== "object" ||
+        Array.isArray(checks) ||
+        !Object.keys(checks).length ||
+        Object.keys(checks).length > 8 ||
+        Object.entries(checks).some(
+          ([path, expected]) =>
+            !path.startsWith("/") ||
+            path.length > 1024 ||
+            (typeof expected !== "string" && !Array.isArray(expected)) ||
+            (Array.isArray(expected) &&
+              (!expected.length || expected.length > 16)) ||
+            (Array.isArray(expected) ? expected : [expected]).some(
+              (item) => typeof item !== "string" || item.length > 128,
+            ),
+        ),
+    )
+  )
+    reject();
+  if (
+    Object.keys(value.failure_response).length &&
+    value.definitive_failure_statuses.some(
+      (status) => !Object.hasOwn(value.failure_response, String(status)),
+    )
+  )
+    reject();
+  if (
+    !value.failure_codes ||
+    typeof value.failure_codes !== "object" ||
+    Array.isArray(value.failure_codes) ||
+    Object.entries(value.failure_codes).some(
+      ([status, code]) =>
+        !/^[45][0-9]{2}$(?![\s\S])/.test(status) ||
+        !value.definitive_failure_statuses.includes(Number(status)) ||
+        ![
+          "FORBIDDEN",
+          "PROVIDER_FAILED",
+          "VALIDATION_FAILED",
+          "RATE_LIMITED",
+        ].includes(code),
     )
   )
     reject();
@@ -247,7 +443,7 @@ function integration(
   )
     reject();
   const slots = new Set(
-    [...cap.execution.path.matchAll(pathSlot)].map((match) => match[1]!),
+    [...execution.path.matchAll(pathSlot)].map((match) => match[1]!),
   );
   if (
     slots.size !== Object.keys(value.path_parameters).length ||
@@ -277,12 +473,60 @@ function integration(
   )
     reject();
   if (
-    safeMethods.has(cap.execution.method)
+    safeMethods.has(execution.method)
       ? Object.keys(value.body_parameters).length > 0 || !!value.xml_root
-      : !cap.policy.confirmation_required
+      : !cap.policy.confirmation_required && value.transport.read_only !== true
   )
     reject();
   return value;
+}
+function transportExecution(
+  source: HttpIntegration,
+  cap: CapabilityVersion,
+): Extract<CapabilityVersion["execution"], { kind: "http" }> {
+  if (
+    source.transport &&
+    Object.keys(source.transport).some(
+      (key) => !["method", "path", "read_only"].includes(key),
+    )
+  )
+    throw new ConnectorError("InvalidHttpIntegration");
+  const execution =
+    cap.execution.kind === "http"
+      ? cap.execution
+      : cap.execution.kind === "generic_operation" && source.transport
+        ? {
+            kind: "http" as const,
+            method: source.transport.method,
+            path: source.transport.path,
+            integration_revision: source.integration_revision,
+          }
+        : undefined;
+  if (
+    !execution ||
+    (cap.execution.kind === "http" &&
+      source.transport &&
+      canonicalJson(source.transport) !==
+        canonicalJson({
+          method: execution.method,
+          path: execution.path,
+        }))
+  )
+    throw new ConnectorError("InvalidHttpIntegration");
+  const readPost =
+    cap.execution.kind === "generic_operation" &&
+    cap.policy.effect === "read" &&
+    execution.method === "POST" &&
+    source.transport?.read_only === true;
+  if (source.transport?.read_only !== undefined && !readPost)
+    throw new ConnectorError("InvalidHttpIntegration");
+  const validated = parseCapability({
+    ...cap,
+    execution: readPost ? { ...execution, method: "GET" } : execution,
+  }).execution;
+  if (validated.kind !== "http")
+    throw new ConnectorError("InvalidHttpIntegration");
+  return readPost ? { ...validated, method: "POST" } : validated;
 }
 export function integrationFingerprint(value: Integration): string {
   return digest({
@@ -313,7 +557,29 @@ export function integrationFingerprint(value: Integration): string {
     idempotency_contract: value.idempotency_contract,
     request_limit: value.request_limit,
     response_limit: value.response_limit,
+    ...(value.generic_operation ? { transport: value.transport } : {}),
+    ...(Object.keys(value.context_headers).length
+      ? { context_headers: value.context_headers }
+      : {}),
+    ...(value.sensitive_inputs.length
+      ? { sensitive_inputs: value.sensitive_inputs }
+      : {}),
+    ...(Object.keys(value.failure_codes).length
+      ? { failure_codes: value.failure_codes }
+      : {}),
+    ...(value.request_proof ? { request_proof: value.request_proof } : {}),
+    ...(Object.keys(value.failure_response).length
+      ? { failure_response: value.failure_response }
+      : {}),
   });
+}
+export function httpIntegrationFingerprint(
+  source: HttpIntegration,
+  capability: CapabilityVersion,
+): string {
+  return integrationFingerprint(
+    integration(source, parseCapability(capability)),
+  );
 }
 async function boundedSecret(
   provider: SecretProvider,
@@ -333,6 +599,7 @@ async function boundedSecret(
   });
 }
 export interface HttpExecutorOptions {
+  clock?: () => number;
   capabilities: readonly CapabilityVersion[];
   integrations: readonly HttpIntegration[];
   secrets: SecretProvider;
@@ -341,6 +608,16 @@ export interface HttpExecutorOptions {
   cancellation?: AbortSignal;
   fixtureCertificate?: string;
   customerNetwork?: ApprovedCustomerNetwork;
+  verifiedContext?: (
+    request: InvocationRequest,
+    tenant: string,
+    conversation: string,
+  ) => Promise<{ subject: string; expires_at?: number }>;
+  beforeDispatch?: (
+    request: InvocationRequest,
+    context: Readonly<{ subject: string }> | undefined,
+    conversation: string,
+  ) => Promise<void>;
 }
 export class HttpCapabilityExecutor implements HttpExecutor {
   readonly kind = "secure_http" as const;
@@ -354,6 +631,9 @@ export class HttpCapabilityExecutor implements HttpExecutor {
   readonly #secrets: SecretProvider;
   readonly #cancellation: AbortSignal | undefined;
   readonly #certificate: string | undefined;
+  readonly #verifiedContext: HttpExecutorOptions["verifiedContext"];
+  readonly #beforeDispatch: HttpExecutorOptions["beforeDispatch"];
+  readonly #clock: () => number;
   constructor(options: HttpExecutorOptions) {
     assertPrivateTransport();
     if (
@@ -368,6 +648,9 @@ export class HttpCapabilityExecutor implements HttpExecutor {
     this.#secrets = options.secrets;
     this.#cancellation = options.cancellation;
     this.#certificate = options.fixtureCertificate;
+    this.#verifiedContext = options.verifiedContext;
+    this.#beforeDispatch = options.beforeDispatch;
+    this.#clock = options.clock ?? (() => Date.now() / 1000);
     for (const source of options.capabilities) {
       const cap = parseCapability(source),
         key = canonicalJson([cap.id, cap.contract_version]);
@@ -382,6 +665,11 @@ export class HttpCapabilityExecutor implements HttpExecutor {
       if (!cap) throw new ConnectorError("HttpCapabilityRequired");
       const value = integration(source, cap, options.customerNetwork),
         policy = new EgressPolicy(value.egress, options.customerNetwork);
+      if (
+        (Object.keys(value.context_headers).length || value.request_proof) &&
+        !this.#verifiedContext
+      )
+        throw new ConnectorError("VerifiedContextRequired");
       if (
         this.#certificate &&
         (!policy.local_fixture || Buffer.byteLength(this.#certificate) > 65536)
@@ -474,9 +762,10 @@ export class HttpCapabilityExecutor implements HttpExecutor {
         fingerprint !== integrationFingerprint(value) ||
         digest(cap) !== request.capability_digest ||
         canonicalJson(cap.policy) !== canonicalJson(request.policy) ||
-        cap.execution.kind !== "http"
+        !["http", "generic_operation"].includes(cap.execution.kind)
       )
         throw new ConnectorError("PinnedIntegrationChanged");
+      const execution = transportExecution(value, cap);
       validatePayload(cap.inputs, request.inputs);
       await service.authorizeDispatch(
         token,
@@ -489,6 +778,17 @@ export class HttpCapabilityExecutor implements HttpExecutor {
       );
       if (signal.aborted)
         return this.#result(request, "failed", "DEADLINE_EXCEEDED");
+      const context = await this.#verifiedContext?.(
+        request,
+        claimView,
+        claim.conversation_id,
+      );
+      if (
+        context &&
+        (typeof context.subject !== "string" ||
+          !/^[A-Za-z0-9_-]{1,128}$(?![\s\S])/.test(context.subject))
+      )
+        throw new ConnectorError("InvalidVerifiedContext");
       const resolved = new Map<string, string>();
       const references = new Set(Object.values(value.connector.header_secrets));
       for (const text of Object.values(value.connector.headers))
@@ -520,6 +820,21 @@ export class HttpCapabilityExecutor implements HttpExecutor {
         )
           throw new ConnectorError("InvalidScopedSecret");
         resolved.set(reference, secret);
+      }
+      if (value.request_proof) {
+        const reference = value.request_proof.private_key_reference;
+        if (references.has(reference))
+          throw new ConnectorError("IndependentRequestSigningKeyRequired");
+        const key = await boundedSecret(
+          this.#secrets,
+          value.tenant_id,
+          value.integration_revision,
+          reference,
+          signal,
+        );
+        if ([...resolved.values()].includes(key))
+          throw new ConnectorError("IndependentRequestSigningKeyRequired");
+        resolved.set(reference, key);
       }
       const client = new ConnectorClient(
         new Set([new URL(value.connector.base_url).hostname]),
@@ -554,8 +869,8 @@ export class HttpCapabilityExecutor implements HttpExecutor {
       const prepared = client.prepareRequest(
         value.connector,
         {
-          method: cap.execution.method,
-          path: cap.execution.path.replace(
+          method: execution.method,
+          path: execution.path.replace(
             pathSlot,
             (_match, slot: string) =>
               "{" + aliases.get(value.path_parameters[slot]!)! + "}",
@@ -590,6 +905,27 @@ export class HttpCapabilityExecutor implements HttpExecutor {
       }
       if (!value.provider_idempotency)
         delete prepared.headers["idempotency-key"];
+      for (const [header, source] of Object.entries(value.context_headers)) {
+        if (!context) throw new ConnectorError("VerifiedContextRequired");
+        prepared.headers[header] = context[source];
+      }
+      let proofExpiresAt: number | undefined;
+      if (value.request_proof) {
+        if (!context) throw new ConnectorError("VerifiedContextRequired");
+        const proof = signHttpRequestProof(value.request_proof, {
+          privateKey: resolved.get(value.request_proof.private_key_reference)!,
+          subject: context.subject,
+          method: execution.method,
+          target: new URL(prepared.url).pathname + new URL(prepared.url).search,
+          body: prepared.body,
+          now: this.#clock(),
+          expiresAt: context.expires_at,
+          confirmed:
+            cap.policy.effect === "write" && cap.policy.confirmation_required,
+        });
+        prepared.headers[value.request_proof.header] = proof.token;
+        proofExpiresAt = proof.expiresAt;
+      }
       prepared.headers["x-servinexa-invocation-id"] = request.invocation_id;
       prepared.headers["accept-encoding"] = "identity";
       const url = new URL(prepared.url);
@@ -615,6 +951,18 @@ export class HttpCapabilityExecutor implements HttpExecutor {
         throw new ConnectorError("RequestTooLarge");
       if (signal.aborted)
         return this.#result(request, "failed", "DEADLINE_EXCEEDED");
+      await this.#beforeDispatch?.(request, context, claim.conversation_id);
+      const current = await this.#verifiedContext?.(
+        request,
+        claimView,
+        claim.conversation_id,
+      );
+      if (canonicalJson(current ?? null) !== canonicalJson(context ?? null))
+        throw new ExecutionRejected("ACCESS_DENIED");
+      if (proofExpiresAt !== undefined && proofExpiresAt <= this.#clock())
+        throw new ExecutionRejected("ACCESS_DENIED");
+      if (signal.aborted)
+        return this.#result(request, "failed", "DEADLINE_EXCEEDED");
       assertPrivateTransport();
       await service.authorizeDispatch(
         token,
@@ -631,25 +979,63 @@ export class HttpCapabilityExecutor implements HttpExecutor {
         value.response_limit,
         signal,
         this.#certificate,
-        value.success_statuses,
+        [
+          ...value.success_statuses,
+          ...Object.keys(value.failure_response).map(Number),
+        ],
       );
       if (reply.status === 202) return this.#result(request, "pending");
-      if (value.definitive_failure_statuses.includes(reply.status))
-        return this.#result(request, "failed", "PROVIDER_FAILED");
+      if (value.definitive_failure_statuses.includes(reply.status)) {
+        const checks = value.failure_response[String(reply.status)];
+        if (checks) {
+          const type = (reply.headers["content-type"] ?? "")
+            .split(";")[0]!
+            .toLowerCase();
+          if (type !== "application/json" && !type.endsWith("+json"))
+            throw new ConnectorError("DefinitiveFailureEnvelopeRequired");
+          const data = parseJson(
+            new TextDecoder("utf-8", { fatal: true }).decode(reply.payload),
+          );
+          for (const [path, expected] of Object.entries(checks)) {
+            const actual = pointer(data, path, 128, true);
+            if (
+              !(Array.isArray(expected) ? expected : [expected]).includes(
+                actual as string,
+              )
+            )
+              throw new ConnectorError("DefinitiveFailureEnvelopeRequired");
+          }
+        }
+        return this.#result(
+          request,
+          "failed",
+          value.failure_codes[String(reply.status)] ?? "PROVIDER_FAILED",
+        );
+      }
       if (!value.success_statuses.includes(reply.status))
         return this.#result(
           request,
-          cap.policy.effect === "read" && safeMethods.has(cap.execution.method)
+          cap.policy.effect === "read" &&
+            (safeMethods.has(execution.method) ||
+              value.transport.read_only === true)
             ? "failed"
             : "unknown",
           "PROVIDER_UNAVAILABLE",
         );
       const sensitive = [
         ...resolved.values(),
+        ...value.sensitive_inputs
+          .map((name) => request.inputs[name])
+          .filter(
+            (value): value is string =>
+              typeof value === "string" && value.length > 0,
+          ),
         ...Object.entries(prepared.headers)
           .filter(([key]) =>
             [
               "authorization",
+              ...Object.keys(value.context_headers),
+              ...(value.request_proof ? [value.request_proof.header] : []),
               ...Object.keys(value.connector.header_secrets).map((name) =>
                 name.toLowerCase(),
               ),
@@ -685,7 +1071,11 @@ export class HttpCapabilityExecutor implements HttpExecutor {
       const outputs: JsonObject = {};
       for (const [name, path] of Object.entries(value.output_parameters)) {
         try {
-          outputs[name] = pointer(data, path, 4096, true);
+          outputs[name] = responseValue(
+            data,
+            path,
+            cap.outputs.properties[name]!,
+          );
         } catch (error) {
           if (
             !(error instanceof ConnectorError) ||
@@ -695,32 +1085,35 @@ export class HttpCapabilityExecutor implements HttpExecutor {
             throw error;
         }
       }
-      validatePayload(cap.outputs, outputs as Record<string, Scalar>);
-      if (
-        Object.values(outputs).some(
-          (item) =>
-            typeof item === "string" &&
-            sensitive.some(
-              (secret) =>
-                item === secret ||
-                (secret.length >= 8 && item.includes(secret)),
-            ),
+      validatePayload(cap.outputs, outputs as Record<string, FlowValue>);
+      const pending: unknown[] = [outputs];
+      while (pending.length) {
+        const item = pending.pop();
+        if (
+          typeof item === "string" &&
+          sensitive.some(
+            (secret) =>
+              item === secret || (secret.length >= 8 && item.includes(secret)),
+          )
         )
-      )
-        throw new ConnectorError("CredentialEchoForbidden");
+          throw new ConnectorError("CredentialEchoForbidden");
+        if (Array.isArray(item)) pending.push(...item);
+        else if (item && typeof item === "object" && !isNumeric(item))
+          pending.push(...Object.values(item));
+      }
       return this.#result(
         request,
         "succeeded",
         undefined,
-        outputs as Record<string, Scalar>,
+        outputs as Record<string, FlowValue>,
       );
     } catch (error) {
       if (error instanceof ExecutionRejected) throw error;
       const unknown =
         dispatched &&
         (cap.policy.effect === "write" ||
-          (cap.execution.kind === "http" &&
-            !safeMethods.has(cap.execution.method)));
+          (!safeMethods.has(value.transport.method) &&
+            value.transport.read_only !== true));
       return this.#result(
         request,
         unknown ? "unknown" : "failed",

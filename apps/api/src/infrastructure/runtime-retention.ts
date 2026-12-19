@@ -1,19 +1,26 @@
 import type { Pool } from "pg";
 import type { ConversationRow } from "../application/journal.js";
-import {
-  retentionCompleted as completed,
-  retentionKnown as known,
-  type RetentionInvocation,
-} from "../application/runtime-retention-eligibility.js";
+import type { RetentionInvocation } from "../application/runtime-retention-eligibility.js";
 import type {
   RuntimeRetentionCatalog,
   RuntimeRetentionMaintainer,
   RuntimeRetentionResult,
 } from "../application/runtime-retention.js";
 import { advisoryLockId } from "./postgres-journal.js";
+import {
+  operationConversation,
+  operationRetentionAssociation,
+  RetentionJournalEligibility,
+  type OperationRetentionAudit,
+} from "./operation-retention.js";
 
-type Candidate = Pick<ConversationRow, "id" | "updated_at" | "state"> & {
+type Candidate = Pick<
+  ConversationRow,
+  "id" | "actor_id" | "updated_at" | "state"
+> & {
   simulation_id: string | null;
+  audit_id: string | null;
+  audit_document: string | null;
 };
 /**
  * Unattributed/channel histories are deliberately unsupported: channel receipt,
@@ -22,11 +29,15 @@ type Candidate = Pick<ConversationRow, "id" | "updated_at" | "state"> & {
 export class PostgresRuntimeRetention implements RuntimeRetentionMaintainer {
   private nextScope = 0;
   private readonly cursors = new Map<number, [number, string]>();
+  private readonly eligibility: RetentionJournalEligibility;
   constructor(
     private readonly pool: Pool,
     private readonly catalog: RuntimeRetentionCatalog,
     private readonly clock: () => number,
-  ) {}
+    key?: Uint8Array,
+  ) {
+    this.eligibility = new RetentionJournalEligibility(key);
+  }
 
   async purge(): Promise<RuntimeRetentionResult> {
     const result: RuntimeRetentionResult = {
@@ -92,7 +103,8 @@ export class PostgresRuntimeRetention implements RuntimeRetentionMaintainer {
       }
       const candidates = await client.query<Candidate>(
         `
-        SELECT c.id,c.updated_at,c.state,s.id AS simulation_id FROM (
+        SELECT c.id,c.actor_id,c.updated_at,c.state,s.id AS simulation_id,
+          a.id AS audit_id,a.document AS audit_document FROM (
           SELECT * FROM runtime_conversations
           WHERE tenant_id=$1 AND updated_at<$2 AND (updated_at,id)>($3,$4)
           ORDER BY updated_at,id LIMIT $5
@@ -101,6 +113,8 @@ export class PostgresRuntimeRetention implements RuntimeRetentionMaintainer {
           AND s.application_id=$6
           AND (c.id=s.id OR c.id='preview.'||s.id)
           AND s.document::jsonb->>'actor_id'=c.actor_id
+        LEFT JOIN studio_audit a ON a.id=substring(c.id FROM 12 FOR 32)
+          AND c.id ~ '^operations\\.[a-f0-9]{48}$' AND a.application_id=$6
         ORDER BY c.updated_at,c.id`,
         [
           assignment.tenantId,
@@ -114,7 +128,28 @@ export class PostgresRuntimeRetention implements RuntimeRetentionMaintainer {
       for (const candidate of candidates.rows) {
         result.examined++;
         nextCursor = [candidate.updated_at, candidate.id];
-        if (!candidate.simulation_id || !completed(candidate.state)) continue;
+        const operation = operationConversation(candidate.id);
+        const audit: OperationRetentionAudit | undefined =
+          candidate.audit_id && candidate.audit_document
+            ? {
+                id: candidate.audit_id,
+                application_id: assignment.applicationId,
+                document: candidate.audit_document,
+              }
+            : undefined;
+        if (
+          (operation
+            ? !audit ||
+              !!candidate.simulation_id ||
+              !operationRetentionAssociation(
+                audit,
+                candidate,
+                assignment.applicationId,
+              )
+            : !candidate.simulation_id) ||
+          !this.eligibility.completed(candidate.id, candidate.state)
+        )
+          continue;
         if (
           !(
             await client.query(
@@ -147,10 +182,13 @@ export class PostgresRuntimeRetention implements RuntimeRetentionMaintainer {
         );
         if (protectedApp.rows[0].protected) continue;
         const locked = await client.query<
-          Pick<ConversationRow, "id" | "execution_id" | "created_at" | "state">
+          Pick<
+            ConversationRow,
+            "id" | "actor_id" | "execution_id" | "created_at" | "state"
+          >
         >(
           `
-          SELECT id,execution_id,created_at,state FROM runtime_conversations
+          SELECT id,actor_id,execution_id,created_at,state FROM runtime_conversations
           WHERE id=$1 AND tenant_id=$2
           AND updated_at<$3 FOR UPDATE SKIP LOCKED`,
           [candidate.id, assignment.tenantId, cutoff],
@@ -159,7 +197,13 @@ export class PostgresRuntimeRetention implements RuntimeRetentionMaintainer {
         if (
           !conversation ||
           conversation.created_at >= cutoff ||
-          !completed(conversation.state)
+          !this.eligibility.completed(conversation.id, conversation.state) ||
+          (operation &&
+            !operationRetentionAssociation(
+              audit!,
+              conversation,
+              assignment.applicationId,
+            ))
         )
           continue;
         const remaining = this.catalog.rowBudget - result.deletedRows;
@@ -176,7 +220,7 @@ export class PostgresRuntimeRetention implements RuntimeRetentionMaintainer {
           invocations.rows.length >= remaining ||
           invocations.rows.some(
             (invocation) =>
-              !known(invocation) ||
+              !this.eligibility.known(conversation.id, invocation) ||
               invocation.updated_at >= cutoff ||
               invocation.created_at >= cutoff ||
               (invocation.lease_until !== null &&

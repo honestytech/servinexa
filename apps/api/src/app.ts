@@ -37,6 +37,9 @@ import type { WebsiteChat } from "./application/website-chat.js";
 import type { BillingService } from "./application/billing.js";
 import type { CommercialOnboardingService } from "./application/commercial-onboarding.js";
 import type { SandboxHttp } from "./infrastructure/sandbox-http.js";
+import type { OperationRuns } from "./infrastructure/operation-runs.js";
+import type { OperationAdmission } from "./http/operation-runs.js";
+import { registerApiPaths } from "./http/api-paths.js";
 import type { ProviderOnboarding } from "./infrastructure/provider-onboarding.js";
 import type { PostgresPhoneVerificationStore } from "./infrastructure/phone-verification-store.js";
 import type { PhoneVerificationTests } from "./application/phone-verification-test.js";
@@ -53,6 +56,8 @@ import {
 } from "./http/native-whatsapp.js";
 
 export interface LocalPlatformOptions {
+  operationRuns?: Pick<OperationRuns, "run" | "policy">;
+  operationAdmission?: OperationAdmission;
   payments?: PaymentService;
   paymentCallbacks?: PaymentCallbacks;
   metaCommerce?: MetaCommerce;
@@ -100,6 +105,7 @@ export function createApp(
       },
     },
   });
+  registerApiPaths(app);
   if (local.httpAdmission) registerHttpAdmission(app, local.httpAdmission);
   app.setErrorHandler((error, _request, reply) => {
     if (error instanceof UssdFault)

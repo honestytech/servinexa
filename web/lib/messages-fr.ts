@@ -8,6 +8,8 @@ import { studioGuideFrench } from "./studio-guide-messages-fr";
 import { scopedProductionFrench } from "./scoped-production-messages-fr";
 
 export const frenchMessages: Record<string, string> = {
+  "Create output variable": "Créer une variable de sortie",
+  "Incompatible variable {0}": "Variable incompatible {0}",
   "Import menu": "Importer un menu",
   "Export menu": "Exporter le menu",
   "Close import": "Fermer l’importation",

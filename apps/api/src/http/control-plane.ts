@@ -7,6 +7,8 @@ import type {
   SandboxTestRoutingChange,
 } from "@servinexa/contracts";
 import {
+  API_PATHS,
+  canonicalApiPath,
   applicationEnvironment,
   canonicalJson,
   digest,
@@ -27,6 +29,7 @@ import { registerBilling } from "./billing.js";
 import { registerCommercialOnboarding } from "./commercial-onboarding.js";
 import type { AvailabilityChange } from "../application/application-lifecycle.js";
 import { registerSandboxHttp } from "./sandbox-http.js";
+import { registerOperationRuns } from "./operation-runs.js";
 import { registerProviderOnboarding } from "./provider-onboarding.js";
 import { registerPhoneVerification } from "./phone-verification.js";
 import { registerApplicationOffboarding } from "./application-offboarding.js";
@@ -253,7 +256,7 @@ export async function registerControlPlane(
       reply.header("Cache-Control", "no-store");
       const header = request.headers.authorization;
       const verifier =
-        request.routeOptions.url?.startsWith(root + "/channels/web-chat/") &&
+        canonicalApiPath(request.routeOptions.url ?? "").startsWith(API_PATHS.control + "/channels/web-chat/") &&
         local.chatIdentity
           ? local.chatIdentity
           : control.options.identity;
@@ -276,6 +279,7 @@ export async function registerControlPlane(
     await registerHybridOffline(scoped, actor, local.hybridOffline);
     registerApplicationOffboarding(scoped, actor, local.applicationOffboarding);
     registerSandboxHttp(scoped, actor, local.sandboxHttp);
+    registerOperationRuns(scoped, actor, local.operationRuns, local.operationAdmission);
     registerProviderOnboarding(scoped, actor, local.providerOnboarding);
     registerMetaCommerce(scoped, actor, local.metaCommerce);
     registerPayments(scoped, actor, local.payments);

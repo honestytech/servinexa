@@ -525,7 +525,8 @@ describe("canonical operator uses the legacy screen", () => {
     ).toBeDisabled();
     expect(
       fetcher.mock.calls.every(([url]) =>
-        url.startsWith("/admin/servinexa-api/control/api/"),
+        url.startsWith("/admin/servinexa-api/control/api/") ||
+        url.startsWith("/admin/servinexa-api/api/v1/control/"),
       ),
     ).toBe(true);
   });

@@ -42,12 +42,23 @@ export function assertSandboxUsage(
     preview_requests: number;
   },
 ) {
-  const starts = workspace.simulations.length - before.simulations;
-  const requests = workspace.audit
-    .slice(0, workspace.audit.length - before.audit)
-    .filter((record) =>
-      ["simulation.created", "simulation.requested"].includes(record.action),
-    ).length;
+  const addedAudit = workspace.audit.slice(
+    0,
+    workspace.audit.length - before.audit,
+  );
+  const starts =
+    workspace.simulations.length -
+    before.simulations +
+    addedAudit.filter((record) => record.action === "operation.test.created")
+      .length;
+  const requests = addedAudit.filter((record) =>
+    [
+      "simulation.created",
+      "simulation.requested",
+      "operation.test.created",
+      "operation.test.requested",
+    ].includes(record.action),
+  ).length;
   if (
     usage.preview_starts + starts > limits.preview_starts_per_day &&
     starts > 0
@@ -76,10 +87,23 @@ export function assertSandboxUsage(
       "application.offboarding.requested",
       "application.offboarding.credentials_revoked",
     ].includes(workspace.audit[0]?.action ?? "");
+  const outcomeMetadata =
+    addedAudit.length === 1 &&
+    starts === 0 &&
+    requests === 0 &&
+    drafts === before.drafts &&
+    workspace.simulations.length === before.simulations &&
+    bytes - before.bytes <= 8192 &&
+    [
+      "operation.test.succeeded",
+      "operation.test.failed",
+      "operation.test.unknown",
+    ].includes(addedAudit[0]?.action ?? "");
   if (
     usage.storage_bytes + bytes > limits.storage_bytes &&
     bytes > before.bytes &&
-    !exitMetadata
+    !exitMetadata &&
+    !outcomeMetadata
   )
     throw new ControlRejected(429, "SANDBOX_STORAGE_LIMIT");
   return { bytes, starts, requests };

@@ -368,7 +368,9 @@ describe("JobAlert shared-menu example", () => {
   });
   it("rolls back copied assignments when the target bounds reject the source value", () => {
     const source = definition();
-    source.variables.amount!.max_length = 2;
+    const amount = source.variables.amount!;
+    if (amount.type !== "string") throw new Error("Expected scalar amount");
+    amount.max_length = 2;
     const engine = new TransitionEngine(source),
       outcome = validity(engine, "bounded-copy", "1");
     expect(select(engine, outcome, "1")).toMatchObject({
@@ -407,7 +409,10 @@ describe("JobAlert shared-menu example", () => {
   });
   it("does not apply assignments if rendering the destination would exceed its bounds", () => {
     const source = definition();
-    source.variables.currency!.max_length = 4096;
+    const currencyVariable = source.variables.currency!;
+    if (currencyVariable.type !== "string")
+      throw new Error("Expected scalar currency");
+    currencyVariable.max_length = 4096;
     const currency = source.nodes.currency!;
     if (currency.type !== "menu") throw new Error("Expected menu");
     currency.choices[0]!.assign = { currency: "x".repeat(4096) };

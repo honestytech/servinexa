@@ -8,17 +8,28 @@ import {
   type OwnedRetentionCluster,
 } from "./owned-retention-cluster.ts";
 
+if (process.env.SERVINEXA_RENT_LOCAL_DIRECTORY ||
+    process.env.SERVINEXA_RENT_TENANT_CONFIG_FILE ||
+    process.env.SERVINEXA_RENT_FRONTEND_LOGIN ||
+    process.env.SERVINEXA_HTTP_OPERATIONS_CONFIG_FILE ||
+    process.env.SERVINEXA_RENT_LOCAL_FRONTEND_LOGIN_FILE)
+  throw new Error("Private rent handoffs require pnpm studio:rent-tenant, never disposable fixtures");
+
 if (
   process.env.SERVINEXA_TEST_DATABASE_URL ||
   process.env.SERVINEXA_DEMO_TEST_DATABASE_URL ||
-  process.env.SERVINEXA_RETENTION_SCHEMA_DATABASE_URL
+  process.env.SERVINEXA_RETENTION_SCHEMA_DATABASE_URL ||
+  process.env.SERVINEXA_RENT_LOCAL_DIRECTORY ||
+  process.env.SERVINEXA_HTTP_OPERATIONS_CONFIG_FILE ||
+  process.env.SERVINEXA_RENT_LOCAL_FRONTEND_LOGIN_FILE
 )
   throw new Error(
     "This runner always provisions its own disposable cluster; external URLs are refused",
   );
 const scaleRun = process.argv.includes("--scale");
 const sandboxHttpRun = process.argv.includes("--sandbox-http");
-const browserRun = process.argv.includes("--browser");
+const rentTenantBrowserRun = process.argv.includes("--rent-tenant-browser");
+const browserRun = process.argv.includes("--browser") || rentTenantBrowserRun;
 if (scaleRun && process.argv.length !== 3)
   throw new Error(
     "Scale proof cannot be combined with other selectors or arguments",
@@ -116,20 +127,29 @@ try {
     if (scale.status !== 0) throw new Error("Owned Runtime scale proof failed");
   } else if (
     process.argv.includes("--studio") ||
-    process.argv.includes("--browser") ||
+    browserRun ||
     process.argv.includes("--omnichannel-demo")
   ) {
     const local = spawnSync(
       process.execPath,
       [
         "tests/control/local.ts",
-        ...(process.argv.includes("--browser") ? ["--browser"] : []),
+        ...(browserRun ? ["--browser"] : []),
         ...(process.argv.includes("--omnichannel-demo")
           ? ["--omnichannel-demo"]
           : []),
       ],
       {
-        env: { ...env, NODE_ENV: "development" },
+        env: {
+          ...env,
+          NODE_ENV: rentTenantBrowserRun ? "test" : "development",
+          ...(rentTenantBrowserRun
+            ? {
+                SERVINEXA_LOCAL_RENT_TENANT: "true",
+                SERVINEXA_STUDIO_GREP: "connected rent tenant",
+              }
+            : {}),
+        },
         stdio: "inherit",
       },
     );
@@ -228,6 +248,20 @@ try {
         selected.length,
         "tests/postgres/meta-webhook.test.ts",
       );
+    if (process.argv.includes("--rent-tenant"))
+      selected.splice(
+        0,
+        selected.length,
+        "tests/postgres/rent-tenant.test.ts",
+        "tests/postgres/rent-tenant-retention.test.ts",
+        "tests/postgres/rent-tenant-privacy.test.ts",
+      );
+    if (process.argv.includes("--operations"))
+      selected.splice(
+        0,
+        selected.length,
+        "tests/postgres/configured-operations.test.ts",
+      );
     if (process.argv.includes("--payments"))
       selected.splice(0, selected.length, "tests/postgres/payments.test.ts");
     if (process.argv.includes("--meta-workflow"))
@@ -240,7 +274,9 @@ try {
         "tests/postgres/meta-commerce.test.ts",
       );
     if (process.argv.includes("--scoped-activation"))
-      selected.splice(0, selected.length,
+      selected.splice(
+        0,
+        selected.length,
         "tests/postgres/scoped-production-grants.test.ts",
         "tests/postgres/static-meta-authority.test.ts",
         "tests/postgres/meta-onboarding.test.ts",
@@ -285,6 +321,8 @@ try {
       !process.argv.includes("--meta-workflow") &&
       !process.argv.includes("--scoped-activation") &&
       !process.argv.includes("--payments") &&
+      !process.argv.includes("--rent-tenant") &&
+      !process.argv.includes("--operations") &&
       !process.argv.includes("--privacy")
     ) {
       const reference = spawnSync(

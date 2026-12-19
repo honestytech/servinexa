@@ -1,0 +1,272 @@
+# Independent service integration standard
+
+## Ownership
+
+Ordinary HTTP integrations use **versioned contracts and protected data-only
+bindings**, not a new Servinexa TypeScript adapter per provider. The default API
+can host multiple independent services through the same executor. Runtime stays
+deterministic and performs no HTTP, identity, credential, database or business
+calculation work. Importing a workflow neither installs an integration nor
+authorizes a real call.
+
+The independent service owns records, authorization, business rules, balances,
+money formatting and customer-facing status/receipt interpretation. If its raw
+API does not satisfy the published output contract, it must supply a
+service-owned contract endpoint or gateway. Servinexa mappings select fields;
+they do not execute scripts, calculate money, invent successful responses or
+translate provider-specific business states. A genuinely new transport needs a
+separately reviewed platform capability, not a provider-name switch in Runtime.
+
+## Required handoff
+
+1. A schema-versioned Studio workflow and exact capability contracts: stable
+   operation IDs, independent contract/operation versions, bounded scalar inputs,
+   typed outputs, effect/risk and confirmation policy. Agree sensitive-input
+   clearing and private recovery/retention requirements before activation.
+2. Service-owned HTTPS routes satisfying those contracts, including pagination,
+   documented definitive rejection statuses and write-uncertainty semantics.
+3. Operator-approved tenant/app scope, permission, origin/public IPv4 pins,
+   credential references and approval interval. Credentials remain private and
+   least-privileged; workflow JSON cannot select them.
+4. Verified channel admission and an approved stable opaque subject namespace.
+   A phone number, simulator user ID, lease ID, uploaded field or arbitrary header
+   is not authentication.
+5. Isolated synthetic acceptance fixtures, packaging proof and separately
+   authorized live acceptance prerequisites. Local proof is not deployment.
+
+## Protected configuration
+
+Set `SERVINEXA_HTTP_OPERATIONS_CONFIG_FILE` to an **absolute**, API-owner-only
+regular JSON file outside Git, mode `0600`; symlinks are rejected. The default
+production composition loads it only when explicitly configured. It cannot be
+combined with an injected `extensions.operations` host. Absent configuration
+leaves this operation registry disabled and does not introduce a provider
+dependency.
+
+The following is a structural example, **not an approved origin, pin, identity
+namespace or activation**. Replace all example scope, timestamps and references
+through operator approval. Supply the public key, independent 32-byte
+lowercase-hex subject mapping key and credential through the private API process
+environment, never shell arguments, Studio or chat.
+
+```json
+{
+  "schema_version": 1,
+  "connections": [
+    {
+      "tenant_id": "approved-workspace",
+      "application_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.r1",
+      "permission": "partner.read",
+      "approved_at": 2000000000,
+      "expires_at": 2000003600,
+      "read_only": true,
+      "capabilities": [
+        {
+          "id": "partner.lookup",
+          "contract_version": "1.0",
+          "inputs": {
+            "type": "object",
+            "properties": {
+              "record_id": { "type": "string", "minLength": 1, "maxLength": 64 }
+            },
+            "required": ["record_id"],
+            "additionalProperties": false
+          },
+          "outputs": {
+            "type": "object",
+            "properties": { "status": { "type": "string", "maxLength": 120 } },
+            "required": ["status"],
+            "additionalProperties": false
+          },
+          "execution": {
+            "kind": "generic_operation",
+            "operation_id": "partner.lookup",
+            "operation_version": "1.0"
+          },
+          "policy": {
+            "effect": "read",
+            "risk": "R0",
+            "confirmation_required": false
+          }
+        }
+      ],
+      "bindings": [
+        {
+          "tenant_id": "approved-workspace",
+          "capability_id": "partner.lookup",
+          "version": "1.0",
+          "capability_digest": "<canonical capability SHA-256>",
+          "integration_revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.r1",
+          "transport": { "method": "GET", "path": "/v1/records/{recordId}" },
+          "connector": {
+            "base_url": "https://api.partner.example",
+            "auth_type": "bearer",
+            "auth_secret": "CONNECTOR_PARTNER",
+            "timeout_seconds": 5
+          },
+          "egress": {
+            "origin": "https://api.partner.example",
+            "addresses": ["93.184.216.34"]
+          },
+          "path_parameters": { "recordId": "record_id" },
+          "context_headers": { "x-verified-subject": "subject" },
+          "output_parameters": { "status": "/result/status" },
+          "success_contract": "HTTP 200 returns the declared authorized status.",
+          "definitive_failure_statuses": [403],
+          "failure_codes": { "403": "FORBIDDEN" },
+          "failure_contract": "HTTP 403 denies access without applying an operation."
+        }
+      ],
+      "admission": {
+        "tenant_id": "approved-workspace",
+        "application_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "permission": "partner.read",
+        "admission_issuer": "https://approved-admission.example",
+        "admission_audience": "servinexa.operations",
+        "admission_public_key_environment": "PARTNER_ADMISSION_PUBLIC_KEY",
+        "subject_key_environment": "PARTNER_SUBJECT_MAPPING_KEY",
+        "channels": ["ussd"],
+        "subject_prefix": "partner.subject.v1",
+        "subject_namespace": ["approved-provider-namespace"],
+        "claim_bindings": {
+          "provider_namespace": "approved-provider-namespace"
+        }
+      }
+    }
+  ],
+  "secret_references": [
+    {
+      "tenant": "approved-workspace",
+      "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.r1",
+      "reference": "CONNECTOR_PARTNER",
+      "environment": "SERVINEXA_OPERATION_SECRET_PARTNER"
+    }
+  ]
+}
+```
+
+Use `digest(capability)` from `@servinexa/contracts`, not a hash of pretty-printed
+JSON. Include exactly one binding for each approved contract. Revisions start
+with the application ID plus `.`. Approval intervals are at most 30 days;
+individual request timeouts are at most five seconds. `read_only` must be a
+boolean and defaults to `true`. Set it to `false` only after write approval; write contracts still
+require workflow confirmation and separate explicit real-call consent.
+
+Credential environment aliases require the dedicated
+`SERVINEXA_OPERATION_SECRET_` prefix and cannot alias admission/mapping keys.
+Aliases are tenant/revision/reference scoped. Use separate credentials per trust
+boundary; do not map unrelated process variables or administrator credentials.
+Missing required credentials fail readiness closed without dispatch.
+
+Some provider-owned read contracts use POST. Keep semantic `policy.effect:
+"read"` and explicitly approve `transport: {method:"POST",path:"/approved/path",
+read_only:true}` in the protected binding. This is limited to generic operations;
+it does not weaken existing ordinary HTTP action restrictions. Map bounded
+inputs into JSON body fields, not a workflow-selected URL.
+
+When a provider requires request-bound admission attestation, add a protected
+`request_proof` with profile `ed25519_request_jwt_v1`, dedicated header,
+`private_key_reference`, approved `key_id`, exact `issuer`/origin `audience`,
+optional static `claims` (such as approved `client_id`) and `ttl_seconds <= 120`.
+Resolve the PKCS8 Ed25519 signer through a distinct scoped secret alias, never
+workflow input or connector credentials. The executor supplies trusted subject,
+actual method/path/body digest and bounded times; only dispatcher-authorized
+confirmed writes receive `confirmation:"confirmed"`. Static claims cannot
+override those fields. This is a reusable platform protocol, not a provider SDK.
+The proof never outlives upstream admission and is not retained in the journal.
+Public-key pinning and activation remain the independent service's responsibility.
+
+`path_parameters`, `query_parameters`, `body_parameters` and
+`output_parameters` are validated field mappings. Outputs use JSON pointers;
+POST inputs use a bounded JSON/XML body as explicitly configured. Trusted
+context headers currently accept only `"subject"`; authorization, hop-by-hop,
+forwarding and Servinexa-managed headers cannot be supplied this way. Name
+sensitive inputs in `sensitive_inputs` (for example `["invitation_code"]`) and
+mark corresponding workflow variables sensitive. Raw and decoded response
+echoes of credentials, subjects or those inputs are rejected.
+Configured operation bindings enforce sensitive variables for every protected
+input. Sensitive values are encrypted under bounded process-memory-only keys;
+the durable execution key opens only sanitized fallbacks. Completion,
+cancellation, definitive rejection and uncertain dispatched outcomes retire the
+transient key. Restarts expire pending private input rather than reconstructing
+it. Cached turns retain no input-bearing outcome. Older encrypted generations
+cannot reopen after retirement. Immutable digests, confirmations, attempts and
+one-use fences remain intact; never erase uncertainty to make retry possible.
+
+An authenticated stale revision or malformed request is not a workflow exit and
+must not destroy another in-flight request. Borrowed contexts protect keys through
+result recording, including expiration during dispatch. Capacity pressure rejects
+new private contexts instead of evicting live work (32 per tenant, 256 per process).
+Use a single operation-serving process or approved process affinity: a different
+process intentionally cannot recover private input. Deployments/restarts require
+re-entry in a new conversation.
+
+Legacy `private1` operation checkpoints are refused, not transparently decrypted.
+Any installation with historical legacy private payloads requires an explicitly
+approved quarantine/retention and backup/key-retirement assessment before claiming
+historical erasure. Immutable unsalted digests remain for fencing: do not claim
+this mechanism prevents offline guessing of low-entropy PINs. Tenant invitations
+must remain cryptographically strong tokens.
+
+## Admission, execution and recovery
+
+The caller also needs its authenticated Developer session and server-side
+tenant/app permissions. `X-Servinexa-Channel-Admission` carries a freshly
+verified Ed25519 JWT: exact configured issuer/audience, opaque `sub`/`jti`,
+`iat`, `exp`, `verified_at` within the 60-second admission window,
+`admission: "verified-channel"`, approved `channel`, and exact `tenant_id`,
+`application_id`, `actor_id`, `run_id` and configured extra claim bindings.
+Servinexa verifies it again before dispatch. Installing configuration does not
+install a verified channel issuer or connect a live channel.
+
+Subjects use HMAC-SHA-256 over JSON encoding of
+`[subject_prefix, tenant_id, application_id, ...subject_namespace, verifiedSub]`.
+The mapping key and namespace must reproduce the existing approved identity.
+Changing them is an identity migration, not ordinary credential rotation.
+
+The shared `OperationRuns` / `TrustedExecutionService` path retains contract
+digests, confirmation, tenant permissions, sanitized encrypted history, signed
+results and durable one-use fencing. New configured runs pin their integration
+fingerprints in immutable creation audit; changing a mapping cannot repurpose an
+already-started conversation, even if an operator reuses the revision string.
+Historical ordinary HTTP fingerprints remain unchanged.
+
+Transport retains exact origins, public IPv4 pins, original-host TLS, bounded
+payloads, safe path encoding and no redirects. Fixture loopback authority is
+test-only. There is one attempt, not an automatic retry policy. A write timeout,
+lost/malformed response or undeclared ambiguous failure stays **unknown**.
+Never declare a generic write's 5xx response definitive or retry an uncertain
+write. Reconcile through an independently authorized discovery/read operation.
+Where status alone cannot prove rejection, configure `failure_response` as
+status-keyed JSON-pointer expectations, for example
+`{"409":{"/error/code":["CONFIRMATION_REQUIRED"],"/error/outcome":"not_applied"}}`.
+Declare the same status in `definitive_failure_statuses`. The bounded response
+must be JSON and match every expectation before it is treated as definitive;
+an intermediary response or mismatched envelope keeps a write unknown.
+Public failure mappings use the existing vocabulary, not arbitrary provider
+messages: `FORBIDDEN`, `PROVIDER_FAILED`, `VALIDATION_FAILED`, `RATE_LIMITED`.
+
+The real-operation panel requires explicit authorization for each read/write;
+saving, previewing and editing never send a provider request. The dialing phone
+remains USSD/mock-only until a separately approved channel simulator exists.
+Payment initiation and callbacks require their own contracts and approvals.
+
+## Acceptance and migration
+
+Run `pnpm verify`, `pnpm test:integrations`, the provider's connected isolated
+rehearsal and applicable transport/UI checks. Prove cancellation, forged/missing
+identity, cross-scope denial, revocation, pagination, exact values, redaction and
+uncertain-write recovery. Prove a clean production-only package works without a
+sibling checkout or source overlays. Fixtures may use a provider-owned adapter
+read-only as reference; production must not import it from a developer checkout.
+
+Live acceptance separately requires private operator-provisioned scope,
+credentials, admitted identities and any designated enrollment records. Do not
+create production fixtures or expose secrets to obtain proof. Record local,
+provider-integrated, live-accepted, deployed and channel-activated states
+separately.
+
+The [rent integration](rent-tenant-integration.md) is the migration example.
+Its old raw-API adapter remains an explicitly selected temporary compatibility
+path, not the standard for future services and never an automatic fallback.

@@ -7,6 +7,8 @@ import type {
   ExperienceDefinition,
   ObjectSchema,
   ScalarSchema,
+  ValueSchema,
+  ResponseObjectSchema,
 } from "./models.js";
 import type { ExperienceDocument } from "./control-plane.js";
 
@@ -184,8 +186,8 @@ export function compileOpenApi(
   };
   const fields = (
     raw: unknown,
-    direction: "request" | "response",
-  ): ObjectSchema => {
+    direction: "request" | "response" | "record",
+  ): ResponseObjectSchema => {
     const schema = resolve(raw);
     if (
       schema.type !== "object" ||
@@ -214,7 +216,7 @@ export function compileOpenApi(
       required.some((name) => typeof name !== "string")
     )
       throw new Error("Invalid required field list.");
-    const properties: Record<string, ScalarSchema> = Object.create(null);
+    const properties: Record<string, ValueSchema> = Object.create(null);
     if (
       required.some(
         (name) => !Object.hasOwn(object(schema.properties ?? {}), String(name)),
@@ -234,7 +236,42 @@ export function compileOpenApi(
         throw new Error(
           "Field names must use letters, numbers, dots, underscores or hyphens and be at most 64 characters.",
         );
-      properties[name] = scalar(field);
+      if (direction === "response" && field.type === "array") {
+        if (
+          Object.keys(field).some(
+            (key) =>
+              ![
+                "type",
+                "items",
+                "minItems",
+                "maxItems",
+                "description",
+                "title",
+                "example",
+                "examples",
+                "readOnly",
+                "writeOnly",
+                "deprecated",
+              ].includes(key) && !key.startsWith("x-"),
+          )
+        )
+          throw new Error(
+            "Use bounded homogeneous response arrays without additional constraints.",
+          );
+        const items = resolve(field.items);
+        properties[name] = {
+          type: "array",
+          items:
+            items.type === "object"
+              ? (fields(items, "record") as ObjectSchema)
+              : scalar(items),
+          maxItems:
+            field.maxItems === undefined ? 32 : (field.maxItems as number),
+          ...(field.minItems === undefined
+            ? {}
+            : { minItems: field.minItems as number }),
+        };
+      } else properties[name] = scalar(field);
     }
     return {
       ...empty(),
@@ -343,7 +380,7 @@ export function compileOpenApi(
       delete converted.xml;
       bodySchema = converted;
     } else bodySchema = jsonSchema(body.content);
-    const bodyFields = fields(bodySchema, "request");
+    const bodyFields = fields(bodySchema, "request") as ObjectSchema;
     for (const [name, schema] of Object.entries(bodyFields.properties)) {
       if (Object.hasOwn(inputs.properties, name))
         throw new Error(
@@ -644,7 +681,7 @@ export function importOpenApiOperation(
       node.confirmation_required = true;
   if (definition.schema_version === "1.0") definition.schema_version = "1.1";
   addInputVariables(definition, capability);
-  addInputVariables(definition, { ...capability, inputs: capability.outputs });
+  addVariables(definition, capability.outputs);
   const retained = <T>(values: Record<string, T> | undefined) =>
     Object.fromEntries(
       Object.entries(values ?? {}).filter(
@@ -693,8 +730,26 @@ export function addInputVariables(
   definition: ExperienceDefinition,
   capability: CapabilityVersion,
 ) {
-  for (const [name, field] of Object.entries(capability.inputs.properties)) {
+  addVariables(definition, capability.inputs);
+}
+function addVariables(
+  definition: ExperienceDefinition,
+  fields: ResponseObjectSchema,
+) {
+  for (const [name, field] of Object.entries(fields.properties)) {
     if (Object.hasOwn(definition.variables, name)) continue;
+    if (field.type === "array") {
+      definition.schema_version = "1.3";
+      definition.variables[name] = {
+        type: "array",
+        items: field.items,
+        max_items: field.maxItems,
+        ...(field.minItems === undefined ? {} : { min_items: field.minItems }),
+        sensitivity: "internal",
+        persistence: "conversation",
+      };
+      continue;
+    }
     const { minLength, maxLength, ...schema } = field;
     definition.variables[name] = {
       ...schema,

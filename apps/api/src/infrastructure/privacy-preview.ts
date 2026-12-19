@@ -16,14 +16,17 @@ import type {
   InvocationRow,
   TurnRow,
 } from "../application/journal.js";
-import {
-  retentionCompleted,
-  retentionKnown,
-} from "../application/runtime-retention-eligibility.js";
 import { advisoryLockId } from "./postgres-journal.js";
+import {
+  operationConversation,
+  operationRetentionAssociation,
+  RetentionJournalEligibility,
+  type OperationRetentionAudit,
+} from "./operation-retention.js";
 
 interface Preview {
-  simulation: { id: string; application_id: string; document: string };
+  simulation: { id: string; application_id: string; document: string } | null;
+  audit: OperationRetentionAudit | null;
   conversation: ConversationRow;
   invocations: InvocationRow[];
   confirmations: ConfirmationRow[];
@@ -42,7 +45,9 @@ export async function inspectPrivacyPreviews(
   policy: PrivacyPolicy,
   cutoff: number,
   now: number,
+  key?: Uint8Array,
 ): Promise<PreviewDeletion> {
+  const eligibility = new RetentionJournalEligibility(key);
   const application = await client.query(
     `
     SELECT id FROM studio_applications WHERE id=$1 AND tenant_id=$2
@@ -59,13 +64,26 @@ export async function inspectPrivacyPreviews(
   );
   if (channel.rows[0].protected)
     throw new PrivacyRejected("channel_scope_unsupported");
-  const simulations = await client.query<Preview["simulation"]>(
+  const simulations = await client.query<NonNullable<Preview["simulation"]>>(
     `
     SELECT id,application_id,document FROM studio_simulations
     WHERE application_id=$1 ORDER BY id LIMIT $2 FOR UPDATE`,
     [request.applicationId, policy.retention.batchSize + 1],
   );
   if (simulations.rows.length > policy.retention.batchSize)
+    throw new PrivacyRejected("scope_exceeds_bounded_batch");
+  const operations = await client.query<OperationRetentionAudit>(
+    `
+    SELECT a.id,a.application_id,a.document FROM studio_audit a
+    JOIN runtime_conversations c ON c.id=a.document::jsonb->>'resource_id'
+    WHERE a.application_id=$1 AND a.document::jsonb->>'action'='operation.test.created'
+    ORDER BY a.id LIMIT $2 FOR UPDATE OF c`,
+    [request.applicationId, policy.retention.batchSize + 1],
+  );
+  if (
+    simulations.rows.length + operations.rows.length >
+    policy.retention.batchSize
+  )
     throw new PrivacyRejected("scope_exceeds_bounded_batch");
   const previews: Preview[] = [];
   const observations: unknown[] = [];
@@ -84,8 +102,19 @@ export async function inspectPrivacyPreviews(
     replayFences: 0,
   };
   let rows = simulations.rows.length;
-  for (const simulation of simulations.rows) {
-    const identities = [simulation.id, "preview." + simulation.id];
+  const sources = [
+    ...simulations.rows.map((simulation) => ({ simulation, audit: null })),
+    ...operations.rows.map((audit) => ({ simulation: null, audit })),
+  ];
+  const seen = new Set<string>();
+  for (const { simulation, audit } of sources) {
+    const identities = simulation
+      ? [simulation.id, "preview." + simulation.id]
+      : [
+          String(
+            (parseJson(audit!.document) as Record<string, unknown>).resource_id,
+          ),
+        ];
     for (const id of identities)
       if (
         !(
@@ -104,15 +133,26 @@ export async function inspectPrivacyPreviews(
     if (conversations.rows.length !== 1)
       throw new PrivacyRejected("preview_mapping_unsupported");
     const conversation = conversations.rows[0]!;
-    const document: unknown = parseJson(simulation.document);
+    const document: unknown = simulation
+      ? parseJson(simulation.document)
+      : null;
     if (
-      !document ||
-      typeof document !== "object" ||
-      (document as Record<string, unknown>).actor_id !==
-        conversation.actor_id ||
+      seen.has(conversation.id) ||
+      (simulation
+        ? !document ||
+          typeof document !== "object" ||
+          operationConversation(conversation.id) ||
+          (document as Record<string, unknown>).actor_id !==
+            conversation.actor_id
+        : !operationRetentionAssociation(
+            audit!,
+            conversation,
+            request.applicationId,
+          )) ||
       conversation.tenant_id !== request.tenantId
     )
       throw new PrivacyRejected("preview_mapping_unsupported");
+    seen.add(conversation.id);
     const bound = policy.retention.rowBudget + 1;
     const invocations = await client.query<InvocationRow>(
       `
@@ -138,10 +178,10 @@ export async function inspectPrivacyPreviews(
     if (rows > policy.retention.rowBudget)
       throw new PrivacyRejected("scope_exceeds_row_budget");
     if (
-      !retentionCompleted(conversation.state) ||
+      !eligibility.completed(conversation.id, conversation.state) ||
       invocations.rows.some(
         (invocation) =>
-          !retentionKnown(invocation) ||
+          !eligibility.known(conversation.id, invocation) ||
           invocation.tenant_id !== request.tenantId ||
           (invocation.lease_until !== null && invocation.lease_until > now),
       ) ||
@@ -154,6 +194,7 @@ export async function inspectPrivacyPreviews(
       throw new PrivacyRejected("pending_unknown_or_active_history");
     const preview = {
       simulation,
+      audit,
       conversation,
       invocations: invocations.rows,
       confirmations: confirmations.rows,
@@ -177,7 +218,7 @@ export async function inspectPrivacyPreviews(
     }
     previews.push(preview);
     report.deleteCounts.conversations++;
-    report.deleteCounts.simulations++;
+    if (simulation) report.deleteCounts.simulations++;
     report.deleteCounts.invocations += invocations.rows.length;
     report.deleteCounts.confirmations += confirmations.rows.length;
     report.deleteCounts.turns += turns.rows.length;
@@ -240,9 +281,10 @@ export async function erasePrivacyPreviews(
     await client.query("DELETE FROM runtime_conversations WHERE id=$1", [
       conversation.id,
     ]);
-    await client.query(
-      "DELETE FROM studio_simulations WHERE id=$1 AND application_id=$2",
-      [simulation.id, simulation.application_id],
-    );
+    if (simulation)
+      await client.query(
+        "DELETE FROM studio_simulations WHERE id=$1 AND application_id=$2",
+        [simulation.id, simulation.application_id],
+      );
   }
 }

@@ -114,7 +114,7 @@ function backend({
         JSON.stringify({ configured: false, development: true }),
       );
     const request = new URL(url, "https://fixture.invalid");
-    const path = request.pathname.replace("/servinexa-api/control/api", "");
+    const path = request.pathname.replace("/servinexa-api/api/v1/control", "");
     const method = init.method ?? "GET";
     let data: unknown;
     if (path === "/billing/config")
@@ -291,7 +291,7 @@ describe("canonical sandbox and production workspace", () => {
       fetcher.mock.calls
         .filter(([, init]) => init.method === "POST")
         .map(([url]) => url),
-    ).toEqual([`/servinexa-api/control/api/studio/apps/${appId}/validate`]);
+    ).toEqual([`/servinexa-api/api/v1/control/studio/apps/${appId}/validate`]);
   });
   it.each(["draft title", "API request"])(
     "requires import consent for unapplied %s edits",
@@ -457,8 +457,8 @@ describe("canonical sandbox and production workspace", () => {
       ([, init]) => init.method === "POST",
     );
     expect(writes.map(([url]) => url)).toEqual([
-      "/servinexa-api/control/api/studio/apps",
-      `/servinexa-api/control/api/studio/apps/${appId}/drafts`,
+      "/servinexa-api/api/v1/control/studio/apps",
+      `/servinexa-api/api/v1/control/studio/apps/${appId}/drafts`,
     ]);
     expect(JSON.parse(writes[0]![1].body as string)).toMatchObject({
       environment: "sandbox",
@@ -558,7 +558,7 @@ describe("canonical sandbox and production workspace", () => {
     );
     expect(writes).toHaveLength(1);
     expect(writes[0]![0]).toBe(
-      `/servinexa-api/control/api/studio/apps/${appId}/promotions`,
+      `/servinexa-api/api/v1/control/studio/apps/${appId}/promotions`,
     );
     expect(JSON.parse(writes[0]![1].body as string)).toEqual({
       version_id: versionId,
@@ -699,7 +699,7 @@ describe("canonical sandbox and production workspace", () => {
         fetcher.mock.calls
           .filter(([, init]) => init.method === "POST")
           .map(([url]) => url),
-      ).toEqual([`/servinexa-api/control/api/studio/apps/${appId}/promotions`]);
+      ).toEqual([`/servinexa-api/api/v1/control/studio/apps/${appId}/promotions`]);
       if (code === "PRODUCTION_VERIFICATION_REQUIRED") {
         fireEvent.click(
           within(error).getByRole("button", { name: "Production access" }),
