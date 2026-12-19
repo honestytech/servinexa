@@ -219,6 +219,7 @@ export class PostgresNativeWhatsAppStore {
     const client = await this.pool.connect();
     const purpose = source.connection + ":" + source.message;
     let created: TransientInputEnvelope | undefined;
+    let committedRecovery = false;
     try {
       await client.query("BEGIN");
       await client.query("SET LOCAL lock_timeout='2s'");
@@ -251,6 +252,30 @@ export class PostgresNativeWhatsAppStore {
           [source.connection, source.peer],
         )
       ).rows[0]!;
+      const retireUnavailable = async (message: string, row: EventRow, error: unknown): Promise<never> => {
+        if (this.#events !== "native_whatsapp_events" ||
+          !(error instanceof ControlRejected) || error.code !== "TRANSIENT_INPUT_UNAVAILABLE" ||
+          peer.pending_message !== message || row.peer_hash !== source.peer ||
+          row.scope_digest !== source.scope || Number(row.lease_until) > this.clock() ||
+          !isTransientInput(this.open<unknown>(source.connection + ":" + message + ":payload", row.payload)))
+          throw error;
+        const recoveryRequired = await this.abandonProtectedInput(client, {
+          connection: source.connection, message, claim: row.claim, peer: source.peer,
+          session: peer.session_id, payload: row.payload,
+        });
+        if (!recoveryRequired) {
+          const conversation = randomIdentifier();
+          await client.query(
+            `UPDATE ${this.#peers} SET conversation_id=$3,session_id=$4
+             WHERE connection_id=$1 AND peer_hash=$2 AND pending_message IS NULL`,
+            [source.connection, source.peer, conversation, sessionId(conversation)],
+          );
+        }
+        await client.query("COMMIT");
+        committedRecovery = true;
+        return fail(409, recoveryRequired
+          ? "NATIVE_WHATSAPP_RECOVERY_REQUIRED" : "TRANSIENT_INPUT_UNAVAILABLE");
+      };
       const previous = (
         await client.query<EventRow>(
           `SELECT * FROM ${this.#events} WHERE connection_id=$1 AND message_id=$2 FOR UPDATE`,
@@ -277,8 +302,8 @@ export class PostgresNativeWhatsAppStore {
         return { response };
       }
       if (peer.pending_message && peer.pending_message !== source.message) {
-        const pending = (await client.query<{response: string | null}>(
-          `SELECT response FROM ${this.#events} WHERE connection_id=$1 AND message_id=$2`,
+        const pending = (await client.query<EventRow>(
+          `SELECT * FROM ${this.#events} WHERE connection_id=$1 AND message_id=$2 FOR UPDATE`,
           [source.connection, peer.pending_message],
         )).rows[0];
         if (pending?.response) {
@@ -287,6 +312,18 @@ export class PostgresNativeWhatsAppStore {
           if (typeof retired !== "string" && retired.recovery_required)
             fail(409, "NATIVE_WHATSAPP_RECOVERY_REQUIRED");
         }
+        if (pending && !pending.response && Number(pending.lease_until) <= this.clock() &&
+          this.#events === "native_whatsapp_events" &&
+          isTransientInput(this.open<unknown>(
+            source.connection + ":" + peer.pending_message + ":payload", pending.payload))) {
+          if (pending.peer_hash !== source.peer || pending.scope_digest !== source.scope)
+            fail(409, "NATIVE_WHATSAPP_RECOVERY_REQUIRED");
+          try {
+            this.payload(source.connection + ":" + peer.pending_message, pending.payload);
+          } catch (error) {
+            return await retireUnavailable(peer.pending_message, pending, error);
+          }
+        }
       }
       if (
         (peer.pending_message && peer.pending_message !== source.message) ||
@@ -294,8 +331,13 @@ export class PostgresNativeWhatsAppStore {
       )
         fail(409, "NATIVE_WHATSAPP_BUSY");
       let payload: Prepared;
-      if (previous)
-        payload = this.payload(purpose, previous.payload, source.protectedInputs);
+      if (previous) {
+        try {
+          payload = this.payload(purpose, previous.payload, source.protectedInputs);
+        } catch (error) {
+          return await retireUnavailable(source.message, previous, error);
+        }
+      }
       else {
         const document = (
           await client.query<{ document: string }>(
@@ -390,7 +432,7 @@ export class PostgresNativeWhatsAppStore {
       return { payload, claim };
     } catch (error) {
       if (created) this.transient.retireGeneration(created.generation);
-      await client.query("ROLLBACK");
+      if (!committedRecovery) await client.query("ROLLBACK");
       throw error;
     } finally {
       client.release();
@@ -477,6 +519,29 @@ export class PostgresNativeWhatsAppStore {
     ]);
     return unsafe;
   }
+  private async abandonProtectedInput(client: PoolClient, source: {
+    connection: string; message: string; claim: string; peer: string; session: string; payload: string;
+  }) {
+    const recoveryRequired = await this.reconcileFailedPrivateSession(client, source.session, source.message);
+    // The existing response column fences a terminal input without replaying a turn.
+    const retired = await client.query(
+      `UPDATE ${this.#events} SET response=$4,claim=$5,lease_until=0
+       WHERE connection_id=$1 AND message_id=$2 AND claim=$3 AND response IS NULL RETURNING message_id`,
+      [source.connection, source.message, source.claim,
+        this.seal(source.connection + ":" + source.message + ":response", {
+          abandoned_protected_input: true, ...(recoveryRequired ? { recovery_required: true } : {}),
+        }),
+        randomIdentifier()],
+    );
+    if (retired.rowCount !== 1) fail(409, "NATIVE_WHATSAPP_LEASE_LOST");
+    if (!recoveryRequired) await client.query(
+      `UPDATE ${this.#peers} SET pending_message=NULL
+       WHERE connection_id=$1 AND peer_hash=$2 AND pending_message=$3`,
+      [source.connection, source.peer, source.message],
+    );
+    this.retirePayload(source.connection + ":" + source.message, source.payload);
+    return recoveryRequired;
+  }
   async release(connection: string, message: string, claim: string) {
     let client: PoolClient | undefined;
     try {
@@ -498,23 +563,10 @@ export class PostgresNativeWhatsAppStore {
       if (row) {
         const protectedInput = isTransientInput(this.open<unknown>(connection + ":" + message + ":payload", row.payload));
         if (protectedInput && this.#events === "native_whatsapp_events") {
-          const recoveryRequired = currentPeer
-            ? await this.reconcileFailedPrivateSession(client, currentPeer.session_id, message) : false;
-          // A terminal tombstone uses the existing response fence, not a replayable turn.
-          await client.query(
-            `UPDATE ${this.#events} SET response=$4,claim=$5,lease_until=0
-             WHERE connection_id=$1 AND message_id=$2 AND claim=$3 AND response IS NULL`,
-            [connection, message, claim,
-              this.seal(connection + ":" + message + ":response", {
-                abandoned_protected_input: true, ...(recoveryRequired ? { recovery_required: true } : {}),
-              }),
-              randomIdentifier()],
-          );
-          if (!recoveryRequired) await client.query(
-            `UPDATE ${this.#peers} SET pending_message=NULL
-             WHERE connection_id=$1 AND peer_hash=$2 AND pending_message=$3`,
-            [connection, peer!.peer_hash, message],
-          );
+          if (!currentPeer || !peer) fail(409, "NATIVE_WHATSAPP_LEASE_LOST");
+          await this.abandonProtectedInput(client, {
+            connection, message, claim, peer: peer!.peer_hash, session: currentPeer!.session_id, payload: row.payload,
+          });
         } else await client.query(
           `UPDATE ${this.#events} SET lease_until=0
            WHERE connection_id=$1 AND message_id=$2 AND claim=$3 AND response IS NULL`,

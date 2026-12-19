@@ -111,10 +111,8 @@ describe("owned PostgreSQL non-retaining native transport snapshots", () => {
       "SELECT claim,response FROM native_whatsapp_events WHERE connection_id=$1 AND message_id=$2",
       [source.connection, source.message],
     )).rows[0];
-    if (failure === "release") {
-      expect(row.claim).not.toBe(pending.claim);
-      expect(row.response).toEqual(expect.any(String));
-    } else expect(row).toMatchObject({ claim: pending.claim, response: null });
+    expect(row.claim).not.toBe(pending.claim);
+    expect(row.response).toEqual(expect.any(String));
   });
   it("abandons a protected Twilio failure atomically so a fresh MessageSid can proceed without redispatching an uncertain write", async () => {
     const service = store(), pending = await service.claim(source);
@@ -153,6 +151,101 @@ describe("owned PostgreSQL non-retaining native transport snapshots", () => {
     time += 121;
     const recovered = await rebuilt.claim({ ...source, prepare: () => { throw new Error("Must replay original input"); } });
     expect(recovered).toHaveProperty("payload", ordinary.payload);
+  });
+  it.each([
+    ["unstarted", "redelivery"], ["unstarted", "fresh SID"],
+    ["claimed", "redelivery"], ["claimed", "fresh SID"],
+    ["unknown", "redelivery"], ["unknown", "fresh SID"],
+  ] as const)("reconciles a lost protected claim after restart without consuming input (%s, %s)", async (status, arrival) => {
+    const fixture = await metaFixture();
+    source = {
+      ...source, tenant: fixture.item.tenant_id, connection: fixture.item.provider_connection_id,
+      binding: fixture.item.binding_id, version: fixture.item.version_id,
+    };
+    const pending = await store().claim(source);
+    if ("response" in pending) throw new Error("Claim expected");
+    const originalPeer = (await pool.query(
+      "SELECT session_id,conversation_id FROM native_whatsapp_peers WHERE connection_id=$1 AND peer_hash=$2",
+      [source.connection, source.peer],
+    )).rows[0];
+    const runtimeId = "native.whatsapp." + originalPeer.session_id;
+    if (status !== "unstarted") {
+      await pool.query("INSERT INTO connect_bindings VALUES($1,$2,$3)", [
+        source.binding, fixture.item.application_id, JSON.stringify({ id: source.binding, account_id: source.connection }),
+      ]);
+      await pool.query("INSERT INTO connect_channel_sessions VALUES($1,$2,$3,$4,$5)", [
+        originalPeer.session_id, source.binding, fixture.item.application_id, source.tenant,
+        JSON.stringify({
+          id: originalPeer.session_id, tenant_id: source.tenant, application_id: fixture.item.application_id,
+          channel: "whatsapp", owner: pending.payload.owner, binding: { id: source.binding, account_id: source.connection },
+          version: { id: source.version }, simulation: { id: originalPeer.session_id }, last_sequence: -1,
+          prepared: { revision: 0, message_id: source.message, digest: source.request, sequence: 0, private_input: true },
+        }),
+      ]);
+      await pool.query(
+        `INSERT INTO runtime_conversations
+         (id,tenant_id,actor_id,execution_id,definition,definition_digest,capabilities,state,revision,created_at,updated_at)
+         VALUES($1,$2,'owned-fixture',$3,'{}',$4,'[]','{}',0,$5,$5)`,
+        [runtimeId, source.tenant, id(), "d".repeat(64), time],
+      );
+      await pool.query(
+        `INSERT INTO runtime_invocations
+         (id,tenant_id,conversation_id,idempotency_key,request,request_digest,status,attempts,receipts,created_at,updated_at,dispatch_started_at)
+         VALUES($1,$2,$3,$4,'{}',$5,$6,1,'[]',$7,$7,$7)`,
+        [id(), source.tenant, runtimeId, id(), "e".repeat(64), status, time],
+      );
+    }
+    const invocations = (await pool.query(
+      "SELECT * FROM runtime_invocations WHERE conversation_id=$1", [runtimeId],
+    )).rows;
+    transient.retire(source.connection + ":" + source.message);
+    const rebuilt = new PostgresNativeWhatsAppStore(pool, key, () => time);
+    const message = arrival === "redelivery" ? source.message : "SM" + id();
+    const prepare = vi.fn(source.prepare);
+    const incoming = {
+      ...source, message, prepare, request: arrival === "redelivery" ? source.request : "c".repeat(64),
+    };
+    await expect(rebuilt.claim(incoming)).rejects.toMatchObject({ code: "NATIVE_WHATSAPP_BUSY" });
+    expect((await pool.query(
+      "SELECT claim,response FROM native_whatsapp_events WHERE connection_id=$1 AND message_id=$2",
+      [source.connection, source.message],
+    )).rows[0]).toMatchObject({ claim: pending.claim, response: null });
+    time += 121;
+    await expect(rebuilt.claim(incoming)).rejects.toMatchObject({
+      code: status === "unstarted" ? "TRANSIENT_INPUT_UNAVAILABLE" : "NATIVE_WHATSAPP_RECOVERY_REQUIRED",
+    });
+    expect(prepare).not.toHaveBeenCalled();
+    if (arrival === "fresh SID") expect((await pool.query(
+      "SELECT 1 FROM native_whatsapp_events WHERE connection_id=$1 AND message_id=$2",
+      [source.connection, message],
+    )).rowCount).toBe(0);
+    const peer = (await pool.query(
+      "SELECT pending_message,conversation_id FROM native_whatsapp_peers WHERE connection_id=$1 AND peer_hash=$2",
+      [source.connection, source.peer],
+    )).rows[0];
+    if (status === "unstarted") {
+      expect(peer.pending_message).toBeNull();
+      expect(peer.conversation_id).not.toBe(originalPeer.conversation_id);
+      const next = "SM" + id();
+      const fresh = await rebuilt.claim({
+        ...source, message: next,
+        prepare: (session) => {
+          expect(session).toBeUndefined();
+          return { ...source.prepare(session), message: next };
+        },
+      });
+      if ("response" in fresh) throw new Error("Fresh claim expected");
+      expect(fresh.payload.conversation).not.toBe(pending.payload.conversation);
+      await rebuilt.complete(source.connection, next, fresh.claim, "<Response/>");
+      await expect(rebuilt.claim(source)).rejects.toMatchObject({ code: "NATIVE_WHATSAPP_REPLAY_CONFLICT" });
+    } else {
+      expect(peer).toMatchObject({ pending_message: source.message, conversation_id: originalPeer.conversation_id });
+      await expect(rebuilt.claim({ ...incoming, message: "SM" + id() }))
+        .rejects.toMatchObject({ code: "NATIVE_WHATSAPP_RECOVERY_REQUIRED" });
+    }
+    expect((await pool.query(
+      "SELECT * FROM runtime_invocations WHERE conversation_id=$1", [runtimeId],
+    )).rows).toEqual(invocations);
   });
   it("does not let stale claims retire the current protected generation", async () => {
     const service = store(), first = await service.claim(source);

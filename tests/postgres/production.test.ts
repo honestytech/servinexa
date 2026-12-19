@@ -641,7 +641,7 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
       await enhanced.app.close();
     }
   });
-  it("authenticates native gateways with scoped routing, non-retaining private input and real HTTPS replay safety", async () => {
+  it("authenticates generic native gateways with scoped routing, non-retaining private input and real HTTPS replay safety", async () => {
     const server = await httpsFixture(true);
     const http = httpSystem(fixture.schema, server.origin, "POST", "bearer", {
       fixtureCertificate: server.certificate!,
@@ -657,6 +657,24 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
       definition.name = "Owned native HTTPS request";
       definition.messages.submit = "Confirm owned HTTPS request.";
       definition.messages.done = "Owned HTTPS reference.";
+        for (const capability of http.capabilities) {
+          if (capability.execution.kind !== "http")
+            throw new Error("Expected HTTP fixture capability");
+          const execution = capability.execution;
+          capability.execution = {
+            kind: "generic_operation",
+            operation_id: capability.id,
+            operation_version: "1.0",
+          };
+          const binding = http.integrations.find(
+            (item) => item.capability_id === capability.id,
+          )!;
+          binding.transport = {
+            method: execution.method,
+            path: execution.path,
+          };
+          binding.capability_digest = digest(capability);
+        }
       const currentVersion = await fixture.control.workspace(
         seedActor,
         appId,
@@ -2035,7 +2053,7 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
       await server.close();
     }
   });
-  it.each(["ordinary", "protected restart", "protected unknown", "protected claimed"] as const)(
+  it.each(["ordinary", "protected restart", "protected unknown", "protected claimed", "protected lost claim"] as const)(
     "runs provider-authenticated Twilio WhatsApp only after exact approval and confirmation, with durable replay and revocation fences (%s)",
     async (recovery) => {
     const protectedInputs = recovery !== "ordinary";
@@ -2385,7 +2403,7 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
         await native.ready();
         return app;
       };
-      const app = await make();
+      let app = await make();
       const send = (
         target: Awaited<ReturnType<typeof createApp>>,
         number: number,
@@ -2454,6 +2472,40 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
       expect((await send(app, 1, "1")).body).toContain("category");
       expect((await send(app, 2, "synthetic")).statusCode).toBe(200);
       if (protectedInputs) {
+        let failedSessionId: string;
+        if (recovery === "protected lost claim") {
+          const originalClaim = PostgresNativeWhatsAppStore.prototype.claim;
+          let interrupt = true;
+          const turn = vi.spyOn(CanonicalChannels.prototype, "publishedNativeTurn");
+          const fault = vi.spyOn(PostgresNativeWhatsAppStore.prototype, "claim").mockImplementation(async function (this: PostgresNativeWhatsAppStore, input) {
+            const result = await originalClaim.call(this, input);
+            if (interrupt && input.message === "SM" + (100).toString(16).padStart(32, "0")) {
+              interrupt = false;
+              throw new Error("Owned process loss after transport claim commit");
+            }
+            return result;
+          });
+          restoreFault = () => { fault.mockRestore(); turn.mockRestore(); };
+          expect((await send(app, 100, "Owned private failure invitation")).statusCode).toBe(503);
+          const before = (await fixture.pool.query(
+            `SELECT p.session_id,s.document FROM native_whatsapp_peers p
+             JOIN connect_channel_sessions s ON s.id=p.session_id
+             WHERE p.connection_id=$1 AND p.pending_message=$2`,
+            [connection, "SM" + (100).toString(16).padStart(32, "0")],
+          )).rows[0];
+          failedSessionId = before.session_id;
+          expect(JSON.parse(before.document).prepared).toBeUndefined();
+          app = await make();
+          const busy = await send(app, 100, "Owned private failure invitation");
+          expect(busy.statusCode).toBe(409);
+          expect(busy.body).toContain("NATIVE_WHATSAPP_BUSY");
+          nativeNow += 121;
+          const retired = await send(app, 100, "Owned private failure invitation");
+          expect(retired.statusCode).toBe(409);
+          expect(retired.body).toContain("TRANSIENT_INPUT_UNAVAILABLE");
+          expect(turn).not.toHaveBeenCalled();
+          expect(server.requests).toHaveLength(0);
+        } else {
         let captured: ChannelSession | undefined;
         const original = NativeChannelRuntime.prototype.forIdentity;
         let interrupt = true;
@@ -2516,6 +2568,8 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
         }
         expect(retained.native_input_recovery).toBe("restart");
         expect(retained.prepared).toBeUndefined();
+        failedSessionId = failedSession.id;
+        }
         const restarted = await send(app, 101, "start");
         expect(restarted.statusCode).toBe(200);
         expect(restarted.body).toContain("1. Submit request");
@@ -2523,7 +2577,7 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
           `SELECT session_id FROM native_whatsapp_peers WHERE connection_id=$1
            AND peer_hash=$2`,
           [connection, createHmac("sha256", executionKey).update(connection + ":whatsapp:+243000000081").digest("hex")],
-        )).rows[0].session_id).not.toBe(failedSession.id);
+        )).rows[0].session_id).not.toBe(failedSessionId);
         expect((await send(app, 102, "1")).body).toContain("category");
         expect((await send(app, 103, "synthetic")).body).toContain("Describe");
       }
