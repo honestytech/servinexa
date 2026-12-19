@@ -129,6 +129,67 @@ export function paymentFeesBalance(
 export interface PreparedPayment {
   body: Buffer;
 }
+export interface PaymentProviderDiagnostic {
+  stage: "oauth" | "create" | "verify";
+  code:
+    | "REQUEST_ATTEMPTED"
+    | "HTTP_RESPONSE_RECEIVED"
+    | "TRANSPORT_FAILED"
+    | "TIMEOUT"
+    | "HTTP_STATUS_REJECTED"
+    | "RESPONSE_FORMAT_REJECTED"
+    | "OAUTH_RESPONSE_REJECTED"
+    | "PAYMENT_RESPONSE_REJECTED";
+  observed_at: number;
+  http_status: number | null;
+  correlation_id?: string;
+}
+export type PaymentProviderObserver = (
+  diagnostic: PaymentProviderDiagnostic,
+) => void;
+export function paymentProviderDiagnostics(
+  source: unknown,
+): PaymentProviderDiagnostic[] {
+  if (!Array.isArray(source)) return [];
+  return source.slice(0, 8).flatMap((value: unknown) => {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return [];
+    const item = value as PaymentProviderDiagnostic;
+    if (
+      !["oauth", "create", "verify"].includes(item.stage) ||
+      ![
+        "REQUEST_ATTEMPTED",
+        "HTTP_RESPONSE_RECEIVED",
+        "TRANSPORT_FAILED",
+        "TIMEOUT",
+        "HTTP_STATUS_REJECTED",
+        "RESPONSE_FORMAT_REJECTED",
+        "OAUTH_RESPONSE_REJECTED",
+        "PAYMENT_RESPONSE_REJECTED",
+      ].includes(item.code) ||
+      !Number.isFinite(item.observed_at) ||
+      item.observed_at < 0 ||
+      (item.http_status !== null &&
+        (!Number.isInteger(item.http_status) ||
+          item.http_status < 100 ||
+          item.http_status > 599))
+    )
+      return [];
+    return [
+      {
+        stage: item.stage,
+        code: item.code,
+        observed_at: item.observed_at,
+        http_status: item.http_status,
+        ...(typeof item.correlation_id === "string" &&
+        /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$(?![\s\S])/i.test(
+          item.correlation_id,
+        )
+          ? { correlation_id: item.correlation_id }
+          : {}),
+      },
+    ];
+  });
+}
 export interface ProviderPayment {
   id: string;
   checkout_url: string | null;
@@ -142,6 +203,7 @@ export interface PaymentProvider {
     input: PaymentAmount,
     reference: string,
     authorize: () => Promise<void>,
+    observe?: PaymentProviderObserver,
   ): Promise<ProviderPayment>;
   prepare(input: CreatePayment, reference: string): PreparedPayment;
   create(
@@ -149,12 +211,14 @@ export interface PaymentProvider {
     input: CreatePayment,
     reference: string,
     authorize: () => Promise<void>,
+    observe?: PaymentProviderObserver,
   ): Promise<ProviderPayment>;
   verify(
     id: string,
     input: PaymentAmount,
     reference: string,
     authorize: () => Promise<void>,
+    observe?: PaymentProviderObserver,
   ): Promise<ProviderPayment>;
 }
 export class PaymentNotDispatched extends Error {}

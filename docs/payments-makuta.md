@@ -186,6 +186,22 @@ QR payloads, OTPs, PAN, CVV and PIN are not displayed or retained.
 OAuth/authorization failure before a financial POST can establish `not_sent`.
 A timeout, lost response or malformed financial response remains `unknown`.
 **There is no automatic creation retry, including with the same reference.**
+Native MAKUTA creation and scoped verification retain bounded, server-only
+response diagnostics in the existing encrypted payment record. Creation keeps
+its own diagnostic history; verification replaces only the latest read history.
+Each history contains at most eight entries with an OAuth/create/verify stage,
+timestamp, allowlisted outcome code, HTTP status when available, and an optional
+UUID-shaped request correlation header. Correlations are omitted for OAuth and
+when bearer-token redaction cannot be verified. Raw request/response bodies, wallet
+details, tokens, cookies, signatures, arbitrary headers and exception messages
+are not retained. These diagnostics are not exposed in customer payment views
+or used as payment authority. `REQUEST_ATTEMPTED` is not proof of receipt;
+`HTTP_RESPONSE_RECEIVED` records an actual returned HTTP response, not payment
+success. A rejected or malformed response remains uncertain after dispatch.
+Diagnostics are saved atomically with the outcome using the existing journal
+key and schema; they cannot reconstruct responses from earlier attempts and
+never cause a provider call, financial retry or payment-state transition.
+
 Only a proven `not_sent` record offers a new, explicitly confirmed attempt:
 submit a fresh `request_id` and `retry_of` containing that record's ID, with
 the same business reference and route. The journal atomically transfers the

@@ -16,13 +16,17 @@ import {
 import { join, resolve } from "node:path";
 import { channel } from "node:diagnostics_channel";
 import type { CreatePayment } from "@servinexa/contracts";
-import { PaymentNotDispatched } from "../../apps/api/src/application/payments.js";
+import {
+  PaymentNotDispatched,
+  type PaymentProviderDiagnostic,
+} from "../../apps/api/src/application/payments.js";
 import { ControlRejected } from "../../apps/api/src/application/control-policy.js";
 import type {
   MakutaAccount,
   PaymentConnection,
 } from "../../apps/api/src/config/makuta.js";
 import { MakutaProvider } from "../../apps/api/src/infrastructure/makuta-provider.js";
+import { HttpResponseRejected } from "../../apps/api/src/infrastructure/http-egress.js";
 import type {
   EgressPolicy,
   HttpReply,
@@ -146,6 +150,321 @@ function fixture(
 }
 
 describe("native MAKUTA adapter", () => {
+  it("preserves received HTTP metadata when the body stalls past the provider deadline without resending", async () => {
+    vi.useFakeTimers();
+    try {
+      const { provider, transport } = fixture();
+      const request = vi
+        .spyOn(transport, "request")
+        .mockResolvedValueOnce(
+          reply({ access_token: "synthetic-token", token_type: "Bearer" }),
+        )
+        .mockImplementationOnce(
+          async (
+            _policy,
+            _request,
+            _limit,
+            _signal,
+            _certificate,
+            _statuses,
+            onResponse,
+          ) => {
+            onResponse?.({
+              status: 200,
+              headers: {
+                "x-request-id": "12345678-1234-1234-1234-123456789abc",
+              },
+            });
+            return new Promise<HttpReply>(() => {});
+          },
+        );
+      const diagnostics: PaymentProviderDiagnostic[] = [];
+      const rejected = expect(
+        provider.create(
+          provider.prepare(input, reference),
+          input,
+          reference,
+          undefined,
+          (value) => diagnostics.push(value),
+        ),
+      ).rejects.toThrow("Payment provider outcome unknown");
+      await vi.advanceTimersByTimeAsync(15000);
+      await rejected;
+      expect(diagnostics.slice(-2)).toEqual([
+        {
+          stage: "create",
+          code: "HTTP_RESPONSE_RECEIVED",
+          http_status: 200,
+          observed_at: now,
+          correlation_id: "12345678-1234-1234-1234-123456789abc",
+        },
+        {
+          stage: "create",
+          code: "TIMEOUT",
+          http_status: 200,
+          observed_at: now,
+          correlation_id: "12345678-1234-1234-1234-123456789abc",
+        },
+      ]);
+      expect(request).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it.each(["create", "verify"] as const)(
+    "never retains UUID bearer tokens echoed by OAuth or %s correlation headers",
+    async (stage) => {
+      const token = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+      const safe = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
+      const { provider, transport } = fixture();
+      const oauth = reply({ access_token: token, token_type: "Bearer" });
+      oauth.headers = { ...oauth.headers, "x-request-id": token };
+      const output = reply(response());
+      output.headers = {
+        ...output.headers,
+        "x-request-id": token,
+        "x-correlation-id": safe,
+      };
+      vi.spyOn(transport, "request")
+        .mockResolvedValueOnce(oauth)
+        .mockResolvedValueOnce(output);
+      const diagnostics: PaymentProviderDiagnostic[] = [];
+      const observe = (value: PaymentProviderDiagnostic) => {
+        diagnostics.push(value);
+      };
+      if (stage === "create")
+        await provider.create(
+          provider.prepare(input, reference),
+          input,
+          reference,
+          undefined,
+          observe,
+        );
+      else
+        await provider.verify(providerId, input, reference, undefined, observe);
+      expect(JSON.stringify(diagnostics)).not.toContain(token);
+      expect(diagnostics.at(-1)).toMatchObject({
+        stage,
+        http_status: 200,
+        correlation_id: safe,
+      });
+      expect(
+        diagnostics
+          .filter((value) => value.stage === "oauth")
+          .every((value) => value.correlation_id === undefined),
+      ).toBe(true);
+    },
+  );
+  it("preserves bounded HTTP evidence from rejected transport responses without treating them as successful payments", async () => {
+    const { provider, transport } = fixture();
+    vi.spyOn(transport, "request")
+      .mockResolvedValueOnce(
+        reply({ access_token: "synthetic-token", token_type: "Bearer" }),
+      )
+      .mockRejectedValueOnce(
+        new HttpResponseRejected("IncompleteResponse", {
+          status: 200,
+          headers: { "x-request-id": "12345678-1234-1234-1234-123456789abc" },
+        }),
+      );
+    const diagnostics: PaymentProviderDiagnostic[] = [];
+    await expect(
+      provider.create(
+        provider.prepare(input, reference),
+        input,
+        reference,
+        undefined,
+        (value) => diagnostics.push(value),
+      ),
+    ).rejects.toThrow("Payment provider outcome unknown");
+    expect(diagnostics.slice(-2)).toEqual([
+      {
+        stage: "create",
+        code: "HTTP_RESPONSE_RECEIVED",
+        http_status: 200,
+        observed_at: now,
+        correlation_id: "12345678-1234-1234-1234-123456789abc",
+      },
+      {
+        stage: "create",
+        code: "RESPONSE_FORMAT_REJECTED",
+        http_status: 200,
+        observed_at: now,
+        correlation_id: "12345678-1234-1234-1234-123456789abc",
+      },
+    ]);
+  });
+  it("records rejected HTTP responses and safe correlation without retaining provider payloads or credentials", async () => {
+    const output = reply(
+      {
+        message: "private-provider-message",
+        accountNumber: input.account_number,
+        access_token: "private-provider-token",
+      },
+      400,
+    );
+    output.headers = {
+      ...output.headers,
+      "x-request-id": "12345678-1234-1234-1234-123456789abc",
+      "set-cookie": "private-cookie",
+    };
+    const { provider } = fixture(output);
+    const diagnostics: PaymentProviderDiagnostic[] = [];
+    await expect(
+      provider.create(
+        provider.prepare(input, reference),
+        input,
+        reference,
+        undefined,
+        (value) => diagnostics.push(value),
+      ),
+    ).rejects.toThrow("Payment provider outcome unknown");
+    expect(diagnostics).toContainEqual({
+      stage: "create",
+      code: "HTTP_RESPONSE_RECEIVED",
+      observed_at: now,
+      http_status: 400,
+      correlation_id: "12345678-1234-1234-1234-123456789abc",
+    });
+    expect(diagnostics.at(-1)).toMatchObject({
+      stage: "create",
+      code: "HTTP_STATUS_REJECTED",
+      http_status: 400,
+    });
+    for (const secret of [
+      "private-provider-message",
+      "private-provider-token",
+      "private-cookie",
+      "synthetic-token",
+      "synthetic-client-secret",
+      input.account_number,
+    ])
+      expect(JSON.stringify(diagnostics)).not.toContain(secret);
+  });
+  it("distinguishes a received but invalid payment response from a transport failure", async () => {
+    const { provider } = fixture(reply(response({ feeMode: "ADD" })));
+    const diagnostics: PaymentProviderDiagnostic[] = [];
+    await expect(
+      provider.create(
+        provider.prepare(input, reference),
+        input,
+        reference,
+        undefined,
+        (value) => diagnostics.push(value),
+      ),
+    ).rejects.toThrow("Payment provider outcome unknown");
+    expect(diagnostics).toContainEqual({
+      stage: "create",
+      code: "HTTP_RESPONSE_RECEIVED",
+      observed_at: now,
+      http_status: 200,
+    });
+    expect(diagnostics.at(-1)?.code).toBe("PAYMENT_RESPONSE_REJECTED");
+    expect(JSON.stringify(diagnostics)).not.toContain("never-expose");
+  });
+  it("preserves HTTP evidence when response JSON cannot be parsed", async () => {
+    const output = reply({});
+    output.payload = Buffer.from("{invalid-json");
+    const { provider } = fixture(output);
+    const diagnostics: PaymentProviderDiagnostic[] = [];
+    await expect(
+      provider.create(
+        provider.prepare(input, reference),
+        input,
+        reference,
+        undefined,
+        (value) => diagnostics.push(value),
+      ),
+    ).rejects.toThrow("Payment provider outcome unknown");
+    expect(diagnostics.at(-1)).toEqual({
+      stage: "create",
+      code: "RESPONSE_FORMAT_REJECTED",
+      observed_at: now,
+      http_status: 200,
+    });
+    expect(JSON.stringify(diagnostics)).not.toContain("invalid-json");
+  });
+  it("records OAuth rejection without attempting financial dispatch", async () => {
+    const { provider, transport } = fixture();
+    const request = vi
+      .spyOn(transport, "request")
+      .mockResolvedValue(reply("private-auth-message", 401));
+    const diagnostics: PaymentProviderDiagnostic[] = [];
+    await expect(
+      provider.create(
+        provider.prepare(input, reference),
+        input,
+        reference,
+        undefined,
+        (value) => diagnostics.push(value),
+      ),
+    ).rejects.toBeInstanceOf(PaymentNotDispatched);
+    expect(request).toHaveBeenCalledOnce();
+    expect(diagnostics.at(-1)).toMatchObject({
+      stage: "oauth",
+      code: "HTTP_STATUS_REJECTED",
+      http_status: 401,
+    });
+    expect(JSON.stringify(diagnostics)).not.toContain("private-auth-message");
+  });
+  it("records transport failure without inventing an HTTP response or retaining exception messages", async () => {
+    const { provider, transport } = fixture();
+    vi.spyOn(transport, "request")
+      .mockResolvedValueOnce(
+        reply({ access_token: "synthetic-token", token_type: "Bearer" }),
+      )
+      .mockRejectedValueOnce(new Error("private-network-message"));
+    const diagnostics: PaymentProviderDiagnostic[] = [];
+    await expect(
+      provider.create(
+        provider.prepare(input, reference),
+        input,
+        reference,
+        undefined,
+        (value) => diagnostics.push(value),
+      ),
+    ).rejects.toThrow("Payment provider outcome unknown");
+    expect(diagnostics.at(-1)).toEqual({
+      stage: "create",
+      code: "TRANSPORT_FAILED",
+      observed_at: now,
+      http_status: null,
+    });
+    expect(
+      diagnostics
+        .filter((value) => value.stage === "create")
+        .every((value) => value.http_status === null),
+    ).toBe(true);
+    expect(JSON.stringify(diagnostics)).not.toContain(
+      "private-network-message",
+    );
+  });
+  it("observes scoped verification and ignores observer failures without changing provider results", async () => {
+    const { provider } = fixture();
+    const diagnostics: PaymentProviderDiagnostic[] = [];
+    expect(
+      await provider.verify(providerId, input, reference, undefined, (value) =>
+        diagnostics.push(value),
+      ),
+    ).toMatchObject({ state: "paid" });
+    expect(diagnostics.at(-1)).toMatchObject({
+      stage: "verify",
+      code: "HTTP_RESPONSE_RECEIVED",
+      http_status: 200,
+    });
+    const next = fixture();
+    expect(
+      await next.provider.create(
+        next.provider.prepare(input, reference),
+        input,
+        reference,
+        undefined,
+        () => {
+          throw new Error("observer failed");
+        },
+      ),
+    ).toMatchObject({ state: "pending" });
+  });
   it.each([
     { fee: "0.01", debit: "10000000000000000.00" },
     { fee: "9999999999999999.99", debit: "19999999999999999.98" },
