@@ -21,6 +21,8 @@ import { PostgresInvocationJournal } from "../../apps/api/src/infrastructure/pos
 import type { HttpOperationsConfiguration } from "../../apps/api/src/config/http-operations.js";
 import { controlSystem } from "../control/support.js";
 import { CONTROL_TOKENS } from "../control/fixture-data.js";
+import { PrivateJournalValues } from "../../apps/api/src/infrastructure/private-invocation-journal.js";
+import { retainedJournalFallback } from "../../apps/api/src/infrastructure/non-retaining-journal.js";
 
 const cleanup: (() => Promise<unknown>)[] = [];
 afterEach(async () => {
@@ -54,7 +56,10 @@ it.each(["integer", "number", "boolean"] as const)(
   },
 );
 
-async function setup(postProof = false) {
+async function setup(
+  postProof = false,
+  protectedEcho?: "embedded" | "escaped" | "numeric",
+) {
   const system = await controlSystem();
   cleanup.push(async () => {
     await system.app.close();
@@ -150,6 +155,29 @@ async function setup(postProof = false) {
         }
         if (unavailable[index])
           return reply.code(500).send({ error: "UNAVAILABLE" });
+        if (protectedEcho && index === 0) {
+          if (protectedEcho === "escaped")
+            return reply
+              .type("application/json")
+              .send(
+                '{"result":{"status":"Entered code: \\u0031\\u0032\\u0033\\u0034"}}',
+              );
+          if (protectedEcho === "numeric")
+            return reply
+              .type("application/json")
+              .send('{"result":{"status":1.234e3}}');
+          return {
+            result: {
+              status:
+                "Entered code: " +
+                (
+                  (postProof ? request.body : request.params) as {
+                    identifier: string;
+                  }
+                ).identifier,
+            },
+          };
+        }
         return {
           result: {
             status: echoed[index]
@@ -176,6 +204,27 @@ async function setup(postProof = false) {
       },
     };
     const permission = provider + ".read";
+    if (protectedEcho) {
+      source.experience.variables.identifier.sensitivity = "sensitive";
+      if (protectedEcho === "numeric") {
+        capability.outputs.properties.status = {
+          type: "number",
+          minimum: 0,
+          maximum: 9999999,
+        };
+        source.experience.variables.status = {
+          type: "number",
+          minimum: 0,
+          maximum: 9999999,
+          sensitivity: "public",
+          persistence: "conversation",
+        };
+      } else
+        capability.outputs.properties.status = {
+          type: "string",
+          maxLength: 32,
+        };
+    }
     source.experience.schema_version = "1.3";
     source.experience.messages.done = "Result: {status}";
     source.experience.capability_refs.lookup.id = capability.id;
@@ -229,6 +278,7 @@ async function setup(postProof = false) {
             ? { body_parameters: { identifier: "identifier" } }
             : { path_parameters: { identifier: "identifier" } }),
           output_parameters: { status: "/result/status" },
+          ...(protectedEcho ? { sensitive_inputs: ["identifier"] } : {}),
           success_contract: "HTTP 200 contains the declared result status.",
           definitive_failure_statuses: [403],
           failure_codes: { "403": "FORBIDDEN" },
@@ -312,9 +362,10 @@ async function setup(postProof = false) {
           ? generateKeyPairSync("ed25519").privateKey
           : pair.privateKey,
       ).toString("base64url");
+    const privateOperations = protectedEcho ? operations() : undefined;
     let view: OperationRunView;
     async function send(operation: "create" | "input" | "execute") {
-      view = await operations().run(
+      view = await (privateOperations ?? operations()).run(
         actor,
         connection.application_id,
         run,
@@ -341,6 +392,7 @@ async function setup(postProof = false) {
     return view!;
   }
   return {
+    system,
     operations,
     journey,
     counts,
@@ -367,6 +419,33 @@ it("integrates two independent providers using only protected configuration and 
   });
   expect(fixture.counts).toEqual([1, 1]);
 });
+
+it.each(["embedded", "escaped", "numeric"] as const)(
+  "rejects a short protected input echoed as %s without retaining its public output",
+  async (mode) => {
+    const fixture = await setup(true, mode);
+    const view = await fixture.journey(0, "1234");
+    expect(view.last_operation).toMatchObject({
+      status: "failed",
+      dispatched: true,
+    });
+    expect(fixture.counts).toEqual([1, 0]);
+    const rows = await fixture.system.pool.query(
+      "SELECT id,result FROM runtime_invocations",
+    );
+    expect(rows.rows).toHaveLength(1);
+    const row = rows.rows[0]!;
+    const result = JSON.parse(
+      retainedJournalFallback(
+        new PrivateJournalValues(fixture.system.key),
+        row.id,
+        "result",
+        row.result,
+      ),
+    );
+    expect(result.outputs).toEqual({});
+  },
+);
 
 it("rejects forged admission and traversal before either provider is called", async () => {
   const fixture = await setup();

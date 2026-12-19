@@ -118,7 +118,6 @@ export function apiInputReadiness(
   while (changed) {
     changed = false;
     for (const id of reachable) {
-      if (id === definition.entry) continue;
       const predecessors = edges.filter(
         (edge) => edge.to === id && reachable.has(edge.from),
       );
@@ -130,6 +129,7 @@ export function apiInputReadiness(
           if (incoming.get(edge.from)?.has(source)) values.add(target);
         return values;
       });
+      if (id === definition.entry) supplied.push(new Set(defaults));
       const next = new Set(
         (supplied[0] ? [...supplied[0]] : []).filter((name) =>
           supplied.every((values) => values.has(name)),

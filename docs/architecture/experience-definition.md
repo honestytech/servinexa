@@ -233,6 +233,8 @@ For schema 1.3, a successful API action's optional output mapping no longer
 guarantees that its variable remains initialized, even after an earlier default
 or collection. This applies to success and API-selected routes, not failure
 routes; pre-1.3 retention semantics remain unchanged.
+Entry analysis intersects initial defaults with incoming loop paths: returning
+to the entry does not reinitialize a variable cleared by an earlier action.
 Creating an API output variable stages its definition and mapping together until
 **Apply step**, without publishing or executing the action. Array output variables
 upgrade an existing schema 1.2 draft to 1.3; legacy 1.0/1.1 drafts must explicitly

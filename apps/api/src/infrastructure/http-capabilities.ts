@@ -1024,14 +1024,17 @@ export class HttpCapabilityExecutor implements HttpExecutor {
             : "unknown",
           "PROVIDER_UNAVAILABLE",
         );
-      const sensitive = [
-        ...resolved.values(),
-        ...value.sensitive_inputs
+      const protectedInputs = new Set(
+        value.sensitive_inputs
           .map((name) => request.inputs[name])
           .filter(
             (value): value is string =>
               typeof value === "string" && value.length > 0,
           ),
+      );
+      const sensitive = [
+        ...resolved.values(),
+        ...protectedInputs,
         ...Object.entries(prepared.headers)
           .filter(([key]) =>
             [
@@ -1050,7 +1053,7 @@ export class HttpCapabilityExecutor implements HttpExecutor {
       if (
         sensitive.some(
           (secret) =>
-            secret.length >= 8 &&
+            (secret.length >= 8 || protectedInputs.has(secret)) &&
             Buffer.from(reply.payload).includes(Buffer.from(secret)),
         )
       )
@@ -1091,11 +1094,19 @@ export class HttpCapabilityExecutor implements HttpExecutor {
       const pending: unknown[] = [outputs];
       while (pending.length) {
         const item = pending.pop();
+        const text =
+          typeof item === "string"
+            ? item
+            : typeof item === "boolean" || isNumeric(item)
+              ? canonicalJson(item)
+              : undefined;
         if (
-          typeof item === "string" &&
+          text !== undefined &&
           sensitive.some(
             (secret) =>
-              item === secret || (secret.length >= 8 && item.includes(secret)),
+              text === secret ||
+              ((secret.length >= 8 || protectedInputs.has(secret)) &&
+                text.includes(secret)),
           )
         )
           throw new ConnectorError("CredentialEchoForbidden");

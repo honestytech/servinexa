@@ -204,6 +204,8 @@ Protected input schemas currently support strings only; numeric, boolean and
 array protected inputs are rejected during configuration rather than accepted
 without equivalent echo protection. Fixture loopback/plaintext egress bindings
 are rejected outside the isolated `NODE_ENV=test` environment.
+Every nonempty protected input is checked for raw and decoded scalar echoes,
+including short embedded strings, independently of credential-length heuristics.
 Configured operation bindings enforce sensitive variables for every protected
 input. Sensitive values are encrypted under bounded process-memory-only keys;
 the durable execution key opens only sanitized fallbacks. Completion,
