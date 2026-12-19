@@ -564,7 +564,6 @@ export class OperationRuns {
       if (source.confirmed !== true)
         throw new ControlRejected(403, "REAL_OPERATION_CONSENT_REQUIRED");
       if (request && view.invocation_status === "ready") {
-        lifecycle.erase = true;
         executedRead = request.policy.effect === "read";
         inspectedInvocation = request.invocation_id;
         await audit.dispatch(request);
@@ -588,6 +587,7 @@ export class OperationRuns {
                 claim.invocation_id !== request.invocation_id
               )
                 throw new ExecutionRejected("CLAIM_INVALID");
+              lifecycle.erase = true;
               // Caller freshness still gates dispatch; this lease only settles its acquired claim.
               workerExpires = this.options.clock() + 300;
               return executor.forClaim(claimedService, token, claim);

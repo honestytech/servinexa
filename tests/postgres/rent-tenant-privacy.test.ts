@@ -7,6 +7,8 @@ import { NonRetainingJournalValues } from "../../apps/api/dist/infrastructure/no
 import { RetentionJournalEligibility } from "../../apps/api/dist/infrastructure/operation-retention.js";
 import { createLegacyRentTenantOperationRuns } from "../../apps/api/dist/integrations/rent-tenant/legacy.js";
 import { PostgresInvocationJournal } from "../../apps/api/dist/infrastructure/postgres-journal.js";
+import { TrustedExecutionService } from "../../apps/api/dist/application/execution.js";
+import { HttpCapabilityExecutor } from "../../apps/api/dist/infrastructure/http-capabilities.js";
 
 describe.skipIf(!process.env.SERVINEXA_RENT_SERVICE_FIXTURE)(
   "non-retained invitation lifecycle",
@@ -274,36 +276,114 @@ describe.skipIf(!process.env.SERVINEXA_RENT_SERVICE_FIXTURE)(
       expect((await f.session().start()).interaction.node_id).toBe("home");
       expect(f.calls).toHaveLength(0);
     });
-    it("preserves private input across a successful intermediate read until its later confirmed write", async () => {
-      const f = await setup();
-      const definition = JSON.parse(f.document.definition);
-      definition.nodes.code_navigation.default = "private_input_read";
-      definition.variables.read_cleared_code = {
-        ...definition.variables.invite_code,
-      };
-      definition.nodes.private_input_read = {
-        ...definition.nodes.load_leases,
-        outputs: {
-          ...definition.nodes.load_leases.outputs,
-          cleared_code: "read_cleared_code",
-        },
-        success: "enroll",
-      };
-      f.document.definition = JSON.stringify(definition);
-      const lease = await f.rental.lease();
-      const invitation = await f.rental.invite(lease.id!);
-      const session = f.session();
-      await session.start();
-      await session.choose("Add my rental");
-      await session.value(invitation.invitation_token!);
-      expect(session.view.pending).toMatchObject({
-        capability_id: "rent.tenant.enroll",
-        status: "awaiting_confirmation",
-      });
-      await session.confirm();
-      expect(session.view.interaction.node_id).toBe("linked");
-      expect(f.calls.map((call) => call.method)).toEqual(["GET", "POST"]);
-    });
+    it.each([false, true])(
+      "preserves private input across a successful intermediate read with rejected duplicate %s until its later confirmed write",
+      async (duplicate) => {
+        const f = await setup();
+        const definition = JSON.parse(f.document.definition);
+        definition.nodes.code_navigation.default = "private_input_read";
+        definition.variables.read_cleared_code = {
+          ...definition.variables.invite_code,
+        };
+        definition.nodes.private_input_read = {
+          ...definition.nodes.load_leases,
+          outputs: {
+            ...definition.nodes.load_leases.outputs,
+            cleared_code: "read_cleared_code",
+          },
+          success: "enroll",
+        };
+        f.document.definition = JSON.stringify(definition);
+        const lease = await f.rental.lease();
+        const invitation = await f.rental.invite(lease.id!);
+        const session = f.session();
+        await session.start();
+        await session.choose("Add my rental");
+        await session.send("input", {
+          event: JSON.stringify({
+            type: "value",
+            value: invitation.invitation_token!,
+          }),
+          turn_id: randomBytes(16).toString("hex"),
+        });
+        if (duplicate) {
+          let bothEntered!: () => void;
+          const both = new Promise<void>((resolve) => {
+            bothEntered = resolve;
+          });
+          let claimed!: () => void;
+          const hasClaim = new Promise<void>((resolve) => {
+            claimed = resolve;
+          });
+          let release!: () => void;
+          const released = new Promise<void>((resolve) => {
+            release = resolve;
+          });
+          const execute = TrustedExecutionService.prototype.executeHttp;
+          let entered = 0;
+          vi.spyOn(
+            TrustedExecutionService.prototype,
+            "executeHttp",
+          ).mockImplementation(async function (
+            this: TrustedExecutionService,
+            ...args
+          ) {
+            entered++;
+            if (entered === 1) await both;
+            else if (entered === 2) {
+              bothEntered();
+              await hasClaim;
+            }
+            return execute.apply(this, args);
+          });
+          const forClaim = HttpCapabilityExecutor.prototype.forClaim;
+          vi.spyOn(
+            HttpCapabilityExecutor.prototype,
+            "forClaim",
+          ).mockImplementation(function (
+            this: HttpCapabilityExecutor,
+            ...args
+          ) {
+            const executor = forClaim.apply(this, args);
+            return {
+              ...executor,
+              execute: async (request) => {
+                if (request.policy.effect === "read") {
+                  claimed();
+                  await released;
+                }
+                return executor.execute(request);
+              },
+            };
+          });
+          const winner = session.send("execute", { confirmed: true });
+          try {
+            const loser = await f.request(
+              session.id,
+              {
+                document: f.document,
+                operation: "execute",
+                revision: session.view.revision,
+                confirmed: true,
+              },
+              await f.proof(session.id),
+            );
+            expect(loser.statusCode).not.toBe(200);
+            expect(entered).toBe(2);
+          } finally {
+            release();
+            await winner;
+          }
+        } else await session.send("execute", { confirmed: true });
+        expect(session.view.pending).toMatchObject({
+          capability_id: "rent.tenant.enroll",
+          status: "awaiting_confirmation",
+        });
+        await session.confirm();
+        expect(session.view.interaction.node_id).toBe("linked");
+        expect(f.calls.map((call) => call.method)).toEqual(["GET", "POST"]);
+      },
+    );
     it("records the already-dispatched outcome after its caller admission expires", async () => {
       const f = await setup({
         afterEnrollment: async () => {

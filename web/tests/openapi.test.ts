@@ -358,6 +358,81 @@ it("does not treat a failed or optional API output as guaranteed input to the ne
   ).toBe(false);
 });
 
+it.each([
+  { version: "1.3", initialized: "default", route: "success", ready: false },
+  { version: "1.3", initialized: "collect", route: "routing", ready: false },
+  { version: "1.1", initialized: "default", route: "success", ready: true },
+  { version: "1.2", initialized: "collect", route: "routing", ready: true },
+  { version: "1.3", initialized: "default", route: "failure", ready: true },
+  { version: "1.3", initialized: "collect", route: "failure", ready: true },
+] as const)(
+  "checks previously $initialized input after a schema $version optional output's $route route",
+  ({ version, initialized, route, ready }) => {
+    const value = document();
+    const definition = parseExperienceDraft(parseJson(value.definition));
+    const next = definition.nodes.decide;
+    const collect = definition.nodes.request;
+    const reference = definition.variables.reference;
+    if (
+      next.type !== "action" ||
+      collect.type !== "collect" ||
+      !reference ||
+      reference.type === "array"
+    )
+      throw new Error("Missing scalar HTTP fixture");
+    definition.schema_version = version;
+    if (version === "1.1") {
+      definition.navigation = { history_return: false };
+      delete next.routing;
+    }
+    const capability = {
+      ...demo.capabilities[0],
+      id: "preload",
+      inputs: {
+        type: "object",
+        properties: {},
+        required: [],
+        additionalProperties: false,
+      },
+      outputs: { ...demo.capabilities[0].outputs, required: ["next_node"] },
+    };
+    definition.capability_refs.preload = {
+      id: "preload",
+      version: capability.contract_version,
+    };
+    const preload = (definition.nodes.preload = {
+      ...next,
+      capability: "preload",
+      inputs: {},
+      outputs: { message: "reference" },
+      success: route === "success" ? "decide" : "failed",
+      failure: route === "failure" ? "decide" : "failed",
+    });
+    delete preload.routing;
+    if (route === "routing")
+      preload.routing = {
+        output: "next_node",
+        targets: { accepted: "decide", review: "failed" },
+      };
+    if (initialized === "default") {
+      reference.default = "PREVIOUS-REFERENCE";
+      definition.entry = "preload";
+    } else {
+      collect.next = "preload";
+    }
+    value.capabilities = canonicalJson(
+      [...demo.capabilities, capability],
+      false,
+    );
+    value.definition = canonicalJson(definition);
+    expect(
+      apiInputReadiness(value).find((item) => item.node === "decide")?.ready,
+    ).toBe(ready);
+    if (ready) expect(() => requireApiInputs(value)).not.toThrow();
+    else expect(() => requireApiInputs(value)).toThrow(/every route/);
+  },
+);
+
 function dynamicListDocument() {
   const value = document();
   const definition = parseExperienceDraft(parseJson(value.definition));

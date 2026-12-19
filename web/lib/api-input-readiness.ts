@@ -41,6 +41,7 @@ export function apiInputReadiness(
     to: string;
     add: string[];
     copy?: Record<string, string>;
+    remove?: string[];
   };
   const edges: Edge[] = [];
   for (const [id, node] of Object.entries(definition.nodes)) {
@@ -48,7 +49,8 @@ export function apiInputReadiness(
       to: string,
       add: string[] = [],
       copy?: Record<string, string>,
-    ) => edges.push({ from: id, to, add, copy });
+      remove?: string[],
+    ) => edges.push({ from: id, to, add, copy, remove });
     if (node.type === "menu") {
       if (node.list) {
         edge(node.list.target, [node.list.selected_variable]);
@@ -71,9 +73,15 @@ export function apiInputReadiness(
       const assigned = Object.entries(node.outputs)
         .filter(([field]) => required.includes(field))
         .map(([, variable]) => variable);
-      edge(node.success, assigned);
+      const cleared =
+        definition.schema_version === "1.3"
+          ? Object.entries(node.outputs)
+              .filter(([field]) => !required.includes(field))
+              .map(([, variable]) => variable)
+          : [];
+      edge(node.success, assigned, undefined, cleared);
       for (const target of Object.values(node.routing?.targets ?? {}))
-        edge(target, assigned);
+        edge(target, assigned, undefined, cleared);
       edge(node.failure);
     }
   }
@@ -116,6 +124,7 @@ export function apiInputReadiness(
       );
       const supplied = predecessors.map((edge) => {
         const values = new Set(incoming.get(edge.from));
+        for (const name of edge.remove ?? []) values.delete(name);
         for (const name of edge.add) values.add(name);
         for (const [target, source] of Object.entries(edge.copy ?? {}))
           if (incoming.get(edge.from)?.has(source)) values.add(target);
