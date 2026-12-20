@@ -494,6 +494,51 @@ describe("owned PostgreSQL workspace market and managed Production integration",
       expected_revision: 4})).outcome).toBe("active");
     await expect(native.ussd.process(routing, {...fields, SESSION_ID: "restored-channel-session"})).resolves
       .toMatchObject({response: {USSD_BODY: expect.any(String)}});
+    const unsupportedCapability = {
+      id: "unapproved.read", contract_version: "1.0",
+      inputs: {type: "object", properties: {}, required: [], additionalProperties: false},
+      outputs: {type: "object", properties: {}, required: [], additionalProperties: false},
+      execution: {kind: "generic_operation", operation_id: "unapproved.read", operation_version: "1.0"},
+      policy: {effect: "read", risk: "R0", confirmation_required: false},
+    };
+    const unsupportedDraft = await fixture.control.saveDraft(seed, target.application_id, {
+      definition: canonicalJson(definition), capabilities: canonicalJson([unsupportedCapability]),
+      canvas: {positions: {}, names: {}}, title: "Unsupported successor", base_version: 2,
+    });
+    const unsupportedVersion = await fixture.control.publish(seed, target.application_id,
+      unsupportedDraft.id, unsupportedDraft.revision);
+    const unsupportedBinding = await bindingService.bind(admin, target.application_id, {
+      service_key: "779", version_id: unsupportedVersion.id, name: "Unsupported successor",
+    });
+    const unsupportedTarget = {...target, binding_id: unsupportedBinding.id, publication_id: unsupportedVersion.id};
+    expect((await grants.change(operator, unsupportedTarget, {...input,
+      request_id: randomBytes(16).toString("hex")}, "approve")).outcome).toBe("denied");
+    await expect(native.ready()).resolves.toBeUndefined();
+    const privateDefinition = {...structuredClone(definition), entry: "collect",
+      variables: {entry_value: {type: "string", sensitivity: "sensitive", persistence: "conversation", max_length: 64}},
+      nodes: {end: definition.nodes.end, collect: {type: "collect", message: "start", variable: "entry_value", next: "end"}}};
+    const privateDraft = await fixture.control.saveDraft(seed, target.application_id, {
+      definition: canonicalJson(privateDefinition), capabilities: "[]", canvas: {positions: {}, names: {}},
+      title: "Protected collect without executor", base_version: 3,
+    });
+    const privateVersion = await fixture.control.publish(seed, target.application_id, privateDraft.id, privateDraft.revision);
+    const privateBinding = await bindingService.bind(admin, target.application_id, {
+      service_key: "779", version_id: privateVersion.id, name: "Protected collect",
+    });
+    const privateTarget = {...target, binding_id: privateBinding.id, publication_id: privateVersion.id};
+    expect((await grants.change(admin, privateTarget, {...input,
+      request_id: randomBytes(16).toString("hex")})).outcome).toBe("active");
+    const privateFields = {...fields, SESSION_ID: "private-collect-session"};
+    const collecting = await native.ussd.process(routing, privateFields);
+    const privateValue = "synthetic-private-collect-value";
+    await native.ussd.process(routing, {...privateFields, SEQUENCE: "1", USSD_BODY: privateValue});
+    const retained = (await fixture.pool.query(
+      "SELECT document FROM connect_ussd_sessions WHERE id=$1", [collecting.id],
+    )).rows;
+    expect(JSON.stringify(retained)).not.toContain(privateValue);
+    expect(JSON.stringify((await fixture.pool.query(
+      "SELECT state FROM runtime_conversations WHERE tenant_id='default'",
+    )).rows)).not.toContain(privateValue);
     expect((await qualification({state: "revoked", expected_revision: 1})).statusCode).toBe(200);
     time = Math.max(time, Math.ceil(Date.now() / 1000));
     await expect(native.ussd.process(routing, {...fields, SESSION_ID: "revoked-market-session"})).rejects.toThrow();
@@ -614,6 +659,84 @@ describe("owned PostgreSQL workspace market and managed Production integration",
     expect(sends.length).toBe(sent);
     await expect(production.executeApprovedPublication(next.publication, async () => "should-not-run"))
       .rejects.toMatchObject({code: "PRODUCTION_NOT_ALLOWED"});
+  });
+  it("validates Operator successors and preserves managed collect privacy independently of executor integrations", async () => {
+    await approved();
+    const item = await candidate(false), connection = staticConnection(item);
+    connection.integrations = [{
+      tenant_id: "default", capability_id: "removed-sensitive-operation", version: "1",
+      integration_revision: "retained-template", capability_digest: "a".repeat(64), sensitive_inputs: ["pin"],
+      success_contract: "unused-synthetic-contract",
+      egress: {origin: "https://provider.example.com", addresses: ["8.8.8.8"]},
+      connector: {name: "Unused approved operation", base_url: "https://provider.example.com",
+        auth_type: "none", auth_secret: null, auth_username_secret: null, auth_header: "Authorization",
+        auth_location: "header", headers: {}, header_secrets: {}, query_params: {}, timeout_seconds: 5},
+    }];
+    const catalog = config.commercialPolicies!.marketCatalog!.forAssignment!(
+      {tenant_id: "default", application_id: item.target.application_id, environment: "production"}, "owned-market");
+    makeStatic([connection], catalog, true, undefined, true);
+    const authority = new PostgresProductionGrantAuthority({
+      pool: fixture.pool, catalog, clock: () => time, staticConnections: [connection], staticAppSlot: webhook.appSlot,
+      managed: {configuration: config.managedMeta!, registry: managed},
+      revalidate: (actor, client) => (system.control.options.identity as CustomerControlIdentity).revalidate(actor, client),
+    });
+    const grants = new ScopedProductionGrantService(new PostgresScopedProductionGrantRepository(fixture.pool),
+      authority, () => time, {enabled: true, schema_qualified: true});
+    time = Math.max(time, Math.ceil(Date.now() / 1000));
+    const input = {request_id: randomBytes(16).toString("hex"), expected_revision: 0,
+      expires_at: now + 300, reason: "Owned static channel"};
+    expect((await grants.change(operator, item.target, input, "approve")).outcome).toBe("active");
+    await transaction(client => managed.registerRoute(client, item.account));
+    const unsupportedCapability = {
+      id: "unapproved.read", contract_version: "1.0",
+      inputs: {type: "object", properties: {}, required: [], additionalProperties: false},
+      outputs: {type: "object", properties: {}, required: [], additionalProperties: false},
+      execution: {kind: "generic_operation", operation_id: "unapproved.read", operation_version: "1.0"},
+      policy: {effect: "read", risk: "R0", confirmation_required: false},
+    };
+    const unsupportedDraft = await fixture.control.saveDraft(seed, item.target.application_id, {
+      definition: canonicalJson(definition), capabilities: canonicalJson([unsupportedCapability]),
+      canvas: {positions: {}, names: {}}, title: "Unsupported successor", base_version: 1,
+    });
+    const unsupportedVersion = await fixture.control.publish(seed, item.target.application_id,
+      unsupportedDraft.id, unsupportedDraft.revision);
+    const unsupportedBinding = await channels.bind(admin, item.target.application_id, {
+      channel: "whatsapp", account_id: item.account.connectionId, version_id: unsupportedVersion.id, name: "Unsupported",
+    });
+    expect((await grants.change(operator, {...item.target, binding_id: unsupportedBinding.id,
+      publication_id: unsupportedVersion.id}, {...input, request_id: randomBytes(16).toString("hex")}, "approve")).outcome)
+      .toBe("denied");
+    expect(await managed.hasBinding(item.account)).toBe(false);
+    const privateDefinition = {...structuredClone(definition), entry: "collect",
+      variables: {entry_value: {type: "string", sensitivity: "sensitive", persistence: "conversation", max_length: 64}},
+      nodes: {end: definition.nodes.end, collect: {type: "collect", message: "start", variable: "entry_value", next: "end"}}};
+    const saved = await fixture.control.saveDraft(seed, item.target.application_id, {
+      definition: canonicalJson(privateDefinition), capabilities: "[]", canvas: {positions: {}, names: {}},
+      title: "Protected successor", base_version: 2,
+    });
+    const version = await fixture.control.publish(seed, item.target.application_id, saved.id, saved.revision);
+    const binding = await channels.bind(admin, item.target.application_id, {
+      channel: "whatsapp", account_id: item.account.connectionId, version_id: version.id, name: "Protected successor",
+    });
+    const next: Candidate = {account: item.account, target: {...item.target, binding_id: binding.id, publication_id: version.id},
+      publication: {...item.publication, binding, version}};
+    expect((await grants.change(admin, next.target, {...input,
+      request_id: randomBytes(16).toString("hex")})).outcome).toBe("active");
+    const projection = await managed.connection(item.account);
+    expect(projection).toMatchObject({integrations: [], privacy_inputs: [
+      {capability_digest: "a".repeat(64), fields: ["pin"]},
+    ]});
+    ingress = new PostgresMetaWebhookIngress(fixture.pool, webhook, key, () => time,
+      (client, source) => worker.enqueue(client, source), managed,
+      (client, source, payload) => worker.protectIngress(client, source, payload));
+    await receive(next);
+    expect(await worker.runOnce()).toMatchObject({accepted: 1});
+    const privateValue = "synthetic-private-managed-value";
+    await receive(next, privateValue);
+    expect(await worker.runOnce()).toMatchObject({accepted: 1});
+    expect(JSON.stringify((await fixture.pool.query(
+      "SELECT state FROM runtime_conversations WHERE tenant_id='default'",
+    )).rows)).not.toContain(privateValue);
   });
   it("returns authenticated scoped disabled commerce status for managed-only connections without commerce tables", async () => {
     const item = await candidate();

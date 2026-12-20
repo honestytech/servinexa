@@ -38,7 +38,7 @@ import type { CommercialMarketPolicyCatalog } from "../application/commercial-ma
 import { NativeChannelRuntime } from "./native-channel-runtime.js";
 import { nativeChannelContext } from "./native-channel-context.js";
 import type { VerifiedChannelIdentity } from "../application/channel-execution.js";
-import { menuIntegrations } from "../application/channel-menu-authority.js";
+import { menuIntegrations, menuSensitiveInputs } from "../application/channel-menu-authority.js";
 import { SelectedRuntimeCache } from "./selected-runtime-cache.js";
 
 export function createNativeUssd(options: {
@@ -297,10 +297,7 @@ export function createNativeUssd(options: {
         key,
         clock,
         grants: item.grants,
-        sensitiveInputs: menuIntegrations(pinned, item.integrations).map((binding) => ({
-          capability_digest: binding.capability_digest,
-          fields: binding.sensitive_inputs ?? [],
-        })),
+        sensitiveInputs: menuSensitiveInputs(pinned, item.integrations),
         publication: () => publication(item),
         executor: (identity) => ({
           kind: "secure_http",

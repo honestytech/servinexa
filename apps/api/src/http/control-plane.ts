@@ -599,11 +599,7 @@ export async function registerControlPlane(
         { schema: { params: params() } },
         async (request) => {
           const { offset, limit } = pagination(request);
-          return control.workspace(
-            actor(request),
-            ids(request).appId,
-            (workspace) => page<{ id: string }>(workspace[kind], offset, limit),
-          );
+          return control.collection(actor(request), ids(request).appId, kind, offset, limit);
         },
       );
     }

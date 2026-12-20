@@ -27,3 +27,14 @@ it("rejects an incomplete page instead of looping or claiming complete rollback 
     })),
   ).rejects.toThrow("CONTROL_PAGE_CHANGED");
 });
+
+it("rejects a publication inserted between offset pages rather than returning duplicate and missing choices", async () => {
+  const load = vi.fn(async (offset: number) => ({
+    items: [{ id: "version-2" }],
+    total: offset ? 3 : 2,
+    offset,
+    limit: 1,
+  }));
+  await expect(loadControlPages(load)).rejects.toThrow("CONTROL_PAGE_CHANGED");
+  expect(load.mock.calls).toEqual([[0], [1]]);
+});

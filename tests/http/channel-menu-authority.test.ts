@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { canonicalJson, digest } from "@servinexa/contracts";
 import type { ChannelPublication } from "../../apps/api/src/application/channels.js";
-import { approvedMenuOperations, menuIntegrations } from "../../apps/api/src/application/channel-menu-authority.js";
+import { approvedMenuOperations, menuIntegrations, menuSensitiveInputs } from "../../apps/api/src/application/channel-menu-authority.js";
 
 const capability = {
   id: "business.read", contract_version: "1.0",
@@ -22,6 +22,26 @@ const integrations = [{
 }];
 
 describe("customer menu operation authority", () => {
+  it("keeps collect privacy after removing its executor integration, without protecting an unrelated capability-free menu", () => {
+    const sensitive = integrations.map(item => ({...item, sensitive_inputs: ["pin"]}));
+    const menu = publication([]);
+    expect(menuSensitiveInputs(menu, sensitive)).toEqual([]);
+    const definition = JSON.parse(menu.version.definition);
+    definition.variables = {"renamed-pin": {type: "string", sensitivity: "sensitive", persistence: "conversation", max_length: 64}};
+    definition.entry = "collect";
+    definition.nodes.collect = {type: "collect", message: "end", variable: "renamed-pin", next: "end"};
+    menu.version.definition = canonicalJson(definition);
+    expect(menuIntegrations(menu, sensitive)).toEqual([]);
+    expect(menuSensitiveInputs(menu, sensitive)).toEqual([{
+      capability_digest: integrations[0]!.capability_digest, fields: ["pin"],
+    }]);
+    expect(menuSensitiveInputs(menu, [])).toEqual([{
+      publication_digest: digest(JSON.parse(menu.version.definition)),
+      fields: ["renamed-pin"],
+    }]);
+    const other = {...menu, tenant_id: "another-owner"};
+    expect(menuSensitiveInputs(other, sensitive)).toEqual(menuSensitiveInputs(other, []));
+  });
   it("removes unused integrations when a publication narrows its approved capabilities", () => {
     const second = {...capability, id: "other.read"};
     const unused = {...integrations[0]!, capability_id: second.id, capability_digest: digest(second)};

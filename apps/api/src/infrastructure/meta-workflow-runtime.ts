@@ -250,7 +250,7 @@ export function createMetaWorkflowRuntime(options: {
         key,
         clock,
         grants: item.grants,
-        sensitiveInputs: item.integrations.map((binding) => ({
+        sensitiveInputs: item.privacy_inputs ?? item.integrations.map((binding) => ({
           capability_digest: binding.capability_digest,
           fields: binding.sensitive_inputs ?? [],
         })),

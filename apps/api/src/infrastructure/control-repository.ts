@@ -1,4 +1,4 @@
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
 import type { Pool } from "pg";
 import {
@@ -16,6 +16,7 @@ import {
   ControlRejected,
   type ControlRepository,
   type Workspace,
+  type ControlCollection,
 } from "../application/control-plane.js";
 import * as schema from "./control-schema.js";
 import {
@@ -73,6 +74,29 @@ export class PostgresControlRepository implements ControlRepository {
         ),
       );
     return rows[0] ? decode<StudioApplication>(rows[0].document) : undefined;
+  }
+  collection<K extends ControlCollection>(
+    tenant: string, appId: string, kind: K, offset: number, limit: number,
+  ) {
+    return this.#db.transaction(async tx => {
+      const application = (await tx.select({id: schema.studioApplications.id})
+        .from(schema.studioApplications).where(and(
+          eq(schema.studioApplications.tenant_id, tenant),
+          eq(schema.studioApplications.id, appId),
+        )))[0];
+      if (!application) throw new ControlRejected(404, "NOT_FOUND");
+      const table = tables[kind as ControlCollection];
+      const where = eq(table.application_id, appId);
+      const total = (await tx.select({total: sql<number>`count(*)::int`})
+        .from(table).where(where))[0]!.total;
+      const order = kind === "versions" ? sql`(${table.document}::jsonb->>'version')::integer DESC`
+        : kind === "drafts" || kind === "audit" ? sql`(${table.document}::jsonb->>'created_at')::double precision DESC`
+        : kind === "integrations" ? sql`(${table.document}::jsonb->>'revision')::integer DESC`
+        : desc(table.id);
+      const rows = await tx.select({document: table.document}).from(table).where(where)
+        .orderBy(order, desc(table.id)).offset(offset).limit(limit);
+      return {items: rows.map(row => decode<Workspace[K][number]>(row.document)), total, offset, limit};
+    }, {isolationLevel: "repeatable read", accessMode: "read only"});
   }
   async integrationReferences(tenant: string, appId: string, ids: string[]) {
     if (!ids.length) return [];

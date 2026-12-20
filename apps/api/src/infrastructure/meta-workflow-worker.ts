@@ -90,6 +90,7 @@ export class MetaWorkflowWorker {
     );
   }
   private protectedInputs(item: MetaWorkflowConnection) {
+    if (item.privacy_inputs) return item.privacy_inputs.some(input => input.fields.length > 0);
     return item.integrations.some((integration) =>
       integration.tenant_id === item.tenant_id && !!integration.sensitive_inputs?.length);
   }

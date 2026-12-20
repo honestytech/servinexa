@@ -12,6 +12,7 @@ import type { CustomerOwnedUssdConnection } from "./native-ussd.js";
 import { commercialMarketScope } from "./commercial-policy.js";
 import { EgressPolicy } from "../infrastructure/http-egress.js";
 import { metaCommerceConfiguration, type MetaCommerceConfiguration } from "../application/meta-commerce.js";
+import type { MenuSensitiveInput } from "../application/channel-menu-authority.js";
 
 export interface MetaWorkflowConnection extends Omit<
   CustomerOwnedUssdConnection,
@@ -24,6 +25,7 @@ export interface MetaWorkflowConnection extends Omit<
   graph_addresses: string[];
   locale: "en" | "fr";
   commerce?: MetaCommerceConfiguration;
+  privacy_inputs?: MenuSensitiveInput[];
 }
 export interface MetaWorkflowConfiguration {
   schema_version: 1;
@@ -78,7 +80,7 @@ export function metaWorkflowConfiguration(
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw invalid();
     const item = raw as MetaWorkflowConnection;
     if (
-      Object.keys(item).some((key) => ![...keys, "commerce"].includes(key)) ||
+      Object.keys(item).some((key) => ![...keys, "commerce", "privacy_inputs"].includes(key)) ||
       keys.some((key) => !Object.hasOwn(item, key)) ||
       ![item.market_id, item.tenant_id].every(identifier) ||
       ![
@@ -119,6 +121,16 @@ export function metaWorkflowConfiguration(
       item.grants.length > 64 ||
       !Array.isArray(item.secrets) ||
       item.secrets.length > 64 ||
+      (item.privacy_inputs !== undefined && (!Array.isArray(item.privacy_inputs) ||
+        item.privacy_inputs.length > 64 || item.privacy_inputs.some(input =>
+          !input || typeof input !== "object" || Array.isArray(input) ||
+          Object.keys(input).some(key => !["capability_digest", "publication_digest", "fields"].includes(key)) ||
+          ("capability_digest" in input) === ("publication_digest" in input) ||
+          !/^[a-f0-9]{64}$(?![\s\S])/.test("capability_digest" in input
+            ? input.capability_digest : input.publication_digest) ||
+          !Array.isArray(input.fields) || input.fields.length > ("capability_digest" in input ? 32 : 256) ||
+          new Set(input.fields).size !== input.fields.length ||
+          input.fields.some(field => typeof field !== "string" || !field.length || field.length > 256)))) ||
       bindings.has(item.binding_id) ||
       providers.has(item.provider_connection_id) ||
       phones.has(item.phone_number_id)

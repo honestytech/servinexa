@@ -118,6 +118,46 @@ describe("authorized canonical control plane on actual PostgreSQL", () => {
       workspace.mockRestore();
     }
   });
+  it("reads bounded, ordered collection pages without workspace loads or application edit locks", async () => {
+    const app = await application(), other = await application();
+    const actor = await s.identity.verify(CONTROL_TOKENS.admin);
+    await configure(app);
+    for (let version = 0; version < 51; version++) {
+      const saved = await s.control.saveDraft(actor, app, {
+        ...document(), title: "Retained menu", base_version: version,
+      });
+      await s.control.publish(actor, app, saved.id, saved.revision);
+    }
+    const workspace = vi.spyOn(s.repository, "workspace").mockRejectedValue(
+      new Error("Collection reads must not load or lock the workspace"),
+    );
+    const lock = await s.pool.connect();
+    try {
+      await lock.query("BEGIN");
+      await lock.query("SELECT id FROM studio_applications WHERE id=$1 FOR UPDATE", [app]);
+      const first = await request(`/studio/apps/${app}/versions`);
+      expect(first.statusCode, first.body).toBe(200);
+      expect(first.json().items.map((version: {version: number}) => version.version))
+        .toEqual(Array.from({length: 50}, (_, index) => 51 - index));
+      const last = await request(`/studio/apps/${app}/versions?offset=50&limit=50`, "viewer");
+      expect(last.statusCode, last.body).toBe(200);
+      expect(last.json()).toMatchObject({total: 51, offset: 50, limit: 50, items: [{version: 1}]});
+      expect((await request(`/studio/apps/${app}/versions`, "outsider")).statusCode).toBe(404);
+      expect((await request(`/studio/apps/${app}/versions`, "operator")).statusCode).toBe(403);
+      expect((await request(`/studio/apps/${other}/versions`)).json()).toMatchObject({total: 0, items: []});
+      for (const [module, kind] of [["studio", "drafts"], ["studio", "audit"],
+        ["connect", "integrations"], ["connect", "bindings"]]) {
+        const response = await request(`/${module}/apps/${app}/${kind}?limit=1`);
+        expect(response.statusCode, response.body).toBe(200);
+        expect(response.json().items.length).toBeLessThanOrEqual(1);
+      }
+      expect(workspace).not.toHaveBeenCalled();
+    } finally {
+      await lock.query("ROLLBACK");
+      lock.release();
+      workspace.mockRestore();
+    }
+  });
   it("persists imported public API evidence through the authenticated draft lifecycle without configuring or executing a provider", async () => {
     const id = await application();
     const specification = readOpenApi(

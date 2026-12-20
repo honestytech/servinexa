@@ -2,6 +2,38 @@ import { digest, parseCapability, parseExperience, parseJson } from "@servinexa/
 import type { ChannelPublication } from "./channels.js";
 import type { CapabilityGrant } from "./authorization.js";
 
+export type MenuSensitiveInput = ({
+  capability_digest: string;
+} | {
+  publication_digest: string;
+}) & {
+  fields: string[];
+};
+
+export function menuSensitiveInputs(
+  publication: ChannelPublication,
+  integrations: readonly {
+    tenant_id: string;
+    capability_id: string;
+    version: string;
+    capability_digest: string;
+    sensitive_inputs?: readonly string[];
+  }[],
+): MenuSensitiveInput[] {
+  const source = parseJson(publication.version.definition);
+  const definition = parseExperience(source);
+  const nodes = Object.values(definition.nodes);
+  const collects = nodes.some(node => node.type === "collect");
+  const policy = collects ? integrations : menuIntegrations(publication, integrations);
+  const inputs: MenuSensitiveInput[] = policy.filter(item => item.tenant_id === publication.tenant_id && item.sensitive_inputs?.length)
+    .map(item => ({capability_digest: item.capability_digest, fields: [...item.sensitive_inputs!]}));
+  const fields = [...new Set(nodes.flatMap(node => node.type === "collect" &&
+    definition.variables[node.variable]?.sensitivity === "sensitive" ? [node.variable] : []))];
+  if (!inputs.length && fields.length)
+    inputs.push({publication_digest: digest(source), fields});
+  return inputs;
+}
+
 export function menuIntegrations<T extends {
   capability_id: string;
   version: string;

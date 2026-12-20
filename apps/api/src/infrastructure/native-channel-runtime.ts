@@ -46,7 +46,8 @@ export class NativeChannelRuntime implements PrivateChannelRuntime {
         HttpExecutor | ((identity?: VerifiedChannelIdentity) => HttpExecutor);
       grants: readonly CapabilityGrant[];
       sensitiveInputs?: readonly {
-        capability_digest: string;
+        capability_digest?: string;
+        publication_digest?: string;
         fields: readonly string[];
       }[];
     },
