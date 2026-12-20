@@ -27,9 +27,9 @@ export function menuSensitiveInputs(
   const policy = collects ? integrations : menuIntegrations(publication, integrations);
   const inputs: MenuSensitiveInput[] = policy.filter(item => item.tenant_id === publication.tenant_id && item.sensitive_inputs?.length)
     .map(item => ({capability_digest: item.capability_digest, fields: [...item.sensitive_inputs!]}));
-  const fields = [...new Set(nodes.flatMap(node => node.type === "collect" ? [node.variable]
-    : node.type === "action" ? Object.values(node.outputs) : [])
-    .filter(variable => definition.variables[variable]?.sensitivity === "sensitive"))];
+  const fields = Object.entries(definition.variables)
+    .filter(([, variable]) => variable.sensitivity === "sensitive")
+    .map(([name]) => name);
   if (fields.length)
     inputs.push({publication_digest: digest(source), fields});
   return inputs;

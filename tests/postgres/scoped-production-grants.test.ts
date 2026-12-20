@@ -163,6 +163,20 @@ describe("owned PostgreSQL independent Production grants", () => {
       ),
     ).rejects.toThrow("immutable");
   });
+  it("rejects a missing or incompatible live-session index even with a retained migration marker", async () => {
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("DROP INDEX connect_channel_live_binding_expiry");
+      await expect(verifyScopedProductionGrantSchema(client)).rejects.toMatchObject({
+        code: "SCOPED_PRODUCTION_SCHEMA_NOT_QUALIFIED",
+      });
+      await client.query("CREATE INDEX connect_channel_live_binding_expiry ON connect_channel_sessions(binding_id,application_id)");
+      await expect(verifyScopedProductionGrantSchema(client)).rejects.toMatchObject({
+        code: "SCOPED_PRODUCTION_SCHEMA_NOT_QUALIFIED",
+      });
+    } finally { await client.query("ROLLBACK"); client.release(); }
+  });
   it("adds suspension schema without rewriting the existing immutable grant-schema digest", async () => {
     const upgradeSchema = schema + "_upgrade";
     await administration.query(`CREATE SCHEMA ${upgradeSchema}`);
@@ -230,6 +244,18 @@ describe("owned PostgreSQL independent Production grants", () => {
         "scoped-production-grants-additive-v1",
       );
       await verifyScopedProductionGrantSchema(upgrade);
+      expect((await upgrade.query(
+        "SELECT digest FROM servinexa_meta_runtime_cache_metadata",
+      )).rows).toEqual([{digest: createHash("sha256").update(readFileSync(
+        "apps/api/migrations/scoped-production/0009_meta_runtime_cache.sql",
+      )).digest("hex")}]);
+      const explain = await upgrade.connect();
+      try {
+        await explain.query("SET enable_seqscan=off");
+        const plan = await explain.query(`EXPLAIN (FORMAT JSON) SELECT 1 FROM connect_channel_sessions
+          WHERE binding_id='old-phone' AND (document::jsonb->>'expires_at')::double precision>1 LIMIT 1`);
+        expect(JSON.stringify(plan.rows)).toContain("connect_channel_live_binding_expiry");
+      } finally { await explain.query("RESET enable_seqscan"); explain.release(); }
       expect((await upgrade.query("SELECT * FROM connect_bindings WHERE id<>'next-code' ORDER BY id")).rows).toEqual(retained);
       expect((await upgrade.query("SELECT * FROM servinexa_production_scoped_grants ORDER BY binding_id")).rows).toEqual(grantsBefore);
       expect((await upgrade.query("SELECT binding_id,channel_revision FROM servinexa_ussd_menu_heads")).rows)

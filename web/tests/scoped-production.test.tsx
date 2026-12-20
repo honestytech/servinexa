@@ -8,6 +8,7 @@ import type {
 } from "@servinexa/contracts";
 import ScopedProductionGrants from "../components/scoped-production-grants";
 import NativeWhatsAppCandidate from "../components/native-whatsapp-candidate";
+import CanonicalUssdPanel from "../components/canonical-ussd";
 import GlobalProductionPolicy, {
   type ApprovedMarketProfile,
 } from "../../admin-web/components/global-production-policy";
@@ -86,6 +87,45 @@ const policyDenialMessages = [
 afterEach(() => vi.unstubAllGlobals());
 
 describe("independent publication decisions", () => {
+  it.each(["ussd", "whatsapp"] as const)("disables retained %s activation forms until complete history contains their publication", async channel => {
+    const saved = {id: grant.binding_id, name: "Owned channel", channel,
+      execution_mode: "production", version_id: grant.publication_id,
+      service_key: "779", account_id: "owned-provider"};
+    const versions = [{id: grant.publication_id, version: 1}] as StudioVersion[];
+    const request = vi.fn(async (path: string, _body?: unknown) => {
+      if (path.endsWith("/commerce")) throw new Error("Synthetic commerce unconfigured");
+      if (path.endsWith("/providers")) return {items: [{
+        id: "owned-provider", provider: "meta_cloud", environment: "production", assets: {},
+      }]};
+      if (path.endsWith("/menu-selections")) return {items: [{
+        channel, binding_id: saved.id, publication_id: grant.publication_id,
+        service_key: "779", provider_connection_id: "owned-provider",
+      }]};
+      return {grant: null, admission: "absent"};
+    });
+    const client = {request, bindings: vi.fn().mockResolvedValue({items: [saved]})} as unknown as ControlClient;
+    const panel = (historyAvailable: boolean, publications = versions) => channel === "ussd"
+      ? <CanonicalUssdPanel client={client} appId={grant.application_id} tenant={grant.tenant_id}
+          versions={publications} publisher editable native scopedProduction historyAvailable={historyAvailable} />
+      : <NativeWhatsAppCandidate client={client} appId={grant.application_id} tenant={grant.tenant_id}
+          versions={publications} publisher providerKind="meta_cloud" scopedProduction historyAvailable={historyAvailable} />;
+    const {rerender} = render(panel(true));
+    const reason = await screen.findByRole("textbox", {name: "Reason"});
+    fireEvent.change(reason, {target: {value: "Pending legitimate activation"}});
+    fireEvent.change(screen.getByLabelText("Activation expiry", {selector: "input"}), {
+      target: {value: activationExpiry},
+    });
+    const activate = screen.getByRole("button", {name: /Request activation for/});
+    expect(activate).toBeEnabled();
+    rerender(panel(false));
+    expect(screen.queryByRole("button", {name: /Request activation for/})).toBeNull();
+    expect(screen.getByText("Candidate actions require complete publication history containing this version.")).toBeVisible();
+    rerender(panel(true, []));
+    expect(screen.queryByRole("button", {name: /Request activation for/})).toBeNull();
+    expect(request.mock.calls.every(([, body]) => body === undefined)).toBe(true);
+    rerender(panel(true));
+    expect(screen.getByRole("button", {name: /Request activation for/})).toBeEnabled();
+  });
   it("distinguishes an eligible grant from the publication selected for the channel", async () => {
     const request = vi.fn(async () => ({grant: {...grant, state: "active"}, admission: "allowed"}));
     render(<ScopedProductionGrants api={{request} as JsonApi}

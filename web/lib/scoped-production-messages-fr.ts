@@ -1,4 +1,6 @@
 export const scopedProductionFrench: Record<string, string> = {
+  "Candidate actions require complete publication history containing this version.":
+    "Les actions sur ce candidat nécessitent l’historique complet des publications contenant cette version.",
   "Scoped grant eligible": "Autorisation ciblée éligible",
   "Selected channel publication": "Publication sélectionnée pour le canal",
   "This publication is not selected for the channel": "Cette publication n’est pas sélectionnée pour le canal",

@@ -37,6 +37,7 @@ export default function CanonicalUssdPanel({
   native = false,
   tenant,
   scopedProduction = false,
+  historyAvailable = true,
   onBound,
 }: {
   client: ControlClient;
@@ -47,6 +48,7 @@ export default function CanonicalUssdPanel({
   native?: boolean;
   tenant?: string;
   scopedProduction?: boolean;
+  historyAvailable?: boolean;
   onBound?: (binding: ChannelBinding) => void;
 }) {
   const { t } = useLocale();
@@ -67,6 +69,9 @@ export default function CanonicalUssdPanel({
     ...(selections ?? []).filter(item => item.channel === "ussd").map(item => item.service_key!)])].sort();
   const binding = switching ? bindings.find(item =>
     item.service_key === code && item.version_id === (version || versions[0]?.id)) ?? null : storedBinding;
+  const candidateAvailable = historyAvailable &&
+    versions.some(item => item.id === (version || versions[0]?.id));
+  const candidateEditable = publisher && candidateAvailable;
   async function refreshSelections() {
     if (!switching || !tenant) return;
     try {
@@ -107,7 +112,8 @@ export default function CanonicalUssdPanel({
             .sort((a, b) => (a.service_key ?? "").localeCompare(b.service_key ?? ""))[0];
           const item = !switching ? candidates[0] : current &&
             candidates.find(item => item.id === current.binding_id);
-          setCode(current?.service_key ?? candidates.map(item => item.service_key!).sort()[0] ?? (native ? "" : "777"));
+          setCode(!switching ? item?.service_key ?? (native ? "" : "777")
+            : current?.service_key ?? candidates.map(item => item.service_key!).sort()[0] ?? "");
           setVersion(current?.publication_id ?? (!switching ? item?.version_id : versions[0]?.id) ?? "");
           setBinding(item ?? null);
         }
@@ -222,7 +228,7 @@ export default function CanonicalUssdPanel({
           icon={<Link2 />}
           disabled={
             busy ||
-            !publisher ||
+            !candidateEditable ||
             !versions.length ||
             !!binding ||
             (native && !/^[0-9]{1,16}$/.test(code))
@@ -295,6 +301,7 @@ export default function CanonicalUssdPanel({
           tenant={tenant}
           app={appId}
           developer={publisher}
+          actionsAvailable={candidateAvailable && versions.some(item => item.id === binding.version_id)}
           selectionRequired
           selected={selections === null ? undefined : selections.some(item =>
             item.channel === "ussd" && item.binding_id === binding.id && item.publication_id === binding.version_id)}

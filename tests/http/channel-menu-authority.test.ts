@@ -22,6 +22,29 @@ const integrations = [{
 }];
 
 describe("customer menu operation authority", () => {
+  it("protects sensitive defaults, choice assignments and list selections in a capability-free menu", () => {
+    const menu = publication([]);
+    const definition = JSON.parse(menu.version.definition);
+    definition.schema_version = "1.3";
+    const variable = {type: "string", sensitivity: "sensitive", persistence: "conversation", max_length: 64};
+    definition.variables = {
+      choice_value: variable, list_value: variable,
+      default_value: {...variable, default: "Synthetic private default"},
+      public_value: {...variable, sensitivity: "public"},
+      entries: {type: "array", items: {type: "string", maxLength: 64},
+        max_items: 4, sensitivity: "public", persistence: "conversation", default: ["Synthetic selection"]},
+    };
+    definition.entry = "choice";
+    definition.nodes.choice = {type: "menu", message: "end", choices: [{
+      id: "choose", label: "Choose", target: "list", assign: {choice_value: "Synthetic assignment"},
+    }]};
+    definition.nodes.list = {type: "menu", message: "end", choices: [],
+      list: {variable: "entries", selected_variable: "list_value", target: "end", empty_target: "end"}};
+    menu.version.definition = canonicalJson(definition);
+    expect(menuSensitiveInputs(menu, [])).toEqual([{
+      publication_digest: digest(definition), fields: ["choice_value", "default_value", "list_value"],
+    }]);
+  });
   it("keeps collect privacy after removing its executor integration, without protecting an unrelated capability-free menu", () => {
     const sensitive = integrations.map(item => ({...item, sensitive_inputs: ["pin"]}));
     const menu = publication([]);

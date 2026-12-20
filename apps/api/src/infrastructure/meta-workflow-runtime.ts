@@ -233,27 +233,40 @@ export function createMetaWorkflowRuntime(options: {
     });
   };
   const privateValues = new NonRetainingJournalValues(key, clock);
-  const runtimes = new Map<string, { fingerprint: string; runtime: NativeChannelRuntime; users: number }>();
-  const selections = new Map<string, string>();
+  type CachedRuntime = {
+    fingerprint: string; runtime: NativeChannelRuntime; users: number; connection: MetaWorkflowConnection;
+  };
+  const runtimes = new Map<string, CachedRuntime>();
+  const selected = async (entry: CachedRuntime) => {
+    const item = entry.connection;
+    const scope = {tenantId: item.tenant_id, applicationId: item.application_id,
+      connectionId: item.provider_connection_id};
+    const current = await options.managed?.connection(scope) ??
+      (!await options.managed?.hasBinding?.(scope) ? connections.find(source =>
+        source.tenant_id === item.tenant_id && source.application_id === item.application_id &&
+        source.provider_connection_id === item.provider_connection_id) : undefined);
+    return !!current && current.approved_at <= clock() && current.expires_at > clock() &&
+      digest(current) === entry.fingerprint;
+  };
   let reservation: Promise<unknown> = Promise.resolve();
-  const runtimeFor = (item: MetaWorkflowConnection): Promise<NativeChannelRuntime> => {
+  const runtimeFor = (item: MetaWorkflowConnection, borrow = false): Promise<CachedRuntime> => {
     const result = reservation.then(async () => {
-    selections.set(JSON.stringify([item.tenant_id, item.application_id, item.provider_connection_id]), item.binding_id);
     const fingerprint = digest(item);
     const cached = runtimes.get(item.binding_id);
     if (cached?.fingerprint === fingerprint) {
       runtimes.delete(item.binding_id);
       runtimes.set(item.binding_id, cached);
-      return cached.runtime;
+      if (borrow) cached.users++;
+      return cached;
     }
     if (!cached && runtimes.size >= 128) {
       for (const [id, retained] of runtimes) {
-        if (retained.users || [...selections.values()].includes(id)) continue;
+        if (retained.users || await selected(retained)) continue;
         const live = (await pool.query(
           `SELECT 1 FROM connect_channel_sessions WHERE binding_id=$1
            AND (document::jsonb->>'expires_at')::double precision>$2 LIMIT 1`, [id, clock()],
         )).rows.length;
-        if (live || retained.users || [...selections.values()].includes(id)) continue;
+        if (live || retained.users) continue;
         runtimes.delete(id);
         break;
       }
@@ -292,11 +305,13 @@ export function createMetaWorkflowRuntime(options: {
         }),
       });
     runtimes.delete(item.binding_id);
-    const entry = cached ?? {fingerprint, runtime, users: 0};
+    const entry = cached ?? {fingerprint, runtime, users: 0, connection: item};
     entry.fingerprint = fingerprint;
     entry.runtime = runtime;
+    entry.connection = item;
+    if (borrow) entry.users++;
     runtimes.set(item.binding_id, entry);
-    return runtime;
+    return entry;
     });
     reservation = result.catch(() => undefined);
     return result;
@@ -376,11 +391,9 @@ export function createMetaWorkflowRuntime(options: {
     authorizeRequest: <T>(candidate: ChannelPublication, work: (client?: PoolClient) => Promise<T>, admitted = false) =>
       authorize(candidate, (authority) => work(authority.transaction as PoolClient | undefined), admitted),
     runTurn: async <T>(item: MetaWorkflowConnection, eventKey: string, work: () => Promise<T>): Promise<T> => {
-      await runtimeFor(item);
-      const entry = runtimes.get(item.binding_id)!;
-      entry.users++;
-      const fence = executionFence(item);
+      const entry = await runtimeFor(item, true);
       try {
+        const fence = executionFence(item);
         return await (fence
           ? turnAuthorization.run({...fence, pending_event_key: eventKey}, work)
           : work());

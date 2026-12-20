@@ -66,6 +66,10 @@ const extensions = () => [
     source: readFileSync(new URL("../../migrations/scoped-production/0008_channel_controls.sql", import.meta.url), "utf8"),
   },
   {
+    table: "servinexa_meta_runtime_cache_metadata",
+    source: readFileSync(new URL("../../migrations/scoped-production/0009_meta_runtime_cache.sql", import.meta.url), "utf8"),
+  },
+  {
     table: "servinexa_production_suspension_metadata",
     source: suspensionMigration(),
   },
@@ -106,6 +110,20 @@ export async function verifyScopedProductionGrantSchema(
     FROM servinexa_production_global_standing_rules r
     CROSS JOIN servinexa_production_global_standing_rule_events e LIMIT 0`);
   await verifyProductionWorkspaceIndexes(pool);
+  const index = (await pool.query(
+    `SELECT i.indisvalid,i.indisready,i.indisunique,i.indnkeyatts,i.indnatts,am.amname,
+      pg_get_expr(i.indpred,i.indrelid) predicate,
+      pg_get_indexdef(i.indexrelid,1,true) binding,
+      pg_get_indexdef(i.indexrelid,2,true) expiry
+     FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid JOIN pg_am am ON am.oid=c.relam
+     WHERE i.indrelid=to_regclass('connect_channel_sessions')
+       AND i.indexrelid=to_regclass('connect_channel_live_binding_expiry')`,
+  )).rows[0];
+  if (!index?.indisvalid || !index.indisready || index.indisunique || index.amname !== "btree" ||
+    index.indnkeyatts !== 2 || index.indnatts !== 2 || index.predicate !== null ||
+    index.binding !== "binding_id" ||
+    index.expiry?.replace(/[\s()]/g, "") !== "document::jsonb->>'expires_at'::text::doubleprecision")
+    throw new ControlRejected(503, "SCOPED_PRODUCTION_SCHEMA_NOT_QUALIFIED");
   await verifyMetaWorkflowInputAuthority(pool);
 }
 

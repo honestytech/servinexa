@@ -2709,6 +2709,7 @@ export default function Dashboard({
                             client={api.control}
                             appId={application.id}
                             versions={controlVersions}
+                            historyAvailable={!controlHistoryLoading && !controlHistoryError}
                             publisher={publishable}
                             tenant={identity.customer.id}
                             actor={identity.actor_id}
@@ -2734,6 +2735,7 @@ export default function Dashboard({
                           client={api.control}
                           appId={application.id}
                           versions={controlVersions}
+                          historyAvailable={!controlHistoryLoading && !controlHistoryError}
                           publisher={publishable}
                           editable={editable}
                           native={identity.native_ussd_configured === true}

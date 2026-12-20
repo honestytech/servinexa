@@ -93,6 +93,17 @@ it("lets an owner select, bind and request activation for successive USSD public
   );
 });
 
+it("displays and sends the same first legacy binding when service keys sort differently", async () => {
+  const first = {...binding, id: "first-local", service_key: "880", local_active: true};
+  const second = {...binding, id: "second-local", service_key: "779", local_active: true};
+  const ussd = vi.fn().mockRejectedValue(new Error("Synthetic stop before session inspection"));
+  const client = {bindings: vi.fn().mockResolvedValue({items: [first, second]}), ussd} as unknown as ControlClient;
+  render(<CanonicalUssdPanel client={client} appId="owned-app" versions={versions} publisher editable />);
+  await waitFor(() => expect(screen.getByLabelText("Local USSD code")).toHaveValue("880"));
+  fireEvent.click(screen.getByRole("button", {name: "Start USSD session"}));
+  await waitFor(() => expect(ussd).toHaveBeenCalledWith("owned-app", expect.objectContaining({SERVICE_KEY: "880"})));
+});
+
 it("keeps native publication controls read-only without publishing rights", async () => {
   const client = {
     bindings: vi.fn().mockResolvedValue({ items: [binding] }),

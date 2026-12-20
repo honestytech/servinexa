@@ -41,6 +41,7 @@ export function GrantAction({
   name,
   operator = false,
   disabled = false,
+  disabledMessage,
   changed,
   admission,
   selectionRequired = false,
@@ -52,6 +53,7 @@ export function GrantAction({
   name: string;
   operator?: boolean;
   disabled?: boolean;
+  disabledMessage?: string;
   changed: (
     blockers?: string[],
     grant?: ScopedProductionGrant,
@@ -272,7 +274,7 @@ export function GrantAction({
       {disabled && (
         <p>
           {t(
-            "Only a Developer can request activation. Read-only status remains available.",
+            disabledMessage ?? "Only a Developer can request activation. Read-only status remains available.",
           )}
         </p>
       )}
@@ -288,6 +290,7 @@ export default function ScopedProductionGrants({
   app,
   candidate,
   developer = false,
+  actionsAvailable = true,
   operator = false,
   selectionRequired = false,
   selected,
@@ -298,6 +301,7 @@ export default function ScopedProductionGrants({
   app: string;
   candidate?: { binding: string; publication: string; name: string };
   developer?: boolean;
+  actionsAvailable?: boolean;
   operator?: boolean;
   selectionRequired?: boolean;
   selected?: boolean;
@@ -451,7 +455,10 @@ export default function ScopedProductionGrants({
               target={target}
               grant={match || null}
               name={candidate.name}
-              disabled={!developer}
+              disabled={!developer || !actionsAvailable}
+              disabledMessage={developer && !actionsAvailable
+                ? "Candidate actions require complete publication history containing this version."
+                : undefined}
               changed={changed}
               admission={admission}
               selectionRequired={selectionRequired}

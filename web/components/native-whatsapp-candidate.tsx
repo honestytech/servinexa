@@ -25,6 +25,7 @@ export default function NativeWhatsAppCandidate({
   actor,
   scopedProduction = false,
   metaOnboarding = false,
+  historyAvailable = true,
 }: {
   client: ControlClient;
   appId: string;
@@ -35,6 +36,7 @@ export default function NativeWhatsAppCandidate({
   actor?: string;
   scopedProduction?: boolean;
   metaOnboarding?: boolean;
+  historyAvailable?: boolean;
 }) {
   const { t } = useLocale();
   const meta = providerKind === "meta_cloud";
@@ -132,6 +134,9 @@ export default function NativeWhatsAppCandidate({
   }, [client, appId, connectionRevision]);
   const selected = provider || connections[0]?.id || "";
   const selectedVersion = version || versions[0]?.id || "";
+  const candidateAvailable = historyAvailable &&
+    versions.some(item => item.id === selectedVersion);
+  const candidateEditable = publisher && candidateAvailable;
   const existing = bindings.find(
     (item) =>
       item.account_id === selected && item.version_id === selectedVersion,
@@ -252,7 +257,7 @@ export default function NativeWhatsAppCandidate({
         <Button
           className="primary"
           disabled={
-            busy || !publisher || !selected || !versions.length || !!existing
+            busy || !candidateEditable || !selected || !versions.length || !!existing
           }
           onClick={() => {
             setBusy(true);
@@ -311,6 +316,7 @@ export default function NativeWhatsAppCandidate({
           tenant={tenant}
           app={appId}
           developer={publisher}
+          actionsAvailable={candidateAvailable}
           selectionRequired
           selected={selections === null ? undefined : selections.some(item =>
             item.channel === "whatsapp" && item.binding_id === existing.id && item.publication_id === existing.version_id)}
