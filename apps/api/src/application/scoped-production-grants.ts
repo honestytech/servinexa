@@ -94,6 +94,8 @@ export interface ProductionGrantContext {
   tenant_suspended: boolean;
   application_active: boolean;
   publication_current: boolean;
+  privacy_policy_eligible?: boolean;
+  privacy_policy_static_only?: boolean;
   provider_eligible: boolean;
   market_eligible: boolean;
   capability_free: boolean;
@@ -300,7 +302,7 @@ export class ScopedProductionGrantService {
       fail(403, "PRODUCTION_CONTEXT_INVALID");
     return context;
   }
-  private blockers(context: ProductionGrantContext, now: number) {
+  private blockers(context: ProductionGrantContext, now: number, owner = false) {
     return [
       ...(!context.production ? ["PRODUCTION_REQUIRED"] : []),
       ...(!context.workspace_verified ||
@@ -314,6 +316,8 @@ export class ScopedProductionGrantService {
         ? ["PRODUCTION_ELIGIBILITY_WINDOW_EXCEEDED"] : []),
       ...(!context.application_active ? ["APPLICATION_INACTIVE"] : []),
       ...(!context.publication_current ? ["PUBLICATION_CHANGED"] : []),
+      ...(context.privacy_policy_eligible === false && (owner || !context.privacy_policy_static_only)
+        ? ["PRIVACY_POLICY_LIMIT_EXCEEDED"] : []),
       ...(!context.provider_eligible ? ["PROVIDER_INELIGIBLE"] : []),
       ...(!context.market_eligible ? ["MARKET_INELIGIBLE"] : []),
     ];
@@ -398,7 +402,8 @@ export class ScopedProductionGrantService {
       }
       const context = await this.context(target, tx, true);
       const blockers =
-        operation === "revoke" ? [] : this.blockers(context, now);
+        operation === "revoke" ? [] : this.blockers(context, now,
+          operation === "request" && context.customer_owned === true);
       if (operation === "request" && context.channel_restricted)
         blockers.push("OPERATOR_REVOKED");
       if (
@@ -798,7 +803,7 @@ export class ScopedProductionGrantService {
       throw error;
     }
     if (
-      this.blockers(context, now).length ||
+      this.blockers(context, now, grant.authorization === "channel_owner").length ||
       grant.fingerprint !== context.fingerprint ||
       !same(grant.market, context.market) ||
       grant.market_profile_id !== context.market_profile_id ||

@@ -1,4 +1,6 @@
 export const scopedProductionFrench: Record<string, string> = {
+  "This menu exceeds the channel's privacy-policy capacity. The current menu and its protections remain unchanged.":
+    "Ce menu dépasse la capacité de protection des données du canal. Le menu actuel et ses protections restent inchangés.",
   "Candidate actions require complete publication history containing this version.":
     "Les actions sur ce candidat nécessitent l’historique complet des publications contenant cette version.",
   "Scoped grant eligible": "Autorisation ciblée éligible",

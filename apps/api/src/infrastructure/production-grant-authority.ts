@@ -10,7 +10,8 @@ import type { ChannelPublication } from "../application/channels.js";
 import { availabilityOf } from "../application/application-lifecycle.js";
 import { ControlRejected } from "../application/control-policy.js";
 import { grantFor, productionPublication } from "../application/production.js";
-import { approvedMenuOperations, menuIntegrations, menuSensitiveInputs, mergeMenuSensitiveInputs } from "../application/channel-menu-authority.js";
+import { approvedMenuOperations, menuIntegrations, menuSensitiveInputs, mergeMenuSensitiveInputs,
+  maxMenuPrivacyFields, maxMenuPrivacyPolicies } from "../application/channel-menu-authority.js";
 import type { ProductionMarketWorkspace } from "../application/production-market.js";
 import type { ScopedGrantTransaction, ScopedProductionGrantAuthority } from "../application/scoped-production-grants.js";
 import type { ManagedMetaConfiguration } from "../config/managed-meta.js";
@@ -219,9 +220,18 @@ export class PostgresProductionGrantAuthority implements ScopedProductionGrantAu
     const capabilityFree = canonicalJson(parseJson(publication.version.capabilities)) === "[]" &&
       !Object.keys(parseExperience(parseJson(publication.version.definition)).capability_refs).length;
     const operationsApproved = approvedMenuOperations(publication, fixed?.integrations ?? [], fixed?.grants ?? []);
+    const previous = this.options.managed ? (await client.query<{configuration: MetaWorkflowConnection}>(
+      `SELECT configuration FROM servinexa_managed_meta_bindings
+       WHERE app_slot=$1 AND tenant_id=$2 AND application_id=$3 AND connection_id=$4 FOR SHARE`,
+      [this.options.managed.configuration.app_slot, target.tenant_id, target.application_id, provider.id],
+    )).rows[0]?.configuration : undefined;
+    const privacyInputs = mergeMenuSensitiveInputs(fixed?.privacy_inputs ?? [],
+      previous?.privacy_inputs ?? previous?.integrations.filter(item => item.sensitive_inputs?.length).map(item => ({
+        capability_digest: item.capability_digest, fields: [...(item.sensitive_inputs ?? [])],
+      })) ?? [], menuSensitiveInputs(publication, fixed?.integrations ?? []));
     return {
       publication, fixed, workspace, marketId, market, qualification, approvedUntil,
-      provider, capabilityFree, window,
+      provider, capabilityFree, window, privacyInputs,
       context: {
         target, fingerprint: grantFor(publication).fingerprint, market, market_profile_id: marketId,
         production: applicationEnvironment(application) === "production",
@@ -245,6 +255,10 @@ export class PostgresProductionGrantAuthority implements ScopedProductionGrantAu
         publication_current: supported && !publication.binding.sandbox_test_routing &&
           operationsApproved &&
           (!fixed?.commerce || (fixed.binding_id === target.binding_id && fixed.version_id === target.publication_id)),
+        privacy_policy_eligible: !this.options.managed || privacyInputs.length <= maxMenuPrivacyPolicies &&
+          privacyInputs.reduce((count, input) => count + input.fields.length, 0) <= maxMenuPrivacyFields,
+        privacy_policy_static_only: !!fixed && !previous &&
+          fixed.binding_id === target.binding_id && fixed.version_id === target.publication_id,
         provider_eligible: provider.environment === "production" && provider.provider_approved && credentials &&
           provider.expires_at > now && assets.app_id === expectedApp && (!!fixed || !!route) &&
           (fixed ? provider.revision === fixed.provider_revision &&
@@ -531,8 +545,7 @@ export class PostgresProductionGrantAuthority implements ScopedProductionGrantAu
       graph_addresses: source.fixed?.graph_addresses ?? managed.configuration.graph_addresses,
       locale: locale as "en" | "fr",
       integrations: menuIntegrations(source.publication, source.fixed?.integrations ?? []),
-      privacy_inputs: mergeMenuSensitiveInputs(source.fixed?.privacy_inputs ?? [],
-        menuSensitiveInputs(source.publication, source.fixed?.integrations ?? [])),
+      privacy_inputs: source.privacyInputs,
       grants: source.fixed?.grants ?? [], secrets: source.fixed?.secrets ?? [],
     }, revision);
   }

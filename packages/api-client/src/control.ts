@@ -50,6 +50,8 @@ export function controlMessage(code: string): string {
       "An Operator must qualify this workspace against an approved market profile and current verification before Production activation.",
     PRODUCTION_ELIGIBILITY_WINDOW_EXCEEDED:
       "Choose an expiry within 30 days and no later than the current policy, workspace qualification and provider approval. No activation was granted.",
+    PRIVACY_POLICY_LIMIT_EXCEEDED:
+      "This menu exceeds the channel's privacy-policy capacity. The current menu and its protections remain unchanged.",
     STANDING_RULE_REQUIRED:
       "An approved global standing rule must cover this market scope and requested expiry. Ask a Servinexa Operator to review the policy.",
     EXACT_OPERATOR_APPROVAL_REQUIRED:
