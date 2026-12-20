@@ -253,7 +253,8 @@ describe("owned PostgreSQL independent Production grants", () => {
       try {
         await explain.query("SET enable_seqscan=off");
         const plan = await explain.query(`EXPLAIN (FORMAT JSON) SELECT 1 FROM connect_channel_sessions
-          WHERE binding_id='old-phone' AND (document::jsonb->>'expires_at')::double precision>1 LIMIT 1`);
+          WHERE binding_id='old-phone' AND (document::jsonb->>'expires_at')::double precision>1
+          AND document::jsonb#>>'{last,interaction,type}' IS DISTINCT FROM 'end' LIMIT 1`);
         expect(JSON.stringify(plan.rows)).toContain("connect_channel_live_binding_expiry");
       } finally { await explain.query("RESET enable_seqscan"); explain.release(); }
       expect((await upgrade.query("SELECT * FROM connect_bindings WHERE id<>'next-code' ORDER BY id")).rows).toEqual(retained);

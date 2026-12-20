@@ -232,9 +232,8 @@ export function createMetaWorkflowRuntime(options: {
         : {}),
     });
   };
-  const privateValues = new NonRetainingJournalValues(key, clock);
   type CachedRuntime = {
-    fingerprint: string; runtime: NativeChannelRuntime; users: number;
+    fingerprint: string; runtime: NativeChannelRuntime; users: number; privateValues: NonRetainingJournalValues;
   };
   const runtimes = new Map<string, CachedRuntime>();
   let reservation: Promise<unknown> = Promise.resolve();
@@ -253,7 +252,8 @@ export function createMetaWorkflowRuntime(options: {
         if (retained.users) continue;
         const live = (await pool.query(
           `SELECT 1 FROM connect_channel_sessions WHERE binding_id=$1
-           AND (document::jsonb->>'expires_at')::double precision>$2 LIMIT 1`, [id, clock()],
+           AND (document::jsonb->>'expires_at')::double precision>$2
+           AND document::jsonb#>>'{last,interaction,type}' IS DISTINCT FROM 'end' LIMIT 1`, [id, clock()],
         )).rows.length;
         if (live || retained.users) continue;
         runtimes.delete(id);
@@ -265,6 +265,7 @@ export function createMetaWorkflowRuntime(options: {
       const value = process.env[secret.environment];
       if (value) secretHash(value);
     }
+    const privateValues = cached?.privateValues ?? new NonRetainingJournalValues(key, clock);
     const runtime = new NativeChannelRuntime({
         channel: "whatsapp",
         journal: new PostgresInvocationJournal(pool),
@@ -294,7 +295,7 @@ export function createMetaWorkflowRuntime(options: {
         }),
       });
     runtimes.delete(item.binding_id);
-    const entry = cached ?? {fingerprint, runtime, users: 0};
+    const entry = cached ?? {fingerprint, runtime, users: 0, privateValues};
     entry.fingerprint = fingerprint;
     entry.runtime = runtime;
     if (borrow) entry.users++;

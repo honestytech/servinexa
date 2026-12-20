@@ -5,6 +5,19 @@ import type { ProductionService } from "../../apps/api/src/application/productio
 import type { MetaWorkflowConnection } from "../../apps/api/src/config/meta-workflow.js";
 import type { ManagedMetaRegistry } from "../../apps/api/src/application/managed-meta.js";
 import { createMetaWorkflowRuntime } from "../../apps/api/src/infrastructure/meta-workflow-runtime.js";
+import { parseExperience } from "@servinexa/contracts";
+import type { NonRetainingJournalValues } from "../../apps/api/src/infrastructure/non-retaining-journal.js";
+
+const observed = vi.hoisted(() => ({capture: false, stores: [] as NonRetainingJournalValues[]}));
+vi.mock("../../apps/api/src/infrastructure/native-channel-runtime.js", async importOriginal => {
+  const source = await importOriginal<typeof import("../../apps/api/src/infrastructure/native-channel-runtime.js")>();
+  return {...source, NativeChannelRuntime: class extends source.NativeChannelRuntime {
+    constructor(options: ConstructorParameters<typeof source.NativeChannelRuntime>[0]) {
+      super(options);
+      if (observed.capture) observed.stores.push(options.privateValues!);
+    }
+  }};
+});
 
 const cacheItem = (id: number) => ({
   tenant_id: "owner", application_id: "a".repeat(32),
@@ -13,6 +26,33 @@ const cacheItem = (id: number) => ({
   approved_at: 0, expires_at: 1000, integrations: [], grants: [], secrets: [], privacy_inputs: [],
 }) as unknown as MetaWorkflowConnection;
 
+it("isolates pending private-input capacity by binding while preserving it through renewal", async () => {
+  const definition = parseExperience({
+    schema_version: "1.1", id: "capacity", name: "Capacity",
+    default_locale: "en", messages: {end: "Done"}, entry: "end", variables: {}, capability_refs: {},
+    nodes: {end: {type: "end", message: "end"}},
+  });
+  const runtime = createMetaWorkflowRuntime({
+    pool: {query: vi.fn(async () => ({rows: []}))} as unknown as Pool,
+    control: {} as ControlPlane, production: {} as ProductionService,
+    configuration: {schema_version: 1, connections: []}, key: new Uint8Array(32).fill(17), clock: () => 100,
+  });
+  const release: (() => void)[] = [];
+  observed.capture = true;
+  try {
+    await runtime.runTurn(cacheItem(0), "first", async () => undefined);
+    for (let id = 0; id < 32; id++) release.push(observed.stores[0]!.configure(String(id), definition, [], "owner"));
+    await runtime.runTurn(cacheItem(1), "second", async () => undefined);
+    expect(() => release.push(observed.stores[1]!.configure("other-binding", definition, [], "owner"))).not.toThrow();
+    await runtime.runTurn({...cacheItem(0), expires_at: 1001}, "renewed", async () => undefined);
+    expect(() => observed.stores[2]!.configure("same-binding", definition, [], "owner"))
+      .toThrow(expect.objectContaining({code: "PRIVATE_INPUT_CAPACITY"}));
+  } finally {
+    release.forEach(done => done());
+    observed.capture = false;
+    observed.stores.length = 0;
+  }
+});
 it.each(["active", "expired", "revoked"])("retires idle %s projections across distinct WhatsApp connections", async mode => {
   const current = new Map<string, MetaWorkflowConnection>();
   const managed = {

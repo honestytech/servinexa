@@ -531,7 +531,8 @@ export class PostgresProductionGrantAuthority implements ScopedProductionGrantAu
       graph_addresses: source.fixed?.graph_addresses ?? managed.configuration.graph_addresses,
       locale: locale as "en" | "fr",
       integrations: menuIntegrations(source.publication, source.fixed?.integrations ?? []),
-      privacy_inputs: menuSensitiveInputs(source.publication, source.fixed?.integrations ?? []),
+      privacy_inputs: [...(source.fixed?.privacy_inputs ?? []),
+        ...menuSensitiveInputs(source.publication, source.fixed?.integrations ?? [])],
       grants: source.fixed?.grants ?? [], secrets: source.fixed?.secrets ?? [],
     }, revision);
   }

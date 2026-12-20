@@ -45,6 +45,7 @@ import { ControlRejected } from "../../apps/api/src/application/control-policy.j
 import { metaCommerceMessage } from "../../apps/api/src/application/meta-commerce.js";
 import { CanonicalUssd } from "../../apps/api/src/application/ussd.js";
 import { createNativeUssd } from "../../apps/api/src/infrastructure/native-ussd.js";
+import { MetaProtection } from "../../apps/api/src/infrastructure/meta-graph.js";
 import type { NativeUssdConfiguration } from "../../apps/api/src/config/native-ussd.js";
 
 describe("owned PostgreSQL workspace market and managed Production integration", () => {
@@ -339,6 +340,28 @@ describe("owned PostgreSQL workspace market and managed Production integration",
     worker = makeWorker(fixture.pool, production);
     return production;
   }
+  it("retires runtimes with completed unexpired receipts without deleting those receipts", async () => {
+    const item = await candidate();
+    await fixture.pool.query(`INSERT INTO connect_bindings
+      SELECT (jsonb_populate_record(NULL::connect_bindings, to_jsonb(b)||jsonb_build_object(
+        'id',lpad(to_hex(i),32,'0'),
+        'account_id',lpad(to_hex(i),32,'0'),
+        'document',jsonb_set(jsonb_set(b.document::jsonb,'{id}',to_jsonb(lpad(to_hex(i),32,'0'))),
+          '{account_id}',to_jsonb(lpad(to_hex(i),32,'0')))::text))).*
+      FROM connect_bindings b CROSS JOIN generate_series(0,127) i WHERE b.id=$1`, [item.target.binding_id]);
+    await fixture.pool.query(`INSERT INTO connect_channel_sessions
+      SELECT id,id,application_id,tenant_id,$2 FROM connect_bindings
+      WHERE application_id=$1 AND id IN (SELECT lpad(to_hex(i),32,'0') FROM generate_series(0,127) i)`,
+      [item.target.application_id, canonicalJson({expires_at: time + 604800, last: {interaction: {type: "end"}}})]);
+    const cache = createMetaWorkflowRuntime({pool: fixture.pool, control: system.control, production: system.production,
+      configuration: {schema_version: 1, connections: []}, key, clock: () => time});
+    const connection = (id: number) => ({...staticConnection(item),
+      binding_id: id.toString(16).padStart(32, "0"), provider_connection_id: id.toString(16).padStart(32, "0")});
+    for (let id = 0; id < 128; id++) await cache.runTurn(connection(id), String(id), async () => undefined);
+    await expect(cache.runTurn(connection(128), "next", async () => undefined)).resolves.toBeUndefined();
+    expect(() => cache.port.runtime!(connection(0).binding_id)).toThrow();
+    expect(await count("connect_channel_sessions")).toBe(128);
+  });
   it("denies a sensitive-default WhatsApp successor without replacing its working projection", async () => {
     expect((await qualification()).statusCode).toBe(200);
     const current = await candidate();
@@ -469,6 +492,7 @@ describe("owned PostgreSQL workspace market and managed Production integration",
     await expect(native.ussd.process(original.id, {...originalFields, SESSION_ID: "unqualified-successor-session"}))
       .resolves.toMatchObject({response: {USSD_BODY: expect.any(String)}});
     expect((await qualification()).statusCode).toBe(200);
+    time = Math.max(time, Math.ceil(Date.now() / 1000));
     await expect(grants.change(admin, next, {...input, expected_revision: 1, request_id: randomBytes(16).toString("hex")}))
       .resolves.toMatchObject({outcome: "active", grant: {channel_revision: 2, updated_at: time}});
     const usageBeforeRetry = await native.ussd.options.store.usage("default", target.application_id);
@@ -755,6 +779,8 @@ describe("owned PostgreSQL workspace market and managed Production integration",
         auth_type: "none", auth_secret: null, auth_username_secret: null, auth_header: "Authorization",
         auth_location: "header", headers: {}, header_secrets: {}, query_params: {}, timeout_seconds: 5},
     }];
+    const explicitPolicy = {publication_digest: digest(JSON.parse(item.publication.version.definition)), fields: ["policy_only"]};
+    connection.privacy_inputs = [explicitPolicy];
     const catalog = config.commercialPolicies!.marketCatalog!.forAssignment!(
       {tenant_id: "default", application_id: item.target.application_id, environment: "production"}, "owned-market");
     makeStatic([connection], catalog, true, undefined, true);
@@ -770,6 +796,22 @@ describe("owned PostgreSQL workspace market and managed Production integration",
       expires_at: now + 300, reason: "Owned static channel"};
     expect((await grants.change(operator, item.target, input, "approve")).outcome).toBe("active");
     await transaction(client => managed.registerRoute(client, item.account));
+    expect((await grants.change(admin, item.target, {...input, expected_revision: 1,
+      request_id: randomBytes(16).toString("hex")})).outcome).toBe("active");
+    expect(await managed.connection(item.account)).toMatchObject({privacy_inputs: [explicitPolicy]});
+    ingress = new PostgresMetaWebhookIngress(fixture.pool, webhook, key, () => time,
+      (client, source) => worker.enqueue(client, source), managed,
+      (client, source, payload) => worker.protectIngress(client, source, payload));
+    const policyValue = "synthetic-explicit-policy-input";
+    await receive(item, policyValue);
+    const stored = (await fixture.pool.query(
+      "SELECT event_key,payload FROM servinexa_meta_webhook_inbox WHERE connection_id=$1", [item.account.connectionId],
+    )).rows[0];
+    const durableOnly = new MetaProtection(key).open<string>("webhook-ingress.payload.v1:" +
+      canonicalJson([webhook.appSlot, "default", item.target.application_id, item.account.connectionId, stored.event_key]), stored.payload);
+    expect(JSON.parse(durableOnly)).toHaveProperty("protected_input");
+    expect(durableOnly).not.toContain(policyValue);
+    expect(await worker.runOnce()).toMatchObject({accepted: 1});
     const unsupportedCapability = {
       id: "unapproved.read", contract_version: "1.0",
       inputs: {type: "object", properties: {}, required: [], additionalProperties: false},
@@ -789,7 +831,7 @@ describe("owned PostgreSQL workspace market and managed Production integration",
     expect((await grants.change(operator, {...item.target, binding_id: unsupportedBinding.id,
       publication_id: unsupportedVersion.id}, {...input, request_id: randomBytes(16).toString("hex")}, "approve")).outcome)
       .toBe("denied");
-    expect(await managed.hasBinding(item.account)).toBe(false);
+    expect(await managed.connection(item.account)).toMatchObject({version_id: item.target.publication_id});
     const privateDefinition = {...structuredClone(definition), entry: "collect",
       variables: {entry_value: {type: "string", sensitivity: "sensitive", persistence: "conversation", max_length: 64}},
       nodes: {end: definition.nodes.end, collect: {type: "collect", message: "start", variable: "entry_value", next: "end"}}};
@@ -807,6 +849,7 @@ describe("owned PostgreSQL workspace market and managed Production integration",
       request_id: randomBytes(16).toString("hex")})).outcome).toBe("active");
     const projection = await managed.connection(item.account);
     expect(projection).toMatchObject({integrations: [], privacy_inputs: [
+      explicitPolicy,
       {capability_digest: "a".repeat(64), fields: ["pin"]},
       {publication_digest: digest(JSON.parse(version.definition)), fields: ["entry_value"]},
     ]});
