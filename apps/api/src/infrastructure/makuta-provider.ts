@@ -211,7 +211,7 @@ export class MakutaProvider implements PaymentProvider {
         accountNumber: input.account_number,
         currency: input.currency,
         amount: (JSON as JSON & { rawJSON(value: string): unknown }).rawJSON(
-          paymentDecimal(input),
+          paymentDecimal(input).replace(/\.0+$/, ""),
         ),
         thirdPartyReference: reference,
         reason: input.reason,

@@ -112,7 +112,9 @@ and independent validation of returned fee mode and amounts remain unchanged.
 Native MAKUTA collection JSON always includes `email`: the entered value when
 supplied, or `""` when omitted. Existing Visa CNP email validation is unchanged;
 no email address is inferred or invented. The signed wire amount is a lossless
-JSON number, not a quoted decimal string.
+JSON number, not a quoted decimal string. Whole amounts are encoded without
+a zero-only fractional part (`1000`, not `1000.00`); nonzero fractional
+amounts remain exact. The encoder signs these same transmitted bytes.
 The distinct `PAYMENT_FEE_POLICY_CHANGED` response refreshes Studio settings
 without clearing edits or resending. Updated fees require a new confirmation;
 if refreshing fails, initiation stays blocked until a successful settings retry.

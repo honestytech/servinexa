@@ -508,6 +508,56 @@ describe("native MAKUTA adapter", () => {
       }
     },
   );
+  it.each([
+    { amount_minor: "100000", exponent: 2, wire: "1000" },
+    { amount_minor: "1000", exponent: 0, wire: "1000" },
+    { amount_minor: "1000000000", exponent: 6, wire: "1000" },
+    {
+      amount_minor: "999999999999999900",
+      exponent: 2,
+      wire: "9999999999999999",
+    },
+    { amount_minor: "100050", exponent: 2, wire: "1000.50" },
+    { amount_minor: "1", exponent: 6, wire: "0.000001" },
+  ])(
+    "signs and transmits exact native amount $wire",
+    async ({ amount_minor, exponent, wire }) => {
+      const payment = { ...input, amount_minor, minor_unit_exponent: exponent };
+      const { provider, calls } = fixture(
+        reply(
+          response({
+            amount: wire,
+            amountDebited: wire,
+            amountCredited: wire,
+            totalFee: "0",
+          }),
+        ),
+        () => now,
+        account,
+        {
+          ...connection,
+          currencies: [{ code: "USD", minor_unit_exponent: exponent }],
+        },
+      );
+      const prepared = provider.prepare(payment, reference);
+      expect(prepared.body.toString()).toContain(`"amount":${wire},`);
+      await provider.create(prepared, payment, reference);
+      const request = calls[1]!.request;
+      expect(Buffer.from(request.body)).toEqual(prepared.body);
+      expect(
+        verify(
+          "sha256",
+          request.body,
+          {
+            key: keys.publicKey,
+            padding: constants.RSA_PKCS1_PADDING,
+          },
+          Buffer.from(request.headers["x-signature"]!, "base64"),
+        ),
+      ).toBe(true);
+    },
+  );
+
   it("signs configured ADD requests and independently checks the customer surcharge and merchant net", async () => {
     const payment = {
       ...input,
