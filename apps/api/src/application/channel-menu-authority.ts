@@ -27,9 +27,10 @@ export function menuSensitiveInputs(
   const policy = collects ? integrations : menuIntegrations(publication, integrations);
   const inputs: MenuSensitiveInput[] = policy.filter(item => item.tenant_id === publication.tenant_id && item.sensitive_inputs?.length)
     .map(item => ({capability_digest: item.capability_digest, fields: [...item.sensitive_inputs!]}));
-  const fields = [...new Set(nodes.flatMap(node => node.type === "collect" &&
-    definition.variables[node.variable]?.sensitivity === "sensitive" ? [node.variable] : []))];
-  if (!inputs.length && fields.length)
+  const fields = [...new Set(nodes.flatMap(node => node.type === "collect" ? [node.variable]
+    : node.type === "action" ? Object.values(node.outputs) : [])
+    .filter(variable => definition.variables[variable]?.sensitivity === "sensitive"))];
+  if (fields.length)
     inputs.push({publication_digest: digest(source), fields});
   return inputs;
 }
@@ -55,6 +56,7 @@ export function approvedMenuOperations(
     capability_id: string;
     version: string;
     capability_digest: string;
+    sensitive_inputs?: readonly string[];
   }[],
   grants: readonly CapabilityGrant[] = [],
 ): boolean {
@@ -74,7 +76,14 @@ export function approvedMenuOperations(
     if (node.type !== "action") return true;
     const ref = definition.capability_refs[node.capability];
     const capability = ref && capabilities.find(item => item.id === ref.id && item.contract_version === ref.version);
-    return !!capability && grants.some(grant =>
+    const registrations = capability && integrations.filter(integration =>
+      integration.tenant_id === publication.tenant_id &&
+      integration.capability_id === capability.id && integration.version === capability.contract_version &&
+      integration.capability_digest === digest(capability));
+    return !!capability && !!registrations && registrations.every(integration =>
+      (integration.sensitive_inputs ?? []).every(field =>
+        !!node.inputs[field] && definition.variables[node.inputs[field]!]?.sensitivity === "sensitive")) &&
+      grants.some(grant =>
       grant.capability_id === capability.id && grant.version === capability.contract_version &&
       grant.permission === node.authorization.permission && grant.risks.includes(capability.policy.risk));
   });

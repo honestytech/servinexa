@@ -45,6 +45,8 @@ export class NativeChannelRuntime implements PrivateChannelRuntime {
       executor:
         HttpExecutor | ((identity?: VerifiedChannelIdentity) => HttpExecutor);
       grants: readonly CapabilityGrant[];
+      privateValues?: NonRetainingJournalValues;
+      verifiedPhoneCapabilities?: readonly string[];
       sensitiveInputs?: readonly {
         capability_digest?: string;
         publication_digest?: string;
@@ -54,7 +56,7 @@ export class NativeChannelRuntime implements PrivateChannelRuntime {
   ) {
     this.privateInputs =
       options.sensitiveInputs?.some((item) => item.fields.length) === true;
-    this.#privacy = new NonRetainingJournalValues(options.key, options.clock);
+    this.#privacy = options.privateValues ?? new NonRetainingJournalValues(options.key, options.clock);
     this.#journal = this.privateInputs
       ? new PrivateInvocationJournal(
           options.journal,
@@ -104,19 +106,21 @@ export class NativeChannelRuntime implements PrivateChannelRuntime {
       (actor.session_expires_at ?? 0) <= this.options.clock()
     )
       throw new ControlRejected(403, "NATIVE_EXECUTION_DENIED");
-    if (
-      this.privateInputs &&
-      (!identity ||
-        identity.conversation_id !== simulation.id ||
-        typeof identity.phone !== "string" ||
-        !/^\+[1-9][0-9]{1,14}$(?![\s\S])/.test(identity.phone))
-    )
-      throw new ControlRejected(403, "VERIFIED_CHANNEL_IDENTITY_REQUIRED");
     const definition = parseExperience(parseJson(simulation.definition));
     const raw = parseJson(simulation.capabilities);
     if (!Array.isArray(raw))
       throw new ControlRejected(422, "INVALID_CAPABILITIES");
     const capabilities = raw.map(parseCapability);
+    const verified = identity?.conversation_id === simulation.id &&
+      typeof identity.phone === "string" && /^\+[1-9][0-9]{1,14}$(?![\s\S])/.test(identity.phone)
+      ? identity : undefined;
+    if (!verified && Object.values(definition.nodes).some(node => {
+      if (node.type !== "action") return false;
+      const ref = definition.capability_refs[node.capability];
+      const cap = capabilities.find(item => item.id === ref?.id && item.contract_version === ref.version);
+      return cap && this.options.verifiedPhoneCapabilities?.includes(digest(cap));
+    }))
+      throw new ControlRejected(403, "VERIFIED_CHANNEL_IDENTITY_REQUIRED");
     for (const node of Object.values(definition.nodes)) {
       if (node.type !== "action") continue;
       const ref = definition.capability_refs[node.capability]!;
@@ -131,9 +135,9 @@ export class NativeChannelRuntime implements PrivateChannelRuntime {
           (!node.confirmation_required || !cap.policy.confirmation_required))
       )
         throw new ControlRejected(403, "NATIVE_CAPABILITY_NOT_APPROVED");
-      const fields = this.options.sensitiveInputs?.find(
+      const fields = this.options.sensitiveInputs?.filter(
         (item) => item.capability_digest === digest(cap),
-      )?.fields;
+      ).flatMap(item => item.fields);
       if (
         fields?.some(
           (field) =>
@@ -264,7 +268,7 @@ export class NativeChannelRuntime implements PrivateChannelRuntime {
         if (request) {
           const executor =
             typeof this.options.executor === "function"
-              ? this.options.executor(identity)
+              ? this.options.executor(verified)
               : this.options.executor;
           view = await service.executeHttp(worker, id, request.invocation_id, {
             kind: executor.kind,

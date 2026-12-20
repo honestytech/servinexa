@@ -89,12 +89,12 @@ export class PostgresControlRepository implements ControlRepository {
       const where = eq(table.application_id, appId);
       const total = (await tx.select({total: sql<number>`count(*)::int`})
         .from(table).where(where))[0]!.total;
-      const order = kind === "versions" ? sql`(${table.document}::jsonb->>'version')::integer DESC`
+      const order = kind === "versions" ? desc(schema.studioVersions.version)
         : kind === "drafts" || kind === "audit" ? sql`(${table.document}::jsonb->>'created_at')::double precision DESC`
         : kind === "integrations" ? sql`(${table.document}::jsonb->>'revision')::integer DESC`
         : desc(table.id);
       const rows = await tx.select({document: table.document}).from(table).where(where)
-        .orderBy(order, desc(table.id)).offset(offset).limit(limit);
+        .orderBy(...(kind === "versions" ? [order] : [order, desc(table.id)])).offset(offset).limit(limit);
       return {items: rows.map(row => decode<Workspace[K][number]>(row.document)), total, offset, limit};
     }, {isolationLevel: "repeatable read", accessMode: "read only"});
   }

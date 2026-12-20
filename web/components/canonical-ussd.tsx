@@ -5,6 +5,8 @@ import { Link2, PhoneCall, RotateCcw } from "lucide-react";
 import {
   controlMessage,
   errorMessage,
+  ScopedProductionClient,
+  type ProductionMenuSelection,
   type ControlClient,
 } from "@servinexa/api-client";
 import type {
@@ -51,7 +53,7 @@ export default function CanonicalUssdPanel({
   const switching = native && scopedProduction;
   const [code, setCode] = useState(native ? "" : "777"),
     [version, setVersion] = useState(""),
-    [binding, setBinding] = useState<ChannelBinding | null>(null);
+    [storedBinding, setBinding] = useState<ChannelBinding | null>(null);
   const [session, setSession] = useState<UssdSessionResponse | null>(null),
     [request, setRequest] = useState<UssdFields | null>(null);
   const [input, setInput] = useState(""),
@@ -60,10 +62,36 @@ export default function CanonicalUssdPanel({
   const [busy, setBusy] = useState(false),
     [error, setError] = useState("");
   const [bindings, setBindings] = useState<ChannelBinding[]>([]);
+  const [selections, setSelections] = useState<ProductionMenuSelection[] | null>(null);
+  const serviceKeys = [...new Set([...bindings.map(item => item.service_key!),
+    ...(selections ?? []).filter(item => item.channel === "ussd").map(item => item.service_key!)])].sort();
+  const binding = switching ? bindings.find(item =>
+    item.service_key === code && item.version_id === (version || versions[0]?.id)) ?? null : storedBinding;
+  async function refreshSelections() {
+    if (!switching || !tenant) return;
+    try {
+      const result = await new ScopedProductionClient(client).menuSelections(tenant, appId);
+      setSelections(result.items ?? []);
+    } catch {
+      setSelections(null);
+      setError("Channel menu selection is unavailable.");
+    }
+  }
   useEffect(() => {
     let active = true;
-    void loadControlPages((offset) => client.bindings(appId, offset))
-      .then((items) => {
+    setBindings([]);
+    setBinding(null);
+    setVersion("");
+    setSelections(null);
+    setError("");
+    void Promise.all([
+      loadControlPages((offset) => client.bindings(appId, offset)),
+      switching && tenant ? new ScopedProductionClient(client).menuSelections(tenant, appId).catch(() => {
+        if (active) setError("Channel menu selection is unavailable.");
+        return {items: null};
+      }) : Promise.resolve({items: []}),
+    ])
+      .then(([items, selected]) => {
         const candidates = items.filter(
           (binding) =>
             binding.channel === "ussd" &&
@@ -71,21 +99,26 @@ export default function CanonicalUssdPanel({
               ? binding.execution_mode === "production"
               : binding.local_active),
         );
-        if (active) setBindings(candidates);
-        const item = candidates[0];
-        if (active && item) {
-          setBinding(item);
-          setCode(item.service_key!);
-          setVersion(item.version_id!);
+        if (active) {
+          setBindings(candidates);
+          const selections = Array.isArray(selected.items) ? selected.items : [];
+          setSelections(Array.isArray(selected.items) ? selections : null);
+          const current = selections.filter(item => item.channel === "ussd")
+            .sort((a, b) => (a.service_key ?? "").localeCompare(b.service_key ?? ""))[0];
+          const item = !switching ? candidates[0] : current &&
+            candidates.find(item => item.id === current.binding_id);
+          setCode(current?.service_key ?? candidates.map(item => item.service_key!).sort()[0] ?? (native ? "" : "777"));
+          setVersion(current?.publication_id ?? (!switching ? item?.version_id : versions[0]?.id) ?? "");
+          setBinding(item ?? null);
         }
       })
       .catch((error) => {
-        if (active) setError(t(controlMessage(errorMessage(error))));
+        if (active) setError(controlMessage(errorMessage(error)));
       });
     return () => {
       active = false;
     };
-  }, [client, appId, t, native]);
+  }, [client, appId, native, switching, tenant]);
   async function run(work: () => Promise<void>) {
     if (busy) return;
     setBusy(true);
@@ -128,7 +161,7 @@ export default function CanonicalUssdPanel({
             : "Bind an immutable publication and simulate a carrier session. No telecom or provider is activated.",
         )}
       </p>
-      {error && <MessageBar className="alert error">{error}</MessageBar>}
+      {error && <MessageBar className="alert error">{t(error)}</MessageBar>}
       <Label htmlFor="ussd-version">{t("USSD published version")}</Label>
       <Select
         id="ussd-version"
@@ -166,12 +199,24 @@ export default function CanonicalUssdPanel({
       <Label htmlFor="ussd-code">
         {t(native ? "Carrier service key" : "Local USSD code")}
       </Label>
-      <Input
+      {switching && serviceKeys.length > 1 ? <Select
+        id="ussd-code"
+        value={code}
+        disabled={busy}
+        onChange={event => {
+          const service = event.target.value;
+          setCode(service);
+          setVersion(selections?.find(item => item.channel === "ussd" && item.service_key === service)?.publication_id
+            ?? versions[0]?.id ?? "");
+        }}
+      >
+        {serviceKeys.map(service => <option key={service} value={service}>{service}</option>)}
+      </Select> : <Input
         id="ussd-code"
         value={code}
         disabled={busy || bindings.length > 0 || !publisher}
         onChange={(event) => setCode(event.target.value)}
-      />
+      />}
       <div className="button-row">
         <Button
           icon={<Link2 />}
@@ -250,6 +295,10 @@ export default function CanonicalUssdPanel({
           tenant={tenant}
           app={appId}
           developer={publisher}
+          selectionRequired
+          selected={selections === null ? undefined : selections.some(item =>
+            item.channel === "ussd" && item.binding_id === binding.id && item.publication_id === binding.version_id)}
+          onChanged={refreshSelections}
           candidate={{
             binding: binding.id,
             publication: binding.version_id,

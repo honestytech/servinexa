@@ -14,6 +14,7 @@ import {
 import type { ConversationView } from "../../apps/api/src/application/execution.js";
 import { HttpCapabilityExecutor } from "../../apps/api/src/infrastructure/http-capabilities.js";
 import { NativeChannelRuntime } from "../../apps/api/src/infrastructure/native-channel-runtime.js";
+import { NonRetainingJournalValues } from "../../apps/api/src/infrastructure/non-retaining-journal.js";
 import { nativeChannelContext } from "../../apps/api/src/infrastructure/native-channel-context.js";
 import { rentTenantCapabilities } from "../../apps/api/src/integrations/rent-tenant/contracts.js";
 import { rentTenantPhoneBindings } from "../../apps/api/src/integrations/rent-tenant/phone-bindings.js";
@@ -319,7 +320,7 @@ function harness(
       published_at: 90,
     },
   });
-  const runtime = () =>
+  const runtime = (privateValues?: NonRetainingJournalValues) =>
     new NativeChannelRuntime({
       channel: "ussd",
       journal,
@@ -332,6 +333,9 @@ function harness(
         permission: "rent.tenant",
         risks: ["R0", "R1"],
       })),
+      ...(privateValues ? {privateValues} : {}),
+      verifiedPhoneCapabilities: bindings.filter(binding =>
+        Object.values(binding.context_headers ?? {}).includes("verified_phone")).map(binding => binding.capability_digest),
       sensitiveInputs: [
         { capability_digest: digest(enrollment), fields: ["invitation_code"] },
       ],
@@ -379,6 +383,22 @@ function harness(
     snapshot: () => structuredClone(durable),
   };
 }
+
+it("preserves transient collected inputs across compatible runtime renewal without recoverable durable values", async () => {
+  const server = await serverFixture();
+  const f = harness(server, "enroll");
+  const values = new NonRetainingJournalValues(key, () => f.clock.now);
+  const first = f.runtime(values);
+  const created = await f.run("create", undefined, f.identity, first);
+  await f.run("input", {revision: created.revision, turn_id: "renewal-input",
+    event: canonicalJson({type: "value", value: invitation})}, f.identity, first);
+  const sent = server.requests.length;
+  const renewed = f.runtime(values);
+  const recovered = await f.run("get", undefined, f.identity, renewed);
+  expect(canonicalJson(recovered.outcome.state)).toContain(invitation);
+  expect(canonicalJson(f.snapshot())).not.toContain(invitation);
+  expect(server.requests).toHaveLength(sent);
+});
 
 it("dispatches all seven native operations with exact POST mappings, versions and lossless string money", async () => {
   const server = await serverFixture();

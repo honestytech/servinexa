@@ -72,6 +72,12 @@ export async function registerScopedProductionGrants(
     });
     const root =
       "/control/api/workspaces/:tenantId/apps/:appId/production-grants";
+    scoped.get<{Params: Pick<Params, "tenantId" | "appId">}>(
+      `${root}/menu-selections`,
+      {exposeHeadRoute: false, schema: {params: object({tenantId: identifier, appId: identifier})}},
+      async request => service.menuSelections(await identity(request),
+        request.params.tenantId, request.params.appId),
+    );
     scoped.get<{ Params: { tenantId: string } }>(
       "/control/api/workspaces/:tenantId/production-suspension",
       {

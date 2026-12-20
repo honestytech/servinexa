@@ -199,6 +199,10 @@ export function metaWorkflowConfiguration(
       )
         throw invalid();
       new EgressPolicy(integration.egress);
+      if (item.privacy_inputs !== undefined && integration.sensitive_inputs?.some(field =>
+        !item.privacy_inputs!.some(input => "capability_digest" in input &&
+          input.capability_digest === integration.capability_digest && input.fields.includes(field))))
+        throw invalid();
     }
     const references = new Set<string>();
     for (const secret of item.secrets) {

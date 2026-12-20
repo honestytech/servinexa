@@ -43,6 +43,8 @@ export function GrantAction({
   disabled = false,
   changed,
   admission,
+  selectionRequired = false,
+  selected,
 }: {
   api: JsonApi;
   target: ScopedProductionTarget;
@@ -55,6 +57,8 @@ export function GrantAction({
     grant?: ScopedProductionGrant,
   ) => Promise<void>;
   admission?: "absent" | "allowed" | "denied";
+  selectionRequired?: boolean;
+  selected?: boolean;
 }) {
   const { t, date } = useLocale();
   const client = useMemo(() => new ScopedProductionClient(api), [api]);
@@ -144,7 +148,7 @@ export function GrantAction({
                   : admission === "denied"
                     ? "Scoped grant blocked"
                     : admission === "allowed"
-                      ? "Scoped grant active"
+                      ? selectionRequired ? "Scoped grant eligible" : "Scoped grant active"
                       : "Recorded grant active · current admission unverified"
                 : grant.state === "denied"
                   ? "Scoped grant denied"
@@ -158,6 +162,9 @@ export function GrantAction({
           </>
         )}
       </div>
+      {selectionRequired && <p>{t(selected === true ? "Selected channel publication"
+        : selected === false ? "This publication is not selected for the channel"
+        : "Channel menu selection is unavailable.")}</p>}
       {admission === "denied" && (
         <p>
           {t(
@@ -282,6 +289,9 @@ export default function ScopedProductionGrants({
   candidate,
   developer = false,
   operator = false,
+  selectionRequired = false,
+  selected,
+  onChanged,
 }: {
   api: JsonApi;
   tenant: string;
@@ -289,6 +299,9 @@ export default function ScopedProductionGrants({
   candidate?: { binding: string; publication: string; name: string };
   developer?: boolean;
   operator?: boolean;
+  selectionRequired?: boolean;
+  selected?: boolean;
+  onChanged?: () => Promise<void>;
 }) {
   const { t } = useLocale();
   const client = useMemo(() => new ScopedProductionClient(api), [api]);
@@ -389,6 +402,7 @@ export default function ScopedProductionGrants({
     } else {
       setRevision((value) => value + 1);
     }
+    await onChanged?.();
   };
   const target = candidate && {
     tenant_id: tenant,
@@ -440,6 +454,8 @@ export default function ScopedProductionGrants({
               disabled={!developer}
               changed={changed}
               admission={admission}
+              selectionRequired={selectionRequired}
+              selected={selected}
             />
           )}
           {candidate && !match && page.next_cursor && (

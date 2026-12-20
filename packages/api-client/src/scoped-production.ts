@@ -17,6 +17,13 @@ export interface ScopedActivationFeatures {
   meta_onboarding_configured?: true;
 }
 export type ScopedControlIdentity = ControlIdentity & ScopedActivationFeatures;
+export interface ProductionMenuSelection {
+  channel: "ussd" | "whatsapp";
+  binding_id: string;
+  publication_id: string;
+  service_key?: string;
+  provider_connection_id?: string;
+}
 
 const segment = (value: string) => encodeURIComponent(value);
 export class ScopedProductionClient {
@@ -30,6 +37,11 @@ export class ScopedProductionClient {
       admission: "absent" | "allowed" | "denied";
     }>(
       `${this.root(target.tenant_id, target.application_id)}/bindings/${segment(target.binding_id)}/publications/${segment(target.publication_id)}`,
+    );
+  }
+  menuSelections(tenant: string, app: string) {
+    return this.api.request<{items: ProductionMenuSelection[]}>(
+      this.root(tenant, app) + "/menu-selections",
     );
   }
   list(

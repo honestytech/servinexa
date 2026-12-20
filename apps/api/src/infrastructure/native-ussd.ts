@@ -297,6 +297,9 @@ export function createNativeUssd(options: {
         key,
         clock,
         grants: item.grants,
+        verifiedPhoneCapabilities: menuIntegrations(pinned, item.integrations)
+          .filter(integration => Object.values(integration.context_headers ?? {}).includes("verified_phone"))
+          .map(integration => integration.capability_digest),
         sensitiveInputs: menuSensitiveInputs(pinned, item.integrations),
         publication: () => publication(item),
         executor: (identity) => ({

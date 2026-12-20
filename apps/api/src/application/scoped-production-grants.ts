@@ -90,6 +90,7 @@ export interface ProductionGrantContext {
   /** Digest of authoritative country/sector/provider assets + revisions/market policy. */
   eligibility_digest: string;
   verification_expires_at: number;
+  channel_eligibility_expires_at?: number;
   tenant_suspended: boolean;
   application_active: boolean;
   publication_current: boolean;
@@ -103,6 +104,9 @@ export interface ProductionGrantContext {
   channel_restricted?: boolean;
 }
 export interface ScopedProductionGrantAuthority {
+  menuSelections?(
+    tenant: string, application: string, transaction: ScopedGrantTransaction,
+  ): Promise<ProductionMenuSelection[]>;
   /** Optional transaction-bound queue/projection invalidation on suspension or resume. */
   commitWorkspaceSuspension?(
     suspension: ProductionWorkspaceSuspension,
@@ -152,6 +156,13 @@ export interface ScopedProductionGrantAuthority {
     tenant: string,
     transaction: ScopedGrantTransaction,
   ): Promise<void>;
+}
+export interface ProductionMenuSelection {
+  channel: "ussd" | "whatsapp";
+  binding_id: string;
+  publication_id: string;
+  service_key?: string;
+  provider_connection_id?: string;
 }
 export interface ScopedProductionGrantQualification {
   enabled: boolean;
@@ -298,6 +309,9 @@ export class ScopedProductionGrantService {
         ? ["WORKSPACE_APPROVAL_REQUIRED"]
         : []),
       ...(context.tenant_suspended ? ["TENANT_SUSPENDED"] : []),
+      ...(context.channel_eligibility_expires_at !== undefined &&
+        (!Number.isFinite(context.channel_eligibility_expires_at) || context.channel_eligibility_expires_at <= now)
+        ? ["PRODUCTION_ELIGIBILITY_WINDOW_EXCEEDED"] : []),
       ...(!context.application_active ? ["APPLICATION_INACTIVE"] : []),
       ...(!context.publication_current ? ["PUBLICATION_CHANGED"] : []),
       ...(!context.provider_eligible ? ["PROVIDER_INELIGIBLE"] : []),
@@ -433,6 +447,9 @@ export class ScopedProductionGrantService {
         input.expires_at > context.verification_expires_at
       )
         blockers.push("WORKSPACE_APPROVAL_EXPIRES");
+      if (operation !== "revoke" && context.channel_eligibility_expires_at !== undefined &&
+        input.expires_at > context.channel_eligibility_expires_at)
+        blockers.push("PRODUCTION_ELIGIBILITY_WINDOW_EXCEEDED");
       const state =
         operation === "revoke"
           ? "revoked"
@@ -693,6 +710,14 @@ export class ScopedProductionGrantService {
     return this.repository.guard(target.tenant_id, async (tx) => {
       await this.actor(actor, target.tenant_id, tx, false, true);
       return tx.grant(target);
+    });
+  }
+  async menuSelections(actor: ControlIdentity, tenant: string, application: string) {
+    this.enabled();
+    if (!validId(tenant) || !validId(application)) fail(422, "INVALID_PRODUCTION_PAGE");
+    return this.repository.guard(tenant, async tx => {
+      await this.actor(actor, tenant, tx, false, true);
+      return {items: await this.authority.menuSelections?.(tenant, application, tx) ?? []};
     });
   }
   async list(

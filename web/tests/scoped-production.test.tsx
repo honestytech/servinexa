@@ -86,6 +86,14 @@ const policyDenialMessages = [
 afterEach(() => vi.unstubAllGlobals());
 
 describe("independent publication decisions", () => {
+  it("distinguishes an eligible grant from the publication selected for the channel", async () => {
+    const request = vi.fn(async () => ({grant: {...grant, state: "active"}, admission: "allowed"}));
+    render(<ScopedProductionGrants api={{request} as JsonApi}
+      tenant={grant.tenant_id} app={grant.application_id} candidate={candidate} selectionRequired selected={false} />);
+    expect(await screen.findByText("Scoped grant eligible")).toBeVisible();
+    expect(screen.getByText("This publication is not selected for the channel")).toBeVisible();
+    expect(screen.queryByText("Scoped grant active")).not.toBeInTheDocument();
+  });
   it.each([
     [
       "standing_rule",
@@ -540,9 +548,13 @@ describe("independent publication decisions", () => {
     expect(screen.queryByText("Connect Meta with Embedded Signup")).toBeNull();
   });
 
-  it("lets a read-only customer inspect an older bound publication when the latest is unbound without permitting mutations", async () => {
+  it.each([false, true])("lets a read-only customer inspect retained publications without mutations when selection inspection is unavailable (%s)", async unavailable => {
     const request = vi.fn(async (path: string, body?: unknown) => {
       if (body) throw new Error("Read-only fixture forbids writes");
+      if (path.endsWith("/menu-selections")) {
+        if (unavailable) throw new Error("Synthetic selection inspection unavailable");
+        return {items: []};
+      }
       if (path === "/connect/apps/owned-app/providers")
         return {
           items: [
@@ -611,7 +623,7 @@ describe("independent publication decisions", () => {
     expect(version).toHaveValue("unbound-latest-publication");
     fireEvent.change(provider, { target: { value: "owned-provider" } });
     expect(screen.queryByText("Scoped Production activation")).toBeNull();
-    expect(request.mock.calls.filter(([path])=>!path.endsWith("/commerce"))).toHaveLength(1);
+    expect(request.mock.calls.filter(([path])=>!path.endsWith("/commerce"))).toHaveLength(2);
     fireEvent.change(version, {
       target: { value: grant.publication_id },
     });
@@ -650,7 +662,7 @@ describe("independent publication decisions", () => {
     expect(save).toBeDisabled();
     fireEvent.click(save);
     expect(bindChannel).not.toHaveBeenCalled();
-    expect(request.mock.calls.filter(([path])=>!path.endsWith("/commerce"))).toHaveLength(2);
+    expect(request.mock.calls.filter(([path])=>!path.endsWith("/commerce"))).toHaveLength(3);
     expect(request.mock.calls.every(([, body]) => body === undefined)).toBe(
       true,
     );
@@ -660,7 +672,7 @@ describe("independent publication decisions", () => {
     expect(version).toBeDisabled();
     expect(screen.queryByText("Scoped Production activation")).toBeNull();
     expect(bindChannel).not.toHaveBeenCalled();
-    expect(request.mock.calls.filter(([path])=>!path.endsWith("/commerce"))).toHaveLength(2);
+    expect(request.mock.calls.filter(([path])=>!path.endsWith("/commerce"))).toHaveLength(4);
   });
 
   it("never silently retries an unconfirmed decision and preserves form edits when switching language", async () => {

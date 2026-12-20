@@ -3,6 +3,7 @@ import { expect, it, vi } from "vitest";
 import type { ControlClient } from "@servinexa/api-client";
 import type { ChannelBinding, StudioVersion } from "@servinexa/contracts";
 import CanonicalUssdPanel from "../components/canonical-ussd";
+import LanguageSwitcher from "../components/language-switcher";
 import { render } from "./render";
 
 const versions = [
@@ -196,7 +197,9 @@ it("finds an older USSD binding beyond the first page for rollback", async () =>
     });
   const request = vi
     .fn()
-    .mockResolvedValue({
+    .mockImplementation(async (path: string) => path.endsWith("/menu-selections") ? {
+      items: [{channel: "ussd", service_key: "779", binding_id: "latest-0", publication_id: versions[1]!.id}],
+    } : {
       grants: [],
       state_basis: "recorded",
       grant: null,
@@ -237,3 +240,33 @@ it("finds an older USSD binding beyond the first page for rollback", async () =>
     ).toBe(true),
   );
 });
+  it("initializes the selected channel head, preserves pending inputs across locale changes, and switches services", async () => {
+    const current = {...binding, id: "current-binding", version_id: versions[1]!.id};
+    const other = {...binding, id: "other-binding", service_key: "880"};
+    const bindings = vi.fn().mockResolvedValue({items: [binding, other, current]});
+    const request = vi.fn(async (path: string) => path.endsWith("/menu-selections") ? {
+      items: [
+        {channel: "ussd", service_key: "779", binding_id: current.id, publication_id: current.version_id},
+        {channel: "ussd", service_key: "880", binding_id: other.id, publication_id: other.version_id},
+      ],
+    } : {grant: null, admission: "absent"});
+    render(<><LanguageSwitcher /><CanonicalUssdPanel client={{bindings, request} as unknown as ControlClient}
+      appId="owned-app" versions={versions} publisher editable native scopedProduction tenant="owner" /></>);
+    const version = await screen.findByLabelText("USSD published version");
+    await waitFor(() => expect(version).toHaveValue(current.version_id));
+    fireEvent.change(version, {target: {value: binding.version_id}});
+    const reason = await screen.findByRole("textbox", {name: "Reason"});
+    fireEvent.change(reason, {target: {value: "Pending customer activation"}});
+    const expiry = screen.getByLabelText("Activation expiry", {selector: "input"});
+    fireEvent.change(expiry, {target: {value: "2026-12-21T12:00"}});
+    expect(await screen.findByText("This publication is not selected for the channel")).toBeVisible();
+    const service = screen.getByLabelText("Carrier service key");
+    fireEvent.click(screen.getByRole("button", {name: "Français — Passer l’interface en français"}));
+    expect(version).toHaveValue(binding.version_id);
+    expect(reason).toHaveValue("Pending customer activation");
+    expect(expiry).toHaveValue("2026-12-21T12:00");
+    expect(bindings).toHaveBeenCalledOnce();
+    fireEvent.change(service, {target: {value: "880"}});
+    await waitFor(() => expect(request.mock.calls.some(([path]) =>
+      path.includes("/bindings/other-binding/publications/original-version"))).toBe(true));
+  });

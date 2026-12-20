@@ -82,6 +82,18 @@ function fixture() {
   return { source, path, env, file };
 }
 describe("protected Meta workflow configuration", () => {
+  it("rejects explicit privacy policies that omit retained integration input sensitivity", () => {
+    const integration = {tenant_id: "owned", capability_digest: "a".repeat(64), sensitive_inputs: ["entry_value"],
+      egress: {origin: "https://business.example", addresses: ["8.8.8.8"]}};
+    const item = {...connection(), integrations: [integration]};
+    const parse = (privacy_inputs: unknown) => metaWorkflowConfiguration({schema_version: 1,
+      connections: [{...item, privacy_inputs}]});
+    expect(() => parse([])).toThrow();
+    expect(() => parse([{capability_digest: "b".repeat(64), fields: ["entry_value"]}])).toThrow();
+    expect(() => parse([{capability_digest: "a".repeat(64), fields: ["another_value"]}])).toThrow();
+    expect(parse([{capability_digest: "a".repeat(64), fields: ["entry_value"]}]).connections).toHaveLength(1);
+    expect(metaWorkflowConfiguration({schema_version: 1, connections: [item]}).connections).toHaveLength(1);
+  });
   it("requires a named merchant, public pins and an existing approved secret for optional checkout",()=>{
     const checkout={merchant_id:"owned-shop",origin:"https://merchant.example",addresses:["8.8.8.8"],
       path:"/commerce",checkout_origins:["https://pay.example"],secret_reference:"owned",secret_revision:"owned"};

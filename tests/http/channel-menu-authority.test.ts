@@ -34,6 +34,8 @@ describe("customer menu operation authority", () => {
     expect(menuIntegrations(menu, sensitive)).toEqual([]);
     expect(menuSensitiveInputs(menu, sensitive)).toEqual([{
       capability_digest: integrations[0]!.capability_digest, fields: ["pin"],
+    }, {
+      publication_digest: digest(JSON.parse(menu.version.definition)), fields: ["renamed-pin"],
     }]);
     expect(menuSensitiveInputs(menu, [])).toEqual([{
       publication_digest: digest(JSON.parse(menu.version.definition)),
@@ -78,5 +80,26 @@ describe("customer menu operation authority", () => {
     definition.nodes.read.authorization.permission = "payments.collect";
     menu.version.definition = canonicalJson(definition);
     expect(approvedMenuOperations(menu, integrations, grants)).toBe(false);
+    definition.nodes.read.authorization.permission = "business.read";
+    menu.version.definition = canonicalJson(definition);
+    const protectedCapability = {...capability,
+      inputs: {...capability.inputs, properties: {query: {type: "string", maxLength: 64}}, required: ["query"]},
+      outputs: {...capability.outputs, properties: {reply: {type: "string", maxLength: 64}}, required: ["reply"]}};
+    menu.version.capabilities = canonicalJson([protectedCapability]);
+    const protectedIntegrations = integrations.map(item => ({...item,
+      capability_digest: digest(protectedCapability), sensitive_inputs: ["query"]}));
+    expect(approvedMenuOperations(menu, protectedIntegrations, grants)).toBe(false);
+    definition.variables = {entry_value: {type: "string", sensitivity: "public", persistence: "conversation", max_length: 64}};
+    definition.nodes.read.inputs = {query: "entry_value"};
+    menu.version.definition = canonicalJson(definition);
+    expect(approvedMenuOperations(menu, protectedIntegrations, grants)).toBe(false);
+    definition.variables.entry_value.sensitivity = "sensitive";
+    menu.version.definition = canonicalJson(definition);
+    expect(approvedMenuOperations(menu, protectedIntegrations, grants)).toBe(true);
+    definition.nodes.read.outputs = {reply: "entry_value"};
+    menu.version.definition = canonicalJson(definition);
+    expect(menuSensitiveInputs(menu, integrations)).toEqual([{
+      publication_digest: digest(JSON.parse(menu.version.definition)), fields: ["entry_value"],
+    }]);
   });
 });

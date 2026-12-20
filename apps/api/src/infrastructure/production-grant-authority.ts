@@ -23,6 +23,40 @@ import { verifyProductionWorkspaceIndexes } from "./scoped-production-indexes.js
 const fail = (code: string): never => { throw new ControlRejected(409, code); };
 const clientFor = (transaction: unknown) => transaction as PoolClient;
 export class PostgresProductionGrantAuthority implements ScopedProductionGrantAuthority {
+  async menuSelections(tenant: string, application: string, tx: ScopedGrantTransaction) {
+    const client = clientFor(tx.authority);
+    if (!(await client.query("SELECT 1 FROM studio_applications WHERE tenant_id=$1 AND id=$2",
+      [tenant, application])).rows.length) throw new ControlRejected(404, "NOT_FOUND");
+    const items: import("../application/scoped-production-grants.js").ProductionMenuSelection[] = [];
+    if (this.options.nativeUssd) {
+      const heads = (await client.query(
+        "SELECT service_key,binding_id,publication_id FROM servinexa_ussd_menu_heads WHERE tenant_id=$1 AND application_id=$2",
+        [tenant, application],
+      )).rows;
+      for (const template of this.options.nativeUssd.connections.filter(item =>
+        item.tenant_id === tenant && item.application_id === application)) {
+        const head = heads.find(item => item.service_key === template.service_key);
+        items.push({channel: "ussd", service_key: template.service_key,
+          binding_id: head?.binding_id ?? template.binding_id,
+          publication_id: head?.publication_id ?? template.version_id});
+      }
+    }
+    const managed = this.options.managed ? (await client.query(
+      `SELECT connection_id,state,configuration FROM servinexa_managed_meta_bindings
+       WHERE app_slot=$1 AND tenant_id=$2 AND application_id=$3`,
+      [this.options.managed.configuration.app_slot, tenant, application],
+    )).rows : [];
+    for (const item of managed) if (item.state === "active")
+      items.push({channel: "whatsapp", provider_connection_id: item.connection_id,
+        binding_id: item.configuration.binding_id, publication_id: item.configuration.version_id});
+    for (const item of this.options.staticConnections.filter(item =>
+      item.tenant_id === tenant && item.application_id === application)) {
+      if (!managed.some(record => record.connection_id === item.provider_connection_id))
+        items.push({channel: "whatsapp", provider_connection_id: item.provider_connection_id,
+          binding_id: item.binding_id, publication_id: item.version_id});
+    }
+    return items;
+  }
   private async channelRestricted(publication: ChannelPublication, tx: ScopedGrantTransaction) {
     const control = (await clientFor(tx.authority).query(
       `SELECT restricted FROM servinexa_channel_controls
@@ -156,8 +190,9 @@ export class PostgresProductionGrantAuthority implements ScopedProductionGrantAu
       qualification.verification_revision === workspace.verification_revision &&
       qualification.verification_digest === workspace.verification_digest && qualification.approved_at <= now &&
       qualification.expires_at > now;
-    const approvedUntil = Math.min(window.expires_at, workspace.verification_expires_at,
-      qualification?.expires_at ?? fixed!.expires_at, provider.expires_at);
+    const channelUntil = Math.min(window.expires_at, fixed?.expires_at ?? Infinity,
+      qualification?.expires_at ?? Infinity, provider.expires_at);
+    const approvedUntil = Math.min(channelUntil, workspace.verification_expires_at);
     const assets = provider.assets;
     const expectedApp = fixed?.app_id ?? this.options.managed?.configuration.app_id;
     const credentials = (await client.query(
@@ -190,7 +225,8 @@ export class PostgresProductionGrantAuthority implements ScopedProductionGrantAu
         production: applicationEnvironment(application) === "production",
         workspace_verified: workspace.verified,
         verification_revision: workspace.verification_revision, verification_digest: workspace.verification_digest,
-        verification_expires_at: approvedUntil,
+        verification_expires_at: workspace.verification_expires_at,
+        channel_eligibility_expires_at: channelUntil,
         eligibility_digest: digest({
           workspace_profile: workspace.profile_digest, qualification: qualification ?? null,
           market: {id: marketId, scope: market, approval_ref: window.approval_ref,
@@ -269,12 +305,12 @@ export class PostgresProductionGrantAuthority implements ScopedProductionGrantAu
       qualification.verification_revision === workspace.verification_revision &&
       qualification.verification_digest === workspace.verification_digest &&
       qualification.approved_at <= now && qualification.expires_at > now;
-    const expiry = Math.min(workspace.verification_expires_at, window.expires_at,
-      template.expires_at, gateway.expires_at, provider.expires_at, qualification?.expires_at ?? template.expires_at);
+    const channelUntil = Math.min(window.expires_at, template.expires_at, gateway.expires_at,
+      provider.expires_at, qualification?.expires_at ?? Infinity);
     const owned = provider.provider === "ussd_xmlrpc" && provider.environment === "production" &&
       provider.provider_approved && credentials && provider.revision === gateway.provider_revision &&
       provider.assets.service_key === gateway.service_key && gateway.approved_at <= now &&
-      template.approved_at <= now && expiry > now;
+      template.approved_at <= now && Math.min(template.expires_at, gateway.expires_at, provider.expires_at) > now;
     let supported = true;
     try { productionPublication(publication); }
     catch (error) { if (error instanceof ControlRejected) supported = false; else throw error; }
@@ -289,7 +325,8 @@ export class PostgresProductionGrantAuthority implements ScopedProductionGrantAu
       market: template.eligibility, market_profile_id: template.market_id,
       production: applicationEnvironment(application) === "production",
       workspace_verified: workspace.verified, verification_revision: workspace.verification_revision,
-      verification_digest: workspace.verification_digest, verification_expires_at: expiry,
+      verification_digest: workspace.verification_digest, verification_expires_at: workspace.verification_expires_at,
+      channel_eligibility_expires_at: channelUntil,
       eligibility_digest: digest({ template, gateway, qualification: qualification ?? null,
         workspace_profile: workspace.profile_digest, provider: {
         revision: provider.revision, assets: provider.assets, approved: provider.provider_approved,
@@ -303,7 +340,7 @@ export class PostgresProductionGrantAuthority implements ScopedProductionGrantAu
         availabilityOf(application, publication.version.id).state !== "unpublished",
       publication_current: supported && !publication.binding.sandbox_test_routing &&
         approvedMenuOperations(publication, template.integrations, template.grants),
-      provider_eligible: owned, market_eligible: qualificationCurrent && expiry > now &&
+      provider_eligible: owned, market_eligible: qualificationCurrent && channelUntil > now &&
         template.eligibility.country === workspace.country,
       capability_free: capabilityFree, low_risk: capabilityFree,
       customer_owned: owned && approvedMenuOperations(publication, template.integrations, template.grants),

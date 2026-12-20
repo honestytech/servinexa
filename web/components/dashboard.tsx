@@ -232,6 +232,9 @@ export default function Dashboard({
   const setGeneric = (generic: boolean) =>
     editHistory.reset((current) => ({ ...current, generic }));
   const [controlVersions, setControlVersions] = useState<StudioVersion[]>([]);
+  const [controlHistoryError, setControlHistoryError] = useState("");
+  const [controlHistoryLoading, setControlHistoryLoading] = useState(false);
+  const controlHistoryAttempt = useRef(0);
   const [availabilityVersion, setAvailabilityVersion] = useState<{
     id: string;
     version?: number;
@@ -465,6 +468,9 @@ export default function Dashboard({
     setExperience(null);
     setGeneric(false);
     setControlVersions([]);
+    controlHistoryAttempt.current++;
+    setControlHistoryError("");
+    setControlHistoryLoading(false);
     setAvailabilityVersion(null);
     setOverview(null);
     setDrafts(null);
@@ -572,6 +578,26 @@ export default function Dashboard({
         null,
     );
   }
+  async function refreshControlHistory(client: Api, generation = session.current) {
+    if (!(client instanceof ControlWorkspace) || !client.application) return;
+    const attempt = ++controlHistoryAttempt.current;
+    setControlVersions([]);
+    setControlHistoryError("");
+    setControlHistoryLoading(true);
+    try {
+      const versions = await loadControlPages(offset => client.control.versions(client.application!, offset));
+      if (session.current === generation && controlHistoryAttempt.current === attempt)
+        setControlVersions(versions);
+    } catch (error) {
+      if (session.current === generation && controlHistoryAttempt.current === attempt) {
+        setControlVersions([]);
+        setControlHistoryError(errorMessage(error));
+      }
+    } finally {
+      if (session.current === generation && controlHistoryAttempt.current === attempt)
+        setControlHistoryLoading(false);
+    }
+  }
   async function refreshData(client: Api, generation = session.current) {
     setDataLoading(true);
     const fetchPart = async <T,>(name: string, setter: (data: T) => void) => {
@@ -592,19 +618,7 @@ export default function Dashboard({
     await Promise.all([
       ...(client instanceof ControlWorkspace && client.application
         ? [
-            loadControlPages((offset) =>
-              client.control.versions(client.application!, offset),
-            )
-              .then((value) => {
-                if (session.current === generation) setControlVersions(value);
-              })
-              .catch((error) => {
-                if (session.current === generation)
-                  setDataErrors((value) => ({
-                    ...value,
-                    versions: errorMessage(error),
-                  }));
-              }),
+            refreshControlHistory(client, generation),
           ]
         : []),
       fetchPart<Overview>("overview", (value) => {
@@ -737,6 +751,9 @@ export default function Dashboard({
     setExperience(null);
     setGeneric(false);
     setControlVersions([]);
+    controlHistoryAttempt.current++;
+    setControlHistoryError("");
+    setControlHistoryLoading(false);
     setAvailabilityVersion(null);
     setToken("");
     setError("");
@@ -2677,6 +2694,12 @@ export default function Dashboard({
                     </>
                   ) : (
                     <>
+                      {controlHistoryError && <MessageBar intent="error">
+                        {ui("Complete publication history is unavailable. Channel choices have been cleared.")}
+                        <Button disabled={controlHistoryLoading} onClick={() => void refreshControlHistory(api)}>
+                          {ui("Retry complete publication history")}
+                        </Button>
+                      </MessageBar>}
                       {production &&
                         (identity.native_whatsapp_configured === true ||
                           identity.native_meta_whatsapp_configured === true ||

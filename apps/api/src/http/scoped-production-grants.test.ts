@@ -312,6 +312,29 @@ function fixture(isCredential: (value: string) => boolean = () => false) {
     },
   };
 }
+it("reports channel expiry independently of still-valid workspace verification", async () => {
+  const f = fixture();
+  await f.rule();
+  f.context.channel_eligibility_expires_at = 3000;
+  const result = await f.service.change(developer, target, f.input(), "request");
+  expect(result.outcome).toBe("denied");
+  expect(result.blockers).toContain("PRODUCTION_ELIGIBILITY_WINDOW_EXCEEDED");
+  expect(result.blockers).not.toContain("WORKSPACE_APPROVAL_REQUIRED");
+  expect(result.blockers).not.toContain("WORKSPACE_APPROVAL_EXPIRES");
+});
+
+it("authenticates channel selection inspection before loading any other tenant's choices", async () => {
+  const f = fixture();
+  const selections = vi.fn(async () => [{channel: "ussd", binding_id: "current-binding",
+    publication_id: "current-publication", service_key: "779"}]);
+  Object.assign(f.authority, {menuSelections: selections});
+  expect((await f.service.menuSelections({...developer, role: "viewer"}, "tenant", "app")).items)
+    .toHaveLength(1);
+  await expect(f.service.menuSelections({...developer, tenant_id: "another"}, "tenant", "app"))
+    .rejects.toMatchObject({code: "FORBIDDEN"});
+  expect(selections).toHaveBeenCalledOnce();
+});
+
 const reasonMutations = [
   "request",
   "approve",

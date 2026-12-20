@@ -528,7 +528,7 @@ describe("owned PostgreSQL workspace market and managed Production integration",
     const privateTarget = {...target, binding_id: privateBinding.id, publication_id: privateVersion.id};
     expect((await grants.change(admin, privateTarget, {...input,
       request_id: randomBytes(16).toString("hex")})).outcome).toBe("active");
-    const privateFields = {...fields, SESSION_ID: "private-collect-session"};
+    const privateFields = {...fields, SESSION_ID: "private-collect-session", MOBILE_NUMBER: "000000079"};
     const collecting = await native.ussd.process(routing, privateFields);
     const privateValue = "synthetic-private-collect-value";
     await native.ussd.process(routing, {...privateFields, SEQUENCE: "1", USSD_BODY: privateValue});
@@ -725,7 +725,11 @@ describe("owned PostgreSQL workspace market and managed Production integration",
     const projection = await managed.connection(item.account);
     expect(projection).toMatchObject({integrations: [], privacy_inputs: [
       {capability_digest: "a".repeat(64), fields: ["pin"]},
+      {publication_digest: digest(JSON.parse(version.definition)), fields: ["entry_value"]},
     ]});
+    expect((await grants.menuSelections(admin, next.target.tenant_id, next.target.application_id)).items)
+      .toContainEqual({channel: "whatsapp", provider_connection_id: item.account.connectionId,
+        binding_id: binding.id, publication_id: version.id});
     ingress = new PostgresMetaWebhookIngress(fixture.pool, webhook, key, () => time,
       (client, source) => worker.enqueue(client, source), managed,
       (client, source, payload) => worker.protectIngress(client, source, payload));
@@ -1112,7 +1116,7 @@ describe("owned PostgreSQL workspace market and managed Production integration",
     expect(await assertAdmitted(first)).toBe("admitted");
     await expect(assertAdmitted(second)).rejects.toMatchObject({code: "PRODUCTION_NOT_ALLOWED"});
     const failed = await grant(second, {expires_at: now + 700});
-    expect(failed.json()).toMatchObject({outcome: "denied", blockers: ["WORKSPACE_APPROVAL_EXPIRES"]});
+    expect(failed.json()).toMatchObject({outcome: "denied", blockers: ["PRODUCTION_ELIGIBILITY_WINDOW_EXCEEDED"]});
     expect(await count("servinexa_production_scoped_grants")).toBe(2);
     expect(await count("servinexa_managed_meta_bindings")).toBe(1);
     expect((await grant(second, {expected_revision: 1})).json()).toMatchObject({outcome: "active", grant: {revision: 2}});
