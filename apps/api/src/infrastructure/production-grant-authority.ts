@@ -10,7 +10,7 @@ import type { ChannelPublication } from "../application/channels.js";
 import { availabilityOf } from "../application/application-lifecycle.js";
 import { ControlRejected } from "../application/control-policy.js";
 import { grantFor, productionPublication } from "../application/production.js";
-import { approvedMenuOperations, menuIntegrations, menuSensitiveInputs } from "../application/channel-menu-authority.js";
+import { approvedMenuOperations, menuIntegrations, menuSensitiveInputs, mergeMenuSensitiveInputs } from "../application/channel-menu-authority.js";
 import type { ProductionMarketWorkspace } from "../application/production-market.js";
 import type { ScopedGrantTransaction, ScopedProductionGrantAuthority } from "../application/scoped-production-grants.js";
 import type { ManagedMetaConfiguration } from "../config/managed-meta.js";
@@ -531,8 +531,8 @@ export class PostgresProductionGrantAuthority implements ScopedProductionGrantAu
       graph_addresses: source.fixed?.graph_addresses ?? managed.configuration.graph_addresses,
       locale: locale as "en" | "fr",
       integrations: menuIntegrations(source.publication, source.fixed?.integrations ?? []),
-      privacy_inputs: [...(source.fixed?.privacy_inputs ?? []),
-        ...menuSensitiveInputs(source.publication, source.fixed?.integrations ?? [])],
+      privacy_inputs: mergeMenuSensitiveInputs(source.fixed?.privacy_inputs ?? [],
+        menuSensitiveInputs(source.publication, source.fixed?.integrations ?? [])),
       grants: source.fixed?.grants ?? [], secrets: source.fixed?.secrets ?? [],
     }, revision);
   }

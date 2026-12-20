@@ -177,6 +177,21 @@ describe("owned PostgreSQL independent Production grants", () => {
       });
     } finally { await client.query("ROLLBACK"); client.release(); }
   });
+  it.each(["missing", "disabled", "function", "index"])("rejects an incompatible %s ownership guard with intact migration markers", async mode => {
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      if (mode === "missing") await client.query("DROP TRIGGER connect_channel_owner ON connect_bindings");
+      if (mode === "disabled") await client.query("ALTER TABLE connect_bindings DISABLE TRIGGER connect_channel_owner");
+      if (mode === "function") await client.query(`CREATE OR REPLACE FUNCTION connect_channel_owner_guard()
+        RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END; $$`);
+      if (mode === "index") await client.query(`DROP INDEX connect_binding_account_version;
+        CREATE INDEX connect_binding_account_version ON connect_bindings(version_id)`);
+      await expect(verifyScopedProductionGrantSchema(client)).rejects.toMatchObject({
+        code: "SCOPED_PRODUCTION_SCHEMA_NOT_QUALIFIED",
+      });
+    } finally { await client.query("ROLLBACK"); client.release(); }
+  });
   it("adds suspension schema without rewriting the existing immutable grant-schema digest", async () => {
     const upgradeSchema = schema + "_upgrade";
     await administration.query(`CREATE SCHEMA ${upgradeSchema}`);

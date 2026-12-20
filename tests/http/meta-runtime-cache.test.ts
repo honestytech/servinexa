@@ -47,6 +47,11 @@ it("isolates pending private-input capacity by binding while preserving it throu
     await runtime.runTurn({...cacheItem(0), expires_at: 1001}, "renewed", async () => undefined);
     expect(() => observed.stores[2]!.configure("same-binding", definition, [], "owner"))
       .toThrow(expect.objectContaining({code: "PRIVATE_INPUT_CAPACITY"}));
+    for (let id = 2; id <= 129; id++) await runtime.runTurn(cacheItem(id), String(id), async () => undefined);
+    expect(() => runtime.port.runtime!(cacheItem(0).binding_id)).toThrow();
+    await runtime.runTurn(cacheItem(0), "reconstructed", async () => undefined);
+    expect(() => observed.stores.at(-1)!.configure("retained-binding", definition, [], "owner"))
+      .toThrow(expect.objectContaining({code: "PRIVATE_INPUT_CAPACITY"}));
   } finally {
     release.forEach(done => done());
     observed.capture = false;
@@ -99,16 +104,14 @@ it("releases a borrowed runtime when static approval expires during asynchronous
   expect(() => runtime.port.runtime!(first.binding_id)).toThrow();
 });
 
-it.each(["live", "in-flight"])("pins %s WhatsApp conversations when the runtime cache fills", async mode => {
+it("pins in-flight WhatsApp work when the runtime cache fills without database liveness queries", async () => {
   const item = (id: number) => ({
     tenant_id: "owner", application_id: "a".repeat(32), provider_connection_id: "b".repeat(32),
     binding_id: id.toString(16).padStart(32, "0"), version_id: "c".repeat(32),
     integrations: [], grants: [], secrets: [], privacy_inputs: [],
   }) as unknown as MetaWorkflowConnection;
   const first = item(0);
-  const query = vi.fn(async (_sql: string, params: unknown[]) => ({
-    rows: mode === "live" && params[0] === first.binding_id ? [{live: 1}] : [],
-  }));
+  const query = vi.fn(async () => ({rows: []}));
   const runtime = createMetaWorkflowRuntime({
     pool: {query} as unknown as Pool, control: {} as ControlPlane, production: {} as ProductionService,
     configuration: {schema_version: 1, connections: []}, key: new Uint8Array(32).fill(17), clock: () => 100,
@@ -118,13 +121,13 @@ it.each(["live", "in-flight"])("pins %s WhatsApp conversations when the runtime 
   const wait = new Promise<void>(resolve => { release = resolve; });
   const held = runtime.runTurn(first, "first", async () => {
     started();
-    if (mode === "in-flight") await wait;
+    await wait;
   });
   await entered;
   try {
     for (let i = 1; i <= 128; i++) await runtime.runTurn(item(i), "next-" + i, async () => undefined);
     expect(() => runtime.port.runtime!(first.binding_id)).not.toThrow();
-    expect(query).toHaveBeenCalledWith(expect.stringContaining("connect_channel_sessions"), expect.any(Array));
+    expect(query).not.toHaveBeenCalled();
   } finally {
     release();
     await held;

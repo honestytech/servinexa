@@ -110,6 +110,7 @@ export async function verifyScopedProductionGrantSchema(
     FROM servinexa_production_global_standing_rules r
     CROSS JOIN servinexa_production_global_standing_rule_events e LIMIT 0`);
   await verifyProductionWorkspaceIndexes(pool);
+  await verifyChannelOwnership(pool);
   const index = (await pool.query(
     `SELECT i.indisvalid,i.indisready,i.indisunique,i.indnkeyatts,i.indnatts,am.amname,
       pg_get_expr(i.indpred,i.indrelid) predicate,
@@ -125,6 +126,54 @@ export async function verifyScopedProductionGrantSchema(
     index.expiry?.replace(/[\s()]/g, "") !== "document::jsonb->>'expires_at'::text::doubleprecision")
     throw new ControlRejected(503, "SCOPED_PRODUCTION_SCHEMA_NOT_QUALIFIED");
   await verifyMetaWorkflowInputAuthority(pool);
+}
+
+async function verifyChannelOwnership(pool: Pick<Pool, "query">) {
+  const guard = (await pool.query(`SELECT t.tgenabled,t.tgtype,t.tgnargs,t.tgattr::text attributes,
+    t.tgqual IS NULL unconditional,t.tgisinternal,p.proname,p.prosrc,p.prosecdef,p.pronargs,
+    p.prorettype='trigger'::regtype returns_trigger,l.lanname,p.pronamespace=c.relnamespace same_schema
+    FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid JOIN pg_proc p ON p.oid=t.tgfoid
+    JOIN pg_language l ON l.oid=p.prolang
+    WHERE t.tgrelid=to_regclass('connect_bindings') AND t.tgname='connect_channel_owner'`)).rows[0];
+  const expected = extensions().find(item => item.table === "servinexa_customer_channel_menu_metadata")!.source
+    .match(/CREATE FUNCTION connect_channel_owner_guard\(\)[\s\S]*?AS \$\$([\s\S]*?)\$\$;/)![1]!;
+  if (!guard || !["O", "A"].includes(guard.tgenabled) || guard.tgtype !== 23 || guard.tgnargs !== 0 ||
+    guard.attributes !== "" || !guard.unconditional || guard.tgisinternal || !guard.same_schema ||
+    guard.proname !== "connect_channel_owner_guard" || guard.prosecdef || guard.pronargs !== 0 ||
+    !guard.returns_trigger || guard.lanname !== "plpgsql" || schemaDigest(guard.prosrc) !== schemaDigest(expected))
+    throw new ControlRejected(503, "SCOPED_PRODUCTION_SCHEMA_NOT_QUALIFIED");
+  const normalize = (value: string) => value.replace(/[\s()]/g, "").toLowerCase();
+  const account = "document::jsonb->>'account_id'::text";
+  const mode = "document::jsonb->>'account_mode'::text";
+  const execution = "document::jsonb->>'execution_mode'::text";
+  const specifications = [
+    {name: "connect_binding_account", unique: true, keys: [account],
+      predicate: `${account} is not null and ${mode} is distinct from 'business_owned'::text`},
+    {name: "connect_binding_account_version", unique: true, keys: [account, "version_id"],
+      predicate: `${mode}='business_owned'::text`},
+    {name: "connect_binding_code", unique: true, keys: ["tenant_id", "service_key", "version_id"],
+      predicate: "service_key is not null"},
+    {name: "connect_binding_local_code", unique: true, keys: ["tenant_id", "service_key"],
+      predicate: `service_key is not null and ${execution} is distinct from 'production'::text`},
+    {name: "connect_binding_account_lookup", unique: false, keys: [account],
+      predicate: `${account} is not null`},
+  ];
+  const indexes = (await pool.query(`SELECT c.relname,i.indisvalid,i.indisready,i.indisunique,
+    i.indnkeyatts,i.indnatts,am.amname,pg_get_expr(i.indpred,i.indrelid) predicate,
+    ARRAY(SELECT pg_get_indexdef(i.indexrelid,n,true) FROM generate_series(1,i.indnkeyatts) n) keys
+    FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid JOIN pg_am am ON am.oid=c.relam
+    WHERE i.indrelid=to_regclass('connect_bindings') AND c.relname=ANY($1::text[])`,
+    [specifications.map(item => item.name)])).rows;
+  for (const specification of specifications) {
+    const index = indexes.find(item => item.relname === specification.name);
+    if (!index?.indisvalid || !index.indisready || index.indisunique !== specification.unique ||
+      index.amname !== "btree" || index.indnkeyatts !== specification.keys.length ||
+      index.indnatts !== specification.keys.length || typeof index.predicate !== "string" ||
+      normalize(index.predicate) !== normalize(specification.predicate) ||
+      index.keys?.length !== specification.keys.length ||
+      !specification.keys.every((key, offset) => normalize(index.keys[offset]) === normalize(key)))
+      throw new ControlRejected(503, "SCOPED_PRODUCTION_SCHEMA_NOT_QUALIFIED");
+  }
 }
 
 async function verifyGrantSchema(pool: Pick<Pool, "query">) {

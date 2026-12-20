@@ -131,6 +131,10 @@ export class NonRetainingJournalValues implements JournalValueProtection {
   ) {
     this.#persistent = new PrivateJournalValues(key);
   }
+  hasPrivateState() {
+    return [...this.#contexts.values()].some(context => context.references > 0) ||
+      [...this.#generations.values()].some(generation => generation.expires > this.clock());
+  }
   configure(
     cid: string,
     definition: ExperienceDefinition,

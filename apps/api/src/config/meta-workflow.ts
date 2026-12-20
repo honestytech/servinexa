@@ -12,7 +12,7 @@ import type { CustomerOwnedUssdConnection } from "./native-ussd.js";
 import { commercialMarketScope } from "./commercial-policy.js";
 import { EgressPolicy } from "../infrastructure/http-egress.js";
 import { metaCommerceConfiguration, type MetaCommerceConfiguration } from "../application/meta-commerce.js";
-import type { MenuSensitiveInput } from "../application/channel-menu-authority.js";
+import { maxMenuPrivacyFields, maxMenuPrivacyPolicies, type MenuSensitiveInput } from "../application/channel-menu-authority.js";
 
 export interface MetaWorkflowConnection extends Omit<
   CustomerOwnedUssdConnection,
@@ -122,13 +122,15 @@ export function metaWorkflowConfiguration(
       !Array.isArray(item.secrets) ||
       item.secrets.length > 64 ||
       (item.privacy_inputs !== undefined && (!Array.isArray(item.privacy_inputs) ||
-        item.privacy_inputs.length > 64 || item.privacy_inputs.some(input =>
+        item.privacy_inputs.length > maxMenuPrivacyPolicies ||
+        item.privacy_inputs.reduce((total, input) => total + (Array.isArray(input?.fields) ? input.fields.length : 0), 0) > maxMenuPrivacyFields ||
+        item.privacy_inputs.some(input =>
           !input || typeof input !== "object" || Array.isArray(input) ||
           Object.keys(input).some(key => !["capability_digest", "publication_digest", "fields"].includes(key)) ||
           ("capability_digest" in input) === ("publication_digest" in input) ||
           !/^[a-f0-9]{64}$(?![\s\S])/.test("capability_digest" in input
             ? input.capability_digest : input.publication_digest) ||
-          !Array.isArray(input.fields) || input.fields.length > ("capability_digest" in input ? 32 : 256) ||
+          !Array.isArray(input.fields) || input.fields.length > maxMenuPrivacyFields ||
           new Set(input.fields).size !== input.fields.length ||
           input.fields.some(field => typeof field !== "string" || !field.length || field.length > 256)))) ||
       bindings.has(item.binding_id) ||

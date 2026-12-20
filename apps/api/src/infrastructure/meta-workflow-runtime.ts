@@ -236,6 +236,7 @@ export function createMetaWorkflowRuntime(options: {
     fingerprint: string; runtime: NativeChannelRuntime; users: number; privateValues: NonRetainingJournalValues;
   };
   const runtimes = new Map<string, CachedRuntime>();
+  const retainedValues = new Map<string, NonRetainingJournalValues>();
   let reservation: Promise<unknown> = Promise.resolve();
   const runtimeFor = (item: MetaWorkflowConnection, borrow = false): Promise<CachedRuntime> => {
     const result = reservation.then(async () => {
@@ -247,15 +248,15 @@ export function createMetaWorkflowRuntime(options: {
       if (borrow) cached.users++;
       return cached;
     }
+    for (const [id, values] of retainedValues)
+      if (!values.hasPrivateState()) retainedValues.delete(id);
     if (!cached && runtimes.size >= 128) {
       for (const [id, retained] of runtimes) {
         if (retained.users) continue;
-        const live = (await pool.query(
-          `SELECT 1 FROM connect_channel_sessions WHERE binding_id=$1
-           AND (document::jsonb->>'expires_at')::double precision>$2
-           AND document::jsonb#>>'{last,interaction,type}' IS DISTINCT FROM 'end' LIMIT 1`, [id, clock()],
-        )).rows.length;
-        if (live || retained.users) continue;
+        if (retained.privateValues.hasPrivateState()) {
+          if (retainedValues.size >= 128 && !retainedValues.has(item.binding_id)) continue;
+          retainedValues.set(id, retained.privateValues);
+        }
         runtimes.delete(id);
         break;
       }
@@ -265,7 +266,7 @@ export function createMetaWorkflowRuntime(options: {
       const value = process.env[secret.environment];
       if (value) secretHash(value);
     }
-    const privateValues = cached?.privateValues ?? new NonRetainingJournalValues(key, clock);
+    const privateValues = cached?.privateValues ?? retainedValues.get(item.binding_id) ?? new NonRetainingJournalValues(key, clock);
     const runtime = new NativeChannelRuntime({
         channel: "whatsapp",
         journal: new PostgresInvocationJournal(pool),
@@ -294,6 +295,7 @@ export function createMetaWorkflowRuntime(options: {
           }),
         }),
       });
+    retainedValues.delete(item.binding_id);
     runtimes.delete(item.binding_id);
     const entry = cached ?? {fingerprint, runtime, users: 0, privateValues};
     entry.fingerprint = fingerprint;

@@ -10,6 +10,20 @@ export type MenuSensitiveInput = ({
   fields: string[];
 };
 
+// Retained template policies, integration policies and one publication policy.
+export const maxMenuPrivacyPolicies = 64 + 64 + 1;
+export const maxMenuPrivacyFields = 64 * 256 + 64 * 32 + 256;
+
+export function mergeMenuSensitiveInputs(...policies: readonly MenuSensitiveInput[][]): MenuSensitiveInput[] {
+  const merged = new Map<string, MenuSensitiveInput>();
+  for (const input of policies.flat()) {
+    const key = "capability_digest" in input ? "capability:" + input.capability_digest : "publication:" + input.publication_digest;
+    const previous = merged.get(key);
+    merged.set(key, {...input, fields: [...new Set([...(previous?.fields ?? []), ...input.fields])]});
+  }
+  return [...merged.values()];
+}
+
 export function hasUnsupportedSensitiveDefaults(definition: ReturnType<typeof parseExperience>): boolean {
   return Object.values(definition.variables).some(variable =>
     variable.sensitivity === "sensitive" && variable.default !== undefined && variable.default !== "");

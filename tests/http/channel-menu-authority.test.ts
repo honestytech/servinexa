@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { canonicalJson, digest } from "@servinexa/contracts";
 import type { ChannelPublication } from "../../apps/api/src/application/channels.js";
-import { approvedMenuOperations, menuIntegrations, menuSensitiveInputs } from "../../apps/api/src/application/channel-menu-authority.js";
+import { approvedMenuOperations, menuIntegrations, menuSensitiveInputs, mergeMenuSensitiveInputs } from "../../apps/api/src/application/channel-menu-authority.js";
 
 const capability = {
   id: "business.read", contract_version: "1.0",
@@ -22,6 +22,13 @@ const integrations = [{
 }];
 
 describe("customer menu operation authority", () => {
+  it("merges privacy policies by digest and retains the union of distinct fields", () => {
+    const capability_digest = "a".repeat(64), publication_digest = "b".repeat(64);
+    expect(mergeMenuSensitiveInputs([{capability_digest, fields: ["first", "shared"]}],
+      [{capability_digest, fields: ["shared", "second"]}, {publication_digest, fields: ["declared"]}])).toEqual([
+      {capability_digest, fields: ["first", "shared", "second"]}, {publication_digest, fields: ["declared"]},
+    ]);
+  });
   it.each([{value: "private default"}, {value: 0}, {value: false}, {value: []}])(
     "rejects unsupported sensitive default %j before activation", ({value}) => {
     const menu = publication([]);

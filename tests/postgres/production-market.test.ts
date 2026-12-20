@@ -340,7 +340,7 @@ describe("owned PostgreSQL workspace market and managed Production integration",
     worker = makeWorker(fixture.pool, production);
     return production;
   }
-  it("retires runtimes with completed unexpired receipts without deleting those receipts", async () => {
+  it.each(["end", "collect"])("retires reconstructible runtimes with %s unexpired sessions without deleting them", async interaction => {
     const item = await candidate();
     await fixture.pool.query(`INSERT INTO connect_bindings
       SELECT (jsonb_populate_record(NULL::connect_bindings, to_jsonb(b)||jsonb_build_object(
@@ -352,7 +352,7 @@ describe("owned PostgreSQL workspace market and managed Production integration",
     await fixture.pool.query(`INSERT INTO connect_channel_sessions
       SELECT id,id,application_id,tenant_id,$2 FROM connect_bindings
       WHERE application_id=$1 AND id IN (SELECT lpad(to_hex(i),32,'0') FROM generate_series(0,127) i)`,
-      [item.target.application_id, canonicalJson({expires_at: time + 604800, last: {interaction: {type: "end"}}})]);
+      [item.target.application_id, canonicalJson({expires_at: time + 604800, last: {interaction: {type: interaction}}})]);
     const cache = createMetaWorkflowRuntime({pool: fixture.pool, control: system.control, production: system.production,
       configuration: {schema_version: 1, connections: []}, key, clock: () => time});
     const connection = (id: number) => ({...staticConnection(item),
@@ -780,7 +780,10 @@ describe("owned PostgreSQL workspace market and managed Production integration",
         auth_location: "header", headers: {}, header_secrets: {}, query_params: {}, timeout_seconds: 5},
     }];
     const explicitPolicy = {publication_digest: digest(JSON.parse(item.publication.version.definition)), fields: ["policy_only"]};
-    connection.privacy_inputs = [explicitPolicy];
+    const policies = [explicitPolicy, ...Array.from({length: 63}, (_, id) => ({
+      publication_digest: (id + 1).toString(16).padStart(64, "0"), fields: ["retained_policy_" + id],
+    }))];
+    connection.privacy_inputs = policies;
     const catalog = config.commercialPolicies!.marketCatalog!.forAssignment!(
       {tenant_id: "default", application_id: item.target.application_id, environment: "production"}, "owned-market");
     makeStatic([connection], catalog, true, undefined, true);
@@ -798,7 +801,7 @@ describe("owned PostgreSQL workspace market and managed Production integration",
     await transaction(client => managed.registerRoute(client, item.account));
     expect((await grants.change(admin, item.target, {...input, expected_revision: 1,
       request_id: randomBytes(16).toString("hex")})).outcome).toBe("active");
-    expect(await managed.connection(item.account)).toMatchObject({privacy_inputs: [explicitPolicy]});
+    expect(await managed.connection(item.account)).toMatchObject({privacy_inputs: policies});
     ingress = new PostgresMetaWebhookIngress(fixture.pool, webhook, key, () => time,
       (client, source) => worker.enqueue(client, source), managed,
       (client, source, payload) => worker.protectIngress(client, source, payload));
@@ -849,7 +852,7 @@ describe("owned PostgreSQL workspace market and managed Production integration",
       request_id: randomBytes(16).toString("hex")})).outcome).toBe("active");
     const projection = await managed.connection(item.account);
     expect(projection).toMatchObject({integrations: [], privacy_inputs: [
-      explicitPolicy,
+      ...policies,
       {capability_digest: "a".repeat(64), fields: ["pin"]},
       {publication_digest: digest(JSON.parse(version.definition)), fields: ["entry_value"]},
     ]});
@@ -863,6 +866,12 @@ describe("owned PostgreSQL workspace market and managed Production integration",
     expect(await worker.runOnce()).toMatchObject({accepted: 1});
     const privateValue = "synthetic-private-managed-value";
     await receive(next, privateValue);
+    vi.spyOn(runtime, "runTurn").mockRejectedValueOnce(new ControlRejected(503, "META_WORKFLOW_RUNTIME_CAPACITY"));
+    expect(await worker.runOnce()).toMatchObject({accepted: 0});
+    expect((await fixture.pool.query(
+      "SELECT state,code FROM servinexa_meta_workflow_queue WHERE state='pending'",
+    )).rows).toEqual([{state: "pending", code: "META_WORKFLOW_RUNTIME_CAPACITY"}]);
+    time += 31;
     expect(await worker.runOnce()).toMatchObject({accepted: 1});
     expect(JSON.stringify((await fixture.pool.query(
       "SELECT state FROM runtime_conversations WHERE tenant_id='default'",
