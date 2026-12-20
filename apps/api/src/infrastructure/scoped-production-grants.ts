@@ -110,6 +110,7 @@ export async function verifyScopedProductionGrantSchema(
     FROM servinexa_production_global_standing_rules r
     CROSS JOIN servinexa_production_global_standing_rule_events e LIMIT 0`);
   await verifyProductionWorkspaceIndexes(pool);
+  await verifyChannelControlSchema(pool);
   await verifyChannelOwnership(pool);
   const index = (await pool.query(
     `SELECT i.indisvalid,i.indisready,i.indisunique,i.indnkeyatts,i.indnatts,am.amname,
@@ -126,6 +127,71 @@ export async function verifyScopedProductionGrantSchema(
     index.expiry?.replace(/[\s()]/g, "") !== "document::jsonb->>'expires_at'::text::doubleprecision")
     throw new ControlRejected(503, "SCOPED_PRODUCTION_SCHEMA_NOT_QUALIFIED");
   await verifyMetaWorkflowInputAuthority(pool);
+}
+
+async function verifyChannelControlSchema(pool: Pick<Pool, "query">) {
+  const scope = ["tenant_id:text:true", "application_id:text:true"];
+  const control = [...scope, "channel:text:true", "asset:text:true", "revision:integer:true",
+    "restricted:boolean:true", "decision_id:text:false"];
+  const decision = "FOREIGN KEY (decision_id) REFERENCES servinexa_production_activation_decisions(id) DEFERRABLE INITIALLY DEFERRED";
+  const specifications = [
+    {name: "servinexa_ussd_menu_heads", fields: [...scope, "service_key:text:true", "binding_id:text:true",
+      "publication_id:text:true", "channel_revision:integer:true"], constraints: [
+      "PRIMARY KEY (tenant_id,application_id,service_key)",
+      "CHECK (channel_revision>0)",
+      "FOREIGN KEY (tenant_id,application_id,binding_id,publication_id) REFERENCES servinexa_production_scoped_grants(tenant_id,application_id,binding_id,publication_id)",
+    ]},
+    {name: "servinexa_channel_controls", fields: control, constraints: [
+      "PRIMARY KEY (tenant_id,application_id,channel,asset)",
+      "CHECK (revision>0)",
+      "CHECK (channel=ANY(ARRAY['whatsapp'::text,'ussd'::text]))",
+      decision,
+      "FOREIGN KEY (tenant_id,application_id,channel,asset,revision) REFERENCES servinexa_channel_control_events(tenant_id,application_id,channel,asset,revision) DEFERRABLE INITIALLY DEFERRED",
+    ]},
+    {name: "servinexa_channel_control_events", fields: control, constraints: [
+      "PRIMARY KEY (tenant_id,application_id,channel,asset,revision)", "CHECK (revision>0)", decision,
+    ]},
+  ];
+  const names = specifications.map(item => item.name);
+  const tables = (await pool.query(`SELECT c.relname,c.relkind,
+    ARRAY(SELECT a.attname||':'||format_type(a.atttypid,a.atttypmod)||':'||a.attnotnull::text
+      FROM pg_attribute a WHERE a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped
+      ORDER BY a.attnum) fields
+    FROM pg_class c WHERE c.oid=ANY(ARRAY(SELECT to_regclass(name) FROM unnest($1::text[]) name))
+      AND c.relnamespace=(SELECT relnamespace FROM pg_class WHERE oid=to_regclass('servinexa_scoped_production_metadata'))`,
+    [names])).rows;
+  for (const specification of specifications) {
+    const table = tables.find(item => item.relname === specification.name);
+    if (!table || table.relkind !== "r" || JSON.stringify(table.fields) !== JSON.stringify(specification.fields))
+      throw new ControlRejected(503, "SCOPED_PRODUCTION_SCHEMA_NOT_QUALIFIED");
+  }
+  const constraints = (await pool.query(`SELECT c.conrelid::regclass::text relation,
+    c.convalidated,pg_get_constraintdef(c.oid) definition,
+    COALESCE((SELECT i.indisvalid AND i.indisready FROM pg_index i WHERE i.indexrelid=c.conindid),true) valid_index
+    FROM pg_constraint c WHERE c.conrelid=ANY($1::regclass[])`, [names])).rows;
+  const normalize = (value: string) => value.replace(/[\s()]/g, "");
+  for (const specification of specifications) {
+    const actual = constraints.filter(item => item.relation === specification.name);
+    if (actual.length !== specification.constraints.length ||
+      actual.some(item => !item.convalidated || !item.valid_index) ||
+      !specification.constraints.every(expected =>
+        actual.some(item => normalize(item.definition) === normalize(expected))))
+      throw new ControlRejected(503, "SCOPED_PRODUCTION_SCHEMA_NOT_QUALIFIED");
+  }
+  const guard = (await pool.query(`SELECT t.tgenabled,t.tgtype,t.tgnargs,t.tgattr::text attributes,
+    t.tgqual IS NULL unconditional,t.tgisinternal,p.proname,p.prosrc,p.prosecdef,p.pronargs,
+    p.prorettype='trigger'::regtype returns_trigger,l.lanname,p.pronamespace=c.relnamespace same_schema
+    FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid JOIN pg_proc p ON p.oid=t.tgfoid
+    JOIN pg_language l ON l.oid=p.prolang
+    WHERE t.tgrelid=to_regclass('servinexa_channel_control_events')
+      AND t.tgname='servinexa_channel_control_events_immutable'`)).rows[0];
+  const expected = readFileSync(new URL("../../migrations/0001_control_plane.sql", import.meta.url), "utf8")
+    .match(/CREATE FUNCTION studio_immutable_record\(\)[\s\S]*?AS \$\$([\s\S]*?)\$\$;/)![1]!;
+  if (!guard || !["O", "A"].includes(guard.tgenabled) || guard.tgtype !== 27 || guard.tgnargs !== 0 ||
+    guard.attributes !== "" || !guard.unconditional || guard.tgisinternal || !guard.same_schema ||
+    guard.proname !== "studio_immutable_record" || guard.prosecdef || guard.pronargs !== 0 ||
+    !guard.returns_trigger || guard.lanname !== "plpgsql" || schemaDigest(guard.prosrc) !== schemaDigest(expected))
+    throw new ControlRejected(503, "SCOPED_PRODUCTION_SCHEMA_NOT_QUALIFIED");
 }
 
 async function verifyChannelOwnership(pool: Pick<Pool, "query">) {

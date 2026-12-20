@@ -192,6 +192,48 @@ describe("owned PostgreSQL independent Production grants", () => {
       });
     } finally { await client.query("ROLLBACK"); client.release(); }
   });
+  it.each([
+    ["menu heads", "DROP TABLE servinexa_ussd_menu_heads"],
+    ["channel controls", "DROP TABLE servinexa_channel_controls"],
+    ["control events", "DROP TABLE servinexa_channel_control_events CASCADE"],
+    ["head identity", "ALTER TABLE servinexa_ussd_menu_heads DROP CONSTRAINT servinexa_ussd_menu_heads_pkey"],
+    ["head revision", "ALTER TABLE servinexa_ussd_menu_heads DROP CONSTRAINT servinexa_ussd_menu_heads_channel_revision_check"],
+    ["channel scope", "ALTER TABLE servinexa_channel_controls DROP CONSTRAINT servinexa_channel_controls_channel_check"],
+    ["event revision", "ALTER TABLE servinexa_channel_control_events DROP CONSTRAINT servinexa_channel_control_events_revision_check"],
+    ["nullable restriction", "ALTER TABLE servinexa_channel_controls ALTER COLUMN restricted DROP NOT NULL"],
+    ["missing audit trigger", "DROP TRIGGER servinexa_channel_control_events_immutable ON servinexa_channel_control_events"],
+    ["disabled audit trigger", "ALTER TABLE servinexa_channel_control_events DISABLE TRIGGER servinexa_channel_control_events_immutable"],
+    ["replaced audit guard", "CREATE OR REPLACE FUNCTION studio_immutable_record() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END; $$"],
+  ])("rejects %s schema drift with intact menu migration markers", async (_name, sql) => {
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query(sql);
+      await expect(verifyScopedProductionGrantSchema(client)).rejects.toMatchObject({
+        code: "SCOPED_PRODUCTION_SCHEMA_NOT_QUALIFIED",
+      });
+    } finally { await client.query("ROLLBACK"); client.release(); }
+  });
+  it.each([
+    ["servinexa_ussd_menu_heads", "servinexa_production_scoped_grants", "drop"],
+    ["servinexa_channel_controls", "servinexa_channel_control_events", "drop"],
+    ["servinexa_channel_control_events", "servinexa_production_activation_decisions", "drop"],
+    ["servinexa_channel_control_events", "servinexa_production_activation_decisions", "immediate"],
+  ])("requires the %s to %s foreign-key safeguard (%s)", async (table, reference, mode) => {
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      const constraint = (await client.query<{conname: string}>(
+        "SELECT conname FROM pg_constraint WHERE conrelid=to_regclass($1) AND confrelid=to_regclass($2)",
+        [table, reference],
+      )).rows[0]!.conname.replace(/"/g, '""');
+      await client.query(`ALTER TABLE ${table} ${mode === "drop" ? "DROP" : "ALTER"} CONSTRAINT "${constraint}"` +
+        (mode === "immediate" ? " NOT DEFERRABLE" : ""));
+      await expect(verifyScopedProductionGrantSchema(client)).rejects.toMatchObject({
+        code: "SCOPED_PRODUCTION_SCHEMA_NOT_QUALIFIED",
+      });
+    } finally { await client.query("ROLLBACK"); client.release(); }
+  });
   it("adds suspension schema without rewriting the existing immutable grant-schema digest", async () => {
     const upgradeSchema = schema + "_upgrade";
     await administration.query(`CREATE SCHEMA ${upgradeSchema}`);
