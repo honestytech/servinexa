@@ -106,6 +106,13 @@ These are illustrative settings, not provider approval or a live configuration.
 The selected policy is shown before initiation. Requests bind the displayed
 policy (`fee_mode: "ADD"` is required for customer-paid fees); a policy change
 after display is rejected before creating a fence or calling a provider.
+The native MAKUTA collection JSON omits `feeMode` and does not request a provider
+fee-mode override. Servinexa's internal `fee_mode`, customer confirmation,
+and independent validation of returned fee mode and amounts remain unchanged.
+Native MAKUTA collection JSON always includes `email`: the entered value when
+supplied, or `""` when omitted. Existing Visa CNP email validation is unchanged;
+no email address is inferred or invented. The signed wire amount is a lossless
+JSON number, not a quoted decimal string.
 The distinct `PAYMENT_FEE_POLICY_CHANGED` response refreshes Studio settings
 without clearing edits or resending. Updated fees require a new confirmation;
 if refreshing fails, initiation stays blocked until a successful settings retry.

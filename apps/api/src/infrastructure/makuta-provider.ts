@@ -215,8 +215,7 @@ export class MakutaProvider implements PaymentProvider {
         ),
         thirdPartyReference: reference,
         reason: input.reason,
-        ...(input.email === undefined ? {} : { email: input.email }),
-        feeMode: this.#connection.fee_mode ?? "DEDUCT",
+        email: input.email ?? "",
       };
       const body = Buffer.from(JSON.stringify(payload));
       const prepared = { body: Buffer.from(body) };
