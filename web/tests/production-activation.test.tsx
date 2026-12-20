@@ -1061,6 +1061,47 @@ describe("production activation controls", () => {
     ).toBeDisabled();
     expect(bindChannel).not.toHaveBeenCalled();
   });
+  it("keeps Web Chat binding disabled when a later binding page fails despite website status success", async () => {
+    const bindChannel = vi.fn();
+    const client = {
+      bindings: vi.fn(async (_app: string, offset = 0) => {
+        if (offset) throw new Error("Later page failed");
+        return {
+          items: Array.from({ length: 50 }, (_, id) => ({
+            id: String(id),
+            channel: "whatsapp",
+          })),
+          total: 51,
+        };
+      }),
+      bindChannel,
+      sandboxTestRouting: vi.fn(async () => ({
+        available: false,
+        bindings: [],
+        versions: [],
+        application_id: null,
+      })),
+      request: vi.fn(async (path) =>
+        path.endsWith("/website-chat")
+          ? { configured: false, bindings: [] }
+          : { ...inactive, configured: true },
+      ),
+    } as unknown as ControlClient;
+    render(
+      <CanonicalChannelsPanel
+        client={client}
+        appId="synthetic"
+        versions={[{ id: grant.version_id, version: 1 }] as StudioVersion[]}
+        publisher
+      />,
+    );
+    await screen.findByText("The control plane is unavailable.");
+    await screen.findByRole("heading", { name: "Production Web Chat" });
+    expect(
+      screen.getByRole("button", { name: "Bind production Web Chat" }),
+    ).toBeDisabled();
+    expect(bindChannel).not.toHaveBeenCalled();
+  });
   it("does not expose production chat for an ungranted publication or switch to mock bindings", async () => {
     const client = {
       sandboxTestRouting: vi.fn(async () => ({

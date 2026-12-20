@@ -3,7 +3,7 @@ import { SelectedRuntimeCache } from "../../apps/api/src/infrastructure/selected
 
 it("retains selected runtimes and private state needed by live sessions", async () => {
   let retired = false;
-  const cache = new SelectedRuntimeCache<object>(2, async () => retired);
+  const cache = new SelectedRuntimeCache<object>(2, async ids => retired ? ids : []);
   const state = {privateInput: "synthetic transient input"};
   cache.select("first-service", "first");
   cache.select("second-service", "second");
@@ -20,7 +20,7 @@ it("retains selected runtimes and private state needed by live sessions", async 
 });
 
 it("cannot evict an in-flight runtime even after its menu is replaced", async () => {
-  const cache = new SelectedRuntimeCache<object>(1, async () => true);
+  const cache = new SelectedRuntimeCache<object>(1, async ids => ids);
   let started!: () => void, finish!: () => void;
   const ready = new Promise<void>(resolve => { started = resolve; });
   const held = new Promise<void>(resolve => { finish = resolve; });
@@ -36,7 +36,7 @@ it("cannot evict an in-flight runtime even after its menu is replaced", async ()
 });
 
 it("refreshes cache hits and retires the least recently used safe entry", async () => {
-  const cache = new SelectedRuntimeCache<object>(2, async () => true);
+  const cache = new SelectedRuntimeCache<object>(2, async ids => ids);
   const retained = {};
   await cache.use("first", () => retained, async () => undefined);
   await cache.use("second", () => ({}), async () => undefined);
@@ -51,10 +51,11 @@ it("admits and pins a cache hit while a miss waits for its retirement query", as
   const started = new Promise<void>(resolve => { querying = resolve; });
   const retirement = new Promise<void>(resolve => { allowRetirement = resolve; });
   const held = new Promise<void>(resolve => { finishHit = resolve; });
-  const cache = new SelectedRuntimeCache<object>(2, async id => {
-    if (id === "first") { querying(); await retirement; }
-    return true;
+  const cache = new SelectedRuntimeCache<object>(2, async ids => {
+    if (ids.includes("first")) { querying(); await retirement; }
+    return ids;
   });
+
   const state = {privateInput: "synthetic retained conversation"};
   await cache.use("first", () => state, async () => undefined);
   await cache.use("second", () => ({}), async () => undefined);
@@ -74,4 +75,17 @@ it("admits and pins a cache hit while a miss waits for its retirement query", as
     finishHit();
     await Promise.allSettled([miss, hit]);
   }
+});
+
+it("checks all idle runtime candidates in one bounded batch on capacity denial", async () => {
+  const batches: string[][] = [];
+  const cache = new SelectedRuntimeCache<object>(256, async ids => {
+    batches.push([...ids]);
+    return [];
+  });
+  for (let i = 0; i < 256; i++) await cache.use(String(i), () => ({}), async () => undefined);
+  await expect(cache.use("next", () => ({}), async () => undefined))
+    .rejects.toMatchObject({code: "NATIVE_USSD_RUNTIME_CAPACITY"});
+  expect(batches).toHaveLength(1);
+  expect(batches[0]).toHaveLength(256);
 });

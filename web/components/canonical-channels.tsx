@@ -24,7 +24,7 @@ export default function CanonicalChannelsPanel({
 }: {
   client: ControlClient;
   appId: string;
-  versions: StudioVersion[];
+  versions: Pick<StudioVersion, "id" | "version">[];
   publisher: boolean;
 }) {
   const { t } = useLocale();
@@ -33,6 +33,7 @@ export default function CanonicalChannelsPanel({
   const [error, setError] = useState(false),
     [busy, setBusy] = useState(false);
   const [production, setProduction] = useState<ProductionStatus | null>(null);
+  const [bindingsLoaded, setBindingsLoaded] = useState(false);
   const transport = useMemo<WebChatTransport>(
     () => ({
       start: (binding, id, locale) => client.startChat(binding, id, locale),
@@ -47,13 +48,19 @@ export default function CanonicalChannelsPanel({
     setBinding(null);
     setProduction(null);
     setError(false);
+    setBindingsLoaded(false);
     void Promise.all([
-      loadControlPages((offset) => client.bindings(appId, offset)),
+      loadControlPages((offset, cursor) =>
+        cursor
+          ? client.bindings(appId, offset, cursor)
+          : client.bindings(appId, offset),
+      ),
       client.request<ProductionStatus>("/platform/production"),
     ])
       .then(([result, status]) => {
         if (active) {
           setProduction(status);
+          setBindingsLoaded(true);
           setBinding(
             result.find(
               (item) =>
@@ -113,7 +120,7 @@ export default function CanonicalChannelsPanel({
         </Label>
         <Select
           id={"chat-version-" + appId}
-          disabled={busy || !!binding || !publisher}
+          disabled={busy || !bindingsLoaded || !!binding || !publisher}
           value={version || versions[0]?.id || ""}
           onChange={(event) => setVersion(event.target.value)}
         >
@@ -137,7 +144,12 @@ export default function CanonicalChannelsPanel({
         <Button
           icon={<Link2 />}
           disabled={
-            busy || !production || !publisher || !versions.length || !!binding
+            busy ||
+            !bindingsLoaded ||
+            !production ||
+            !publisher ||
+            !versions.length ||
+            !!binding
           }
           onClick={() => {
             setBusy(true);

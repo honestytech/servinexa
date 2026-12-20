@@ -189,6 +189,16 @@ describe("authorized canonical control plane on actual PostgreSQL", () => {
     expect(older).toMatchObject({total: 4, items: [
       {version_id: versions[0]!.id}, {version_id: versions[0]!.id},
     ]});
+    const firstPage = (await request(`/connect/apps/${app}/bindings?limit=2`)).json();
+    expect(typeof firstPage.next_cursor).toBe("string");
+    const cursorPage = (await request(`/connect/apps/${app}/bindings?offset=2&limit=2&cursor=${firstPage.next_cursor}`)).json();
+    expect(cursorPage.items).toEqual(older.items);
+    expect((await request(`/connect/apps/${app}/bindings?cursor=invalid`)).statusCode).toBe(422);
+    const summaries = (await request(`/studio/apps/${app}/versions?summary=true`)).json();
+    expect(summaries.items).toEqual([
+      {id: versions[1]!.id, version: 2}, {id: versions[0]!.id, version: 1},
+    ]);
+    expect(JSON.stringify(summaries)).not.toContain("definition");
     const updated = "f".repeat(30) + "02";
     await s.pool.query(
       "UPDATE connect_bindings SET document=jsonb_set(document::jsonb,'{version_id}',to_jsonb($2::text))::text WHERE id=$1",

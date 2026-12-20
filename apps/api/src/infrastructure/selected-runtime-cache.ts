@@ -6,7 +6,7 @@ export class SelectedRuntimeCache<T> {
   private tail: Promise<unknown> = Promise.resolve();
   constructor(
     private readonly capacity: number,
-    private readonly canRetire: (id: string) => Promise<boolean>,
+    private readonly canRetire: (ids: readonly string[]) => Promise<readonly string[]>,
   ) {}
   select(scope: string, id: string) {
     this.selections.set(scope, id);
@@ -25,9 +25,13 @@ export class SelectedRuntimeCache<T> {
         let reserved = this.entries.get(id);
         if (!reserved) {
           if (this.entries.size >= this.capacity) {
+            const selected = new Set(this.selections.values());
+            const idle = [...this.entries].filter(([candidate, retained]) =>
+              !retained.users && !selected.has(candidate)).map(([candidate]) => candidate);
+            const safe = new Set(idle.length ? await this.canRetire(idle) : []);
             for (const [candidate, retained] of this.entries) {
               if (retained.users || [...this.selections.values()].includes(candidate) ||
-                !await this.canRetire(candidate)) continue;
+                !safe.has(candidate)) continue;
               if (retained.users || [...this.selections.values()].includes(candidate)) continue;
               this.entries.delete(candidate);
               break;

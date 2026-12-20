@@ -69,6 +69,7 @@ export interface ControlRepository {
     kind: K,
     offset: number,
     limit: number,
+    options?: {cursor?: string; summary?: boolean},
   ): Promise<Page<Workspace[K][number]>>;
   application(
     tenant: string,
@@ -207,8 +208,9 @@ export class ControlPlane {
   }
   collection<K extends ControlCollection>(
     actor: ControlIdentity, appId: string, kind: K, offset: number, limit: number,
+    options?: {cursor?: string; summary?: boolean},
   ) {
-    return this.options.repository.collection(requireRole(actor), appId, kind, offset, limit);
+    return this.options.repository.collection(requireRole(actor), appId, kind, offset, limit, options);
   }
   workspace<T>(
     actor: ControlIdentity,

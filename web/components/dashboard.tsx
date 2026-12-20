@@ -231,10 +231,11 @@ export default function Dashboard({
     editHistory.reset((current) => ({ ...current, experience }));
   const setGeneric = (generic: boolean) =>
     editHistory.reset((current) => ({ ...current, generic }));
-  const [controlVersions, setControlVersions] = useState<StudioVersion[]>([]);
+  const [controlVersions, setControlVersions] = useState<Pick<StudioVersion, "id" | "version">[]>([]);
   const [controlHistoryError, setControlHistoryError] = useState("");
   const [controlHistoryLoading, setControlHistoryLoading] = useState(false);
   const controlHistoryAttempt = useRef(0);
+  const controlHistorySignature = useRef("");
   const [availabilityVersion, setAvailabilityVersion] = useState<{
     id: string;
     version?: number;
@@ -461,6 +462,7 @@ export default function Dashboard({
     setMobileOpen(false);
   }
   function resetWorkspace() {
+    controlHistorySignature.current = "";
     clearWorkspaceRecovery();
     setRecordTotals({});
     setLoadedDraft(null);
@@ -585,7 +587,7 @@ export default function Dashboard({
     setControlHistoryError("");
     setControlHistoryLoading(true);
     try {
-      const versions = await loadControlPages(offset => client.control.versions(client.application!, offset));
+      const versions = await loadControlPages(offset => client.control.versionSummaries(client.application!, offset));
       if (session.current === generation && controlHistoryAttempt.current === attempt)
         setControlVersions(versions);
     } catch (error) {
@@ -616,11 +618,6 @@ export default function Dashboard({
       }
     };
     await Promise.all([
-      ...(client instanceof ControlWorkspace && client.application
-        ? [
-            refreshControlHistory(client, generation),
-          ]
-        : []),
       fetchPart<Overview>("overview", (value) => {
         setOverview(value);
         setLiveVersion(value.published_version);
@@ -632,6 +629,13 @@ export default function Dashboard({
       fetchPart<RecordPage<Version>>("versions", (value) => {
         setVersions(value.items);
         setRecordTotals((prev) => ({ ...prev, versions: value.total }));
+        if (client instanceof ControlWorkspace && client.application) {
+          const signature = client.application + ":" + value.total + ":" + (value.items[0]?.version ?? "");
+          if (controlHistorySignature.current !== signature) {
+            controlHistorySignature.current = signature;
+            void refreshControlHistory(client, generation);
+          }
+        }
       }),
       fetchPart<RecordPage<Audit>>("audit", (value) => {
         setAudit(value.items);
@@ -740,6 +744,7 @@ export default function Dashboard({
     if (generation === session.current) clearSession();
   }
   function clearSession(preserveWorkingCopy = false) {
+    controlHistorySignature.current = "";
     if (!preserveWorkingCopy) clearWorkspaceRecovery();
     requestedApplication.current = "";
     setRecordTotals({});

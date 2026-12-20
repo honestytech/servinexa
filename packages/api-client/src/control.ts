@@ -436,6 +436,11 @@ export class ControlClient {
       `/studio/apps/${app}/versions?offset=${offset}`,
     );
   }
+  versionSummaries(app: string, offset = 0) {
+    return this.request<Page<{id: string; version: number}>>(
+      `/studio/apps/${app}/versions?summary=true&offset=${offset}`,
+    );
+  }
   availability(app: string, version_id?: string) {
     return this.request<ApplicationAvailability>(
       `/studio/apps/${app}/availability${version_id ? "?version_id=" + encodeURIComponent(version_id) : ""}`,
@@ -611,9 +616,10 @@ export class ControlClient {
   usage(app: string) {
     return this.request<ChannelUsage>(`/studio/apps/${app}/usage`);
   }
-  bindings(app: string, offset = 0) {
+  bindings(app: string, offset = 0, cursor?: string) {
     return this.request<Page<ChannelBinding>>(
-      `/connect/apps/${app}/bindings${offset ? "?offset=" + offset : ""}`,
+      `/connect/apps/${app}/bindings${cursor ? "?offset=" + offset + "&cursor=" + encodeURIComponent(cursor)
+        : offset ? "?offset=" + offset : ""}`,
     );
   }
   sandboxTestRouting(app: string) {

@@ -77,6 +77,7 @@ export class PostgresControlRepository implements ControlRepository {
   }
   collection<K extends ControlCollection>(
     tenant: string, appId: string, kind: K, offset: number, limit: number,
+    options: {cursor?: string; summary?: boolean} = {},
   ) {
     return this.#db.transaction(async tx => {
       const application = (await tx.select({id: schema.studioApplications.id})
@@ -89,14 +90,37 @@ export class PostgresControlRepository implements ControlRepository {
       const where = eq(table.application_id, appId);
       const total = (await tx.select({total: sql<number>`count(*)::int`})
         .from(table).where(where))[0]!.total;
+      if (kind === "bindings") {
+        let cursor: {version: number; id: string} | undefined;
+        if (options.cursor) {
+          try {
+            cursor = JSON.parse(Buffer.from(options.cursor, "base64url").toString("utf8"));
+            if (!cursor || !Number.isSafeInteger(cursor.version) || cursor.version < 0 ||
+              typeof cursor.id !== "string" || !/^[a-f0-9]{32}$/.test(cursor.id))
+              throw new Error("Invalid cursor");
+          } catch { throw new ControlRejected(422, "INVALID_PAGINATION"); }
+        }
+        const bindings = schema.connectBindings, versions = schema.studioVersions;
+        const rows = await tx.select({document: bindings.document, version: versions.version, id: bindings.id})
+          .from(versions).innerJoin(bindings, and(
+            eq(bindings.application_id, versions.application_id),
+            sql`${versions.id}=COALESCE(${bindings.document}::jsonb->>'version_id',${bindings.version_id})`,
+          )).where(and(eq(bindings.application_id, appId), cursor
+            ? sql`(${versions.version},${bindings.id})<(${cursor.version},${cursor.id})` : undefined))
+          .orderBy(desc(versions.version), desc(bindings.id)).offset(cursor ? 0 : offset).limit(limit);
+        const last = rows.at(-1);
+        return {items: rows.map(row => decode<Workspace[K][number]>(row.document)), total, offset, limit,
+          ...(last && rows.length === limit && offset + rows.length < total ? {
+            next_cursor: Buffer.from(JSON.stringify({version: last.version, id: last.id})).toString("base64url"),
+          } : {}),
+        };
+      }
       const order = kind === "versions" ? desc(schema.studioVersions.version)
         : kind === "drafts" || kind === "audit" ? sql`(${table.document}::jsonb->>'created_at')::double precision DESC`
         : kind === "integrations" ? sql`(${table.document}::jsonb->>'revision')::integer DESC`
-        : kind === "bindings" ? sql`(SELECT binding_version.version FROM studio_versions binding_version
-            WHERE binding_version.application_id=${table.application_id}
-              AND binding_version.id=COALESCE(${table.document}::jsonb->>'version_id',${schema.connectBindings.version_id})) DESC NULLS LAST`
         : desc(table.id);
-      const rows = await tx.select({document: table.document}).from(table).where(where)
+      const rows = await tx.select({document: kind === "versions" && options.summary
+        ? sql<string>`json_build_object('id',${table.id},'version',${schema.studioVersions.version})::text` : table.document}).from(table).where(where)
         .orderBy(...(kind === "versions" ? [order] : [order, desc(table.id)])).offset(offset).limit(limit);
       return {items: rows.map(row => decode<Workspace[K][number]>(row.document)), total, offset, limit};
     }, {isolationLevel: "repeatable read", accessMode: "read only"});

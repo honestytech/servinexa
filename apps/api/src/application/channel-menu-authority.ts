@@ -1,4 +1,4 @@
-import { digest, parseCapability, parseExperience, parseJson } from "@servinexa/contracts";
+import { canonicalJson, digest, parseCapability, parseExperience, parseJson } from "@servinexa/contracts";
 import type { ChannelPublication } from "./channels.js";
 import type { CapabilityGrant } from "./authorization.js";
 
@@ -79,6 +79,7 @@ export function approvedMenuOperations(
   }[],
   grants: readonly CapabilityGrant[] = [],
   retainedInputs: readonly MenuSensitiveInput[] = [],
+  approvedDefinitions: readonly ReturnType<typeof parseExperience>[] = [],
 ): boolean {
   const source = parseJson(publication.version.capabilities);
   if (!Array.isArray(source)) return false;
@@ -113,7 +114,13 @@ export function approvedMenuOperations(
   return nodes.every(node => {
     if (node.type === "collect" && protectedFields.size &&
       definition.variables[node.variable]?.sensitivity !== "sensitive")
-      return !protectedFields.has(node.variable) && publicMappings.get(node.variable) === true;
+      return !protectedFields.has(node.variable) && (publicMappings.get(node.variable) === true ||
+        approvedDefinitions.some(previous => Object.entries(definition.nodes).some(([id, candidate]) => {
+          const approved = previous.nodes[id];
+          return candidate === node && approved?.type === "collect" && approved.variable === node.variable &&
+            previous.variables[node.variable]?.sensitivity === "public" &&
+            canonicalJson(previous.variables[node.variable]) === canonicalJson(definition.variables[node.variable]);
+        })));
     if (node.type !== "action") return true;
     const ref = definition.capability_refs[node.capability];
     const capability = ref && capabilities.find(item => item.id === ref.id && item.contract_version === ref.version);

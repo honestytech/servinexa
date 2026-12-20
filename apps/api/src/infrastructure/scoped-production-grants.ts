@@ -70,6 +70,10 @@ const extensions = () => [
     source: readFileSync(new URL("../../migrations/scoped-production/0009_meta_runtime_cache.sql", import.meta.url), "utf8"),
   },
   {
+    table: "servinexa_binding_history_metadata",
+    source: readFileSync(new URL("../../migrations/scoped-production/0010_binding_history.sql", import.meta.url), "utf8"),
+  },
+  {
     table: "servinexa_production_suspension_metadata",
     source: suspensionMigration(),
   },
@@ -112,6 +116,22 @@ export async function verifyScopedProductionGrantSchema(
   await verifyProductionWorkspaceIndexes(pool);
   await verifyChannelControlSchema(pool);
   await verifyChannelOwnership(pool);
+  const history = (await pool.query(
+    `SELECT i.indisvalid,i.indisready,i.indisunique,i.indnkeyatts,i.indnatts,am.amname,
+      pg_get_expr(i.indpred,i.indrelid) predicate,
+      pg_get_indexdef(i.indexrelid,1,true) application,
+      pg_get_indexdef(i.indexrelid,2,true) publication,
+      pg_get_indexdef(i.indexrelid,3,true) identity
+     FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid JOIN pg_am am ON am.oid=c.relam
+     WHERE i.indrelid=to_regclass('connect_bindings')
+       AND i.indexrelid=to_regclass('connect_binding_publication_history')`,
+  )).rows[0];
+  const normalizeHistory = (value: string | undefined) => value?.replace(/[\s()]/g, "");
+  if (!history?.indisvalid || !history.indisready || history.indisunique || history.amname !== "btree" ||
+    history.indnkeyatts !== 3 || history.indnatts !== 3 || history.predicate !== null ||
+    history.application !== "application_id" || history.identity !== "id" ||
+    normalizeHistory(history.publication) !== "COALESCEdocument::jsonb->>'version_id'::text,version_id::text")
+    throw new ControlRejected(503, "SCOPED_PRODUCTION_SCHEMA_NOT_QUALIFIED");
   const index = (await pool.query(
     `SELECT i.indisvalid,i.indisready,i.indisunique,i.indnkeyatts,i.indnatts,am.amname,
       pg_get_expr(i.indpred,i.indrelid) predicate,

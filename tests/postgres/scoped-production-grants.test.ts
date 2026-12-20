@@ -177,6 +177,19 @@ describe("owned PostgreSQL independent Production grants", () => {
       });
     } finally { await client.query("ROLLBACK"); client.release(); }
   });
+  it("qualifies the additive publication-history index and rejects drift without rewriting retained metadata", async () => {
+    const source = readFileSync("apps/api/migrations/scoped-production/0010_binding_history.sql", "utf8");
+    expect((await pool.query("SELECT digest FROM servinexa_binding_history_metadata")).rows)
+      .toEqual([{digest: createHash("sha256").update(source).digest("hex")}]);
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("DROP INDEX connect_binding_publication_history");
+      await expect(verifyScopedProductionGrantSchema(client)).rejects.toMatchObject({code: "SCOPED_PRODUCTION_SCHEMA_NOT_QUALIFIED"});
+      await client.query("CREATE INDEX connect_binding_publication_history ON connect_bindings(application_id,version_id,id)");
+      await expect(verifyScopedProductionGrantSchema(client)).rejects.toMatchObject({code: "SCOPED_PRODUCTION_SCHEMA_NOT_QUALIFIED"});
+    } finally { await client.query("ROLLBACK"); client.release(); }
+  });
   it.each(["missing", "disabled", "function", "index"])("rejects an incompatible %s ownership guard with intact migration markers", async mode => {
     const client = await pool.connect();
     try {

@@ -263,9 +263,15 @@ export class PostgresProductionGrantAuthority implements ScopedProductionGrantAu
           "capability_digest" in item || liveDigests.has(item.publication_digest));
       }
     }
+    const approvedVersions = [...new Set([fixed?.version_id, previous?.version_id].filter((id): id is string => !!id))];
+    const approvedDefinitions = approvedVersions.length ? (await client.query<{document: string}>(
+      "SELECT document FROM studio_versions WHERE application_id=$1 AND id=ANY($2::text[])",
+      [target.application_id, approvedVersions],
+    )).rows.map(row => parseExperience(parseJson(JSON.parse(row.document).definition))) : [];
     const operationsApproved = approvedMenuOperations(publication, fixed?.integrations ?? [], fixed?.grants ?? [],
       mergeMenuSensitiveInputs(staticInputs, previousInputs).filter(input =>
-        !("publication_digest" in input) || input.publication_digest !== digest(parseJson(publication.version.definition))));
+        !("publication_digest" in input) || input.publication_digest !== digest(parseJson(publication.version.definition))),
+      approvedDefinitions);
     const privacyInputs = mergeMenuSensitiveInputs(staticInputs, previousInputs,
       menuSensitiveInputs(publication, fixed?.integrations ?? []));
     return {

@@ -287,12 +287,15 @@ export function createNativeUssd(options: {
   const store = new PostgresUssdStore(pool, clock, options.meter);
   const runtimes = new SelectedRuntimeCache<NativeChannelRuntime>(
     Math.max(256, connections.length),
-    async (binding) => !(await pool.query(
-      `SELECT 1 FROM connect_ussd_sessions WHERE binding_id=$1
+    async (bindings) => {
+      const live = new Set((await pool.query<{binding_id: string}>(
+      `SELECT DISTINCT binding_id FROM connect_ussd_sessions WHERE binding_id=ANY($1::text[])
        AND document::jsonb->>'ended'='false'
-       AND (document::jsonb->>'started_at')::double precision>$2 LIMIT 1`,
-      [binding, clock() - 3600],
-    )).rows.length,
+       AND (document::jsonb->>'started_at')::double precision>$2`,
+      [bindings, clock() - 3600],
+      )).rows.map(row => row.binding_id));
+      return bindings.filter(binding => !live.has(binding));
+    },
   );
   const runtime: StudioRuntime = {
     run: async () => {

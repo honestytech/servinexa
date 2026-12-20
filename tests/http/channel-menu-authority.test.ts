@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canonicalJson, digest } from "@servinexa/contracts";
+import { canonicalJson, digest, parseExperience } from "@servinexa/contracts";
 import { validateChannelPresentation, type ChannelPublication } from "../../apps/api/src/application/channels.js";
 import { approvedMenuOperations, menuIntegrations, menuSensitiveInputs, mergeMenuSensitiveInputs } from "../../apps/api/src/application/channel-menu-authority.js";
 import { renderUssd } from "../../apps/api/src/application/ussd.js";
@@ -23,6 +23,28 @@ const integrations = [{
 }];
 
 describe("customer menu operation authority", () => {
+  it("preserves previously approved public collects while rejecting renamed or weakened mappings", () => {
+    const menu = publication([]);
+    const definition = JSON.parse(menu.version.definition);
+    definition.entry = "collect";
+    definition.variables = {
+      contact: {type: "string", max_length: 64, sensitivity: "public", persistence: "conversation"},
+      private_value: {type: "string", max_length: 64, sensitivity: "sensitive", persistence: "conversation"},
+    };
+    definition.nodes.collect = {type: "collect", message: "end", variable: "contact", next: "end"};
+    const previous = parseExperience(definition);
+    const policy = [{publication_digest: digest(definition), fields: ["private_value"]}];
+    definition.messages.end = "Updated end message";
+    menu.version.definition = canonicalJson(definition);
+    expect(approvedMenuOperations(menu, [], [], policy, [previous])).toBe(true);
+    definition.variables.contact.max_length = 128;
+    menu.version.definition = canonicalJson(definition);
+    expect(approvedMenuOperations(menu, [], [], policy, [previous])).toBe(false);
+    definition.variables.renamed = definition.variables.contact;
+    definition.nodes.collect.variable = "renamed";
+    menu.version.definition = canonicalJson(definition);
+    expect(approvedMenuOperations(menu, [], [], policy, [previous])).toBe(false);
+  });
   it.each(["pin", "renamed_input"])("rejects a public %s collect under retained PIN privacy even without actions", variable => {
     const menu = publication([]);
     const definition = JSON.parse(menu.version.definition);

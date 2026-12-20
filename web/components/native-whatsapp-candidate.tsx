@@ -1,7 +1,11 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { ScopedProductionClient, type ControlClient, type ProductionMenuSelection } from "@servinexa/api-client";
+import {
+  ScopedProductionClient,
+  type ControlClient,
+  type ProductionMenuSelection,
+} from "@servinexa/api-client";
 import type {
   ChannelBinding,
   ProviderConnection,
@@ -29,7 +33,7 @@ export default function NativeWhatsAppCandidate({
 }: {
   client: ControlClient;
   appId: string;
-  versions: StudioVersion[];
+  versions: Pick<StudioVersion, "id" | "version">[];
   publisher: boolean;
   providerKind?: "twilio" | "meta_cloud";
   tenant?: string;
@@ -48,13 +52,21 @@ export default function NativeWhatsAppCandidate({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
   const [connectionRevision, setConnectionRevision] = useState(0);
-  const [selections, setSelections] = useState<ProductionMenuSelection[] | null>(null);
+  const [selections, setSelections] = useState<
+    ProductionMenuSelection[] | null
+  >(null);
   async function refreshSelections() {
     if (!canInspectScopedGrants || !tenant) return;
     try {
-      const result = await new ScopedProductionClient(client).menuSelections(tenant, appId);
+      const result = await new ScopedProductionClient(client).menuSelections(
+        tenant,
+        appId,
+      );
       setSelections(result.items ?? []);
-    } catch { setSelections(null); setError(true); }
+    } catch {
+      setSelections(null);
+      setError(true);
+    }
   }
   useEffect(() => {
     let active = true;
@@ -68,11 +80,19 @@ export default function NativeWhatsAppCandidate({
       client.request<{ items: ProviderConnection[] }>(
         `/connect/apps/${appId}/providers`,
       ),
-      loadControlPages((offset) => client.bindings(appId, offset)),
-      canInspectScopedGrants ? new ScopedProductionClient(client).menuSelections(tenant!, appId).catch(() => {
-        if (active) setError(true);
-        return {items: null};
-      }) : Promise.resolve({items: []}),
+      loadControlPages((offset, cursor) =>
+        cursor
+          ? client.bindings(appId, offset, cursor)
+          : client.bindings(appId, offset),
+      ),
+      canInspectScopedGrants
+        ? new ScopedProductionClient(client)
+            .menuSelections(tenant!, appId)
+            .catch(() => {
+              if (active) setError(true);
+              return { items: null };
+            })
+        : Promise.resolve({ items: [] }),
     ])
       .then(([providers, saved, current]) => {
         if (!active) return;
@@ -95,7 +115,9 @@ export default function NativeWhatsAppCandidate({
         );
         const selections = Array.isArray(current.items) ? current.items : [];
         setSelections(Array.isArray(current.items) ? selections : null);
-        const selection = selections.find(item => item.channel === "whatsapp");
+        const selection = selections.find(
+          (item) => item.channel === "whatsapp",
+        );
         if (selection) {
           setProvider(selection.provider_connection_id!);
           setVersion(selection.publication_id);
@@ -134,8 +156,8 @@ export default function NativeWhatsAppCandidate({
   }, [client, appId, connectionRevision]);
   const selected = provider || connections[0]?.id || "";
   const selectedVersion = version || versions[0]?.id || "";
-  const candidateAvailable = historyAvailable &&
-    versions.some(item => item.id === selectedVersion);
+  const candidateAvailable =
+    historyAvailable && versions.some((item) => item.id === selectedVersion);
   const candidateEditable = publisher && candidateAvailable;
   const existing = bindings.find(
     (item) =>
@@ -206,8 +228,15 @@ export default function NativeWhatsAppCandidate({
               disabled={busy || (!publisher && !meta)}
               onChange={(event) => {
                 setProvider(event.target.value);
-                setVersion(selections?.find(item => item.channel === "whatsapp" &&
-                  item.provider_connection_id === event.target.value)?.publication_id ?? versions[0]?.id ?? "");
+                setVersion(
+                  selections?.find(
+                    (item) =>
+                      item.channel === "whatsapp" &&
+                      item.provider_connection_id === event.target.value,
+                  )?.publication_id ??
+                    versions[0]?.id ??
+                    "",
+                );
               }}
             >
               {!connections.length && (
@@ -257,7 +286,11 @@ export default function NativeWhatsAppCandidate({
         <Button
           className="primary"
           disabled={
-            busy || !candidateEditable || !selected || !versions.length || !!existing
+            busy ||
+            !candidateEditable ||
+            !selected ||
+            !versions.length ||
+            !!existing
           }
           onClick={() => {
             setBusy(true);
@@ -318,8 +351,16 @@ export default function NativeWhatsAppCandidate({
           developer={publisher}
           actionsAvailable={candidateAvailable}
           selectionRequired
-          selected={selections === null ? undefined : selections.some(item =>
-            item.channel === "whatsapp" && item.binding_id === existing.id && item.publication_id === existing.version_id)}
+          selected={
+            selections === null
+              ? undefined
+              : selections.some(
+                  (item) =>
+                    item.channel === "whatsapp" &&
+                    item.binding_id === existing.id &&
+                    item.publication_id === existing.version_id,
+                )
+          }
           onChanged={refreshSelections}
           candidate={{
             binding: existing.id,

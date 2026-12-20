@@ -598,8 +598,14 @@ export async function registerControlPlane(
         `${root}/${module}/apps/:appId/${kind}`,
         { schema: { params: params() } },
         async (request) => {
-          const { offset, limit } = pagination(request);
-          return control.collection(actor(request), ids(request).appId, kind, offset, limit);
+          const { offset, limit } = pagination(request, ["cursor", "summary"]);
+          const query = request.query as {cursor?: string; summary?: string};
+          if ((query.cursor !== undefined && (kind !== "bindings" || !query.cursor || query.cursor.length > 160)) ||
+            (query.summary !== undefined && (kind !== "versions" || query.summary !== "true")))
+            throw new ControlRejected(422, "INVALID_PAGINATION");
+          return control.collection(actor(request), ids(request).appId, kind, offset, limit, {
+            ...(query.cursor === undefined ? {} : {cursor: query.cursor}), summary: query.summary === "true",
+          });
         },
       );
     }

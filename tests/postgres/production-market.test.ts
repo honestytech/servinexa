@@ -448,6 +448,17 @@ describe("owned PostgreSQL workspace market and managed Production integration",
     const originalFields = {SEQUENCE: "0", END_OF_SESSION: "FALSE", LANGUAGE: "ENG",
       SESSION_ID: "owned-original-session", SERVICE_KEY: "779", USSD_BODY: "", MOBILE_NUMBER: "000000079"};
     const firstSession = await native.ussd.process(original.id, originalFields);
+    const legacyFields = {...originalFields, SESSION_ID: "owned-legacy-adoption"};
+    const legacySession = await native.ussd.process(original.id, legacyFields);
+    await fixture.pool.query(
+      "UPDATE connect_ussd_sessions SET document=(document::jsonb-'channel_revision')::text WHERE id=$1",
+      [legacySession.id],
+    );
+    await expect(native.ussd.process(original.id, {...legacyFields, SEQUENCE: "1", USSD_BODY: "1"}))
+      .resolves.toMatchObject({response: {END_OF_SESSION: "TRUE"}});
+    expect(JSON.parse((await fixture.pool.query(
+      "SELECT document FROM connect_ussd_sessions WHERE id=$1", [legacySession.id],
+    )).rows[0].document)).toMatchObject({channel_revision: 1});
     const appDocument = (await fixture.pool.query(
       "SELECT document FROM studio_applications WHERE id=$1", [target.application_id],
     )).rows[0].document;
@@ -797,6 +808,45 @@ describe("owned PostgreSQL workspace market and managed Production integration",
     )).rows.map(row => retainedJournalFallback(new PrivateJournalValues(key), row.id, "state", row.state)));
     expect(state).toContain("synthetic-public-contact");
     expect(state).not.toContain("synthetic-mixed-private-value");
+    time += 1;
+    await receive(next, "START", "15550000999");
+    expect(await worker.runOnce()).toMatchObject({accepted: 1});
+    const edited = structuredClone(mixed);
+    edited.messages.end = "Edited mixed menu end";
+    const editedDraft = await fixture.control.saveDraft(seed, first.target.application_id, {
+      definition: canonicalJson(edited), capabilities: "[]", canvas: {positions: {}, names: {}},
+      title: "Mixed privacy edit", base_version: version.version,
+    });
+    const editedVersion = await fixture.control.publish(seed, first.target.application_id, editedDraft.id, editedDraft.revision);
+    const editedBinding = await channels.bind(admin, first.target.application_id, {
+      channel: "whatsapp", account_id: first.account.connectionId, version_id: editedVersion.id, name: "Mixed privacy edit",
+    });
+    const successor = {...next, target: {...next.target, binding_id: editedBinding.id, publication_id: editedVersion.id},
+      publication: {...next.publication, binding: editedBinding, version: editedVersion}};
+    expect((await grant(successor)).json()).toMatchObject({outcome: "active"});
+    time += 1;
+    await receive(successor, "START", "15550000888");
+    expect(await worker.runOnce()).toMatchObject({accepted: 1});
+  });
+  it("retains authenticated status callbacks after the managed menu is revoked", async () => {
+    expect((await qualification()).statusCode).toBe(200);
+    const item = await candidate();
+    expect((await grant(item)).json()).toMatchObject({outcome: "active"});
+    ingress = new PostgresMetaWebhookIngress(fixture.pool, webhook, key, () => time,
+      (client, source) => worker.enqueue(client, source), managed,
+      (client, source, payload) => worker.protectIngress(client, source, payload));
+    expect((await grant(item, {expected_revision: 1}, "revoke")).json()).toMatchObject({outcome: "revoked"});
+    expect(await managed.hasBinding(item.account)).toBe(true);
+    expect(await managed.connection(item.account)).toBeUndefined();
+    const bytes = metaWebhookBody([item.account], {id: "wamid.previous-send", status: "delivered"});
+    await ingress.receive(metaWebhookSignature(webhook, bytes), bytes);
+    const stored = (await fixture.pool.query(
+      "SELECT payload,event_key FROM servinexa_meta_webhook_inbox WHERE connection_id=$1", [item.account.connectionId],
+    )).rows[0];
+    const payload = new MetaProtection(key).open<string>("webhook-ingress.payload.v1:" +
+      canonicalJson([webhook.appSlot, "default", item.target.application_id, item.account.connectionId, stored.event_key]), stored.payload);
+    expect(payload).toContain("delivered");
+    expect(payload).not.toContain("protected_input_dropped");
   });
   it.each([false, true])("preserves static takeover fences and Graph pins, rejecting unsupported commerce=%s", async commerce => {
     expect((await rule()).statusCode).toBe(200);

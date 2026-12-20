@@ -455,6 +455,8 @@ export class CanonicalUssd {
             );
           return { id, response: previous.response };
         }
+        if (this.options.production && session.channel_revision === undefined && publication.channel_revision === 1)
+          session.channel_revision = 1;
         if (this.options.production && session.channel_revision !== publication.channel_revision)
           throw new UssdFault(409, "Publication changed; start a new session");
         if (sequence !== session.last_sequence + 1)

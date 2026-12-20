@@ -99,6 +99,7 @@ export class MetaWorkflowWorker {
   }
   /** Run before the ingress' durable seal and first INSERT (including its WAL). */
   async protectIngress(client: PoolClient, source: AcceptedMetaWebhookEvent, payload: string) {
+    if (source.event.kind === "status") return payload;
     const account = source.event.account;
     const superseded = await this.options.managed?.hasBinding?.({
       tenantId: account.tenantId, applicationId: account.applicationId, connectionId: account.connectionId,
@@ -119,7 +120,6 @@ export class MetaWorkflowWorker {
       quarantine: true,
     });
     if (source.event.kind === "unsupported" || !item) return dropped();
-    if (source.event.kind === "status") return payload;
     if (item.provider_revision !== account.revision ||
       source.receivedAt < item.approved_at || source.receivedAt >= item.expires_at)
       return dropped();
