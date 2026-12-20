@@ -361,6 +361,22 @@ function mutateReason(
   );
 }
 describe("scoped Production grants", () => {
+  it("keeps independent owner grants admitted when compatible rules are added, while enforcing their restrictions", async () => {
+    const f = fixture();
+    f.context.customer_owned = true;
+    await f.service.change(developer, target, f.input());
+    await f.rule();
+    expect(await f.admission()).toBe("allowed");
+    await f.service.change(developer, target, f.input("owner-under-rule", 1));
+    await f.rule(1);
+    expect(await f.admission()).toBe("allowed");
+    const key = canonicalJson({profileId: f.context.market_profile_id, market: f.context.market});
+    const current = f.repository.globalRules.get(key)!;
+    f.repository.globalRules.set(key, {...current, state: "revoked"});
+    expect(await f.admission()).toBe("denied");
+    f.repository.globalRules.set(key, {...current, max_grant_seconds: 1});
+    expect(await f.admission()).toBe("denied");
+  });
   it.each(["whatsapp", "ussd"])("lets the verified %s owner activate successive menu versions without an operator rule", async channel => {
     const f = fixture();
     f.context.market.channel = channel;

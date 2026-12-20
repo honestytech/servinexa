@@ -24,7 +24,8 @@ export class PostgresUssdStore implements UssdSessionStore {
         `SELECT b.document binding, v.document version, a.id application_id FROM connect_bindings b
        JOIN studio_applications a ON a.id=b.application_id
        JOIN studio_versions v ON v.id=b.version_id AND v.application_id=a.id
-       WHERE b.tenant_id=$1 AND a.tenant_id=$1 AND b.service_key=$2 AND a.document::jsonb->>'status'='active'`,
+       WHERE b.tenant_id=$1 AND a.tenant_id=$1 AND b.service_key=$2 AND a.document::jsonb->>'status'='active'
+         AND b.document::jsonb->>'local_active'='true' AND b.document::jsonb->>'enabled'='false'`,
         [tenant, code],
       )
     ).rows[0] as

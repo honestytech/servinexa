@@ -142,6 +142,7 @@ export interface ScopedProductionGrantAuthority {
   context(
     target: ScopedProductionTarget,
     transaction: ScopedGrantTransaction,
+    changing?: boolean,
   ): Promise<ProductionGrantContext>;
   /** Lock workspace/suspension/verification authority through callback completion,
    * including when no scoped grant exists and the caller uses legacy fallback.
@@ -272,8 +273,9 @@ export class ScopedProductionGrantService {
   private async context(
     target: ScopedProductionTarget,
     tx: ScopedGrantTransaction,
+    changing = false,
   ) {
-    const context = await this.authority.context(target, tx);
+    const context = await this.authority.context(target, tx, changing);
     if (
       !same(context.target, target) ||
       !validMarket(context.market) ||
@@ -379,7 +381,7 @@ export class ScopedProductionGrantService {
         await tx.appendDecision(requestDigest, decision);
         return decision;
       }
-      const context = await this.context(target, tx);
+      const context = await this.context(target, tx, true);
       const blockers =
         operation === "revoke" ? [] : this.blockers(context, now);
       if (operation === "request" && context.customer_owned && context.channel_restricted)
@@ -449,7 +451,7 @@ export class ScopedProductionGrantService {
         authorization: operation === "request"
           ? context.customer_owned ? "channel_owner" : "standing_rule"
           : "operator",
-        ...(operation === "request" && state === "active" && context.customer_owned && context.next_channel_revision
+        ...(state === "active" && context.next_channel_revision
           ? {channel_revision: context.next_channel_revision}
           : current?.channel_revision ? {channel_revision: current.channel_revision} : {}),
         rule_revision: rule?.revision ?? null,
@@ -785,24 +787,28 @@ export class ScopedProductionGrantService {
         context.market,
       );
       const rule = await tx.rule(target.tenant_id, context.market);
+      const dependsOnGlobalRule = grant.authorization !== "channel_owner";
+      const dependsOnWorkspaceRule = grant.authorization !== "channel_owner";
       if (
         (grant.authorization === "channel_owner"
           ? !context.customer_owned
           : !context.capability_free || !context.low_risk) ||
         (grant.authorization === "channel_owner" && grant.expires_at - grant.updated_at > 30 * 86400) ||
-        ((grant.authorization !== "channel_owner" || globalRule || grant.global_rule_revision !== null) && (
-        !globalRule ||
+        (dependsOnGlobalRule && !globalRule) ||
+        (globalRule && (
         globalRule.state !== "approved" ||
         globalRule.expires_at <= now ||
         globalRule.market_profile_id !== context.market_profile_id ||
         !same(globalRule.market, context.market) ||
-        globalRule.revision !== grant.global_rule_revision ||
-        grant.expires_at > globalRule.expires_at)) ||
-        (rule?.revision ?? null) !== grant.rule_revision ||
+        (dependsOnGlobalRule && globalRule.revision !== grant.global_rule_revision) ||
+        grant.expires_at > globalRule.expires_at ||
+        grant.expires_at - grant.updated_at > globalRule.max_grant_seconds)) ||
+        (dependsOnWorkspaceRule && (rule?.revision ?? null) !== grant.rule_revision) ||
         (rule &&
           (rule.state !== "approved" ||
             rule.expires_at <= now ||
-            grant.expires_at > rule.expires_at))
+            grant.expires_at > rule.expires_at ||
+            grant.expires_at - grant.updated_at > rule.max_grant_seconds))
       )
         return "denied";
     }

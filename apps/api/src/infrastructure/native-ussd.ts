@@ -38,6 +38,8 @@ import type { CommercialMarketPolicyCatalog } from "../application/commercial-ma
 import { NativeChannelRuntime } from "./native-channel-runtime.js";
 import { nativeChannelContext } from "./native-channel-context.js";
 import type { VerifiedChannelIdentity } from "../application/channel-execution.js";
+import { menuIntegrations } from "../application/channel-menu-authority.js";
+import { SelectedRuntimeCache } from "./selected-runtime-cache.js";
 
 export function createNativeUssd(options: {
   pool: Pool;
@@ -71,24 +73,24 @@ export function createNativeUssd(options: {
   const providers = new PostgresProviderSecrets(pool, key, clock);
   const journal = new PostgresInvocationJournal(pool);
   const connections = structuredClone(configuration.connections);
-  const selectedMenu = async (item: NativeUssdConnection): Promise<NativeUssdConnection> => {
+  type SelectedConnection = NativeUssdConnection & {channel_revision?: number};
+  const selectedMenu = async (item: NativeUssdConnection, skipInactive = false): Promise<SelectedConnection | undefined> => {
     if (!production.scopedAdmission) return item;
     const row = (await pool.query(
-      `SELECT g.state,g.document,b.id AS binding_id,v.id AS version_id
-       FROM servinexa_production_scoped_grants g
-       JOIN connect_bindings b ON b.tenant_id=g.tenant_id AND b.application_id=g.application_id
-         AND b.id=g.binding_id AND b.version_id=g.publication_id
-       JOIN studio_versions v ON v.application_id=g.application_id AND v.id=g.publication_id
-       WHERE g.tenant_id=$1 AND g.application_id=$2 AND b.document::jsonb->>'channel'='ussd'
-         AND b.document::jsonb->>'service_key'=$3
-         AND g.document ? 'channel_revision'
-       ORDER BY (g.document->>'channel_revision')::integer DESC NULLS LAST,g.publication_id DESC LIMIT 1`,
+      `SELECT g.state,g.document,h.binding_id,h.publication_id AS version_id,h.channel_revision
+       FROM servinexa_ussd_menu_heads h JOIN servinexa_production_scoped_grants g
+         ON g.tenant_id=h.tenant_id AND g.application_id=h.application_id
+           AND g.binding_id=h.binding_id AND g.publication_id=h.publication_id
+       WHERE h.tenant_id=$1 AND h.application_id=$2 AND h.service_key=$3`,
       [item.tenant_id, item.application_id, item.service_key],
     )).rows[0];
     if (!row) return item;
-    if (row.state !== "active") throw new ControlRejected(403, "NATIVE_USSD_PUBLICATION_CHANGED");
+    if (row.state !== "active") {
+      if (skipInactive) return undefined;
+      throw new ControlRejected(403, "NATIVE_USSD_PUBLICATION_CHANGED");
+    }
     return { ...item, binding_id: row.binding_id, version_id: row.version_id,
-      fingerprint: row.document.fingerprint };
+      fingerprint: row.document.fingerprint, channel_revision: row.channel_revision };
   };
   const gateways = new Map(
     (configuration.gateways ?? []).map((gateway) => [
@@ -126,7 +128,7 @@ export function createNativeUssd(options: {
     );
   };
   const publication = async (
-    item: NativeUssdConnection,
+    item: SelectedConnection,
   ): Promise<UssdPublication> => {
     active(item);
     const row = (
@@ -145,6 +147,7 @@ export function createNativeUssd(options: {
       application_id: item.application_id,
       binding: JSON.parse(row.binding),
       version: JSON.parse(row.version),
+      ...(item.channel_revision ? {channel_revision: item.channel_revision} : {}),
     };
     if (
       app.status !== "active" ||
@@ -214,7 +217,7 @@ export function createNativeUssd(options: {
       );
     return new HttpCapabilityExecutor({
       capabilities,
-      integrations: item.integrations,
+      integrations: menuIntegrations(pinned, item.integrations),
       secrets,
       resultKey: key,
       clock,
@@ -269,19 +272,21 @@ export function createNativeUssd(options: {
     },
   };
   const store = new PostgresUssdStore(pool, clock, options.meter);
-  const runtimes = new Map<string, NativeChannelRuntime>();
+  const runtimes = new SelectedRuntimeCache<NativeChannelRuntime>(
+    Math.max(256, connections.length),
+    async (binding) => !(await pool.query(
+      `SELECT 1 FROM connect_ussd_sessions WHERE binding_id=$1
+       AND document::jsonb->>'ended'='false'
+       AND (document::jsonb->>'started_at')::double precision>$2 LIMIT 1`,
+      [binding, clock() - 3600],
+    )).rows.length,
+  );
   const runtime: StudioRuntime = {
     run: async () => {
       throw new ControlRejected(403, "NATIVE_EXECUTION_DENIED");
     },
   };
-  const registerRuntime = (item: NativeUssdConnection) => {
-    if (runtimes.has(item.binding_id)) return;
-    if (runtimes.size >= Math.max(256, connections.length))
-      runtimes.delete(runtimes.keys().next().value!);
-    if (runtimes.has(item.binding_id)) return;
-    runtimes.set(
-      item.binding_id,
+  const createRuntime = (item: SelectedConnection) =>
       new NativeChannelRuntime({
         channel: "ussd",
         journal,
@@ -305,10 +310,13 @@ export function createNativeUssd(options: {
             },
           }),
         }),
-      }),
-    );
+      });
+  const templateFor = (pinned: UssdPublication) => {
+    const item = connections.find(item => item.tenant_id === pinned.tenant_id &&
+      item.application_id === pinned.application_id && item.service_key === pinned.binding.service_key);
+    if (!item) throw new ControlRejected(403, "NATIVE_USSD_PUBLICATION_CHANGED");
+    return item;
   };
-  for (const item of connections) registerRuntime(item);
   const ussd = new CanonicalUssd({
     control,
     runtime,
@@ -333,17 +341,26 @@ export function createNativeUssd(options: {
         );
         if (!item) return undefined;
         const selected = await selectedMenu(item);
-        registerRuntime(selected);
-        return publication(selected);
+        return publication(selected!);
       },
       session: (id, work) => store.session(id, work),
       usage: (tenant, app) => store.usage(tenant, app),
     },
     production: {
+      protectedInspection: true,
+      // Retain the configured service identity, including receipts created before menu switching.
+      sessionIdentity: (pinned, session) => templateFor(pinned).binding_id + ":" + session,
       authorize: (pinned, work, admitted) =>
         production.executeApprovedPublication(
           pinned,
-          work,
+          async () => {
+            const selected = (await selectedMenu(templateFor(pinned)))!;
+            if (selected.binding_id !== pinned.binding.id || selected.version_id !== pinned.version.id ||
+              selected.channel_revision !== pinned.channel_revision)
+              throw new ControlRejected(403, "NATIVE_USSD_PUBLICATION_CHANGED");
+            runtimes.select(selected.tenant_id + ":" + selected.application_id + ":" + selected.service_key, selected.binding_id);
+            return runtimes.use(selected.binding_id, () => createRuntime(selected), work);
+          },
           undefined,
           admitted ? "admitted_conversation" : "new_conversation",
         ),
@@ -360,9 +377,12 @@ export function createNativeUssd(options: {
     carrier,
     ready: async () => {
       for (const item of connections) {
-        const selected = await selectedMenu(item);
+        const selected = await selectedMenu(item, true);
+        if (!selected) continue;
         executorFor(selected, await publication(selected));
         await credential(item);
+        runtimes.select(selected.tenant_id + ":" + selected.application_id + ":" + selected.service_key, selected.binding_id);
+        await runtimes.use(selected.binding_id, () => createRuntime(selected), async () => undefined);
       }
     },
   };

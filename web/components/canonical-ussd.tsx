@@ -17,6 +17,7 @@ import type {
 import { Badge, Button, Card, Input, Label, MessageBar, Select } from "./ui";
 import { useLocale } from "../lib/i18n";
 import TechnicalDetails from "./technical-details";
+import ScopedProductionGrants from "./scoped-production-grants";
 import {
   PhoneChrome,
   PhoneDialPad,
@@ -31,6 +32,8 @@ export default function CanonicalUssdPanel({
   publisher,
   editable,
   native = false,
+  tenant,
+  scopedProduction = false,
   onBound,
 }: {
   client: ControlClient;
@@ -39,6 +42,8 @@ export default function CanonicalUssdPanel({
   publisher: boolean;
   editable: boolean;
   native?: boolean;
+  tenant?: string;
+  scopedProduction?: boolean;
   onBound?: (binding: ChannelBinding) => void;
 }) {
   const { t } = useLocale();
@@ -52,18 +57,21 @@ export default function CanonicalUssdPanel({
     [usage, setUsage] = useState<ChannelUsage | null>(null);
   const [busy, setBusy] = useState(false),
     [error, setError] = useState("");
+  const [bindings, setBindings] = useState<ChannelBinding[]>([]);
   useEffect(() => {
     let active = true;
     void client
       .bindings(appId)
       .then((page) => {
-        const item = page.items.find(
+        const candidates = page.items.filter(
           (binding) =>
             binding.channel === "ussd" &&
             (native
               ? binding.execution_mode === "production"
               : binding.local_active),
         );
+        if (active) setBindings(candidates);
+        const item = candidates[0];
         if (active && item) {
           setBinding(item);
           setCode(item.service_key!);
@@ -113,7 +121,9 @@ export default function CanonicalUssdPanel({
       <p>
         {t(
           native
-            ? "Create a binding candidate for this immutable publication. Operator approval, provider configuration and commercial admission are required before carrier execution. This does not allocate a shortcode."
+            ? scopedProduction
+              ? "Verified channel owners can request activation of an immutable menu. Workspace, provider and commercial eligibility still apply. Saving never allocates a shortcode or activates a menu."
+              : "Create a binding candidate for this immutable publication. Operator approval, provider configuration and commercial admission are required before carrier execution. This does not allocate a shortcode."
             : "Bind an immutable publication and simulate a carrier session. No telecom or provider is activated.",
         )}
       </p>
@@ -122,8 +132,18 @@ export default function CanonicalUssdPanel({
       <Select
         id="ussd-version"
         value={version || versions[0]?.id || ""}
-        disabled={busy || !!binding || !publisher}
-        onChange={(event) => setVersion(event.target.value)}
+        disabled={busy || (!native && !!binding) || !publisher}
+        onChange={(event) => {
+          setVersion(event.target.value);
+          if (native)
+            setBinding(
+              bindings.find(
+                (item) =>
+                  item.version_id === event.target.value &&
+                  item.service_key === code,
+              ) ?? null,
+            );
+        }}
       >
         {!versions.length && (
           <option value="">
@@ -148,7 +168,7 @@ export default function CanonicalUssdPanel({
       <Input
         id="ussd-code"
         value={code}
-        disabled={busy || !!binding || !publisher}
+        disabled={busy || bindings.length > 0 || !publisher}
         onChange={(event) => setCode(event.target.value)}
       />
       <div className="button-row">
@@ -175,6 +195,7 @@ export default function CanonicalUssdPanel({
                   )
                 : await client.bindUssd(appId, publishedVersion, code);
               setBinding(created);
+              setBindings((current) => [created, ...current]);
               onBound?.(created);
             })
           }
@@ -219,6 +240,25 @@ export default function CanonicalUssdPanel({
           id={binding.id}
           label={t("Binding ID")}
           name={binding.name}
+        />
+      )}
+      {native && scopedProduction && tenant && binding?.version_id && (
+        <ScopedProductionGrants
+          key={`${tenant}.${appId}.${binding.id}`}
+          api={client}
+          tenant={tenant}
+          app={appId}
+          developer={publisher}
+          candidate={{
+            binding: binding.id,
+            publication: binding.version_id,
+            name: t("Version {0}", {
+              0: String(
+                versions.find((item) => item.id === binding.version_id)
+                  ?.version ?? "",
+              ),
+            }),
+          }}
         />
       )}
       {!native && session && (

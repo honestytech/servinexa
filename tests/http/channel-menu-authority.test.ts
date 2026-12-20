@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { canonicalJson, digest } from "@servinexa/contracts";
 import type { ChannelPublication } from "../../apps/api/src/application/channels.js";
-import { approvedMenuOperations } from "../../apps/api/src/application/channel-menu-authority.js";
+import { approvedMenuOperations, menuIntegrations } from "../../apps/api/src/application/channel-menu-authority.js";
 
 const capability = {
   id: "business.read", contract_version: "1.0",
@@ -22,6 +22,12 @@ const integrations = [{
 }];
 
 describe("customer menu operation authority", () => {
+  it("removes unused integrations when a publication narrows its approved capabilities", () => {
+    const second = {...capability, id: "other.read"};
+    const unused = {...integrations[0]!, capability_id: second.id, capability_digest: digest(second)};
+    expect(menuIntegrations(publication([capability]), [...integrations, unused])).toEqual(integrations);
+    expect(menuIntegrations(publication([]), [...integrations, unused])).toEqual([]);
+  });
   it("reuses approved operations across menu edits without granting new contracts or payment authority", () => {
     expect(approvedMenuOperations(publication([capability]), integrations)).toBe(true);
     expect(approvedMenuOperations(publication([]), integrations)).toBe(true);

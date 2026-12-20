@@ -347,7 +347,8 @@ export class PostgresControlRepository implements ControlRepository {
         };
         if (
           failure.code === "23505" &&
-          failure.constraint === "connect_binding_code"
+          (failure.constraint === "connect_binding_code" ||
+            failure.constraint === "connect_binding_local_code")
         )
           throw new ControlRejected(409, "USSD_CODE_IN_USE");
         if (

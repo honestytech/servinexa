@@ -2,6 +2,20 @@ import { digest, parseCapability, parseExperience, parseJson } from "@servinexa/
 import type { ChannelPublication } from "./channels.js";
 import type { CapabilityGrant } from "./authorization.js";
 
+export function menuIntegrations<T extends {
+  capability_id: string;
+  version: string;
+  capability_digest: string;
+}>(publication: ChannelPublication, integrations: readonly T[]): T[] {
+  const source = parseJson(publication.version.capabilities);
+  if (!Array.isArray(source)) return [];
+  const capabilities = source.map(parseCapability);
+  return integrations.filter(integration => capabilities.some(capability =>
+    integration.capability_id === capability.id &&
+    integration.version === capability.contract_version &&
+    integration.capability_digest === digest(capability)));
+}
+
 export function approvedMenuOperations(
   publication: ChannelPublication,
   integrations: readonly {

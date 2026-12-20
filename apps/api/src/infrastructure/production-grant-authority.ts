@@ -10,7 +10,7 @@ import type { ChannelPublication } from "../application/channels.js";
 import { availabilityOf } from "../application/application-lifecycle.js";
 import { ControlRejected } from "../application/control-policy.js";
 import { grantFor, productionPublication } from "../application/production.js";
-import { approvedMenuOperations } from "../application/channel-menu-authority.js";
+import { approvedMenuOperations, menuIntegrations } from "../application/channel-menu-authority.js";
 import type { ProductionMarketWorkspace } from "../application/production-market.js";
 import type { ScopedGrantTransaction, ScopedProductionGrantAuthority } from "../application/scoped-production-grants.js";
 import type { ManagedMetaConfiguration } from "../config/managed-meta.js";
@@ -27,7 +27,7 @@ export class PostgresProductionGrantAuthority implements ScopedProductionGrantAu
     return (await clientFor(tx.authority).query(
       `SELECT 1 FROM servinexa_production_scoped_grants g
        JOIN connect_bindings b ON b.tenant_id=g.tenant_id AND b.application_id=g.application_id AND b.id=g.binding_id
-       WHERE g.tenant_id=$1 AND g.application_id=$2 AND g.document->>'operator_revoked'='true'
+       WHERE g.tenant_id=$1 AND g.application_id=$2 AND (g.state='revoked' OR g.document->>'operator_revoked'='true')
          AND b.document::jsonb->>'channel'=$3
          AND b.document::jsonb->>$4=$5 LIMIT 1`,
       [publication.tenant_id, publication.application_id, publication.binding.channel,
@@ -115,12 +115,13 @@ export class PostgresProductionGrantAuthority implements ScopedProductionGrantAu
       },
     };
   }
-  private async resolved(target: ScopedProductionTarget, tx: ScopedGrantTransaction) {
+  private async resolved(target: ScopedProductionTarget, tx: ScopedGrantTransaction, changing = false) {
     const client = clientFor(tx.authority), now = this.options.clock();
     const workspace = await this.workspace(target.tenant_id, client);
     const {publication, application} = await this.publication(target, client);
     const fixed = this.options.staticConnections.find((item) => item.tenant_id === target.tenant_id &&
-      item.application_id === target.application_id && item.provider_connection_id === publication.binding.account_id);
+      item.application_id === target.application_id && item.provider_connection_id === publication.binding.account_id &&
+      (!!this.options.managed || (item.binding_id === target.binding_id && item.version_id === target.publication_id)));
     if (publication.binding.channel !== "whatsapp" || !publication.binding.account_id ||
       publication.binding.account_mode !== "business_owned") return fail("SCOPED_PRODUCTION_CHANNEL_NOT_QUALIFIED");
     const provider = (await client.query<{document: ProviderConnection}>(
@@ -196,32 +197,36 @@ export class PostgresProductionGrantAuthority implements ScopedProductionGrantAu
         application_active: application.status === "active" && !application.offboarding &&
           availabilityOf(application).state !== "unpublished" &&
           availabilityOf(application, publication.version.id).state !== "unpublished",
-        publication_current: supported && !publication.binding.sandbox_test_routing,
+        publication_current: supported && !publication.binding.sandbox_test_routing &&
+          (!fixed?.commerce || (fixed.binding_id === target.binding_id && fixed.version_id === target.publication_id)),
         provider_eligible: provider.environment === "production" && provider.provider_approved && credentials &&
-          provider.expires_at > now && assets.app_id === expectedApp && !!route &&
+          provider.expires_at > now && assets.app_id === expectedApp && (!!fixed || !!route) &&
           (fixed ? provider.revision === fixed.provider_revision &&
             assets.waba_id === fixed.waba_id && assets.phone_number_id === fixed.phone_number_id &&
             assets.graph_version === fixed.graph_version && fixed.approved_at <= now && fixed.expires_at > now
             : assets.graph_version === this.options.managed?.configuration.graph_version && capabilityFree),
         market_eligible: qualificationCurrent && approvedUntil > now,
         capability_free: capabilityFree, low_risk: capabilityFree,
-        channel_restricted: await this.channelRestricted(publication, tx),
-        customer_owned: !!this.options.managed && !!route && (capabilityFree ||
+        channel_restricted: changing && await this.channelRestricted(publication, tx),
+        customer_owned: !!this.options.managed && !fixed?.commerce && !!route &&
+          (!fixed || (fixed.app_id === this.options.managed.configuration.app_id &&
+            this.options.staticAppSlot === this.options.managed.configuration.app_slot)) && (capabilityFree ||
           !!fixed && approvedMenuOperations(publication, fixed.integrations, fixed.grants)),
       },
     };
   }
-  async context(target: ScopedProductionTarget, tx: ScopedGrantTransaction) {
+  async context(target: ScopedProductionTarget, tx: ScopedGrantTransaction, changing = false) {
     if (this.options.nativeUssd) {
       const source = await this.publication(target, clientFor(tx.authority));
       if (source.publication.binding.channel === "ussd")
-        return this.ussdContext(target, tx, source);
+        return this.ussdContext(target, tx, source, changing);
     }
-    return (await this.resolved(target, tx)).context;
+    return (await this.resolved(target, tx, changing)).context;
   }
   private async ussdContext(
     target: ScopedProductionTarget, tx: ScopedGrantTransaction,
     source: { publication: ChannelPublication; application: StudioApplication },
+    changing: boolean,
   ): Promise<ProductionGrantContext> {
     const { publication, application } = source;
     const configuration = this.options.nativeUssd!;
@@ -255,14 +260,11 @@ export class PostgresProductionGrantAuthority implements ScopedProductionGrantAu
     try { productionPublication(publication); }
     catch (error) { if (error instanceof ControlRejected) supported = false; else throw error; }
     const capabilityFree = canonicalJson(parseJson(publication.version.capabilities)) === "[]";
-    const nextRevision = Number((await client.query(
-      `SELECT coalesce(max((g.document->>'channel_revision')::integer),0)+1 AS revision
-       FROM servinexa_production_scoped_grants g
-       JOIN connect_bindings b ON b.tenant_id=g.tenant_id AND b.application_id=g.application_id AND b.id=g.binding_id
-       WHERE g.tenant_id=$1 AND g.application_id=$2 AND b.document::jsonb->>'channel'='ussd'
-         AND b.document::jsonb->>'service_key'=$3`,
+    const nextRevision = changing ? Number((await client.query(
+      `SELECT channel_revision FROM servinexa_ussd_menu_heads
+       WHERE tenant_id=$1 AND application_id=$2 AND service_key=$3 FOR UPDATE`,
       [target.tenant_id, target.application_id, template.service_key],
-    )).rows[0].revision);
+    )).rows[0]?.channel_revision ?? 0) + 1 : undefined;
     return {
       target, fingerprint: grantFor(publication).fingerprint,
       market: template.eligibility, market_profile_id: template.market_id,
@@ -283,8 +285,8 @@ export class PostgresProductionGrantAuthority implements ScopedProductionGrantAu
       provider_eligible: owned, market_eligible: expiry > now && template.eligibility.country === workspace.country,
       capability_free: capabilityFree, low_risk: capabilityFree,
       customer_owned: owned && approvedMenuOperations(publication, template.integrations, template.grants),
-      next_channel_revision: nextRevision,
-      channel_restricted: await this.channelRestricted(publication, tx),
+      ...(nextRevision === undefined ? {} : {next_channel_revision: nextRevision}),
+      channel_restricted: changing && await this.channelRestricted(publication, tx),
     };
   }
   async commitWorkspaceSuspension(suspension: {tenant_id: string}, tx: ScopedGrantTransaction) {
@@ -353,7 +355,24 @@ export class PostgresProductionGrantAuthority implements ScopedProductionGrantAu
     );
   }
   async commitGrant(grant: ScopedProductionGrant, tx: ScopedGrantTransaction) {
-    if (grant.market.channel === "ussd") return;
+    if (grant.market.channel === "ussd") {
+      if (grant.state === "active" && grant.channel_revision) {
+        const client = clientFor(tx.authority);
+        const {publication} = await this.publication(grant, client);
+        const result = await client.query(
+          `INSERT INTO servinexa_ussd_menu_heads VALUES($1,$2,$3,$4,$5,$6)
+           ON CONFLICT(tenant_id,application_id,service_key) DO UPDATE
+             SET binding_id=EXCLUDED.binding_id,publication_id=EXCLUDED.publication_id,
+               channel_revision=EXCLUDED.channel_revision
+             WHERE servinexa_ussd_menu_heads.channel_revision<EXCLUDED.channel_revision
+           RETURNING 1`,
+          [grant.tenant_id, grant.application_id, publication.binding.service_key,
+            grant.binding_id, grant.publication_id, grant.channel_revision],
+        );
+        if (!result.rows.length) fail("PRODUCTION_GRANT_CONFLICT");
+      }
+      return;
+    }
     const managed = this.options.managed;
     const client = clientFor(tx.authority);
     const fixed = this.options.staticConnections.find((item) =>
@@ -371,10 +390,14 @@ export class PostgresProductionGrantAuthority implements ScopedProductionGrantAu
       return;
     }
     const source = await this.resolved(grant, tx);
+    if (source.fixed && (source.fixed.commerce || source.fixed.app_id !== managed.configuration.app_id ||
+      this.options.staticAppSlot !== managed.configuration.app_slot))
+      return fail("SCOPED_PRODUCTION_CHANNEL_NOT_QUALIFIED");
     if (grant.expires_at > source.approvedUntil || grant.expires_at - grant.updated_at > 30 * 86400)
       return fail("PRODUCTION_ELIGIBILITY_WINDOW_EXCEEDED");
     const locale = parseExperience(parseJson(source.publication.version.definition)).default_locale;
     if (!["en", "fr"].includes(locale)) return fail("META_WORKFLOW_LOCALE_NOT_QUALIFIED");
+    if (source.fixed) await this.invalidateStatic(client, grant.tenant_id, source.fixed);
     const revision = (await client.query(
       `SELECT revision FROM servinexa_managed_meta_bindings
        WHERE app_slot=$1 AND tenant_id=$2 AND application_id=$3 AND connection_id=$4 FOR UPDATE`,
@@ -391,10 +414,12 @@ export class PostgresProductionGrantAuthority implements ScopedProductionGrantAu
       provider_connection_id: source.provider.id, provider_revision: source.provider.revision,
       binding_id: grant.binding_id, version_id: grant.publication_id, fingerprint: grant.fingerprint,
       approval_ref: "scoped-grant:" + grant.revision, approved_at: grant.updated_at, expires_at: grant.expires_at,
-      app_id: managed.configuration.app_id, waba_id: source.provider.assets.waba_id!,
-      phone_number_id: source.provider.assets.phone_number_id!, graph_version: managed.configuration.graph_version,
-      graph_addresses: managed.configuration.graph_addresses, locale: locale as "en" | "fr",
-      integrations: source.fixed?.integrations ?? [],
+      app_id: source.fixed?.app_id ?? managed.configuration.app_id, waba_id: source.provider.assets.waba_id!,
+      phone_number_id: source.provider.assets.phone_number_id!,
+      graph_version: source.fixed?.graph_version ?? managed.configuration.graph_version,
+      graph_addresses: source.fixed?.graph_addresses ?? managed.configuration.graph_addresses,
+      locale: locale as "en" | "fr",
+      integrations: menuIntegrations(source.publication, source.fixed?.integrations ?? []),
       grants: source.fixed?.grants ?? [], secrets: source.fixed?.secrets ?? [],
     }, revision);
   }

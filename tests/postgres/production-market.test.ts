@@ -13,7 +13,7 @@ import { CanonicalChannels, type ChannelPublication } from "../../apps/api/src/a
 import { PostgresChannelStore } from "../../apps/api/src/infrastructure/channel-store.js";
 import { PostgresGoogleAuthStore, googleIssuer } from "../../apps/api/src/infrastructure/google-auth-store.js";
 import type { CustomerControlIdentity } from "../../apps/api/src/infrastructure/customer-control-identity.js";
-import { PostgresInvocationJournal } from "../../apps/api/src/infrastructure/postgres-journal.js";
+import { advisoryLockId, PostgresInvocationJournal } from "../../apps/api/src/infrastructure/postgres-journal.js";
 import { ProductionRuntime } from "../../apps/api/src/infrastructure/production-runtime.js";
 import { PostgresProductionGrantAuthority } from "../../apps/api/src/infrastructure/production-grant-authority.js";
 import { ProductionService } from "../../apps/api/src/application/production.js";
@@ -258,7 +258,7 @@ describe("owned PostgreSQL workspace market and managed Production integration",
     } catch (error) { await client.query("ROLLBACK"); throw error; }
     finally { client.release(); }
   }
-  async function candidate(): Promise<Candidate> {
+  async function candidate(registerRoute = true): Promise<Candidate> {
     const app = await fixture.control.createApplication(seed, "Owned Production menu", "", "production");
     const draft = await fixture.control.saveDraft(seed, app.id, {
       definition: canonicalJson(definition), capabilities: "[]", canvas: {positions: {}, names: {}},
@@ -277,7 +277,7 @@ describe("owned PostgreSQL workspace market and managed Production integration",
       provider_reference: "synthetic-provider-review", provider_approved: true, expires_at: now + 1000,
     });
     await providers.credential(admin, app.id, connection, 1, "access_token", "synthetic-owned-meta-token");
-    await transaction((client) => managed.registerRoute(client, account));
+    if (registerRoute) await transaction((client) => managed.registerRoute(client, account));
     const binding = await channels.bind(admin, app.id, {
       channel: "whatsapp", account_id: connection, version_id: version.id, name: "Owned WhatsApp menu",
     });
@@ -388,6 +388,13 @@ describe("owned PostgreSQL workspace market and managed Production integration",
     const input = {request_id: randomBytes(16).toString("hex"), expected_revision: 0,
       expires_at: now + 300, reason: "Customer activates their shortcode menu"};
     await expect(grants.change(admin, target, input)).resolves.toMatchObject({outcome: "active", grant: {channel_revision: 1}});
+    const originalFields = {SEQUENCE: "0", END_OF_SESSION: "FALSE", LANGUAGE: "ENG",
+      SESSION_ID: "owned-original-session", SERVICE_KEY: "779", USSD_BODY: "", MOBILE_NUMBER: "243000000079"};
+    const firstSession = await native.ussd.process(original.id, originalFields);
+    const restarted = createNativeUssd({pool: fixture.pool, control: system.control, production,
+      configuration, key, clock: () => time, marketCatalog: catalog});
+    await expect(restarted.ussd.inspect(admin, target.application_id, firstSession.id))
+      .resolves.toMatchObject({inspection: "protected_session", version_id: target.publication_id, last_sequence: 0});
     const successor = structuredClone(definition);
     successor.messages.start = "Votre nouveau menu.";
     const draft = await fixture.control.saveDraft(seed, target.application_id, {
@@ -401,6 +408,9 @@ describe("owned PostgreSQL workspace market and managed Production integration",
     const next = {...target, binding_id: binding.id, publication_id: version.id};
     await expect(grants.change(admin, next, {...input, request_id: randomBytes(16).toString("hex")}))
       .resolves.toMatchObject({outcome: "active", grant: {channel_revision: 2, updated_at: time}});
+    const usageBeforeRetry = await native.ussd.options.store.usage("default", target.application_id);
+    await expect(native.ussd.process(original.id, originalFields)).rejects.toMatchObject({code: 409});
+    expect(await native.ussd.options.store.usage("default", target.application_id)).toEqual(usageBeforeRetry);
     await expect(native.carrier.verify("Bearer " + secret)).resolves.toBe(original.id);
     const routing = original.id;
     const fields = {SEQUENCE: "0", END_OF_SESSION: "FALSE", LANGUAGE: "ENG",
@@ -408,16 +418,46 @@ describe("owned PostgreSQL workspace market and managed Production integration",
     await expect(native.ussd.process(routing, fields)).resolves.toMatchObject({
       response: {USSD_BODY: expect.stringContaining("Votre nouveau menu.")},
     });
+    const waitingFields = {...fields, SESSION_ID: "owned-waiting-session"};
+    const waitingId = native.ussd.options.identify("session", original.id + ":" + waitingFields.SESSION_ID);
+    const lock = advisoryLockId("ussd:" + waitingId).toString();
+    const locker = await fixture.pool.connect();
+    let waiting: Promise<unknown> | undefined;
+    try {
+      await locker.query("SELECT pg_advisory_lock($1::bigint)", [lock]);
+      waiting = native.ussd.process(routing, waitingFields);
+      await vi.waitFor(async () => expect((await fixture.pool.query(
+        "SELECT 1 FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE 'SELECT pg_advisory_lock(%'",
+      )).rows.length).toBeGreaterThan(0), {timeout: 1500});
+      await expect(grants.change(operator, target, {...input, request_id: randomBytes(16).toString("hex"),
+        expected_revision: 1}, "approve")).resolves.toMatchObject({outcome: "active", grant: {channel_revision: 3}});
+      const rejection = expect(waiting).rejects.toMatchObject({code: "NATIVE_USSD_PUBLICATION_CHANGED"});
+      await locker.query("SELECT pg_advisory_unlock($1::bigint)", [lock]);
+      await rejection;
+    } finally {
+      await locker.query("SELECT pg_advisory_unlock($1::bigint)", [lock]);
+      locker.release();
+      await waiting?.catch(() => undefined);
+    }
+    expect((await fixture.pool.query("SELECT 1 FROM connect_ussd_sessions WHERE id=$1", [waitingId])).rows).toEqual([]);
+    await expect(native.ussd.process(routing, originalFields)).resolves.toEqual(firstSession);
+    await expect(grants.change(operator, next, {...input, request_id: randomBytes(16).toString("hex"),
+      expected_revision: 1}, "approve")).resolves.toMatchObject({outcome: "active", grant: {channel_revision: 4}});
     expect((await grants.change(admin, next, {...input, request_id: randomBytes(16).toString("hex"),
-      expected_revision: 1, expires_at: now + 700})).outcome).toBe("denied");
+      expected_revision: 2, expires_at: now + 700})).outcome).toBe("denied");
+    await expect(native.ready()).resolves.toBeUndefined();
     await expect(native.ussd.process(routing, {...fields, SESSION_ID: "denied-menu-session"}))
       .rejects.toMatchObject({code: "NATIVE_USSD_PUBLICATION_CHANGED"});
     expect((await grants.change(admin, next, {...input, request_id: randomBytes(16).toString("hex"),
-      expected_revision: 2})).outcome).toBe("active");
-    await grants.change(operator, next, {...input, request_id: randomBytes(16).toString("hex"), expected_revision: 3}, "revoke");
+      expected_revision: 3})).outcome).toBe("active");
+    await grants.change(operator, next, {...input, request_id: randomBytes(16).toString("hex"), expected_revision: 4}, "revoke");
+    await expect(native.ready()).resolves.toBeUndefined();
     await expect(native.ussd.process(routing, {...fields, SESSION_ID: "revoked-menu-session"}))
       .rejects.toMatchObject({code: "NATIVE_USSD_PUBLICATION_CHANGED"});
-    expect((await grants.change(admin, target, {...input, request_id: randomBytes(16).toString("hex"), expected_revision: 1})).blockers)
+    await fixture.pool.query(`UPDATE servinexa_production_scoped_grants SET document=document-'operator_revoked'
+      WHERE tenant_id='default' AND application_id=$1 AND binding_id=$2 AND publication_id=$3`,
+    [next.application_id, next.binding_id, next.publication_id]);
+    expect((await grants.change(admin, target, {...input, request_id: randomBytes(16).toString("hex"), expected_revision: 2})).blockers)
       .toContain("OPERATOR_REVOKED");
   });
   it("lets the verified phone owner switch and roll back immutable menus without repeated Operator decisions", async () => {
@@ -449,11 +489,17 @@ describe("owned PostgreSQL workspace market and managed Production integration",
     expect(sends.at(-1)!.text).toContain("Choose your synthetic request.");
     expect(await count("studio_versions")).toBe(2);
   });
-  it("prefers the customer's menu projection over a retained static version and never falls back after revocation", async () => {
+  it.each([false, true])("preserves static takeover fences and Graph pins, rejecting unsupported commerce=%s", async commerce => {
     await approved();
-    const item = await candidate();
+    const item = await candidate(false);
     const connection = staticConnection(item);
-    await receive(item);
+    connection.graph_version = "v25.0";
+    connection.graph_addresses = ["8.8.8.8"];
+    if (commerce) connection.commerce = {catalog_id: "12345", accept_order_requests: true, manage_availability: true,
+      presentations: {browse: {type: "catalog"}}};
+    await fixture.pool.query(`UPDATE servinexa_provider_connections
+      SET document=jsonb_set(document,'{assets,graph_version}','"v25.0"'::jsonb)
+      WHERE tenant_id='default' AND application_id=$1 AND id=$2`, [item.target.application_id, item.account.connectionId]);
     const catalog = config.commercialPolicies!.marketCatalog!.forAssignment!(
       {tenant_id: "default", application_id: item.target.application_id, environment: "production"}, "owned-market");
     const production = makeStatic([connection], catalog, true, undefined, true);
@@ -465,6 +511,17 @@ describe("owned PostgreSQL workspace market and managed Production integration",
     });
     const grants = new ScopedProductionGrantService(new PostgresScopedProductionGrantRepository(fixture.pool),
       authority, () => time, {enabled: true, schema_qualified: true});
+    time = Math.max(time, Math.ceil(Date.now() / 1000));
+    expect((await grants.change(operator, item.target, {request_id: randomBytes(16).toString("hex"),
+      expected_revision: 0, expires_at: now + 300, reason: "Configured static channel before first webhook"}, "approve")))
+      .toMatchObject({outcome: "active", blockers: []});
+    await transaction(client => managed.registerRoute(client, item.account));
+    await receive(item);
+    await fixture.pool.query(`INSERT INTO servinexa_meta_workflow_outbox
+      (app_slot,tenant_id,application_id,connection_id,event_key,peer_hash,scope_digest,payload,state,received_at)
+      SELECT app_slot,tenant_id,application_id,connection_id,event_key,peer_hash,$2,
+        'synthetic old queued output','queued',$3 FROM servinexa_meta_workflow_queue WHERE connection_id=$1`,
+    [item.account.connectionId, "a".repeat(64), time]);
     const nextDefinition = structuredClone(definition);
     nextDefinition.messages.start = "Customer replacement menu.";
     const draft = await fixture.control.saveDraft(seed, item.target.application_id, {
@@ -479,7 +536,36 @@ describe("owned PostgreSQL workspace market and managed Production integration",
       publication: {...item.publication, binding, version}};
     const input = {request_id: randomBytes(16).toString("hex"), expected_revision: 0,
       expires_at: now + 300, reason: "Owner changes their menu"};
-    expect((await grants.change(admin, next.target, input)).outcome).toBe("active");
+    if (!commerce) {
+      const staticOnly = new PostgresProductionGrantAuthority({
+        pool: fixture.pool, catalog, clock: () => time, staticConnections: [connection], staticAppSlot: webhook.appSlot,
+        revalidate: (actor, client) => identity.revalidate(actor, client),
+      });
+      const unsupported = new ScopedProductionGrantService(new PostgresScopedProductionGrantRepository(fixture.pool),
+        staticOnly, () => time, {enabled: true, schema_qualified: true});
+      await expect(unsupported.change(operator, next.target, {...input, request_id: randomBytes(16).toString("hex")}, "approve"))
+        .rejects.toMatchObject({code: "MARKET_QUALIFICATION_REQUIRED"});
+    }
+    const changed = await grants.change(admin, next.target, input);
+    if (commerce) {
+      expect(changed.outcome).toBe("denied");
+      expect((await fixture.pool.query(
+        "SELECT state FROM servinexa_meta_workflow_queue WHERE connection_id=$1", [item.account.connectionId],
+      )).rows).toEqual([{state: "pending"}]);
+      expect((await fixture.pool.query(
+        "SELECT state FROM servinexa_meta_workflow_outbox WHERE connection_id=$1", [item.account.connectionId],
+      )).rows).toEqual([{state: "queued"}]);
+      expect(await managed.hasBinding({tenantId: "default", applicationId: item.target.application_id,
+        connectionId: item.account.connectionId})).toBe(false);
+      return;
+    }
+    expect(changed.outcome).toBe("active");
+    expect((await fixture.pool.query(
+      "SELECT state FROM servinexa_meta_workflow_queue WHERE connection_id=$1", [item.account.connectionId],
+    )).rows).toEqual([{state: "quarantined"}]);
+    expect((await fixture.pool.query(
+      "SELECT state FROM servinexa_meta_workflow_outbox WHERE connection_id=$1", [item.account.connectionId],
+    )).rows).toEqual([{state: "failed"}]);
     await receive(next);
     expect(await worker.runOnce()).toMatchObject({accepted: 1});
     expect(sends.at(-1)!.text).toContain("Customer replacement menu.");

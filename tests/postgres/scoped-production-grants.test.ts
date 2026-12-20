@@ -190,7 +190,7 @@ describe("owned PostgreSQL independent Production grants", () => {
           '{"channel":"whatsapp","account_id":"owned-phone","account_mode":"business_owned","version_id":"old-version"}',
           'default',NULL,'old-version');
         INSERT INTO connect_bindings VALUES('old-code','old-app',
-          '{"channel":"ussd","service_key":"779","version_id":"old-version"}','default','779','old-version');
+          '{"channel":"ussd","execution_mode":"production","service_key":"779","version_id":"old-version"}','default','779','old-version');
       `);
       const retained = (await upgrade.query("SELECT * FROM connect_bindings ORDER BY id")).rows;
       const source = readFileSync(
@@ -206,20 +206,46 @@ describe("owned PostgreSQL independent Production grants", () => {
       await expect(verifyScopedProductionGrantSchema(upgrade)).rejects.toThrow(
         "does not exist",
       );
+      for (const [file, table] of [
+        ["0005_customer_channel_menus.sql", "servinexa_customer_channel_menu_metadata"],
+        ["0006_local_ussd_identity.sql", "servinexa_local_ussd_identity_metadata"],
+      ]) {
+        const migration = readFileSync("apps/api/migrations/scoped-production/" + file, "utf8");
+        await upgrade.query(migration);
+        await upgrade.query(`INSERT INTO ${table} VALUES(true,$1)`,
+          [createHash("sha256").update(migration).digest("hex")]);
+      }
+      await upgrade.query(`INSERT INTO connect_bindings VALUES('next-code','old-app',
+        '{"channel":"ussd","execution_mode":"production","service_key":"779","version_id":"next-version"}',
+        'default','779','next-version');
+        INSERT INTO servinexa_production_scoped_grants VALUES
+        ('default','old-app','old-code','old-version',1,'active',5000,
+          '{"tenant_id":"default","application_id":"old-app","binding_id":"old-code","publication_id":"old-version","channel_revision":7}'),
+        ('default','old-app','next-code','next-version',1,'revoked',5000,
+          '{"tenant_id":"default","application_id":"old-app","binding_id":"next-code","publication_id":"next-version","channel_revision":8}');
+      `);
+      const grantsBefore = (await upgrade.query("SELECT * FROM servinexa_production_scoped_grants ORDER BY binding_id")).rows;
       await provisionScopedProductionGrantSchema(
         upgrade,
         "scoped-production-grants-additive-v1",
       );
       await verifyScopedProductionGrantSchema(upgrade);
-      expect((await upgrade.query("SELECT * FROM connect_bindings ORDER BY id")).rows).toEqual(retained);
+      expect((await upgrade.query("SELECT * FROM connect_bindings WHERE id<>'next-code' ORDER BY id")).rows).toEqual(retained);
+      expect((await upgrade.query("SELECT * FROM servinexa_production_scoped_grants ORDER BY binding_id")).rows).toEqual(grantsBefore);
+      expect((await upgrade.query("SELECT binding_id,channel_revision FROM servinexa_ussd_menu_heads")).rows)
+        .toEqual([{binding_id: "next-code", channel_revision: 8}]);
       await provisionScopedProductionGrantSchema(upgrade, "scoped-production-grants-additive-v1");
       await upgrade.query(`
         INSERT INTO connect_bindings VALUES('next-phone','old-app',
           '{"channel":"whatsapp","account_id":"owned-phone","account_mode":"business_owned","version_id":"next-version"}',
           'default',NULL,'next-version');
-        INSERT INTO connect_bindings VALUES('next-code','old-app',
-          '{"channel":"ussd","service_key":"779","version_id":"next-version"}','default','779','next-version');
       `);
+      await upgrade.query(`INSERT INTO connect_bindings VALUES('local-code','old-app',
+        '{"channel":"ussd","local_active":true,"enabled":false,"service_key":"778","version_id":"old-version"}',
+        'default','778','old-version')`);
+      await expect(upgrade.query(`INSERT INTO connect_bindings SELECT 'duplicate-local','old-app',
+        document,tenant_id,service_key,'next-version' FROM connect_bindings WHERE id='local-code'`))
+        .rejects.toMatchObject({constraint: "connect_binding_local_code"});
       await expect(upgrade.query(`INSERT INTO connect_bindings SELECT 'stolen-phone','other-app',document,tenant_id,service_key,version_id
         FROM connect_bindings WHERE id='old-phone'`)).rejects.toThrow("channel account belongs to another application");
       await expect(upgrade.query(`INSERT INTO connect_bindings SELECT 'stolen-code','other-app',document,tenant_id,service_key,version_id

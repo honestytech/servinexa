@@ -1,4 +1,6 @@
 export const scopedProductionFrench: Record<string, string> = {
+  "Verified channel owners can request activation of an immutable menu. Workspace, provider and commercial eligibility still apply. Saving never allocates a shortcode or activates a menu.":
+    "Les propriétaires vérifiés du canal peuvent demander l’activation d’un menu immuable. L’éligibilité de l’espace, du fournisseur et du marché reste requise. Enregistrer n’attribue jamais de code court et n’active aucun menu.",
   "The change was not confirmed. Retry after the current operation finishes.":
     "La modification n’a pas été confirmée. Réessayez une fois l’opération en cours terminée.",
   "Revoked by a Servinexa Operator; explicit Operator approval is required.":

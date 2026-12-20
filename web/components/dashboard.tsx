@@ -2713,6 +2713,10 @@ export default function Dashboard({
                           publisher={publishable}
                           editable={editable}
                           native={identity.native_ussd_configured === true}
+                          tenant={identity.customer.id}
+                          scopedProduction={
+                            identity.scoped_production_configured === true
+                          }
                           onBound={(binding) =>
                             appUpdated({
                               ...application,

@@ -84,6 +84,7 @@ export interface UssdPublication {
   application_id: string;
   binding: ChannelBinding;
   version: StudioVersion;
+  channel_revision?: number;
 }
 export interface UssdSession {
   sandbox?: { application_id: string; version_id: string; revision: number };
@@ -138,6 +139,8 @@ export interface UssdOptions {
   ttlSeconds: number;
   maxTurns: number;
   production?: {
+    protectedInspection?: boolean;
+    sessionIdentity?: (publication: UssdPublication, session: string) => string;
     authorize: <T>(
       publication: UssdPublication,
       work: () => Promise<T>,
@@ -283,14 +286,16 @@ export class CanonicalUssd {
         session.version_id,
         true,
       );
-      const runtime =
-        this.options.production?.runtime(session.binding_id) ??
-        this.options.runtime;
       const metadata = {
         version_id: session.sandbox?.version_id ?? session.version_id,
         last_sequence: session.last_sequence,
         ended: session.ended,
       };
+      if (this.options.production?.protectedInspection)
+        return {...metadata, inspection: "protected_session" as const, view: undefined};
+      const runtime =
+        this.options.production?.runtime(session.binding_id) ??
+        this.options.runtime;
       if (privateChannelRuntime(runtime))
         return {
           ...metadata,
@@ -332,7 +337,8 @@ export class CanonicalUssd {
     const tenant = publication.tenant_id;
     const id = this.options.identify(
       "session",
-      publication.binding.id + ":" + fields.SESSION_ID,
+      this.options.production?.sessionIdentity?.(publication, fields.SESSION_ID) ??
+        publication.binding.id + ":" + fields.SESSION_ID,
     );
     const digest = this.options.identify("request", canonicalJson(fields)),
       sequence = Number(fields.SEQUENCE);
