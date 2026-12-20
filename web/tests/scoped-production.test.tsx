@@ -70,8 +70,8 @@ const profile: ApprovedMarketProfile = {
 const policyDenialMessages = [
   [
     "PRIVACY_POLICY_LIMIT_EXCEEDED",
-    "This menu exceeds the channel's privacy-policy capacity. The current menu and its protections remain unchanged.",
-    "Ce menu dépasse la capacité de protection des données du canal. Le menu actuel et ses protections restent inchangés.",
+    "Activation denied: this menu exceeds the channel's privacy-policy capacity. Refresh the channel status before another decision; do not assume the current menu remains active.",
+    "Activation refusée : ce menu dépasse la capacité de protection des données du canal. Actualisez le statut du canal avant toute autre décision ; ne présumez pas que le menu actuel reste actif.",
   ],
   [
     "STANDING_RULE_REQUIRED",
@@ -92,51 +92,134 @@ const policyDenialMessages = [
 afterEach(() => vi.unstubAllGlobals());
 
 describe("independent publication decisions", () => {
-  it.each(["ussd", "whatsapp"] as const)("disables retained %s activation forms until complete history contains their publication", async channel => {
-    const saved = {id: grant.binding_id, name: "Owned channel", channel,
-      execution_mode: "production", version_id: grant.publication_id,
-      service_key: "779", account_id: "owned-provider"};
-    const versions = [{id: grant.publication_id, version: 1}] as StudioVersion[];
-    const request = vi.fn(async (path: string, _body?: unknown) => {
-      if (path.endsWith("/commerce")) throw new Error("Synthetic commerce unconfigured");
-      if (path.endsWith("/providers")) return {items: [{
-        id: "owned-provider", provider: "meta_cloud", environment: "production", assets: {},
-      }]};
-      if (path.endsWith("/menu-selections")) return {items: [{
-        channel, binding_id: saved.id, publication_id: grant.publication_id,
-        service_key: "779", provider_connection_id: "owned-provider",
-      }]};
-      return {grant: null, admission: "absent"};
-    });
-    const client = {request, bindings: vi.fn().mockResolvedValue({items: [saved]})} as unknown as ControlClient;
-    const panel = (historyAvailable: boolean, publications = versions) => channel === "ussd"
-      ? <CanonicalUssdPanel client={client} appId={grant.application_id} tenant={grant.tenant_id}
-          versions={publications} publisher editable native scopedProduction historyAvailable={historyAvailable} />
-      : <NativeWhatsAppCandidate client={client} appId={grant.application_id} tenant={grant.tenant_id}
-          versions={publications} publisher providerKind="meta_cloud" scopedProduction historyAvailable={historyAvailable} />;
-    const {rerender} = render(panel(true));
-    const reason = await screen.findByRole("textbox", {name: "Reason"});
-    fireEvent.change(reason, {target: {value: "Pending legitimate activation"}});
-    fireEvent.change(screen.getByLabelText("Activation expiry", {selector: "input"}), {
-      target: {value: activationExpiry},
-    });
-    const activate = screen.getByRole("button", {name: /Request activation for/});
-    expect(activate).toBeEnabled();
-    rerender(panel(false));
-    expect(screen.queryByRole("button", {name: /Request activation for/})).toBeNull();
-    expect(screen.getByText("Candidate actions require complete publication history containing this version.")).toBeVisible();
-    rerender(panel(true, []));
-    expect(screen.queryByRole("button", {name: /Request activation for/})).toBeNull();
-    expect(request.mock.calls.every(([, body]) => body === undefined)).toBe(true);
-    rerender(panel(true));
-    expect(screen.getByRole("button", {name: /Request activation for/})).toBeEnabled();
-  });
+  it.each(["ussd", "whatsapp"] as const)(
+    "disables retained %s activation forms until complete history contains their publication",
+    async (channel) => {
+      const saved = {
+        id: grant.binding_id,
+        name: "Owned channel",
+        channel,
+        execution_mode: "production",
+        version_id: grant.publication_id,
+        service_key: "779",
+        account_id: "owned-provider",
+      };
+      const versions = [
+        { id: grant.publication_id, version: 1 },
+      ] as StudioVersion[];
+      const request = vi.fn(async (path: string, _body?: unknown) => {
+        if (path.endsWith("/commerce"))
+          throw new Error("Synthetic commerce unconfigured");
+        if (path.endsWith("/providers"))
+          return {
+            items: [
+              {
+                id: "owned-provider",
+                provider: "meta_cloud",
+                environment: "production",
+                assets: {},
+              },
+            ],
+          };
+        if (path.endsWith("/menu-selections"))
+          return {
+            items: [
+              {
+                channel,
+                binding_id: saved.id,
+                publication_id: grant.publication_id,
+                service_key: "779",
+                provider_connection_id: "owned-provider",
+              },
+            ],
+          };
+        return { grant: null, admission: "absent" };
+      });
+      const client = {
+        request,
+        bindings: vi.fn().mockResolvedValue({ items: [saved] }),
+      } as unknown as ControlClient;
+      const panel = (historyAvailable: boolean, publications = versions) =>
+        channel === "ussd" ? (
+          <CanonicalUssdPanel
+            client={client}
+            appId={grant.application_id}
+            tenant={grant.tenant_id}
+            versions={publications}
+            publisher
+            editable
+            native
+            scopedProduction
+            historyAvailable={historyAvailable}
+          />
+        ) : (
+          <NativeWhatsAppCandidate
+            client={client}
+            appId={grant.application_id}
+            tenant={grant.tenant_id}
+            versions={publications}
+            publisher
+            providerKind="meta_cloud"
+            scopedProduction
+            historyAvailable={historyAvailable}
+          />
+        );
+      const { rerender } = render(panel(true));
+      const reason = await screen.findByRole("textbox", { name: "Reason" });
+      fireEvent.change(reason, {
+        target: { value: "Pending legitimate activation" },
+      });
+      fireEvent.change(
+        screen.getByLabelText("Activation expiry", { selector: "input" }),
+        {
+          target: { value: activationExpiry },
+        },
+      );
+      const activate = screen.getByRole("button", {
+        name: /Request activation for/,
+      });
+      expect(activate).toBeEnabled();
+      rerender(panel(false));
+      expect(
+        screen.queryByRole("button", { name: /Request activation for/ }),
+      ).toBeNull();
+      expect(
+        screen.getByText(
+          "Candidate actions require complete publication history containing this version.",
+        ),
+      ).toBeVisible();
+      rerender(panel(true, []));
+      expect(
+        screen.queryByRole("button", { name: /Request activation for/ }),
+      ).toBeNull();
+      expect(request.mock.calls.every(([, body]) => body === undefined)).toBe(
+        true,
+      );
+      rerender(panel(true));
+      expect(
+        screen.getByRole("button", { name: /Request activation for/ }),
+      ).toBeEnabled();
+    },
+  );
   it("distinguishes an eligible grant from the publication selected for the channel", async () => {
-    const request = vi.fn(async () => ({grant: {...grant, state: "active"}, admission: "allowed"}));
-    render(<ScopedProductionGrants api={{request} as JsonApi}
-      tenant={grant.tenant_id} app={grant.application_id} candidate={candidate} selectionRequired selected={false} />);
+    const request = vi.fn(async () => ({
+      grant: { ...grant, state: "active" },
+      admission: "allowed",
+    }));
+    render(
+      <ScopedProductionGrants
+        api={{ request } as JsonApi}
+        tenant={grant.tenant_id}
+        app={grant.application_id}
+        candidate={candidate}
+        selectionRequired
+        selected={false}
+      />,
+    );
     expect(await screen.findByText("Scoped grant eligible")).toBeVisible();
-    expect(screen.getByText("This publication is not selected for the channel")).toBeVisible();
+    expect(
+      screen.getByText("This publication is not selected for the channel"),
+    ).toBeVisible();
     expect(screen.queryByText("Scoped grant active")).not.toBeInTheDocument();
   });
   it.each([
@@ -588,137 +671,159 @@ describe("independent publication decisions", () => {
     await screen.findByRole("button", { name: "WhatsApp candidate saved" });
     expect(bindChannel).toHaveBeenCalledTimes(1);
     expect(request).toHaveBeenCalledTimes(2);
-    expect(request).toHaveBeenNthCalledWith(2,"/connect/apps/owned-app/providers/owned-provider/commerce");
+    expect(request).toHaveBeenNthCalledWith(
+      2,
+      "/connect/apps/owned-app/providers/owned-provider/commerce",
+    );
     expect(screen.queryByText("Scoped Production activation")).toBeNull();
     expect(screen.queryByText("Connect Meta with Embedded Signup")).toBeNull();
   });
 
-  it.each([false, true])("lets a read-only customer inspect retained publications without mutations when selection inspection is unavailable (%s)", async unavailable => {
-    const request = vi.fn(async (path: string, body?: unknown) => {
-      if (body) throw new Error("Read-only fixture forbids writes");
-      if (path.endsWith("/menu-selections")) {
-        if (unavailable) throw new Error("Synthetic selection inspection unavailable");
-        return {items: []};
-      }
-      if (path === "/connect/apps/owned-app/providers")
-        return {
+  it.each([false, true])(
+    "lets a read-only customer inspect retained publications without mutations when selection inspection is unavailable (%s)",
+    async (unavailable) => {
+      const request = vi.fn(async (path: string, body?: unknown) => {
+        if (body) throw new Error("Read-only fixture forbids writes");
+        if (path.endsWith("/menu-selections")) {
+          if (unavailable)
+            throw new Error("Synthetic selection inspection unavailable");
+          return { items: [] };
+        }
+        if (path === "/connect/apps/owned-app/providers")
+          return {
+            items: [
+              {
+                id: "unbound-provider",
+                name: "Unbound Meta connection",
+                provider: "meta_cloud",
+                environment: "production",
+              },
+              {
+                id: "owned-provider",
+                name: "Bound Meta connection",
+                provider: "meta_cloud",
+                environment: "production",
+              },
+            ],
+          };
+        if (
+          ["unbound-provider", "owned-provider"].some(
+            (id) => path === `/connect/apps/owned-app/providers/${id}/commerce`,
+          )
+        )
+          return {
+            configured: false,
+            has_requests: false,
+            catalog_id: null,
+            accepts_order_requests: false,
+          };
+        if (
+          path ===
+          "/workspaces/owned-workspace/apps/owned-app/production-grants/bindings/owned-binding/publications/owned-publication"
+        )
+          return { grant, admission: "denied" };
+        throw new Error("Unexpected read-only fixture path");
+      });
+      const bindChannel = vi.fn();
+      const client = {
+        request,
+        bindChannel,
+        bindings: vi.fn(async () => ({
           items: [
             {
-              id: "unbound-provider",
-              name: "Unbound Meta connection",
-              provider: "meta_cloud",
-              environment: "production",
-            },
-            {
-              id: "owned-provider",
-              name: "Bound Meta connection",
-              provider: "meta_cloud",
-              environment: "production",
+              id: grant.binding_id,
+              version_id: grant.publication_id,
+              account_id: "owned-provider",
+              channel: "whatsapp",
+              execution_mode: "production",
             },
           ],
-        };
-      if (["unbound-provider","owned-provider"].some(id=>path===`/connect/apps/owned-app/providers/${id}/commerce`))
-        return {configured:false,has_requests:false,catalog_id:null,accepts_order_requests:false};
-      if (
-        path ===
-        "/workspaces/owned-workspace/apps/owned-app/production-grants/bindings/owned-binding/publications/owned-publication"
-      )
-        return { grant, admission: "denied" };
-      throw new Error("Unexpected read-only fixture path");
-    });
-    const bindChannel = vi.fn();
-    const client = {
-      request,
-      bindChannel,
-      bindings: vi.fn(async () => ({
-        items: [
-          {
-            id: grant.binding_id,
-            version_id: grant.publication_id,
-            account_id: "owned-provider",
-            channel: "whatsapp",
-            execution_mode: "production",
-          },
-        ],
-      })),
-    } as unknown as ControlClient;
-    const props = {
-      client,
-      appId: grant.application_id,
-      tenant: grant.tenant_id,
-      providerKind: "meta_cloud" as const,
-      publisher: false,
-      versions: [
-        { id: "unbound-latest-publication", version: 2 },
-        { id: grant.publication_id, version: 1 },
-      ] as StudioVersion[],
-    };
-    const { rerender } = render(
-      <NativeWhatsAppCandidate {...props} scopedProduction />,
-    );
-    await screen.findByRole("option", { name: "Bound Meta connection" });
-    const provider = screen.getByRole("combobox", {
-      name: "Meta provider connection",
-    });
-    const version = screen.getByRole("combobox", {
-      name: "WhatsApp published version",
-    });
-    expect(provider).toBeEnabled();
-    expect(version).toBeEnabled();
-    expect(version).toHaveValue("unbound-latest-publication");
-    fireEvent.change(provider, { target: { value: "owned-provider" } });
-    expect(screen.queryByText("Scoped Production activation")).toBeNull();
-    expect(request.mock.calls.filter(([path])=>!path.endsWith("/commerce"))).toHaveLength(2);
-    fireEvent.change(version, {
-      target: { value: grant.publication_id },
-    });
-    await screen.findByText("Scoped grant denied");
-    for (const [label, id] of [
-      ["Binding ID", grant.binding_id],
-      ["Publication ID", grant.publication_id],
-    ]) {
-      fireEvent.click(
-        screen.getByLabelText(`Technical details for ${label}: Version 1`),
+        })),
+      } as unknown as ControlClient;
+      const props = {
+        client,
+        appId: grant.application_id,
+        tenant: grant.tenant_id,
+        providerKind: "meta_cloud" as const,
+        publisher: false,
+        versions: [
+          { id: "unbound-latest-publication", version: 2 },
+          { id: grant.publication_id, version: 1 },
+        ] as StudioVersion[],
+      };
+      const { rerender } = render(
+        <NativeWhatsAppCandidate {...props} scopedProduction />,
       );
-      const field = screen.getByRole("textbox", { name: label });
-      expect(field).toHaveValue(id);
-      expect(field).toHaveAttribute("readonly");
+      await screen.findByRole("option", { name: "Bound Meta connection" });
+      const provider = screen.getByRole("combobox", {
+        name: "Meta provider connection",
+      });
+      const version = screen.getByRole("combobox", {
+        name: "WhatsApp published version",
+      });
+      expect(provider).toBeEnabled();
+      expect(version).toBeEnabled();
+      expect(version).toHaveValue("unbound-latest-publication");
+      fireEvent.change(provider, { target: { value: "owned-provider" } });
+      expect(screen.queryByText("Scoped Production activation")).toBeNull();
       expect(
-        screen.getByRole("button", { name: `Copy ${label} for Version 1` }),
-      ).toBeEnabled();
-    }
-    expect(
-      screen.queryByRole("button", { name: /Request activation for/ }),
-    ).toBeNull();
-    expect(
-      screen.queryByRole("button", { name: /Revoke activation for/ }),
-    ).toBeNull();
-    expect(
-      screen.queryByRole("button", { name: /Approve activation for/ }),
-    ).toBeNull();
-    expect(
-      screen.getByText(
-        "Only a Developer can request activation. Read-only status remains available.",
-      ),
-    ).toBeInTheDocument();
-    const save = screen.getByRole("button", {
-      name: "WhatsApp candidate saved",
-    });
-    expect(save).toBeDisabled();
-    fireEvent.click(save);
-    expect(bindChannel).not.toHaveBeenCalled();
-    expect(request.mock.calls.filter(([path])=>!path.endsWith("/commerce"))).toHaveLength(3);
-    expect(request.mock.calls.every(([, body]) => body === undefined)).toBe(
-      true,
-    );
+        request.mock.calls.filter(([path]) => !path.endsWith("/commerce")),
+      ).toHaveLength(2);
+      fireEvent.change(version, {
+        target: { value: grant.publication_id },
+      });
+      await screen.findByText("Scoped grant denied");
+      for (const [label, id] of [
+        ["Binding ID", grant.binding_id],
+        ["Publication ID", grant.publication_id],
+      ]) {
+        fireEvent.click(
+          screen.getByLabelText(`Technical details for ${label}: Version 1`),
+        );
+        const field = screen.getByRole("textbox", { name: label });
+        expect(field).toHaveValue(id);
+        expect(field).toHaveAttribute("readonly");
+        expect(
+          screen.getByRole("button", { name: `Copy ${label} for Version 1` }),
+        ).toBeEnabled();
+      }
+      expect(
+        screen.queryByRole("button", { name: /Request activation for/ }),
+      ).toBeNull();
+      expect(
+        screen.queryByRole("button", { name: /Revoke activation for/ }),
+      ).toBeNull();
+      expect(
+        screen.queryByRole("button", { name: /Approve activation for/ }),
+      ).toBeNull();
+      expect(
+        screen.getByText(
+          "Only a Developer can request activation. Read-only status remains available.",
+        ),
+      ).toBeInTheDocument();
+      const save = screen.getByRole("button", {
+        name: "WhatsApp candidate saved",
+      });
+      expect(save).toBeDisabled();
+      fireEvent.click(save);
+      expect(bindChannel).not.toHaveBeenCalled();
+      expect(
+        request.mock.calls.filter(([path]) => !path.endsWith("/commerce")),
+      ).toHaveLength(3);
+      expect(request.mock.calls.every(([, body]) => body === undefined)).toBe(
+        true,
+      );
 
-    rerender(<NativeWhatsAppCandidate {...props} scopedProduction={false} />);
-    expect(provider).toBeEnabled();
-    expect(version).toBeDisabled();
-    expect(screen.queryByText("Scoped Production activation")).toBeNull();
-    expect(bindChannel).not.toHaveBeenCalled();
-    expect(request.mock.calls.filter(([path])=>!path.endsWith("/commerce"))).toHaveLength(4);
-  });
+      rerender(<NativeWhatsAppCandidate {...props} scopedProduction={false} />);
+      expect(provider).toBeEnabled();
+      expect(version).toBeDisabled();
+      expect(screen.queryByText("Scoped Production activation")).toBeNull();
+      expect(bindChannel).not.toHaveBeenCalled();
+      expect(
+        request.mock.calls.filter(([path]) => !path.endsWith("/commerce")),
+      ).toHaveLength(4);
+    },
+  );
 
   it("never silently retries an unconfirmed decision and preserves form edits when switching language", async () => {
     const request = vi.fn(async (_path: string, body?: unknown) => {
@@ -1085,7 +1190,9 @@ describe("global policy and workspace boundaries", () => {
     expect(fetcher).not.toHaveBeenCalled();
     await api.request("/operator/me");
     await api.request(path);
-    expect(fetcher.mock.calls[1][0]).toBe("/owned-fixture/api/v1/control" + path);
+    expect(fetcher.mock.calls[1][0]).toBe(
+      "/owned-fixture/api/v1/control" + path,
+    );
     api.invalidate();
     await expect(api.request(path)).rejects.toMatchObject({ status: 401 });
   });

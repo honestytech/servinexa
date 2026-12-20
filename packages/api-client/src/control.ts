@@ -51,7 +51,7 @@ export function controlMessage(code: string): string {
     PRODUCTION_ELIGIBILITY_WINDOW_EXCEEDED:
       "Choose an expiry within 30 days and no later than the current policy, workspace qualification and provider approval. No activation was granted.",
     PRIVACY_POLICY_LIMIT_EXCEEDED:
-      "This menu exceeds the channel's privacy-policy capacity. The current menu and its protections remain unchanged.",
+      "Activation denied: this menu exceeds the channel's privacy-policy capacity. Refresh the channel status before another decision; do not assume the current menu remains active.",
     STANDING_RULE_REQUIRED:
       "An approved global standing rule must cover this market scope and requested expiry. Ask a Servinexa Operator to review the policy.",
     EXACT_OPERATOR_APPROVAL_REQUIRED:
