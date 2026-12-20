@@ -952,6 +952,24 @@ describe("owned PostgreSQL workspace market and managed Production integration",
     expect((await grants.menuSelections(admin, next.target.tenant_id, next.target.application_id)).items)
       .toContainEqual({channel: "whatsapp", provider_connection_id: item.account.connectionId,
         binding_id: binding.id, publication_id: version.id});
+    const downgraded = {...privateDefinition,
+      variables: {renamed_input: {...privateDefinition.variables.entry_value, sensitivity: "public"}},
+      nodes: {...privateDefinition.nodes, collect: {...privateDefinition.nodes.collect, variable: "renamed_input"}},
+    };
+    const downgradedDraft = await fixture.control.saveDraft(seed, item.target.application_id, {
+      definition: canonicalJson(downgraded), capabilities: "[]", canvas: {positions: {}, names: {}},
+      title: "Public PIN downgrade", base_version: version.version,
+    });
+    const downgradedVersion = await fixture.control.publish(seed, item.target.application_id, downgradedDraft.id, downgradedDraft.revision);
+    const downgradedBinding = await channels.bind(admin, item.target.application_id, {
+      channel: "whatsapp", account_id: item.account.connectionId, version_id: downgradedVersion.id, name: "Public PIN downgrade",
+    });
+    for (const [revision, actor] of [admin, operator].entries()) {
+      expect((await grants.change(actor, {...next.target, binding_id: downgradedBinding.id, publication_id: downgradedVersion.id},
+        {...input, expected_revision: revision, request_id: randomBytes(16).toString("hex")},
+        revision ? "approve" : "request")).outcome).toBe("denied");
+      expect(await managed.connection(item.account)).toEqual(projection);
+    }
     ingress = new PostgresMetaWebhookIngress(fixture.pool, webhook, key, () => time,
       (client, source) => worker.enqueue(client, source), managed,
       (client, source, payload) => worker.protectIngress(client, source, payload));

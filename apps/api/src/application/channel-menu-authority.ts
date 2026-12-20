@@ -92,7 +92,21 @@ export function approvedMenuOperations(
   })) return false;
   const definition = parseExperience(parseJson(publication.version.definition));
   if (hasUnsupportedSensitiveDefaults(definition)) return false;
-  return Object.values(definition.nodes).every(node => {
+  const nodes = Object.values(definition.nodes);
+  const protectedIntegrations = integrations.filter(integration =>
+    integration.tenant_id === publication.tenant_id && integration.sensitive_inputs?.length);
+  const usedCapabilities = new Set(nodes.flatMap(node => {
+    if (node.type !== "action") return [];
+    const ref = definition.capability_refs[node.capability];
+    const capability = capabilities.find(item => item.id === ref?.id && item.contract_version === ref.version);
+    return capability ? [digest(capability)] : [];
+  }));
+  const protectedFields = new Set(protectedIntegrations.flatMap(integration => integration.sensitive_inputs ?? []));
+  // Without the protected action, retained mappings cannot distinguish public collects.
+  const protectedCollection = protectedIntegrations.some(integration => !usedCapabilities.has(integration.capability_digest));
+  return nodes.every(node => {
+    if (node.type === "collect" && (protectedCollection || protectedFields.has(node.variable)))
+      return definition.variables[node.variable]?.sensitivity === "sensitive";
     if (node.type !== "action") return true;
     const ref = definition.capability_refs[node.capability];
     const capability = ref && capabilities.find(item => item.id === ref.id && item.contract_version === ref.version);
