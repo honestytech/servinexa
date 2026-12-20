@@ -119,7 +119,9 @@ export class NativeChannelRuntime implements PrivateChannelRuntime {
       if (node.type !== "action") return false;
       const ref = definition.capability_refs[node.capability];
       const cap = capabilities.find(item => item.id === ref?.id && item.contract_version === ref.version);
-      return cap && this.options.verifiedPhoneCapabilities?.includes(digest(cap));
+      return cap && (this.options.verifiedPhoneCapabilities?.includes(digest(cap)) ||
+        this.options.sensitiveInputs?.some(item =>
+          item.capability_digest === digest(cap) && item.fields.length > 0));
     }))
       throw new ControlRejected(403, "VERIFIED_CHANNEL_IDENTITY_REQUIRED");
     for (const node of Object.values(definition.nodes)) {

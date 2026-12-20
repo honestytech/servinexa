@@ -158,6 +158,38 @@ describe("authorized canonical control plane on actual PostgreSQL", () => {
       workspace.mockRestore();
     }
   });
+  it("orders binding pages by publication rather than random resource IDs", async () => {
+    const app = await application();
+    const actor = await s.identity.verify(CONTROL_TOKENS.admin);
+    await configure(app);
+    const versions: {id: string}[] = [];
+    for (let base = 0; base < 2; base++) {
+      const saved = await s.control.saveDraft(actor, app, {...document(), title: "Ordered menu", base_version: base});
+      versions.push(await s.control.publish(actor, app, saved.id, saved.revision));
+    }
+    for (const [index, channel] of ["ussd", "webchat"].entries()) {
+      for (let version = 0; version < 2; version++) {
+        const id = (version === 0 ? "f" : "0").repeat(30) + String(index + 1).padStart(2, "0");
+        await s.pool.query(
+          "INSERT INTO connect_bindings(id,application_id,tenant_id,version_id,document) VALUES($1,$2,'default',$3,$4)",
+          [id, app, versions[version]!.id, JSON.stringify({
+            id, name: "Ordered binding", channel, enabled: false, version_id: versions[version]!.id,
+          })],
+        );
+      }
+    }
+    const response = await request(`/connect/apps/${app}/bindings`, "viewer");
+    expect(response.statusCode, response.body).toBe(200);
+    const items = response.json().items as {channel: string; version_id: string}[];
+    for (const channel of ["ussd", "webchat"])
+      expect(items.find(item => item.channel === channel)!.version_id).toBe(versions[1]!.id);
+    expect((await request(`/connect/apps/${app}/bindings?limit=2`)).json().items)
+      .toHaveLength(2);
+    const older = (await request(`/connect/apps/${app}/bindings?offset=2&limit=2`)).json();
+    expect(older).toMatchObject({total: 4, items: [
+      {version_id: versions[0]!.id}, {version_id: versions[0]!.id},
+    ]});
+  });
   it("persists imported public API evidence through the authenticated draft lifecycle without configuring or executing a provider", async () => {
     const id = await application();
     const specification = readOpenApi(

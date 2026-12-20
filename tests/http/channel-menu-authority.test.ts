@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { canonicalJson, digest } from "@servinexa/contracts";
-import type { ChannelPublication } from "../../apps/api/src/application/channels.js";
+import { validateChannelPresentation, type ChannelPublication } from "../../apps/api/src/application/channels.js";
 import { approvedMenuOperations, menuIntegrations, menuSensitiveInputs, mergeMenuSensitiveInputs } from "../../apps/api/src/application/channel-menu-authority.js";
 
 const capability = {
@@ -22,6 +22,39 @@ const integrations = [{
 }];
 
 describe("customer menu operation authority", () => {
+  it.each(["numeric choice IDs", "confirmation inputs", "schema 1.3 interpolation"])("rejects oversized bounded presentation including %s", kind => {
+    const menu = publication([capability]);
+    const definition = JSON.parse(menu.version.definition);
+    definition.entry = "start";
+    if (kind === "numeric choice IDs") {
+      definition.messages.end = "x".repeat(3800);
+      definition.nodes.start = {type: "menu", message: "end", choices: Array.from({length: 5}, (_, index) => ({
+        id: "1".repeat(63) + index, label: "x", target: "end",
+      }))};
+    } else if (kind === "confirmation inputs") {
+      definition.variables = Object.fromEntries(["first", "second"].map(name => [name, {
+        type: "string", sensitivity: "public", persistence: "conversation",
+        max_length: 2048, default: "x".repeat(2048),
+      }]));
+      definition.capability_refs = {read: {id: capability.id, version: capability.contract_version}};
+      definition.nodes.start = {type: "action", message: "end", capability: "read",
+        inputs: {first: "first", second: "second"}, outputs: {}, authorization: {permission: "business.read"},
+        confirmation_required: true, success: "end", failure: "end"};
+      menu.version.capabilities = canonicalJson([{...capability, inputs: {
+        type: "object", properties: {first: {type: "string", maxLength: 2048}, second: {type: "string", maxLength: 2048}},
+        required: ["first", "second"], additionalProperties: false,
+      }}]);
+    } else {
+      definition.schema_version = "1.3";
+      definition.variables = {body: {type: "string", sensitivity: "public", persistence: "conversation",
+        max_length: 300, default: "x".repeat(300)}};
+      definition.messages.end = "{body}".repeat(16);
+      definition.nodes.start = {type: "menu", message: "end", choices: [{id: "1", label: "Finish", target: "end"}]};
+    }
+    menu.version.definition = canonicalJson(definition);
+    expect(() => validateChannelPresentation(menu.version, {}, {start: 4096, end: 4096}, 256))
+      .toThrow("CHANNEL_RENDER_LIMIT");
+  });
   it("merges privacy policies by digest and retains the union of distinct fields", () => {
     const capability_digest = "a".repeat(64), publication_digest = "b".repeat(64);
     expect(mergeMenuSensitiveInputs([{capability_digest, fields: ["first", "shared"]}],

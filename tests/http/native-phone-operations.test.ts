@@ -236,6 +236,8 @@ function harness(
   server: Awaited<ReturnType<typeof serverFixture>>,
   name: string,
   spoof = false,
+  phoneHeaders = true,
+  channel: "ussd" | "whatsapp" = "ussd",
 ) {
   vi.stubEnv("NODE_ENV", "test");
   let durable = emptyLocalJournal();
@@ -254,7 +256,7 @@ function harness(
     canvas: { positions: {}, names: {} },
     responses: {},
     context: {
-      channel: "ussd",
+      channel,
       user_id: "usr_" + "b".repeat(64),
       conversation_id: `synthetic-${name}`,
     },
@@ -287,10 +289,11 @@ function harness(
     100,
     true,
   );
+  if (!phoneHeaders) for (const binding of bindings) binding.context_headers = {};
   const secrets = { resolve: vi.fn(() => bearer) };
   const clock = { now: 100 };
   const context = {
-    channel: "ussd" as const,
+    channel,
     tenant_id: actor.tenant_id!,
     application_id: app,
     binding_id: "synthetic-binding",
@@ -303,7 +306,7 @@ function harness(
     binding: {
       id: "synthetic-binding",
       name: "Synthetic native binding",
-      channel: "ussd" as const,
+      channel,
       enabled: true,
       execution_mode: "production" as const,
       version_id: "synthetic-version",
@@ -322,7 +325,7 @@ function harness(
   });
   const runtime = (privateValues?: NonRetainingJournalValues) =>
     new NativeChannelRuntime({
-      channel: "ussd",
+      channel,
       journal,
       key,
       clock: () => clock.now,
@@ -472,6 +475,15 @@ it("rejects absent and noncanonical identity without resolving credentials or di
     expect(f.secrets.resolve).not.toHaveBeenCalled();
   }
   expect(server.requests).toHaveLength(0);
+});
+
+it.each(["ussd", "whatsapp"] as const)("requires verified %s identity for sensitive operations without phone headers", async channel => {
+  const server = await serverFixture();
+  const f = harness(server, "enroll", false, false, channel);
+  await expect(f.run("create", undefined, null)).rejects.toThrow("VERIFIED_CHANNEL_IDENTITY_REQUIRED");
+  expect(f.secrets.resolve).not.toHaveBeenCalled();
+  expect(server.requests).toHaveLength(0);
+  await expect(f.run("create")).resolves.toHaveProperty("outcome");
 });
 
 it("never substitutes a workflow-supplied phone for authenticated channel identity", async () => {

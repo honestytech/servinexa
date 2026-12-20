@@ -6,7 +6,7 @@ import {
   type StudioApplication, type WorkspaceApproval, type ChannelBinding,
 } from "@servinexa/contracts";
 import type { CommercialMarketPolicyCatalog } from "../application/commercial-market-catalog.js";
-import type { ChannelPublication } from "../application/channels.js";
+import { validateChannelPresentation, type ChannelPublication } from "../application/channels.js";
 import { availabilityOf } from "../application/application-lifecycle.js";
 import { ControlRejected } from "../application/control-policy.js";
 import { grantFor, productionPublication } from "../application/production.js";
@@ -359,7 +359,12 @@ export class PostgresProductionGrantAuthority implements ScopedProductionGrantAu
       provider.assets.service_key === gateway.service_key && gateway.approved_at <= now &&
       template.approved_at <= now && Math.min(template.expires_at, gateway.expires_at, provider.expires_at) > now;
     let supported = true;
-    try { productionPublication(publication); }
+    try {
+      productionPublication(publication);
+      const definition = parseExperience(parseJson(publication.version.definition));
+      validateChannelPresentation(publication.version, publication.binding.translations ?? {},
+        Object.fromEntries(Object.keys(definition.nodes).map(id => [id, 4096])), 256);
+    }
     catch (error) { if (error instanceof ControlRejected) supported = false; else throw error; }
     const capabilityFree = canonicalJson(parseJson(publication.version.capabilities)) === "[]";
     const nextRevision = changing ? Number((await client.query(

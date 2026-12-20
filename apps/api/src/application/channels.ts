@@ -6,6 +6,7 @@ import {
   numeric,
   parseExperience,
   parseJson,
+  supportsHistory,
   type ChannelBinding,
   type ChannelConversation,
   type ChannelInput,
@@ -319,6 +320,7 @@ export function validateChannelPresentation(
   document: ExperienceDocument,
   translations: ChannelTranslations = {},
   bodyLimits: Readonly<Record<string, number>> = {},
+  inputLimit = 2048,
 ) {
   const definition = parseExperience(parseJson(document.definition));
   for (const [nodeId, node] of Object.entries(definition.nodes)) {
@@ -338,18 +340,16 @@ export function validateChannelPresentation(
     };
     const renderedLength = (text: string) => {
       let length = codePointLength(text);
-      if (bounded && definition.schema_version === "1.2")
+      if (bounded && supportsHistory(definition.schema_version))
         for (const match of text.matchAll(/\{([A-Za-z0-9][A-Za-z0-9_.-]{0,63})\}/g))
           length += variableLength(match[1]!) - codePointLength(match[0]);
       return length;
     };
     if (node.type === "collect") {
       const variable = definition.variables[node.variable];
-      const minimum =
-        node.validation?.min_length ??
-        (variable?.type === "string" ? variable.min_length : undefined) ??
-        0;
-      if (minimum > 2048) reject(422, "CHANNEL_INPUT_LIMIT");
+      const minimum = Math.max(node.validation?.min_length ?? 0,
+        variable?.type === "string" ? (variable.min_length ?? 0) : 0);
+      if (minimum > inputLimit) reject(422, "CHANNEL_INPUT_LIMIT");
     }
     for (const locale of ["en", "fr"] as const) {
       const translated = translations[locale]?.[nodeId];
@@ -362,7 +362,7 @@ export function validateChannelPresentation(
                 renderedLength(
                   translated?.choices?.[choice.id] ?? choice.label,
                 ) +
-                25,
+                Math.max(25, codePointLength(choice.id) + 2 + " (unavailable)".length),
               0,
             )
           : 0;
@@ -379,7 +379,10 @@ export function validateChannelPresentation(
                   : 128)
               );
             }, 0)
-          : 0;
+          : bounded && node.type === "action" && node.confirmation_required
+            ? Object.entries(node.inputs).reduce((length, [name, variable]) =>
+                length + codePointLength(name) + variableLength(variable) + 4, 0)
+            : 0;
       const limit = bounded ? bodyLimits[nodeId]! : 4096;
       if (renderedLength(text) + choices + display + 80 > limit)
         reject(422, "CHANNEL_RENDER_LIMIT");

@@ -633,6 +633,57 @@ describe("owned PostgreSQL workspace market and managed Production integration",
     expect(JSON.stringify((await fixture.pool.query(
       "SELECT state FROM runtime_conversations WHERE tenant_id='default'",
     )).rows)).not.toContain(privateValue);
+    const selected = (await fixture.pool.query(
+      "SELECT * FROM servinexa_ussd_menu_heads WHERE tenant_id='default' AND application_id=$1",
+      [target.application_id],
+    )).rows;
+    let presentationVersion = privateVersion.version;
+    const boundedCollect = {...privateDefinition, variables: {entry_value: {
+      ...privateDefinition.variables.entry_value, min_length: 256, max_length: 300,
+    }}};
+    const incompatible = [
+      {...boundedCollect, variables: {entry_value: {...boundedCollect.variables.entry_value, min_length: 257}}},
+      {...boundedCollect, nodes: {...boundedCollect.nodes, collect: {
+        ...boundedCollect.nodes.collect, validation: {min_length: 257},
+      }}},
+      {...structuredClone(definition), schema_version: "1.2", variables: {body: {
+        type: "string", sensitivity: "public", persistence: "conversation",
+        max_length: 300, default: "x".repeat(300),
+      }}, messages: {...definition.messages, start: "{body}".repeat(16)}},
+    ];
+    for (const [index, source] of [...incompatible, {...incompatible[2]!, schema_version: "1.3"}].entries()) {
+      const saved = await fixture.control.saveDraft(seed, target.application_id, {
+        definition: canonicalJson(source), capabilities: "[]", canvas: {positions: {}, names: {}},
+        title: "Incompatible USSD presentation", base_version: presentationVersion,
+      });
+      const version = await fixture.control.publish(seed, target.application_id, saved.id, saved.revision);
+      presentationVersion = version.version;
+      const binding = await bindingService.bind(admin, target.application_id, {
+        service_key: "779", version_id: version.id, name: "Incompatible USSD presentation",
+      });
+      expect((await grants.change(index === 1 ? operator : admin,
+        {...target, binding_id: binding.id, publication_id: version.id}, {
+          ...input, request_id: randomBytes(16).toString("hex"),
+        }, index === 1 ? "approve" : "request")).outcome).toBe("denied");
+      expect((await fixture.pool.query(
+        "SELECT * FROM servinexa_ussd_menu_heads WHERE tenant_id='default' AND application_id=$1",
+        [target.application_id],
+      )).rows).toEqual(selected);
+    }
+    const boundedDraft = await fixture.control.saveDraft(seed, target.application_id, {
+      definition: canonicalJson(boundedCollect), capabilities: "[]", canvas: {positions: {}, names: {}},
+      title: "Carrier input boundary", base_version: presentationVersion,
+    });
+    const boundedVersion = await fixture.control.publish(seed, target.application_id, boundedDraft.id, boundedDraft.revision);
+    const boundedBinding = await bindingService.bind(admin, target.application_id, {
+      service_key: "779", version_id: boundedVersion.id, name: "Carrier input boundary",
+    });
+    expect((await grants.change(admin, {...target, binding_id: boundedBinding.id, publication_id: boundedVersion.id},
+      {...input, request_id: randomBytes(16).toString("hex")})).outcome).toBe("active");
+    const boundedFields = {...privateFields, SESSION_ID: "bounded-private-collect"};
+    await native.ussd.process(routing, boundedFields);
+    await expect(native.ussd.process(routing, {...boundedFields, SEQUENCE: "1", USSD_BODY: "z".repeat(256)}))
+      .resolves.toMatchObject({response: {END_OF_SESSION: "TRUE"}});
     expect((await qualification({state: "revoked", expected_revision: 1})).statusCode).toBe(200);
     time = Math.max(time, Math.ceil(Date.now() / 1000));
     await expect(native.ussd.process(routing, {...fields, SESSION_ID: "revoked-market-session"})).rejects.toThrow();
