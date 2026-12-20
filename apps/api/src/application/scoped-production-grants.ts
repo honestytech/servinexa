@@ -112,6 +112,7 @@ export interface ScopedProductionGrantAuthority {
   commitGrant?(
     grant: ScopedProductionGrant,
     transaction: ScopedGrantTransaction,
+    decision?: ProductionGrantDecision,
   ): Promise<void>;
   /** Current platform Operator session/allowlist validation without tenant wildcard authority. */
   validateGlobalOperator(
@@ -377,14 +378,14 @@ export class ScopedProductionGrantService {
           grant,
         };
         await tx.saveGrant(grant, input.expected_revision);
-        await this.authority.commitGrant?.(grant, tx);
+        await this.authority.commitGrant?.(grant, tx, decision);
         await tx.appendDecision(requestDigest, decision);
         return decision;
       }
       const context = await this.context(target, tx, true);
       const blockers =
         operation === "revoke" ? [] : this.blockers(context, now);
-      if (operation === "request" && context.customer_owned && context.channel_restricted)
+      if (operation === "request" && context.channel_restricted)
         blockers.push("OPERATOR_REVOKED");
       if (
         operation !== "revoke" &&
@@ -476,7 +477,7 @@ export class ScopedProductionGrantService {
         grant,
       };
       await tx.saveGrant(grant, input.expected_revision);
-      await this.authority.commitGrant?.(grant, tx);
+      await this.authority.commitGrant?.(grant, tx, decision);
       await tx.appendDecision(requestDigest, decision);
       return decision;
     });

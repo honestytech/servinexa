@@ -159,10 +159,12 @@ export function nativeUssdConfiguration(
     "secrets",
   ];
   const services = new Set<string>();
+  const channels = new Set<string>();
   const bindings = new Set<string>();
   for (const raw of root.connections) {
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw invalid();
     const item = raw as NativeUssdConnection;
+    const channel = JSON.stringify([item.tenant_id, item.application_id, item.service_key]);
     const managed = Object.hasOwn(item, "gateway_id");
     const authenticationKeys = managed
       ? ["gateway_id"]
@@ -203,10 +205,12 @@ export function nativeUssdConfiguration(
       !Array.isArray(item.secrets) ||
       item.secrets.length > 64 ||
       services.has(route) ||
+      channels.has(channel) ||
       bindings.has(item.binding_id)
     )
       throw invalid();
     services.add(route);
+    channels.add(channel);
     bindings.add(item.binding_id);
     const eligibility = commercialMarketScope(item.eligibility);
     if (

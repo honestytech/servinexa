@@ -609,8 +609,10 @@ export class ControlClient {
   usage(app: string) {
     return this.request<ChannelUsage>(`/studio/apps/${app}/usage`);
   }
-  bindings(app: string) {
-    return this.request<Page<ChannelBinding>>(`/connect/apps/${app}/bindings`);
+  bindings(app: string, offset = 0) {
+    return this.request<Page<ChannelBinding>>(
+      `/connect/apps/${app}/bindings${offset ? "?offset=" + offset : ""}`,
+    );
   }
   sandboxTestRouting(app: string) {
     return this.request<SandboxTestRoutingSettings>(

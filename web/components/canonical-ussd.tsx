@@ -18,6 +18,7 @@ import { Badge, Button, Card, Input, Label, MessageBar, Select } from "./ui";
 import { useLocale } from "../lib/i18n";
 import TechnicalDetails from "./technical-details";
 import ScopedProductionGrants from "./scoped-production-grants";
+import { loadControlPages } from "../lib/control-pages";
 import {
   PhoneChrome,
   PhoneDialPad,
@@ -47,6 +48,7 @@ export default function CanonicalUssdPanel({
   onBound?: (binding: ChannelBinding) => void;
 }) {
   const { t } = useLocale();
+  const switching = native && scopedProduction;
   const [code, setCode] = useState(native ? "" : "777"),
     [version, setVersion] = useState(""),
     [binding, setBinding] = useState<ChannelBinding | null>(null);
@@ -60,10 +62,9 @@ export default function CanonicalUssdPanel({
   const [bindings, setBindings] = useState<ChannelBinding[]>([]);
   useEffect(() => {
     let active = true;
-    void client
-      .bindings(appId)
-      .then((page) => {
-        const candidates = page.items.filter(
+    void loadControlPages((offset) => client.bindings(appId, offset))
+      .then((items) => {
+        const candidates = items.filter(
           (binding) =>
             binding.channel === "ussd" &&
             (native
@@ -132,10 +133,10 @@ export default function CanonicalUssdPanel({
       <Select
         id="ussd-version"
         value={version || versions[0]?.id || ""}
-        disabled={busy || (!native && !!binding) || !publisher}
+        disabled={busy || (!switching && (!!binding || !publisher))}
         onChange={(event) => {
           setVersion(event.target.value);
-          if (native)
+          if (switching)
             setBinding(
               bindings.find(
                 (item) =>

@@ -424,6 +424,16 @@ describe("scoped Production grants", () => {
     await f.service.change(operator, target, f.input("revoke", 2), "revoke");
     expect((await f.service.change(developer, target, f.input("owner-retry", 3))).blockers).toContain("OPERATOR_REVOKED");
   });
+  it("keeps channel revocation enforced for standing-rule requests without route ownership proof", async () => {
+    const f = fixture();
+    f.context.customer_owned = false;
+    f.context.channel_restricted = true;
+    await f.service.setGlobalRule(operator, f.context.market_profile_id, f.context.market, {
+      expected_revision: 0, state: "approved", expires_at: 9000, max_grant_seconds: 5000, reason: "Compatible rule",
+    });
+    expect((await f.service.change(developer, target, f.input("restricted-before-webhook"))).blockers)
+      .toContain("OPERATOR_REVOKED");
+  });
   it.each([
     { ...developer, role: "editor" as const },
     { ...developer, tenant_id: "another-tenant" },

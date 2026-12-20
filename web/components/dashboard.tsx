@@ -51,6 +51,7 @@ import {
   saveWorkspaceRecovery,
 } from "../lib/workspace-recovery";
 import { canvasDefinition } from "../lib/canvas-editing";
+import { loadControlPages } from "../lib/control-pages";
 import { Api, errorMessage } from "../lib/api";
 import {
   ControlWorkspace,
@@ -591,11 +592,11 @@ export default function Dashboard({
     await Promise.all([
       ...(client instanceof ControlWorkspace && client.application
         ? [
-            client.control
-              .versions(client.application)
+            loadControlPages((offset) =>
+              client.control.versions(client.application!, offset),
+            )
               .then((value) => {
-                if (session.current === generation)
-                  setControlVersions(value.items);
+                if (session.current === generation) setControlVersions(value);
               })
               .catch((error) => {
                 if (session.current === generation)

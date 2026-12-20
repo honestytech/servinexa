@@ -370,7 +370,15 @@ describe("owned PostgreSQL workspace market and managed Production integration",
       binding_id: original.id, version_id: item.target.publication_id,
       fingerprint: digest({binding: original, version: item.publication.version}),
       market_id: "owned-market", eligibility: ussdMarket, approval_ref: "synthetic-shortcode-ownership",
-      approved_at: now - 1, expires_at: now + 500, integrations: [], grants: [], secrets: [],
+      approved_at: now - 1, expires_at: now + 500, integrations: [{
+        tenant_id: "default", capability_id: "removed-sensitive-operation", version: "1",
+        integration_revision: "retained-template", capability_digest: "a".repeat(64),
+        sensitive_inputs: ["phone"], success_contract: "unused-synthetic-contract",
+        egress: {origin: "https://provider.example.com", addresses: ["8.8.8.8"]},
+        connector: {name: "Unused approved operation", base_url: "https://provider.example.com",
+          auth_type: "none", auth_secret: null, auth_username_secret: null, auth_header: "Authorization",
+          auth_location: "header", headers: {}, header_secrets: {}, query_params: {}, timeout_seconds: 5},
+      }], grants: [], secrets: [],
     }]};
     const authority = new PostgresProductionGrantAuthority({
       pool: fixture.pool, catalog, clock: () => time, staticConnections: [], nativeUssd: configuration,
@@ -384,12 +392,14 @@ describe("owned PostgreSQL workspace market and managed Production integration",
         (actor, client) => (system.control.options.identity as CustomerControlIdentity).revalidate(actor, client)));
     const native = createNativeUssd({pool: fixture.pool, control: system.control, production,
       configuration, key, clock: () => time, marketCatalog: catalog});
+    expect((await qualification()).statusCode).toBe(200);
+    time = Math.max(time, Math.ceil(Date.now() / 1000));
     const target = {...item.target, binding_id: original.id};
     const input = {request_id: randomBytes(16).toString("hex"), expected_revision: 0,
       expires_at: now + 300, reason: "Customer activates their shortcode menu"};
     await expect(grants.change(admin, target, input)).resolves.toMatchObject({outcome: "active", grant: {channel_revision: 1}});
     const originalFields = {SEQUENCE: "0", END_OF_SESSION: "FALSE", LANGUAGE: "ENG",
-      SESSION_ID: "owned-original-session", SERVICE_KEY: "779", USSD_BODY: "", MOBILE_NUMBER: "243000000079"};
+      SESSION_ID: "owned-original-session", SERVICE_KEY: "779", USSD_BODY: "", MOBILE_NUMBER: "000000079"};
     const firstSession = await native.ussd.process(original.id, originalFields);
     const restarted = createNativeUssd({pool: fixture.pool, control: system.control, production,
       configuration, key, clock: () => time, marketCatalog: catalog});
@@ -443,6 +453,13 @@ describe("owned PostgreSQL workspace market and managed Production integration",
     await expect(native.ussd.process(routing, originalFields)).resolves.toEqual(firstSession);
     await expect(grants.change(operator, next, {...input, request_id: randomBytes(16).toString("hex"),
       expected_revision: 1}, "approve")).resolves.toMatchObject({outcome: "active", grant: {channel_revision: 4}});
+    await system.control.lifecycle.change(admin, target.application_id, {version_id: next.publication_id,
+      revision: 0, state: "unpublished", reason: "Withdraw selected successor"});
+    await expect(native.ready()).resolves.toBeUndefined();
+    await expect(native.ussd.process(routing, {...fields, SESSION_ID: "unpublished-menu-session"}))
+      .rejects.toMatchObject({code: "APP_UNPUBLISHED"});
+    await system.control.lifecycle.change(admin, target.application_id, {version_id: next.publication_id,
+      revision: 1, state: "active", reason: "Restore selected successor"});
     expect((await grants.change(admin, next, {...input, request_id: randomBytes(16).toString("hex"),
       expected_revision: 2, expires_at: now + 700})).outcome).toBe("denied");
     await expect(native.ready()).resolves.toBeUndefined();
@@ -459,6 +476,27 @@ describe("owned PostgreSQL workspace market and managed Production integration",
     [next.application_id, next.binding_id, next.publication_id]);
     expect((await grants.change(admin, target, {...input, request_id: randomBytes(16).toString("hex"), expected_revision: 2})).blockers)
       .toContain("OPERATOR_REVOKED");
+    const revoked = (await fixture.pool.query(
+      "SELECT * FROM servinexa_production_scoped_grants WHERE binding_id=$1", [next.binding_id],
+    )).rows;
+    await system.control.lifecycle.change(admin, target.application_id, {version_id: next.publication_id,
+      revision: 2, state: "unpublished", reason: "Retire revoked successor"});
+    const cleared = await grants.change(operator, target, {...input, request_id: randomBytes(16).toString("hex"),
+      expected_revision: 3, reason: "Approve eligible replacement and clear channel restriction"}, "approve");
+    expect(cleared.outcome).toBe("active");
+    expect((await fixture.pool.query(
+      "SELECT * FROM servinexa_production_scoped_grants WHERE binding_id=$1", [next.binding_id],
+    )).rows).toEqual(revoked);
+    expect((await fixture.pool.query(
+      "SELECT restricted,decision_id FROM servinexa_channel_controls WHERE channel='ussd'",
+    )).rows).toEqual([{restricted: false, decision_id: cleared.id}]);
+    expect((await grants.change(admin, target, {...input, request_id: randomBytes(16).toString("hex"),
+      expected_revision: 4})).outcome).toBe("active");
+    await expect(native.ussd.process(routing, {...fields, SESSION_ID: "restored-channel-session"})).resolves
+      .toMatchObject({response: {USSD_BODY: expect.any(String)}});
+    expect((await qualification({state: "revoked", expected_revision: 1})).statusCode).toBe(200);
+    time = Math.max(time, Math.ceil(Date.now() / 1000));
+    await expect(native.ussd.process(routing, {...fields, SESSION_ID: "revoked-market-session"})).rejects.toThrow();
   });
   it("lets the verified phone owner switch and roll back immutable menus without repeated Operator decisions", async () => {
     expect((await qualification()).statusCode).toBe(200);

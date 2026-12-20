@@ -13,6 +13,7 @@ import ScopedProductionGrants from "./scoped-production-grants";
 import MetaEmbeddedSignup from "./meta-embedded-signup";
 import styles from "./applications-actions.module.css";
 import MetaCommerce from "./meta-commerce";
+import { loadControlPages } from "../lib/control-pages";
 
 export default function NativeWhatsAppCandidate({
   client,
@@ -56,7 +57,7 @@ export default function NativeWhatsAppCandidate({
       client.request<{ items: ProviderConnection[] }>(
         `/connect/apps/${appId}/providers`,
       ),
-      client.bindings(appId),
+      loadControlPages((offset) => client.bindings(appId, offset)),
     ])
       .then(([providers, saved]) => {
         if (!active) return;
@@ -71,7 +72,7 @@ export default function NativeWhatsAppCandidate({
           ),
         );
         setBindings(
-          saved.items.filter(
+          saved.filter(
             (item) =>
               item.channel === "whatsapp" &&
               item.execution_mode === "production",

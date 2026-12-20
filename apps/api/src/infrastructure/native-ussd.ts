@@ -73,6 +73,10 @@ export function createNativeUssd(options: {
   const providers = new PostgresProviderSecrets(pool, key, clock);
   const journal = new PostgresInvocationJournal(pool);
   const connections = structuredClone(configuration.connections);
+  if (new Set(connections.map(item => JSON.stringify(
+    [item.tenant_id, item.application_id, item.service_key],
+  ))).size !== connections.length)
+    throw new Error("Native USSD channel identity must be unambiguous");
   type SelectedConnection = NativeUssdConnection & {channel_revision?: number};
   const selectedMenu = async (item: NativeUssdConnection, skipInactive = false): Promise<SelectedConnection | undefined> => {
     if (!production.scopedAdmission) return item;
@@ -286,14 +290,14 @@ export function createNativeUssd(options: {
       throw new ControlRejected(403, "NATIVE_EXECUTION_DENIED");
     },
   };
-  const createRuntime = (item: SelectedConnection) =>
+  const createRuntime = (item: SelectedConnection, pinned: UssdPublication) =>
       new NativeChannelRuntime({
         channel: "ussd",
         journal,
         key,
         clock,
         grants: item.grants,
-        sensitiveInputs: item.integrations.map((binding) => ({
+        sensitiveInputs: menuIntegrations(pinned, item.integrations).map((binding) => ({
           capability_digest: binding.capability_digest,
           fields: binding.sensitive_inputs ?? [],
         })),
@@ -359,7 +363,7 @@ export function createNativeUssd(options: {
               selected.channel_revision !== pinned.channel_revision)
               throw new ControlRejected(403, "NATIVE_USSD_PUBLICATION_CHANGED");
             runtimes.select(selected.tenant_id + ":" + selected.application_id + ":" + selected.service_key, selected.binding_id);
-            return runtimes.use(selected.binding_id, () => createRuntime(selected), work);
+            return runtimes.use(selected.binding_id, () => createRuntime(selected, pinned), work);
           },
           undefined,
           admitted ? "admitted_conversation" : "new_conversation",
@@ -379,10 +383,16 @@ export function createNativeUssd(options: {
       for (const item of connections) {
         const selected = await selectedMenu(item, true);
         if (!selected) continue;
-        executorFor(selected, await publication(selected));
+        let pinned: UssdPublication;
+        try { pinned = await publication(selected); }
+        catch (error) {
+          if (error instanceof ControlRejected && error.code === "APP_UNPUBLISHED") continue;
+          throw error;
+        }
+        executorFor(selected, pinned);
         await credential(item);
         runtimes.select(selected.tenant_id + ":" + selected.application_id + ":" + selected.service_key, selected.binding_id);
-        await runtimes.use(selected.binding_id, () => createRuntime(selected), async () => undefined);
+        await runtimes.use(selected.binding_id, () => createRuntime(selected, pinned), async () => undefined);
       }
     },
   };

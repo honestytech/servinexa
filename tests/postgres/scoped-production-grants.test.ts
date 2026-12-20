@@ -234,6 +234,11 @@ describe("owned PostgreSQL independent Production grants", () => {
       expect((await upgrade.query("SELECT * FROM servinexa_production_scoped_grants ORDER BY binding_id")).rows).toEqual(grantsBefore);
       expect((await upgrade.query("SELECT binding_id,channel_revision FROM servinexa_ussd_menu_heads")).rows)
         .toEqual([{binding_id: "next-code", channel_revision: 8}]);
+      expect((await upgrade.query(
+        "SELECT channel,asset,restricted FROM servinexa_channel_controls",
+      )).rows).toEqual([{channel: "ussd", asset: "779", restricted: true}]);
+      await expect(upgrade.query("DELETE FROM servinexa_channel_control_events"))
+        .rejects.toThrow("immutable control-plane record");
       await provisionScopedProductionGrantSchema(upgrade, "scoped-production-grants-additive-v1");
       await upgrade.query(`
         INSERT INTO connect_bindings VALUES('next-phone','old-app',
