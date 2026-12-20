@@ -545,6 +545,25 @@ describe("owned PostgreSQL workspace market and managed Production integration",
     }
     expect((await fixture.pool.query("SELECT 1 FROM connect_ussd_sessions WHERE id=$1", [waitingId])).rows).toEqual([]);
     await expect(native.ussd.process(routing, originalFields)).resolves.toEqual(firstSession);
+    const originalSession = (await fixture.pool.query(
+      "SELECT document FROM connect_ussd_sessions WHERE id=$1", [firstSession.id],
+    )).rows[0].document;
+    expect(JSON.parse(originalSession)).toMatchObject({channel_revision: 1});
+    const rolledBack = createNativeUssd({pool: fixture.pool, control: system.control, production,
+      configuration, key, clock: () => time, marketCatalog: catalog});
+    await expect(rolledBack.ussd.process(routing, originalFields)).resolves.toEqual(firstSession);
+    const usageBeforeStaleTurn = await native.ussd.options.store.usage("default", target.application_id);
+    await expect(rolledBack.ussd.process(routing, {...originalFields, SEQUENCE: "1", USSD_BODY: "1"}))
+      .rejects.toMatchObject({code: 409});
+    expect(await native.ussd.options.store.usage("default", target.application_id)).toEqual(usageBeforeStaleTurn);
+    expect((await fixture.pool.query("SELECT document FROM connect_ussd_sessions WHERE id=$1", [firstSession.id]))
+      .rows[0].document).toBe(originalSession);
+    const freshSession = await native.ussd.process(routing, {...originalFields, SESSION_ID: "owned-rollback-session"});
+    expect(JSON.parse((await fixture.pool.query(
+      "SELECT document FROM connect_ussd_sessions WHERE id=$1", [freshSession.id],
+    )).rows[0].document)).toMatchObject({channel_revision: 3});
+    await expect(native.ussd.process(routing, {...originalFields, SESSION_ID: "owned-rollback-session", SEQUENCE: "1", USSD_BODY: "1"}))
+      .resolves.toMatchObject({response: {END_OF_SESSION: "TRUE"}});
     await expect(grants.change(operator, next, {...input, request_id: randomBytes(16).toString("hex"),
       expected_revision: 2}, "approve")).resolves.toMatchObject({outcome: "active", grant: {channel_revision: 4}});
     await system.control.lifecycle.change(admin, target.application_id, {version_id: next.publication_id,
@@ -969,6 +988,24 @@ describe("owned PostgreSQL workspace market and managed Production integration",
         {...input, expected_revision: revision, request_id: randomBytes(16).toString("hex")},
         revision ? "approve" : "request")).outcome).toBe("denied");
       expect(await managed.connection(item.account)).toEqual(projection);
+    }
+    for (const [sourceIndex, staticConnections] of [[{...connection, integrations: [], privacy_inputs: retainedPolicies}], []].entries()) {
+      const retainedAuthority = new PostgresProductionGrantAuthority({
+        pool: fixture.pool, catalog, clock: () => time, staticConnections, staticAppSlot: webhook.appSlot,
+        managed: {configuration: config.managedMeta!, registry: managed},
+        revalidate: (actor, client) => (system.control.options.identity as CustomerControlIdentity).revalidate(actor, client),
+      });
+      const retainedGrants = new ScopedProductionGrantService(new PostgresScopedProductionGrantRepository(fixture.pool),
+        retainedAuthority, () => time, {enabled: true, schema_qualified: true});
+      for (const [revision, actor] of [admin, operator].entries()) {
+        expect((await retainedGrants.change(actor,
+          {...next.target, binding_id: downgradedBinding.id, publication_id: downgradedVersion.id},
+          {...input, expected_revision: 2 + sourceIndex * 2 + revision, request_id: randomBytes(16).toString("hex")},
+          revision ? "approve" : "request"))).toMatchObject({
+            outcome: "denied", blockers: expect.arrayContaining(["PUBLICATION_CHANGED"]),
+          });
+        expect(await managed.connection(item.account)).toEqual(projection);
+      }
     }
     ingress = new PostgresMetaWebhookIngress(fixture.pool, webhook, key, () => time,
       (client, source) => worker.enqueue(client, source), managed,

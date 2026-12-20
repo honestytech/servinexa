@@ -38,9 +38,9 @@ describe("customer menu operation authority", () => {
     menu.version.definition = canonicalJson(definition);
     expect(approvedMenuOperations(menu, protectedIntegrations)).toBe(true);
   });
-  it("retains public collects when the protected action still has an explicit private mapping", () => {
+  it("requires explicit approved public field mappings, not merely a retained private action", () => {
     const protectedCapability = {...capability, inputs: {...capability.inputs,
-      properties: {pin: {type: "string", maxLength: 64}}, required: ["pin"]}};
+      properties: {pin: {type: "string", maxLength: 64}, contact: {type: "string", maxLength: 64}}, required: ["pin"]}};
     const menu = publication([protectedCapability]);
     const definition = JSON.parse(menu.version.definition);
     definition.entry = "collect";
@@ -53,10 +53,33 @@ describe("customer menu operation authority", () => {
     definition.nodes.read = {type: "action", message: "end", capability: "read", inputs: {pin: "private_pin"}, outputs: {},
       authorization: {permission: "business.read"}, confirmation_required: false, success: "end", failure: "end"};
     menu.version.definition = canonicalJson(definition);
-    expect(approvedMenuOperations(menu, integrations.map(item => ({...item,
-      capability_digest: digest(protectedCapability), sensitive_inputs: ["pin"]})), [{
-      capability_id: capability.id, version: capability.contract_version, permission: "business.read", risks: ["R0"],
-    }])).toBe(true);
+    const protectedIntegrations = integrations.map(item => ({...item,
+      capability_digest: digest(protectedCapability), sensitive_inputs: ["pin"]}));
+    const grants = [{
+      capability_id: capability.id, version: capability.contract_version, permission: "business.read", risks: ["R0" as const],
+    }];
+    expect(approvedMenuOperations(menu, protectedIntegrations, grants)).toBe(false);
+    definition.nodes.read.inputs.contact = "contact";
+    menu.version.definition = canonicalJson(definition);
+    expect(approvedMenuOperations(menu, protectedIntegrations, grants)).toBe(true);
+    expect(approvedMenuOperations(menu, protectedIntegrations, grants, [{
+      publication_digest: "b".repeat(64), fields: ["contact"],
+    }])).toBe(false);
+  });
+  it.each(["capability_digest", "publication_digest"] as const)(
+    "rejects aliased public collects under retained %s privacy without an integration", key => {
+      const menu = publication([]);
+      const definition = JSON.parse(menu.version.definition);
+      definition.entry = "collect";
+      definition.variables = {renamed_input: {type: "string", max_length: 64, sensitivity: "public", persistence: "conversation"}};
+      definition.nodes.collect = {type: "collect", message: "end", variable: "renamed_input", next: "end"};
+      menu.version.definition = canonicalJson(definition);
+      const policy = key === "capability_digest" ? {capability_digest: "a".repeat(64), fields: ["previous_input"]}
+        : {publication_digest: "a".repeat(64), fields: ["previous_input"]};
+      expect(approvedMenuOperations(menu, [], [], [policy])).toBe(false);
+      definition.variables.renamed_input.sensitivity = "sensitive";
+      menu.version.definition = canonicalJson(definition);
+      expect(approvedMenuOperations(menu, [], [], [policy])).toBe(true);
   });
   it("budgets visible ordinals rather than hidden alphabetic choice IDs", () => {
     const menu = publication([]);

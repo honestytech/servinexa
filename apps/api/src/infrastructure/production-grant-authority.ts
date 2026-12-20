@@ -225,7 +225,6 @@ export class PostgresProductionGrantAuthority implements ScopedProductionGrantAu
     catch (error) { if (error instanceof ControlRejected) supported = false; else throw error; }
     const capabilityFree = canonicalJson(parseJson(publication.version.capabilities)) === "[]" &&
       !Object.keys(parseExperience(parseJson(publication.version.definition)).capability_refs).length;
-    const operationsApproved = approvedMenuOperations(publication, fixed?.integrations ?? [], fixed?.grants ?? []);
     const previous = this.options.managed ? (await client.query<{configuration: MetaWorkflowConnection}>(
       `SELECT configuration FROM servinexa_managed_meta_bindings
        WHERE app_slot=$1 AND tenant_id=$2 AND application_id=$3 AND connection_id=$4 FOR SHARE`,
@@ -264,6 +263,8 @@ export class PostgresProductionGrantAuthority implements ScopedProductionGrantAu
           "capability_digest" in item || liveDigests.has(item.publication_digest));
       }
     }
+    const operationsApproved = approvedMenuOperations(publication, fixed?.integrations ?? [], fixed?.grants ?? [],
+      mergeMenuSensitiveInputs(staticInputs, previousInputs));
     const privacyInputs = mergeMenuSensitiveInputs(staticInputs, previousInputs,
       menuSensitiveInputs(publication, fixed?.integrations ?? []));
     return {

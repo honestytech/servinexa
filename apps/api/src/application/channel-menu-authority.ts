@@ -78,6 +78,7 @@ export function approvedMenuOperations(
     sensitive_inputs?: readonly string[];
   }[],
   grants: readonly CapabilityGrant[] = [],
+  retainedInputs: readonly MenuSensitiveInput[] = [],
 ): boolean {
   const source = parseJson(publication.version.capabilities);
   if (!Array.isArray(source)) return false;
@@ -95,18 +96,24 @@ export function approvedMenuOperations(
   const nodes = Object.values(definition.nodes);
   const protectedIntegrations = integrations.filter(integration =>
     integration.tenant_id === publication.tenant_id && integration.sensitive_inputs?.length);
-  const usedCapabilities = new Set(nodes.flatMap(node => {
-    if (node.type !== "action") return [];
+  const protectedFields = new Set([
+    ...protectedIntegrations.flatMap(integration => integration.sensitive_inputs ?? []),
+    ...retainedInputs.flatMap(input => input.fields),
+  ]);
+  const publicMappings = new Map<string, boolean>();
+  for (const node of nodes) {
+    if (node.type !== "action") continue;
     const ref = definition.capability_refs[node.capability];
     const capability = capabilities.find(item => item.id === ref?.id && item.contract_version === ref.version);
-    return capability ? [digest(capability)] : [];
-  }));
-  const protectedFields = new Set(protectedIntegrations.flatMap(integration => integration.sensitive_inputs ?? []));
-  // Without the protected action, retained mappings cannot distinguish public collects.
-  const protectedCollection = protectedIntegrations.some(integration => !usedCapabilities.has(integration.capability_digest));
+    for (const [field, variable] of Object.entries(node.inputs)) {
+      const publicField = !!capability && Object.hasOwn(capability.inputs.properties, field) && !protectedFields.has(field);
+      publicMappings.set(variable, publicMappings.get(variable) !== false && publicField);
+    }
+  }
   return nodes.every(node => {
-    if (node.type === "collect" && (protectedCollection || protectedFields.has(node.variable)))
-      return definition.variables[node.variable]?.sensitivity === "sensitive";
+    if (node.type === "collect" && protectedFields.size &&
+      definition.variables[node.variable]?.sensitivity !== "sensitive")
+      return !protectedFields.has(node.variable) && publicMappings.get(node.variable) === true;
     if (node.type !== "action") return true;
     const ref = definition.capability_refs[node.capability];
     const capability = ref && capabilities.find(item => item.id === ref.id && item.contract_version === ref.version);

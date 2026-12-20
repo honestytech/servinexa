@@ -88,6 +88,7 @@ export interface UssdPublication {
 }
 export interface UssdSession {
   sandbox?: { application_id: string; version_id: string; revision: number };
+  channel_revision?: number;
   id: string;
   tenant_id: string;
   application_id: string;
@@ -387,6 +388,7 @@ export class CanonicalUssd {
             binding_id: publication.binding.id,
             mobile_digest: mobile,
             version_id: publication.version.id,
+            ...(publication.channel_revision === undefined ? {} : {channel_revision: publication.channel_revision}),
             ...(selected
               ? {
                   sandbox: {
@@ -453,6 +455,8 @@ export class CanonicalUssd {
             );
           return { id, response: previous.response };
         }
+        if (this.options.production && session.channel_revision !== publication.channel_revision)
+          throw new UssdFault(409, "Publication changed; start a new session");
         if (sequence !== session.last_sequence + 1)
           throw new UssdFault(409, "SEQUENCE must increase by one");
         if (session.ended)
