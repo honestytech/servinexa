@@ -312,8 +312,21 @@ bounded active read. This worker belongs to the accepted long-running VM model,
 not a scale-to-zero deployment promise.
 
 The history endpoint returns 25 records/page, scoped accurate totals and
-authenticated keyset cursors. The visible Studio surface refreshes history
-automatically; it does not issue provider verification requests.
+authenticated keyset cursors. While visible, Studio refreshes unresolved history
+every ten seconds for at most twelve automatic cycles per app session or
+explicitly confirmed new test, then displays a paused notice. Failed reads count
+toward that limit. Manual refresh and returning to the panel do not reset it;
+manual history/original-request reads remain available. Manual history refresh
+looks up one outstanding request by ID on its owning connection in the same fair
+rotation before loading the selected connection's latest page, so off-page and
+other-connection receipts remain recoverable after automatic refresh pauses.
+Lookup failures retain the tracked receipt and show a separate localized warning
+without preventing the selected history page from loading. Lookup and page reads
+have independent eight-second deadlines; hiding or changing scope cancels the
+active read and prevents the next stage.
+This UI limit does not cancel payments, alter their status or change the
+independent server-side confirmation/recovery policy. History reads do not issue
+provider verification requests.
 An optional validated `request_id` filter performs an indexed, read-only lookup
 within that same tenant/app/connection, without a cursor. This lets a lost-create
 response hand off automatically to its exact durable record even after newer

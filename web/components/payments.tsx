@@ -24,6 +24,8 @@ import {
 } from "./ui";
 import { useLocale } from "../lib/i18n";
 
+const HISTORY_AUTO_REFRESH_LIMIT = 12;
+
 const useStyles = makeStyles({
   panel: {
     display: "grid",
@@ -210,7 +212,9 @@ function PaymentSession({
   const [statusError, setStatusError] = useState(false);
   const [policyStale, setPolicyStale] = useState(false);
   const [historyError, setHistoryError] = useState(false);
+  const [recoveryError, setRecoveryError] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [automaticRefreshes, setAutomaticRefreshes] = useState(0);
   const [busy, setBusy] = useState(false);
   const [draft, setDraft] = useState<Draft>();
   const [confirmation, setConfirmation] = useState<Confirmation>();
@@ -311,14 +315,26 @@ function PaymentSession({
       if (replacePage) setPage(undefined);
       setLoading(true);
       setHistoryError(false);
+      setRecoveryError(false);
       try {
-        await boundedRequest(controller, 8_000, async () => {
-          if (originalRequest) {
-            const recovery = await client.request<PaymentPage>(
-              `${path}/connections/${encodeURIComponent(originalConnection)}/payments?request_id=${encodeURIComponent(originalRequest)}`,
-              undefined,
-              "GET",
-              controller.signal,
+        if (originalRequest) {
+          const recoveryController = new AbortController();
+          const abortRecovery = () =>
+            recoveryController.abort(controller.signal.reason);
+          controller.signal.addEventListener("abort", abortRecovery, {
+            once: true,
+          });
+          try {
+            const recovery = await boundedRequest(
+              recoveryController,
+              8_000,
+              () =>
+                client.request<PaymentPage>(
+                  `${path}/connections/${encodeURIComponent(originalConnection)}/payments?request_id=${encodeURIComponent(originalRequest)}`,
+                  undefined,
+                  "GET",
+                  recoveryController.signal,
+                ),
             );
             if (
               current !== historyGeneration.current ||
@@ -332,7 +348,19 @@ function PaymentSession({
                 payment.connection_id === originalConnection,
             );
             if (found) rememberRecord(originalRequest, found);
+          } catch {
+            if (
+              current !== historyGeneration.current ||
+              controller.signal.aborted ||
+              !visibleRef.current
+            )
+              return;
+            setRecoveryError(true);
+          } finally {
+            controller.signal.removeEventListener("abort", abortRecovery);
           }
+        }
+        await boundedRequest(controller, 8_000, async () => {
           const next = await client.request<PaymentPage>(
             paymentPath +
               (cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""),
@@ -474,6 +502,7 @@ function PaymentSession({
 
   useEffect(() => {
     setRecoveryRecords({});
+    setAutomaticRefreshes(0);
     pollPosition.current = 0;
     noticeRequest.current = undefined;
   }, [client, path]);
@@ -483,6 +512,7 @@ function PaymentSession({
     setOlder(false);
     historyCursor.current = undefined;
     setHistoryError(false);
+    setRecoveryError(false);
   }, [client, paymentPath]);
 
   useEffect(() => {
@@ -563,9 +593,16 @@ function PaymentSession({
   }, [draft?.frozen, busy, page, recoveryRecords, selected, id]);
 
   useEffect(() => {
-    if (!visible || (!hasUnconfirmed && !trackedRequest) || loading || busy)
+    if (
+      !visible ||
+      (!hasUnconfirmed && !trackedRequest) ||
+      loading ||
+      busy ||
+      automaticRefreshes >= HISTORY_AUTO_REFRESH_LIMIT
+    )
       return;
     const timer = setTimeout(() => {
+      setAutomaticRefreshes((previous) => previous + 1);
       const target = outstanding[pollPosition.current % outstanding.length];
       if (target) ++pollPosition.current;
       void readHistory(
@@ -582,6 +619,7 @@ function PaymentSession({
     trackedRequest,
     loading,
     busy,
+    automaticRefreshes,
     page,
     recoveryRecords,
     recoveringRequest,
@@ -614,7 +652,17 @@ function PaymentSession({
     originalRequest?: string,
   ) {
     if ((!afterMutation && (loading || busy)) || !paymentPath) return;
-    await readHistory(cursor, afterMutation, originalRequest);
+    const target =
+      !cursor && !afterMutation && !originalRequest
+        ? outstanding[pollPosition.current % outstanding.length]
+        : undefined;
+    if (target) ++pollPosition.current;
+    await readHistory(
+      cursor,
+      afterMutation,
+      originalRequest ?? target?.requestId,
+      target?.connectionId,
+    );
   }
 
   async function copy(value: string) {
@@ -680,6 +728,7 @@ function PaymentSession({
     const controller = new AbortController();
     createCall.current = controller;
     sending.current = true;
+    setAutomaticRefreshes(0);
     setBusy(true);
     setNotice(undefined);
     historyRead.current?.abort();
@@ -1451,8 +1500,8 @@ function PaymentSession({
                                 "Cette tentative non envoyée est affichée séparément de l’historique paginé. Tout nouvel essai admissible nécessite une nouvelle demande et une confirmation explicite de son lancement.",
                               )
                             : text(
-                                "This request is tracked separately from paginated history. Its recorded status updates automatically without resending the payment.",
-                                "Cette demande est suivie séparément de l’historique paginé. Son statut enregistré s’actualise automatiquement sans renvoyer le paiement.",
+                                "This request is tracked separately from paginated history. Its recorded status updates during bounded automatic refresh or when you refresh history manually, without resending the payment.",
+                                "Cette demande est suivie séparément de l’historique paginé. Son statut enregistré s’actualise pendant l’actualisation automatique limitée ou lorsque vous actualisez l’historique manuellement, sans renvoyer le paiement.",
                               )}
                         </p>
                         {renderRecord(record)}
@@ -1469,10 +1518,20 @@ function PaymentSession({
                 </h4>
                 <p>
                   {text(
-                    "For pending or unknown payments, provider confirmation runs automatically on the platform. While visible, recorded history refreshes every 10 seconds and outstanding requests are checked one at a time in rotation. Refreshing records never calls a provider or resends a payment. Recovery follows the connection policy: merchant APIs may use daily read-only checks; paused Servinexa MAKUTA checks may resume on a fresh matching provider callback. Delays never prove payment success or failure.",
-                    "Pour les paiements en attente ou inconnus, la confirmation auprès du prestataire s’effectue automatiquement sur la plateforme. Lorsque cette vue est visible, l’historique enregistré est actualisé toutes les 10 secondes et les demandes en attente sont consultées une par une, à tour de rôle. Actualiser les enregistrements n’appelle jamais un prestataire et ne renvoie aucun paiement. La reprise suit la politique de connexion : les API des marchands peuvent faire l’objet de contrôles quotidiens en lecture seule ; les contrôles Servinexa MAKUTA suspendus peuvent reprendre après une nouvelle notification correspondante du prestataire. Un délai ne prouve ni la réussite ni l’échec du paiement.",
+                    "For pending or unknown payments, provider confirmation runs automatically on the platform. While visible, recorded history refreshes every 10 seconds for up to 12 refreshes, then pauses until you confirm another UAT payment. Manual refresh remains available. Outstanding requests are checked one at a time in rotation. Refreshing records never calls a provider or resends a payment. Recovery follows the connection policy: merchant APIs may use daily read-only checks; paused Servinexa MAKUTA checks may resume on a fresh matching provider callback. Delays never prove payment success or failure.",
+                    "Pour les paiements en attente ou inconnus, la confirmation auprès du prestataire s’effectue automatiquement sur la plateforme. Lorsque cette vue est visible, l’historique enregistré est actualisé toutes les 10 secondes, jusqu’à 12 actualisations, puis s’arrête jusqu’à ce que vous confirmiez un autre paiement UAT. L’actualisation manuelle reste disponible. Les demandes en attente sont consultées une par une, à tour de rôle. Actualiser les enregistrements n’appelle jamais un prestataire et ne renvoie aucun paiement. La reprise suit la politique de connexion : les API des marchands peuvent faire l’objet de contrôles quotidiens en lecture seule ; les contrôles Servinexa MAKUTA suspendus peuvent reprendre après une nouvelle notification correspondante du prestataire. Un délai ne prouve ni la réussite ni l’échec du paiement.",
                   )}
                 </p>
+                {!loading &&
+                  automaticRefreshes >= HISTORY_AUTO_REFRESH_LIMIT &&
+                  (hasUnconfirmed || trackedRequest) && (
+                    <MessageBar intent="info" role="status">
+                      {text(
+                        "Automatic history refresh is paused. Use Refresh history to load the latest recorded status.",
+                        "L’actualisation automatique de l’historique est en pause. Utilisez Actualiser l’historique pour consulter le dernier statut enregistré.",
+                      )}
+                    </MessageBar>
+                  )}
                 {page && (
                   <p>
                     {text(
@@ -1514,6 +1573,14 @@ function PaymentSession({
                       "Chargement de l’historique des paiements…",
                     )}
                   </p>
+                )}
+                {recoveryError && (
+                  <MessageBar intent="warning" role="status">
+                    {text(
+                      "A tracked request could not be refreshed. Existing receipts and request IDs are retained. Refresh history to retry without a provider call.",
+                      "Une demande suivie n’a pas pu être actualisée. Les reçus et identifiants de demande existants sont conservés. Actualisez l’historique pour réessayer sans appel au prestataire.",
+                    )}
+                  </MessageBar>
                 )}
                 {historyError && (
                   <MessageBar intent="error" role="status">
