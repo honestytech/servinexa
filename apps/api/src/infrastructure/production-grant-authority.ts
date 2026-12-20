@@ -225,10 +225,41 @@ export class PostgresProductionGrantAuthority implements ScopedProductionGrantAu
        WHERE app_slot=$1 AND tenant_id=$2 AND application_id=$3 AND connection_id=$4 FOR SHARE`,
       [this.options.managed.configuration.app_slot, target.tenant_id, target.application_id, provider.id],
     )).rows[0]?.configuration : undefined;
-    const privacyInputs = mergeMenuSensitiveInputs(fixed?.privacy_inputs ?? [],
-      previous?.privacy_inputs ?? previous?.integrations.filter(item => item.sensitive_inputs?.length).map(item => ({
+    const staticInputs = fixed?.privacy_inputs ?? fixed?.integrations.filter(item => item.sensitive_inputs?.length).map(item => ({
+      capability_digest: item.capability_digest, fields: [...(item.sensitive_inputs ?? [])],
+    })) ?? [];
+    let previousInputs = previous?.privacy_inputs ?? previous?.integrations.filter(item => item.sensitive_inputs?.length).map(item => ({
         capability_digest: item.capability_digest, fields: [...(item.sensitive_inputs ?? [])],
-      })) ?? [], menuSensitiveInputs(publication, fixed?.integrations ?? []));
+      })) ?? [];
+    if (previous && previousInputs.some(item => "publication_digest" in item) &&
+      (previous.binding_id !== target.binding_id || previous.version_id !== target.publication_id)) {
+      const pending = (await client.query<{pending: boolean}>(
+        `SELECT EXISTS(SELECT 1 FROM servinexa_meta_workflow_queue
+          WHERE app_slot=$1 AND tenant_id=$2 AND application_id=$3 AND connection_id=$4
+            AND state IN ('pending','blocked'))
+          OR EXISTS(SELECT 1 FROM servinexa_meta_workflow_outbox
+          WHERE app_slot=$1 AND tenant_id=$2 AND application_id=$3 AND connection_id=$4
+            AND state IN ('queued','unknown')) AS pending`,
+        [this.options.managed!.configuration.app_slot, target.tenant_id, target.application_id, provider.id],
+      )).rows[0]!.pending;
+      if (!pending) {
+        const live = (await client.query<{definition: string}>(
+          `SELECT DISTINCT v.document::jsonb->>'definition' AS definition FROM connect_bindings b
+           JOIN connect_channel_sessions s ON s.binding_id=b.id
+             AND s.tenant_id=b.tenant_id AND s.application_id=b.application_id
+           JOIN studio_versions v ON v.id=b.version_id AND v.application_id=b.application_id
+           WHERE b.tenant_id=$1 AND b.application_id=$2 AND b.document::jsonb->>'account_id'=$3
+             AND (s.document::jsonb->>'expires_at')::double precision>$4
+             AND s.document::jsonb->'last'->'interaction'->>'type' IS DISTINCT FROM 'end'`,
+          [target.tenant_id, target.application_id, provider.id, now],
+        )).rows;
+        const liveDigests = new Set(live.map(row => digest(parseJson(row.definition))));
+        previousInputs = previousInputs.filter(item =>
+          "capability_digest" in item || liveDigests.has(item.publication_digest));
+      }
+    }
+    const privacyInputs = mergeMenuSensitiveInputs(staticInputs, previousInputs,
+      menuSensitiveInputs(publication, fixed?.integrations ?? []));
     return {
       publication, fixed, workspace, marketId, market, qualification, approvedUntil,
       provider, capabilityFree, window, privacyInputs,

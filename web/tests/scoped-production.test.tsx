@@ -69,6 +69,11 @@ const profile: ApprovedMarketProfile = {
 };
 const policyDenialMessages = [
   [
+    "PRIVACY_POLICY_LIMIT_EXCEEDED",
+    "This menu exceeds the channel's privacy-policy capacity. The current menu and its protections remain unchanged.",
+    "Ce menu dépasse la capacité de protection des données du canal. Le menu actuel et ses protections restent inchangés.",
+  ],
+  [
     "STANDING_RULE_REQUIRED",
     "An approved global standing rule must cover this market scope and requested expiry. Ask a Servinexa Operator to review the policy.",
     "Une règle globale permanente approuvée doit couvrir ce périmètre de marché et l’expiration demandée. Demandez à un opérateur Servinexa de vérifier la politique.",

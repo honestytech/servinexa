@@ -768,7 +768,7 @@ describe("owned PostgreSQL workspace market and managed Production integration",
     await expect(production.executeApprovedPublication(next.publication, async () => "should-not-run"))
       .rejects.toMatchObject({code: "PRODUCTION_NOT_ALLOWED"});
   });
-  it("validates Operator successors and preserves managed collect privacy independently of executor integrations", async () => {
+  it.each([true, false])("preserves managed collect privacy independently of executor integrations, explicit policy=%s", async explicit => {
     await approved();
     const item = await candidate(false), connection = staticConnection(item);
     connection.integrations = [{
@@ -784,7 +784,8 @@ describe("owned PostgreSQL workspace market and managed Production integration",
     const policies = [explicitPolicy, ...Array.from({length: 63}, (_, id) => ({
       publication_digest: (id + 1).toString(16).padStart(64, "0"), fields: ["retained_policy_" + id],
     }))];
-    connection.privacy_inputs = policies;
+    if (explicit) connection.privacy_inputs = policies;
+    const retainedPolicies = explicit ? policies : [{capability_digest: "a".repeat(64), fields: ["pin"]}];
     const catalog = config.commercialPolicies!.marketCatalog!.forAssignment!(
       {tenant_id: "default", application_id: item.target.application_id, environment: "production"}, "owned-market");
     makeStatic([connection], catalog, true, undefined, true);
@@ -802,7 +803,7 @@ describe("owned PostgreSQL workspace market and managed Production integration",
     await transaction(client => managed.registerRoute(client, item.account));
     expect((await grants.change(admin, item.target, {...input, expected_revision: 1,
       request_id: randomBytes(16).toString("hex")})).outcome).toBe("active");
-    expect(await managed.connection(item.account)).toMatchObject({privacy_inputs: policies});
+    expect(await managed.connection(item.account)).toMatchObject({privacy_inputs: retainedPolicies});
     ingress = new PostgresMetaWebhookIngress(fixture.pool, webhook, key, () => time,
       (client, source) => worker.enqueue(client, source), managed,
       (client, source, payload) => worker.protectIngress(client, source, payload));
@@ -853,7 +854,7 @@ describe("owned PostgreSQL workspace market and managed Production integration",
       request_id: randomBytes(16).toString("hex")})).outcome).toBe("active");
     const projection = await managed.connection(item.account);
     expect(projection).toMatchObject({integrations: [], privacy_inputs: [
-      ...policies,
+      ...(explicit ? policies : []),
       {capability_digest: "a".repeat(64), fields: ["pin"]},
       {publication_digest: digest(JSON.parse(version.definition)), fields: ["entry_value"]},
     ]});
@@ -941,6 +942,64 @@ describe("owned PostgreSQL workspace market and managed Production integration",
       "SELECT state FROM servinexa_production_scoped_grants WHERE binding_id=$1", [item.target.binding_id],
     )).rows).toEqual([{state: "active"}]);
   });
+  it("retires historical publication policies while retaining live and pending sensitive replies", async () => {
+    await approved();
+    const first = await candidate();
+    ingress = new PostgresMetaWebhookIngress(fixture.pool, webhook, key, () => time,
+      (client, source) => worker.enqueue(client, source), managed,
+      (client, source, payload) => worker.protectIngress(client, source, payload));
+    let base = 1;
+    const publish = async (): Promise<Candidate> => {
+      const source = {...structuredClone(definition), entry: "collect", messages: {
+        ...definition.messages, start: "Synthetic private revision " + base,
+      }, variables: {entry_value: {
+        type: "string", sensitivity: "sensitive", persistence: "conversation", max_length: 64,
+      }}, nodes: {end: definition.nodes.end,
+        collect: {type: "collect", message: "start", variable: "entry_value", next: "end"}}};
+      const draft = await fixture.control.saveDraft(seed, first.target.application_id, {
+        definition: canonicalJson(source), capabilities: "[]", canvas: {positions: {}, names: {}},
+        title: "Private revision", base_version: base,
+      });
+      const version = await fixture.control.publish(seed, first.target.application_id, draft.id, draft.revision);
+      base = version.version;
+      const binding = await channels.bind(admin, first.target.application_id, {
+        channel: "whatsapp", account_id: first.account.connectionId, version_id: version.id, name: "Private revision",
+      });
+      const next = {account: first.account, target: {...first.target,
+        binding_id: binding.id, publication_id: version.id},
+      publication: {...first.publication, binding, version}};
+      expect((await grant(next)).json()).toMatchObject({outcome: "active"});
+      return next;
+    };
+    const privateMenu = await publish();
+    const livePolicy = digest(JSON.parse(privateMenu.publication.version.definition));
+    await receive(privateMenu);
+    expect(await worker.runOnce()).toMatchObject({accepted: 1});
+    for (let index = 0; index < 130; index++) {
+      await publish();
+      const policies = (await managed.connection(first.account))!.privacy_inputs!;
+      expect(policies).toHaveLength(2);
+      expect(policies).toContainEqual({publication_digest: livePolicy, fields: ["entry_value"]});
+    }
+    await fixture.pool.query(
+      "UPDATE connect_channel_sessions SET document=jsonb_set(document::jsonb,'{expires_at}',to_jsonb($2::integer))::text WHERE binding_id=$1",
+      [privateMenu.target.binding_id, now - 1],
+    );
+    await receive(privateMenu, "synthetic-pending-private-reply");
+    await publish();
+    expect((await managed.connection(first.account))!.privacy_inputs)
+      .toContainEqual({publication_digest: livePolicy, fields: ["entry_value"]});
+    expect((await fixture.pool.query(
+      "SELECT state FROM servinexa_meta_workflow_queue WHERE connection_id=$1 ORDER BY ordinal",
+      [first.account.connectionId],
+    )).rows.at(-1)).toEqual({state: "quarantined"});
+    await publish();
+    expect((await managed.connection(first.account))!.privacy_inputs).toHaveLength(1);
+    expect((await fixture.pool.query(
+      "SELECT count(*)::integer n FROM connect_channel_sessions WHERE binding_id=$1",
+      [privateMenu.target.binding_id],
+    )).rows).toEqual([{n: 1}]);
+  }, 120_000);
   it("returns authenticated scoped disabled commerce status for managed-only connections without commerce tables", async () => {
     const item = await candidate();
     const url = `/connect/apps/${item.target.application_id}/providers/${item.account.connectionId}/commerce`;
