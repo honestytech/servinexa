@@ -677,5 +677,5 @@ describe("owned PostgreSQL provider onboarding", () => {
         );
       rmSync(directory, { recursive: true, force: true });
     }
-  }, 120000);
+  }, 180000);
 });

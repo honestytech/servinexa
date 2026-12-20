@@ -94,7 +94,7 @@ export class PostgresControlRepository implements ControlRepository {
         : kind === "integrations" ? sql`(${table.document}::jsonb->>'revision')::integer DESC`
         : kind === "bindings" ? sql`(SELECT binding_version.version FROM studio_versions binding_version
             WHERE binding_version.application_id=${table.application_id}
-              AND binding_version.id=COALESCE(${schema.connectBindings.version_id},${table.document}::jsonb->>'version_id')) DESC NULLS LAST`
+              AND binding_version.id=COALESCE(${table.document}::jsonb->>'version_id',${schema.connectBindings.version_id})) DESC NULLS LAST`
         : desc(table.id);
       const rows = await tx.select({document: table.document}).from(table).where(where)
         .orderBy(...(kind === "versions" ? [order] : [order, desc(table.id)])).offset(offset).limit(limit);

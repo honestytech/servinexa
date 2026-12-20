@@ -167,7 +167,7 @@ describe("authorized canonical control plane on actual PostgreSQL", () => {
       const saved = await s.control.saveDraft(actor, app, {...document(), title: "Ordered menu", base_version: base});
       versions.push(await s.control.publish(actor, app, saved.id, saved.revision));
     }
-    for (const [index, channel] of ["ussd", "webchat"].entries()) {
+    for (const [index, channel] of ["ussd", "web_chat"].entries()) {
       for (let version = 0; version < 2; version++) {
         const id = (version === 0 ? "f" : "0").repeat(30) + String(index + 1).padStart(2, "0");
         await s.pool.query(
@@ -181,7 +181,7 @@ describe("authorized canonical control plane on actual PostgreSQL", () => {
     const response = await request(`/connect/apps/${app}/bindings`, "viewer");
     expect(response.statusCode, response.body).toBe(200);
     const items = response.json().items as {channel: string; version_id: string}[];
-    for (const channel of ["ussd", "webchat"])
+    for (const channel of ["ussd", "web_chat"])
       expect(items.find(item => item.channel === channel)!.version_id).toBe(versions[1]!.id);
     expect((await request(`/connect/apps/${app}/bindings?limit=2`)).json().items)
       .toHaveLength(2);
@@ -189,6 +189,15 @@ describe("authorized canonical control plane on actual PostgreSQL", () => {
     expect(older).toMatchObject({total: 4, items: [
       {version_id: versions[0]!.id}, {version_id: versions[0]!.id},
     ]});
+    const updated = "f".repeat(30) + "02";
+    await s.pool.query(
+      "UPDATE connect_bindings SET document=jsonb_set(document::jsonb,'{version_id}',to_jsonb($2::text))::text WHERE id=$1",
+      [updated, versions[1]!.id],
+    );
+    expect((await request(`/connect/apps/${app}/bindings?limit=2`)).json().items[0])
+      .toMatchObject({id: updated, channel: "web_chat", version_id: versions[1]!.id});
+    expect((await s.pool.query("SELECT version_id FROM connect_bindings WHERE id=$1", [updated])).rows[0])
+      .toEqual({version_id: versions[0]!.id});
   });
   it("persists imported public API evidence through the authenticated draft lifecycle without configuring or executing a provider", async () => {
     const id = await application();

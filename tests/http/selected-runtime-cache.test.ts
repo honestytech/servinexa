@@ -45,3 +45,33 @@ it("refreshes cache hits and retires the least recently used safe entry", async 
   expect(cache.get("first")).toBe(retained);
   expect(cache.get("second")).toBeUndefined();
 });
+
+it("admits and pins a cache hit while a miss waits for its retirement query", async () => {
+  let querying!: () => void, allowRetirement!: () => void, finishHit!: () => void;
+  const started = new Promise<void>(resolve => { querying = resolve; });
+  const retirement = new Promise<void>(resolve => { allowRetirement = resolve; });
+  const held = new Promise<void>(resolve => { finishHit = resolve; });
+  const cache = new SelectedRuntimeCache<object>(2, async id => {
+    if (id === "first") { querying(); await retirement; }
+    return true;
+  });
+  const state = {privateInput: "synthetic retained conversation"};
+  await cache.use("first", () => state, async () => undefined);
+  await cache.use("second", () => ({}), async () => undefined);
+  const miss = cache.use("third", () => ({}), async () => "replacement");
+  await started;
+  let entered = false;
+  const hit = cache.use("first", () => { throw new Error("Must not recreate a cached runtime"); },
+    async () => { entered = true; await held; });
+  try {
+    expect(entered).toBe(true);
+    allowRetirement();
+    await expect(miss).resolves.toBe("replacement");
+    expect(cache.get("first")).toBe(state);
+    expect(cache.get("second")).toBeUndefined();
+  } finally {
+    allowRetirement();
+    finishHit();
+    await Promise.allSettled([miss, hit]);
+  }
+});
