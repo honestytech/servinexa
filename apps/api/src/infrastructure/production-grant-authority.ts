@@ -215,7 +215,13 @@ export class PostgresProductionGrantAuthority implements ScopedProductionGrantAu
         provider.id, assets.waba_id, assets.phone_number_id],
     )).rows.length === 1;
     let supported = true;
-    try { productionPublication(publication); }
+    try {
+      productionPublication(publication);
+      const definition = parseExperience(parseJson(publication.version.definition));
+      validateChannelPresentation(publication.version, publication.binding.translations ?? {},
+        Object.fromEntries(Object.keys(definition.nodes).map(id => [id, 4096])), 2048,
+        {confirmationInputs: false});
+    }
     catch (error) { if (error instanceof ControlRejected) supported = false; else throw error; }
     const capabilityFree = canonicalJson(parseJson(publication.version.capabilities)) === "[]" &&
       !Object.keys(parseExperience(parseJson(publication.version.definition)).capability_refs).length;
@@ -363,7 +369,8 @@ export class PostgresProductionGrantAuthority implements ScopedProductionGrantAu
       productionPublication(publication);
       const definition = parseExperience(parseJson(publication.version.definition));
       validateChannelPresentation(publication.version, publication.binding.translations ?? {},
-        Object.fromEntries(Object.keys(definition.nodes).map(id => [id, 4096])), 256);
+        Object.fromEntries(Object.keys(definition.nodes).map(id => [id, 4096])), 256,
+        {confirmationInputs: !menuSensitiveInputs(publication, template.integrations).some(input => input.fields.length)});
     }
     catch (error) { if (error instanceof ControlRejected) supported = false; else throw error; }
     const capabilityFree = canonicalJson(parseJson(publication.version.capabilities)) === "[]";

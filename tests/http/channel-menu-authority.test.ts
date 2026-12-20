@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { canonicalJson, digest } from "@servinexa/contracts";
 import { validateChannelPresentation, type ChannelPublication } from "../../apps/api/src/application/channels.js";
 import { approvedMenuOperations, menuIntegrations, menuSensitiveInputs, mergeMenuSensitiveInputs } from "../../apps/api/src/application/channel-menu-authority.js";
+import { renderUssd } from "../../apps/api/src/application/ussd.js";
 
 const capability = {
   id: "business.read", contract_version: "1.0",
@@ -22,6 +23,77 @@ const integrations = [{
 }];
 
 describe("customer menu operation authority", () => {
+  it("budgets visible ordinals rather than hidden alphabetic choice IDs", () => {
+    const menu = publication([]);
+    const definition = JSON.parse(menu.version.definition);
+    definition.entry = "start";
+    definition.messages.start = "x".repeat(3000);
+    definition.nodes.start = {type: "menu", message: "start", choices: Array.from({length: 16}, (_, index) => ({
+      id: "a".repeat(62) + String(index).padStart(2, "0"), label: "x", target: "end",
+    }))};
+    menu.version.definition = canonicalJson(definition);
+    expect(() => validateChannelPresentation(menu.version, {}, {start: 4096, end: 4096}, 256)).not.toThrow();
+    expect(renderUssd({type: "menu", node_id: "start", message: definition.messages.start, locale: "en",
+      choices: definition.nodes.start.choices.map((choice: {id: string; label: string}) => ({...choice, enabled: true}))})
+      .USSD_BODY).toHaveLength(3087);
+    definition.schema_version = "1.2";
+    definition.variables = {gate: {type: "boolean", default: false, sensitivity: "public", persistence: "conversation"}};
+    definition.messages.start = "x".repeat(3800);
+    definition.nodes.start.choices = [
+      ...Array.from({length: 5}, (_, index) => ({id: "1".repeat(63) + index, label: "x", target: "end"})),
+      {id: "hidden", label: "Hidden", target: "end", when: {variable: "gate", equals: true}},
+    ];
+    menu.version.definition = canonicalJson(definition);
+    expect(() => validateChannelPresentation(menu.version, {}, {start: 4096, end: 4096}, 256))
+      .toThrow("CHANNEL_RENDER_LIMIT");
+  });
+  it.each([["scalar", 120], ["object", 120], ["scalar", 10], ["object", 10]] as const)(
+    "budgets generated %s list labels from their %s-character schema", (kind, width) => {
+      const menu = publication([]);
+      const definition = JSON.parse(menu.version.definition);
+      definition.schema_version = "1.3";
+      definition.entry = "start";
+      definition.messages.start = "x".repeat(400);
+      definition.variables = {
+        selected: {type: "string", max_length: 120, sensitivity: "public", persistence: "conversation"},
+        entries: {type: "array", max_items: 30, sensitivity: "public", persistence: "conversation",
+          items: kind === "scalar" ? {type: "string", maxLength: width} : {
+            type: "object", properties: {code: {type: "string", maxLength: 2}, title: {type: "string", maxLength: width}},
+            required: ["code", "title"], additionalProperties: false,
+          },
+          default: Array.from({length: 30}, (_, index) => kind === "scalar" ? String(index).padEnd(width, "x")
+            : {code: String(index), title: String(index).padEnd(width, "x")}),
+        },
+      };
+      definition.nodes.start = {type: "menu", message: "start", choices: [], list: {
+        variable: "entries", selected_variable: "selected", target: "end", empty_target: "end",
+        ...(kind === "object" ? {label_field: "title", value_field: "code"} : {}),
+      }};
+      menu.version.definition = canonicalJson(definition);
+      const validate = () => validateChannelPresentation(menu.version, {}, {start: 4096, end: 4096}, 256);
+      if (width === 120) expect(validate).toThrow("CHANNEL_RENDER_LIMIT");
+      else expect(validate).not.toThrow();
+    },
+  );
+  it("excludes all confirmation arguments only when the transport omits them", () => {
+    const menu = publication([capability]);
+    const definition = JSON.parse(menu.version.definition);
+    definition.entry = "collect";
+    definition.variables = {
+      first: {type: "string", max_length: 4096, sensitivity: "sensitive", persistence: "conversation"},
+      second: {type: "string", max_length: 4096, default: "Public argument", sensitivity: "public", persistence: "conversation"},
+    };
+    definition.capability_refs = {read: {id: capability.id, version: capability.contract_version}};
+    definition.nodes.collect = {type: "collect", message: "end", variable: "first", next: "action"};
+    definition.nodes.action = {type: "action", message: "end", capability: "read",
+      inputs: {first: "first", second: "second"}, outputs: {}, authorization: {permission: "business.read"},
+      confirmation_required: true, success: "end", failure: "end"};
+    menu.version.definition = canonicalJson(definition);
+    const limits = {collect: 4096, action: 4096, end: 4096};
+    expect(() => validateChannelPresentation(menu.version, {}, limits, 256, {confirmationInputs: false})).not.toThrow();
+    expect(() => validateChannelPresentation(menu.version, {}, limits, 256, {confirmationInputs: true}))
+      .toThrow("CHANNEL_RENDER_LIMIT");
+  });
   it.each(["numeric choice IDs", "confirmation inputs", "schema 1.3 interpolation"])("rejects oversized bounded presentation including %s", kind => {
     const menu = publication([capability]);
     const definition = JSON.parse(menu.version.definition);

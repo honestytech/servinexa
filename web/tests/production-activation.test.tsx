@@ -1004,6 +1004,63 @@ describe("production activation controls", () => {
       screen.queryByRole("button", { name: "Activate selected publication" }),
     ).not.toBeInTheDocument();
   });
+  it("retains an existing Web Chat binding beyond fifty newer channel candidates", async () => {
+    const binding = {
+      ...grant,
+      id: grant.binding_id,
+      channel: "web_chat",
+      execution_mode: "production",
+      enabled: true,
+    };
+    const items = [
+      ...Array.from({ length: 50 }, (_, index) => ({
+        id: String(index),
+        channel: "whatsapp",
+        execution_mode: "production",
+        enabled: false,
+      })),
+      binding,
+    ];
+    const bindings = vi.fn(async (_app: string, offset = 0) => ({
+      items: items.slice(offset, offset + 50),
+      total: 51,
+    }));
+    const bindChannel = vi.fn();
+    const client = {
+      bindings,
+      bindChannel,
+      sandboxTestRouting: vi.fn(async () => ({
+        available: false,
+        bindings: [],
+        versions: [],
+        application_id: null,
+      })),
+      request: vi.fn(async (path: string) =>
+        path.endsWith("/website-chat")
+          ? { configured: false, bindings: [] }
+          : {
+              ...inactive,
+              production_allowed: true,
+              state: "active",
+              grants: [grant],
+            },
+      ),
+    } as unknown as ControlClient;
+    render(
+      <CanonicalChannelsPanel
+        client={client}
+        appId="synthetic"
+        versions={[{ id: grant.version_id, version: 1 }] as StudioVersion[]}
+        publisher
+      />,
+    );
+    await screen.findByRole("heading", { name: "Production Web Chat" });
+    await waitFor(() => expect(bindings).toHaveBeenCalledWith("synthetic", 50));
+    expect(
+      screen.getByRole("button", { name: "Bind production Web Chat" }),
+    ).toBeDisabled();
+    expect(bindChannel).not.toHaveBeenCalled();
+  });
   it("does not expose production chat for an ungranted publication or switch to mock bindings", async () => {
     const client = {
       sandboxTestRouting: vi.fn(async () => ({

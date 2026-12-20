@@ -651,7 +651,19 @@ describe("owned PostgreSQL workspace market and managed Production integration",
         max_length: 300, default: "x".repeat(300),
       }}, messages: {...definition.messages, start: "{body}".repeat(16)}},
     ];
-    for (const [index, source] of [...incompatible, {...incompatible[2]!, schema_version: "1.3"}].entries()) {
+    const listDefinition = {...structuredClone(definition), schema_version: "1.3",
+      messages: {...definition.messages, start: "x".repeat(400)},
+      variables: {
+        selected: {type: "string", max_length: 120, sensitivity: "public", persistence: "conversation"},
+        entries: {type: "array", items: {type: "string", maxLength: 120}, max_items: 30,
+          sensitivity: "public", persistence: "conversation",
+          default: Array.from({length: 30}, (_, index) => String(index).padEnd(120, "x"))},
+      },
+      nodes: {...definition.nodes, start: {type: "menu", message: "start", choices: [], list: {
+        variable: "entries", selected_variable: "selected", target: "end", empty_target: "end",
+      }}},
+    };
+    for (const [index, source] of [...incompatible, {...incompatible[2]!, schema_version: "1.3"}, listDefinition].entries()) {
       const saved = await fixture.control.saveDraft(seed, target.application_id, {
         definition: canonicalJson(source), capabilities: "[]", canvas: {positions: {}, names: {}},
         title: "Incompatible USSD presentation", base_version: presentationVersion,
@@ -801,6 +813,34 @@ describe("owned PostgreSQL workspace market and managed Production integration",
       return;
     }
     expect(changed.outcome).toBe("active");
+    const projection = (await fixture.pool.query(
+      "SELECT configuration FROM servinexa_managed_meta_bindings WHERE tenant_id='default' AND application_id=$1 AND connection_id=$2",
+      [item.target.application_id, item.account.connectionId],
+    )).rows;
+    const oversizedDefinition = {...structuredClone(definition), schema_version: "1.3",
+      variables: {body: {type: "string", max_length: 300, default: "x".repeat(300),
+        sensitivity: "public", persistence: "conversation"}},
+      messages: {...definition.messages, start: "{body}".repeat(16)},
+    };
+    const oversizedDraft = await fixture.control.saveDraft(seed, item.target.application_id, {
+      definition: canonicalJson(oversizedDefinition), capabilities: "[]", canvas: {positions: {}, names: {}},
+      title: "Oversized WhatsApp successor", base_version: version.version,
+    });
+    const oversizedVersion = await fixture.control.publish(seed, item.target.application_id, oversizedDraft.id, oversizedDraft.revision);
+    const oversizedBinding = await channels.bind(admin, item.target.application_id, {
+      channel: "whatsapp", account_id: item.account.connectionId, version_id: oversizedVersion.id, name: "Oversized successor",
+    });
+    for (const [revision, actor] of [admin, operator].entries()) {
+      expect((await grants.change(actor, {...next.target, binding_id: oversizedBinding.id, publication_id: oversizedVersion.id},
+        {...input, expected_revision: revision, request_id: randomBytes(16).toString("hex")},
+        revision ? "approve" : "request")).outcome).toBe("denied");
+      expect((await fixture.pool.query(
+        "SELECT configuration FROM servinexa_managed_meta_bindings WHERE tenant_id='default' AND application_id=$1 AND connection_id=$2",
+        [item.target.application_id, item.account.connectionId],
+      )).rows).toEqual(projection);
+    }
+    await expect(production.executeApprovedPublication(next.publication, async () => "retained-menu"))
+      .resolves.toBe("retained-menu");
     expect((await fixture.pool.query(
       "SELECT state FROM servinexa_meta_workflow_queue WHERE connection_id=$1", [item.account.connectionId],
     )).rows).toEqual([{state: "quarantined"}]);

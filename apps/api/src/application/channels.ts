@@ -4,6 +4,7 @@ import {
   isNavigationChoice,
   codePointLength,
   numeric,
+  navigationFor,
   parseExperience,
   parseJson,
   supportsHistory,
@@ -321,6 +322,7 @@ export function validateChannelPresentation(
   translations: ChannelTranslations = {},
   bodyLimits: Readonly<Record<string, number>> = {},
   inputLimit = 2048,
+  rendering: { confirmationInputs?: boolean } = {},
 ) {
   const definition = parseExperience(parseJson(document.definition));
   for (const [nodeId, node] of Object.entries(definition.nodes)) {
@@ -354,6 +356,25 @@ export function validateChannelPresentation(
     for (const locale of ["en", "fr"] as const) {
       const translated = translations[locale]?.[nodeId];
       const text = translated?.message ?? definition.messages[node.message]!;
+      const numericChoices = node.type === "menu" && node.choices.every(choice =>
+        /^[0-9]+$/.test(choice.id) || choice.when !== undefined);
+      let listChoices = 0;
+      if (bounded && node.type === "menu" && node.list) {
+        const source = definition.variables[node.list.variable];
+        if (source?.type === "array") {
+          const schema = source.items.type === "object"
+            ? source.items.properties[node.list.label_field ?? node.list.value_field ?? ""]
+            : source.items;
+          const labelWidth = Math.min(120, schema?.enum?.length
+            ? Math.max(...schema.enum.map(value => codePointLength(typeof value === "string" ? value : canonicalJson(value, false))))
+            : schema?.type === "string" ? (schema.maxLength ?? 120) : schema?.type === "boolean" ? 5 : 120);
+          const navigation = navigationFor(definition, nodeId);
+          const navigationCount = Number(navigation.history_return) + Number(navigation.main_menu_return) +
+            Number(!!navigation.goodbye_target);
+          if (source.max_items + navigationCount > 32) reject(422, "CHANNEL_RENDER_LIMIT");
+          listChoices = source.max_items * (labelWidth + codePointLength(String(source.max_items)) + 3);
+        }
+      }
       const choices =
         node.type === "menu"
           ? node.choices.reduce(
@@ -362,7 +383,8 @@ export function validateChannelPresentation(
                 renderedLength(
                   translated?.choices?.[choice.id] ?? choice.label,
                 ) +
-                Math.max(25, codePointLength(choice.id) + 2 + " (unavailable)".length),
+                Math.max(25, (numericChoices && /^[0-9]+$/.test(choice.id)
+                  ? codePointLength(choice.id) : codePointLength(String(node.choices.length))) + 3 + " (unavailable)".length),
               0,
             )
           : 0;
@@ -379,12 +401,12 @@ export function validateChannelPresentation(
                   : 128)
               );
             }, 0)
-          : bounded && node.type === "action" && node.confirmation_required
+          : bounded && node.type === "action" && node.confirmation_required && rendering.confirmationInputs !== false
             ? Object.entries(node.inputs).reduce((length, [name, variable]) =>
                 length + codePointLength(name) + variableLength(variable) + 4, 0)
             : 0;
       const limit = bounded ? bodyLimits[nodeId]! : 4096;
-      if (renderedLength(text) + choices + display + 80 > limit)
+      if (renderedLength(text) + choices + listChoices + display + 80 > limit)
         reject(422, "CHANNEL_RENDER_LIMIT");
     }
   }
