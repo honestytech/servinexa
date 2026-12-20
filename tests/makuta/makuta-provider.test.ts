@@ -601,8 +601,10 @@ describe("native MAKUTA adapter", () => {
           "amount",
           "thirdPartyReference",
           "reason",
+          "email",
         ].sort(),
       );
+      expect(JSON.parse(prepared.body.toString()).email).toBe("");
       const result = await provider.create(prepared, input, reference);
       expect(result).toEqual({
         id: providerId,
@@ -936,6 +938,24 @@ describe("native MAKUTA adapter", () => {
       expect(calls).toHaveLength(0);
     },
   );
+
+  it("signs and transmits the supplied mobile-wallet email", async () => {
+    const { provider, calls } = fixture();
+    const payment = { ...input, email: "synthetic@example.test" };
+    const prepared = provider.prepare(payment, reference);
+    expect(JSON.parse(prepared.body.toString()).email).toBe(payment.email);
+    await provider.create(prepared, payment, reference);
+    const financial = calls[1]!.request;
+    expect(Buffer.from(financial.body)).toEqual(prepared.body);
+    expect(
+      verify(
+        "sha256",
+        financial.body,
+        { key: keys.publicKey, padding: constants.RSA_PKCS1_PADDING },
+        Buffer.from(financial.headers["x-signature"]!, "base64"),
+      ),
+    ).toBe(true);
+  });
 
   it("requires email specifically for native Visa CNP preparation", () => {
     const { provider, calls } = fixture();
