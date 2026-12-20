@@ -353,15 +353,12 @@ describe("indexed managed Meta registry", () => {
     expect(fixture.publication).toHaveBeenCalledTimes(2);
     expect(fixture.sender).not.toHaveBeenCalled();
   });
-  it("requires a paused or revoked route before binding another publication", async () => {
+  it("switches an owned route to another publication with CAS and leaves it active when the old publication is revoked", async () => {
     const item = connection(await install()), replacement = {...item, binding_id: id()};
     await transaction((client) => registry.bind(client, item, 0));
-    await expect(transaction((client) => registry.bind(client, replacement, 1))).rejects.toMatchObject({
-      code: "MANAGED_META_ROUTE_ALREADY_BOUND",
+    await expect(transaction((client) => registry.bind(client, replacement, 0))).rejects.toMatchObject({
+      code: "MANAGED_META_BINDING_CONFLICT",
     });
-    await pool.query(
-      "UPDATE servinexa_managed_meta_bindings SET state='paused' WHERE app_slot=$1", [config.appSlot],
-    );
     await transaction((client) => registry.bind(client, replacement, 1));
     expect(await registry.connection(scope(replacement))).toEqual(replacement);
     await transaction((client) => registry.revoke(client, {

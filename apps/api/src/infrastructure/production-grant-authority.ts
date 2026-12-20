@@ -10,21 +10,37 @@ import type { ChannelPublication } from "../application/channels.js";
 import { availabilityOf } from "../application/application-lifecycle.js";
 import { ControlRejected } from "../application/control-policy.js";
 import { grantFor, productionPublication } from "../application/production.js";
+import { approvedMenuOperations } from "../application/channel-menu-authority.js";
 import type { ProductionMarketWorkspace } from "../application/production-market.js";
 import type { ScopedGrantTransaction, ScopedProductionGrantAuthority } from "../application/scoped-production-grants.js";
 import type { ManagedMetaConfiguration } from "../config/managed-meta.js";
 import type { MetaWorkflowConnection } from "../config/meta-workflow.js";
+import type { NativeUssdConfiguration } from "../config/native-ussd.js";
+import type { ProductionGrantContext } from "../application/scoped-production-grants.js";
 import type { PostgresManagedMetaRegistry } from "./managed-meta-registry.js";
 import { verifyProductionWorkspaceIndexes } from "./scoped-production-indexes.js";
 
 const fail = (code: string): never => { throw new ControlRejected(409, code); };
 const clientFor = (transaction: unknown) => transaction as PoolClient;
 export class PostgresProductionGrantAuthority implements ScopedProductionGrantAuthority {
+  private async channelRestricted(publication: ChannelPublication, tx: ScopedGrantTransaction) {
+    return (await clientFor(tx.authority).query(
+      `SELECT 1 FROM servinexa_production_scoped_grants g
+       JOIN connect_bindings b ON b.tenant_id=g.tenant_id AND b.application_id=g.application_id AND b.id=g.binding_id
+       WHERE g.tenant_id=$1 AND g.application_id=$2 AND g.document->>'operator_revoked'='true'
+         AND b.document::jsonb->>'channel'=$3
+         AND b.document::jsonb->>$4=$5 LIMIT 1`,
+      [publication.tenant_id, publication.application_id, publication.binding.channel,
+        publication.binding.channel === "ussd" ? "service_key" : "account_id",
+        publication.binding.channel === "ussd" ? publication.binding.service_key : publication.binding.account_id],
+    )).rows.length > 0;
+  }
   constructor(private readonly options: {
     pool: Pool;
     catalog: CommercialMarketPolicyCatalog;
     staticConnections: readonly MetaWorkflowConnection[];
     staticAppSlot?: string;
+    nativeUssd?: NativeUssdConfiguration;
     managed?: {configuration: ManagedMetaConfiguration; registry: PostgresManagedMetaRegistry};
     revalidate(actor: ControlIdentity, client?: PoolClient): Promise<void>;
     clock(): number;
@@ -104,8 +120,7 @@ export class PostgresProductionGrantAuthority implements ScopedProductionGrantAu
     const workspace = await this.workspace(target.tenant_id, client);
     const {publication, application} = await this.publication(target, client);
     const fixed = this.options.staticConnections.find((item) => item.tenant_id === target.tenant_id &&
-      item.application_id === target.application_id && item.provider_connection_id === publication.binding.account_id &&
-      item.binding_id === target.binding_id && item.version_id === target.publication_id);
+      item.application_id === target.application_id && item.provider_connection_id === publication.binding.account_id);
     if (publication.binding.channel !== "whatsapp" || !publication.binding.account_id ||
       publication.binding.account_mode !== "business_owned") return fail("SCOPED_PRODUCTION_CHANNEL_NOT_QUALIFIED");
     const provider = (await client.query<{document: ProviderConnection}>(
@@ -142,7 +157,12 @@ export class PostgresProductionGrantAuthority implements ScopedProductionGrantAu
        WHERE tenant_id=$1 AND application_id=$2 AND connection_id=$3 AND slot='access_token' FOR SHARE`,
       [target.tenant_id, target.application_id, provider.id],
     )).rows.length === 1;
-    const route = fixed ? true : (await client.query(
+    const route = fixed ? (await client.query(
+      `SELECT connection_id FROM servinexa_meta_webhook_routes
+       WHERE app_id=$1 AND tenant_id=$2 AND application_id=$3 AND connection_id=$4
+         AND waba_id=$5 AND phone_number_id=$6 FOR SHARE`,
+      [expectedApp, target.tenant_id, target.application_id, provider.id, assets.waba_id, assets.phone_number_id],
+    )).rows.length === 1 : (await client.query(
       `SELECT connection_id FROM servinexa_managed_meta_routes
        WHERE app_slot=$1 AND app_id=$2 AND tenant_id=$3 AND application_id=$4 AND connection_id=$5
          AND waba_id=$6 AND phone_number_id=$7 AND state='active' FOR SHARE`,
@@ -162,7 +182,7 @@ export class PostgresProductionGrantAuthority implements ScopedProductionGrantAu
         production: applicationEnvironment(application) === "production",
         workspace_verified: workspace.verified,
         verification_revision: workspace.verification_revision, verification_digest: workspace.verification_digest,
-        verification_expires_at: workspace.verification_expires_at,
+        verification_expires_at: approvedUntil,
         eligibility_digest: digest({
           workspace_profile: workspace.profile_digest, qualification: qualification ?? null,
           market: {id: marketId, scope: market, approval_ref: window.approval_ref,
@@ -185,11 +205,87 @@ export class PostgresProductionGrantAuthority implements ScopedProductionGrantAu
             : assets.graph_version === this.options.managed?.configuration.graph_version && capabilityFree),
         market_eligible: qualificationCurrent && approvedUntil > now,
         capability_free: capabilityFree, low_risk: capabilityFree,
+        channel_restricted: await this.channelRestricted(publication, tx),
+        customer_owned: !!this.options.managed && !!route && (capabilityFree ||
+          !!fixed && approvedMenuOperations(publication, fixed.integrations, fixed.grants)),
       },
     };
   }
   async context(target: ScopedProductionTarget, tx: ScopedGrantTransaction) {
+    if (this.options.nativeUssd) {
+      const source = await this.publication(target, clientFor(tx.authority));
+      if (source.publication.binding.channel === "ussd")
+        return this.ussdContext(target, tx, source);
+    }
     return (await this.resolved(target, tx)).context;
+  }
+  private async ussdContext(
+    target: ScopedProductionTarget, tx: ScopedGrantTransaction,
+    source: { publication: ChannelPublication; application: StudioApplication },
+  ): Promise<ProductionGrantContext> {
+    const { publication, application } = source;
+    const configuration = this.options.nativeUssd!;
+    const template = configuration.connections.find(item =>
+      item.tenant_id === target.tenant_id && item.application_id === target.application_id &&
+      item.service_key === publication.binding.service_key);
+    if (!template) return fail("SCOPED_PRODUCTION_CHANNEL_NOT_QUALIFIED");
+    const gateway = template.gateway_id
+      ? configuration.gateways?.find(item => item.id === template.gateway_id) : template;
+    if (!gateway) return fail("PROVIDER_INELIGIBLE");
+    const client = clientFor(tx.authority), now = this.options.clock();
+    const workspace = await this.workspace(target.tenant_id, client);
+    const provider = (await client.query<{ document: ProviderConnection }>(
+      "SELECT document FROM servinexa_provider_connections WHERE tenant_id=$1 AND application_id=$2 AND id=$3 FOR SHARE",
+      [gateway.tenant_id, gateway.application_id, gateway.provider_connection_id],
+    )).rows[0]?.document;
+    if (!provider) return fail("PROVIDER_INELIGIBLE");
+    const credentials = (await client.query(
+      "SELECT slot FROM servinexa_provider_credentials WHERE tenant_id=$1 AND application_id=$2 AND connection_id=$3 AND slot='gateway_secret' FOR SHARE",
+      [gateway.tenant_id, gateway.application_id, gateway.provider_connection_id],
+    )).rows.length === 1;
+    const assignment = { tenant_id: target.tenant_id, application_id: target.application_id, environment: "production" as const };
+    const window = this.options.catalog.assertEligible(assignment, template.market_id, template.eligibility, now);
+    const expiry = Math.min(workspace.verification_expires_at, window.expires_at,
+      template.expires_at, gateway.expires_at, provider.expires_at);
+    const owned = provider.provider === "ussd_xmlrpc" && provider.environment === "production" &&
+      provider.provider_approved && credentials && provider.revision === gateway.provider_revision &&
+      provider.assets.service_key === gateway.service_key && gateway.approved_at <= now &&
+      template.approved_at <= now && expiry > now;
+    let supported = true;
+    try { productionPublication(publication); }
+    catch (error) { if (error instanceof ControlRejected) supported = false; else throw error; }
+    const capabilityFree = canonicalJson(parseJson(publication.version.capabilities)) === "[]";
+    const nextRevision = Number((await client.query(
+      `SELECT coalesce(max((g.document->>'channel_revision')::integer),0)+1 AS revision
+       FROM servinexa_production_scoped_grants g
+       JOIN connect_bindings b ON b.tenant_id=g.tenant_id AND b.application_id=g.application_id AND b.id=g.binding_id
+       WHERE g.tenant_id=$1 AND g.application_id=$2 AND b.document::jsonb->>'channel'='ussd'
+         AND b.document::jsonb->>'service_key'=$3`,
+      [target.tenant_id, target.application_id, template.service_key],
+    )).rows[0].revision);
+    return {
+      target, fingerprint: grantFor(publication).fingerprint,
+      market: template.eligibility, market_profile_id: template.market_id,
+      production: applicationEnvironment(application) === "production",
+      workspace_verified: workspace.verified, verification_revision: workspace.verification_revision,
+      verification_digest: workspace.verification_digest, verification_expires_at: expiry,
+      eligibility_digest: digest({ template, gateway, workspace_profile: workspace.profile_digest, provider: {
+        revision: provider.revision, assets: provider.assets, approved: provider.provider_approved,
+        expires_at: provider.expires_at,
+      }, market: {id: template.market_id, scope: template.eligibility,
+        approval_ref: window.approval_ref, approved_at: window.approved_at,
+        expires_at: window.expires_at, approval_identity: window.approval_identity} }),
+      tenant_suspended: (await tx.suspension(target.tenant_id))?.state === "suspended",
+      application_active: application.status === "active" && !application.offboarding &&
+        availabilityOf(application).state !== "unpublished" &&
+        availabilityOf(application, publication.version.id).state !== "unpublished",
+      publication_current: supported && !publication.binding.sandbox_test_routing,
+      provider_eligible: owned, market_eligible: expiry > now && template.eligibility.country === workspace.country,
+      capability_free: capabilityFree, low_risk: capabilityFree,
+      customer_owned: owned && approvedMenuOperations(publication, template.integrations, template.grants),
+      next_channel_revision: nextRevision,
+      channel_restricted: await this.channelRestricted(publication, tx),
+    };
   }
   async commitWorkspaceSuspension(suspension: {tenant_id: string}, tx: ScopedGrantTransaction) {
     const client = clientFor(tx.authority), scope = [suspension.tenant_id];
@@ -257,12 +353,15 @@ export class PostgresProductionGrantAuthority implements ScopedProductionGrantAu
     );
   }
   async commitGrant(grant: ScopedProductionGrant, tx: ScopedGrantTransaction) {
+    if (grant.market.channel === "ussd") return;
     const managed = this.options.managed;
     const client = clientFor(tx.authority);
     const fixed = this.options.staticConnections.find((item) =>
       item.tenant_id === grant.tenant_id && item.application_id === grant.application_id &&
       item.binding_id === grant.binding_id && item.version_id === grant.publication_id);
-    if (fixed) {
+    if (fixed && (!managed || (grant.authorization !== "channel_owner" && !await managed.registry.hasBinding?.({
+      tenantId: grant.tenant_id, applicationId: grant.application_id, connectionId: fixed.provider_connection_id,
+    }, client)))) {
       await this.invalidateStatic(client, grant.tenant_id, fixed);
       return;
     }
@@ -281,6 +380,11 @@ export class PostgresProductionGrantAuthority implements ScopedProductionGrantAu
        WHERE app_slot=$1 AND tenant_id=$2 AND application_id=$3 AND connection_id=$4 FOR UPDATE`,
       [managed.configuration.app_slot, grant.tenant_id, grant.application_id, source.provider.id],
     )).rows[0]?.revision ?? 0;
+    if (source.fixed) await managed.registry.registerRoute(client, {
+      tenantId: grant.tenant_id, applicationId: grant.application_id,
+      connectionId: source.provider.id, revision: source.provider.revision,
+      wabaId: source.provider.assets.waba_id!, phoneNumberId: source.provider.assets.phone_number_id!,
+    });
     await managed.registry.bind(client, {
       market_id: source.marketId, eligibility: source.market,
       tenant_id: grant.tenant_id, application_id: grant.application_id,
@@ -290,7 +394,8 @@ export class PostgresProductionGrantAuthority implements ScopedProductionGrantAu
       app_id: managed.configuration.app_id, waba_id: source.provider.assets.waba_id!,
       phone_number_id: source.provider.assets.phone_number_id!, graph_version: managed.configuration.graph_version,
       graph_addresses: managed.configuration.graph_addresses, locale: locale as "en" | "fr",
-      integrations: [], grants: [], secrets: [],
+      integrations: source.fixed?.integrations ?? [],
+      grants: source.fixed?.grants ?? [], secrets: source.fixed?.secrets ?? [],
     }, revision);
   }
 }

@@ -352,7 +352,8 @@ export class PostgresControlRepository implements ControlRepository {
           throw new ControlRejected(409, "USSD_CODE_IN_USE");
         if (
           failure.code === "23505" &&
-          failure.constraint === "connect_binding_account"
+          (failure.constraint === "connect_binding_account" ||
+            failure.constraint === "connect_binding_account_version")
         )
           throw new ControlRejected(409, "ACCOUNT_ALREADY_BOUND");
         throw error;

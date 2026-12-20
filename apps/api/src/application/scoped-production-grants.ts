@@ -97,6 +97,10 @@ export interface ProductionGrantContext {
   market_eligible: boolean;
   capability_free: boolean;
   low_risk: boolean;
+  /** Server-verified channel ownership with no expansion of approved operations. */
+  customer_owned?: boolean;
+  next_channel_revision?: number;
+  channel_restricted?: boolean;
 }
 export interface ScopedProductionGrantAuthority {
   /** Optional transaction-bound queue/projection invalidation on suspension or resume. */
@@ -378,6 +382,8 @@ export class ScopedProductionGrantService {
       const context = await this.context(target, tx);
       const blockers =
         operation === "revoke" ? [] : this.blockers(context, now);
+      if (operation === "request" && context.customer_owned && context.channel_restricted)
+        blockers.push("OPERATOR_REVOKED");
       if (
         operation !== "revoke" &&
         (await tx.suspension(target.tenant_id))?.state === "suspended" &&
@@ -393,18 +399,21 @@ export class ScopedProductionGrantService {
           ? await tx.globalRule(context.market_profile_id, context.market)
           : null;
       if (operation === "request") {
-        if (!context.capability_free || !context.low_risk)
+        if (!context.customer_owned && (!context.capability_free || !context.low_risk))
           blockers.push("EXACT_OPERATOR_APPROVAL_REQUIRED");
         if (
+          (!context.customer_owned || globalRule) && (
           !globalRule ||
           globalRule.state !== "approved" ||
           globalRule.expires_at <= now ||
           globalRule.market_profile_id !== context.market_profile_id ||
           !same(globalRule.market, context.market) ||
           input.expires_at > globalRule.expires_at ||
-          input.expires_at > now + globalRule.max_grant_seconds
+          input.expires_at > now + globalRule.max_grant_seconds)
         )
           blockers.push("STANDING_RULE_REQUIRED");
+        if (context.customer_owned && input.expires_at > now + 30 * 86400)
+          blockers.push("PRODUCTION_ELIGIBILITY_WINDOW_EXCEEDED");
         if (
           rule &&
           (rule.state !== "approved" ||
@@ -437,7 +446,12 @@ export class ScopedProductionGrantService {
         verification_revision: context.verification_revision,
         verification_digest: context.verification_digest,
         eligibility_digest: context.eligibility_digest,
-        authorization: operation === "request" ? "standing_rule" : "operator",
+        authorization: operation === "request"
+          ? context.customer_owned ? "channel_owner" : "standing_rule"
+          : "operator",
+        ...(operation === "request" && state === "active" && context.customer_owned && context.next_channel_revision
+          ? {channel_revision: context.next_channel_revision}
+          : current?.channel_revision ? {channel_revision: current.channel_revision} : {}),
         rule_revision: rule?.revision ?? null,
         global_rule_revision: globalRule?.revision ?? null,
         authorized_by: actor.actor_id,
@@ -765,22 +779,25 @@ export class ScopedProductionGrantService {
       grant.eligibility_digest !== context.eligibility_digest
     )
       return "denied";
-    if (grant.authorization === "standing_rule") {
+    if (grant.authorization === "standing_rule" || grant.authorization === "channel_owner") {
       const globalRule = await tx.globalRule(
         context.market_profile_id,
         context.market,
       );
       const rule = await tx.rule(target.tenant_id, context.market);
       if (
-        !context.capability_free ||
-        !context.low_risk ||
+        (grant.authorization === "channel_owner"
+          ? !context.customer_owned
+          : !context.capability_free || !context.low_risk) ||
+        (grant.authorization === "channel_owner" && grant.expires_at - grant.updated_at > 30 * 86400) ||
+        ((grant.authorization !== "channel_owner" || globalRule || grant.global_rule_revision !== null) && (
         !globalRule ||
         globalRule.state !== "approved" ||
         globalRule.expires_at <= now ||
         globalRule.market_profile_id !== context.market_profile_id ||
         !same(globalRule.market, context.market) ||
         globalRule.revision !== grant.global_rule_revision ||
-        grant.expires_at > globalRule.expires_at ||
+        grant.expires_at > globalRule.expires_at)) ||
         (rule?.revision ?? null) !== grant.rule_revision ||
         (rule &&
           (rule.state !== "approved" ||

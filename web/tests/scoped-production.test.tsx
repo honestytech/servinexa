@@ -97,6 +97,11 @@ describe("independent publication decisions", () => {
       "Recorded authorization method: exact Operator decision",
       "Mode d’autorisation enregistré : décision précise de l’opérateur",
     ],
+    [
+      "channel_owner",
+      "Recorded authorization method: verified channel owner",
+      "Mode d’autorisation enregistré : propriétaire vérifié du canal",
+    ],
   ] as const)(
     "does not imply approval for a denied %s decision in English or French",
     async (authorization, english, french) => {

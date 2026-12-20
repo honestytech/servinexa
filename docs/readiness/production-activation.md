@@ -1,5 +1,33 @@
 # Scoped production activation
 
+## Customer-owned channel menus (source, not deployed)
+
+A server-revalidated workspace administrator can activate or roll back immutable
+menus on an already verified, owned WhatsApp number or configured USSD service
+without a new Operator decision for each publication. The recorded authorization
+method is `channel_owner`; request bodies cannot attest ownership. Changing a menu
+does not transfer its number, shortcode, workspace or provider credentials.
+
+Menu revisions may reuse the exact previously approved operation contracts.
+New or modified operations, including payment operations, retain the existing
+approval path. Workspace verification, provider approval, commercial entitlement,
+availability, suspension, explicit platform restrictions and grant expiry remain
+enforced. Revoking a channel publication prevents a customer from circumventing
+that decision with another publication; an Operator must clear the revoked grant.
+An expired or revoked replacement never silently restores the previous live menu.
+
+WhatsApp uses the managed registry to supersede a retained static template.
+USSD retains its authenticated service routing and selects the owner-authorized
+publication using a transactionally allocated channel revision, not wall-clock
+ordering. Changes retain immutable publications, audit and request history.
+No provider payment is initiated, no existing migration is rewritten, and source
+implementation alone neither deploys this policy nor activates a live channel.
+Before rollout, explicitly run the existing scoped-production schema provisioner:
+the new additive `0005_customer_channel_menus.sql` retains all channel records
+and historical SQL bytes while allowing same-owner bindings for multiple versions.
+It keeps account/service ownership guards and rejects cross-application reuse.
+Startup refuses an unqualified schema rather than upgrading it implicitly.
+
 ## App and version availability
 
 Implemented in source; deployment is separate. See [OS deployment](../deployment.md)

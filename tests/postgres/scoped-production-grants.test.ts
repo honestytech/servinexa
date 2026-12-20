@@ -89,6 +89,8 @@ describe("owned PostgreSQL independent Production grants", () => {
     await pool.query(
       readFileSync("apps/api/migrations/0001_control_plane.sql", "utf8"),
     );
+    await pool.query(readFileSync("apps/api/migrations/0002_canonical_ussd.sql", "utf8"));
+    await pool.query(readFileSync("apps/api/migrations/0003_omnichannel.sql", "utf8"));
     await pool.query(
       "INSERT INTO customers VALUES('default','Synthetic workspace')",
     );
@@ -176,6 +178,21 @@ describe("owned PostgreSQL independent Production grants", () => {
       await upgrade.query(
         readFileSync("apps/api/migrations/0001_control_plane.sql", "utf8"),
       );
+      await upgrade.query(readFileSync("apps/api/migrations/0002_canonical_ussd.sql", "utf8"));
+      await upgrade.query(readFileSync("apps/api/migrations/0003_omnichannel.sql", "utf8"));
+      await upgrade.query(`
+        INSERT INTO customers VALUES('default','Existing owner');
+        INSERT INTO studio_applications VALUES('old-app','default','{}'),('other-app','default','{}');
+        INSERT INTO studio_drafts VALUES('old-draft','old-app','{}'),('next-draft','old-app','{}');
+        INSERT INTO studio_versions VALUES('old-version','old-app','{"immutable":"original"}',1,'old-draft'),
+          ('next-version','old-app','{"immutable":"successor"}',2,'next-draft');
+        INSERT INTO connect_bindings VALUES('old-phone','old-app',
+          '{"channel":"whatsapp","account_id":"owned-phone","account_mode":"business_owned","version_id":"old-version"}',
+          'default',NULL,'old-version');
+        INSERT INTO connect_bindings VALUES('old-code','old-app',
+          '{"channel":"ussd","service_key":"779","version_id":"old-version"}','default','779','old-version');
+      `);
+      const retained = (await upgrade.query("SELECT * FROM connect_bindings ORDER BY id")).rows;
       const source = readFileSync(
         "apps/api/migrations/scoped-production/0001_grants.sql",
         "utf8",
@@ -194,6 +211,21 @@ describe("owned PostgreSQL independent Production grants", () => {
         "scoped-production-grants-additive-v1",
       );
       await verifyScopedProductionGrantSchema(upgrade);
+      expect((await upgrade.query("SELECT * FROM connect_bindings ORDER BY id")).rows).toEqual(retained);
+      await provisionScopedProductionGrantSchema(upgrade, "scoped-production-grants-additive-v1");
+      await upgrade.query(`
+        INSERT INTO connect_bindings VALUES('next-phone','old-app',
+          '{"channel":"whatsapp","account_id":"owned-phone","account_mode":"business_owned","version_id":"next-version"}',
+          'default',NULL,'next-version');
+        INSERT INTO connect_bindings VALUES('next-code','old-app',
+          '{"channel":"ussd","service_key":"779","version_id":"next-version"}','default','779','next-version');
+      `);
+      await expect(upgrade.query(`INSERT INTO connect_bindings SELECT 'stolen-phone','other-app',document,tenant_id,service_key,version_id
+        FROM connect_bindings WHERE id='old-phone'`)).rejects.toThrow("channel account belongs to another application");
+      await expect(upgrade.query(`INSERT INTO connect_bindings SELECT 'stolen-code','other-app',document,tenant_id,service_key,version_id
+        FROM connect_bindings WHERE id='old-code'`)).rejects.toThrow("USSD service belongs to another application");
+      await expect(upgrade.query("UPDATE connect_bindings SET version_id='next-version' WHERE id='old-phone'"))
+        .rejects.toThrow("channel binding identity is immutable");
       expect(
         (
           await upgrade.query(

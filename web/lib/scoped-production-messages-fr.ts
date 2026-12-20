@@ -39,6 +39,8 @@ export const scopedProductionFrench: Record<string, string> = {
     "Mode d’autorisation enregistré : décision précise de l’opérateur",
   "Recorded authorization method: standing rule":
     "Mode d’autorisation enregistré : règle permanente",
+  "Recorded authorization method: verified channel owner":
+    "Mode d’autorisation enregistré : propriétaire vérifié du canal",
   "Publication ID": "Identifiant de la publication",
   "Request activation for {0}": "Demander l’activation de {0}",
   "Approve activation for {0}": "Approuver l’activation de {0}",

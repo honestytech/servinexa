@@ -43,6 +43,9 @@ import { CONTROL_TOKENS } from "../control/fixture-data.js";
 import { metaWebhookBody, metaWebhookFixture, metaWebhookSignature } from "../fixtures/meta-webhook.js";
 import { ControlRejected } from "../../apps/api/src/application/control-policy.js";
 import { metaCommerceMessage } from "../../apps/api/src/application/meta-commerce.js";
+import { CanonicalUssd } from "../../apps/api/src/application/ussd.js";
+import { createNativeUssd } from "../../apps/api/src/infrastructure/native-ussd.js";
+import type { NativeUssdConfiguration } from "../../apps/api/src/config/native-ussd.js";
 
 describe("owned PostgreSQL workspace market and managed Production integration", () => {
   let fixture: Awaited<ReturnType<typeof controlSystem>>;
@@ -307,11 +310,12 @@ describe("owned PostgreSQL workspace market and managed Production integration",
     integrations: [], grants: [], secrets: [],
   });
   function makeStatic(connections: MetaWorkflowConnection[], catalog: CommercialMarketPolicyCatalog, enabled = true,
-    billingAdmission?: ProductionService["billingAdmission"]) {
+    billingAdmission?: ProductionService["billingAdmission"], customerManaged = false) {
     const identity = system.control.options.identity as CustomerControlIdentity;
     const authority = new PostgresProductionGrantAuthority({
       pool: fixture.pool, catalog, clock: () => time, staticConnections: connections, staticAppSlot: webhook.appSlot,
       revalidate: (actor, client) => identity.revalidate(actor, client),
+      ...(customerManaged ? {managed: {configuration: config.managedMeta!, registry: managed}} : {}),
     });
     const grants = new ScopedProductionGrantService(
       new PostgresScopedProductionGrantRepository(fixture.pool), authority, () => time,
@@ -321,12 +325,13 @@ describe("owned PostgreSQL workspace market and managed Production integration",
     const production = new ProductionService(
       base.repository, () => time, base.requirements, base.validateActor, billingAdmission ?? base.billingAdmission, base.isCredential,
       enabled ? scopedProductionAdmission(grants, base.repository as PostgresProductionRepository,
-        (actor, client) => identity.revalidate(actor, client), undefined,
+        (actor, client) => identity.revalidate(actor, client), customerManaged ? managed : undefined,
         {appSlot: webhook.appSlot, connections, catalog}) : undefined,
     );
     runtime = createMetaWorkflowRuntime({
       pool: fixture.pool, control: system.control, production, key, clock: () => time, marketCatalog: catalog,
       configuration: {schema_version: 1, connections},
+      ...(customerManaged ? {managed} : {}),
     });
     channels = new CanonicalChannels({...channels.options, production: {
       ...channels.options.production!, service: production, nativeWhatsApp: runtime.port,
@@ -334,6 +339,158 @@ describe("owned PostgreSQL workspace market and managed Production integration",
     worker = makeWorker(fixture.pool, production);
     return production;
   }
+  it("switches an authenticated owned USSD service by durable revision, even when successive activations have the same timestamp", async () => {
+    const item = await candidate();
+    const bindingService = new CanonicalUssd({...fixture.ussd.options, control: system.control, production: {
+      authorize: (publication, work) => system.production.executeApprovedPublication(publication, work),
+      runtime: () => fixture.ussd.options.runtime,
+    }});
+    const original = await bindingService.bind(admin, item.target.application_id, {
+      service_key: "779", version_id: item.target.publication_id, name: "Owned service",
+    });
+    const providerId = randomBytes(16).toString("hex");
+    await providers.save(admin, item.target.application_id, providerId, {
+      revision: 0, name: "Owned carrier", provider: "ussd_xmlrpc", assets: {service_key: "779"},
+      provider_reference: "synthetic-carrier-contract", provider_approved: true, expires_at: now + 1000,
+    });
+    const secret = "synthetic-carrier-" + randomBytes(24).toString("hex");
+    await providers.credential(admin, item.target.application_id, providerId, 1, "gateway_secret", secret);
+    const ussdMarket = {...market, channel: "ussd", provider: "ussd_xmlrpc"};
+    const document = structuredClone(marketDocument);
+    document.profiles[0]!.defaults.eligibility = [ussdMarket];
+    document.profiles[0]!.commercial!.markets = [{
+      ...document.profiles[0]!.commercial!.markets[0]!, ...ussdMarket,
+    }];
+    const catalog = new CommercialMarketCatalog(document).forAssignment({
+      tenant_id: "default", application_id: item.target.application_id, environment: "production",
+    }, "owned-market");
+    const configuration: NativeUssdConfiguration = {schema_version: 1, connections: [{
+      tenant_id: "default", application_id: item.target.application_id, service_key: "779",
+      provider_connection_id: providerId, provider_revision: 2,
+      binding_id: original.id, version_id: item.target.publication_id,
+      fingerprint: digest({binding: original, version: item.publication.version}),
+      market_id: "owned-market", eligibility: ussdMarket, approval_ref: "synthetic-shortcode-ownership",
+      approved_at: now - 1, expires_at: now + 500, integrations: [], grants: [], secrets: [],
+    }]};
+    const authority = new PostgresProductionGrantAuthority({
+      pool: fixture.pool, catalog, clock: () => time, staticConnections: [], nativeUssd: configuration,
+      revalidate: (actor, client) => (system.control.options.identity as CustomerControlIdentity).revalidate(actor, client),
+    });
+    const grants = new ScopedProductionGrantService(new PostgresScopedProductionGrantRepository(fixture.pool),
+      authority, () => time, {enabled: true, schema_qualified: true});
+    const base = system.production;
+    const production = new ProductionService(base.repository, () => time, base.requirements, base.validateActor,
+      base.billingAdmission, base.isCredential, scopedProductionAdmission(grants, base.repository as PostgresProductionRepository,
+        (actor, client) => (system.control.options.identity as CustomerControlIdentity).revalidate(actor, client)));
+    const native = createNativeUssd({pool: fixture.pool, control: system.control, production,
+      configuration, key, clock: () => time, marketCatalog: catalog});
+    const target = {...item.target, binding_id: original.id};
+    const input = {request_id: randomBytes(16).toString("hex"), expected_revision: 0,
+      expires_at: now + 300, reason: "Customer activates their shortcode menu"};
+    await expect(grants.change(admin, target, input)).resolves.toMatchObject({outcome: "active", grant: {channel_revision: 1}});
+    const successor = structuredClone(definition);
+    successor.messages.start = "Votre nouveau menu.";
+    const draft = await fixture.control.saveDraft(seed, target.application_id, {
+      definition: canonicalJson(successor), capabilities: "[]", canvas: {positions: {}, names: {}},
+      title: "USSD successor", base_version: 1,
+    });
+    const version = await fixture.control.publish(seed, target.application_id, draft.id, draft.revision);
+    const binding = await bindingService.bind(admin, target.application_id, {
+      service_key: "779", version_id: version.id, name: "USSD successor",
+    });
+    const next = {...target, binding_id: binding.id, publication_id: version.id};
+    await expect(grants.change(admin, next, {...input, request_id: randomBytes(16).toString("hex")}))
+      .resolves.toMatchObject({outcome: "active", grant: {channel_revision: 2, updated_at: time}});
+    await expect(native.carrier.verify("Bearer " + secret)).resolves.toBe(original.id);
+    const routing = original.id;
+    const fields = {SEQUENCE: "0", END_OF_SESSION: "FALSE", LANGUAGE: "ENG",
+      SESSION_ID: "owned-new-menu-session", SERVICE_KEY: "779", USSD_BODY: "", MOBILE_NUMBER: "243000000079"};
+    await expect(native.ussd.process(routing, fields)).resolves.toMatchObject({
+      response: {USSD_BODY: expect.stringContaining("Votre nouveau menu.")},
+    });
+    expect((await grants.change(admin, next, {...input, request_id: randomBytes(16).toString("hex"),
+      expected_revision: 1, expires_at: now + 700})).outcome).toBe("denied");
+    await expect(native.ussd.process(routing, {...fields, SESSION_ID: "denied-menu-session"}))
+      .rejects.toMatchObject({code: "NATIVE_USSD_PUBLICATION_CHANGED"});
+    expect((await grants.change(admin, next, {...input, request_id: randomBytes(16).toString("hex"),
+      expected_revision: 2})).outcome).toBe("active");
+    await grants.change(operator, next, {...input, request_id: randomBytes(16).toString("hex"), expected_revision: 3}, "revoke");
+    await expect(native.ussd.process(routing, {...fields, SESSION_ID: "revoked-menu-session"}))
+      .rejects.toMatchObject({code: "NATIVE_USSD_PUBLICATION_CHANGED"});
+    expect((await grants.change(admin, target, {...input, request_id: randomBytes(16).toString("hex"), expected_revision: 1})).blockers)
+      .toContain("OPERATOR_REVOKED");
+  });
+  it("lets the verified phone owner switch and roll back immutable menus without repeated Operator decisions", async () => {
+    expect((await qualification()).statusCode).toBe(200);
+    const first = await candidate();
+    expect((await grant(first)).json()).toMatchObject({outcome: "active", grant: {authorization: "channel_owner"}});
+    const nextDefinition = structuredClone(definition);
+    nextDefinition.default_locale = "fr";
+    nextDefinition.messages.start = "Choisissez votre demande.";
+    const draft = await fixture.control.saveDraft(seed, first.target.application_id, {
+      definition: canonicalJson(nextDefinition), capabilities: "[]", canvas: {positions: {}, names: {}},
+      title: "French successor", base_version: 1,
+    });
+    const version = await fixture.control.publish(seed, first.target.application_id, draft.id, draft.revision);
+    const binding = await channels.bind(admin, first.target.application_id, {
+      channel: "whatsapp", account_id: first.account.connectionId, version_id: version.id, name: "French menu",
+    });
+    const next: Candidate = {account: first.account,
+      target: {...first.target, binding_id: binding.id, publication_id: version.id},
+      publication: {...first.publication, binding, version},
+    };
+    expect((await grant(next)).json()).toMatchObject({outcome: "active", grant: {authorization: "channel_owner"}});
+    await receive(next);
+    expect(await worker.runOnce()).toMatchObject({processed: 1, accepted: 1});
+    expect(sends.at(-1)!.text).toContain("Choisissez votre demande.");
+    expect((await grant(first, {expected_revision: 1})).json()).toMatchObject({outcome: "active"});
+    await receive(first, "START", "15550000999");
+    expect(await worker.runOnce()).toMatchObject({processed: 1, accepted: 1});
+    expect(sends.at(-1)!.text).toContain("Choose your synthetic request.");
+    expect(await count("studio_versions")).toBe(2);
+  });
+  it("prefers the customer's menu projection over a retained static version and never falls back after revocation", async () => {
+    await approved();
+    const item = await candidate();
+    const connection = staticConnection(item);
+    await receive(item);
+    const catalog = config.commercialPolicies!.marketCatalog!.forAssignment!(
+      {tenant_id: "default", application_id: item.target.application_id, environment: "production"}, "owned-market");
+    const production = makeStatic([connection], catalog, true, undefined, true);
+    const identity = system.control.options.identity as CustomerControlIdentity;
+    const authority = new PostgresProductionGrantAuthority({
+      pool: fixture.pool, catalog, clock: () => time, staticConnections: [connection], staticAppSlot: webhook.appSlot,
+      managed: {configuration: config.managedMeta!, registry: managed},
+      revalidate: (actor, client) => identity.revalidate(actor, client),
+    });
+    const grants = new ScopedProductionGrantService(new PostgresScopedProductionGrantRepository(fixture.pool),
+      authority, () => time, {enabled: true, schema_qualified: true});
+    const nextDefinition = structuredClone(definition);
+    nextDefinition.messages.start = "Customer replacement menu.";
+    const draft = await fixture.control.saveDraft(seed, item.target.application_id, {
+      definition: canonicalJson(nextDefinition), capabilities: "[]", canvas: {positions: {}, names: {}},
+      title: "Customer replacement", base_version: 1,
+    });
+    const version = await fixture.control.publish(seed, item.target.application_id, draft.id, draft.revision);
+    const binding = await channels.bind(admin, item.target.application_id, {
+      channel: "whatsapp", account_id: item.account.connectionId, version_id: version.id, name: "Replacement",
+    });
+    const next: Candidate = {account: item.account, target: {...item.target, binding_id: binding.id, publication_id: version.id},
+      publication: {...item.publication, binding, version}};
+    const input = {request_id: randomBytes(16).toString("hex"), expected_revision: 0,
+      expires_at: now + 300, reason: "Owner changes their menu"};
+    expect((await grants.change(admin, next.target, input)).outcome).toBe("active");
+    await receive(next);
+    expect(await worker.runOnce()).toMatchObject({accepted: 1});
+    expect(sends.at(-1)!.text).toContain("Customer replacement menu.");
+    await grants.change(operator, next.target, {...input, request_id: randomBytes(16).toString("hex"), expected_revision: 1}, "revoke");
+    const sent = sends.length;
+    await receive(item, "START", "15550000888");
+    expect(await worker.runOnce()).toMatchObject({accepted: 0});
+    expect(sends.length).toBe(sent);
+    await expect(production.executeApprovedPublication(next.publication, async () => "should-not-run"))
+      .rejects.toMatchObject({code: "PRODUCTION_NOT_ALLOWED"});
+  });
   it("returns authenticated scoped disabled commerce status for managed-only connections without commerce tables", async () => {
     const item = await candidate();
     const url = `/connect/apps/${item.target.application_id}/providers/${item.account.connectionId}/commerce`;
@@ -695,27 +852,24 @@ describe("owned PostgreSQL workspace market and managed Production integration",
     expect(await count("servinexa_production_market_events")).toBe(1);
   });
 
-  it("requires both a reusable rule and explicit request, projects atomically and keeps grants independent", async () => {
+  it("requires an explicit owner request, projects atomically and keeps grants independent without a standing rule", async () => {
     expect((await qualification()).statusCode).toBe(200);
     const first = await candidate(), second = await candidate();
-    const denied = await grant(first);
-    expect(denied.json()).toMatchObject({outcome: "denied", blockers: ["STANDING_RULE_REQUIRED"]});
-    expect(await count("servinexa_managed_meta_bindings")).toBe(0);
-    expect((await rule()).statusCode).toBe(200);
     await expect(assertAdmitted(first)).rejects.toMatchObject({code: "PRODUCTION_NOT_ALLOWED"});
+    expect(await count("servinexa_managed_meta_bindings")).toBe(0);
     const requestId = randomBytes(16).toString("hex");
-    const decision = await grant(first, {request_id: requestId, expected_revision: 1});
-    expect(decision.json()).toMatchObject({outcome: "active", grant: {revision: 2}});
-    expect((await grant(first, {request_id: requestId, expected_revision: 1})).json()).toEqual(decision.json());
+    const decision = await grant(first, {request_id: requestId});
+    expect(decision.json()).toMatchObject({outcome: "active", grant: {revision: 1, authorization: "channel_owner"}});
+    expect((await grant(first, {request_id: requestId})).json()).toEqual(decision.json());
     expect(await count("servinexa_managed_meta_bindings")).toBe(1);
     expect(await assertAdmitted(first)).toBe("admitted");
     await expect(assertAdmitted(second)).rejects.toMatchObject({code: "PRODUCTION_NOT_ALLOWED"});
     const failed = await grant(second, {expires_at: now + 700});
-    expect(failed.json()).toMatchObject({error: "PRODUCTION_ELIGIBILITY_WINDOW_EXCEEDED"});
-    expect(await count("servinexa_production_scoped_grants")).toBe(1);
+    expect(failed.json()).toMatchObject({outcome: "denied", blockers: ["WORKSPACE_APPROVAL_EXPIRES"]});
+    expect(await count("servinexa_production_scoped_grants")).toBe(2);
     expect(await count("servinexa_managed_meta_bindings")).toBe(1);
-    expect((await grant(second)).json()).toMatchObject({outcome: "active", grant: {revision: 1}});
-    expect((await grant(first, {expected_revision: 2}, "revoke")).json()).toMatchObject({outcome: "revoked"});
+    expect((await grant(second, {expected_revision: 1})).json()).toMatchObject({outcome: "active", grant: {revision: 2}});
+    expect((await grant(first, {expected_revision: 1}, "revoke")).json()).toMatchObject({outcome: "revoked"});
     await expect(assertAdmitted(first)).rejects.toMatchObject({code: "PRODUCTION_NOT_ALLOWED"});
     expect(await assertAdmitted(second)).toBe("admitted");
     expect(await managed.connection({
@@ -1777,12 +1931,11 @@ describe("owned PostgreSQL workspace market and managed Production integration",
       capabilities: "[]", canvas: {positions: {}, names: {}}, title: "Replacement publication", base_version: 1,
     });
     const version: StudioVersion = await fixture.control.publish(seed, old.target.application_id, draft.id, draft.revision);
-    const binding: ChannelBinding = {...old.publication.binding, version_id: version.id};
-    await fixture.pool.query("UPDATE connect_bindings SET version_id=$1,document=$2 WHERE id=$3", [
-      version.id, JSON.stringify(binding), old.target.binding_id,
-    ]);
+    const binding: ChannelBinding = await channels.bind(admin, old.target.application_id, {
+      channel: "whatsapp", account_id: old.account.connectionId, version_id: version.id, name: "Replacement publication",
+    });
     const replacement: Candidate = {
-      target: {...old.target, publication_id: version.id}, account: old.account,
+      target: {...old.target, binding_id: binding.id, publication_id: version.id}, account: old.account,
       publication: {...old.publication, binding, version},
     };
     expect((await grant(replacement)).json()).toMatchObject({outcome: "active"});
@@ -1795,10 +1948,10 @@ describe("owned PostgreSQL workspace market and managed Production integration",
 
   it("holds first-time suspension behind a paused direct hybrid callback through final recheck and commit, ahead of later readers", async () => {
     const item = await candidate();
-    item.publication.binding = {...item.publication.binding, channel: "web_chat", runtime_placement: "hybrid"};
-    await fixture.pool.query("UPDATE connect_bindings SET document=$2 WHERE id=$1", [
-      item.target.binding_id, canonicalJson(item.publication.binding),
-    ]);
+    item.publication.binding = await channels.bind(admin, item.target.application_id, {
+      channel: "web_chat", runtime_placement: "hybrid", version_id: item.target.publication_id, name: "Hybrid test channel",
+    });
+    item.target.binding_id = item.publication.binding.id;
     await system.production.change(operator, "default", {
       revision: 0, state: "active", reason: "Synthetic hybrid publication approval",
       evidence_ref: "synthetic-hybrid-review", expires_at: now + 300,
@@ -1862,6 +2015,7 @@ describe("owned PostgreSQL workspace market and managed Production integration",
     expect(await assertAdmitted(first)).toBe("admitted");
     expect(await assertAdmitted(second)).toBe("admitted");
     expect((await qualification()).statusCode).toBe(200);
+    expect((await rule({state: "revoked"})).statusCode).toBe(200);
     expect((await grant(first)).json()).toMatchObject({outcome: "denied", blockers: ["STANDING_RULE_REQUIRED"]});
     await expect(assertAdmitted(first)).rejects.toMatchObject({code: "PRODUCTION_NOT_ALLOWED"});
     expect(await assertAdmitted(second)).toBe("admitted");

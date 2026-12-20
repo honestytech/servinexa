@@ -48,7 +48,8 @@ export interface ScopedProductionGrant extends ScopedProductionTarget {
   verification_revision: number;
   verification_digest: string;
   eligibility_digest: string;
-  authorization: "standing_rule" | "operator";
+  authorization: "standing_rule" | "operator" | "channel_owner";
+  channel_revision?: number;
   rule_revision: number | null;
   global_rule_revision: number | null;
   authorized_by: string;

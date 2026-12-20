@@ -230,9 +230,8 @@ export class CanonicalUssd {
           (item) => item.id === source.version_id,
         );
         if (!version) throw new ControlRejected(404, "NOT_FOUND");
-        const document = this.options.control.document(version);
         const responses = actor.development
-          ? exactMockResponses(workspace, document.capabilities)
+          ? exactMockResponses(workspace, version.capabilities)
           : {};
         const binding: ChannelBinding = {
           id: this.options.control.options.newId(),

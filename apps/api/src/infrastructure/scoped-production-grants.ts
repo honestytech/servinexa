@@ -50,6 +50,10 @@ const globalRuleMigration = () =>
   );
 const extensions = () => [
   {
+    table: "servinexa_customer_channel_menu_metadata",
+    source: readFileSync(new URL("../../migrations/scoped-production/0005_customer_channel_menus.sql", import.meta.url), "utf8"),
+  },
+  {
     table: "servinexa_production_suspension_metadata",
     source: suspensionMigration(),
   },

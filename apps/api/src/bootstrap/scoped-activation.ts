@@ -33,6 +33,7 @@ export function createScopedActivation(options: {
   const authority = new PostgresProductionGrantAuthority({
     pool, catalog, staticConnections: config.metaWorkflow?.connections ?? [], clock, revalidate,
     ...(config.metaWorkflow ? {staticAppSlot: config.metaWebhookIngress!.appSlot} : {}),
+    ...(config.nativeUssd ? {nativeUssd: config.nativeUssd} : {}),
     ...(managed ? {managed: {configuration: config.managedMeta!, registry: managed}} : {}),
   });
   const grants = new ScopedProductionGrantService(

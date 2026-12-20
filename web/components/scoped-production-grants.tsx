@@ -177,6 +177,8 @@ export function GrantAction({
           {t(
             grant.authorization === "operator"
               ? "Recorded authorization method: exact Operator decision"
+              : grant.authorization === "channel_owner"
+                ? "Recorded authorization method: verified channel owner"
               : "Recorded authorization method: standing rule",
           )}
         </p>

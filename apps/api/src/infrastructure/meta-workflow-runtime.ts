@@ -275,9 +275,9 @@ export function createMetaWorkflowRuntime(options: {
   };
   for (const item of connections) runtimeFor(item);
   const requiresInputProof = (item: MetaWorkflowConnection) =>
-    !!production.scopedAdmission && connections.some((source) => source.provider_connection_id === item.provider_connection_id);
+    !!production.scopedAdmission && connections.some((source) => canonicalJson(source) === canonicalJson(item));
   const executionFence = (item: MetaWorkflowConnection): ProductionExecutionFence | undefined => {
-    const fixed = connections.some((source) => source.provider_connection_id === item.provider_connection_id);
+    const fixed = connections.some((source) => canonicalJson(source) === canonicalJson(item));
     if (fixed ? !production.scopedAdmission : !options.managed) return undefined;
     if (fixed) return staticMetaExecutionProof(item, options.marketCatalog, clock());
     return {
@@ -293,13 +293,14 @@ export function createMetaWorkflowRuntime(options: {
   ) => {
     if (!candidate.binding.account_id) return fail(403, "NATIVE_EXECUTION_DENIED");
     const originalFence = turnAuthorization.getStore();
-    const item = connections.find(
-      (item) => item.binding_id === candidate.binding.id,
-    ) ?? await options.managed?.connection({
+    const scope = {
       tenantId: candidate.tenant_id,
       applicationId: candidate.application_id,
       connectionId: candidate.binding.account_id,
-    });
+    };
+    const item = await options.managed?.connection(scope) ??
+      (!await options.managed?.hasBinding?.(scope)
+        ? connections.find((item) => item.binding_id === candidate.binding.id) : undefined);
     const currentFence = item ? executionFence(item) : undefined;
     if (originalFence && (!currentFence ||
       originalFence.source !== currentFence.source ||
@@ -379,6 +380,9 @@ export function createMetaWorkflowRuntime(options: {
       await verifyConfiguredMetaWorkflowSchemas(pool, key, connections);
       if (production.scopedAdmission) await verifyMetaWorkflowInputAuthority(pool);
       for (const item of connections) {
+        if (await options.managed?.hasBinding?.({
+          tenantId: item.tenant_id, applicationId: item.application_id, connectionId: item.provider_connection_id,
+        })) continue;
         const pinned = await publication(item);
         executorFor(item, pinned);
         await credential(item);

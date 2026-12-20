@@ -114,6 +114,13 @@ export class PostgresManagedMetaRegistry implements ManagedMetaRegistry<PoolClie
       return fail("MANAGED_META_SCOPE_CHANGED");
     return item;
   }
+  async hasBinding(scope: ManagedMetaScope, client?: PoolClient): Promise<boolean> {
+    return (await (client ?? this.pool).query(
+      `SELECT 1 FROM servinexa_managed_meta_bindings
+       WHERE app_slot=$1 AND tenant_id=$2 AND application_id=$3 AND connection_id=$4${client ? " FOR SHARE" : ""}`,
+      this.scope(scope),
+    )).rowCount === 1;
+  }
   async assertExecutionScope(client: PoolClient, scope: ManagedMetaScope, fence: ProductionExecutionFence, target: ScopedProductionTarget) {
     const row = (await client.query(
       `SELECT configuration FROM servinexa_managed_meta_bindings
@@ -231,8 +238,11 @@ export class PostgresManagedMetaRegistry implements ManagedMetaRegistry<PoolClie
   async registerRoute(client: PoolClient, account: MetaWebhookAccount) {
     if (this.staticAccounts.some((item) => item.wabaId === account.wabaId && item.tenantId !== account.tenantId))
       return fail("META_ACCOUNT_OWNERSHIP_CONFLICT");
-    if (this.staticAccounts.some((item) => item.phoneNumberId === account.phoneNumberId ||
-      (item.tenantId === account.tenantId && item.applicationId === account.applicationId && item.connectionId === account.connectionId)))
+    if (this.staticAccounts.some((item) => (item.phoneNumberId === account.phoneNumberId ||
+      (item.tenantId === account.tenantId && item.applicationId === account.applicationId && item.connectionId === account.connectionId)) &&
+      (item.tenantId !== account.tenantId || item.applicationId !== account.applicationId ||
+        item.connectionId !== account.connectionId || item.wabaId !== account.wabaId ||
+        item.phoneNumberId !== account.phoneNumberId)))
       return fail("META_STATIC_ACCOUNT_MIGRATION_REQUIRED");
     await client.query(
       "INSERT INTO servinexa_meta_webhook_accounts(app_id,waba_id,tenant_id) VALUES($1,$2,$3) ON CONFLICT DO NOTHING",
@@ -279,8 +289,6 @@ export class PostgresManagedMetaRegistry implements ManagedMetaRegistry<PoolClie
       this.scope(scope),
     )).rows[0];
     if ((previous?.revision ?? 0) !== revision) return fail("MANAGED_META_BINDING_CONFLICT");
-    if (previous?.state === "active" && previous.binding_id !== item.binding_id)
-      return fail("MANAGED_META_ROUTE_ALREADY_BOUND");
     if (previous) await this.invalidate(client, scope);
     await client.query(
       `INSERT INTO servinexa_managed_meta_bindings VALUES($1,$2,$3,$4,$5,1,'active',$6::jsonb,$7)

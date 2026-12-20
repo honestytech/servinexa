@@ -71,6 +71,25 @@ export function createNativeUssd(options: {
   const providers = new PostgresProviderSecrets(pool, key, clock);
   const journal = new PostgresInvocationJournal(pool);
   const connections = structuredClone(configuration.connections);
+  const selectedMenu = async (item: NativeUssdConnection): Promise<NativeUssdConnection> => {
+    if (!production.scopedAdmission) return item;
+    const row = (await pool.query(
+      `SELECT g.state,g.document,b.id AS binding_id,v.id AS version_id
+       FROM servinexa_production_scoped_grants g
+       JOIN connect_bindings b ON b.tenant_id=g.tenant_id AND b.application_id=g.application_id
+         AND b.id=g.binding_id AND b.version_id=g.publication_id
+       JOIN studio_versions v ON v.application_id=g.application_id AND v.id=g.publication_id
+       WHERE g.tenant_id=$1 AND g.application_id=$2 AND b.document::jsonb->>'channel'='ussd'
+         AND b.document::jsonb->>'service_key'=$3
+         AND g.document ? 'channel_revision'
+       ORDER BY (g.document->>'channel_revision')::integer DESC NULLS LAST,g.publication_id DESC LIMIT 1`,
+      [item.tenant_id, item.application_id, item.service_key],
+    )).rows[0];
+    if (!row) return item;
+    if (row.state !== "active") throw new ControlRejected(403, "NATIVE_USSD_PUBLICATION_CHANGED");
+    return { ...item, binding_id: row.binding_id, version_id: row.version_id,
+      fingerprint: row.document.fingerprint };
+  };
   const gateways = new Map(
     (configuration.gateways ?? []).map((gateway) => [
       gateway.id,
@@ -256,7 +275,11 @@ export function createNativeUssd(options: {
       throw new ControlRejected(403, "NATIVE_EXECUTION_DENIED");
     },
   };
-  for (const item of connections) {
+  const registerRuntime = (item: NativeUssdConnection) => {
+    if (runtimes.has(item.binding_id)) return;
+    if (runtimes.size >= Math.max(256, connections.length))
+      runtimes.delete(runtimes.keys().next().value!);
+    if (runtimes.has(item.binding_id)) return;
     runtimes.set(
       item.binding_id,
       new NativeChannelRuntime({
@@ -284,7 +307,8 @@ export function createNativeUssd(options: {
         }),
       }),
     );
-  }
+  };
+  for (const item of connections) registerRuntime(item);
   const ussd = new CanonicalUssd({
     control,
     runtime,
@@ -308,7 +332,9 @@ export function createNativeUssd(options: {
               : item.binding_id === binding) && item.service_key === serviceKey,
         );
         if (!item) return undefined;
-        return publication(item);
+        const selected = await selectedMenu(item);
+        registerRuntime(selected);
+        return publication(selected);
       },
       session: (id, work) => store.session(id, work),
       usage: (tenant, app) => store.usage(tenant, app),
@@ -334,7 +360,8 @@ export function createNativeUssd(options: {
     carrier,
     ready: async () => {
       for (const item of connections) {
-        executorFor(item, await publication(item));
+        const selected = await selectedMenu(item);
+        executorFor(selected, await publication(selected));
         await credential(item);
       }
     },

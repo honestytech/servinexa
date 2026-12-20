@@ -361,6 +361,63 @@ function mutateReason(
   );
 }
 describe("scoped Production grants", () => {
+  it.each(["whatsapp", "ussd"])("lets the verified %s owner activate successive menu versions without an operator rule", async channel => {
+    const f = fixture();
+    f.context.market.channel = channel;
+    f.context.customer_owned = true;
+    f.context.capability_free = false;
+    f.context.low_risk = false;
+    f.operatorValid(false);
+    const first = await f.service.change(developer, target, f.input("owner-first"));
+    expect(first).toMatchObject({ outcome: "active", blockers: [], grant: { authorization: "channel_owner" } });
+    expect(await f.admission()).toBe("allowed");
+    const next = { ...target, binding_id: "binding-next", publication_id: "publication-next" };
+    f.context.target = next;
+    f.context.fingerprint = "next-immutable-menu";
+    const second = await f.service.change(developer, next, f.input("owner-next"));
+    expect(second.outcome).toBe("active");
+    expect(await f.admission(next)).toBe("allowed");
+    expect(f.repository.grants.size).toBe(2);
+  });
+  it("withdraws owner admission when ownership or approved operation eligibility changes", async () => {
+    const f = fixture();
+    f.context.customer_owned = true;
+    await f.service.change(developer, target, f.input());
+    f.context.customer_owned = false;
+    expect(await f.admission()).toBe("denied");
+    f.context.customer_owned = true;
+    f.context.eligibility_digest = "provider-or-operation-authority-changed";
+    expect(await f.admission()).toBe("denied");
+  });
+  it.each(["workspace_verified", "provider_eligible", "market_eligible", "application_active", "publication_current"] as const)(
+    "keeps %s enforced for a verified channel owner", async key => {
+      const f = fixture();
+      f.context.customer_owned = true;
+      f.context[key] = false;
+      expect((await f.service.change(developer, target, f.input())).outcome).toBe("denied");
+    },
+  );
+  it("does not let channel ownership override an explicit platform restriction or revocation", async () => {
+    const f = fixture();
+    f.context.customer_owned = true;
+    await f.service.setGlobalRule(operator, f.context.market_profile_id, f.context.market, {
+      expected_revision: 0, state: "revoked", expires_at: 9000, max_grant_seconds: 5000, reason: "Platform restriction",
+    });
+    expect((await f.service.change(developer, target, f.input("restricted"))).blockers).toContain("STANDING_RULE_REQUIRED");
+    await f.service.change(operator, target, f.input("operator", 1), "approve");
+    await f.service.change(operator, target, f.input("revoke", 2), "revoke");
+    expect((await f.service.change(developer, target, f.input("owner-retry", 3))).blockers).toContain("OPERATOR_REVOKED");
+  });
+  it.each([
+    { ...developer, role: "editor" as const },
+    { ...developer, tenant_id: "another-tenant" },
+    { ...developer, development: true },
+  ])("does not grant verified-channel authority to an unauthorized actor", async actor => {
+    const f = fixture();
+    f.context.customer_owned = true;
+    await expect(f.service.change(actor, target, f.input())).rejects.toMatchObject({ status: 403 });
+    expect(f.repository.grants.size).toBe(0);
+  });
   it.each(reasonMutations)(
     "rejects unsafe %s reasons before writing records, decisions or projections",
     async (mutation) => {
