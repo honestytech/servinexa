@@ -13,7 +13,7 @@ const cacheItem = (id: number) => ({
   approved_at: 0, expires_at: 1000, integrations: [], grants: [], secrets: [], privacy_inputs: [],
 }) as unknown as MetaWorkflowConnection;
 
-it.each(["expired", "revoked"])("retires idle %s projections across distinct WhatsApp connections", async mode => {
+it.each(["active", "expired", "revoked"])("retires idle %s projections across distinct WhatsApp connections", async mode => {
   const current = new Map<string, MetaWorkflowConnection>();
   const managed = {
     connection: async (scope: {connectionId: string}) => current.get(scope.connectionId),
@@ -30,12 +30,16 @@ it.each(["expired", "revoked"])("retires idle %s projections across distinct Wha
     await runtime.runTurn(item, String(id), async () => undefined);
   }
   if (mode === "revoked") current.clear();
-  else for (const [id, item] of current) current.set(id, {...item, expires_at: 99});
+  else if (mode === "expired") for (const [id, item] of current) current.set(id, {...item, expires_at: 99});
   const next = cacheItem(128);
   current.set(next.provider_connection_id, next);
   await runtime.runTurn(next, "new", async () => undefined);
   expect(() => runtime.port.runtime!(cacheItem(0).binding_id)).toThrow();
   expect(() => runtime.port.runtime!(next.binding_id)).not.toThrow();
+  if (mode === "active") {
+    await runtime.runTurn(cacheItem(0), "reconstructed", async () => undefined);
+    expect(() => runtime.port.runtime!(cacheItem(0).binding_id)).not.toThrow();
+  }
 });
 
 it("releases a borrowed runtime when static approval expires during asynchronous setup", async () => {

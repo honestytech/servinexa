@@ -415,7 +415,6 @@ describe("owned PostgreSQL workspace market and managed Production integration",
         (actor, client) => (system.control.options.identity as CustomerControlIdentity).revalidate(actor, client)));
     const native = createNativeUssd({pool: fixture.pool, control: system.control, production,
       configuration, key, clock: () => time, marketCatalog: catalog});
-    expect((await qualification()).statusCode).toBe(200);
     time = Math.max(time, Math.ceil(Date.now() / 1000));
     const target = {...item.target, binding_id: original.id};
     const input = {request_id: randomBytes(16).toString("hex"), expected_revision: 0,
@@ -462,7 +461,15 @@ describe("owned PostgreSQL workspace market and managed Production integration",
       service_key: "779", version_id: version.id, name: "USSD successor",
     });
     const next = {...target, binding_id: binding.id, publication_id: version.id};
-    await expect(grants.change(admin, next, {...input, request_id: randomBytes(16).toString("hex")}))
+    expect((await grants.change(admin, next, {...input, request_id: randomBytes(16).toString("hex")})).outcome)
+      .toBe("denied");
+    expect((await fixture.pool.query(
+      "SELECT publication_id FROM servinexa_ussd_menu_heads WHERE application_id=$1", [target.application_id],
+    )).rows).toEqual([{publication_id: target.publication_id}]);
+    await expect(native.ussd.process(original.id, {...originalFields, SESSION_ID: "unqualified-successor-session"}))
+      .resolves.toMatchObject({response: {USSD_BODY: expect.any(String)}});
+    expect((await qualification()).statusCode).toBe(200);
+    await expect(grants.change(admin, next, {...input, expected_revision: 1, request_id: randomBytes(16).toString("hex")}))
       .resolves.toMatchObject({outcome: "active", grant: {channel_revision: 2, updated_at: time}});
     const usageBeforeRetry = await native.ussd.options.store.usage("default", target.application_id);
     await expect(native.ussd.process(original.id, originalFields)).rejects.toMatchObject({code: 409});
@@ -515,7 +522,7 @@ describe("owned PostgreSQL workspace market and managed Production integration",
     expect((await fixture.pool.query("SELECT 1 FROM connect_ussd_sessions WHERE id=$1", [waitingId])).rows).toEqual([]);
     await expect(native.ussd.process(routing, originalFields)).resolves.toEqual(firstSession);
     await expect(grants.change(operator, next, {...input, request_id: randomBytes(16).toString("hex"),
-      expected_revision: 1}, "approve")).resolves.toMatchObject({outcome: "active", grant: {channel_revision: 4}});
+      expected_revision: 2}, "approve")).resolves.toMatchObject({outcome: "active", grant: {channel_revision: 4}});
     await system.control.lifecycle.change(admin, target.application_id, {version_id: next.publication_id,
       revision: 0, state: "unpublished", reason: "Withdraw selected successor"});
     await expect(native.ready()).resolves.toBeUndefined();
@@ -524,13 +531,13 @@ describe("owned PostgreSQL workspace market and managed Production integration",
     await system.control.lifecycle.change(admin, target.application_id, {version_id: next.publication_id,
       revision: 1, state: "active", reason: "Restore selected successor"});
     expect((await grants.change(admin, next, {...input, request_id: randomBytes(16).toString("hex"),
-      expected_revision: 2, expires_at: now + 700})).outcome).toBe("denied");
+      expected_revision: 3, expires_at: now + 700})).outcome).toBe("denied");
     await expect(native.ready()).resolves.toBeUndefined();
     await expect(native.ussd.process(routing, {...fields, SESSION_ID: "denied-menu-session"}))
       .rejects.toMatchObject({code: "NATIVE_USSD_PUBLICATION_CHANGED"});
     expect((await grants.change(admin, next, {...input, request_id: randomBytes(16).toString("hex"),
-      expected_revision: 3})).outcome).toBe("active");
-    await grants.change(operator, next, {...input, request_id: randomBytes(16).toString("hex"), expected_revision: 4}, "revoke");
+      expected_revision: 4})).outcome).toBe("active");
+    await grants.change(operator, next, {...input, request_id: randomBytes(16).toString("hex"), expected_revision: 5}, "revoke");
     await expect(native.ready()).resolves.toBeUndefined();
     await expect(native.ussd.process(routing, {...fields, SESSION_ID: "revoked-menu-session"}))
       .rejects.toMatchObject({code: "NATIVE_USSD_PUBLICATION_CHANGED"});
@@ -636,7 +643,7 @@ describe("owned PostgreSQL workspace market and managed Production integration",
     expect(await count("studio_versions")).toBe(2);
   });
   it.each([false, true])("preserves static takeover fences and Graph pins, rejecting unsupported commerce=%s", async commerce => {
-    await approved();
+    expect((await rule()).statusCode).toBe(200);
     const item = await candidate(false);
     const connection = staticConnection(item);
     connection.graph_version = "v25.0";
@@ -691,7 +698,19 @@ describe("owned PostgreSQL workspace market and managed Production integration",
         staticOnly, () => time, {enabled: true, schema_qualified: true});
       await expect(unsupported.change(operator, next.target, {...input, request_id: randomBytes(16).toString("hex")}, "approve"))
         .rejects.toMatchObject({code: "MARKET_QUALIFICATION_REQUIRED"});
+      expect((await grants.change(admin, next.target, input)).outcome).toBe("denied");
+      expect(await managed.hasBinding({tenantId: "default", applicationId: item.target.application_id,
+        connectionId: item.account.connectionId})).toBe(false);
+      expect((await fixture.pool.query(
+        "SELECT state FROM servinexa_meta_workflow_queue WHERE connection_id=$1", [item.account.connectionId],
+      )).rows).toEqual([{state: "pending"}]);
+      expect((await fixture.pool.query(
+        "SELECT state FROM servinexa_meta_workflow_outbox WHERE connection_id=$1", [item.account.connectionId],
+      )).rows).toEqual([{state: "queued"}]);
+      input.expected_revision = 1;
+      input.request_id = randomBytes(16).toString("hex");
     }
+    expect((await qualification()).statusCode).toBe(200);
     const changed = await grants.change(admin, next.target, input);
     if (commerce) {
       expect(changed.outcome).toBe("denied");
@@ -715,7 +734,8 @@ describe("owned PostgreSQL workspace market and managed Production integration",
     await receive(next);
     expect(await worker.runOnce()).toMatchObject({accepted: 1});
     expect(sends.at(-1)!.text).toContain("Customer replacement menu.");
-    await grants.change(operator, next.target, {...input, request_id: randomBytes(16).toString("hex"), expected_revision: 1}, "revoke");
+    await grants.change(operator, next.target, {...input, request_id: randomBytes(16).toString("hex"),
+      expected_revision: changed.grant!.revision}, "revoke");
     const sent = sends.length;
     await receive(item, "START", "15550000888");
     expect(await worker.runOnce()).toMatchObject({accepted: 0});

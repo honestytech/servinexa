@@ -234,20 +234,9 @@ export function createMetaWorkflowRuntime(options: {
   };
   const privateValues = new NonRetainingJournalValues(key, clock);
   type CachedRuntime = {
-    fingerprint: string; runtime: NativeChannelRuntime; users: number; connection: MetaWorkflowConnection;
+    fingerprint: string; runtime: NativeChannelRuntime; users: number;
   };
   const runtimes = new Map<string, CachedRuntime>();
-  const selected = async (entry: CachedRuntime) => {
-    const item = entry.connection;
-    const scope = {tenantId: item.tenant_id, applicationId: item.application_id,
-      connectionId: item.provider_connection_id};
-    const current = await options.managed?.connection(scope) ??
-      (!await options.managed?.hasBinding?.(scope) ? connections.find(source =>
-        source.tenant_id === item.tenant_id && source.application_id === item.application_id &&
-        source.provider_connection_id === item.provider_connection_id) : undefined);
-    return !!current && current.approved_at <= clock() && current.expires_at > clock() &&
-      digest(current) === entry.fingerprint;
-  };
   let reservation: Promise<unknown> = Promise.resolve();
   const runtimeFor = (item: MetaWorkflowConnection, borrow = false): Promise<CachedRuntime> => {
     const result = reservation.then(async () => {
@@ -261,7 +250,7 @@ export function createMetaWorkflowRuntime(options: {
     }
     if (!cached && runtimes.size >= 128) {
       for (const [id, retained] of runtimes) {
-        if (retained.users || await selected(retained)) continue;
+        if (retained.users) continue;
         const live = (await pool.query(
           `SELECT 1 FROM connect_channel_sessions WHERE binding_id=$1
            AND (document::jsonb->>'expires_at')::double precision>$2 LIMIT 1`, [id, clock()],
@@ -305,10 +294,9 @@ export function createMetaWorkflowRuntime(options: {
         }),
       });
     runtimes.delete(item.binding_id);
-    const entry = cached ?? {fingerprint, runtime, users: 0, connection: item};
+    const entry = cached ?? {fingerprint, runtime, users: 0};
     entry.fingerprint = fingerprint;
     entry.runtime = runtime;
-    entry.connection = item;
     if (borrow) entry.users++;
     runtimes.set(item.binding_id, entry);
     return entry;

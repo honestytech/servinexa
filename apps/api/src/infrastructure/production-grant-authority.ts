@@ -185,7 +185,8 @@ export class PostgresProductionGrantAuthority implements ScopedProductionGrantAu
     if (!market) return fail("MARKET_QUALIFICATION_REQUIRED");
     const window = catalog.assertEligible(assigned, marketId, market, now);
     if (!window.approval_identity) return fail("MARKET_QUALIFICATION_REQUIRED");
-    const qualificationCurrent = !qualification ? !!fixed : qualification.state === "approved" &&
+    const original = !!fixed && fixed.binding_id === target.binding_id && fixed.version_id === target.publication_id;
+    const qualificationCurrent = !qualification ? original : qualification.state === "approved" &&
       qualification.country === workspace.country && qualification.profile_digest === workspace.profile_digest &&
       qualification.verification_revision === workspace.verification_revision &&
       qualification.verification_digest === workspace.verification_digest && qualification.approved_at <= now &&
@@ -298,7 +299,8 @@ export class PostgresProductionGrantAuthority implements ScopedProductionGrantAu
     const qualification = (await client.query<{document: ProductionMarketQualification}>(
       "SELECT document FROM servinexa_production_market_qualifications WHERE tenant_id=$1 FOR SHARE", [target.tenant_id],
     )).rows[0]?.document;
-    const qualificationCurrent = !qualification || qualification.state === "approved" &&
+    const original = template.binding_id === target.binding_id && template.version_id === target.publication_id;
+    const qualificationCurrent = !qualification ? original : qualification.state === "approved" &&
       qualification.profile_id === template.market_id && qualification.country === workspace.country &&
       qualification.sector === template.eligibility.sector &&
       qualification.profile_digest === workspace.profile_digest &&
