@@ -96,6 +96,15 @@ export function createNativeUssd(options: {
     return { ...item, binding_id: row.binding_id, version_id: row.version_id,
       fingerprint: row.document.fingerprint, channel_revision: row.channel_revision };
   };
+  const inactiveApplication = async (item: NativeUssdConnection) => {
+    const row = (await pool.query<{document: string}>(
+      "SELECT document FROM studio_applications WHERE tenant_id=$1 AND id=$2",
+      [item.tenant_id, item.application_id],
+    )).rows[0];
+    if (!row) return false;
+    const app = JSON.parse(row.document) as StudioApplication;
+    return app.status === "archived" || !!app.offboarding;
+  };
   const gateways = new Map(
     (configuration.gateways ?? []).map((gateway) => [
       gateway.id,
@@ -381,12 +390,15 @@ export function createNativeUssd(options: {
     carrier,
     ready: async () => {
       for (const item of connections) {
+        if (await inactiveApplication(item)) continue;
         const selected = await selectedMenu(item, true);
         if (!selected) continue;
         let pinned: UssdPublication;
         try { pinned = await publication(selected); }
         catch (error) {
           if (error instanceof ControlRejected && error.code === "APP_UNPUBLISHED") continue;
+          if (error instanceof ControlRejected && error.code === "NATIVE_USSD_PUBLICATION_CHANGED" &&
+            await inactiveApplication(item)) continue;
           throw error;
         }
         executorFor(selected, pinned);

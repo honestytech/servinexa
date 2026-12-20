@@ -22,6 +22,29 @@ const integrations = [{
 }];
 
 describe("customer menu operation authority", () => {
+  it.each([{value: "private default"}, {value: 0}, {value: false}, {value: []}])(
+    "rejects unsupported sensitive default %j before activation", ({value}) => {
+    const menu = publication([]);
+    const definition = JSON.parse(menu.version.definition);
+    definition.schema_version = Array.isArray(value) ? "1.3" : "1.1";
+    definition.variables = {private_value: {
+      type: Array.isArray(value) ? "array" : typeof value === "number" ? "integer" : typeof value,
+      ...(Array.isArray(value) ? {items: {type: "string", maxLength: 64}, max_items: 4}
+        : typeof value === "string" ? {max_length: 64}
+        : typeof value === "number" ? {minimum: 0, maximum: 10} : {}),
+      sensitivity: "sensitive", persistence: "conversation", default: value,
+    }};
+    menu.version.definition = canonicalJson(definition);
+    expect(approvedMenuOperations(menu, [])).toBe(false);
+    if (typeof value === "string") {
+      definition.variables.private_value.default = "";
+      menu.version.definition = canonicalJson(definition);
+      expect(approvedMenuOperations(menu, [])).toBe(true);
+    }
+    delete definition.variables.private_value.default;
+    menu.version.definition = canonicalJson(definition);
+    expect(approvedMenuOperations(menu, [])).toBe(true);
+  });
   it("protects sensitive defaults, choice assignments and list selections in a capability-free menu", () => {
     const menu = publication([]);
     const definition = JSON.parse(menu.version.definition);

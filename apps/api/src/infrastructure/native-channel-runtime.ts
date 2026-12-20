@@ -13,6 +13,7 @@ import {
   type StudioRuntime,
 } from "../application/control-plane.js";
 import type { ChannelPublication } from "../application/channels.js";
+import { hasUnsupportedSensitiveDefaults } from "../application/channel-menu-authority.js";
 import {
   ExecutionRejected,
   type CapabilityGrant,
@@ -148,15 +149,7 @@ export class NativeChannelRuntime implements PrivateChannelRuntime {
       )
         throw new ControlRejected(422, "SENSITIVE_OPERATION_INPUT_REQUIRED");
     }
-    if (
-      this.privateInputs &&
-      Object.values(definition.variables).some(
-        (variable) =>
-          variable.sensitivity === "sensitive" &&
-          variable.default !== undefined &&
-          variable.default !== "",
-      )
-    )
+    if (this.privateInputs && hasUnsupportedSensitiveDefaults(definition))
       throw new ControlRejected(422, "SENSITIVE_DEFAULT_NOT_ALLOWED");
     const prefix = "native." + this.options.channel;
     const id = prefix + "." + simulation.id;

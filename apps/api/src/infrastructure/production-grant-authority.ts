@@ -217,6 +217,7 @@ export class PostgresProductionGrantAuthority implements ScopedProductionGrantAu
     catch (error) { if (error instanceof ControlRejected) supported = false; else throw error; }
     const capabilityFree = canonicalJson(parseJson(publication.version.capabilities)) === "[]" &&
       !Object.keys(parseExperience(parseJson(publication.version.definition)).capability_refs).length;
+    const operationsApproved = approvedMenuOperations(publication, fixed?.integrations ?? [], fixed?.grants ?? []);
     return {
       publication, fixed, workspace, marketId, market, qualification, approvedUntil,
       provider, capabilityFree, window,
@@ -241,7 +242,7 @@ export class PostgresProductionGrantAuthority implements ScopedProductionGrantAu
           availabilityOf(application).state !== "unpublished" &&
           availabilityOf(application, publication.version.id).state !== "unpublished",
         publication_current: supported && !publication.binding.sandbox_test_routing &&
-          (!fixed || approvedMenuOperations(publication, fixed.integrations, fixed.grants)) &&
+          operationsApproved &&
           (!fixed?.commerce || (fixed.binding_id === target.binding_id && fixed.version_id === target.publication_id)),
         provider_eligible: provider.environment === "production" && provider.provider_approved && credentials &&
           provider.expires_at > now && assets.app_id === expectedApp && (!!fixed || !!route) &&
@@ -254,8 +255,7 @@ export class PostgresProductionGrantAuthority implements ScopedProductionGrantAu
         channel_restricted: changing && await this.channelRestricted(publication, tx),
         customer_owned: !!this.options.managed && !fixed?.commerce && !!route &&
           (!fixed || (fixed.app_id === this.options.managed.configuration.app_id &&
-            this.options.staticAppSlot === this.options.managed.configuration.app_slot)) && (capabilityFree ||
-          !!fixed && approvedMenuOperations(publication, fixed.integrations, fixed.grants)),
+            this.options.staticAppSlot === this.options.managed.configuration.app_slot)) && operationsApproved,
       },
     };
   }

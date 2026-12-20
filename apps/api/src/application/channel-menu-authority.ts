@@ -10,6 +10,11 @@ export type MenuSensitiveInput = ({
   fields: string[];
 };
 
+export function hasUnsupportedSensitiveDefaults(definition: ReturnType<typeof parseExperience>): boolean {
+  return Object.values(definition.variables).some(variable =>
+    variable.sensitivity === "sensitive" && variable.default !== undefined && variable.default !== "");
+}
+
 export function menuSensitiveInputs(
   publication: ChannelPublication,
   integrations: readonly {
@@ -72,6 +77,7 @@ export function approvedMenuOperations(
     );
   })) return false;
   const definition = parseExperience(parseJson(publication.version.definition));
+  if (hasUnsupportedSensitiveDefaults(definition)) return false;
   return Object.values(definition.nodes).every(node => {
     if (node.type !== "action") return true;
     const ref = definition.capability_refs[node.capability];

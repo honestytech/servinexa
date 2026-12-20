@@ -339,6 +339,29 @@ describe("owned PostgreSQL workspace market and managed Production integration",
     worker = makeWorker(fixture.pool, production);
     return production;
   }
+  it("denies a sensitive-default WhatsApp successor without replacing its working projection", async () => {
+    expect((await qualification()).statusCode).toBe(200);
+    const current = await candidate();
+    expect((await grant(current)).json()).toMatchObject({outcome: "active"});
+    const bad = {...structuredClone(definition), variables: {private_value: {
+      type: "string", sensitivity: "sensitive", persistence: "conversation", max_length: 64,
+      default: "Synthetic unsupported private default",
+    }}};
+    const draft = await fixture.control.saveDraft(seed, current.target.application_id, {
+      definition: canonicalJson(bad), capabilities: "[]", canvas: {positions: {}, names: {}},
+      title: "Unsupported sensitive default", base_version: 1,
+    });
+    const version = await fixture.control.publish(seed, current.target.application_id, draft.id, draft.revision);
+    const binding = await channels.bind(admin, current.target.application_id, {
+      channel: "whatsapp", account_id: current.account.connectionId, version_id: version.id, name: "Unsupported successor",
+    });
+    const successor = {...current, target: {...current.target, binding_id: binding.id, publication_id: version.id},
+      publication: {...current.publication, binding, version}};
+    expect((await grant(successor)).json()).toMatchObject({outcome: "denied"});
+    expect(await managed.connection({tenantId: "default", applicationId: current.target.application_id,
+      connectionId: current.account.connectionId})).toMatchObject({version_id: current.target.publication_id});
+    expect(await assertAdmitted(current)).toBe("admitted");
+  });
   it("switches an authenticated owned USSD service by durable revision, even when successive activations have the same timestamp", async () => {
     const item = await candidate();
     const bindingService = new CanonicalUssd({...fixture.ussd.options, control: system.control, production: {
@@ -401,6 +424,29 @@ describe("owned PostgreSQL workspace market and managed Production integration",
     const originalFields = {SEQUENCE: "0", END_OF_SESSION: "FALSE", LANGUAGE: "ENG",
       SESSION_ID: "owned-original-session", SERVICE_KEY: "779", USSD_BODY: "", MOBILE_NUMBER: "000000079"};
     const firstSession = await native.ussd.process(original.id, originalFields);
+    const appDocument = (await fixture.pool.query(
+      "SELECT document FROM studio_applications WHERE id=$1", [target.application_id],
+    )).rows[0].document;
+    for (const lifecycle of ["archived", "offboarding"]) {
+      const app = JSON.parse(appDocument);
+      if (lifecycle === "archived") app.status = "archived";
+      else app.offboarding = {state: "pending"};
+      await fixture.pool.query("UPDATE studio_applications SET document=$2 WHERE id=$1",
+        [target.application_id, canonicalJson(app)]);
+      const inactive = createNativeUssd({pool: fixture.pool, control: system.control, production,
+        configuration, key, clock: () => time, marketCatalog: catalog});
+      await expect(inactive.ready()).resolves.toBeUndefined();
+      await expect(inactive.ussd.process(original.id, {...originalFields, SESSION_ID: lifecycle + "-session"}))
+        .rejects.toMatchObject({code: "NATIVE_USSD_PUBLICATION_CHANGED"});
+    }
+    await fixture.pool.query("UPDATE studio_applications SET document=$2 WHERE id=$1", [target.application_id, appDocument]);
+    const bindingDocument = (await fixture.pool.query(
+      "SELECT document FROM connect_bindings WHERE id=$1", [original.id],
+    )).rows[0].document;
+    await fixture.pool.query("UPDATE connect_bindings SET document=$2 WHERE id=$1",
+      [original.id, canonicalJson({...JSON.parse(bindingDocument), name: "Unapproved active binding change"})]);
+    await expect(native.ready()).rejects.toMatchObject({code: "NATIVE_USSD_PUBLICATION_CHANGED"});
+    await fixture.pool.query("UPDATE connect_bindings SET document=$2 WHERE id=$1", [original.id, bindingDocument]);
     const restarted = createNativeUssd({pool: fixture.pool, control: system.control, production,
       configuration, key, clock: () => time, marketCatalog: catalog});
     await expect(restarted.ussd.inspect(admin, target.application_id, firstSession.id))
@@ -428,6 +474,23 @@ describe("owned PostgreSQL workspace market and managed Production integration",
     await expect(native.ussd.process(routing, fields)).resolves.toMatchObject({
       response: {USSD_BODY: expect.stringContaining("Votre nouveau menu.")},
     });
+    const badDefault = {...structuredClone(successor), variables: {private_value: {
+      type: "string", sensitivity: "sensitive", persistence: "conversation", max_length: 64,
+      default: "Synthetic unsupported private default",
+    }}};
+    const badDraft = await fixture.control.saveDraft(seed, target.application_id, {
+      definition: canonicalJson(badDefault), capabilities: "[]", canvas: {positions: {}, names: {}},
+      title: "Unsupported USSD default", base_version: 2,
+    });
+    const badVersion = await fixture.control.publish(seed, target.application_id, badDraft.id, badDraft.revision);
+    const badBinding = await bindingService.bind(admin, target.application_id, {
+      service_key: "779", version_id: badVersion.id, name: "Unsupported USSD successor",
+    });
+    expect((await grants.change(admin, {...target, binding_id: badBinding.id, publication_id: badVersion.id},
+      {...input, request_id: randomBytes(16).toString("hex")})).outcome).toBe("denied");
+    expect((await fixture.pool.query(
+      "SELECT publication_id FROM servinexa_ussd_menu_heads WHERE application_id=$1", [target.application_id],
+    )).rows).toEqual([{publication_id: next.publication_id}]);
     const waitingFields = {...fields, SESSION_ID: "owned-waiting-session"};
     const waitingId = native.ussd.options.identify("session", original.id + ":" + waitingFields.SESSION_ID);
     const lock = advisoryLockId("ussd:" + waitingId).toString();
@@ -503,7 +566,7 @@ describe("owned PostgreSQL workspace market and managed Production integration",
     };
     const unsupportedDraft = await fixture.control.saveDraft(seed, target.application_id, {
       definition: canonicalJson(definition), capabilities: canonicalJson([unsupportedCapability]),
-      canvas: {positions: {}, names: {}}, title: "Unsupported successor", base_version: 2,
+      canvas: {positions: {}, names: {}}, title: "Unsupported successor", base_version: badVersion.version,
     });
     const unsupportedVersion = await fixture.control.publish(seed, target.application_id,
       unsupportedDraft.id, unsupportedDraft.revision);
@@ -519,7 +582,7 @@ describe("owned PostgreSQL workspace market and managed Production integration",
       nodes: {end: definition.nodes.end, collect: {type: "collect", message: "start", variable: "entry_value", next: "end"}}};
     const privateDraft = await fixture.control.saveDraft(seed, target.application_id, {
       definition: canonicalJson(privateDefinition), capabilities: "[]", canvas: {positions: {}, names: {}},
-      title: "Protected collect without executor", base_version: 3,
+      title: "Protected collect without executor", base_version: unsupportedVersion.version,
     });
     const privateVersion = await fixture.control.publish(seed, target.application_id, privateDraft.id, privateDraft.revision);
     const privateBinding = await bindingService.bind(admin, target.application_id, {
