@@ -264,7 +264,8 @@ export class PostgresProductionGrantAuthority implements ScopedProductionGrantAu
       }
     }
     const operationsApproved = approvedMenuOperations(publication, fixed?.integrations ?? [], fixed?.grants ?? [],
-      mergeMenuSensitiveInputs(staticInputs, previousInputs));
+      mergeMenuSensitiveInputs(staticInputs, previousInputs).filter(input =>
+        !("publication_digest" in input) || input.publication_digest !== digest(parseJson(publication.version.definition))));
     const privacyInputs = mergeMenuSensitiveInputs(staticInputs, previousInputs,
       menuSensitiveInputs(publication, fixed?.integrations ?? []));
     return {
@@ -375,11 +376,17 @@ export class PostgresProductionGrantAuthority implements ScopedProductionGrantAu
     }
     catch (error) { if (error instanceof ControlRejected) supported = false; else throw error; }
     const capabilityFree = canonicalJson(parseJson(publication.version.capabilities)) === "[]";
-    const nextRevision = changing ? Number((await client.query(
-      `SELECT channel_revision FROM servinexa_ussd_menu_heads
-       WHERE tenant_id=$1 AND application_id=$2 AND service_key=$3 FOR UPDATE`,
+    const head = changing ? (await client.query(
+      `SELECT h.channel_revision,h.binding_id,h.publication_id,g.state,g.expires_at
+       FROM servinexa_ussd_menu_heads h JOIN servinexa_production_scoped_grants g
+         ON g.tenant_id=h.tenant_id AND g.application_id=h.application_id
+           AND g.binding_id=h.binding_id AND g.publication_id=h.publication_id
+       WHERE h.tenant_id=$1 AND h.application_id=$2 AND h.service_key=$3 FOR UPDATE OF h`,
       [target.tenant_id, target.application_id, template.service_key],
-    )).rows[0]?.channel_revision ?? 0) + 1 : undefined;
+    )).rows[0] : undefined;
+    const renewal = head?.binding_id === target.binding_id && head?.publication_id === target.publication_id &&
+      head?.state === "active" && Number(head.expires_at) > now;
+    const nextRevision = changing ? Number(head?.channel_revision ?? 0) + (renewal ? 0 : 1) : undefined;
     return {
       target, fingerprint: grantFor(publication).fingerprint,
       market: template.eligibility, market_profile_id: template.market_id,
@@ -534,6 +541,9 @@ export class PostgresProductionGrantAuthority implements ScopedProductionGrantAu
              SET binding_id=EXCLUDED.binding_id,publication_id=EXCLUDED.publication_id,
                channel_revision=EXCLUDED.channel_revision
              WHERE servinexa_ussd_menu_heads.channel_revision<EXCLUDED.channel_revision
+               OR (servinexa_ussd_menu_heads.channel_revision=EXCLUDED.channel_revision
+                 AND servinexa_ussd_menu_heads.binding_id=EXCLUDED.binding_id
+                 AND servinexa_ussd_menu_heads.publication_id=EXCLUDED.publication_id)
            RETURNING 1`,
           [grant.tenant_id, grant.application_id, publication.binding.service_key,
             grant.binding_id, grant.publication_id, grant.channel_revision],

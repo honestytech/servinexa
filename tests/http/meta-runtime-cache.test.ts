@@ -7,6 +7,7 @@ import type { ManagedMetaRegistry } from "../../apps/api/src/application/managed
 import { createMetaWorkflowRuntime } from "../../apps/api/src/infrastructure/meta-workflow-runtime.js";
 import { parseExperience } from "@servinexa/contracts";
 import type { NonRetainingJournalValues } from "../../apps/api/src/infrastructure/non-retaining-journal.js";
+import { privateChannelRuntime } from "../../apps/api/src/application/channel-execution.js";
 
 const observed = vi.hoisted(() => ({capture: false, stores: [] as NonRetainingJournalValues[]}));
 vi.mock("../../apps/api/src/infrastructure/native-channel-runtime.js", async importOriginal => {
@@ -25,6 +26,41 @@ const cacheItem = (id: number) => ({
   binding_id: id.toString(16).padStart(32, "0"), version_id: "c".repeat(32),
   approved_at: 0, expires_at: 1000, integrations: [], grants: [], secrets: [], privacy_inputs: [],
 }) as unknown as MetaWorkflowConnection;
+
+it("keeps borrowed same-binding projections fixed until all matching turns finish", async () => {
+  const runtime = createMetaWorkflowRuntime({
+    pool: {} as Pool, control: {} as ControlPlane, production: {} as ProductionService,
+    configuration: {schema_version: 1, connections: []}, key: new Uint8Array(32).fill(17), clock: () => 100,
+  });
+  const first = cacheItem(0), renewed = {...first, expires_at: 1001, privacy_inputs: [{
+    publication_digest: "d".repeat(64), fields: ["private_value"],
+  }]};
+  let release!: () => void, started!: () => void;
+  const entered = new Promise<void>(resolve => { started = resolve; });
+  const wait = new Promise<void>(resolve => { release = resolve; });
+  const held = runtime.runTurn(first, "held", async () => {
+    expect(privateChannelRuntime(runtime.port.runtime!(first.binding_id))).toBe(false);
+    started();
+    await wait;
+    expect(privateChannelRuntime(runtime.port.runtime!(first.binding_id))).toBe(false);
+  });
+  await entered;
+  const work = vi.fn(async () => undefined);
+  try {
+    await expect(runtime.runTurn(renewed, "renewal", work))
+      .rejects.toMatchObject({code: "META_WORKFLOW_RUNTIME_CAPACITY"});
+    expect(work).not.toHaveBeenCalled();
+    await runtime.runTurn(first, "matching", async () => {
+      expect(privateChannelRuntime(runtime.port.runtime!(first.binding_id))).toBe(false);
+    });
+  } finally { release(); await held; }
+  await runtime.runTurn(renewed, "retry", async () => {
+    expect(privateChannelRuntime(runtime.port.runtime!(first.binding_id))).toBe(true);
+    await expect(runtime.runTurn(first, "stale", work))
+      .rejects.toMatchObject({code: "META_WORKFLOW_RUNTIME_CAPACITY"});
+    expect(privateChannelRuntime(runtime.port.runtime!(first.binding_id))).toBe(true);
+  });
+});
 
 it("isolates pending private-input capacity by binding while preserving it through renewal", async () => {
   const definition = parseExperience({

@@ -47,6 +47,8 @@ import { CanonicalUssd } from "../../apps/api/src/application/ussd.js";
 import { createNativeUssd } from "../../apps/api/src/infrastructure/native-ussd.js";
 import { MetaProtection } from "../../apps/api/src/infrastructure/meta-graph.js";
 import type { NativeUssdConfiguration } from "../../apps/api/src/config/native-ussd.js";
+import { PrivateJournalValues } from "../../apps/api/src/infrastructure/private-invocation-journal.js";
+import { retainedJournalFallback } from "../../apps/api/src/infrastructure/non-retaining-journal.js";
 
 describe("owned PostgreSQL workspace market and managed Production integration", () => {
   let fixture: Awaited<ReturnType<typeof controlSystem>>;
@@ -643,8 +645,18 @@ describe("owned PostgreSQL workspace market and managed Production integration",
       request_id: randomBytes(16).toString("hex")})).outcome).toBe("active");
     const privateFields = {...fields, SESSION_ID: "private-collect-session", MOBILE_NUMBER: "000000079"};
     const collecting = await native.ussd.process(routing, privateFields);
+    const privateHead = (await fixture.pool.query(
+      "SELECT channel_revision FROM servinexa_ussd_menu_heads WHERE application_id=$1", [target.application_id],
+    )).rows[0].channel_revision;
+    expect((await grants.change(admin, privateTarget, {...input, expected_revision: 1,
+      expires_at: now + 350, request_id: randomBytes(16).toString("hex")}))).toMatchObject({
+        outcome: "active", grant: {channel_revision: privateHead},
+      });
+    const renewedNative = createNativeUssd({pool: fixture.pool, control: system.control, production,
+      configuration, key, clock: () => time, marketCatalog: catalog});
+    await expect(renewedNative.ussd.process(routing, privateFields)).resolves.toEqual(collecting);
     const privateValue = "synthetic-private-collect-value";
-    await native.ussd.process(routing, {...privateFields, SEQUENCE: "1", USSD_BODY: privateValue});
+    await renewedNative.ussd.process(routing, {...privateFields, SEQUENCE: "1", USSD_BODY: privateValue});
     const retained = (await fixture.pool.query(
       "SELECT document FROM connect_ussd_sessions WHERE id=$1", [collecting.id],
     )).rows;
@@ -747,6 +759,44 @@ describe("owned PostgreSQL workspace market and managed Production integration",
     expect(await worker.runOnce()).toMatchObject({processed: 1, accepted: 1});
     expect(sends.at(-1)!.text).toContain("Choose your synthetic request.");
     expect(await count("studio_versions")).toBe(2);
+  });
+  it("serves a capability-free mixed public and private menu without treating its own policy as a downgrade", async () => {
+    expect((await qualification()).statusCode).toBe(200);
+    const first = await candidate();
+    const mixed = {...structuredClone(definition), entry: "public_collect", variables: {
+      contact: {type: "string", sensitivity: "public", persistence: "conversation", max_length: 64},
+      private_value: {type: "string", sensitivity: "sensitive", persistence: "conversation", max_length: 64},
+    }, nodes: {end: definition.nodes.end,
+      public_collect: {type: "collect", message: "start", variable: "contact", next: "private_collect"},
+      private_collect: {type: "collect", message: "start", variable: "private_value", next: "end"},
+    }};
+    const draft = await fixture.control.saveDraft(seed, first.target.application_id, {
+      definition: canonicalJson(mixed), capabilities: "[]", canvas: {positions: {}, names: {}},
+      title: "Mixed privacy", base_version: 1,
+    });
+    const version = await fixture.control.publish(seed, first.target.application_id, draft.id, draft.revision);
+    const binding = await channels.bind(admin, first.target.application_id, {
+      channel: "whatsapp", account_id: first.account.connectionId, version_id: version.id, name: "Mixed privacy",
+    });
+    const next: Candidate = {account: first.account, target: {...first.target,
+      binding_id: binding.id, publication_id: version.id}, publication: {...first.publication, binding, version}};
+    expect((await grant(next)).json()).toMatchObject({outcome: "active"});
+    expect((await managed.connection(first.account))!.privacy_inputs).toEqual([{
+      publication_digest: digest(JSON.parse(version.definition)), fields: ["private_value"],
+    }]);
+    ingress = new PostgresMetaWebhookIngress(fixture.pool, webhook, key, () => time,
+      (client, source) => worker.enqueue(client, source), managed,
+      (client, source, payload) => worker.protectIngress(client, source, payload));
+    for (const value of ["START", "synthetic-public-contact", "synthetic-mixed-private-value"]) {
+      time += 1;
+      await receive(next, value);
+      expect(await worker.runOnce()).toMatchObject({processed: 1, accepted: 1});
+    }
+    const state = JSON.stringify((await fixture.pool.query<{id: string; state: string}>(
+      "SELECT id,state FROM runtime_conversations WHERE tenant_id='default'",
+    )).rows.map(row => retainedJournalFallback(new PrivateJournalValues(key), row.id, "state", row.state)));
+    expect(state).toContain("synthetic-public-contact");
+    expect(state).not.toContain("synthetic-mixed-private-value");
   });
   it.each([false, true])("preserves static takeover fences and Graph pins, rejecting unsupported commerce=%s", async commerce => {
     expect((await rule()).statusCode).toBe(200);

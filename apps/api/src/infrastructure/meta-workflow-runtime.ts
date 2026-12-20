@@ -248,6 +248,7 @@ export function createMetaWorkflowRuntime(options: {
       if (borrow) cached.users++;
       return cached;
     }
+    if (cached?.users) fail(503, "META_WORKFLOW_RUNTIME_CAPACITY");
     for (const [id, values] of retainedValues)
       if (!values.hasPrivateState()) retainedValues.delete(id);
     if (!cached && runtimes.size >= 128) {
@@ -297,9 +298,7 @@ export function createMetaWorkflowRuntime(options: {
       });
     retainedValues.delete(item.binding_id);
     runtimes.delete(item.binding_id);
-    const entry = cached ?? {fingerprint, runtime, users: 0, privateValues};
-    entry.fingerprint = fingerprint;
-    entry.runtime = runtime;
+    const entry = {fingerprint, runtime, users: 0, privateValues};
     if (borrow) entry.users++;
     runtimes.set(item.binding_id, entry);
     return entry;
