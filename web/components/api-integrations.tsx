@@ -1,16 +1,9 @@
 "use client";
 
 import { useEffect, useId, useState, type ReactNode } from "react";
-import {
-  FileUp,
-  KeyRound,
-  Plug,
-  Plus,
-  SquareTerminal,
-  Workflow,
-  X,
-} from "lucide-react";
+import { FileUp, KeyRound, Plug, Plus, Workflow, X } from "lucide-react";
 import type { ControlClient } from "@servinexa/api-client";
+import { Radio, RadioGroup } from "@fluentui/react-components";
 import {
   canonicalJson,
   digest,
@@ -27,7 +20,9 @@ import ApiConnectionSettings from "./api-connection-settings";
 import RuntimePhone from "./runtime-phone";
 import ManagedApiAction from "./managed-api-action";
 import ApiActionUsage from "./api-action-usage";
+import TechnicalDetails from "./technical-details";
 import { useLocale } from "../lib/i18n";
+import { integrationLabel } from "../lib/menu";
 import {
   readStudioConnections,
   unresolvedStudioConnections,
@@ -59,7 +54,7 @@ export default function ApiIntegrations({
   onConnect?: () => void;
   toolbarActions?: ReactNode;
 }) {
-  const { t } = useLocale();
+  const { t, number } = useLocale();
   const groupId = useId();
   const [selected, setSelected] = useState("");
   const [search, setSearch] = useState("");
@@ -184,33 +179,36 @@ export default function ApiIntegrations({
   return (
     <div className="api-integrations api-workspace">
       <div className="api-workspace-toolbar">
-        <div className="api-studio-heading">
-          <span className="api-studio-mark">
-            <SquareTerminal aria-hidden="true" />
-          </span>
-          <div>
-            <h2>{t("API Studio")}</h2>
-          </div>
+        <Label className="api-workspace-search">
+          {t("Search APIs")}
+          <Input
+            aria-label={t("Search APIs")}
+            value={search}
+            placeholder={t("Search by name, method or path")}
+            onChange={(event) => setSearch(event.target.value)}
+          />
+        </Label>
+        <div className="api-workspace-actions">
           {toolbarActions}
+          <Button
+            className="primary"
+            icon={<Plus />}
+            type="button"
+            disabled={!editable || actionLocked || requestDirty}
+            onClick={() => {
+              setUpdating(false);
+              setImportOpen(true);
+              setCredentials({ secret: "", username: "" });
+            }}
+          >
+            {t("Add API")}
+          </Button>
         </div>
-        <Button
-          className="primary"
-          icon={<Plus />}
-          type="button"
-          disabled={!editable || actionLocked || requestDirty}
-          onClick={() => {
-            setUpdating(false);
-            setImportOpen(true);
-            setCredentials({ secret: "", username: "" });
-          }}
-        >
-          {t("Add API")}
-        </Button>
       </div>
       {connectionFailed && (
         <MessageBar intent="warning" role="status">
           {t(
-            "API connections could not be checked. Verify them in Applications & Actions.",
+            "API connections could not be checked. Verify them in Connections.",
           )}
         </MessageBar>
       )}
@@ -318,77 +316,69 @@ export default function ApiIntegrations({
         <div className="api-workspace-grid">
           <aside className="api-workspace-library" aria-label={t("Your APIs")}>
             <div className="api-workspace-section-heading">
-              <h3>{t("Your APIs")}</h3>
-              <span className="api-workspace-count">{capabilities.length}</span>
+              <h2>{t("API actions")}</h2>
+              <Badge>{number(capabilities.length)}</Badge>
             </div>
-            <Label>
-              {t("Search APIs")}
-              <Input
-                aria-label={t("Search APIs")}
-                value={search}
-                placeholder={t("Search by name, method or path")}
-                onChange={(event) => setSearch(event.target.value)}
-              />
-            </Label>
-            <div
+            <RadioGroup
               className="api-workspace-list"
-              role="radiogroup"
               aria-label={t("API action")}
+              name={groupId}
+              value={key}
+              disabled={selectionLocked}
+              onChange={(_, data) => {
+                setSelected(data.value);
+                setTestOpen(false);
+                setCredentials({ secret: "", username: "" });
+              }}
             >
               {visible.map((item) => (
-                <label
+                <Radio
                   className="api-workspace-option"
                   key={`${item.id}:${item.contract_version}`}
-                >
-                  <input
-                    type="radio"
-                    name={groupId}
-                    value={`${item.id}:${item.contract_version}`}
-                    aria-label={t("Select API {0}", {
-                      0: `${item.id}:${item.contract_version}`,
-                    })}
-                    checked={key === `${item.id}:${item.contract_version}`}
-                    disabled={selectionLocked}
-                    onChange={(event) => {
-                      setSelected(event.target.value);
-                      setTestOpen(false);
-                      setCredentials({ secret: "", username: "" });
-                    }}
-                  />
-                  <span>
-                    <span className="api-workspace-option-meta">
-                      {item.execution.kind === "http" && (
-                        <span
-                          className="api-method"
-                          data-method={item.execution.method}
-                        >
-                          {item.execution.method}
+                  value={`${item.id}:${item.contract_version}`}
+                  aria-label={t("Select API {0}", {
+                    0: `${item.id}:${item.contract_version}`,
+                  })}
+                  label={
+                    <span className="api-workspace-option-content">
+                      <strong>
+                        {integrationLabel(item.id.replaceAll(".", "_"))}
+                      </strong>
+                      {item.description && (
+                        <span className="api-workspace-option-description">
+                          {item.description}
                         </span>
                       )}
-                      <Badge>
-                        {t(
-                          item.execution.kind === "http"
-                            ? "HTTP API"
-                            : "Managed action",
+                      <span className="api-workspace-option-meta">
+                        {item.execution.kind === "http" && (
+                          <span
+                            className="api-method"
+                            data-method={item.execution.method}
+                          >
+                            {item.execution.method}
+                          </span>
                         )}
-                      </Badge>
-                      <span className="muted small">
-                        {item.contract_version}
+                        <Badge>
+                          {t(
+                            item.execution.kind === "http"
+                              ? "HTTP API"
+                              : "Managed action",
+                          )}
+                        </Badge>
+                        <span className="muted small">
+                          {t("Version {0}", { 0: item.contract_version })}
+                        </span>
                       </span>
+                      {item.execution.kind === "http" && (
+                        <code title={item.execution.path}>
+                          {item.execution.path}
+                        </code>
+                      )}
                     </span>
-                    <strong title={item.id}>{item.id}</strong>
-                    <span>
-                      {item.description || t("No description provided.")}
-                    </span>
-                    {item.execution.kind === "http" && (
-                      <code title={item.execution.path}>
-                        {item.execution.path}
-                      </code>
-                    )}
-                  </span>
-                </label>
+                  }
+                />
               ))}
-            </div>
+            </RadioGroup>
             {!visible.length && (
               <p role="status" className="muted small">
                 {t("No APIs match your search.")}
@@ -408,10 +398,19 @@ export default function ApiIntegrations({
           >
             <header className="api-workspace-detail-heading">
               <div>
-                <h3>{capability.id}</h3>
-                <span className="muted small">
-                  {t("Version {0}", { 0: capability.contract_version })}
-                </span>
+                <h3>{integrationLabel(capability.id.replaceAll(".", "_"))}</h3>
+                <div className="api-workspace-option-meta">
+                  <Badge>
+                    {t(
+                      capability.execution.kind === "http"
+                        ? "HTTP API"
+                        : "Managed action",
+                    )}
+                  </Badge>
+                  <span className="muted small">
+                    {t("Version {0}", { 0: capability.contract_version })}
+                  </span>
+                </div>
                 {document.api_connections?.[key] &&
                   connections &&
                   !unresolvedConnections.includes(key) && (
@@ -455,6 +454,16 @@ export default function ApiIntegrations({
                 </MessageBar>
               )}
             </header>
+            <p className="api-workspace-description">
+              {capability.description || t("No description provided.")}
+            </p>
+            {capability.execution.kind === "http" && (
+              <TechnicalDetails
+                id={capability.id}
+                label={t("Action ID")}
+                name={integrationLabel(capability.id.replaceAll(".", "_"))}
+              />
+            )}
             {!editingNew && (
               <ApiActionUsage document={document} capability={capability} />
             )}

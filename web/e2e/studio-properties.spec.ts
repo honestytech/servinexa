@@ -185,7 +185,7 @@ test("channel tester controls save masked Sandbox routing with accessible deskto
   }
   await page
     .getByRole("navigation", { name: l("Main navigation"), exact: true })
-    .getByRole("button", { name: l("Applications & Actions"), exact: true })
+    .getByRole("button", { name: l("Connections"), exact: true })
     .click();
   const card = page
     .getByRole("heading", { name: l("Sandbox testers"), exact: true })
@@ -401,14 +401,14 @@ test("compact flow properties and step editing preserve draft semantics and exac
     .getByRole("button", { name: l("Start preview"), exact: true })
     .click();
   await expect(phone.getByRole("alert")).toContainText(
-    l("Save a mock response in Applications & Actions."),
+    l("Save a mock response in Connections."),
   );
   await page.mouse.click(4, 4);
   await expect(phone).toHaveCount(0);
   if (mobile) await navigation.click();
   await page
     .getByRole("navigation", { name: l("Main navigation"), exact: true })
-    .getByRole("button", { name: l("Applications & Actions"), exact: true })
+    .getByRole("button", { name: l("Connections"), exact: true })
     .click();
   settings = page.locator(".api-integrations");
   await settings

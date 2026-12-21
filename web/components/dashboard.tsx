@@ -942,7 +942,7 @@ export default function Dashboard({
             );
         } catch {
           connectionWarning = ui(
-            "API connections could not be checked. Verify them in Applications & Actions.",
+            "API connections could not be checked. Verify them in Connections.",
           );
         }
       }
@@ -1709,7 +1709,7 @@ export default function Dashboard({
               : undefined
           }
         >
-          <div className={page === "integrations" ? "sr-only" : "page-heading"}>
+          <div className="page-heading">
             <div>
               {page !== "integrations" && (
                 <span className="eyebrow">
@@ -1800,7 +1800,7 @@ export default function Dashboard({
           {hasPendingCapability && (
             <MessageBar role="status">
               {ui(
-                "Apply or cancel the capability changes in Applications & Actions before saving or publishing.",
+                "Apply or cancel the capability changes in Connections before saving or publishing.",
               )}
             </MessageBar>
           )}
@@ -2477,7 +2477,7 @@ export default function Dashboard({
                       <h2>{ui("Real API testing")}</h2>
                       <p>
                         {ui(
-                          "Configure and test your API in Applications & Actions, then select it on an API action node and map its inputs and outputs. Save and publish a Sandbox version. Choose the saved integration and version below to walk through the entire menu. Each real action requires your confirmation.",
+                          "Configure and test your API in Connections, then select it on an API action node and map its inputs and outputs. Save and publish a Sandbox version. Choose the saved integration and version below to walk through the entire menu. Each real action requires your confirmation.",
                         )}
                       </p>
                       <SandboxHttpIntegrations

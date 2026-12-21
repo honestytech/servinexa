@@ -8,6 +8,15 @@ import { studioGuideFrench } from "./studio-guide-messages-fr";
 import { scopedProductionFrench } from "./scoped-production-messages-fr";
 
 export const frenchMessages: Record<string, string> = {
+  Connections: "Connexions",
+  "Used in 1 step": "Utilisée dans 1 étape",
+  "Used in {0} steps": "Utilisée dans {0} étapes",
+  "Manage API actions and messaging channels. Saving never publishes.":
+    "Gérez les actions API et les canaux de messagerie. L’enregistrement ne publie jamais.",
+  "Deployment-managed": "Gérée au déploiement",
+  "Where settings are managed": "Où sont gérés les paramètres",
+  "Endpoints, credentials and bindings are managed by your deployment operator, not in Studio. Binding status is not verified here.":
+    "Les points d’accès, identifiants et liaisons sont gérés par votre opérateur de déploiement, et non dans Studio. L’état des liaisons n’est pas vérifié ici.",
   "HTTP API": "API HTTP",
   "Managed action": "Action gérée",
   "Managed action details": "Détails de l’action gérée",
@@ -59,8 +68,8 @@ export const frenchMessages: Record<string, string> = {
     "Fichier Studio exporté. Les modifications non enregistrées restent non enregistrées.",
   "Reconfigure API connections in this app: {0}":
     "Reconfigurez les connexions API dans cette application : {0}",
-  "API connections could not be checked. Verify them in Applications & Actions.":
-    "Les connexions API n’ont pas pu être vérifiées. Vérifiez-les dans Applications et actions.",
+  "API connections could not be checked. Verify them in Connections.":
+    "Les connexions API n’ont pas pu être vérifiées. Vérifiez-les dans Connexions.",
   ...scopedProductionFrench,
   "UAT payment retry requested (previous request not sent)":
     "Nouvel essai de paiement UAT demandé (demande précédente non envoyée)",
@@ -1212,7 +1221,7 @@ export const frenchMessages: Record<string, string> = {
   "Menu Studio": "Studio de menus",
   "AI Assistant": "Assistant IA",
   "Versions / Audit": "Versions / Journal",
-  "Applications & Actions": "Applications et actions",
+  "Applications & Actions": "Connexions",
   "Delivery / Outbox": "Livraison / Outbox",
   "App settings": "Paramètres de l’app",
   "Expand navigation": "Développer la navigation",
@@ -2110,6 +2119,6 @@ export const frenchMessages: Record<string, string> = {
     "Espace de travail rouvert. Vos applications et brouillons enregistrés sont inchangés.",
   "Browser recovery is unavailable. Save your draft before your session expires.":
     "La récupération dans ce navigateur est indisponible. Enregistrez votre brouillon avant l’expiration de la session.",
-  "Use an HTTPS-enabled Sandbox to configure and test your API in Applications & Actions.":
-    "Utilisez un Sandbox avec les tests HTTPS activés pour configurer et tester votre API dans Applications et actions.",
+  "Use an HTTPS-enabled Sandbox to configure and test your API in Connections.":
+    "Utilisez un Sandbox avec les tests HTTPS activés pour configurer et tester votre API dans Connexions.",
 };

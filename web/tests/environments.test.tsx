@@ -300,7 +300,7 @@ describe("canonical sandbox and production workspace", () => {
       await login();
       await openSandbox();
       if (kind === "API request") {
-        navigate("Applications & Actions");
+        navigate("Connections");
         fireEvent.change(screen.getByLabelText("API action ID"), {
           target: { value: "unapplied_api" },
         });
@@ -386,7 +386,7 @@ describe("canonical sandbox and production workspace", () => {
     await waitFor(() => expect(
       screen.getByRole("button", { name: "Refresh data" }),
     ).toBeEnabled());
-    navigate("Applications & Actions");
+    navigate("Connections");
     const heading = screen.queryByRole("heading", {
       name: "Native USSD · release candidate",
     });
@@ -415,7 +415,7 @@ describe("canonical sandbox and production workspace", () => {
     fireEvent.change(screen.getByRole("combobox", {name: "Environment"}), {target: {value: "production"}});
     fireEvent.click(await screen.findByRole("button", {name: "Open workspace for Legacy production"}));
     await waitFor(() => expect(screen.getByRole("button", {name: "Refresh data"})).toBeEnabled());
-    navigate("Applications & Actions");
+    navigate("Connections");
     expect(await screen.findByText("Complete publication history is unavailable. Channel choices have been cleared.")).toBeVisible();
     expect(screen.queryByRole("option", {name: "Published version 51"})).not.toBeInTheDocument();
     fail = false;
@@ -640,17 +640,17 @@ describe("canonical sandbox and production workspace", () => {
     const fetcher = backend();
     await login();
     await openSandbox();
-    navigate("Applications & Actions");
+    navigate("Connections");
     expect(
       screen.queryByRole("heading", { name: "Channel providers" }),
     ).not.toBeInTheDocument();
     expect(
-      screen.getByRole("heading", { name: "API Studio" }),
+      screen.getByRole("textbox", { name: "Search APIs" }),
     ).toBeVisible();
     expect(screen.getByLabelText("OpenAPI file")).toBeVisible();
     expect(screen.queryByLabelText("API action node")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("tab", { name: "Channels & testing" }));
-    expect(screen.getByText("API Studio")).not.toBeVisible();
+    expect(screen.getByLabelText("Search APIs")).not.toBeVisible();
     expect(
       screen.getByRole("heading", { name: "Phone simulator" }),
     ).toBeVisible();

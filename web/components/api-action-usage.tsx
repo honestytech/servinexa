@@ -26,13 +26,12 @@ export default function ApiActionUsage({
     );
   });
   return (
-    <section aria-label={t("Usage in this flow")}>
-      <h4>{t("Usage in this flow")}</h4>
-      <p>
-        {t("Used by {0} action steps in this working copy.", {
+    <details className="api-action-usage" aria-label={t("Usage in this flow")}>
+      <summary>
+        {t(usage.length === 1 ? "Used in 1 step" : "Used in {0} steps", {
           0: number(usage.length),
         })}
-      </p>
+      </summary>
       {usage.length > 0 && (
         <ul>
           {usage.map(([id]) => (
@@ -51,6 +50,6 @@ export default function ApiActionUsage({
           "Use Connect on a node to select this action and configure its input, output and routing mappings. Editing requires permission and changes only the working copy; saving never publishes.",
         )}
       </p>
-    </section>
+    </details>
   );
 }

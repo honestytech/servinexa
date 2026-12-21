@@ -188,7 +188,7 @@ async function open(
   if ((page.viewportSize()?.width ?? 1440) < 900) await navigation.click();
   await page
     .getByRole("navigation", { name: "Main navigation" })
-    .getByRole("button", { name: "Applications & Actions", exact: true })
+    .getByRole("button", { name: "Connections", exact: true })
     .click();
   const panel = page.getByRole("region", {
     name: /^(Payments · UAT \/ test only|Paiements · UAT \/ test uniquement)$/,
@@ -988,7 +988,7 @@ test("Studio file actions and authored API buffers retain their independent guar
   let dialog = page.getByRole("dialog", { name: "Import menu", exact: true });
   await expect(dialog.getByRole("checkbox")).toHaveCount(0);
   await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
-  await navigate("Applications & Actions");
+  await navigate("Connections");
   await expect(
     panel.getByLabel("Business reference", { exact: true }),
   ).toHaveValue("Payment-draft-kept");
@@ -1016,7 +1016,7 @@ test("Studio file actions and authored API buffers retain their independent guar
   ).toBeDisabled();
   await audit(page, dialog);
   await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
-  await navigate("Applications & Actions");
+  await navigate("Connections");
   await expect(page.getByLabel("API action ID", { exact: true })).toHaveValue(
     "unapplied_authored_api",
   );

@@ -244,7 +244,7 @@ test("all workspace screens pass automated accessibility checks", async ({ page 
   await expect(page.getByRole("button", { name: "Open workspace for Accessibility test app" })).toBeEnabled();
   await audit(page, "catalogue");
   await openApp(page);
-  for (const name of ["Overview", "Menu Studio", "AI Assistant", "Applications & Actions", "Delivery / Outbox", "Versions / Audit", "App settings"]) {
+  for (const name of ["Overview", "Menu Studio", "AI Assistant", "Connections", "Delivery / Outbox", "Versions / Audit", "App settings"]) {
     await navigate(page, name);
     await audit(page, name.replaceAll("/", "-"));
     if (name === "Menu Studio") await test.info().attach("studio-layout", {
@@ -318,7 +318,7 @@ test("primary actions have labels, compact controls have icons, and tooltips wor
   await page.keyboard.press("Escape");
   await expect(page.getByRole("tooltip")).toBeHidden();
   await openApp(page);
-  for (const name of ["Overview", "Menu Studio", "AI Assistant", "Applications & Actions", "Delivery / Outbox", "Versions / Audit", "App settings"]) {
+  for (const name of ["Overview", "Menu Studio", "AI Assistant", "Connections", "Delivery / Outbox", "Versions / Audit", "App settings"]) {
     await navigate(page, name);
     await verifyIcons();
   }
@@ -485,7 +485,7 @@ test("REST integration editors expose headers, repeated parameters and body form
   });
   await login(page);
   await openApp(page);
-  await navigate(page, "Applications & Actions");
+  await navigate(page, "Connections");
   await page.getByRole("combobox", { name: "Fixture app authentication", exact: true }).selectOption("bearer");
   await page.getByText("Default headers", { exact: true }).click();
   await page.getByRole("button", { name: "Add field to Fixture app default headers", exact: true }).click();
@@ -528,7 +528,7 @@ test("integration test controls confirm unsaved requests and show configuration-
     return route.fulfill({ json: { success: true, http_status: 200, elapsed_ms: 24, response_bytes: 48, mapping_types: { balance: "Number" } } });
   });
   await openApp(page);
-  await navigate(page, "Applications & Actions");
+  await navigate(page, "Connections");
   const connector = page.locator(".integration-item").filter({ has: page.getByRole("heading", { name: "Fixture app", exact: true }) });
   await connector.getByText("Test connector", { exact: true }).click();
   await connector.getByRole("textbox", { name: "Test path for Fixture app", exact: true }).fill("/health");
@@ -561,7 +561,7 @@ test("integration test controls confirm unsaved requests and show configuration-
 test("connectors and actions share desktop columns and stack on mobile", async ({ page }) => {
   await login(page);
   await openApp(page);
-  await navigate(page, "Applications & Actions");
+  await navigate(page, "Connections");
   const connectors = await page.getByRole("region", { name: "Application connectors", exact: true }).boundingBox();
   const actions = await page.getByRole("region", { name: "Workflow actions", exact: true }).boundingBox();
   const completion = await page.getByRole("region", { name: "Session completion delivery", exact: true }).boundingBox();
@@ -621,7 +621,7 @@ test("connector forms and fields fill their container even on wide desktops", as
   if (test.info().project.name === "desktop") await page.setViewportSize({ width: 1920, height: 1080 });
   await login(page);
   await openApp(page);
-  await navigate(page, "Applications & Actions");
+  await navigate(page, "Connections");
   const connectors = page.getByRole("region", { name: "Application connectors", exact: true });
   await connectors.getByRole("button", { name: "Add connector", exact: true }).click();
   await expect(connectors.locator(".integration-item")).toHaveCount(2);
@@ -648,7 +648,7 @@ test("connector forms and fields fill their container even on wide desktops", as
 test("friendly integration names replace IDs in editors and menu assignments", async ({ page }) => {
   await login(page);
   await openApp(page);
-  await navigate(page, "Applications & Actions");
+  await navigate(page, "Connections");
   await page.getByRole("textbox", { name: "Fixture app friendly name", exact: true }).fill("Billing API");
   await page.getByRole("textbox", { name: "Fetch balance friendly name", exact: true }).fill("Check balance");
   await expect(page.getByRole("heading", { name: "Billing API", exact: true })).toBeVisible();
@@ -674,7 +674,7 @@ test("read-only users can reveal and copy technical IDs without enabling edits",
   await login(page, "viewer");
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   await openApp(page);
-  await navigate(page, "Applications & Actions");
+  await navigate(page, "Connections");
   const connector = page.locator(".integration-item").filter({ has: page.getByRole("heading", { name: "Fixture app", exact: true }) });
   await expect(connector.getByRole("textbox", { name: "Connector ID", exact: true })).toHaveCount(0);
   await expect(connector.getByRole("textbox", { name: "Fixture app base URL", exact: true })).toBeDisabled();
@@ -976,7 +976,7 @@ test("Add controls generate resource IDs without new-ID fields or generation but
   await page.getByRole("button", { name: "Add variable", exact: true }).click();
   await expect(variables).toHaveCount(2);
   await expect(page.getByRole("textbox", { name: "Variable {rate}", exact: true })).toHaveValue("2.00 X");
-  await navigate(page, "Applications & Actions");
+  await navigate(page, "Connections");
   await expect(page.getByRole("textbox", { name: /^New .* ID$/ })).toHaveCount(0);
   await expect(page.getByRole("button", { name: /Generate ID/ })).toHaveCount(0);
   await page.getByRole("textbox", { name: "New connector name", exact: true }).fill("Billing API");
@@ -1543,7 +1543,7 @@ test("mobile navigation is modal, dismissible and restores focus", async ({ page
 test("validation errors have associated accessible descriptions", async ({ page }) => {
   await login(page);
   await openApp(page);
-  await navigate(page, "Applications & Actions");
+  await navigate(page, "Connections");
   const editor = page.getByLabel("Fetch balance body JSON", { exact: true });
   await editor.fill("{");
   await expect(editor).toHaveAttribute("aria-invalid", "true");
@@ -1562,7 +1562,7 @@ test("content reflows at 320 CSS pixels without page-level horizontal scrolling"
   await login(page);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
   await openApp(page);
-  for (const name of ["Overview", "Menu Studio", "AI Assistant", "Applications & Actions", "Delivery / Outbox", "Versions / Audit", "App settings"]) {
+  for (const name of ["Overview", "Menu Studio", "AI Assistant", "Connections", "Delivery / Outbox", "Versions / Audit", "App settings"]) {
     await navigate(page, name);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), name).toBe(true);
   }
@@ -1607,7 +1607,7 @@ test("readable text scales to 200% without clipping controls or overflowing page
   await verifyLayout("create-dialog");
   await page.getByRole("button", { name: "Close create app" }).click();
   await openApp(page);
-  for (const name of ["Overview", "Menu Studio", "AI Assistant", "Applications & Actions", "Delivery / Outbox", "Versions / Audit", "App settings"]) {
+  for (const name of ["Overview", "Menu Studio", "AI Assistant", "Connections", "Delivery / Outbox", "Versions / Audit", "App settings"]) {
     await navigate(page, name);
     await verifyLayout(name);
   }
@@ -1620,7 +1620,7 @@ test("user text spacing preserves readable controls and responsive layout", asyn
     p { margin-bottom: 2em !important; }
   ` });
   await openApp(page);
-  for (const name of ["Overview", "Menu Studio", "AI Assistant", "Applications & Actions", "App settings"]) {
+  for (const name of ["Overview", "Menu Studio", "AI Assistant", "Connections", "App settings"]) {
     await navigate(page, name);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), name).toBe(true);
     const smallControls = await page.locator('input:not([type="checkbox"]), select, textarea').evaluateAll(elements =>

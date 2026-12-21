@@ -127,7 +127,7 @@ it("shows existing managed demo actions without rewriting flows or enabling manu
   );
   expect(screen.getByRole("radiogroup", { name: "API action" })).toBeVisible();
   expect(screen.queryByText("No endpoints yet.")).not.toBeInTheDocument();
-  expect(screen.getByText(/Deployment-managed connection:/)).toBeVisible();
+  expect(screen.getByText(/Binding status is not verified here/)).toBeVisible();
   expect(
     screen.queryByRole("button", { name: "Update API specification" }),
   ).not.toBeInTheDocument();

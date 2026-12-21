@@ -95,7 +95,7 @@ async function open(page: Page, role: "admin" | "viewer") {
       .click();
   await page
     .getByRole("navigation", { name: "Main navigation" })
-    .getByRole("button", { name: "Applications & Actions", exact: true })
+    .getByRole("button", { name: "Connections", exact: true })
     .click();
   return writes;
 }
@@ -105,6 +105,12 @@ for (const role of ["admin", "viewer"] as const) {
     page,
   }) => {
     const writes = await open(page, role);
+    await expect(
+      page.getByRole("heading", { name: "Connections", exact: true }),
+    ).toHaveCount(1);
+    await expect(
+      page.getByRole("heading", { name: "API Studio", exact: true }),
+    ).toHaveCount(0);
     const library = page.getByRole("radiogroup", { name: "API action" });
     await expect(library.getByRole("radio")).toHaveCount(7);
     await library
@@ -117,14 +123,18 @@ for (const role of ["admin", "viewer"] as const) {
       name: "Managed action details",
     });
     await expect(
-      details.getByText(/Deployment-managed connection:/),
+      details.getByText(/Binding status is not verified here/),
     ).toBeVisible();
-    await expect(
-      page.getByText("Used by 1 action steps in this working copy."),
-    ).toBeVisible();
+    await expect(page.getByText("Used in 1 step")).toBeVisible();
     await expect(
       page.getByRole("button", { name: "Update API specification" }),
     ).toHaveCount(0);
+    await expect(details.getByText("Operation version 1.0")).not.toBeVisible();
+    await details.getByText("Where settings are managed").click();
+    await expect(
+      details.getByText(/Deployment-managed connection:/),
+    ).toBeVisible();
+    await details.getByText("Technical details", { exact: true }).click();
     await details.getByText("Input and output contracts (read-only)").click();
     await expect(details.locator("pre").first()).toContainText(
       "invitation_code",

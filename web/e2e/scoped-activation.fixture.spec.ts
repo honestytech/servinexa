@@ -386,7 +386,7 @@ test("customer explicitly authorizes Meta and requests only an existing publicat
   });
   if (info.project.name === "mobile") await navigation.click();
   await page
-    .getByRole("button", { name: "Applications & Actions", exact: true })
+    .getByRole("button", { name: "Connections", exact: true })
     .click();
   const panel = page.getByRole("region", {
     name: /^(Production WhatsApp · Meta|WhatsApp en production · Meta)$/,
@@ -681,7 +681,7 @@ test("Meta commerce requires confirmed catalog reads and exposes scoped requests
       .getByRole("button", { name: "Open navigation", exact: true })
       .click();
   await page
-    .getByRole("button", { name: "Applications & Actions", exact: true })
+    .getByRole("button", { name: "Connections", exact: true })
     .click();
   const providers = page.getByRole("region", {
     name: "Production WhatsApp · Meta",

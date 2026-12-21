@@ -98,7 +98,7 @@ function fixture(enabled = true, selfService = false) {
   return { client, api: client as unknown as ControlClient };
 }
 
-it("configures and tests in Applications & Actions, then connects on the node without losing test state or redispatching", async () => {
+it("configures and tests in Connections, then connects on the node without losing test state or redispatching", async () => {
   vi.stubGlobal(
     "ResizeObserver",
     class {
@@ -764,7 +764,7 @@ it.each(["pending", "failed"])(
     if (state === "failed")
       expect(
         await screen.findByText(
-          "API connections could not be checked. Verify them in Applications & Actions.",
+          "API connections could not be checked. Verify them in Connections.",
         ),
       ).toBeVisible();
     expect(screen.queryByText(/Reconfigure API connections/)).toBeNull();

@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import ApplicationsActions from "../components/applications-actions";
 import { render } from "./render";
 
-describe("Applications & Actions task navigation", () => {
+describe("Connections task navigation", () => {
   it("keeps typed API and channel values when switching tasks, with associated panels", () => {
     render(
       <ApplicationsActions

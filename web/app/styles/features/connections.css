@@ -163,6 +163,24 @@
   max-width: 42rem;
   margin: 0;
 }
+.api-workspace-search {
+  flex: 1 1 18rem;
+  max-width: 32rem;
+  min-width: 0;
+  margin: 0;
+}
+.api-workspace-search .fui-Input {
+  width: 100%;
+}
+.api-workspace-toolbar {
+  align-items: flex-end;
+  flex-wrap: wrap;
+}
+.api-workspace h2 {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+}
 .api-workspace h3,
 .api-workspace h4 {
   margin: 0;
@@ -181,7 +199,7 @@
 .api-workspace-library,
 .api-workspace-detail {
   min-width: 0;
-  padding: 0.75rem;
+  padding: 1.25rem;
   border: 1px solid var(--colorNeutralStroke2);
   border-radius: 0.75rem;
   background: var(--colorNeutralBackground1);
@@ -194,15 +212,15 @@
 }
 .api-workspace-grid {
   display: grid;
-  grid-template-columns: minmax(12rem, 0.28fr) minmax(0, 1fr);
+  grid-template-columns: minmax(17rem, 0.34fr) minmax(0, 0.66fr);
   align-items: start;
-  gap: 0.75rem;
+  gap: 1.25rem;
   min-width: 0;
 }
 .api-workspace-library {
   display: grid;
   gap: 0.5rem;
-  background: var(--colorNeutralBackground2);
+  background: var(--colorNeutralBackground1);
 }
 .fui-FluentProvider .api-workspace-library > .fui-Label {
   margin: 0;
@@ -233,28 +251,28 @@
   color: var(--colorPaletteRedForeground2);
   background: var(--colorPaletteRedBackground1);
 }
-.api-workspace-list {
+.api-workspace .api-workspace-list {
   display: grid;
-  gap: 0.25rem;
-  max-height: 28rem;
+  gap: 0.5rem;
+  max-height: 40rem;
   padding: 0.25rem;
   overflow: auto;
 }
-.fui-FluentProvider label.api-workspace-option {
+.fui-FluentProvider .api-workspace-option {
   display: flex;
   flex-direction: row;
   align-items: flex-start;
   gap: 0.625rem;
   min-width: 0;
   margin: 0;
-  padding: 0.5rem;
+  padding: 0.75rem;
   border: 1px solid var(--colorNeutralStroke2);
   border-radius: 0.5rem;
   background: var(--colorNeutralBackground1);
   cursor: pointer;
 }
-.fui-FluentProvider label.api-workspace-option:hover,
-.fui-FluentProvider label.api-workspace-option:has(input:checked) {
+.fui-FluentProvider .api-workspace-option:hover,
+.fui-FluentProvider .api-workspace-option:has(input:checked) {
   border-color: var(--colorBrandStroke1);
   background: var(--colorBrandBackground2);
 }
@@ -265,19 +283,13 @@
 .api-workspace-option:has(input:disabled) {
   cursor: not-allowed;
 }
-.fui-FluentProvider .api-workspace-option > input[type="radio"] {
-  flex: 0 0 1rem;
-  width: 1rem;
-  min-width: 1rem;
-  height: 1rem;
-  min-height: 1rem;
-  margin: 0.375rem 0 0;
+.api-workspace .api-workspace-option .fui-Radio__label {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
   padding: 0;
-  border: 0;
-  box-shadow: none;
-  accent-color: var(--colorBrandBackground);
 }
-.api-workspace-option > span {
+.api-workspace-option-content {
   display: grid;
   flex: 1;
   grid-template-columns: minmax(0, 1fr);
@@ -296,10 +308,16 @@
   font-size: 0.6875rem;
 }
 .api-workspace-option strong {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  white-space: normal;
+  font-size: 0.9375rem;
+  line-height: 1.5;
+}
+.api-workspace-option-description {
   font-size: 0.8125rem;
+  font-weight: 400;
+  line-height: 1.5;
+  color: var(--colorNeutralForeground2);
+  overflow-wrap: anywhere;
 }
 .api-workspace-option .api-workspace-option-meta .muted {
   font-size: 0.6875rem;
@@ -327,6 +345,35 @@
 .api-workspace-detail-heading {
   align-items: flex-start;
   flex-wrap: wrap;
+}
+.api-workspace-detail-heading h3 {
+  margin-block-end: 0.5rem;
+  font-size: 1.125rem;
+}
+.api-workspace-description,
+.api-managed-explanation {
+  margin-block: 0.75rem 1.25rem;
+  color: var(--colorNeutralForeground2);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.api-action-usage,
+.api-management-details {
+  border-block-start: 1px solid var(--colorNeutralStroke2);
+  margin-block: 1rem;
+  font-size: var(--text-sm);
+  line-height: 1.6;
+}
+.api-action-usage > summary,
+.api-management-details > summary,
+.managed-api-action details > summary {
+  min-height: 2.75rem;
+  padding-block: 0.625rem;
+  cursor: pointer;
+  font-weight: 600;
+}
+.managed-api-action {
+  padding-block-start: 0.5rem;
 }
 .api-workspace-connection {
   margin-inline-start: 0.5rem;
@@ -435,13 +482,9 @@
     align-items: flex-start;
     flex-wrap: wrap;
   }
-  .api-workspace-list {
-    grid-auto-flow: column;
-    grid-auto-columns: minmax(11rem, 1fr);
-    grid-template-rows: auto;
-    max-height: none;
-    overflow-x: auto;
-    overflow-y: hidden;
+  .api-workspace .api-workspace-list {
+    max-height: 16rem;
+    overflow: auto;
   }
 }
 

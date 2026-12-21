@@ -215,7 +215,7 @@ test("native USSD capability authors a persisted release candidate without expos
       });
       if (await navigation.isVisible()) await navigation.click();
       await page
-        .getByRole("button", { name: "Applications & Actions", exact: true })
+        .getByRole("button", { name: "Connections", exact: true })
         .click();
     }
     await open();

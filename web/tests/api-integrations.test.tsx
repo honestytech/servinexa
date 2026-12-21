@@ -83,14 +83,20 @@ it("lists mixed HTTP and managed actions with versions, descriptions and search 
     name: "Managed action details",
   });
   expect(
-    within(details).getByText(
+    within(screen.getByRole("region", { name: "Selected API" })).getByText(
       enrollment.description || "No description provided.",
     ),
   ).toBeVisible();
-  expect(within(details).getByText("Operation version 1.0")).toBeVisible();
+  expect(within(details).getByText("Operation version 1.0")).not.toBeVisible();
   expect(
-    screen.getByText("Used by 1 action steps in this working copy."),
+    screen.getByRole("heading", { name: "Rent tenant enroll" }),
   ).toBeVisible();
+  fireEvent.click(within(details).getByText("Technical details"));
+  expect(
+    within(details).getByRole("textbox", { name: "Action ID" }),
+  ).toHaveValue(enrollment.id);
+  expect(within(details).getByText("Operation version 1.0")).toBeVisible();
+  expect(screen.getByText("Used in 1 step")).toBeVisible();
   expect(
     screen.queryByRole("button", { name: "Update API specification" }),
   ).toBeNull();
@@ -135,14 +141,13 @@ it("shows managed-only apps without the HTTP empty state, counts exact contract 
   expect(
     screen.queryByRole("region", { name: "Create or import an API" }),
   ).toBeNull();
+  expect(screen.getByText(/Binding status is not verified here/)).toBeVisible();
+  expect(screen.getByText(/Deployment-managed connection:/)).not.toBeVisible();
+  fireEvent.click(screen.getByText("Where settings are managed"));
   expect(screen.getByText(/Deployment-managed connection:/)).toBeVisible();
-  expect(
-    screen.getByText("Used by 1 action steps in this working copy."),
-  ).toBeVisible();
+  expect(screen.getByText("Used in 1 step")).toBeVisible();
   select(enrollment.id, "2.0");
-  expect(
-    screen.getByText("Used by 0 action steps in this working copy."),
-  ).toBeVisible();
+  expect(screen.getByText("Used in 0 steps")).toBeVisible();
   expect(change).not.toHaveBeenCalled();
   expect(node.inputs).toEqual({ invitation_code: "invite_code" });
 });
@@ -165,11 +170,11 @@ it("keeps managed contracts inspectable with read-only permissions and blocks ex
   const details = screen.getByRole("region", {
     name: "Managed action details",
   });
+  fireEvent.click(within(details).getByText("Technical details"));
   fireEvent.click(
     within(details).getByText("Input and output contracts (read-only)"),
   );
   expect(within(details).getByText(/"invitation_code"/)).toBeVisible();
-  fireEvent.click(within(details).getByText("Technical details"));
   expect(
     within(details).getByRole("textbox", { name: "Operation ID" }),
   ).toHaveValue(
@@ -273,9 +278,7 @@ it("localizes managed controls and permission explanations without translating a
   const details = screen.getByRole("region", {
     name: "Détails de l’action gérée",
   });
-  expect(
-    within(details).getByText(/Connexion gérée au déploiement/),
-  ).toBeVisible();
+  expect(within(details).getByText(/Les points d’accès/)).toBeVisible();
   expect(within(details).getByText(/Accès en lecture seule/)).toBeVisible();
   const selected = screen.getByRole("radio", {
     checked: true,
@@ -283,5 +286,6 @@ it("localizes managed controls and permission explanations without translating a
   const cap = managed.find(
     (item) => `${item.id}:${item.contract_version}` === selected.value,
   )!;
-  expect(within(details).getByText(cap.description!)).toBeVisible();
+  for (const description of screen.getAllByText(cap.description!))
+    expect(description).toBeVisible();
 });

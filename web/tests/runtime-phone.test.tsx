@@ -195,7 +195,7 @@ it("explains how to configure exact simulator mocks without implying the flow is
   );
   fireEvent.click(screen.getByRole("button", { name: "Start preview" }));
   expect(await screen.findByRole("alert")).toHaveTextContent(
-    "Save a mock response in Applications & Actions.",
+    "Save a mock response in Connections.",
   );
   expect(screen.getByRole("button", { name: "Start preview" })).toBeEnabled();
 });
