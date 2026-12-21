@@ -22,7 +22,63 @@ const integrations = [{
   capability_digest: digest(capability),
 }];
 
+const menuWriteDefinition = (kind: "list" | "assign" | "assign_from") => {
+  const definition = JSON.parse(publication([]).version.definition);
+  definition.schema_version = "1.3";
+  definition.entry = "start";
+  definition.variables = {
+    private_value: {type: "string", max_length: 64, sensitivity: "sensitive", persistence: "conversation"},
+    source: {type: "string", max_length: 64, sensitivity: "public", persistence: "conversation", default: "Synthetic value"},
+    entries: {type: "array", items: {type: "string", maxLength: 64}, max_items: 4,
+      sensitivity: "public", persistence: "conversation", default: ["Synthetic value"]},
+  };
+  definition.nodes.start = {type: "menu", message: "end", choices: kind === "list" ? [] : [{
+    id: "choose", label: "Choose", target: "end",
+    [kind]: {private_value: kind === "assign" ? "Synthetic value" : "source"},
+  }], ...(kind === "list" ? {list: {
+    variable: "entries", selected_variable: "private_value", target: "end", empty_target: "end",
+  }} : {})};
+  return definition;
+};
+
 describe("customer menu operation authority", () => {
+  it.each(["list", "assign", "assign_from"] as const)(
+    "rejects same-name and renamed public %s destinations under retained privacy", kind => {
+      const definition = menuWriteDefinition(kind);
+      const previous = parseExperience(definition);
+      const policy = [{publication_digest: digest(definition), fields: ["private_value"]}];
+      const menu = publication([]);
+      for (const variable of ["private_value", "renamed_value"]) {
+        const successor = structuredClone(definition);
+        successor.variables[variable] = {...successor.variables.private_value, sensitivity: "public"};
+        if (kind === "list") successor.nodes.start.list.selected_variable = variable;
+        else successor.nodes.start.choices[0][kind] = {[variable]: kind === "assign" ? "Synthetic value" : "source"};
+        menu.version.definition = canonicalJson(successor);
+        expect(approvedMenuOperations(menu, [], [], policy, [previous])).toBe(false);
+        successor.variables[variable].sensitivity = "sensitive";
+        menu.version.definition = canonicalJson(successor);
+        expect(approvedMenuOperations(menu, [], [], policy, [previous])).toBe(true);
+      }
+    },
+  );
+  it.each(["list", "assign", "assign_from"] as const)(
+    "preserves approved public %s mappings while rejecting new mappings", kind => {
+      const definition = menuWriteDefinition(kind);
+      definition.variables.private_value.sensitivity = "public";
+      const previous = parseExperience(definition);
+      const policy = [{publication_digest: "a".repeat(64), fields: ["unrelated_private_value"]}];
+      const menu = publication([]);
+      definition.messages.end = "Updated presentation";
+      menu.version.definition = canonicalJson(definition);
+      expect(approvedMenuOperations(menu, [], [], policy, [previous])).toBe(true);
+      definition.variables.renamed_value = {...definition.variables.private_value};
+      if (kind === "list") definition.nodes.start.list.selected_variable = "renamed_value";
+      else definition.nodes.start.choices[0][kind] = {renamed_value: kind === "assign" ? "Synthetic value" : "source"};
+      menu.version.definition = canonicalJson(definition);
+      expect(approvedMenuOperations(menu, [], [], policy, [previous])).toBe(false);
+      expect(approvedMenuOperations(menu, [])).toBe(true);
+    },
+  );
   it("preserves previously approved public collects while rejecting renamed or weakened mappings", () => {
     const menu = publication([]);
     const definition = JSON.parse(menu.version.definition);

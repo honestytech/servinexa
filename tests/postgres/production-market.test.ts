@@ -924,6 +924,71 @@ describe("owned PostgreSQL workspace market and managed Production integration",
     await receive(successor, "START", "15550000888");
     expect(await worker.runOnce()).toMatchObject({accepted: 1});
   });
+  it.each(["list", "assign", "assign_from"] as const)(
+    "rejects public %s menu destinations while an older private menu remains live", async kind => {
+      expect((await qualification()).statusCode).toBe(200);
+      const first = await candidate();
+      const connection = staticConnection(first);
+      const catalog = config.commercialPolicies!.marketCatalog!.forAssignment!(
+        {tenant_id: "default", application_id: first.target.application_id, environment: "production"}, "owned-market");
+      const authority = new PostgresProductionGrantAuthority({
+        pool: fixture.pool, catalog, clock: () => time, staticConnections: [connection], staticAppSlot: webhook.appSlot,
+        managed: {configuration: config.managedMeta!, registry: managed},
+        revalidate: (actor, client) => (system.control.options.identity as CustomerControlIdentity).revalidate(actor, client),
+      });
+      const service = new ScopedProductionGrantService(new PostgresScopedProductionGrantRepository(fixture.pool),
+        authority, () => time, {enabled: true, schema_qualified: true});
+      let baseVersion = 1;
+      const publish = async (source: unknown): Promise<Candidate> => {
+        const saved = await fixture.control.saveDraft(seed, first.target.application_id, {
+          definition: canonicalJson(source), capabilities: "[]",
+          canvas: {positions: {}, names: {}}, title: "Retained menu writes", base_version: baseVersion,
+        });
+        const version = await fixture.control.publish(seed, first.target.application_id, saved.id, saved.revision);
+        baseVersion = version.version;
+        const binding = await channels.bind(admin, first.target.application_id, {
+          channel: "whatsapp", account_id: first.account.connectionId, version_id: version.id, name: "Retained menu writes",
+        });
+        return {...first, target: {...first.target, binding_id: binding.id, publication_id: version.id},
+          publication: {...first.publication, binding, version}};
+      };
+      const change = (item: Candidate) => {
+        time = Math.max(time, Math.ceil(Date.now() / 1000));
+        return service.change(admin, item.target, {
+          request_id: randomBytes(16).toString("hex"), expected_revision: 0,
+          expires_at: now + 300, reason: "Owner changes approved menu destinations",
+        });
+      };
+      const privateDefinition = {...definition, schema_version: "1.3", variables: {
+        private_value: {type: "string", max_length: 64, sensitivity: "sensitive", persistence: "conversation"},
+        source: {type: "string", max_length: 64, sensitivity: "public", persistence: "conversation", default: "Synthetic value"},
+        entries: {type: "array", items: {type: "string", maxLength: 64}, max_items: 4,
+          sensitivity: "public", persistence: "conversation", default: ["Synthetic value"]},
+      }, nodes: {end: definition.nodes.end, start: {type: "menu", message: "start",
+        choices: kind === "list" ? [] : [{id: "choose", label: "Choose", target: "end",
+          [kind]: {private_value: kind === "assign" ? "Synthetic value" : "source"}}],
+        ...(kind === "list" ? {list: {
+          variable: "entries", selected_variable: "private_value", target: "end", empty_target: "end",
+        }} : {}),
+      }}};
+      const privateMenu = await publish(privateDefinition);
+      expect((await change(privateMenu)).outcome).toBe("active");
+      await fixture.pool.query("INSERT INTO connect_channel_sessions VALUES($1,$2,$3,'default',$4)",
+        [randomBytes(16).toString("hex"), privateMenu.target.binding_id, first.target.application_id,
+          canonicalJson({expires_at: now + 600, last: {interaction: {type: "input"}}})]);
+      const noWrite = await publish(definition);
+      expect((await change(noWrite)).outcome).toBe("active");
+      for (const variable of ["private_value", "renamed_value"]) {
+        const source = JSON.parse(canonicalJson(privateDefinition));
+        source.variables[variable] = {...source.variables.private_value, sensitivity: "public"};
+        if (kind === "list") source.nodes.start.list.selected_variable = variable;
+        else source.nodes.start.choices[0][kind] = {[variable]: kind === "assign" ? "Synthetic value" : "source"};
+        const publicMenu = await publish(source);
+        expect((await change(publicMenu)).outcome).toBe("denied");
+        expect(await managed.connection(first.account)).toMatchObject({version_id: noWrite.target.publication_id});
+      }
+    },
+  );
   it.each([false, true])("retains older sensitive output authority across an action-free menu, pending=%s", async pending => {
     expect((await qualification()).statusCode).toBe(200);
     const first = await candidate();

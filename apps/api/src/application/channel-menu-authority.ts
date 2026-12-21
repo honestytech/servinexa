@@ -94,23 +94,45 @@ export function approvedMenuOperations(
   })) return false;
   const definition = parseExperience(parseJson(publication.version.definition));
   if (hasUnsupportedSensitiveDefaults(definition)) return false;
-  const nodes = Object.values(definition.nodes);
   const protectedIntegrations = integrations.filter(integration =>
     integration.tenant_id === publication.tenant_id && integration.sensitive_inputs?.length);
   const protectedFields = new Set([
     ...protectedIntegrations.flatMap(integration => integration.sensitive_inputs ?? []),
     ...retainedInputs.flatMap(input => input.fields),
   ]);
-  return nodes.every(node => {
-    if (node.type === "collect" && protectedFields.size &&
-      definition.variables[node.variable]?.sensitivity !== "sensitive")
-      return !protectedFields.has(node.variable) &&
-        approvedDefinitions.some(previous => Object.entries(definition.nodes).some(([id, candidate]) => {
+  const canWrite = (variable: string, approved: (previous: ReturnType<typeof parseExperience>) => boolean) =>
+    !protectedFields.size || definition.variables[variable]?.sensitivity === "sensitive" ||
+    (!protectedFields.has(variable) && approvedDefinitions.some(previous =>
+      previous.variables[variable]?.sensitivity === "public" &&
+      canonicalJson(previous.variables[variable]) === canonicalJson(definition.variables[variable]) &&
+      approved(previous)));
+  return Object.entries(definition.nodes).every(([id, node]) => {
+    if (node.type === "collect")
+      return canWrite(node.variable, previous => {
+        const approved = previous.nodes[id];
+        return approved?.type === "collect" && approved.variable === node.variable;
+      });
+    if (node.type === "menu") {
+      if (node.list && !canWrite(node.list.selected_variable, previous => {
+        const approved = previous.nodes[id];
+        return approved?.type === "menu" && !!approved.list &&
+          approved.list.selected_variable === node.list!.selected_variable &&
+          approved.list.variable === node.list!.variable && approved.list.value_field === node.list!.value_field &&
+          canonicalJson(previous.variables[approved.list.variable]) === canonicalJson(definition.variables[node.list!.variable]);
+      })) return false;
+      return node.choices.every(choice =>
+        Object.entries(choice.assign ?? {}).every(([variable, value]) => canWrite(variable, previous => {
           const approved = previous.nodes[id];
-          return candidate === node && approved?.type === "collect" && approved.variable === node.variable &&
-            previous.variables[node.variable]?.sensitivity === "public" &&
-            canonicalJson(previous.variables[node.variable]) === canonicalJson(definition.variables[node.variable]);
-        }));
+          const mapping = approved?.type === "menu" && approved.choices.find(item => item.id === choice.id)?.assign;
+          return !!mapping && Object.hasOwn(mapping, variable) && canonicalJson(mapping[variable]) === canonicalJson(value);
+        })) &&
+        Object.entries(choice.assign_from ?? {}).every(([variable, source]) => canWrite(variable, previous => {
+          const approved = previous.nodes[id];
+          return approved?.type === "menu" &&
+            approved.choices.find(item => item.id === choice.id)?.assign_from?.[variable] === source &&
+            canonicalJson(previous.variables[source]) === canonicalJson(definition.variables[source]);
+        })));
+    }
     if (node.type !== "action") return true;
     const ref = definition.capability_refs[node.capability];
     const capability = ref && capabilities.find(item => item.id === ref.id && item.contract_version === ref.version);
