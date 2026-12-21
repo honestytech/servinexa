@@ -666,7 +666,7 @@ function CanvasDesigner({
     screenToFlowPosition,
     zoomTo,
   } = useReactFlow<ExperienceCard>();
-  const wideToolbar = useStore((state) => state.width >= 768);
+  const wideToolbar = useStore((state) => state.width >= 1024);
   const root = useRef<HTMLDivElement>(null);
   const [editing, setEditing] = useState<string | null>(startEditing ?? null);
   useEffect(() => {
@@ -684,7 +684,11 @@ function CanvasDesigner({
     id: string;
     selection: string;
   } | null>(null);
-  const [incomingOpen, setIncomingOpen] = useState(false);
+  const [stepLinksOpen, setStepLinksOpen] = useState({
+    incoming: false,
+    outgoing: false,
+  });
+  const stepLinksId = useId();
   const [arranging, setArranging] = useState(false);
   const [sharedApis, setSharedApis] = useState(true);
   const [connectorPositions, setConnectorPositions] = useState<
@@ -959,6 +963,15 @@ function CanvasDesigner({
       integrationLabel(id, canvas.names[id], t("Step {0}", { 0: index + 1 })),
     ]),
   );
+  const showStepLinks = (direction?: "incoming" | "outgoing") => {
+    setStepLinksOpen((open) =>
+      direction
+        ? { ...open, [direction]: true }
+        : open.incoming || open.outgoing
+          ? open
+          : { ...open, incoming: true },
+    );
+  };
   const selectStep = (id: string) => {
     onSelect(id);
     setNodes((items) =>
@@ -967,15 +980,17 @@ function CanvasDesigner({
     setSelection([id]);
     setSelectedEdges([]);
     setInspectedConnection(null);
-    setIncomingOpen(true);
+    showStepLinks();
   };
   const inspectConnection = (
     source: string,
     target: string,
     id: string,
     next: string,
+    direction: "incoming" | "outgoing" = "incoming",
   ) => {
     selectStep(next);
+    showStepLinks(direction);
     pendingConnectionFocus.current = { id, source, target, selection: next };
     setInspectedConnection({ id, selection: next });
   };
@@ -1268,6 +1283,16 @@ function CanvasDesigner({
     renderedEdges.filter((edge) => !edge.hidden),
   );
   for (const edge of renderedEdges) {
+    const incoming = selection.includes(edge.target);
+    const outgoing = selection.includes(edge.source);
+    if (incoming || outgoing) {
+      edge.className += ` canonical-connected-edge${incoming ? " canonical-incoming-highlight" : ""}${outgoing ? " canonical-outgoing-highlight" : ""}`;
+      if (edge.markerEnd && typeof edge.markerEnd !== "string")
+        edge.markerEnd = {
+          ...edge.markerEnd,
+          color: edge.data?.failure ? "#b42318" : "#6554d9",
+        };
+    }
     const laneY = returnLanes.get(edge.id);
     if (laneY !== undefined) {
       edge.data = {
@@ -1339,13 +1364,12 @@ function CanvasDesigner({
     ? selected
     : (selection[0] ?? "");
   const incoming = edges.filter((edge) => edge.target === focusedStep);
+  const outgoing = edges.filter((edge) => edge.source === focusedStep);
+  const stepLinksVisible = !editing && !overlayOpen && !search && !palette;
   const incomingVisible =
-    incomingOpen &&
-    incoming.length > 0 &&
-    !editing &&
-    !overlayOpen &&
-    !search &&
-    !palette;
+    stepLinksOpen.incoming && incoming.length > 0 && stepLinksVisible;
+  const outgoingVisible =
+    stepLinksOpen.outgoing && outgoing.length > 0 && stepLinksVisible;
   const move = (changes: NodeChange<ExperienceCard>[]) => {
     for (const change of changes)
       if (
@@ -1739,13 +1763,41 @@ function CanvasDesigner({
               icon={<ListTree />}
               disabled={!incoming.length || !!editing || overlayOpen}
               aria-expanded={incomingVisible}
+              aria-pressed={incomingVisible}
+              aria-controls={
+                incomingVisible ? `${stepLinksId}-incoming` : undefined
+              }
               onClick={() => {
-                setIncomingOpen(!incomingVisible);
+                setStepLinksOpen((open) => ({
+                  ...open,
+                  incoming: !incomingVisible,
+                }));
                 setSearch(false);
                 setPalette(false);
               }}
             >
               {t("Incoming steps")}
+            </Button>
+            <Button
+              type="button"
+              iconOnly
+              icon={<GitBranch />}
+              disabled={!outgoing.length || !!editing || overlayOpen}
+              aria-expanded={outgoingVisible}
+              aria-pressed={outgoingVisible}
+              aria-controls={
+                outgoingVisible ? `${stepLinksId}-outgoing` : undefined
+              }
+              onClick={() => {
+                setStepLinksOpen((open) => ({
+                  ...open,
+                  outgoing: !outgoingVisible,
+                }));
+                setSearch(false);
+                setPalette(false);
+              }}
+            >
+              {t("Outgoing steps")}
             </Button>
             <Button
               type="button"
@@ -1834,7 +1886,7 @@ function CanvasDesigner({
                   })),
                 );
               }
-              setIncomingOpen(false);
+              setStepLinksOpen({ incoming: false, outgoing: false });
               setInspectedConnection(null);
               setSelectedEdges([]);
               setView("all");
@@ -1918,7 +1970,7 @@ function CanvasDesigner({
           setSelectedEdges([]);
           if (!event.shiftKey && !event.metaKey && !event.ctrlKey) {
             setInspectedConnection(null);
-            setIncomingOpen(true);
+            showStepLinks();
             onSelect(node.id);
           }
         }}
@@ -1950,7 +2002,7 @@ function CanvasDesigner({
           );
           setInspectedConnection(null);
           setSelectedEdges([]);
-          setIncomingOpen(false);
+          setStepLinksOpen({ incoming: false, outgoing: false });
         }}
         onPaneContextMenu={(event) => {
           event.preventDefault();
@@ -1974,7 +2026,7 @@ function CanvasDesigner({
           onSelect(node.id);
           setInspectedConnection(null);
           setSelectedEdges([]);
-          setIncomingOpen(true);
+          showStepLinks();
           setSelection([node.id]);
           const bounds = root
             .current!.querySelector(".react-flow")!
@@ -2263,78 +2315,121 @@ function CanvasDesigner({
             </div>
           </Panel>
         )}
-        {incomingVisible && (
+        {(incomingVisible || outgoingVisible) && (
           <Panel
             position="top-right"
-            className="canvas-incoming-panel nowheel nodrag nopan"
-            role="region"
-            aria-label={t("Incoming steps")}
+            className={`canvas-step-links-panels nowheel nodrag nopan${minimap ? " has-minimap" : ""}`}
+            style={{ pointerEvents: "none" }}
           >
-            <header>
-              <div className="canvas-incoming-heading">
-                <div className="canvas-incoming-title">
-                  <h3>{t("Incoming steps")}</h3>
-                  <span className="canvas-incoming-count" aria-hidden="true">
-                    {incoming.length}
-                  </span>
-                </div>
-                <p title={stepNames.get(focusedStep)}>
-                  {stepNames.get(focusedStep)}
-                </p>
-              </div>
-              <Button
-                type="button"
-                iconOnly
-                className="icon-button"
-                icon={<X />}
-                onClick={() => {
-                  setIncomingOpen(false);
-                  root.current?.focus({ preventScroll: true });
-                }}
-              >
-                {t("Close incoming steps")}
-              </Button>
-            </header>
-            <ul className="canvas-incoming-list">
-              {incoming.map((edge) => {
-                const [, , SourceIcon] = stepTypes.find(
-                  ([kind]) => kind === definition.nodes[edge.source].type,
-                )!;
-                const label = t("From {0}: {1}", {
-                  0: stepNames.get(edge.source),
-                  1: edge.label,
-                });
-                return (
-                  <li key={edge.id}>
-                    <button
+            {(["incoming", "outgoing"] as const).map((direction) => {
+              if (
+                direction === "incoming" ? !incomingVisible : !outgoingVisible
+              )
+                return null;
+              const stepLinks = direction === "outgoing" ? outgoing : incoming;
+              return (
+                <section
+                  key={direction}
+                  id={`${stepLinksId}-${direction}`}
+                  className={`canvas-step-links-panel canvas-${direction}-panel`}
+                  role="region"
+                  aria-label={t(
+                    direction === "outgoing"
+                      ? "Outgoing steps"
+                      : "Incoming steps",
+                  )}
+                >
+                  <header>
+                    <div className="canvas-step-links-heading">
+                      <div className="canvas-step-links-title">
+                        <h3>
+                          {t(
+                            direction === "outgoing"
+                              ? "Outgoing steps"
+                              : "Incoming steps",
+                          )}
+                        </h3>
+                        <span
+                          className={`canvas-step-links-count canvas-${direction}-count`}
+                          aria-hidden="true"
+                        >
+                          {stepLinks.length}
+                        </span>
+                      </div>
+                      <p title={stepNames.get(focusedStep)}>
+                        {stepNames.get(focusedStep)}
+                      </p>
+                    </div>
+                    <Button
                       type="button"
-                      className="canvas-incoming-link"
-                      aria-label={label}
-                      title={`${label} (${edge.source})`}
-                      onClick={() =>
-                        inspectConnection(
-                          edge.source,
-                          edge.target,
-                          edge.id,
-                          edge.source,
-                        )
-                      }
+                      iconOnly
+                      className="icon-button"
+                      icon={<X />}
+                      onClick={() => {
+                        setStepLinksOpen((open) => ({
+                          ...open,
+                          [direction]: false,
+                        }));
+                        root.current?.focus({ preventScroll: true });
+                      }}
                     >
-                      <SourceIcon aria-hidden="true" />
-                      <span className="canvas-incoming-source">
-                        {stepNames.get(edge.source)}
-                      </span>
-                      <span
-                        className={`canvas-incoming-route${edge.className?.split(" ").includes("canonical-failure-edge") ? " is-failure" : ""}`}
-                      >
-                        {edge.label}
-                      </span>
-                      <ArrowUpRight aria-hidden="true" />
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
+                      {t(
+                        direction === "outgoing"
+                          ? "Close outgoing steps"
+                          : "Close incoming steps",
+                      )}
+                    </Button>
+                  </header>
+                  <ul
+                    className={`canvas-step-links-list canvas-${direction}-list`}
+                  >
+                    {stepLinks.map((edge) => {
+                      const destination =
+                        direction === "outgoing" ? edge.target : edge.source;
+                      const [, , StepIcon] = stepTypes.find(
+                        ([kind]) => kind === definition.nodes[destination].type,
+                      )!;
+                      const label = t(
+                        direction === "outgoing"
+                          ? "To {0}: {1}"
+                          : "From {0}: {1}",
+                        { 0: stepNames.get(destination), 1: edge.label },
+                      );
+                      return (
+                        <li key={edge.id}>
+                          <button
+                            type="button"
+                            className={`canvas-step-links-link canvas-${direction}-link`}
+                            aria-label={label}
+                            title={`${label} (${destination})`}
+                            onClick={() =>
+                              inspectConnection(
+                                edge.source,
+                                edge.target,
+                                edge.id,
+                                destination,
+                                direction,
+                              )
+                            }
+                          >
+                            <StepIcon aria-hidden="true" />
+                            <span className="canvas-step-links-name">
+                              {stepNames.get(destination)}
+                            </span>
+                            <span
+                              className={`canvas-step-links-route canvas-${direction}-route${edge.className?.split(" ").includes("canonical-failure-edge") ? " is-failure" : ""}`}
+                            >
+                              {edge.label}
+                            </span>
+                            <ArrowUpRight aria-hidden="true" />
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </section>
+              );
+            })}
           </Panel>
         )}
         {editing && definition.nodes[editing] && (

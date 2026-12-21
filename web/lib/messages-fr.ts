@@ -67,6 +67,9 @@ export const frenchMessages: Record<string, string> = {
   "Incoming steps": "Étapes entrantes",
   "Close incoming steps": "Fermer les étapes entrantes",
   "From {0}: {1}": "Depuis {0} : {1}",
+  "Outgoing steps": "Étapes sortantes",
+  "Close outgoing steps": "Fermer les étapes sortantes",
+  "To {0}: {1}": "Vers {0} : {1}",
   "Create output variable": "Créer une variable de sortie",
   "Create output variable for {0}": "Créer une variable de sortie pour {0}",
   "Activate shared variables in Settings before creating array output variables.":
