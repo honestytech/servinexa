@@ -101,26 +101,16 @@ export function approvedMenuOperations(
     ...protectedIntegrations.flatMap(integration => integration.sensitive_inputs ?? []),
     ...retainedInputs.flatMap(input => input.fields),
   ]);
-  const publicMappings = new Map<string, boolean>();
-  for (const node of nodes) {
-    if (node.type !== "action") continue;
-    const ref = definition.capability_refs[node.capability];
-    const capability = capabilities.find(item => item.id === ref?.id && item.contract_version === ref.version);
-    for (const [field, variable] of Object.entries(node.inputs)) {
-      const publicField = !!capability && Object.hasOwn(capability.inputs.properties, field) && !protectedFields.has(field);
-      publicMappings.set(variable, publicMappings.get(variable) !== false && publicField);
-    }
-  }
   return nodes.every(node => {
     if (node.type === "collect" && protectedFields.size &&
       definition.variables[node.variable]?.sensitivity !== "sensitive")
-      return !protectedFields.has(node.variable) && (publicMappings.get(node.variable) === true ||
+      return !protectedFields.has(node.variable) &&
         approvedDefinitions.some(previous => Object.entries(definition.nodes).some(([id, candidate]) => {
           const approved = previous.nodes[id];
           return candidate === node && approved?.type === "collect" && approved.variable === node.variable &&
             previous.variables[node.variable]?.sensitivity === "public" &&
             canonicalJson(previous.variables[node.variable]) === canonicalJson(definition.variables[node.variable]);
-        })));
+        }));
     if (node.type !== "action") return true;
     const ref = definition.capability_refs[node.capability];
     const capability = ref && capabilities.find(item => item.id === ref.id && item.contract_version === ref.version);
@@ -128,7 +118,18 @@ export function approvedMenuOperations(
       integration.tenant_id === publication.tenant_id &&
       integration.capability_id === capability.id && integration.version === capability.contract_version &&
       integration.capability_digest === digest(capability));
-    return !!capability && !!registrations && registrations.every(integration =>
+    const protectedOutputs = new Set(approvedDefinitions.flatMap(previous =>
+      Object.values(previous.nodes).flatMap(approved => {
+        if (approved.type !== "action") return [];
+        const previousRef = previous.capability_refs[approved.capability];
+        if (previousRef?.id !== ref?.id || previousRef?.version !== ref?.version) return [];
+        return Object.entries(approved.outputs).filter(([, variable]) =>
+          previous.variables[variable]?.sensitivity === "sensitive" || protectedFields.has(variable))
+          .map(([field]) => field);
+      })));
+    return [...protectedOutputs].every(field =>
+      !!node.outputs[field] && definition.variables[node.outputs[field]!]!.sensitivity === "sensitive") &&
+      !!capability && !!registrations && registrations.every(integration =>
       (integration.sensitive_inputs ?? []).every(field =>
         !!node.inputs[field] && definition.variables[node.inputs[field]!]?.sensitivity === "sensitive")) &&
       grants.some(grant =>

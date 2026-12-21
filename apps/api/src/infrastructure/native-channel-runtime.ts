@@ -33,9 +33,9 @@ import { NonRetainingJournalValues } from "./non-retaining-journal.js";
 import { PrivateInvocationJournal } from "./private-invocation-journal.js";
 
 export class NativeChannelRuntime implements PrivateChannelRuntime {
-  readonly privateInputs: boolean;
+  #privateInputs: boolean;
   readonly #privacy: NonRetainingJournalValues;
-  readonly #journal: InvocationJournal;
+  #journal: InvocationJournal;
   constructor(
     private readonly options: {
       channel: "ussd" | "whatsapp";
@@ -55,7 +55,7 @@ export class NativeChannelRuntime implements PrivateChannelRuntime {
       }[];
     },
   ) {
-    this.privateInputs =
+    this.#privateInputs =
       options.sensitiveInputs?.some((item) => item.fields.length) === true;
     this.#privacy = options.privateValues ?? new NonRetainingJournalValues(options.key, options.clock);
     this.#journal = this.privateInputs
@@ -65,6 +65,14 @@ export class NativeChannelRuntime implements PrivateChannelRuntime {
           this.#privacy,
         )
       : options.journal;
+  }
+  get privateInputs() { return this.#privateInputs; }
+  retainSensitiveInputs(inputs: NonNullable<typeof this.options.sensitiveInputs>) {
+    this.options.sensitiveInputs = inputs;
+    if (!this.#privateInputs && inputs.some(input => input.fields.length)) {
+      this.#privateInputs = true;
+      this.#journal = new PrivateInvocationJournal(this.options.journal, this.options.key, this.#privacy);
+    }
   }
   retirePrivateInputs(simulation: string) {
     this.#privacy.retire(`native.${this.options.channel}.${simulation}`);

@@ -382,7 +382,7 @@ export class PostgresProductionGrantAuthority implements ScopedProductionGrantAu
         {confirmationInputs: !menuSensitiveInputs(publication, template.integrations).some(input => input.fields.length)});
     }
     catch (error) { if (error instanceof ControlRejected) supported = false; else throw error; }
-    const retainedPrivacy = await retainedUssdMenuPrivacy(client, publication, template, now);
+    const retainedPrivacy = await retainedUssdMenuPrivacy(client, publication, template, now, this.options.pool, changing);
     const operationsApproved = approvedMenuOperations(publication, template.integrations, template.grants,
       retainedPrivacy.inputs.filter(input => !("publication_digest" in input) ||
         input.publication_digest !== digest(parseJson(publication.version.definition))),

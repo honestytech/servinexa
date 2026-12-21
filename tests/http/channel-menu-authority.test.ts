@@ -60,7 +60,7 @@ describe("customer menu operation authority", () => {
     menu.version.definition = canonicalJson(definition);
     expect(approvedMenuOperations(menu, protectedIntegrations)).toBe(true);
   });
-  it("requires explicit approved public field mappings, not merely a retained private action", () => {
+  it("requires previously approved public collects, not mappings introduced by a successor", () => {
     const protectedCapability = {...capability, inputs: {...capability.inputs,
       properties: {pin: {type: "string", maxLength: 64}, contact: {type: "string", maxLength: 64}}, required: ["pin"]}};
     const menu = publication([protectedCapability]);
@@ -83,10 +83,45 @@ describe("customer menu operation authority", () => {
     expect(approvedMenuOperations(menu, protectedIntegrations, grants)).toBe(false);
     definition.nodes.read.inputs.contact = "contact";
     menu.version.definition = canonicalJson(definition);
-    expect(approvedMenuOperations(menu, protectedIntegrations, grants)).toBe(true);
+    expect(approvedMenuOperations(menu, protectedIntegrations, grants)).toBe(false);
+    expect(approvedMenuOperations(menu, protectedIntegrations, grants, [], [parseExperience(definition)])).toBe(true);
+    const previouslyPrivate = structuredClone(definition);
+    previouslyPrivate.nodes.collect.variable = "private_pin";
+    expect(approvedMenuOperations(menu, protectedIntegrations, grants, [], [parseExperience(previouslyPrivate)])).toBe(false);
     expect(approvedMenuOperations(menu, protectedIntegrations, grants, [{
       publication_digest: "b".repeat(64), fields: ["contact"],
     }])).toBe(false);
+  });
+  it.each(["same", "renamed", "removed"])("rejects a %s sensitive action-output downgrade", kind => {
+    const approvedCapability = {...capability, outputs: {...capability.outputs,
+      properties: {result: {type: "string", maxLength: 64}}, required: ["result"]}};
+    const menu = publication([approvedCapability]);
+    const definition = JSON.parse(menu.version.definition);
+    definition.entry = "read";
+    definition.variables = {private_result: {
+      type: "string", max_length: 64, sensitivity: "sensitive", persistence: "conversation",
+    }};
+    definition.capability_refs = {read: {id: capability.id, version: capability.contract_version}};
+    definition.nodes.read = {type: "action", message: "end", capability: "read", inputs: {},
+      outputs: {result: "private_result"}, authorization: {permission: "business.read"},
+      confirmation_required: false, success: "end", failure: "end"};
+    const previous = parseExperience(definition);
+    const variable = kind === "renamed" ? "public_result" : "private_result";
+    definition.variables[variable] = {...definition.variables.private_result, sensitivity: "public"};
+    definition.nodes.read.outputs = kind === "removed" ? {} : {result: variable};
+    menu.version.definition = canonicalJson(definition);
+    const registrations = integrations.map(item => ({...item, capability_digest: digest(approvedCapability)}));
+    const grants = [{
+      capability_id: capability.id, version: capability.contract_version, permission: "business.read", risks: ["R0" as const],
+    }];
+    expect(approvedMenuOperations(menu, registrations, grants, [{
+      publication_digest: "a".repeat(64), fields: ["private_result"],
+    }], [previous])).toBe(false);
+    if (kind !== "removed") {
+      definition.variables[variable].sensitivity = "sensitive";
+      menu.version.definition = canonicalJson(definition);
+      expect(approvedMenuOperations(menu, registrations, grants, [], [previous])).toBe(true);
+    }
   });
   it.each(["capability_digest", "publication_digest"] as const)(
     "rejects aliased public collects under retained %s privacy without an integration", key => {

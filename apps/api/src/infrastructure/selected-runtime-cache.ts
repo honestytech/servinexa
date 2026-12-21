@@ -14,7 +14,8 @@ export class SelectedRuntimeCache<T> {
   get(id: string) {
     return this.entries.get(id)?.value;
   }
-  async use<R>(id: string, create: () => T | Promise<T>, work: () => Promise<R>): Promise<R> {
+  async use<R>(id: string, create: () => T | Promise<T>, work: () => Promise<R>,
+    prepare?: (value: T, borrowers: number) => void): Promise<R> {
     let entry = this.entries.get(id);
     if (entry) {
       entry.users++;
@@ -50,6 +51,7 @@ export class SelectedRuntimeCache<T> {
       entry = await reservation;
     }
     try {
+      prepare?.(entry.value, entry.users);
       return await work();
     } finally {
       entry.users--;

@@ -100,3 +100,25 @@ it("awaits private-policy construction and allows retry after construction fails
     expect(cache.get("binding")).toBe(state);
   });
 });
+
+it("releases a failed privacy preparation without discarding an in-flight runtime", async () => {
+  const cache = new SelectedRuntimeCache<{privateInputs: boolean}>(1, async ids => ids);
+  const state = {privateInputs: false};
+  let started!: () => void, finish!: () => void;
+  const ready = new Promise<void>(resolve => { started = resolve; });
+  const held = new Promise<void>(resolve => { finish = resolve; });
+  const running = cache.use("binding", () => state, async () => { started(); await held; });
+  await ready;
+  try {
+    await expect(cache.use("binding", () => state, async () => undefined, (_, borrowers) => {
+      if (borrowers > 1) throw new Error("Privacy refresh must wait");
+    })).rejects.toThrow("Privacy refresh must wait");
+    expect(cache.get("binding")).toBe(state);
+    expect(state.privateInputs).toBe(false);
+  } finally { finish(); await running; }
+  await cache.use("binding", () => state, async () => undefined, (runtime, borrowers) => {
+    expect(borrowers).toBe(1);
+    runtime.privateInputs = true;
+  });
+  expect(cache.get("binding")).toEqual({privateInputs: true});
+});

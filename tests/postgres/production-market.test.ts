@@ -732,6 +732,13 @@ describe("owned PostgreSQL workspace market and managed Production integration",
       configuration: withoutIntegrations, key, clock: () => time, marketCatalog: catalog});
     await privacyNative.ready();
     expect(privateChannelRuntime(privacyNative.ussd.options.production!.runtime(safeBinding.id))).toBe(true);
+    const originalRevision = (await fixture.pool.query(
+      "SELECT revision FROM servinexa_production_scoped_grants WHERE binding_id=$1", [original.id],
+    )).rows[0].revision;
+    expect((await grants.change(admin, target, {...input, expected_revision: originalRevision,
+      request_id: randomBytes(16).toString("hex")})).outcome).toBe("active");
+    await native.ready();
+    expect(privateChannelRuntime(native.ussd.options.production!.runtime(original.id))).toBe(true);
     expect((await grants.change(admin, privateTarget, {...input, expected_revision: 2,
       request_id: randomBytes(16).toString("hex")})).outcome).toBe("active");
     const selected = (await fixture.pool.query(
