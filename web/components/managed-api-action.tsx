@@ -49,13 +49,13 @@ export default function ManagedApiAction({
         name={integrationLabel(capability.id)}
       />
       {!editable && (
-        <MessageBar>
+        <MessageBar intent="info">
           {t(
             "Read-only access. You can inspect this action; editing requires permission.",
           )}
         </MessageBar>
       )}
-      <MessageBar>
+      <MessageBar intent="info">
         {t(
           "Deployment-managed connection: endpoints, credentials, permissions and tenant/app bindings are configured by the deployment operator in the protected operation configuration or native-channel workflow configuration. Studio cannot edit these settings. This listing does not prove that a binding is installed or authorized in this environment.",
         )}
