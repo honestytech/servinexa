@@ -216,6 +216,7 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig, e
     );
   const activation = createScopedActivation({
     pool, config, legacy: productionRepository, clock,
+    ...(metaNumberTransferStore ? {numberTransfers: metaNumberTransferStore} : {}),
     revalidate: (actor, client) => identity.revalidate(actor, client),
     isCredential: (value) => identity.isCredential(value),
   });

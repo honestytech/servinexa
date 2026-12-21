@@ -21,6 +21,7 @@ import type { ProductionGrantContext } from "../application/scoped-production-gr
 import type { PostgresManagedMetaRegistry } from "./managed-meta-registry.js";
 import { verifyProductionWorkspaceIndexes } from "./scoped-production-indexes.js";
 import { prospectiveUssdPrivacyEligible, retainedUssdMenuPrivacy } from "./ussd-menu-privacy.js";
+import { effectiveMetaWebhookOwner, type PostgresMetaNumberTransfers } from "./meta-number-transfer.js";
 
 const fail = (code: string): never => { throw new ControlRejected(409, code); };
 const clientFor = (transaction: unknown) => transaction as PoolClient;
@@ -83,6 +84,7 @@ export class PostgresProductionGrantAuthority implements ScopedProductionGrantAu
     catalog: CommercialMarketPolicyCatalog;
     staticConnections: readonly MetaWorkflowConnection[];
     staticAppSlot?: string;
+    numberTransfers?: Pick<PostgresMetaNumberTransfers, "route">;
     nativeUssd?: NativeUssdConfiguration;
     managed?: {configuration: ManagedMetaConfiguration; registry: PostgresManagedMetaRegistry};
     revalidate(actor: ControlIdentity, client?: PoolClient): Promise<void>;
@@ -203,12 +205,12 @@ export class PostgresProductionGrantAuthority implements ScopedProductionGrantAu
        WHERE tenant_id=$1 AND application_id=$2 AND connection_id=$3 AND slot='access_token' FOR SHARE`,
       [target.tenant_id, target.application_id, provider.id],
     )).rows.length === 1;
-    const route = fixed ? (await client.query(
-      `SELECT connection_id FROM servinexa_meta_webhook_routes
-       WHERE app_id=$1 AND tenant_id=$2 AND application_id=$3 AND connection_id=$4
-         AND waba_id=$5 AND phone_number_id=$6 FOR SHARE`,
-      [expectedApp, target.tenant_id, target.application_id, provider.id, assets.waba_id, assets.phone_number_id],
-    )).rows.length === 1 : (await client.query(
+    const effectiveOwner = fixed && this.options.staticAppSlot ? await effectiveMetaWebhookOwner(client, {
+      appSlot: this.options.staticAppSlot, appId: expectedApp!, wabaId: assets.waba_id!,
+      phoneNumberId: assets.phone_number_id!,
+    }, this.options.numberTransfers) : undefined;
+    const route = fixed ? effectiveOwner?.tenant_id === target.tenant_id &&
+      effectiveOwner.application_id === target.application_id && effectiveOwner.connection_id === provider.id : (await client.query(
       `SELECT connection_id FROM servinexa_managed_meta_routes
        WHERE app_slot=$1 AND app_id=$2 AND tenant_id=$3 AND application_id=$4 AND connection_id=$5
          AND waba_id=$6 AND phone_number_id=$7 AND state='active' FOR SHARE`,

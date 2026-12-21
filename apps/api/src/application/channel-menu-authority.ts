@@ -115,10 +115,15 @@ export function approvedMenuOperations(
     if (node.type === "menu") {
       if (node.list && !canWrite(node.list.selected_variable, previous => {
         const approved = previous.nodes[id];
+        const source = definition.variables[node.list!.variable];
+        const priorSource = approved?.type === "menu" && approved.list
+          ? previous.variables[approved.list.variable] : undefined;
         return approved?.type === "menu" && !!approved.list &&
           approved.list.selected_variable === node.list!.selected_variable &&
           approved.list.variable === node.list!.variable && approved.list.value_field === node.list!.value_field &&
-          canonicalJson(previous.variables[approved.list.variable]) === canonicalJson(definition.variables[node.list!.variable]);
+          source?.type === "array" && priorSource?.type === "array" &&
+          source.max_items <= priorSource.max_items &&
+          canonicalJson({...source, max_items: priorSource.max_items}) === canonicalJson(priorSource);
       })) return false;
       return node.choices.every(choice =>
         Object.entries(choice.assign ?? {}).every(([variable, value]) => canWrite(variable, previous => {

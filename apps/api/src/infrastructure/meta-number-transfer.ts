@@ -36,6 +36,19 @@ export interface MetaNumberTransferOwner {
   application_id: string;
   connection_id: string;
 }
+export async function effectiveMetaWebhookOwner(
+  client: PoolClient,
+  asset: {appSlot: string; appId: string; wabaId: string; phoneNumberId: string},
+  transfers?: Pick<PostgresMetaNumberTransfers, "route">,
+): Promise<MetaNumberTransferOwner | undefined> {
+  const immutable = (await client.query<MetaNumberTransferOwner>(
+    `SELECT tenant_id,application_id,connection_id FROM servinexa_meta_webhook_routes
+     WHERE app_id=$1 AND waba_id=$2 AND phone_number_id=$3 FOR SHARE`,
+    [asset.appId, asset.wabaId, asset.phoneNumberId],
+  )).rows[0];
+  if (!immutable) return undefined;
+  return transfers ? (await transfers.route(client, asset, immutable)).owner : immutable;
+}
 export interface MetaNumberTransferResult {
   manifestDigest: string;
   transferredAt: number;
@@ -266,7 +279,7 @@ export class PostgresMetaNumberTransfers {
         fail("META_NUMBER_TRANSFER_CONFIGURATION_CONFLICT");
     }
   }
-  private async publication(client: PoolClient, m: MetaNumberTransferManifest, application: StudioApplication) {
+  private async publication(client: PoolClient, m: MetaNumberTransferManifest, application: StudioApplication, recorded = false) {
     const d = m.destination, b = m.destinationBinding;
     const row = (await client.query<{ binding: string; version: string }>(
       `SELECT b.document binding,v.document version FROM connect_bindings b
@@ -289,7 +302,7 @@ export class PostgresMetaNumberTransfers {
     try {
       productionPublication({tenant_id: d.tenantId, application_id: d.applicationId, binding, version});
     } catch { fail("META_NUMBER_TRANSFER_PUBLICATION_UNSUPPORTED"); }
-    if ((await client.query(
+    if (!recorded && (await client.query(
       `SELECT 1 FROM connect_bindings WHERE application_id=$1 AND document::jsonb->>'account_id'=$2 AND id<>$3 LIMIT 1`,
       [d.applicationId, d.connectionId, b.bindingId],
     )).rows.length) fail("META_NUMBER_TRANSFER_DESTINATION_IN_USE");
@@ -504,13 +517,20 @@ export class PostgresMetaNumberTransfers {
       }
       if (business?.tenant_id !== m.source.tenantId || !base || !same(base, owner(m.source)))
         fail("META_NUMBER_TRANSFER_ROUTE_CONFLICT");
-      await this.publication(client, m, applications[1]!);
+      await this.publication(client, m, applications[1]!, !!previous);
       await this.continuity(client, m, providers);
       await this.quiescent(client, m, now);
       const managed = (await client.query("SELECT to_regclass('servinexa_managed_meta_routes') marker")).rows[0].marker;
-      if (managed && (await client.query(
-        "SELECT 1 FROM servinexa_managed_meta_routes WHERE phone_number_id=$1 LIMIT 1", [m.source.phoneNumberId],
-      )).rows.length) fail("META_NUMBER_TRANSFER_STATIC_ONLY");
+      if (managed) {
+        const routes = (await client.query(
+          `SELECT app_slot,app_id,waba_id,tenant_id,application_id,connection_id
+           FROM servinexa_managed_meta_routes WHERE phone_number_id=$1 FOR SHARE`, [m.source.phoneNumberId],
+        )).rows;
+        if (routes.some(route => !previous || route.app_slot !== m.appSlot || route.app_id !== m.appId ||
+          route.waba_id !== m.destination.wabaId || route.tenant_id !== m.destination.tenantId ||
+          route.application_id !== m.destination.applicationId || route.connection_id !== m.destination.connectionId))
+          fail("META_NUMBER_TRANSFER_STATIC_ONLY");
+      }
       if ((await client.query(
         `SELECT 1 FROM servinexa_meta_webhook_routes WHERE tenant_id=$1 AND application_id=$2 AND connection_id=$3 LIMIT 1`,
         scope(m.destination),

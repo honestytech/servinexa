@@ -42,6 +42,23 @@ const menuWriteDefinition = (kind: "list" | "assign" | "assign_from") => {
 };
 
 describe("customer menu operation authority", () => {
+  it("allows tighter approved public list counts without allowing broader counts or changed sources", () => {
+    const definition = menuWriteDefinition("list");
+    definition.variables.private_value.sensitivity = "public";
+    const previous = parseExperience(definition);
+    const menu = publication([]);
+    const policy = [{publication_digest: "a".repeat(64), fields: ["unrelated_private_value"]}];
+    definition.variables.entries.max_items = 3;
+    menu.version.definition = canonicalJson(definition);
+    expect(approvedMenuOperations(menu, [], [], policy, [previous])).toBe(true);
+    definition.variables.entries.max_items = 5;
+    menu.version.definition = canonicalJson(definition);
+    expect(approvedMenuOperations(menu, [], [], policy, [previous])).toBe(false);
+    definition.variables.entries.max_items = 3;
+    definition.variables.entries.items.maxLength = 32;
+    menu.version.definition = canonicalJson(definition);
+    expect(approvedMenuOperations(menu, [], [], policy, [previous])).toBe(false);
+  });
   it.each(["list", "assign", "assign_from"] as const)(
     "rejects same-name and renamed public %s destinations under retained privacy", kind => {
       const definition = menuWriteDefinition(kind);
