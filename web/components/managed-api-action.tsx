@@ -13,6 +13,50 @@ import { Badge, Button, MessageBar } from "./ui";
 import RuntimePhone from "./runtime-phone";
 import TechnicalDetails from "./technical-details";
 
+function ContractFields({
+  title,
+  schema,
+}: {
+  title: string;
+  schema: CapabilityVersion["outputs"];
+}) {
+  const { t } = useLocale();
+  const fields = Object.entries(schema.properties);
+  return (
+    <section aria-label={title}>
+      <h4>{title}</h4>
+      {fields.length ? (
+        <dl className="api-contract-fields">
+          {fields.map(([name, field]) => (
+            <div key={name}>
+              <dt>
+                <code>{name}</code>
+              </dt>
+              <dd>
+                <code>{field.type}</code>
+                <Badge>
+                  {t(schema.required.includes(name) ? "Required" : "Optional")}
+                </Badge>
+                {"enum" in field && field.enum && (
+                  <span className="api-contract-values">
+                    {t("Allowed values: {0}", {
+                      0: field.enum
+                        .map((value) => canonicalJson(value, false))
+                        .join(", "),
+                    })}
+                  </span>
+                )}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      ) : (
+        <p className="muted small">{t("No fields.")}</p>
+      )}
+    </section>
+  );
+}
+
 export default function ManagedApiAction({
   document,
   capability,
@@ -36,6 +80,10 @@ export default function ManagedApiAction({
       className="managed-api-action"
       aria-label={t("Managed action details")}
     >
+      <div className="api-contracts">
+        <ContractFields title={t("Inputs")} schema={capability.inputs} />
+        <ContractFields title={t("Outputs")} schema={capability.outputs} />
+      </div>
       <Badge>{t("Deployment-managed")}</Badge>
       <p className="api-managed-explanation">
         {t(

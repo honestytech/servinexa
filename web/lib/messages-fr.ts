@@ -24,6 +24,10 @@ export const frenchMessages: Record<string, string> = {
   "Operation ID": "ID de l’opération",
   Inputs: "Entrées",
   Outputs: "Sorties",
+  Required: "Obligatoire",
+  Optional: "Facultatif",
+  "No fields.": "Aucun champ.",
+  "Allowed values: {0}": "Valeurs autorisées : {0}",
   "Usage in this flow": "Utilisation dans ce flux",
   "Used by {0} action steps in this working copy.":
     "Utilisée par {0} étapes d’action dans cette copie de travail.",

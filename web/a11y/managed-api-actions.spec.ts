@@ -123,6 +123,19 @@ for (const role of ["admin", "viewer"] as const) {
       name: "Managed action details",
     });
     await expect(
+      details
+        .getByRole("region", { name: "Inputs", exact: true })
+        .getByText("invitation_code", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      details
+        .getByRole("region", { name: "Outputs", exact: true })
+        .getByText("result", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      details.getByRole("textbox", { name: "Action ID", exact: true }),
+    ).toBeHidden();
+    await expect(
       details.getByText(/Binding status is not verified here/),
     ).toBeVisible();
     await expect(page.getByText("Used in 1 step")).toBeVisible();

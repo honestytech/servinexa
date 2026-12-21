@@ -199,6 +199,68 @@ it("keeps managed contracts inspectable with read-only permissions and blocks ex
   expect(change).not.toHaveBeenCalled();
 });
 
+it("shows managed fields, types and requirements without opening technical details or changing the contract", () => {
+  const action = {
+    ...enrollment,
+    inputs: {
+      ...enrollment.inputs,
+      properties: {
+        ...enrollment.inputs.properties,
+        cursor: {
+          type: "string" as const,
+          maxLength: 36,
+          enum: ["next", "previous"],
+        },
+      },
+    },
+  };
+  const change = vi.fn();
+  const view = render(
+    <ApiIntegrations
+      document={{ ...rental, capabilities: canonicalJson([action], false) }}
+      editable={false}
+      active
+      onChange={change}
+    />,
+  );
+  const inputs = screen.getByRole("region", { name: "Inputs" });
+  const outputs = screen.getByRole("region", { name: "Outputs" });
+  expect(within(inputs).getByText("invitation_code")).toBeVisible();
+  expect(within(inputs).getByText("cursor")).toBeVisible();
+  expect(within(inputs).getAllByText("string")).toHaveLength(2);
+  expect(within(inputs).getByText("Required")).toBeVisible();
+  expect(within(inputs).getByText("Optional")).toBeVisible();
+  expect(
+    within(inputs).getByText('Allowed values: "next", "previous"'),
+  ).toBeVisible();
+  expect(within(outputs).getByText("result")).toBeVisible();
+  expect(screen.getByRole("textbox", { name: "Action ID" })).not.toBeVisible();
+  expect(
+    screen.getByText("Input and output contracts (read-only)"),
+  ).not.toBeVisible();
+  view.rerender(
+    <ApiIntegrations
+      document={{
+        ...rental,
+        capabilities: canonicalJson(
+          [
+            {
+              ...action,
+              outputs: { ...action.outputs, properties: {}, required: [] },
+            },
+          ],
+          false,
+        ),
+      }}
+      editable={false}
+      active
+      onChange={change}
+    />,
+  );
+  expect(within(outputs).getByText("No fields.")).toBeVisible();
+  expect(change).not.toHaveBeenCalled();
+});
+
 it("preserves HTTP editing and OpenAPI updates in a mixed app without altering managed contracts or canvas mappings", () => {
   const fixture = mixed(),
     change = vi.fn();
@@ -290,6 +352,13 @@ it("localizes managed controls and permission explanations without translating a
   const details = screen.getByRole("region", {
     name: "Détails de l’action gérée",
   });
+  expect(
+    within(details).getByRole("region", { name: "Entrées" }),
+  ).toBeVisible();
+  expect(
+    within(details).getByRole("region", { name: "Sorties" }),
+  ).toBeVisible();
+  expect(within(details).getAllByText("Obligatoire").length).toBeGreaterThan(0);
   expect(within(details).getByText(/Les points d’accès/)).toBeVisible();
   expect(within(details).getByText(/Accès en lecture seule/)).toBeVisible();
   const selected = screen.getByRole("radio", {
