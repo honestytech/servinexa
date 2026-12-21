@@ -1,0 +1,41 @@
+.managed-connection-editor,
+.managed-connection-editor form,
+.managed-connection-editor fieldset {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--spacingVerticalM);
+  min-width: 0;
+}
+.managed-connection-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--spacingVerticalM) var(--spacingHorizontalM);
+  min-width: 0;
+}
+.managed-connection-mapping {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  align-items: end;
+  gap: var(--spacingHorizontalS);
+  margin-bottom: var(--spacingVerticalS);
+}
+.managed-connection-editor :is(pre, code, li),
+.managed-connection-endpoint {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  min-width: 0;
+}
+.managed-connection-editor :is(.fui-Input, .fui-Select) {
+  min-width: 0;
+  max-width: 100%;
+}
+.managed-connection-editor :is(.fui-Label, section) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 640px) {
+  .managed-connection-grid,
+  .managed-connection-mapping {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

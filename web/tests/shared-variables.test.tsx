@@ -110,6 +110,14 @@ it("shows existing managed demo actions without rewriting flows or enabling manu
     request = vi.fn(),
     sandboxHttpPolicy = vi.fn();
   const client = {
+    managedConnection: vi.fn(async () => ({
+      configuration: null,
+      active_configuration: null,
+      credentials: { secret: false, username: false },
+      editable: false,
+      revision: 0,
+      history: [],
+    })),
     templates: vi.fn(async () => ({ items: [] })),
     request,
     sandboxHttpPolicy,

@@ -104,6 +104,23 @@ it("restricts credential aliases to dedicated non-identity environment variables
   expect(() => httpOperationsConfiguration(source)).toThrow();
 });
 
+it("requires exact tenant/app ownership and immutable IDs for protected tenant revision approvals", () => {
+  const source = configuration();
+  const approval = {
+    tenant_id: source.connections[0]!.tenant_id,
+    application_id: source.connections[0]!.application_id,
+    integration_id: "b".repeat(32),
+  };
+  expect(httpOperationsConfiguration({ ...source, managed_revisions: [approval] }).managed_revisions).toEqual([approval]);
+  for (const invalid of [
+    { ...approval, tenant_id: "another" },
+    { ...approval, application_id: "c".repeat(32) },
+    { ...approval, integration_id: "latest" },
+    { ...approval, approved: true },
+  ]) expect(() => httpOperationsConfiguration({ ...source, managed_revisions: [invalid] })).toThrow();
+  expect(() => httpOperationsConfiguration({ ...source, managed_revisions: [approval, approval] })).toThrow();
+});
+
 it("preserves exact capability numbers and digests when loading protected JSON", () => {
   const directory = mkdtempSync(
     join(tmpdir(), "servinexa-exact-configuration-"),

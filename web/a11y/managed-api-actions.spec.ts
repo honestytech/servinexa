@@ -1,7 +1,11 @@
 import { readFileSync } from "node:fs";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
-import type { ExperienceDocument } from "@servinexa/contracts";
+import type {
+  ExperienceDocument,
+  ManagedConnectionChange,
+  ManagedConnectionSettings,
+} from "@servinexa/contracts";
 import { controlApiPathname, controlApiRoute } from "../e2e/control-paths";
 
 const document: ExperienceDocument = JSON.parse(
@@ -24,8 +28,27 @@ const pageOf = (items: unknown[]) => ({
   offset: 0,
 });
 
-async function open(page: Page, role: "admin" | "viewer") {
+async function open(
+  page: Page,
+  role: "admin" | "viewer",
+  options: { conflict?: boolean; saves?: ManagedConnectionChange[] } = {},
+) {
   const writes: string[] = [];
+  let configuration: ManagedConnectionSettings = {
+    name: "Synthetic API",
+    base_url: "https://provider.test",
+    method: "POST",
+    path: "/saved",
+    auth_type: "basic",
+    auth_header: "",
+    auth_location: "header",
+    timeout_seconds: 5,
+    path_parameters: {},
+    query_parameters: {},
+    body_parameters: {},
+    output_parameters: {},
+  };
+  let revision = 2;
   await page.route("https://**", (route) => route.abort());
   await page.route("**/backend/admin/api/auth/config", (route) =>
     route.fulfill({ json: { configured: false, development: true } }),
@@ -37,7 +60,45 @@ async function open(page: Page, role: "admin" | "viewer") {
     let response: unknown;
     if (path === "/auth/config")
       response = { configured: false, development: true };
-    else if (path === "/platform/me")
+    else if (
+      path.includes("/managed-actions/") &&
+      path.endsWith("/connection")
+    ) {
+      if (route.request().method() === "PUT") {
+        const change = route
+          .request()
+          .postDataJSON() as ManagedConnectionChange;
+        options.saves?.push(change);
+        if (options.conflict)
+          return route.fulfill({
+            status: 409,
+            json: { error: "MANAGED_CONNECTION_CONFLICT" },
+          });
+        configuration = change.configuration;
+        revision++;
+      }
+      response = {
+        capability_id: decodeURIComponent(path.split("/").at(-3)!),
+        contract_version: decodeURIComponent(path.split("/").at(-2)!),
+        capability_digest: url.searchParams.get("digest"),
+        environment: "sandbox",
+        editable: role === "admin",
+        revision,
+        state: "pending_activation",
+        configuration,
+        active_configuration: { ...configuration, path: "/active" },
+        registered_revision: "registered-1",
+        credentials: { secret: true, username: true },
+        history: [
+          {
+            id: "synthetic-revision",
+            revision,
+            created_at: 1700000000,
+            created_by: "Synthetic developer",
+          },
+        ],
+      };
+    } else if (path === "/platform/me")
       response = { role, actor_id: "synthetic-user", tenant_id: app.tenant_id };
     else if (path === "/platform/onboarding")
       response = {
@@ -100,6 +161,152 @@ async function open(page: Page, role: "admin" | "viewer") {
   return writes;
 }
 
+test("saves a pending managed revision with redacted credentials and guarded navigation without execution", async ({
+  page,
+}) => {
+  const saves: ManagedConnectionChange[] = [];
+  const writes = await open(page, "admin", { saves });
+  const details = page.getByRole("region", { name: "Managed action details" });
+  await expect(
+    details.getByLabel("Connection name", { exact: true }),
+  ).toHaveValue("Synthetic API");
+  await expect(
+    details.getByText("POST https://provider.test/active", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    details.getByLabel("Replacement secret", { exact: true }),
+  ).toHaveValue("");
+  await details.getByLabel("Request path", { exact: true }).fill("/edited");
+  await details
+    .getByLabel("Replacement secret", { exact: true })
+    .fill("synthetic-browser-password");
+  await details
+    .getByLabel("Replacement username", { exact: true })
+    .fill("synthetic-browser-username");
+  await details
+    .getByRole("button", {
+      name: "Add Query field mappings field",
+      exact: true,
+    })
+    .click();
+  await details
+    .getByLabel("Query field mappings field 1", { exact: true })
+    .fill("code");
+  await details
+    .getByLabel("Query field mappings value 1", { exact: true })
+    .fill("invitation_code");
+  await expect(
+    page.getByRole("button", { name: "Add API", exact: true }),
+  ).toBeDisabled();
+  await expect(page.getByRole("radio").first()).toBeDisabled();
+  for (const name of ["Overview", "Connections"]) {
+    if ((page.viewportSize()?.width ?? 1440) < 900)
+      await page
+        .getByRole("button", { name: "Open navigation", exact: true })
+        .click();
+    await page
+      .getByRole("navigation", { name: "Main navigation" })
+      .getByRole("button", { name, exact: true })
+      .click();
+  }
+  await expect(details.getByLabel("Request path", { exact: true })).toHaveValue(
+    "/edited",
+  );
+  await expect(
+    details.getByLabel("Replacement secret", { exact: true }),
+  ).toHaveValue("synthetic-browser-password");
+  if ((page.viewportSize()?.width ?? 1440) < 900)
+    await page
+      .getByRole("button", { name: "Open navigation", exact: true })
+      .click();
+  page.once("dialog", async (dialog) => {
+    expect(dialog.message()).toContain("Discard unsaved changes");
+    await dialog.dismiss();
+  });
+  await page
+    .getByRole("button", { name: "Back to My apps", exact: true })
+    .click();
+  if ((page.viewportSize()?.width ?? 1440) < 900)
+    await page
+      .getByRole("button", { name: "Close navigation", exact: true })
+      .click();
+  await expect(details.getByLabel("Request path", { exact: true })).toHaveValue(
+    "/edited",
+  );
+  await details
+    .getByRole("button", { name: "Save connection revision", exact: true })
+    .click();
+  await expect(
+    details.getByText("Connection revision saved; pending activation.", {
+      exact: true,
+    }),
+  ).toBeVisible();
+  await expect(
+    details.getByLabel("Replacement secret", { exact: true }),
+  ).toHaveValue("");
+  await expect(
+    details.getByLabel("Replacement username", { exact: true }),
+  ).toHaveValue("");
+  await expect(
+    details.getByText("POST https://provider.test/active", { exact: true }),
+  ).toBeVisible();
+  expect(saves).toHaveLength(1);
+  expect(saves[0]).toMatchObject({
+    expected_revision: 2,
+    registered_revision: "registered-1",
+    configuration: {
+      path: "/edited",
+      query_parameters: { code: "invitation_code" },
+    },
+    credentials: {
+      secret: "synthetic-browser-password",
+      username: "synthetic-browser-username",
+    },
+  });
+  expect(writes).toHaveLength(1);
+  expect(writes[0]).toMatch(/\/managed-actions\/.+\/connection$/);
+  await expect(details).not.toContainText("synthetic-browser-password");
+  await expect(
+    details.getByRole("button", { name: /test|execute|activate|publish/i }),
+  ).toHaveCount(0);
+});
+
+test("preserves managed edits after conflict and language changes until explicit discard", async ({
+  page,
+}) => {
+  const writes = await open(page, "admin", { conflict: true });
+  const details = page.getByRole("region", { name: "Managed action details" });
+  await details.getByLabel("Request path", { exact: true }).fill("/conflicted");
+  await details
+    .getByRole("button", { name: "Save connection revision", exact: true })
+    .click();
+  await expect(
+    details.getByText(/This connection changed elsewhere/),
+  ).toBeVisible();
+  await expect(details.getByLabel("Request path", { exact: true })).toHaveValue(
+    "/conflicted",
+  );
+  await page
+    .getByRole("button", { name: "Français — Passer l’interface en français" })
+    .click();
+  const frenchDetails = page.getByRole("region", {
+    name: "Détails de l’action gérée",
+  });
+  await expect(
+    frenchDetails.getByLabel("Chemin de la requête", { exact: true }),
+  ).toHaveValue("/conflicted");
+  await page
+    .getByRole("button", { name: "English — Switch interface to English" })
+    .click();
+  await details
+    .getByRole("button", { name: "Discard changes and reload", exact: true })
+    .click();
+  await expect(details.getByLabel("Request path", { exact: true })).toHaveValue(
+    "/saved",
+  );
+  expect(writes).toHaveLength(1);
+});
+
 for (const role of ["admin", "viewer"] as const) {
   test(`managed-only actions are accessible and inspectable as ${role} without provider execution`, async ({
     page,
@@ -122,6 +329,23 @@ for (const role of ["admin", "viewer"] as const) {
     const details = page.getByRole("region", {
       name: "Managed action details",
     });
+    await expect(
+      details.getByLabel("Connection name", { exact: true }),
+    ).toHaveValue("Synthetic API");
+    if (role === "viewer") {
+      await expect(
+        details.getByLabel("Base URL", { exact: true }),
+      ).toBeDisabled();
+      await expect(
+        details.getByRole("button", {
+          name: "Save connection revision",
+          exact: true,
+        }),
+      ).toBeDisabled();
+      await expect(
+        details.getByLabel("Replacement secret", { exact: true }),
+      ).toHaveValue("");
+    }
     await expect(
       details
         .getByRole("region", { name: "Inputs", exact: true })
@@ -155,7 +379,11 @@ for (const role of ["admin", "viewer"] as const) {
     await expect(
       details.getByText(/Deployment-managed connection:/),
     ).toHaveCount(0);
-    await details.getByText("Technical details", { exact: true }).click();
+    await details
+      .getByLabel("Technical details for Action ID: Rent tenant enroll", {
+        exact: true,
+      })
+      .click();
     await expect(
       details.getByText(/Configuration: protected operation/),
     ).toBeVisible();
@@ -163,9 +391,9 @@ for (const role of ["admin", "viewer"] as const) {
     await expect(
       details.getByText(/Changing inputs or outputs requires/),
     ).toBeVisible();
-    await expect(details.locator("pre").first()).toContainText(
-      "invitation_code",
-    );
+    await expect(
+      details.locator("pre").filter({ hasText: "invitation_code" }),
+    ).toBeVisible();
     const search = page.getByRole("textbox", { name: "Search APIs" });
     await search.fill("rent.tenant.enroll");
     await expect(library.getByRole("radio")).toHaveCount(1);

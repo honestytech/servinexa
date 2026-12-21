@@ -30,6 +30,9 @@ import { registerCommercialOnboarding } from "./commercial-onboarding.js";
 import type { AvailabilityChange } from "../application/application-lifecycle.js";
 import { registerSandboxHttp } from "./sandbox-http.js";
 import { registerOperationRuns } from "./operation-runs.js";
+import { registerManagedConnections } from "./managed-connections.js";
+import { ManagedConnections } from "../application/managed-connections.js";
+import { ManagedConnectionCredentials } from "../infrastructure/managed-connection-credentials.js";
 import { registerProviderOnboarding } from "./provider-onboarding.js";
 import { registerPhoneVerification } from "./phone-verification.js";
 import { registerApplicationOffboarding } from "./application-offboarding.js";
@@ -246,6 +249,11 @@ export async function registerControlPlane(
     registerApplicationOffboarding(scoped, actor, local.applicationOffboarding);
     registerSandboxHttp(scoped, actor, local.sandboxHttp);
     registerOperationRuns(scoped, actor, local.operationRuns, local.operationAdmission);
+    registerManagedConnections(scoped, actor, new ManagedConnections(
+      control,
+      new ManagedConnectionCredentials(control.options.validationKey),
+      local.operationRuns?.connectionConfiguration?.bind(local.operationRuns),
+    ));
     registerProviderOnboarding(scoped, actor, local.providerOnboarding);
     registerMetaCommerce(scoped, actor, local.metaCommerce);
     registerPayments(scoped, actor, local.payments);

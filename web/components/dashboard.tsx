@@ -347,6 +347,7 @@ export default function Dashboard({
   const unsavedWorkspace =
     unsavedMenu ||
     settingsDirty ||
+    apiActivity ||
     paymentActivity ||
     !!proposal ||
     !!instruction ||
@@ -491,6 +492,8 @@ export default function Dashboard({
     setDirty(false);
     setSettingsDirty(false);
     setPaymentActivity(false);
+    setApiRequestDirty(false);
+    setApiActivity(false);
     setDraftId("");
     setDraftTitle("");
     setPublishOpen(false);
@@ -504,6 +507,7 @@ export default function Dashboard({
     setNotice("");
   }
   function confirmWorkspaceExit() {
+    if (apiActivity) return false;
     return (
       !unsavedWorkspace ||
       window.confirm(
@@ -768,6 +772,8 @@ export default function Dashboard({
     setEnvironment("sandbox");
     setSettingsDirty(false);
     setRecoveryUnavailable(false);
+    setApiRequestDirty(false);
+    setApiActivity(false);
     setOnboardingOpen(false);
     setOverview(null);
     setDrafts(null);

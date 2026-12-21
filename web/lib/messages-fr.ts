@@ -6,8 +6,10 @@ import { providerFrench } from "./provider-messages-fr";
 import { flowSettingsFrench } from "./flow-settings-messages-fr";
 import { studioGuideFrench } from "./studio-guide-messages-fr";
 import { scopedProductionFrench } from "./scoped-production-messages-fr";
+import { managedConnectionFrench } from "./managed-connection-messages-fr";
 
 export const frenchMessages: Record<string, string> = {
+  ...managedConnectionFrench,
   Connections: "Connexions",
   "Used in 1 step": "Utilisée dans 1 étape",
   "Used in {0} steps": "Utilisée dans {0} étapes",

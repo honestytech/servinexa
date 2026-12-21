@@ -7,6 +7,7 @@ import {
 } from "@servinexa/contracts";
 import { ControlPlane, ControlRejected } from "../application/control-plane.js";
 import { ExecutionRejected } from "../application/authorization.js";
+import { parseConnector } from "../application/connectors.js";
 import type { InvocationJournal } from "../application/journal.js";
 import {
   HttpCapabilityExecutor,
@@ -33,6 +34,7 @@ export interface HttpOperationConnection {
   read_only?: boolean;
   capabilities: readonly CapabilityVersion[];
   bindings: readonly HttpIntegration[];
+  tenant_revisions?: Record<string, string>;
 }
 
 export function createHttpOperationRuns(options: {
@@ -215,6 +217,47 @@ export function createHttpOperationRuns(options: {
   }
   return new OperationRuns({
     ...options,
+    connectionConfiguration(tenant, app, id, version) {
+      const source = registry.get(JSON.stringify([tenant, app]))?.connection;
+      const capability = source?.capabilities.find(
+        (item) => item.id === id && item.contract_version === version,
+      );
+      const binding = source?.bindings.find(
+        (item) => item.capability_id === id && item.version === version,
+      );
+      if (!source || !capability || !binding?.transport) return undefined;
+      const connector = parseConnector(binding.connector);
+      return {
+        capability: cloneJson(capability),
+        revision: source.revision,
+        isCredential: options.isCredential,
+        ...(source.tenant_revisions?.[digest(capability)] ? {
+          tenant_revision_id: source.tenant_revisions[digest(capability)]!,
+        } : {}),
+        configuration: {
+          name: connector.name,
+          base_url: connector.base_url,
+          method: binding.transport.method,
+          path: binding.transport.path,
+          auth_type: connector.auth_type,
+          auth_header: connector.auth_header,
+          auth_location: connector.auth_location,
+          timeout_seconds: connector.timeout_seconds,
+          path_parameters: { ...binding.path_parameters },
+          query_parameters: { ...binding.query_parameters },
+          body_parameters: { ...binding.body_parameters },
+          output_parameters: { ...binding.output_parameters },
+        },
+        credentials: {
+          ...(connector.auth_secret ? { secret: {
+            reference: connector.auth_secret, revision: source.revision,
+          } } : {}),
+          ...(connector.auth_username_secret ? { username: {
+            reference: connector.auth_username_secret, revision: source.revision,
+          } } : {}),
+        },
+      };
+    },
     registry(tenant, app) {
       const found = registry.get(JSON.stringify([tenant, app]));
       if (!found) return undefined;

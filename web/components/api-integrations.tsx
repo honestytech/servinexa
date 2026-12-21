@@ -472,13 +472,15 @@ export default function ApiIntegrations({
             {capability.execution.kind === "generic_operation" &&
               !editingNew && (
                 <ManagedApiAction
-                  key={`${appId}:${environment}:${key}`}
+                  key={`${appId}:${environment}:${key}:${digest(capability)}`}
                   document={document}
                   capability={capability}
                   editable={editable}
                   client={client}
                   appId={appId}
                   environment={environment}
+                  onDirtyChange={setRequestDirty}
+                  onActivityChange={setActionLocked}
                 />
               )}
             {capability.execution.kind === "http" && (

@@ -257,7 +257,11 @@ it("shows managed fields, types and requirements without opening technical detai
       onChange={change}
     />,
   );
-  expect(within(outputs).getByText("No fields.")).toBeVisible();
+  expect(
+    within(screen.getByRole("region", { name: "Outputs" })).getByText(
+      "No fields.",
+    ),
+  ).toBeVisible();
   expect(change).not.toHaveBeenCalled();
 });
 
@@ -299,6 +303,14 @@ it("opens existing mock settings only on demand and resets them when app/environ
   const configureMock = vi.fn();
   const request = vi.fn();
   const client = {
+    managedConnection: vi.fn(async () => ({
+      configuration: null,
+      active_configuration: null,
+      credentials: { secret: false, username: false },
+      editable: false,
+      revision: 0,
+      history: [],
+    })),
     templates,
     configureMock,
     request,
@@ -359,7 +371,9 @@ it("localizes managed controls and permission explanations without translating a
     within(details).getByRole("region", { name: "Sorties" }),
   ).toBeVisible();
   expect(within(details).getAllByText("Obligatoire").length).toBeGreaterThan(0);
-  expect(within(details).getByText(/Les points d’accès/)).toBeVisible();
+  expect(
+    within(details).getByText(/Les paramètres de connexion/),
+  ).toBeVisible();
   expect(within(details).getByText(/Accès en lecture seule/)).toBeVisible();
   const selected = screen.getByRole("radio", {
     checked: true,

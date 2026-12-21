@@ -10,8 +10,11 @@ import { readFileSync } from "node:fs";
 import { afterEach, expect, it, vi } from "vitest";
 import {
   digest,
+  parseCapability,
+  parseJson,
   type CapabilityVersion,
   type ExperienceDocument,
+  type ManagedConnectionChange,
   type OperationRunView,
 } from "@servinexa/contracts";
 import { createApp } from "../../apps/api/src/app.js";
@@ -19,7 +22,12 @@ import { createConfiguredHttpOperations } from "../../apps/api/src/bootstrap/con
 import { parseConnector } from "../../apps/api/src/application/connectors.js";
 import { PostgresInvocationJournal } from "../../apps/api/src/infrastructure/postgres-journal.js";
 import type { HttpOperationsConfiguration } from "../../apps/api/src/config/http-operations.js";
-import { controlSystem } from "../control/support.js";
+import { controlFor, controlSystem } from "../control/support.js";
+import { ManagedConnections } from "../../apps/api/src/application/managed-connections.js";
+import { ManagedConnectionCredentials } from "../../apps/api/src/infrastructure/managed-connection-credentials.js";
+import { approvedManagedHttpOperations } from "../../apps/api/src/bootstrap/managed-http-operations.js";
+import { ApplicationOffboarding } from "../../apps/api/src/infrastructure/application-offboarding.js";
+import { managedConnectionDocument } from "../../apps/api/src/application/managed-connections.js";
 import { CONTROL_TOKENS } from "../control/fixture-data.js";
 import { PrivateJournalValues } from "../../apps/api/src/infrastructure/private-invocation-journal.js";
 import { retainedJournalFallback } from "../../apps/api/src/infrastructure/non-retaining-journal.js";
@@ -28,6 +36,105 @@ const cleanup: (() => Promise<unknown>)[] = [];
 afterEach(async () => {
   vi.unstubAllEnvs();
   for (const close of cleanup.splice(0).reverse()) await close();
+});
+
+it("durably saves tenant connection revisions with atomic conflicts, encrypted credentials and audit history", async () => {
+  const system = await controlSystem();
+  cleanup.push(async () => { await system.app.close(); await system.pool.end(); });
+  const actor = await system.identity.verify(CONTROL_TOKENS.admin);
+  const app = await system.control.createApplication(actor, "Owned connection", "", "sandbox");
+  const document = JSON.parse(readFileSync("demos/rent-service.studio.json", "utf8")) as ExperienceDocument;
+  await system.control.saveDraft(actor, app.id, { ...document, title: "Owned", base_version: 0 });
+  const capability = (parseJson(document.capabilities) as unknown[]).map(parseCapability)
+    .find((item) => item.id === "rent.tenant.leases")!;
+  const service = new ManagedConnections(system.control, new ManagedConnectionCredentials(system.key));
+  const replacement = controlFor(system.pool, Buffer.from(system.key));
+  cleanup.push(() => replacement.app.close());
+  const restarted = new ManagedConnections(replacement.control, new ManagedConnectionCredentials(system.key));
+  const password = "owned-postgres-connection-secret";
+  const change: ManagedConnectionChange = {
+    capability_digest: digest(capability), environment: "sandbox", expected_revision: 0, registered_revision: null,
+    configuration: {
+      name: "Owned rental API", base_url: "https://example.com", method: "GET", path: "/leases",
+      auth_type: "bearer", auth_header: "Authorization", auth_location: "header", timeout_seconds: 4,
+      path_parameters: {}, query_parameters: { cursor: "cursor", page_size: "page_size" },
+      body_parameters: {}, output_parameters: { items: "/items", next_cursor: "/next_cursor", cleared_code: "/cleared_code" },
+    },
+    credentials: { secret: password },
+  };
+  const results = await Promise.allSettled([
+    service.save(actor, app.id, capability.id, capability.contract_version, change),
+    restarted.save(actor, app.id, capability.id, capability.contract_version, change),
+  ]);
+  expect(results.filter((item) => item.status === "fulfilled")).toHaveLength(1);
+  const conflict = results.find((item) => item.status === "rejected") as PromiseRejectedResult;
+  expect(conflict.reason).toMatchObject({ status: 409, code: "MANAGED_CONNECTION_CONFLICT" });
+  const reloaded = await restarted.get(actor, app.id, capability.id, capability.contract_version, digest(capability));
+  expect(reloaded).toMatchObject({ revision: 1, state: "pending_activation", credentials: { secret: true, username: false } });
+  expect(JSON.stringify(reloaded)).not.toContain(password);
+  const second = { ...change, expected_revision: reloaded.revision, configuration: { ...change.configuration, path: "/leases-v2" } };
+  delete second.credentials;
+  await restarted.save(actor, app.id, capability.id, capability.contract_version, second);
+  const records = (await system.pool.query<{ document: string }>(
+    "SELECT document FROM connect_integrations WHERE application_id=$1", [app.id],
+  )).rows;
+  expect(records).toHaveLength(2);
+  expect(JSON.stringify(records)).not.toContain(password);
+  const audit = await system.control.collection(actor, app.id, "audit", 0, 100);
+  expect(audit.items.filter((item) => item.action === "connection.revision.saved")).toHaveLength(2);
+  expect((await system.control.collection(actor, app.id, "versions", 0, 10)).total).toBe(0);
+  expect((await system.control.collection(actor, app.id, "bindings", 0, 10)).total).toBe(0);
+  const clock = () => Math.floor(Date.now() / 1000);
+  const publicKey = generateKeyPairSync("ed25519").publicKey.export({ type: "spki", format: "pem" }).toString();
+  const configuration: HttpOperationsConfiguration = {
+    schema_version: 1, secret_references: [],
+    managed_revisions: [{ tenant_id: actor.tenant_id!, application_id: app.id, integration_id: reloaded.history[0]!.id }],
+    connections: [{
+      tenant_id: actor.tenant_id!, application_id: app.id, revision: app.id + ".approved1", permission: "owned.read",
+      approved_at: clock() - 1, expires_at: clock() + 3600,
+      capabilities: [capability],
+      bindings: [{
+        tenant_id: actor.tenant_id!, capability_id: capability.id, version: capability.contract_version,
+        integration_revision: app.id + ".approved1", capability_digest: digest(capability),
+        connector: parseConnector({ name: "Approved", base_url: "https://example.com", auth_type: "none" }),
+        transport: { method: "GET", path: "/previous" },
+        egress: { origin: "https://example.com", addresses: ["93.184.216.34"] },
+        success_contract: "The owned provider returns the reviewed rental contract",
+        query_parameters: change.configuration.query_parameters,
+        output_parameters: change.configuration.output_parameters,
+      }],
+      admission: {
+        tenant_id: actor.tenant_id!, application_id: app.id, permission: "owned.read",
+        admission_issuer: "https://owned-admission.invalid", admission_audience: "owned-status",
+        admission_public_key_environment: "OWNED_PUBLIC_KEY", subject_key_environment: "OWNED_MAPPING_KEY",
+        channels: ["ussd"], subject_prefix: "servinexa.subject.v1", subject_namespace: ["owned"], claim_bindings: {},
+      },
+    }],
+  };
+  const installed = createConfiguredHttpOperations({
+    control: system.control, journal: new PostgresInvocationJournal(system.pool), key: system.key, clock,
+    configuration, environment: { OWNED_PUBLIC_KEY: publicKey, OWNED_MAPPING_KEY: randomBytes(32).toString("hex") },
+    managed: await approvedManagedHttpOperations(system.control, configuration),
+  });
+  expect((await installed.policy({ ...actor, development: false }, app.id)).enabled).toBe(true);
+  const installedService = new ManagedConnections(system.control, new ManagedConnectionCredentials(system.key), installed.connectionConfiguration);
+  const installedView = await installedService.get(actor, app.id, capability.id, capability.contract_version, digest(capability));
+  expect(installedView.state).toBe("pending_activation");
+  expect(installedView.active_configuration!.path).toBe("/leases");
+  expect(installedView.configuration!.path).toBe("/leases-v2");
+  expect(JSON.stringify(installedView)).not.toContain(password);
+  const offboarding = new ApplicationOffboarding(system.pool, system.control, clock, async () => {});
+  const offboarded = await offboarding.offboard(actor, app.id, {
+    confirmation_name: app.name, reason: "Owned acceptance fixture completed", revoke_credentials: true,
+  });
+  expect(offboarded.offboarding!.credentials_revoked_at).not.toBeNull();
+  await system.control.workspace(actor, app.id, (workspace) => {
+    expect(workspace.integrations.every((record) =>
+      Object.keys(managedConnectionDocument(record).credentials).length === 0,
+    )).toBe(true);
+    expect(workspace.integrations).toHaveLength(2);
+  });
+  await expect(approvedManagedHttpOperations(system.control, configuration)).rejects.toThrow("MANAGED_CONNECTION_APPROVAL_INVALID");
 });
 
 it.each(["production", "development"])(

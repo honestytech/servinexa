@@ -5,6 +5,7 @@ import { VerifiedOperationAdmissions } from "../infrastructure/verified-operatio
 import { httpOperationsConfiguration } from "../config/http-operations.js";
 import type { HttpOperationsConfiguration } from "../config/http-operations.js";
 import { createHttpOperationRuns } from "./http-operations.js";
+import type { ApprovedManagedHttpOperations } from "./managed-http-operations.js";
 
 export function createConfiguredHttpOperations(
   options: Pick<
@@ -13,14 +14,26 @@ export function createConfiguredHttpOperations(
   > & {
     configuration: HttpOperationsConfiguration;
     environment?: NodeJS.ProcessEnv;
+    managed?: ApprovedManagedHttpOperations;
   },
 ) {
   const configuration = httpOperationsConfiguration(options.configuration);
   const environment = options.environment ?? process.env;
-  const secrets = new EnvironmentSecrets(
+  const environmentSecrets = new EnvironmentSecrets(
     configuration.secret_references,
     environment,
   );
+  const secrets = {
+    resolve(tenant: string, revision: string, reference: string) {
+      if (options.managed) {
+        try { return options.managed.secrets.resolve(tenant, revision, reference); }
+        catch { /* Environment-backed references retain their existing scope. */ }
+      }
+      return environmentSecrets.resolve(tenant, revision, reference);
+    },
+  };
+  if (configuration.managed_revisions?.length && !options.managed)
+    throw new ControlRejected(422, "MANAGED_CONNECTION_APPROVAL_REQUIRED");
   const admission = new Map(
     configuration.connections.map((connection) => [
       JSON.stringify([connection.tenant_id, connection.application_id]),
@@ -41,7 +54,16 @@ export function createConfiguredHttpOperations(
   ];
   return createHttpOperationRuns({
     ...options,
-    connections: configuration.connections,
+    connections: configuration.connections.map((connection) => {
+      const scope = JSON.stringify([connection.tenant_id, connection.application_id]);
+      return {
+        ...connection,
+        bindings: options.managed?.bindings.get(scope) ?? connection.bindings,
+        ...(options.managed?.revisions.get(scope) ? {
+          tenant_revisions: options.managed.revisions.get(scope)!,
+        } : {}),
+      };
+    }),
     secrets,
     admission(proof, scope) {
       const verifier = admission.get(
@@ -52,7 +74,7 @@ export function createConfiguredHttpOperations(
       return verifier.verify(proof, scope);
     },
     isCredential: (value) =>
-      secretNames.some(
+      options.managed?.isCredential(value) === true || secretNames.some(
         (name) =>
           !!environment[name] &&
           environment[name]!.length >= 8 &&

@@ -34,6 +34,8 @@ import {
   type OperationRunRequest,
   type OperationRunPolicy,
   type OperationRunView,
+  type ManagedConnectionView,
+  type ManagedConnectionChange,
 } from "@servinexa/contracts";
 import { ApiError } from "./api.js";
 import type { ScopedControlIdentity } from "./scoped-production.js";
@@ -261,6 +263,18 @@ export class ControlClient {
   }
   identity() {
     return this.request<ScopedControlIdentity>("/platform/me");
+  }
+  managedConnection(app: string, capability: string, version: string, capabilityDigest: string, signal?: AbortSignal) {
+    return this.request<ManagedConnectionView>(
+      `${API_PATHS.control}/connect/apps/${encodeURIComponent(app)}/managed-actions/${encodeURIComponent(capability)}/${encodeURIComponent(version)}/connection?digest=${encodeURIComponent(capabilityDigest)}`,
+      undefined, "GET", signal,
+    );
+  }
+  saveManagedConnection(app: string, capability: string, version: string, change: ManagedConnectionChange) {
+    return this.request<ManagedConnectionView>(
+      `${API_PATHS.control}/connect/apps/${encodeURIComponent(app)}/managed-actions/${encodeURIComponent(capability)}/${encodeURIComponent(version)}/connection`,
+      change, "PUT",
+    );
   }
   operationPolicy(appId: string) {
     return this.request<OperationRunPolicy>(

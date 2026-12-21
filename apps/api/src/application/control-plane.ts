@@ -206,11 +206,20 @@ export class ControlPlane {
       throw new ControlRejected(404, "NOT_FOUND");
     return this.options.repository.integrationReferences(tenant, appId, ids);
   }
-  collection<K extends ControlCollection>(
+  async collection<K extends ControlCollection>(
     actor: ControlIdentity, appId: string, kind: K, offset: number, limit: number,
     options?: {cursor?: string; summary?: boolean},
   ) {
-    return this.options.repository.collection(requireRole(actor), appId, kind, offset, limit, options);
+    const result = await this.options.repository.collection(requireRole(actor), appId, kind, offset, limit, options);
+    if (kind !== "integrations") return result;
+    return {
+      ...result,
+      items: result.items.map((record) =>
+        "mode" in record && record.mode === "managed"
+          ? { ...record, configuration: "{}" }
+          : record,
+      ),
+    };
   }
   workspace<T>(
     actor: ControlIdentity,

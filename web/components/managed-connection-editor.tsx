@@ -1,0 +1,501 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { ApiError, type ControlClient } from "@servinexa/api-client";
+import {
+  canonicalJson,
+  digest,
+  type CapabilityVersion,
+  type ManagedConnectionSettings,
+  type ManagedConnectionView,
+} from "@servinexa/contracts";
+import { useLocale } from "../lib/i18n";
+import { Badge, Button, Input, Label, MessageBar, Select } from "./ui";
+import TechnicalDetails from "./technical-details";
+import ManagedConnectionFields, {
+  mappingKeys,
+  mappingRows,
+  type MappingRows,
+} from "./managed-connection-fields";
+
+const empty: ManagedConnectionSettings = {
+  name: "",
+  base_url: "",
+  method: "POST",
+  path: "",
+  auth_type: "none",
+  auth_header: "",
+  auth_location: "header",
+  timeout_seconds: 5,
+  path_parameters: {},
+  query_parameters: {},
+  body_parameters: {},
+  output_parameters: {},
+};
+const errors: Record<string, string> = {
+  MANAGED_CONNECTION_CONFLICT:
+    "This connection changed elsewhere. Your edits are preserved. Discard and reload before saving again.",
+  MANAGED_CONNECTION_BASE_CHANGED:
+    "The registered binding changed. Your edits are preserved. Discard and reload before saving again.",
+  MANAGED_CONNECTION_CAPABILITY_NOT_SAVED:
+    "Save this action in the flow draft before configuring its connection.",
+  MANAGED_CONNECTION_VERSION_REQUIRED:
+    "Save this action contract version before configuring its connection.",
+  MANAGED_CONNECTION_CREDENTIAL_REQUIRED:
+    "Provide the credentials required by this authentication method.",
+  INVALID_MANAGED_CONNECTION:
+    "Check the connection settings and field mappings.",
+  MANAGED_CONNECTION_HISTORY_LIMIT:
+    "The connection revision limit has been reached. Contact your operator.",
+};
+
+export default function ManagedConnectionEditor({
+  client,
+  appId,
+  capability,
+  editable,
+  onDirtyChange,
+  onActivityChange,
+}: {
+  client: ControlClient;
+  appId: string;
+  capability: CapabilityVersion;
+  editable: boolean;
+  onDirtyChange?: (dirty: boolean) => void;
+  onActivityChange?: (pending: boolean) => void;
+}) {
+  const { t, date, number } = useLocale();
+  const capabilityDigest = digest(capability);
+  const [view, setView] = useState<ManagedConnectionView>();
+  const [settings, setSettings] = useState(empty);
+  const [rows, setRows] = useState<MappingRows>(() => mappingRows(empty));
+  const [secret, setSecret] = useState("");
+  const [username, setUsername] = useState("");
+  const [dirty, setDirty] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [notice, setNotice] = useState("");
+  const [error, setError] = useState("");
+  const [reload, setReload] = useState(0);
+  const alive = useRef(false);
+  const saving = useRef(false);
+  const generation = useRef(0);
+  const accept = (next: ManagedConnectionView) => {
+    setView(next);
+    setSettings(next.configuration ?? empty);
+    setRows(mappingRows(next.configuration ?? empty));
+    setSecret("");
+    setUsername("");
+    setDirty(false);
+  };
+  useEffect(() => {
+    const controller = new AbortController();
+    alive.current = true;
+    generation.current++;
+    setView(undefined);
+    setSecret("");
+    setUsername("");
+    setDirty(false);
+    setError("");
+    setNotice("");
+    setPending(true);
+    void client
+      .managedConnection(
+        appId,
+        capability.id,
+        capability.contract_version,
+        capabilityDigest,
+        controller.signal,
+      )
+      .then((next) => {
+        if (!controller.signal.aborted) accept(next);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted)
+          setError("Connection settings could not be loaded.");
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setPending(false);
+      });
+    return () => {
+      alive.current = false;
+      controller.abort();
+    };
+  }, [
+    client,
+    appId,
+    capability.id,
+    capability.contract_version,
+    capabilityDigest,
+    reload,
+  ]);
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+  }, [dirty, onDirtyChange]);
+  useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
+  useEffect(() => {
+    onActivityChange?.(pending);
+  }, [pending, onActivityChange]);
+  useEffect(() => () => onActivityChange?.(false), [onActivityChange]);
+  const canEdit = editable && !!view?.editable;
+  const change = <K extends keyof ManagedConnectionSettings>(
+    key: K,
+    value: ManagedConnectionSettings[K],
+  ) => {
+    setSettings((current) => ({ ...current, [key]: value }));
+    setDirty(true);
+    setNotice("");
+  };
+  return (
+    <section
+      className="managed-connection-editor"
+      aria-label={t("Managed connection")}
+    >
+      <p>
+        {t(
+          "Saving creates a pending revision only. It never tests, executes, publishes or activates this action. Activation requires separate protected approval. Binding status is not verified here.",
+        )}
+      </p>
+      {error && <MessageBar intent="error">{t(error)}</MessageBar>}
+      {notice && (
+        <MessageBar role="status" intent="success">
+          {t(notice)}
+        </MessageBar>
+      )}
+      {pending && (
+        <p role="status">{t("Loading or saving connection settings…")}</p>
+      )}
+      {!pending && (
+        <Button type="button" onClick={() => setReload((value) => value + 1)}>
+          {t(dirty ? "Discard changes and reload" : "Reload connection")}
+        </Button>
+      )}
+      {view && (
+        <>
+          {!canEdit && (
+            <MessageBar intent="info">
+              {t(
+                "Connection settings are read-only. Developer permission is required.",
+              )}
+            </MessageBar>
+          )}
+          <section aria-label={t("Active connection")}>
+            <h4>{t("Active connection")}</h4>
+            <Badge>
+              {t(
+                view.active_configuration
+                  ? "Registered · not verified"
+                  : "Not configured",
+              )}
+            </Badge>
+            {view.active_configuration && (
+              <>
+                <p className="managed-connection-endpoint">
+                  {view.active_configuration.method}{" "}
+                  {view.active_configuration.base_url}
+                  {view.active_configuration.path}
+                </p>
+                <details>
+                  <summary>{t("Active configuration details")}</summary>
+                  <pre>{canonicalJson(view.active_configuration, false)}</pre>
+                </details>
+              </>
+            )}
+          </section>
+          <form
+            onSubmit={async (event) => {
+              event.preventDefault();
+              if (!canEdit || pending || saving.current || !dirty) return;
+              const invalid = mappingKeys.some((key) => {
+                const names = rows[key].map(([name]) => name);
+                return (
+                  rows[key].some(
+                    ([name, value]) => !name.trim() || !value.trim(),
+                  ) || new Set(names).size !== names.length
+                );
+              });
+              if (invalid) {
+                setError(
+                  "Field mappings require unique, non-empty names and values.",
+                );
+                return;
+              }
+              saving.current = true;
+              const savingGeneration = generation.current;
+              setPending(true);
+              setError("");
+              setNotice("");
+              try {
+                const configuration = {
+                  ...settings,
+                  ...Object.fromEntries(
+                    mappingKeys.map((key) => [
+                      key,
+                      Object.fromEntries(rows[key]),
+                    ]),
+                  ),
+                };
+                const next = await client.saveManagedConnection(
+                  appId,
+                  capability.id,
+                  capability.contract_version,
+                  {
+                    capability_digest: capabilityDigest,
+                    environment: view.environment,
+                    expected_revision: view.revision,
+                    registered_revision: view.registered_revision,
+                    configuration,
+                    ...(secret || username
+                      ? {
+                          credentials: {
+                            ...(secret ? { secret } : {}),
+                            ...(username ? { username } : {}),
+                          },
+                        }
+                      : {}),
+                  },
+                );
+                if (!alive.current || generation.current !== savingGeneration)
+                  return;
+                accept(next);
+                setNotice("Connection revision saved; pending activation.");
+              } catch (reason) {
+                if (alive.current && generation.current === savingGeneration)
+                  setError(
+                    reason instanceof ApiError
+                      ? (errors[reason.message] ??
+                          "Connection could not be saved. Your edits are preserved.")
+                      : "Connection could not be saved. Your edits are preserved.",
+                  );
+              } finally {
+                saving.current = false;
+                if (alive.current && generation.current === savingGeneration)
+                  setPending(false);
+              }
+            }}
+          >
+            <h4>{t("Saved connection")}</h4>
+            <Badge>
+              {t(
+                view.configuration
+                  ? view.state === "pending_activation"
+                    ? "Pending activation"
+                    : "Registered · not verified"
+                  : "Not configured",
+              )}
+            </Badge>
+            {dirty && <Badge>{t("Unsaved changes")}</Badge>}
+            <fieldset disabled={!canEdit || pending}>
+              <legend>{t("Connection settings")}</legend>
+              <div className="managed-connection-grid">
+                <Label>
+                  {t("Connection name")}
+                  <Input
+                    value={settings.name}
+                    required
+                    onChange={(event) => change("name", event.target.value)}
+                  />
+                </Label>
+                <Label>
+                  {t("Base URL")}
+                  <Input
+                    type="url"
+                    value={settings.base_url}
+                    required
+                    onChange={(event) => change("base_url", event.target.value)}
+                  />
+                </Label>
+                <Label>
+                  {t("HTTP method")}
+                  <Select
+                    value={settings.method}
+                    onChange={(event) =>
+                      change(
+                        "method",
+                        event.target
+                          .value as ManagedConnectionSettings["method"],
+                      )
+                    }
+                  >
+                    {[
+                      "GET",
+                      "POST",
+                      "PUT",
+                      "PATCH",
+                      "DELETE",
+                      "HEAD",
+                      "OPTIONS",
+                    ].map((method) => (
+                      <option key={method}>{method}</option>
+                    ))}
+                  </Select>
+                </Label>
+                <Label>
+                  {t("Request path")}
+                  <Input
+                    value={settings.path}
+                    required
+                    onChange={(event) => change("path", event.target.value)}
+                  />
+                </Label>
+                <Label>
+                  {t("Timeout (seconds)")}
+                  <Input
+                    type="number"
+                    min={0.001}
+                    max={5}
+                    step="any"
+                    value={settings.timeout_seconds}
+                    required
+                    onChange={(event) =>
+                      change("timeout_seconds", Number(event.target.value))
+                    }
+                  />
+                </Label>
+                <Label>
+                  {t("Authentication")}
+                  <Select
+                    value={settings.auth_type}
+                    onChange={(event) => {
+                      change(
+                        "auth_type",
+                        event.target
+                          .value as ManagedConnectionSettings["auth_type"],
+                      );
+                      setSecret("");
+                      setUsername("");
+                    }}
+                  >
+                    <option value="none">{t("None")}</option>
+                    <option value="header">{t("Header")}</option>
+                    <option value="bearer">{t("Bearer token")}</option>
+                    <option value="basic">{t("Basic authentication")}</option>
+                    <option value="api_key">{t("API key")}</option>
+                  </Select>
+                </Label>
+                {(settings.auth_type === "header" ||
+                  settings.auth_type === "api_key") && (
+                  <Label>
+                    {t("Authentication field name")}
+                    <Input
+                      value={settings.auth_header}
+                      required
+                      onChange={(event) =>
+                        change("auth_header", event.target.value)
+                      }
+                    />
+                  </Label>
+                )}
+                {settings.auth_type === "api_key" && (
+                  <Label>
+                    {t("Authentication location")}
+                    <Select
+                      value={settings.auth_location}
+                      onChange={(event) =>
+                        change(
+                          "auth_location",
+                          event.target
+                            .value as ManagedConnectionSettings["auth_location"],
+                        )
+                      }
+                    >
+                      <option value="header">{t("Header")}</option>
+                      <option value="query">{t("Query")}</option>
+                    </Select>
+                  </Label>
+                )}
+                {settings.auth_type !== "none" && (
+                  <Label>
+                    {t("Replacement secret")}
+                    <Input
+                      type="password"
+                      autoComplete="new-password"
+                      value={secret}
+                      onChange={(event) => {
+                        setSecret(event.target.value);
+                        setDirty(true);
+                      }}
+                    />
+                  </Label>
+                )}
+                {settings.auth_type === "basic" && (
+                  <Label>
+                    {t("Replacement username")}
+                    <Input
+                      type="password"
+                      autoComplete="new-password"
+                      value={username}
+                      onChange={(event) => {
+                        setUsername(event.target.value);
+                        setDirty(true);
+                      }}
+                    />
+                  </Label>
+                )}
+              </div>
+              <p>
+                {t(
+                  "Credentials are write-only. Leave blank to retain existing credentials; values are never returned.",
+                )}
+              </p>
+              <p>
+                {t(
+                  view.credentials.secret
+                    ? "Secret stored"
+                    : "No secret stored",
+                )}{" "}
+                ·{" "}
+                {t(
+                  view.credentials.username
+                    ? "Username stored"
+                    : "No username stored",
+                )}
+              </p>
+              <p>
+                {t(
+                  "Path, query and body values name contract input fields. Output names are contract output fields; output values are JSON pointers such as /data/result. Empty mappings send no fields.",
+                )}
+              </p>
+              <ManagedConnectionFields
+                rows={rows}
+                onChange={(next) => {
+                  setRows(next);
+                  setDirty(true);
+                  setNotice("");
+                }}
+              />
+              <Button type="submit" className="primary" disabled={!dirty}>
+                {t("Save connection revision")}
+              </Button>
+            </fieldset>
+          </form>
+          <section aria-label={t("Recent connection revisions")}>
+            <h4>{t("Recent connection revisions")}</h4>
+            <p>{t("Saved revision {0}", { 0: number(view.revision) })}</p>
+            {view.history.length ? (
+              <ul>
+                {view.history.map((item) => (
+                  <li key={item.id}>
+                    {t("Revision {0} · {1} · {2}", {
+                      0: number(item.revision),
+                      1: date(item.created_at),
+                      2: item.created_by,
+                    })}
+                    <TechnicalDetails
+                      id={item.id}
+                      label={t("Revision ID")}
+                      name={t("Connection revision {0}", {
+                        0: number(item.revision),
+                      })}
+                    />
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p>{t("No saved revisions.")}</p>
+            )}
+          </section>
+        </>
+      )}
+    </section>
+  );
+}

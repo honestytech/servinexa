@@ -12,6 +12,7 @@ import { integrationLabel } from "../lib/menu";
 import { Badge, Button, MessageBar } from "./ui";
 import RuntimePhone from "./runtime-phone";
 import TechnicalDetails from "./technical-details";
+import ManagedConnectionEditor from "./managed-connection-editor";
 
 function ContractFields({
   title,
@@ -64,6 +65,8 @@ export default function ManagedApiAction({
   client,
   appId,
   environment,
+  onDirtyChange,
+  onActivityChange,
 }: {
   document: ExperienceDocument;
   capability: CapabilityVersion;
@@ -71,6 +74,8 @@ export default function ManagedApiAction({
   client?: ControlClient;
   appId?: string;
   environment?: "sandbox" | "production";
+  onDirtyChange?: (dirty: boolean) => void;
+  onActivityChange?: (pending: boolean) => void;
 }) {
   const { t } = useLocale();
   const [mocksOpen, setMocksOpen] = useState(false);
@@ -84,12 +89,22 @@ export default function ManagedApiAction({
         <ContractFields title={t("Inputs")} schema={capability.inputs} />
         <ContractFields title={t("Outputs")} schema={capability.outputs} />
       </div>
-      <Badge>{t("Deployment-managed")}</Badge>
-      <p className="api-managed-explanation">
-        {t(
-          "Endpoints, credentials and bindings are managed by your deployment operator, not in Studio. Binding status is not verified here.",
-        )}
-      </p>
+      {client && appId ? (
+        <ManagedConnectionEditor
+          client={client}
+          appId={appId}
+          capability={capability}
+          editable={editable}
+          onDirtyChange={onDirtyChange}
+          onActivityChange={onActivityChange}
+        />
+      ) : (
+        <p>
+          {t(
+            "Connection settings require a connected workspace. Binding status is not verified here.",
+          )}
+        </p>
+      )}
       {!editable && (
         <MessageBar intent="info">
           {t(

@@ -23,6 +23,7 @@ import {
 import { createLegacyRentTenantOperationRuns } from "./legacy.js";
 import { createRentTenantOperationRuns } from "./bootstrap.js";
 import type { HttpIntegration } from "../../infrastructure/http-capabilities.js";
+import type { ManagedConnectionRegistration } from "../../application/managed-connections.js";
 
 export async function reserveLocalRentEnrollment(
   control: ControlPlane,
@@ -213,6 +214,14 @@ export class LocalRentTenantIntegration {
         verified_channel_admission_required: true,
         automatic_execution: false,
       };
+    }
+  }
+  connectionConfiguration(tenant: string, app: string, capability: string, version: string): ManagedConnectionRegistration | undefined {
+    if (app !== this.options.applicationId) return undefined;
+    try {
+      return this.#load().operations.connectionConfiguration?.(tenant, app, capability, version);
+    } catch {
+      return undefined;
     }
   }
   proof(

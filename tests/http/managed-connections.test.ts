@@ -1,0 +1,524 @@
+import { randomBytes } from "node:crypto";
+import { afterEach, expect, it, vi } from "vitest";
+import {
+  canonicalJson,
+  digest,
+  parseCapability,
+  type ControlIdentity,
+  type ManagedConnectionChange,
+  type ManagedConnectionView,
+  type Page,
+} from "@servinexa/contracts";
+import { createApp } from "../../apps/api/src/app.js";
+import {
+  ControlPlane,
+  ControlRejected,
+  type ControlCollection,
+  type ControlRepository,
+  type Workspace,
+} from "../../apps/api/src/application/control-plane.js";
+import { managedConnectionDocument } from "../../apps/api/src/application/managed-connections.js";
+import { ManagedConnectionCredentials } from "../../apps/api/src/infrastructure/managed-connection-credentials.js";
+import { approvedManagedHttpOperations } from "../../apps/api/src/bootstrap/managed-http-operations.js";
+import type { HttpOperationsConfiguration } from "../../apps/api/src/config/http-operations.js";
+import { parseConnector } from "../../apps/api/src/application/connectors.js";
+import type { HttpOperationConnection } from "../../apps/api/src/bootstrap/http-operations.js";
+
+const closes: (() => Promise<unknown>)[] = [];
+afterEach(async () => {
+  vi.restoreAllMocks();
+  for (const close of closes.splice(0)) await close();
+});
+const capability = parseCapability({
+  id: "fixture.status",
+  contract_version: "1.0",
+  inputs: {
+    type: "object",
+    properties: { identifier: { type: "string", maxLength: 64 } },
+    required: ["identifier"],
+    additionalProperties: false,
+  },
+  outputs: {
+    type: "object",
+    properties: { state: { type: "string", maxLength: 32 } },
+    required: ["state"],
+    additionalProperties: false,
+  },
+  execution: {
+    kind: "generic_operation",
+    operation_id: "fixture.status",
+    operation_version: "1.0",
+  },
+  policy: { effect: "read", risk: "R0", confirmation_required: false },
+});
+const id = "a".repeat(32);
+const route = `/api/v1/control/connect/apps/${id}/managed-actions/fixture.status/1.0/connection`;
+const fingerprint = digest(capability);
+const url = route + "?digest=" + fingerprint;
+const secret = "owned-provider-credential-000001";
+const settings = (): ManagedConnectionChange => ({
+  capability_digest: fingerprint,
+  environment: "sandbox",
+  expected_revision: 0,
+  registered_revision: null,
+  configuration: {
+    name: "Owned status",
+    base_url: "https://example.com",
+    method: "GET",
+    path: "/status",
+    auth_type: "bearer",
+    auth_header: "Authorization",
+    auth_location: "header",
+    timeout_seconds: 4,
+    path_parameters: {},
+    query_parameters: { identifier: "identifier" },
+    body_parameters: {},
+    output_parameters: { state: "/state" },
+  },
+  credentials: { secret },
+});
+function setup() {
+  const key = randomBytes(32);
+  const actor: ControlIdentity = {
+    actor_id: "developer",
+    tenant_id: "owned",
+    role: "admin",
+    development: true,
+    production_allowed: false,
+  };
+  const workspace: Workspace = {
+    app: {
+      id,
+      tenant_id: "owned",
+      name: "Owned",
+      description: "",
+      status: "active",
+      version: 0,
+      created_at: 1,
+      environment: "sandbox",
+    },
+    drafts: [
+      {
+        id: "b".repeat(32),
+        title: "Owned",
+        base_version: 0,
+        revision: 1,
+        status: "draft",
+        created_at: 1,
+        definition: "{}",
+        capabilities: canonicalJson([capability], false),
+        canvas: { positions: {}, names: {} },
+      },
+    ],
+    versions: [],
+    integrations: [],
+    bindings: [],
+    simulations: [],
+    audit: [],
+  };
+  const repository: ControlRepository = {
+    async collection<K extends ControlCollection>(
+      _tenant: string,
+      _app: string,
+      kind: K,
+      offset: number,
+      limit: number,
+    ) {
+      return {
+        items: workspace[kind].slice(offset, offset + limit),
+        offset,
+        limit,
+        total: workspace[kind].length,
+      } as Page<Workspace[K][number]>;
+    },
+    application: async (tenant, app) =>
+      tenant === "owned" && app === id ? workspace.app : undefined,
+    applications: async () => [workspace.app],
+    integrationReferences: async () => [],
+    sandboxUsage: async () => null,
+    createApplication: async () => {},
+    tenants: async () => [],
+    createTenant: async () => {},
+    async workspace(tenant, app, work) {
+      if (tenant !== "owned" || app !== id)
+        throw new ControlRejected(404, "NOT_FOUND");
+      return work(workspace);
+    },
+  };
+  const control = new ControlPlane({
+    repository,
+    validationKey: key,
+    templates: [],
+    clock: () => 2000000000,
+    newId: () => randomBytes(16).toString("hex"),
+    identity: {
+      development: true,
+      isCredential: (value) => value === "studio-credential",
+      async verify(token) {
+        if (
+          !["admin", "viewer", "editor", "other", "operator"].includes(
+            String(token),
+          )
+        )
+          throw new ControlRejected(403, "FORBIDDEN");
+        return {
+          ...actor,
+          role:
+            token === "viewer" || token === "editor" || token === "operator"
+              ? token
+              : "admin",
+          tenant_id: token === "other" ? "another" : "owned",
+        };
+      },
+    },
+    integrations: {
+      validate() {
+        throw new Error("No HTTP conversion");
+      },
+    },
+    runtime: {
+      async run() {
+        throw new Error("No execution");
+      },
+    },
+  });
+  const app = createApp(control);
+  closes.push(() => app.close());
+  const request = (
+    method: "GET" | "PUT",
+    payload?: ManagedConnectionChange,
+    token = "admin",
+  ) =>
+    app.inject({
+      method,
+      url: method === "GET" ? url : route,
+      headers: { authorization: "Bearer " + token },
+      ...(payload ? { payload } : {}),
+    });
+  return { app, control, workspace, key, request, actor };
+}
+
+it("creates immutable tenant revisions, retains write-only credentials, and redacts every collection response", async () => {
+  const s = setup();
+  const fetch = vi
+    .spyOn(globalThis, "fetch")
+    .mockRejectedValue(new Error("No provider requests"));
+  const initial = await s.request("GET");
+  expect(initial.statusCode).toBe(200);
+  expect(initial.json()).toMatchObject({
+    state: "unconfigured",
+    revision: 0,
+    configuration: null,
+  });
+  const first = await s.request("PUT", settings());
+  expect(first.statusCode).toBe(201);
+  expect(first.json()).toMatchObject({
+    state: "pending_activation",
+    revision: 1,
+    registered_revision: null,
+    credentials: { secret: true, username: false },
+  });
+  expect(first.body).not.toContain(secret);
+  const prior = structuredClone(s.workspace.integrations[0]!);
+  const document = managedConnectionDocument(prior);
+  expect(prior.configuration).not.toContain(secret);
+  const cipher = new ManagedConnectionCredentials(s.key);
+  expect(
+    cipher.open(
+      "owned",
+      id,
+      "sandbox",
+      prior.id,
+      "secret",
+      (document.credentials.secret as { sealed: string }).sealed,
+    ),
+  ).toBe(secret);
+  const change = settings();
+  change.expected_revision = 1;
+  change.configuration.path = "/status-v2";
+  delete change.credentials;
+  expect((await s.request("PUT", change)).statusCode).toBe(201);
+  expect(s.workspace.integrations[1]).toEqual(prior);
+  const current = s.workspace.integrations[0]!;
+  expect(
+    cipher.open(
+      "owned",
+      id,
+      "sandbox",
+      current.id,
+      "secret",
+      (
+        managedConnectionDocument(current).credentials.secret as {
+          sealed: string;
+        }
+      ).sealed,
+    ),
+  ).toBe(secret);
+  const collection = await s.app.inject({
+    url: `/api/v1/control/connect/apps/${id}/integrations`,
+    headers: { authorization: "Bearer admin" },
+  });
+  expect(collection.statusCode).toBe(200);
+  expect(
+    collection
+      .json()
+      .items.every(
+        (item: { configuration: string }) => item.configuration === "{}",
+      ),
+  ).toBe(true);
+  expect(collection.body).not.toContain("sealed");
+  expect(s.workspace.audit.map((item) => item.action)).toEqual([
+    "connection.revision.saved",
+    "connection.revision.saved",
+  ]);
+  expect(s.workspace.drafts[0]!.revision).toBe(1);
+  expect(s.workspace.versions).toEqual([]);
+  expect(s.workspace.bindings).toEqual([]);
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it.each(["viewer", "editor", "operator", "other"])(
+  "rejects unauthorized writes for %s without creating revisions",
+  async (token) => {
+    const s = setup();
+    expect((await s.request("PUT", settings(), token)).statusCode).toBe(
+      token === "other" ? 404 : 403,
+    );
+    expect(s.workspace.integrations).toEqual([]);
+    expect((await s.request("GET", undefined, token)).statusCode).toBe(
+      token === "other" ? 404 : token === "operator" ? 403 : 200,
+    );
+  },
+);
+
+it("rejects stale saves, environment changes, unowned contracts and authority fields", async () => {
+  const s = setup();
+  expect((await s.request("PUT", settings())).statusCode).toBe(201);
+  const stale = await s.request("PUT", settings());
+  expect(stale.statusCode).toBe(409);
+  expect(stale.json().error).toBe("MANAGED_CONNECTION_CONFLICT");
+  const mismatch = {
+    ...settings(),
+    expected_revision: 1,
+    environment: "production" as const,
+  };
+  expect((await s.request("PUT", mismatch)).statusCode).toBe(409);
+  expect(
+    (
+      await s.request("PUT", {
+        ...settings(),
+        capability_digest: "0".repeat(64),
+      })
+    ).statusCode,
+  ).toBe(409);
+  const authority = await s.app.inject({
+    method: "PUT",
+    url: route,
+    headers: { authorization: "Bearer admin" },
+    payload: { ...settings(), expected_revision: 1, approved: true },
+  });
+  expect(authority.statusCode).toBe(422);
+  expect(s.workspace.integrations).toHaveLength(1);
+});
+
+it.each([
+  (change: ManagedConnectionChange) => {
+    change.configuration.base_url = "https://user:password@example.com";
+  },
+  (change: ManagedConnectionChange) => {
+    change.configuration.base_url = "http://example.com";
+  },
+  (change: ManagedConnectionChange) => {
+    change.configuration.query_parameters = { field: "not-an-input" };
+  },
+  (change: ManagedConnectionChange) => {
+    change.configuration.output_parameters = { invented: "/state" };
+  },
+  (change: ManagedConnectionChange) => {
+    change.configuration.path = "//different.example/path";
+  },
+  (change: ManagedConnectionChange) => {
+    change.configuration.path = "/items/{id}";
+  },
+  (change: ManagedConnectionChange) => {
+    delete change.credentials;
+  },
+])(
+  "rejects invalid endpoints, mappings and missing credentials",
+  async (mutate) => {
+    const s = setup(),
+      change = settings();
+    mutate(change);
+    expect((await s.request("PUT", change)).statusCode).toBe(422);
+    expect(s.workspace.integrations).toEqual([]);
+  },
+);
+
+it("preserves short basic usernames without revealing or accepting cross-scope credentials", async () => {
+  const s = setup(),
+    change = settings();
+  change.configuration.auth_type = "basic";
+  change.credentials = { secret: "x", username: "u" };
+  const result = await s.request("PUT", change);
+  expect(result.statusCode).toBe(201);
+  const record = s.workspace.integrations[0]!;
+  const sealed = (
+    managedConnectionDocument(record).credentials.username as { sealed: string }
+  ).sealed;
+  const cipher = new ManagedConnectionCredentials(s.key);
+  expect(
+    cipher.open("owned", id, "sandbox", record.id, "username", sealed),
+  ).toBe("u");
+  expect(() =>
+    cipher.open("another", id, "sandbox", record.id, "username", sealed),
+  ).toThrow();
+  expect(() =>
+    cipher.open("owned", id, "production", record.id, "username", sealed),
+  ).toThrow();
+  expect(() =>
+    cipher.open("owned", id, "sandbox", record.id, "secret", sealed),
+  ).toThrow();
+});
+
+it("round-trips bounded fractional timeouts without changing authored contracts", async () => {
+  const s = setup(),
+    change = settings();
+  change.configuration.timeout_seconds = 0.25;
+  expect((await s.request("PUT", change)).statusCode).toBe(201);
+  const result = await s.request("GET");
+  expect(result.statusCode).toBe(200);
+  expect(result.json().configuration.timeout_seconds).toBe(0.25);
+  expect(s.workspace.integrations[0]!.capability).toBe(
+    canonicalJson(capability, false),
+  );
+});
+
+it("rejects disclosure of retained and historical credentials through public settings", async () => {
+  const s = setup();
+  expect((await s.request("PUT", settings())).statusCode).toBe(201);
+  const leaked = settings();
+  leaked.expected_revision = 1;
+  delete leaked.credentials;
+  leaked.configuration.name = secret;
+  expect((await s.request("PUT", leaked)).statusCode).toBe(422);
+  const rotated = settings();
+  rotated.expected_revision = 1;
+  rotated.credentials = { secret: "owned-rotated-credential-000002" };
+  expect((await s.request("PUT", rotated)).statusCode).toBe(201);
+  leaked.expected_revision = 2;
+  expect((await s.request("PUT", leaked)).statusCode).toBe(422);
+  expect(s.workspace.integrations).toHaveLength(2);
+  expect((await s.request("GET")).body).not.toContain(secret);
+});
+
+it("installs only an explicitly approved immutable revision and retains protected execution boundaries", async () => {
+  const s = setup();
+  const saved = (
+    await s.request("PUT", settings())
+  ).json<ManagedConnectionView>();
+  const binding: HttpOperationConnection["bindings"][number] = {
+    tenant_id: "owned",
+    capability_id: capability.id,
+    version: capability.contract_version,
+    capability_digest: fingerprint,
+    integration_revision: id + ".r1",
+    connector: parseConnector({
+      name: "Approved",
+      base_url: "https://example.com",
+      auth_type: "none",
+    }),
+    egress: { origin: "https://example.com", addresses: ["93.184.216.34"] },
+    transport: { method: "POST", path: "/original", read_only: true },
+    success_contract: "Owned fixture returns a bounded state",
+  };
+  const configuration: HttpOperationsConfiguration = {
+    schema_version: 1,
+    secret_references: [],
+    connections: [
+      {
+        tenant_id: "owned",
+        application_id: id,
+        revision: id + ".r1",
+        permission: "fixture.read",
+        approved_at: 2000000000,
+        expires_at: 2000003600,
+        capabilities: [capability],
+        bindings: [binding],
+        admission: {
+          tenant_id: "owned",
+          application_id: id,
+          permission: "fixture.read",
+          admission_public_key_environment: "OWNED_PUBLIC_KEY",
+          subject_key_environment: "OWNED_MAPPING_KEY",
+          admission_issuer: "https://owned-admission.invalid",
+          admission_audience: "owned-fixture",
+          channels: ["ussd"],
+          subject_prefix: "servinexa.subject.v1",
+          subject_namespace: ["owned-fixture"],
+          claim_bindings: {},
+        },
+      },
+    ],
+  };
+  const absent = await approvedManagedHttpOperations(s.control, configuration);
+  expect(absent.bindings.size).toBe(0);
+  configuration.managed_revisions = [
+    {
+      tenant_id: "owned",
+      application_id: id,
+      integration_id: saved.history[0]!.id,
+    },
+  ];
+  const approved = await approvedManagedHttpOperations(
+    s.control,
+    configuration,
+  );
+  const installed = approved.bindings.get(JSON.stringify(["owned", id]))![0]!;
+  expect(installed.transport).toEqual({
+    method: "GET",
+    path: "/status",
+  });
+  expect(installed.egress).toEqual(binding.egress);
+  expect(installed.success_contract).toBe(binding.success_contract);
+  expect(
+    approved.secrets.resolve(
+      "owned",
+      id + ".r1",
+      installed.connector.auth_secret!,
+    ),
+  ).toBe(secret);
+  expect(approved.isCredential("Bearer " + secret)).toBe(true);
+  expect(() =>
+    approved.secrets.resolve(
+      "another",
+      id + ".r1",
+      installed.connector.auth_secret!,
+    ),
+  ).toThrow();
+  expect(binding.transport!.path).toBe("/original");
+  configuration.connections[0]!.bindings = [
+    {
+      ...binding,
+      egress: {
+        origin: "https://different.example",
+        addresses: ["93.184.216.34"],
+      },
+    },
+  ];
+  await expect(
+    approvedManagedHttpOperations(s.control, configuration),
+  ).rejects.toThrow("MANAGED_CONNECTION_APPROVAL_INVALID");
+  configuration.connections[0]!.bindings = [binding];
+  const short = settings();
+  short.expected_revision = saved.revision;
+  short.configuration.auth_type = "basic";
+  short.credentials = { secret: "x", username: "u" };
+  const next = (await s.request("PUT", short)).json<ManagedConnectionView>();
+  configuration.managed_revisions[0]!.integration_id = next.history[0]!.id;
+  const shortCredentials = await approvedManagedHttpOperations(
+    s.control,
+    configuration,
+  );
+  expect(shortCredentials.isCredential("fixture.status")).toBe(false);
+  expect(shortCredentials.isCredential("customer-42")).toBe(false);
+});

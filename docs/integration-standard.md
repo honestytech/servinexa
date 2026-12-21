@@ -17,6 +17,66 @@ they do not execute scripts, calculate money, invent successful responses or
 translate provider-specific business states. A genuinely new transport needs a
 separately reviewed platform capability, not a provider-name switch in Runtime.
 
+## Tenant-owned connection revisions
+
+Studio **Connections > API actions** lets the tenant's Developer configure a
+saved generic-operation contract's HTTPS endpoint, method, authentication,
+timeout and input/output field mappings. This also applies to connections first
+installed by an operator. Viewer/editor memberships do not gain credential
+management permissions. Tenant and environment come from the owned application,
+not a client-selected tenant.
+
+`GET` and `PUT`
+`/api/v1/control/connect/apps/:appId/managed-actions/:capability/:version/connection`
+read settings and append immutable connection revisions. Reads require the exact
+capability `digest` query parameter; writes carry `capability_digest`,
+`environment`, `expected_revision` and the last observed `registered_revision`.
+Concurrent/stale saves fail rather than overwriting another revision. Contracts,
+authored IDs, drafts and publications are not rewritten. History retains up to
+64 revisions per contract; the UI receives the ten most recent revision records.
+
+Credential replacements are write-only, encrypted with tenant/application/
+environment/revision/slot scope and an independently domain-separated durable
+key. Omitting a credential retains it; explicitly clearing a required credential
+is rejected. Neither plaintext nor encrypted credential documents are returned
+by the connection API or generic integration collections. Saving performs no
+provider request and grants no execution authority.
+Application offboarding erases private credential material from every saved
+revision while retaining the settings, contract references and audit history.
+
+A saved revision is **pending activation**, not the installed or healthy binding.
+For the default protected HTTP operation host, an operator can approve an exact
+immutable revision by adding this optional top-level field to the existing
+owner-private HTTP operations configuration:
+
+```json
+{
+  "managed_revisions": [
+    {
+      "tenant_id": "approved-workspace",
+      "application_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "integration_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    }
+  ]
+}
+```
+
+These are structural placeholders, not approved resources. The operator must
+retain the complete existing configuration and supply matching exact capability
+contracts, a new connection/binding revision, independently approved destination
+origin/public IPv4 pins and the existing permission/admission/expiry/proof/result
+policies. An inherited environment-backed credential reference must be explicitly
+bound in the new approved revision. Tenant settings cannot replace these approval
+fields. Startup resolves only the named immutable revision, validates the complete
+binding through the established HTTP executor and refuses invalid approvals;
+there is no automatic latest-revision activation. Startup does not call providers.
+Newer tenant saves remain pending. Applying/restarting production still requires
+current explicit operational approval.
+
+This approval mechanism targets the default **explicit-operation HTTP host**.
+Separately configured native-channel or custom operation hosts keep their existing
+binding approvals; saving here does not silently replace those bindings.
+
 ## Required handoff
 
 1. A schema-versioned Studio workflow and exact capability contracts: stable
