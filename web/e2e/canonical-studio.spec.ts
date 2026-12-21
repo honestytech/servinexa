@@ -282,7 +282,7 @@ test("API importer resets discarded previews and reuses the same specification f
     await picker.setInputFiles(file);
     await page.getByLabel("OpenAPI operation", { exact: true }).selectOption("GET /" + id);
     await page.getByRole("button", { name: "Import operation", exact: true }).click();
-    await expect(page.getByRole("heading", { name: id, exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: id === "first" ? "First" : "Second", exact: true })).toBeVisible();
   }
   await expect(page.getByRole("radio")).toHaveCount(2);
 });
@@ -2675,7 +2675,8 @@ test("Postman request editor creates and persists a public API and downloads uns
   await expect(page.getByText("YOUR CONVERSATION CONTROL CENTER", { exact: true })).toHaveCount(0);
   await expect(page.getByText("Configure HTTP application workflows for your XML-RPC USSD orchestration.", { exact: true })).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "API integrations", exact: true })).toHaveCount(0);
-  await expect(page.getByRole("heading", { name: "API Studio", exact: true })).toHaveCount(1);
+  await expect(page.getByRole("heading", { name: "Connections", exact: true })).toHaveCount(1);
+  await expect(page.getByRole("heading", { name: "API Studio", exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "Add API", exact: true }).click();
   await page.getByLabel("API action ID", { exact: true }).fill("browser_request");
   await page.getByRole("combobox", { name: "Request method", exact: true }).selectOption("POST");

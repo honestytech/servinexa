@@ -33,7 +33,7 @@ async function captureSetup(page: Page, viewport: string) {
     if (!baseline) await expect(apis).toBeVisible();
     if (await apis.count()) await apis.click();
     await page
-      .getByRole("heading", { name: /^(API Studio|Studio API)$/ })
+      .locator(".api-integrations")
       .evaluate((element) => element.scrollIntoView({ block: "start" }));
     if (!baseline) {
       await auditEditableControls(page);
