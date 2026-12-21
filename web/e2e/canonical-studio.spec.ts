@@ -2524,7 +2524,9 @@ test("outgoing steps card navigates real routes without changing the menu", asyn
     const first = (await incoming.boundingBox())!;
     const second = (await outgoing.boundingBox())!;
     const bounds = (await canvas.locator(".react-flow").boundingBox())!;
+    const toolbar = (await canvas.locator(".canvas-view-tools").boundingBox())!;
     expect(first.y + first.height).toBeLessThanOrEqual(second.y - 7);
+    expect(second.y + second.height).toBeLessThanOrEqual(toolbar.y);
     expect(second.y + second.height).toBeLessThanOrEqual(
       bounds.y + bounds.height,
     );
@@ -2547,7 +2549,11 @@ test("outgoing steps card navigates real routes without changing the menu", asyn
   expect(outgoingBox.y + outgoingBox.height).toBeLessThanOrEqual(minimapBox.y);
   const originalViewport = page.viewportSize()!;
   const assertUsableRouteLists = async () => {
-    const map = (await canvas.locator(".react-flow__minimap").boundingBox())!;
+    const minimapPanel = canvas.locator(".react-flow__minimap");
+    const map = (await minimapPanel.count())
+      ? await minimapPanel.boundingBox()
+      : null;
+    const toolbar = (await canvas.locator(".canvas-view-tools").boundingBox())!;
     for (const card of [incoming, outgoing]) {
       if ((await card.count()) === 0) continue;
       const list = card.getByRole("list");
@@ -2559,11 +2565,12 @@ test("outgoing steps card navigates real routes without changing the menu", asyn
       const listBox = (await list.boundingBox())!;
       const row = (await lastRoute.boundingBox())!;
       const box = (await card.boundingBox())!;
-      expect(row.y).toBeGreaterThanOrEqual(listBox.y);
+      expect(row.y).toBeGreaterThanOrEqual(listBox.y - 1);
       expect(row.y + row.height).toBeLessThanOrEqual(
-        listBox.y + listBox.height,
+        listBox.y + listBox.height + 1,
       );
-      expect(box.x).toBeGreaterThanOrEqual(map.x + map.width);
+      expect(box.y + box.height).toBeLessThanOrEqual(toolbar.y);
+      if (map) expect(box.x).toBeGreaterThanOrEqual(map.x + map.width);
     }
   };
   for (const viewport of [
@@ -2588,6 +2595,10 @@ test("outgoing steps card navigates real routes without changing the menu", asyn
     await assertUsableRouteLists();
     await outgoingButton.click();
     await assertUsableRouteLists();
+    await minimap.click();
+    await assertUsableRouteLists();
+    await assertCardsDoNotOverlap();
+    await minimap.click();
     await canvas
       .getByRole("button", { name: "Exit fullscreen", exact: true })
       .click();

@@ -149,7 +149,7 @@
   flex-direction: column;
   gap: 0.5rem;
   width: min(18rem, calc(100% - 1.5rem));
-  height: calc(100% - 1.5rem);
+  height: calc(100% - 5rem);
 }
 .canvas-step-links-panels.has-minimap {
   height: calc(100% - 13rem);
@@ -267,7 +267,7 @@
 @media (max-height: 600px) {
   .canvas-step-links-panels.has-minimap {
     width: min(18rem, calc(60% - 2.25rem));
-    height: calc(100% - 1.5rem);
+    height: calc(100% - 5rem);
   }
   .canonical-canvas .react-flow__minimap.right {
     right: auto;
