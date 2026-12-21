@@ -7,7 +7,6 @@ import {
   parseJson,
   PythonFloat,
   serializeFlatXml,
-  xmlName,
   signResult,
   validatePayload,
   validateValue,
@@ -30,6 +29,7 @@ import {
   scalarText,
   secretReferences,
   validateParameters,
+  validateXmlTransport,
   type Connector,
 } from "../application/connectors.js";
 import {
@@ -204,11 +204,7 @@ function integration(
       : {}),
   };
   value.context_headers = source.context_headers ?? {};
-  if (
-    typeof value.xml_root !== "string" ||
-    (value.xml_root && !xmlName(value.xml_root))
-  )
-    reject();
+  validateXmlTransport(value.xml_root, execution.method, Object.keys(value.body_parameters ?? {}));
   if (
     value.xml_root &&
     (Object.entries(value.connector.headers).some(
@@ -415,11 +411,6 @@ function integration(
     ),
   );
   if (
-    value.xml_root &&
-    Object.keys(value.body_parameters).some((name) => !xmlName(name))
-  )
-    reject();
-  if (
     Object.keys(value.body_parameters).some(
       (name) =>
         !name ||
@@ -462,7 +453,7 @@ function integration(
     reject();
   if (
     safeMethods.has(execution.method)
-      ? Object.keys(value.body_parameters).length > 0 || !!value.xml_root
+      ? Object.keys(value.body_parameters).length > 0
       : !cap.policy.confirmation_required && value.transport.read_only !== true
   )
     reject();

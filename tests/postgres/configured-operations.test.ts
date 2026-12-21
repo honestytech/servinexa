@@ -38,6 +38,10 @@ import { PostgresSandboxHttpStore } from "../../apps/api/src/infrastructure/sand
 import {
   capabilityContractMetadata,
 } from "../../apps/api/src/infrastructure/managed-connection-read-schema.js";
+import { createRentTenantOperationRuns } from "../../apps/api/src/integrations/rent-tenant/bootstrap.js";
+import { rentTenantConfiguration } from "../../apps/api/src/integrations/rent-tenant/configuration.js";
+import { rentTenantCapabilities } from "../../apps/api/src/integrations/rent-tenant/contracts.js";
+import { contractNativeRentBindings } from "../control/contract-native-rent-provider.js";
 
 const cleanup: (() => Promise<unknown>)[] = [];
 afterEach(async () => {
@@ -698,6 +702,39 @@ it("rejects managed authentication collisions with executor-owned, verified-cont
   expect(fixture.counts).toEqual([0, 0]);
 });
 
+it("preserves registered XML method and field-name constraints before accepting managed revisions", async () => {
+  const fixture = await setup(true);
+  const actor = await fixture.system.identity.verify(CONTROL_TOKENS.admin);
+  const connection = fixture.configuration.connections[0]!;
+  const capability = connection.capabilities[0]!;
+  const binding = connection.bindings[0]!;
+  binding.xml_root = "Lookup";
+  binding.connector = parseConnector({...binding.connector, base_url: "https://example.com"});
+  binding.egress = {origin: "https://example.com", addresses: ["93.184.216.34"]};
+  binding.request_proof!.audience = binding.egress.origin;
+  const operations = fixture.operations();
+  const registration = operations.connectionConfiguration!(connection.tenant_id, connection.application_id, capability.id, capability.contract_version)!;
+  const service = new ManagedConnections(fixture.system.control, new ManagedConnectionCredentials(fixture.system.key), operations.connectionConfiguration);
+  const change: ManagedConnectionChange = {
+    capability_digest: digest(capability), environment: "sandbox", expected_revision: 0,
+    registered_revision: connection.revision,
+    configuration: {...registration.configuration, name: "Owned XML candidate"},
+  };
+  change.configuration.method = "GET";
+  change.configuration.body_parameters = {};
+  change.configuration.query_parameters = {identifier: "identifier"};
+  await expect(service.save(actor, connection.application_id, capability.id, capability.contract_version, change))
+    .rejects.toMatchObject({status: 422, code: "INVALID_MANAGED_CONNECTION"});
+  change.configuration.method = "POST";
+  change.configuration.query_parameters = {};
+  change.configuration.body_parameters = {"invalid/name": "identifier"};
+  await expect(service.save(actor, connection.application_id, capability.id, capability.contract_version, change))
+    .rejects.toMatchObject({status: 422, code: "INVALID_MANAGED_CONNECTION"});
+  change.configuration.body_parameters = {identifier: "identifier"};
+  expect((await service.save(actor, connection.application_id, capability.id, capability.contract_version, change)).revision).toBe(1);
+  expect(fixture.counts).toEqual([0, 0]);
+});
+
 it("scopes private provider classification before registration instead of exposing other app/tenant secret matches", async () => {
     const fixture = await setup();
     const actor = await fixture.system.identity.verify(CONTROL_TOKENS.admin);
@@ -744,6 +781,88 @@ it("scopes private provider classification before registration instead of exposi
     expect(registered().isCredential!("embedded-short-value")).toBe(false);
     expect(registered().isCredential!(foreignSecret)).toBe(false);
     expect(fixture.counts).toEqual([0, 0]);
+});
+
+it("scopes native rent credentials, subject keys and additional references before exposing managed-save classification", async () => {
+  const system = await controlSystem();
+  cleanup.push(async () => { await system.app.close(); await system.pool.end(); });
+  const actor = await system.identity.verify(CONTROL_TOKENS.admin);
+  const actors = [actor, actor, {...actor, tenant_id: "other"}];
+  const now = 2000000000;
+  const environment: NodeJS.ProcessEnv = {};
+  const connections = [];
+  const references = [];
+  for (const [index, owner] of actors.entries()) {
+    const app = await system.control.createApplication(owner, "Native rent scope " + index, "");
+    const admission = generateKeyPairSync("ed25519"), signer = generateKeyPairSync("ed25519");
+    environment["OWNED_RENT_CREDENTIAL_" + index] = "owned-rent-provider-secret-" + index;
+    environment["OWNED_RENT_MAPPING_" + index] = randomBytes(32).toString("hex");
+    environment["OWNED_RENT_PUBLIC_" + index] = admission.publicKey.export({type: "spki", format: "pem"}).toString();
+    environment["SERVINEXA_OPERATION_SECRET_RENT_SIGNER_" + index] = signer.privateKey.export({type: "pkcs8", format: "pem"}).toString();
+    environment["SERVINEXA_OPERATION_SECRET_RENT_EXTRA_" + index] = "short" + index;
+    const connection = {
+      tenant_id: owner.tenant_id!, application_id: app.id, revision: app.id + ".r1",
+      egress: {origin: "https://rent.example.invalid", addresses: ["93.184.216.34"]},
+      credential_reference: "CONNECTOR_RENT_TENANT", credential_scope: "tenants:access",
+      approval_ref: "owned-fixture", approved_at: now - 1, expires_at: now + 3600,
+      landlord_reference: "owned-landlord-" + index, tenant_issuer: "owned_tenant_" + index,
+      access_mode: "read_only", contract_mode: "native_http",
+      credential_environment: "OWNED_RENT_CREDENTIAL_" + index,
+      admission_public_key_environment: "OWNED_RENT_PUBLIC_" + index,
+      subject_key_environment: "OWNED_RENT_MAPPING_" + index,
+      admission_issuer: "https://owned-admission.invalid", admission_audience: "servinexa.rent.tenant",
+      channels: ["ussd"],
+    };
+    connections.push(connection);
+    for (const [reference, name] of [
+      ["CONNECTOR_RENT_SIGNER", "SERVINEXA_OPERATION_SECRET_RENT_SIGNER_"],
+      ["CONNECTOR_EXTRA", "SERVINEXA_OPERATION_SECRET_RENT_EXTRA_"],
+    ] as const) references.push({tenant: connection.tenant_id, revision: connection.revision, reference, environment: name + index});
+  }
+  const configuration = rentTenantConfiguration({schema_version: 1, connections, secret_references: references}, now);
+  const capabilities = rentTenantCapabilities();
+  const bindings = configuration.connections.flatMap((connection, index) => contractNativeRentBindings({
+    tenant: connection.tenant_id, revision: connection.revision, origin: connection.egress.origin,
+    reference: connection.credential_reference, issuer: connection.tenant_issuer,
+    clientId: "owned-client-" + index, keyId: "owned-signer",
+    signingReference: "CONNECTOR_RENT_SIGNER", capabilities,
+  }).map((binding) => ({...binding, egress: connection.egress})));
+  const operations = createRentTenantOperationRuns({
+    control: system.control, configuration, bindings, environment,
+    journal: new PostgresInvocationJournal(system.pool), key: system.key, clock: () => now,
+  });
+  const capability = capabilities.find((item) => item.id === "rent.tenant.leases")!;
+  const first = configuration.connections[0]!;
+  const registered = (index: number) => {
+    const connection = configuration.connections[index]!;
+    return operations.connectionConfiguration!(connection.tenant_id, connection.application_id, capability.id, capability.contract_version)!;
+  };
+  const own = registered(0);
+  expect(own.isCredential!(environment[first.credential_environment]!)).toBe(true);
+  expect(own.isCredential!("short0")).toBe(true);
+  expect(own.isCredential!("prefix-short0")).toBe(false);
+  for (const index of [1, 2]) {
+    const connection = configuration.connections[index]!;
+    for (const name of [
+      connection.credential_environment, connection.subject_key_environment,
+      "SERVINEXA_OPERATION_SECRET_RENT_SIGNER_" + index,
+      "SERVINEXA_OPERATION_SECRET_RENT_EXTRA_" + index,
+    ]) {
+      expect(registered(index).isCredential!(environment[name]!)).toBe(true);
+      expect(own.isCredential!(environment[name]!)).toBe(false);
+    }
+  }
+  const service = new ManagedConnections(system.control, new ManagedConnectionCredentials(system.key), operations.connectionConfiguration);
+  const change: ManagedConnectionChange = {
+    capability_digest: digest(capability), environment: "sandbox", expected_revision: 0,
+    registered_revision: first.revision, configuration: {...own.configuration, name: "Public " + environment[first.credential_environment]!},
+  };
+  await expect(service.save(actor, first.application_id, capability.id, capability.contract_version, change))
+    .rejects.toMatchObject({code: "SECRET_PAYLOAD"});
+  for (const index of [1, 2]) {
+    change.configuration.name = "Public " + environment[configuration.connections[index]!.credential_environment]!;
+    change.expected_revision = (await service.save(actor, first.application_id, capability.id, capability.contract_version, change)).revision;
+  }
 });
 
 it.each(["embedded", "escaped", "numeric"] as const)(

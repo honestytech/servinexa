@@ -16,6 +16,7 @@ import {
   parseConnector,
   safeMethods,
   validateParameters,
+  validateXmlTransport,
 } from "./connectors.js";
 import {
   ControlPlane,
@@ -55,6 +56,7 @@ export interface ManagedConnectionRegistration {
   credentials: Partial<Record<Slot, { reference: string; revision: string }>>;
   tenant_revision_id?: string;
   read_only_post?: boolean;
+  xml_root?: string;
   header_policy?: ProtectedHttpHeaderPolicy;
   resolveCredential?(reference: string): string | Promise<string>;
   isCredential?(value: string): boolean;
@@ -116,6 +118,7 @@ export function validateManagedConnection(
   source: ManagedConnectionSettings,
   readOnlyPost = false,
   headerPolicy: ProtectedHttpHeaderPolicy = {},
+  xmlRoot = "",
 ): ManagedConnectionSettings {
   if (
     !source ||
@@ -247,6 +250,7 @@ export function validateManagedConnection(
   )
     invalid();
   try {
+    validateXmlTransport(xmlRoot, source.method, Object.keys(source.body_parameters));
     validateParameters(
       Object.fromEntries(
         Object.keys(source.query_parameters).map((name) => [name, "mapped"]),
@@ -442,6 +446,7 @@ export class ManagedConnections {
           change.configuration,
           registration?.read_only_post,
           registration?.header_policy,
+          registration?.xml_root,
         );
         const storedCredentials = workspace.integrations.filter(
           (record) => record.mode === "managed",

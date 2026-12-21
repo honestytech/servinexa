@@ -78,6 +78,10 @@ Tenant authentication also cannot overwrite operator-owned static or
 secret-backed connector headers. Bearer and Basic authentication reserve their
 effective `Authorization` header even when a different `auth_header` was entered.
 Names are matched case-insensitively at save and explicit activation.
+Registered XML encoding remains operator-owned: a retained XML root requires a
+non-safe HTTP method and valid XML names for every body field. Saving and
+activation use the executor's XML validation, so an XML read-only POST cannot
+be changed to GET merely by emptying its body.
 
 Credential replacements are write-only, encrypted with tenant/application/
 environment/revision/slot scope and an independently domain-separated durable
@@ -91,6 +95,9 @@ historical credentials. This uses the already bounded application write
 workspace; it does not scan other applications/tenants or add a historical GET
 scan. Legacy drafts/publications without a capability collection are skipped
 when establishing contract authority; malformed present collections are rejected.
+Configured credential classifiers also restrict provider credentials,
+subject-mapping keys and additional secret references to the requested
+tenant/application and its registered revision.
 Both the authentication secret/password/token **and the Basic username** must
 contain at least eight UTF-16 code units. The username is treated as private
 credential material, not public metadata: the established executor suppresses

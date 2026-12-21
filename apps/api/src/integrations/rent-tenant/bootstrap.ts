@@ -179,22 +179,23 @@ export function createRentTenantOperationRuns(options: Options) {
         throw new ControlRejected(403, "VERIFIED_TENANT_ADMISSION_REQUIRED");
       return admission.verify(proof, scope);
     },
-    isCredential: (value) =>
-      options.localAdmission?.isSensitive(value) === true ||
-      (options.configuration.secret_references ?? []).some(
-        ({ environment: name }) =>
-          !!environment[name] &&
-          environment[name]!.length >= 8 &&
-          value.includes(environment[name]!),
-      ) ||
-      connections.some((item) =>
-        [item.credential_environment, item.subject_key_environment].some(
-          (name) =>
-            !!environment[name] &&
-            environment[name]!.length >= 8 &&
-            value.includes(environment[name]!),
-        ),
-      ),
+    isCredential: (value, scope) => {
+      const connection = connections.find((item) =>
+        item.tenant_id === scope.tenant_id && item.application_id === scope.application_id);
+      if (!connection) return false;
+      const names = [
+        connection.credential_environment,
+        connection.subject_key_environment,
+        ...(options.configuration.secret_references ?? []).filter((reference) =>
+          reference.tenant === connection.tenant_id && reference.revision === connection.revision,
+        ).map((reference) => reference.environment),
+      ];
+      return options.localAdmission?.isSensitive(value) === true || names.some((name) =>
+        !!environment[name] &&
+        (value === environment[name] ||
+          (environment[name]!.length >= 8 && value.includes(environment[name]!))),
+      );
+    },
     beforeDispatch: async (request, admission, scope) => {
       await options.localAdmission?.authorize(
         request.capability.id,

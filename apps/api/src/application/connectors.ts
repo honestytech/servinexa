@@ -4,6 +4,7 @@ import {
   codePointLength,
   isNumeric,
   PythonFloat,
+  xmlName,
   type Json,
   type JsonObject,
 } from "@servinexa/contracts";
@@ -15,6 +16,20 @@ export class ConnectorError extends Error {
   }
 }
 export const safeMethods = new Set(["GET", "HEAD", "OPTIONS"]);
+export function validateXmlTransport(
+  root: string,
+  method: string,
+  bodyFields: readonly string[],
+) {
+  if (
+    typeof root !== "string" ||
+    (root &&
+      (!xmlName(root) ||
+        safeMethods.has(method) ||
+        bodyFields.some((name) => !xmlName(name))))
+  )
+    throw new ConnectorError("InvalidHttpIntegration");
+}
 const methods = new Set([...safeMethods, "POST", "PUT", "PATCH", "DELETE"]);
 const reference = /^CONNECTOR_[A-Z0-9_]+$(?![\s\S])/;
 const slot = /\{([a-z][a-z0-9_]*)\}/g;

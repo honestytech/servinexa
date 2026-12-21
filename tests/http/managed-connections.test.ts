@@ -785,6 +785,18 @@ it("installs only an explicitly approved immutable revision and retains protecte
   selected.configuration = validDocument;
   delete binding.context_headers;
   delete binding.request_proof;
+  binding.xml_root = "Lookup";
+  for (const xmlMethod of ["GET", "POST"] as const) {
+    const legacy = managedConnectionDocument({...selected, configuration: validDocument});
+    legacy.configuration.method = xmlMethod;
+    legacy.configuration.query_parameters = xmlMethod === "GET" ? {identifier: "identifier"} : {};
+    legacy.configuration.body_parameters = xmlMethod === "POST" ? {"invalid/name": "identifier"} : {};
+    selected.configuration = canonicalJson(legacy);
+    await expect(approvedManagedHttpOperations(s.control, configuration))
+      .rejects.toMatchObject({status: 422, code: "INVALID_MANAGED_CONNECTION"});
+  }
+  delete binding.xml_root;
+  selected.configuration = validDocument;
   for (const [auth, slot, value] of [
     ["basic", "secret", "short"],
     ["basic", "username", "invalid:user"],

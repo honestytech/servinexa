@@ -236,6 +236,7 @@ export function createHttpOperationRuns(options: {
         isCredential: (value: string) => options.isCredential(value, {tenant_id: tenant, application_id: app}),
         resolveCredential: (reference: string) => options.secrets.resolve(tenant, source.revision, reference),
         read_only_post: binding.transport.read_only === true,
+        xml_root: binding.xml_root ?? "",
         header_policy: {
           connectorHeaderNames: [...Object.keys(connector.headers), ...Object.keys(connector.header_secrets)],
           contextHeaderNames: Object.keys(binding.context_headers ?? {}),

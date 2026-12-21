@@ -84,12 +84,28 @@ export function localApiAuthorization(
     );
   };
 }
-export function localPreviewRequest(headers: http.IncomingHttpHeaders) {
+const previewForwardingHeader = "x-servinexa-local-preview-forwarding";
+export function localPreviewRequest(
+  headers: http.IncomingHttpHeaders,
+  forwardingKey?: string,
+) {
   const host = headers.host;
+  const forwardedHost = headers["x-forwarded-host"] ?? host;
+  const proof = headers[previewForwardingHeader];
+  const expected = Buffer.from(forwardingKey ?? "");
+  const candidate = Buffer.from(typeof proof === "string" ? proof : "");
+  const trustedForwarding =
+    expected.length > 0 &&
+    candidate.length === expected.length &&
+    timingSafeEqual(candidate, expected);
+  const loopback = (value: string | string[] | undefined) =>
+    typeof value === "string" &&
+    /^(?:127\.0\.0\.1|localhost|\[::1\]):[0-9]+$/.test(value);
   return (
-    typeof host === "string" &&
-    /^(?:127\.0\.0\.1|localhost|\[::1\]):[0-9]+$/.test(host) &&
-    (!headers.origin || headers.origin === "http://" + host) &&
+    loopback(host) &&
+    (!headers["x-forwarded-host"] || trustedForwarding) &&
+    loopback(forwardedHost) &&
+    (!headers.origin || headers.origin === "http://" + forwardedHost) &&
     headers["sec-fetch-site"] !== "cross-site"
   );
 }
@@ -159,6 +175,8 @@ export function frontendEnvironment(
   api: string,
   buildDirectory: string,
   browserAuth = true,
+  autoLogin = false,
+  forwardingKey?: string,
 ) {
   // Deliberate allowlist: provider credentials/handoffs never enter Next.
   return {
@@ -169,6 +187,8 @@ export function frontendEnvironment(
     NEXT_TELEMETRY_DISABLED: "1",
     SERVINEXA_RENT_FRONTEND_LOGIN: loginFile,
     SERVINEXA_RENT_FRONTEND_BROWSER_AUTH: String(browserAuth),
+    SERVINEXA_RENT_FRONTEND_AUTO_LOGIN: String(autoLogin),
+    SERVINEXA_RENT_FRONTEND_FORWARDING_KEY: forwardingKey,
     SERVINEXA_LOCAL_API_URL: api,
     SERVINEXA_SINGLE_HOST: "true",
     SERVINEXA_LOCAL_NEXT_DIST: buildDirectory,
@@ -246,7 +266,14 @@ export function acquireOwnership(directory: string) {
 
 // Next has no HTTP authentication setting. Preload this guard in its owned
 // process (and inherited workers), before Next creates HTTP/WebSocket servers.
-export function installFrontendGuard(loginFile: string) {
+export function installFrontendGuard(
+  loginFile: string,
+  browserAuth = true,
+  autoLogin = false,
+  forwardingKey?: string,
+) {
+  if (autoLogin && !forwardingKey)
+    throw new Error("Automatic preview requires its owned forwarding key");
   const authorize = localAuthorization(
     JSON.parse(privateFile(loginFile)) as LoginKeys,
   );
@@ -257,7 +284,33 @@ export function installFrontendGuard(loginFile: string) {
   ) {
     if (event === "request" || event === "upgrade") {
       const request = args[0] as http.IncomingMessage;
-      if (!authorize(request.headers.authorization)) {
+      if (autoLogin) {
+        // Validate the original authority before Next rewrites its Host.
+        delete request.headers["x-forwarded-host"];
+        delete request.headers[previewForwardingHeader];
+        delete request.headers.forwarded;
+        request.headers["x-forwarded-proto"] = "http";
+        if (!localPreviewRequest(request.headers)) {
+          if (event === "request") {
+            const response = args[1] as http.ServerResponse;
+            response.writeHead(403, {
+              "Cache-Control": "no-store",
+              "Content-Type": "application/json",
+            });
+            response.end(
+              JSON.stringify({ error: "LOCAL_PREVIEW_ORIGIN_REQUIRED" }),
+            );
+          } else {
+            (args[1] as net.Socket).end(
+              "HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
+            );
+          }
+          return true;
+        }
+        request.headers["x-forwarded-host"] = request.headers.host;
+        request.headers[previewForwardingHeader] = forwardingKey;
+      }
+      if (browserAuth && !authorize(request.headers.authorization)) {
         if (event === "request") {
           const response = args[1] as http.ServerResponse;
           response.writeHead(401, {
@@ -368,6 +421,9 @@ export async function runLocalRentTenant(
     );
   process.env.NODE_ENV = "development";
   const autoLogin = options.autoLogin === true;
+  const forwardingKey = autoLogin
+    ? randomBytes(32).toString("base64url")
+    : undefined;
   const browserAuth = options.browserAuth ?? !autoLogin;
   process.umask(0o077);
   const directory = path.resolve(
@@ -699,7 +755,7 @@ export async function runLocalRentTenant(
     app.addHook("onRequest", async (request, reply) => {
       if (autoLogin) {
         reply.header("Cache-Control", "no-store");
-        if (!localPreviewRequest(request.headers))
+        if (!localPreviewRequest(request.headers, forwardingKey))
           return reply
             .code(403)
             .send({ error: "LOCAL_PREVIEW_ORIGIN_REQUIRED" });
@@ -746,6 +802,8 @@ export async function runLocalRentTenant(
           api,
           buildDirectory,
           browserAuth,
+          autoLogin,
+          forwardingKey,
         ),
         stdio: ["ignore", "pipe", "pipe"],
       },
@@ -839,8 +897,12 @@ export async function runLocalRentTenant(
   }
 }
 if (process.env.SERVINEXA_RENT_FRONTEND_LOGIN) {
-  if (process.env.SERVINEXA_RENT_FRONTEND_BROWSER_AUTH !== "false")
-    installFrontendGuard(process.env.SERVINEXA_RENT_FRONTEND_LOGIN);
+  installFrontendGuard(
+    process.env.SERVINEXA_RENT_FRONTEND_LOGIN,
+    process.env.SERVINEXA_RENT_FRONTEND_BROWSER_AUTH !== "false",
+    process.env.SERVINEXA_RENT_FRONTEND_AUTO_LOGIN === "true",
+    process.env.SERVINEXA_RENT_FRONTEND_FORWARDING_KEY,
+  );
 } else if (
   process.argv[1] &&
   import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href
