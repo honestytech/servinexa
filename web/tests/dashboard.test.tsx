@@ -551,27 +551,28 @@ describe("inspectors and local simulator", () => {
         onChange={next => { current = next; setMenu(next); }} /></>;
     }
     render(<Editor />);
-    fireEvent.change(screen.getByRole("combobox", { name: "Fixture app authentication" }), { target: { value: "basic" } });
-    fireEvent.change(screen.getByRole("textbox", { name: "Fixture app username secret reference" }), { target: { value: "CONNECTOR_TEST_USERNAME" } });
+    fireEvent.change(screen.getByLabelText("Fixture app authentication"), { target: { value: "basic" } });
+    fireEvent.change(screen.getByLabelText("Fixture app username secret reference"), { target: { value: "CONNECTOR_TEST_USERNAME" } });
     fireEvent.click(screen.getByText("Request headers"));
     fireEvent.click(screen.getByRole("button", { name: "Add field to Fetch balance headers" }));
-    const name = screen.getByRole("textbox", { name: "Fetch balance headers field 1 name" });
+    const name = screen.getByLabelText("Fetch balance headers field 1 name");
     name.focus();
     fireEvent.change(name, { target: { value: "X-Account" } });
     expect(name).toHaveFocus();
-    fireEvent.change(screen.getByRole("textbox", { name: "Fetch balance headers field 1 value" }), { target: { value: "{mobile_number}" } });
+    fireEvent.change(screen.getByLabelText("Fetch balance headers field 1 value"), { target: { value: "{mobile_number}" } });
     fireEvent.click(screen.getByText("Query parameters"));
+    const addQueryField = screen.getByRole("button", { name: "Add field to Fetch balance query parameters" });
     for (const [index, value] of ["first", "{input}"].entries()) {
-      fireEvent.click(screen.getByRole("button", { name: "Add field to Fetch balance query parameters" }));
-      fireEvent.change(screen.getByRole("textbox", { name: `Fetch balance query parameters field ${index + 1} name` }), { target: { value: "tag" } });
-      fireEvent.change(screen.getByRole("textbox", { name: `Fetch balance query parameters field ${index + 1} value` }), { target: { value } });
+      fireEvent.click(addQueryField);
+      fireEvent.change(screen.getByLabelText(`Fetch balance query parameters field ${index + 1} name`), { target: { value: "tag" } });
+      fireEvent.change(screen.getByLabelText(`Fetch balance query parameters field ${index + 1} value`), { target: { value } });
     }
     expect(current.actions!.fetch_balance.query_params).toEqual({ tag: ["first", "{input}"] });
     expect(current.actions!.fetch_balance.headers).toEqual({ "X-Account": "{mobile_number}" });
     expect(current.connectors!.fixture_app).toMatchObject({ auth_type: "basic", auth_username_secret: "CONNECTOR_TEST_USERNAME", auth_secret: "CONNECTOR_TEST_TOKEN" });
     fireEvent.click(screen.getByRole("button", { name: "Français — Passer l’interface en français" }));
-    expect(screen.getByRole("textbox", { name: "En-têtes de Fetch balance : valeur du champ 1" })).toHaveValue("{mobile_number}");
-    expect(screen.getByRole("textbox", { name: "Paramètres de requête de Fetch balance : valeur du champ 2" })).toHaveValue("{input}");
+    expect(screen.getByLabelText("En-têtes de Fetch balance : valeur du champ 1")).toHaveValue("{mobile_number}");
+    expect(screen.getByLabelText("Paramètres de requête de Fetch balance : valeur du champ 2")).toHaveValue("{input}");
     expect(fetchMock).not.toHaveBeenCalled();
   });
   it("preserves JSON, raw and form body values when switching formats without sending them", () => {
