@@ -2434,6 +2434,12 @@ test("outgoing steps card navigates real routes without changing the menu", asyn
     await showCanvasTools(page);
   };
   await select("Load API");
+  await incomingButton.click();
+  const moreTools = canvas.getByRole("button", {
+    name: "More canvas tools",
+    exact: true,
+  });
+  if (await moreTools.isVisible()) await moreTools.click();
   await canvas
     .locator('.react-flow__node[data-id="load_leases"] .flow-name')
     .click();
@@ -2539,6 +2545,58 @@ test("outgoing steps card navigates real routes without changing the menu", asyn
     .boundingBox())!;
   const outgoingBox = (await outgoing.boundingBox())!;
   expect(outgoingBox.y + outgoingBox.height).toBeLessThanOrEqual(minimapBox.y);
+  const originalViewport = page.viewportSize()!;
+  const assertUsableRouteLists = async () => {
+    const map = (await canvas.locator(".react-flow__minimap").boundingBox())!;
+    for (const card of [incoming, outgoing]) {
+      if ((await card.count()) === 0) continue;
+      const list = card.getByRole("list");
+      await expect
+        .poll(() => list.evaluate((element) => element.clientHeight))
+        .toBeGreaterThanOrEqual(52);
+      const lastRoute = list.getByRole("button").last();
+      await lastRoute.scrollIntoViewIfNeeded();
+      const listBox = (await list.boundingBox())!;
+      const row = (await lastRoute.boundingBox())!;
+      const box = (await card.boundingBox())!;
+      expect(row.y).toBeGreaterThanOrEqual(listBox.y);
+      expect(row.y + row.height).toBeLessThanOrEqual(
+        listBox.y + listBox.height,
+      );
+      expect(box.x).toBeGreaterThanOrEqual(map.x + map.width);
+    }
+  };
+  for (const viewport of [
+    { width: 844, height: 390 },
+    { width: 390, height: 600 },
+  ]) {
+    await page.setViewportSize(viewport);
+    await showCanvasTools(page);
+    await canvas
+      .getByRole("button", { name: "Fullscreen canvas", exact: true })
+      .click();
+    await expect
+      .poll(() => page.evaluate(() => document.fullscreenElement !== null))
+      .toBe(true);
+    await assertUsableRouteLists();
+    await assertCardsDoNotOverlap();
+    await showCanvasTools(page);
+    await incomingButton.click();
+    await assertUsableRouteLists();
+    await incomingButton.click();
+    await outgoingButton.click();
+    await assertUsableRouteLists();
+    await outgoingButton.click();
+    await assertUsableRouteLists();
+    await canvas
+      .getByRole("button", { name: "Exit fullscreen", exact: true })
+      .click();
+    await expect
+      .poll(() => page.evaluate(() => document.fullscreenElement === null))
+      .toBe(true);
+  }
+  await page.setViewportSize(originalViewport);
+  await showCanvasTools(page);
   await minimap.click();
   await outgoing
     .getByRole("button", { name: "Close outgoing steps", exact: true })

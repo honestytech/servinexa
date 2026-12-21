@@ -666,7 +666,7 @@ function CanvasDesigner({
     screenToFlowPosition,
     zoomTo,
   } = useReactFlow<ExperienceCard>();
-  const wideToolbar = useStore((state) => state.width >= 768);
+  const wideToolbar = useStore((state) => state.width >= 1024);
   const root = useRef<HTMLDivElement>(null);
   const [editing, setEditing] = useState<string | null>(startEditing ?? null);
   useEffect(() => {

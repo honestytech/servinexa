@@ -159,8 +159,8 @@
   flex-direction: column;
   flex: 0 1 auto;
   width: 100%;
-  min-height: 0;
-  max-height: min(20rem, 45%);
+  min-height: min(7.5rem, calc((100% - 0.5rem) / 2));
+  max-height: min(20rem, 100%);
   pointer-events: auto;
   padding: 0;
   overflow: hidden;
@@ -264,12 +264,14 @@
   background: var(--sx-color-warning-soft);
   color: var(--sx-color-warning);
 }
-@media (max-width: 767px) {
-  .canvas-step-links-panel {
-    max-height: 40%;
+@media (max-height: 600px) {
+  .canvas-step-links-panels.has-minimap {
+    width: min(18rem, calc(60% - 2.25rem));
+    height: calc(100% - 1.5rem);
   }
-  .canvas-step-links-link {
-    min-height: 2.75rem;
+  .canonical-canvas .react-flow__minimap.right {
+    right: auto;
+    left: 0;
   }
 }
 .canonical-preview-grid {
