@@ -24,7 +24,7 @@ const empty: ManagedConnectionSettings = {
   method: "POST",
   path: "",
   auth_type: "none",
-  auth_header: "",
+  auth_header: "Authorization",
   auth_location: "header",
   timeout_seconds: 5,
   path_parameters: {},
@@ -66,6 +66,11 @@ export default function ManagedConnectionEditor({
 }) {
   const { t, date, number } = useLocale();
   const capabilityDigest = digest(capability);
+  const defaults = {
+    ...empty,
+    method:
+      capability.policy.effect === "read" ? ("GET" as const) : empty.method,
+  };
   const [view, setView] = useState<ManagedConnectionView>();
   const [settings, setSettings] = useState(empty);
   const [rows, setRows] = useState<MappingRows>(() => mappingRows(empty));
@@ -79,10 +84,11 @@ export default function ManagedConnectionEditor({
   const alive = useRef(false);
   const saving = useRef(false);
   const generation = useRef(0);
+  const mappingsDisclosure = useRef<HTMLDetailsElement>(null);
   const accept = (next: ManagedConnectionView) => {
     setView(next);
-    setSettings(next.configuration ?? empty);
-    setRows(mappingRows(next.configuration ?? empty));
+    setSettings(next.configuration ?? defaults);
+    setRows(mappingRows(next.configuration ?? defaults));
     setSecret("");
     setUsername("");
     setDirty(false);
@@ -178,29 +184,29 @@ export default function ManagedConnectionEditor({
               )}
             </MessageBar>
           )}
-          <section aria-label={t("Active connection")}>
-            <h4>{t("Active connection")}</h4>
-            <Badge>
+          {view.active_configuration ? (
+            <section aria-label={t("Active connection")}>
+              <h4>{t("Active connection")}</h4>
+              <Badge>{t("Registered · not verified")}</Badge>
+              <p className="managed-connection-endpoint">
+                {view.active_configuration.method}{" "}
+                {view.active_configuration.base_url}
+                {view.active_configuration.path}
+              </p>
+              <details>
+                <summary>{t("Active configuration details")}</summary>
+                <pre>{canonicalJson(view.active_configuration, false)}</pre>
+              </details>
+            </section>
+          ) : (
+            <p className="muted">
               {t(
-                view.active_configuration
-                  ? "Registered · not verified"
-                  : "Not configured",
+                view.configuration
+                  ? "Registered binding details are unavailable; a native binding may still exist."
+                  : "No saved connection settings. Registered binding details may be unavailable, including for native bindings.",
               )}
-            </Badge>
-            {view.active_configuration && (
-              <>
-                <p className="managed-connection-endpoint">
-                  {view.active_configuration.method}{" "}
-                  {view.active_configuration.base_url}
-                  {view.active_configuration.path}
-                </p>
-                <details>
-                  <summary>{t("Active configuration details")}</summary>
-                  <pre>{canonicalJson(view.active_configuration, false)}</pre>
-                </details>
-              </>
-            )}
-          </section>
+            </p>
+          )}
           <form
             onSubmit={async (event) => {
               event.preventDefault();
@@ -214,6 +220,8 @@ export default function ManagedConnectionEditor({
                 );
               });
               if (invalid) {
+                if (mappingsDisclosure.current)
+                  mappingsDisclosure.current.open = true;
                 setError(
                   "Field mappings require unique, non-empty names and values.",
                 );
@@ -273,16 +281,18 @@ export default function ManagedConnectionEditor({
               }
             }}
           >
-            <h4>{t("Saved connection")}</h4>
-            <Badge>
-              {t(
-                view.configuration
-                  ? view.state === "pending_activation"
-                    ? "Pending activation"
-                    : "Registered · not verified"
-                  : "Not configured",
-              )}
-            </Badge>
+            {view.configuration && (
+              <>
+                <h4>{t("Saved connection")}</h4>
+                <Badge>
+                  {t(
+                    view.state === "pending_activation"
+                      ? "Pending activation"
+                      : "Registered · not verified",
+                  )}
+                </Badge>
+              </>
+            )}
             {dirty && <Badge>{t("Unsaved changes")}</Badge>}
             <fieldset disabled={!canEdit || pending}>
               <legend>{t("Connection settings")}</legend>
@@ -307,6 +317,7 @@ export default function ManagedConnectionEditor({
                 <Label>
                   {t("HTTP method")}
                   <Select
+                    aria-label={t("HTTP method")}
                     value={settings.method}
                     onChange={(event) =>
                       change(
@@ -354,6 +365,7 @@ export default function ManagedConnectionEditor({
                 <Label>
                   {t("Authentication")}
                   <Select
+                    aria-label={t("Authentication")}
                     value={settings.auth_type}
                     onChange={(event) => {
                       change(
@@ -389,6 +401,7 @@ export default function ManagedConnectionEditor({
                   <Label>
                     {t("Authentication location")}
                     <Select
+                      aria-label={t("Authentication location")}
                       value={settings.auth_location}
                       onChange={(event) =>
                         change(
@@ -450,28 +463,37 @@ export default function ManagedConnectionEditor({
                     : "No username stored",
                 )}
               </p>
-              <p>
-                {t(
-                  "Path, query and body values name contract input fields. Output names are contract output fields; output values are JSON pointers such as /data/result. Empty mappings send no fields.",
-                )}
-              </p>
-              <ManagedConnectionFields
-                rows={rows}
-                onChange={(next) => {
-                  setRows(next);
-                  setDirty(true);
-                  setNotice("");
+              <details
+                ref={mappingsDisclosure}
+                onInvalidCapture={() => {
+                  if (mappingsDisclosure.current)
+                    mappingsDisclosure.current.open = true;
                 }}
-              />
+              >
+                <summary>{t("Advanced field mappings")}</summary>
+                <p>
+                  {t(
+                    "Path, query and body values name contract input fields. Output names are contract output fields; output values are JSON pointers such as /data/result. Empty mappings send no fields.",
+                  )}
+                </p>
+                <ManagedConnectionFields
+                  rows={rows}
+                  onChange={(next) => {
+                    setRows(next);
+                    setDirty(true);
+                    setNotice("");
+                  }}
+                />
+              </details>
               <Button type="submit" className="primary" disabled={!dirty}>
                 {t("Save connection revision")}
               </Button>
             </fieldset>
           </form>
-          <section aria-label={t("Recent connection revisions")}>
-            <h4>{t("Recent connection revisions")}</h4>
-            <p>{t("Saved revision {0}", { 0: number(view.revision) })}</p>
-            {view.history.length ? (
+          {view.history.length > 0 && (
+            <details>
+              <summary>{t("Recent connection revisions")}</summary>
+              <p>{t("Saved revision {0}", { 0: number(view.revision) })}</p>
               <ul>
                 {view.history.map((item) => (
                   <li key={item.id}>
@@ -490,10 +512,8 @@ export default function ManagedConnectionEditor({
                   </li>
                 ))}
               </ul>
-            ) : (
-              <p>{t("No saved revisions.")}</p>
-            )}
-          </section>
+            </details>
+          )}
         </>
       )}
     </section>

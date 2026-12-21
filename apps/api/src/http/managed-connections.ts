@@ -34,7 +34,7 @@ const configuration = object({
   },
   path: text(2048),
   auth_type: { enum: ["none", "header", "bearer", "basic", "api_key"] },
-  auth_header: text(128, 0),
+  auth_header: text(128),
   auth_location: { enum: ["header", "query"] },
   timeout_seconds: { type: "number", exclusiveMinimum: 0, maximum: 5 },
   path_parameters: mappings,

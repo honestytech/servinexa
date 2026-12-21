@@ -323,6 +323,9 @@ it("rejects stale saves, environment changes, unowned contracts and authority fi
 
 it.each([
   (change: ManagedConnectionChange) => {
+    change.configuration.auth_header = "";
+  },
+  (change: ManagedConnectionChange) => {
     change.configuration.base_url = "https://user:password@example.com";
   },
   (change: ManagedConnectionChange) => {

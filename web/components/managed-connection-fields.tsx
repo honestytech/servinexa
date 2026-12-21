@@ -78,7 +78,6 @@ export default function ManagedConnectionFields({
           </Label>
           <Button
             type="button"
-            disabled={rows[key].length >= 64}
             aria-label={t("Remove {0} field {1}", {
               0: t(titles[key]),
               1: index + 1,
@@ -96,6 +95,7 @@ export default function ManagedConnectionFields({
       ))}
       <Button
         type="button"
+        disabled={rows[key].length >= 64}
         onClick={() => onChange({ ...rows, [key]: [...rows[key], ["", ""]] })}
       >
         {t("Add {0} field", { 0: t(titles[key]) })}

@@ -31,7 +31,11 @@ const pageOf = (items: unknown[]) => ({
 async function open(
   page: Page,
   role: "admin" | "viewer",
-  options: { conflict?: boolean; saves?: ManagedConnectionChange[] } = {},
+  options: {
+    conflict?: boolean;
+    saves?: ManagedConnectionChange[];
+    unconfigured?: boolean;
+  } = {},
 ) {
   const writes: string[] = [];
   let configuration: ManagedConnectionSettings = {
@@ -40,7 +44,7 @@ async function open(
     method: "POST",
     path: "/saved",
     auth_type: "basic",
-    auth_header: "",
+    auth_header: "Authorization",
     auth_location: "header",
     timeout_seconds: 5,
     path_parameters: {},
@@ -48,7 +52,7 @@ async function open(
     body_parameters: {},
     output_parameters: {},
   };
-  let revision = 2;
+  let revision = options.unconfigured ? 0 : 2;
   await page.route("https://**", (route) => route.abort());
   await page.route("**/backend/admin/api/auth/config", (route) =>
     route.fulfill({ json: { configured: false, development: true } }),
@@ -84,19 +88,23 @@ async function open(
         environment: "sandbox",
         editable: role === "admin",
         revision,
-        state: "pending_activation",
-        configuration,
-        active_configuration: { ...configuration, path: "/active" },
-        registered_revision: "registered-1",
-        credentials: { secret: true, username: true },
-        history: [
-          {
-            id: "synthetic-revision",
-            revision,
-            created_at: 1700000000,
-            created_by: "Synthetic developer",
-          },
-        ],
+        state: revision ? "pending_activation" : "unconfigured",
+        configuration: revision ? configuration : null,
+        active_configuration: revision
+          ? { ...configuration, path: "/active" }
+          : null,
+        registered_revision: revision ? "registered-1" : null,
+        credentials: { secret: !!revision, username: !!revision },
+        history: revision
+          ? [
+              {
+                id: "synthetic-revision",
+                revision,
+                created_at: 1700000000,
+                created_by: "Synthetic developer",
+              },
+            ]
+          : [],
       };
     } else if (path === "/platform/me")
       response = { role, actor_id: "synthetic-user", tenant_id: app.tenant_id };
@@ -183,6 +191,7 @@ test("saves a pending managed revision with redacted credentials and guarded nav
   await details
     .getByLabel("Replacement username", { exact: true })
     .fill("synthetic-browser-username");
+  await details.getByText("Advanced field mappings", { exact: true }).click();
   await details
     .getByRole("button", {
       name: "Add Query field mappings field",
@@ -195,6 +204,10 @@ test("saves a pending managed revision with redacted credentials and guarded nav
   await details
     .getByLabel("Query field mappings value 1", { exact: true })
     .fill("invitation_code");
+  await details.getByText("Advanced field mappings", { exact: true }).click();
+  await expect(
+    details.getByLabel("Query field mappings value 1", { exact: true }),
+  ).toBeHidden();
   await expect(
     page.getByRole("button", { name: "Add API", exact: true }),
   ).toBeDisabled();
@@ -269,6 +282,100 @@ test("saves a pending managed revision with redacted credentials and guarded nav
   await expect(
     details.getByRole("button", { name: /test|execute|activate|publish/i }),
   ).toHaveCount(0);
+});
+
+test("keeps unavailable connection details neutral and reveals collapsed mapping validation without losing edits", async ({
+  page,
+}) => {
+  const saves: ManagedConnectionChange[] = [];
+  const writes = await open(page, "admin", { saves, unconfigured: true });
+  const details = page.getByRole("region", { name: "Managed action details" });
+  await expect(
+    details.getByText(
+      "No saved connection settings. Registered binding details may be unavailable, including for native bindings.",
+      { exact: true },
+    ),
+  ).toBeVisible();
+  await expect(
+    details.getByText("Not configured", { exact: true }),
+  ).toHaveCount(0);
+  await expect(
+    details.getByRole("heading", { name: "Active connection", exact: true }),
+  ).toHaveCount(0);
+  await expect(
+    details.getByRole("heading", { name: "Saved connection", exact: true }),
+  ).toHaveCount(0);
+  await expect(
+    details.getByText("Recent connection revisions", { exact: true }),
+  ).toHaveCount(0);
+  await expect(details.getByLabel("HTTP method", { exact: true })).toHaveValue(
+    "GET",
+  );
+  await expect(
+    details.getByLabel("Authentication", { exact: true }),
+  ).toBeVisible();
+  await details
+    .getByLabel("Connection name", { exact: true })
+    .fill("Synthetic read API");
+  await details
+    .getByLabel("Base URL", { exact: true })
+    .fill("https://provider.test");
+  await details.getByLabel("Request path", { exact: true }).fill("/read");
+  const advanced = details.getByText("Advanced field mappings", {
+    exact: true,
+  });
+  await expect(
+    details.getByRole("button", {
+      name: "Add Query field mappings field",
+      exact: true,
+    }),
+  ).toBeHidden();
+  await advanced.focus();
+  await page.keyboard.press("Enter");
+  await details
+    .getByRole("button", {
+      name: "Add Query field mappings field",
+      exact: true,
+    })
+    .click();
+  await advanced.click();
+  await details
+    .getByRole("button", { name: "Save connection revision", exact: true })
+    .click();
+  const field = details.getByLabel("Query field mappings field 1", {
+    exact: true,
+  });
+  await expect(field).toBeVisible();
+  expect(writes).toEqual([]);
+  await field.fill("code");
+  await details
+    .getByLabel("Query field mappings value 1", { exact: true })
+    .fill("invitation_code");
+  await advanced.click();
+  await details
+    .getByRole("button", { name: "Save connection revision", exact: true })
+    .click();
+  await expect(
+    details.getByText("Connection revision saved; pending activation.", {
+      exact: true,
+    }),
+  ).toBeVisible();
+  expect(saves).toHaveLength(1);
+  expect(saves[0]?.configuration).toMatchObject({
+    method: "GET",
+    auth_type: "none",
+    auth_header: "Authorization",
+    query_parameters: { code: "invitation_code" },
+  });
+  await expect(
+    details.getByText("Saved revision 1", { exact: true }),
+  ).toBeHidden();
+  await details
+    .getByText("Recent connection revisions", { exact: true })
+    .click();
+  await expect(
+    details.getByText("Saved revision 1", { exact: true }),
+  ).toBeVisible();
 });
 
 test("preserves managed edits after conflict and language changes until explicit discard", async ({

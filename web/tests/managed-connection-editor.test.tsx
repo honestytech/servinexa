@@ -36,7 +36,7 @@ const configured: ManagedConnectionView = {
     method: "POST",
     path: "/v1/enroll",
     auth_type: "basic",
-    auth_header: "",
+    auth_header: "X-Owned-Auth",
     auth_location: "header",
     timeout_seconds: 5,
     path_parameters: {},
@@ -124,7 +124,11 @@ it("edits and saves pending revisions with fencing, repeatable mappings and writ
   });
   await screen.findByDisplayValue("Synthetic API");
   expect(screen.getByText("POST https://provider.test/active")).toBeVisible();
-  expect(screen.getByText("Saved revision 3")).toBeVisible();
+  expect(screen.getByText("Saved revision 3")).not.toBeVisible();
+  expect(screen.getByText(/Synthetic developer/)).not.toBeVisible();
+  fireEvent.click(
+    screen.getByText("Recent connection revisions", { exact: true }),
+  );
   expect(screen.getByText(/Synthetic developer/)).toBeVisible();
   expect(screen.getByLabelText("Replacement secret")).toHaveValue("");
   expect(screen.getByLabelText("Replacement username")).toHaveValue("");
@@ -143,6 +147,7 @@ it("edits and saves pending revisions with fencing, repeatable mappings and writ
   fireEvent.change(screen.getByLabelText("Replacement username"), {
     target: { value: "synthetic-user" },
   });
+  fireEvent.click(screen.getByText("Advanced field mappings", { exact: true }));
   fireEvent.click(
     screen.getByRole("button", { name: "Add Query field mappings field" }),
   );
@@ -152,6 +157,10 @@ it("edits and saves pending revisions with fencing, repeatable mappings and writ
   fireEvent.change(screen.getByLabelText("Query field mappings value 1"), {
     target: { value: "invitation_code" },
   });
+  fireEvent.click(screen.getByText("Advanced field mappings", { exact: true }));
+  expect(
+    screen.getByLabelText("Query field mappings value 1"),
+  ).not.toBeVisible();
   expect(
     screen.getByRole("radio", {
       name: `Select API other.action:${capability.contract_version}`,
@@ -177,6 +186,7 @@ it("edits and saves pending revisions with fencing, repeatable mappings and writ
         base_url: "https://new.test",
         method: "PUT",
         timeout_seconds: 3,
+        auth_header: "X-Owned-Auth",
         query_parameters: { code: "invitation_code" },
       }),
     }),
@@ -265,8 +275,22 @@ it("treats null configuration as unconfigured, rejects duplicate mapping names a
     history: [],
   });
 
-  await screen.findByText("No saved revisions.");
+  await screen.findByText(
+    "No saved connection settings. Registered binding details may be unavailable, including for native bindings.",
+  );
+  expect(screen.queryByText("Not configured")).toBeNull();
+  expect(screen.queryByText("No saved revisions.")).toBeNull();
+  expect(screen.queryByText("Saved revision 0")).toBeNull();
+  expect(screen.queryByText("Recent connection revisions")).toBeNull();
+  expect(
+    screen.queryByRole("heading", { name: "Active connection" }),
+  ).toBeNull();
+  expect(
+    screen.queryByRole("heading", { name: "Saved connection" }),
+  ).toBeNull();
+  expect(screen.getByLabelText("HTTP method")).toHaveValue("GET");
   expect(screen.getByLabelText("Base URL")).toHaveValue("");
+  expect(screen.getByLabelText("Authentication")).toBeVisible();
   fireEvent.change(screen.getByLabelText("Connection name"), {
     target: { value: "New connection" },
   });
@@ -276,6 +300,7 @@ it("treats null configuration as unconfigured, rejects duplicate mapping names a
   fireEvent.change(screen.getByLabelText("Request path"), {
     target: { value: "/api" },
   });
+  fireEvent.click(screen.getByText("Advanced field mappings", { exact: true }));
   for (let i = 1; i <= 2; i++) {
     fireEvent.click(
       screen.getByRole("button", { name: "Add Output field mappings field" }),
@@ -289,12 +314,17 @@ it("treats null configuration as unconfigured, rejects duplicate mapping names a
       { target: { value: "data.result" } },
     );
   }
+  fireEvent.click(screen.getByText("Advanced field mappings", { exact: true }));
   fireEvent.click(
     screen.getByRole("button", { name: "Save connection revision" }),
   );
   expect(
     await screen.findByText(/Field mappings require unique/),
   ).toBeVisible();
+  expect(screen.getByLabelText("Output field mappings field 1")).toBeVisible();
+  expect(screen.getByLabelText("Output field mappings field 1")).toHaveValue(
+    "result",
+  );
   expect(test.saveManagedConnection).not.toHaveBeenCalled();
   fireEvent.click(
     screen.getByRole("button", {
@@ -310,6 +340,56 @@ it("treats null configuration as unconfigured, rejects duplicate mapping names a
   );
   expect(test.execute).not.toHaveBeenCalled();
 });
+
+it.each(["none", "bearer"])(
+  "saves a new %s connection with the standard authentication header even when its field is hidden",
+  async (authType) => {
+    const test = fixture({
+      ...configured,
+      configuration: null,
+      active_configuration: null,
+      revision: 0,
+      state: "unconfigured",
+      history: [],
+    });
+    await screen.findByText(
+      "No saved connection settings. Registered binding details may be unavailable, including for native bindings.",
+    );
+    fireEvent.change(screen.getByLabelText("Connection name"), {
+      target: { value: "Owned HTTPS connection" },
+    });
+    fireEvent.change(screen.getByLabelText("Base URL"), {
+      target: { value: "https://example.com" },
+    });
+    fireEvent.change(screen.getByLabelText("Request path"), {
+      target: { value: "/owned-acceptance" },
+    });
+    fireEvent.change(screen.getByLabelText("Timeout (seconds)"), {
+      target: { value: "3.25" },
+    });
+    fireEvent.change(screen.getByLabelText("Authentication"), {
+      target: { value: authType },
+    });
+    if (authType === "bearer")
+      fireEvent.change(screen.getByLabelText("Replacement secret"), {
+        target: { value: "synthetic-bearer-secret" },
+      });
+    expect(screen.queryByLabelText("Authentication field name")).toBeNull();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Save connection revision" }),
+    );
+    await screen.findByText("Connection revision saved; pending activation.");
+    expect(
+      test.saveManagedConnection.mock.calls[0]?.[3].configuration,
+    ).toMatchObject({
+      method: "GET",
+      auth_type: authType,
+      auth_header: "Authorization",
+      timeout_seconds: 3.25,
+    });
+    expect(test.execute).not.toHaveBeenCalled();
+  },
+);
 
 it("fences duplicate saves and ignores a late save response from a previous app", async () => {
   const test = fixture();
@@ -338,10 +418,7 @@ it("fences duplicate saves and ignores a late save response from a previous app"
   await screen.findByDisplayValue("Synthetic API");
   resolve({
     ...configured,
-    configuration: {
-      ...configured.configuration!,
-      name: "Stale previous app",
-    },
+    configuration: { ...configured.configuration!, name: "Stale previous app" },
   });
   await waitFor(() =>
     expect(test.onActivityChange).toHaveBeenLastCalledWith(false),

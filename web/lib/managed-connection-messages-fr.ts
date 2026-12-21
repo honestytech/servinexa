@@ -1,4 +1,9 @@
 export const managedConnectionFrench: Record<string, string> = {
+  "Advanced field mappings": "Correspondances avancées des champs",
+  "Registered binding details are unavailable; a native binding may still exist.":
+    "Les détails de la liaison enregistrée sont indisponibles ; une liaison native peut néanmoins exister.",
+  "No saved connection settings. Registered binding details may be unavailable, including for native bindings.":
+    "Aucun paramètre de connexion enregistré. Les détails des liaisons peuvent être indisponibles, notamment pour les liaisons natives.",
   "Revision ID": "ID de révision",
   "Connection revision {0}": "Révision de connexion {0}",
   "Path, query and body values name contract input fields. Output names are contract output fields; output values are JSON pointers such as /data/result. Empty mappings send no fields.":
