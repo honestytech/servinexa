@@ -1,6 +1,12 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ClipboardEvent,
+  type DragEvent,
+} from "react";
 import { RefreshCw } from "lucide-react";
 import { ApiError, type ControlClient } from "@servinexa/api-client";
 import {
@@ -159,6 +165,19 @@ export default function ManagedConnectionEditor({
   ) => {
     setSettings((current) => ({ ...current, [key]: value }));
     setDirty(true);
+    setNotice("");
+  };
+  const preventMultilineCredential = (
+    event: ClipboardEvent<HTMLInputElement> | DragEvent<HTMLInputElement>,
+  ) => {
+    const transfer =
+      "clipboardData" in event ? event.clipboardData : event.dataTransfer;
+    if (!/[\r\n]/.test(transfer.getData("text/plain") || transfer.getData("text")))
+      return;
+    event.preventDefault();
+    setError(
+      "Multiline credential paste or drop blocked. These fields cannot preserve CR/LF; the existing value is unchanged.",
+    );
     setNotice("");
   };
   return (
@@ -441,6 +460,8 @@ export default function ManagedConnectionEditor({
                       autoComplete="new-password"
                       minLength={8}
                       value={secret}
+                      onPaste={preventMultilineCredential}
+                      onDrop={preventMultilineCredential}
                       onChange={(event) => {
                         setSecret(event.target.value);
                         setDirty(true);
@@ -457,6 +478,8 @@ export default function ManagedConnectionEditor({
                       minLength={8}
                       pattern="[^:]*"
                       value={username}
+                      onPaste={preventMultilineCredential}
+                      onDrop={preventMultilineCredential}
                       onChange={(event) => {
                         setUsername(event.target.value);
                         setDirty(true);
@@ -476,7 +499,7 @@ export default function ManagedConnectionEditor({
                     {t("Replacement secrets require at least 8 characters.")}{" "}
                     {t(
                       settings.auth_type === "basic"
-                        ? "Basic credentials support well-formed UTF-8, including CR and LF; they are encoded before transport."
+                        ? "Basic credentials support well-formed UTF-8, including encoded CR/LF. These fields accept single-line values only; use the API for multiline credentials."
                         : "Use printable ASCII or tab only; other control characters and non-ASCII characters are not supported.",
                     )}
                   </p>

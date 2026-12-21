@@ -25,7 +25,7 @@ import {
 import { requireRole } from "./control-policy.js";
 import { assertPublicContent } from "./public-content.js";
 import {
-  validateProtectedHttpHeaderOwnership,
+  validateManagedHttpHeaderOwnership,
   type ProtectedHttpHeaderPolicy,
 } from "./protected-http-headers.js";
 
@@ -199,11 +199,7 @@ export function validateManagedConnection(
         source.auth_type === "basic" ? "CONNECTOR_MANAGED_USERNAME" : null,
       timeout_seconds: source.timeout_seconds,
     });
-    validateProtectedHttpHeaderOwnership(
-      [connector.auth_header, ...(headerPolicy.connectorHeaderNames ?? [])],
-      headerPolicy.contextHeaderNames,
-      headerPolicy.requestProofHeader,
-    );
+    validateManagedHttpHeaderOwnership(connector, headerPolicy);
   } catch {
     return invalid();
   }
@@ -310,9 +306,12 @@ export class ManagedConnections {
     const capabilities = [
       ...(workspace.saved_capability ? [workspace.saved_capability] : []),
       ...(registration ? [registration.capability] : []),
-      ...[...workspace.drafts, ...workspace.versions].flatMap((record) =>
-        (parseJson(record.capabilities) as unknown[]).map(parseCapability),
-      ),
+      ...[...workspace.drafts, ...workspace.versions].flatMap((record) => {
+        if (record.capabilities === undefined) return [];
+        const collection = parseJson(record.capabilities);
+        if (!Array.isArray(collection)) return invalid();
+        return collection.map(parseCapability);
+      }),
     ].filter(
       (capability) =>
         capability.id === id && capability.contract_version === version,
@@ -444,7 +443,9 @@ export class ManagedConnections {
           registration?.read_only_post,
           registration?.header_policy,
         );
-        const storedCredentials = records.flatMap((record) =>
+        const storedCredentials = workspace.integrations.filter(
+          (record) => record.mode === "managed",
+        ).flatMap((record) =>
           Object.entries(managedConnectionDocument(record).credentials).flatMap(
             ([slot, credential]) =>
               credential && "sealed" in credential

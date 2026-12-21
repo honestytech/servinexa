@@ -664,7 +664,11 @@ it("rejects managed authentication collisions with executor-owned, verified-cont
   const connection = fixture.configuration.connections[0]!;
   const capability = connection.capabilities[0]!;
   const binding = connection.bindings[0]!;
-  binding.connector = parseConnector({...binding.connector, base_url: "https://example.com"});
+  binding.connector = parseConnector({
+    ...binding.connector, base_url: "https://example.com",
+    headers: {"X-Operator-Route": "operator-owned-route"},
+    header_secrets: {"X-Operator-Token": "CONNECTOR_PROVIDER", AUTHORIZATION: "CONNECTOR_PROVIDER"},
+  });
   binding.egress = {origin: "https://example.com", addresses: ["93.184.216.34"]};
   binding.request_proof!.audience = binding.egress.origin;
   const operations = fixture.operations();
@@ -675,11 +679,20 @@ it("rejects managed authentication collisions with executor-owned, verified-cont
     registered_revision: connection.revision,
     configuration: {...registration.configuration, name: "Owned candidate", auth_type: "header"},
   };
-  for (const header of ["Accept-Encoding", "X-Servinexa-Invocation-Id", "X-VeRiFiEd-Subject", "X-Request-Proof"]) {
+  for (const header of ["Accept-Encoding", "X-Servinexa-Invocation-Id", "X-VeRiFiEd-Subject", "X-Request-Proof", "x-OPERATOR-route", "x-operator-TOKEN"]) {
     change.configuration.auth_header = header;
     await expect(service.save(actor, connection.application_id, capability.id, capability.contract_version, change))
       .rejects.toMatchObject({status: 422, code: "INVALID_MANAGED_CONNECTION"});
   }
+  for (const auth of ["bearer", "basic"] as const) {
+    change.configuration.auth_type = auth;
+    change.configuration.auth_header = "X-Unused-Header";
+    change.credentials = {secret: "tenant-override-credential-000001", username: "tenant-username"};
+    await expect(service.save(actor, connection.application_id, capability.id, capability.contract_version, change))
+      .rejects.toMatchObject({status: 422, code: "INVALID_MANAGED_CONNECTION"});
+  }
+  change.configuration.auth_type = "header";
+  delete change.credentials;
   change.configuration.auth_header = "X-Provider-Auth";
   expect((await service.save(actor, connection.application_id, capability.id, capability.contract_version, change)).revision).toBe(1);
   expect(fixture.counts).toEqual([0, 0]);

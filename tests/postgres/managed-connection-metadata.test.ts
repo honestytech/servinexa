@@ -23,6 +23,68 @@ afterEach(async () => {
   for (const close of cleanup.splice(0)) await close();
 });
 
+it("fences pending and historical credentials across actions without classifying another app or tenant's stored secrets", async () => {
+  const system = await controlSystem();
+  cleanup.push(async () => {
+    await system.app.close();
+    await system.pool.end();
+  });
+  const actor = await system.identity.verify(CONTROL_TOKENS.admin);
+  const actors = [actor, actor, {...actor, tenant_id: "other"}];
+  const targets = await Promise.all(actors.map(async (owner, index) => ({
+    owner,
+    app: await system.control.createApplication(owner, "Credential scope " + index, ""),
+  })));
+  const capabilities = ["pending.first", "pending.second"].map((id) => parseCapability({
+    id, contract_version: "1.0",
+    inputs: {type: "object", properties: {}, required: [], additionalProperties: false},
+    outputs: {type: "object", properties: {}, required: [], additionalProperties: false},
+    execution: {kind: "generic_operation", operation_id: id, operation_version: "1.0"},
+    policy: {effect: "read", risk: "R0", confirmation_required: false},
+  }));
+  const configuration: ManagedConnectionChange["configuration"] = {
+    name: "Pending action", base_url: "https://example.com", method: "GET", path: "/status",
+    auth_type: "bearer", auth_header: "Authorization", auth_location: "header", timeout_seconds: 2,
+    path_parameters: {}, query_parameters: {}, body_parameters: {}, output_parameters: {},
+  };
+  const service = new ManagedConnections(system.control, new ManagedConnectionCredentials(system.key), (tenant, app, id, version) => {
+    const target = targets.find((item) => item.owner.tenant_id === tenant && item.app.id === app);
+    const capability = capabilities.find((item) => item.id === id && item.contract_version === version);
+    return target && capability ? {
+      capability, revision: app + ".r1", configuration, credentials: {},
+    } : undefined;
+  });
+  const change = (app: string, operation: number, secret: string): ManagedConnectionChange => ({
+    capability_digest: digest(capabilities[operation]!), environment: "sandbox",
+    expected_revision: 0, registered_revision: app + ".r1",
+    configuration: {...configuration}, credentials: {secret},
+  });
+  const [target, neighbor, foreign] = targets;
+  const ownSecrets = ["same-app-pending-secret-000001", "same-app-rotated-secret-000002"];
+  const foreignSecrets = ["other-app-private-secret-000003", "other-tenant-private-secret-000004"];
+  const first = capabilities[0]!, second = capabilities[1]!;
+  await service.save(actor, target!.app.id, first.id, first.contract_version, change(target!.app.id, 0, ownSecrets[0]!));
+  await service.save(actor, target!.app.id, first.id, first.contract_version, {
+    ...change(target!.app.id, 0, ownSecrets[1]!), expected_revision: 1,
+  });
+  for (const [index, scope] of [neighbor!, foreign!].entries())
+    await service.save(scope.owner, scope.app.id, first.id, first.contract_version, change(scope.app.id, 0, foreignSecrets[index]!));
+  const candidate = change(target!.app.id, 1, "pending-second-secret-000005");
+  for (const secret of ownSecrets) {
+    candidate.configuration.name = "Unapproved " + secret;
+    await expect(service.save(actor, target!.app.id, second.id, second.contract_version, candidate))
+      .rejects.toMatchObject({code: "SECRET_PAYLOAD"});
+  }
+  for (const secret of foreignSecrets) {
+    candidate.configuration.name = "Allowed label " + secret;
+    const saved = await service.save(actor, target!.app.id, second.id, second.contract_version, candidate);
+    candidate.expected_revision = saved.revision;
+  }
+  const view = await service.get(actor, target!.app.id, second.id, second.contract_version, digest(second));
+  expect(view.revision).toBe(candidate.expected_revision);
+  expect(view.history).toHaveLength(2);
+});
+
 it("provisions sparse legacy metadata without granting contract authority and checks every repository host's startup/readiness", async () => {
   const system = await controlSystem({ managedReadSchema: false });
   cleanup.push(async () => {

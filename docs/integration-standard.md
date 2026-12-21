@@ -74,6 +74,9 @@ must remain non-empty.
 Authentication headers must also satisfy the executor's shared ownership policy:
 `Accept-Encoding`, `X-Servinexa-Invocation-Id`, and headers reserved by the
 registered verified-context or request-proof configuration cannot be reassigned.
+Tenant authentication also cannot overwrite operator-owned static or
+secret-backed connector headers. Bearer and Basic authentication reserve their
+effective `Authorization` header even when a different `auth_header` was entered.
 Names are matched case-insensitively at save and explicit activation.
 
 Credential replacements are write-only, encrypted with tenant/application/
@@ -82,6 +85,12 @@ key. Omitting a credential retains it; explicitly clearing a required credential
 is rejected. Neither plaintext nor encrypted credential documents are returned
 by the connection API or generic integration collections. Saving performs no
 provider request and grants no execution authority.
+Public settings are screened against sealed credentials from every retained
+managed revision of the same application, including other pending actions and
+historical credentials. This uses the already bounded application write
+workspace; it does not scan other applications/tenants or add a historical GET
+scan. Legacy drafts/publications without a capability collection are skipped
+when establishing contract authority; malformed present collections are rejected.
 Both the authentication secret/password/token **and the Basic username** must
 contain at least eight UTF-16 code units. The username is treated as private
 credential material, not public metadata: the established executor suppresses

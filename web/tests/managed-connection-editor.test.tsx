@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, createEvent, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { ApiError, type ControlClient } from "@servinexa/api-client";
 import {
   canonicalJson,
@@ -638,6 +638,49 @@ it("explains that rejected stored credentials must be replaced while preserving 
   )).toBeVisible();
 });
 
+it.each(["paste", "drop"] as const)(
+  "blocks multiline credential %s before native normalization and preserves both existing values",
+  async (kind) => {
+    const test = fixture();
+    await screen.findByDisplayValue("Synthetic API");
+    const secret = screen.getByLabelText("Replacement secret");
+    const username = screen.getByLabelText("Replacement username");
+    fireEvent.change(secret, { target: { value: "owned-secret" } });
+    fireEvent.change(username, { target: { value: "owned-username" } });
+    for (const [field, original] of [[secret, "owned-secret"], [username, "owned-username"]] as const) {
+      for (const separator of ["\r", "\n", "\r\n"]) {
+        const transfer = { getData: () => `pasted${separator}credential` };
+        const event = kind === "paste"
+          ? createEvent.paste(field, { clipboardData: transfer })
+          : createEvent.drop(field, { dataTransfer: transfer });
+        fireEvent(field, event);
+        expect(event.defaultPrevented).toBe(true);
+        expect(field).toHaveValue(original);
+        expect(screen.getByText(
+          "Multiline credential paste or drop blocked. These fields cannot preserve CR/LF; the existing value is unchanged.",
+        )).toBeVisible();
+      }
+      const transfer = { getData: () => "single-line-credential" };
+      const event = kind === "paste"
+        ? createEvent.paste(field, { clipboardData: transfer })
+        : createEvent.drop(field, { dataTransfer: transfer });
+      fireEvent(field, event);
+      expect(event.defaultPrevented).toBe(false);
+    }
+    expect(test.saveManagedConnection).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText("French", { exact: true }));
+    expect(screen.getByText(
+      "Collage ou dépôt d’identifiants multilignes bloqué. Ces champs ne peuvent pas conserver CR/LF ; la valeur existante reste inchangée.",
+    )).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Enregistrer la révision de connexion" }));
+    await screen.findByText("Révision de connexion enregistrée ; en attente d’activation.");
+    expect(test.saveManagedConnection.mock.calls[0]?.[3].credentials).toEqual({
+      secret: "owned-secret", username: "owned-username",
+    });
+    expect(test.execute).not.toHaveBeenCalled();
+  },
+);
+
 it.each(["none", "header", "bearer", "api_key", "basic"] as const)(
   "shows only auth-specific %s credential character guidance in English and French",
   async (authType) => {
@@ -646,7 +689,7 @@ it.each(["none", "header", "bearer", "api_key", "basic"] as const)(
       configuration: { ...configured.configuration!, auth_type: authType },
     });
     await screen.findByDisplayValue("Synthetic API");
-    const basic = "Basic credentials support well-formed UTF-8, including CR and LF; they are encoded before transport.";
+    const basic = "Basic credentials support well-formed UTF-8, including encoded CR/LF. These fields accept single-line values only; use the API for multiline credentials.";
     const header = "Use printable ASCII or tab only; other control characters and non-ASCII characters are not supported.";
     const basicHint = screen.queryByText(basic, { exact: false });
     const headerHint = screen.queryByText(header, { exact: false });
@@ -663,7 +706,7 @@ it.each(["none", "header", "bearer", "api_key", "basic"] as const)(
     }
     fireEvent.click(screen.getByText("French", { exact: true }));
     const frenchBasic = screen.queryByText(
-      "Les identifiants Basic acceptent l’UTF-8 valide, y compris CR et LF ; ils sont encodés avant leur transmission.",
+      "Les identifiants Basic acceptent l’UTF-8 valide, y compris CR/LF encodés. Ces champs acceptent uniquement les valeurs sur une seule ligne ; utilisez l’API pour les identifiants multilignes.",
       { exact: false },
     );
     const frenchHeader = screen.queryByText(

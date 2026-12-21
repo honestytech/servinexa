@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import type {
   ExperienceDocument,
   ManagedConnectionChange,
@@ -282,6 +282,57 @@ test("saves a pending managed revision with redacted credentials and guarded nav
   await expect(
     details.getByRole("button", { name: /test|execute|activate|publish/i }),
   ).toHaveCount(0);
+});
+
+test("blocks native multiline clipboard paste into Basic credentials without changing existing bytes or executing", async ({
+  page,
+}) => {
+  const writes = await open(page, "admin");
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"], {
+    origin: new URL(page.url()).origin,
+  });
+  const paste = async (field: Locator, text: string) => {
+    await page.evaluate((value) => navigator.clipboard.writeText(value), text);
+    await field.focus();
+    await field.press("ControlOrMeta+A");
+    await field.press("ControlOrMeta+V");
+  };
+  const details = page.getByRole("region", { name: "Managed action details" });
+  const secret = details.getByLabel("Replacement secret", { exact: true });
+  const username = details.getByLabel("Replacement username", { exact: true });
+  await secret.fill("owned-password-01");
+  await username.fill("owned-username-01");
+  for (const field of [secret, username]) {
+    for (const separator of ["\r", "\n", "\r\n"]) {
+      await paste(field, `synthetic${separator}clipboard-credential`);
+      await expect(secret).toHaveValue("owned-password-01");
+      await expect(username).toHaveValue("owned-username-01");
+      await expect(details.getByText(
+        "Multiline credential paste or drop blocked. These fields cannot preserve CR/LF; the existing value is unchanged.",
+        { exact: true },
+      )).toBeVisible();
+    }
+  }
+  expect(writes).toEqual([]);
+  await page.getByRole("button", {
+    name: "Français — Passer l’interface en français",
+    exact: true,
+  }).click();
+  const frenchDetails = page.getByRole("region", { name: "Détails de l’action gérée" });
+  const frenchSecret = frenchDetails.getByLabel("Secret de remplacement", { exact: true });
+  const frenchUsername = frenchDetails.getByLabel("Nom d’utilisateur de remplacement", { exact: true });
+  await paste(frenchSecret, "synthetic\r\nclipboard-credential");
+  await expect(frenchSecret).toHaveValue("owned-password-01");
+  await expect(frenchUsername).toHaveValue("owned-username-01");
+  await expect(frenchDetails.getByText(
+    "Collage ou dépôt d’identifiants multilignes bloqué. Ces champs ne peuvent pas conserver CR/LF ; la valeur existante reste inchangée.",
+    { exact: true },
+  )).toBeVisible();
+  await paste(frenchSecret, "single-line-password");
+  await paste(frenchUsername, "single-line-username");
+  await expect(frenchSecret).toHaveValue("single-line-password");
+  await expect(frenchUsername).toHaveValue("single-line-username");
+  expect(writes).toEqual([]);
 });
 
 test("keeps unavailable connection details neutral and reveals collapsed mapping validation without losing edits", async ({

@@ -432,6 +432,28 @@ it("uses the lock-free scoped reader and keeps root output pointers distinct fro
   expect((await s.request("GET")).json().configuration.output_parameters).toEqual({state: ""});
 });
 
+it("skips absent legacy capability collections but rejects malformed retained draft/publication collections", async () => {
+  const s = setup();
+  const legacy = {...s.workspace.drafts[0]!, id: "c".repeat(32)};
+  delete (legacy as Partial<typeof legacy>).capabilities;
+  const publication = {
+    ...legacy, id: "d".repeat(32), version: 1, draft_id: legacy.id,
+    fingerprint: "f".repeat(64), published_by: s.actor.actor_id, published_at: 1,
+  };
+  s.workspace.drafts.push(legacy);
+  s.workspace.versions.push(publication);
+  expect((await s.request("PUT", settings())).statusCode).toBe(201);
+  const change = {...settings(), expected_revision: 1};
+  for (const record of [legacy, publication]) {
+    for (const invalidCollection of ["{}", "null", "[{}]", "not-json"]) {
+      record.capabilities = invalidCollection;
+      expect((await s.request("PUT", change)).statusCode).toBe(422);
+      expect(s.workspace.integrations).toHaveLength(1);
+    }
+    delete (record as Partial<typeof record>).capabilities;
+  }
+});
+
 it("only allows read POST with protected read-only approval and rejects safe-method bodies", () => {
   const configuration = settings().configuration;
   configuration.method = "POST";
@@ -560,6 +582,37 @@ it("rejects disclosure of retained and historical credentials through public set
   expect((await s.request("PUT", leaked)).statusCode).toBe(422);
   expect(s.workspace.integrations).toHaveLength(2);
   expect((await s.request("GET")).body).not.toContain(secret);
+});
+
+it("rejects another pending action's current and historical same-app credentials in public settings", async () => {
+  const s = setup();
+  const other = parseCapability({
+    ...capability, id: "fixture.other",
+    execution: {kind: "generic_operation", operation_id: "fixture.other", operation_version: "1.0"},
+  });
+  s.workspace.drafts[0]!.capabilities = canonicalJson([capability, other]);
+  expect((await s.request("PUT", settings())).statusCode).toBe(201);
+  const rotated = {...settings(), expected_revision: 1, credentials: {secret: "rotated-pending-credential-000002"}};
+  expect((await s.request("PUT", rotated)).statusCode).toBe(201);
+  const request = (change: ManagedConnectionChange) => s.app.inject({
+    method: "PUT", url: route.replace("fixture.status", other.id),
+    headers: {authorization: "Bearer admin"}, payload: change,
+  });
+  const candidate = {
+    ...settings(), capability_digest: digest(other),
+    credentials: {secret: "other-pending-credential-000003"},
+  };
+  for (const credential of [secret, rotated.credentials.secret]) {
+    for (const field of ["name", "path", "auth_header"] as const) {
+      const change = structuredClone(candidate);
+      change.configuration[field] = field === "path" ? "/status/" + credential : "Public-" + credential;
+      const response = await request(change);
+      expect(response.statusCode).toBe(422);
+      expect(response.json().error).toBe("SECRET_PAYLOAD");
+      expect(s.workspace.integrations).toHaveLength(2);
+    }
+  }
+  expect((await request(candidate)).statusCode).toBe(201);
 });
 
 it("installs only an explicitly approved immutable revision and retains protected execution boundaries", async () => {
@@ -708,6 +761,27 @@ it("installs only an explicitly approved immutable revision and retains protecte
     await expect(approvedManagedHttpOperations(s.control, configuration))
       .rejects.toMatchObject({status: 422, code: "INVALID_MANAGED_CONNECTION"});
   }
+  selected.configuration = validDocument;
+  const operatorConnector = binding.connector;
+  for (const [source, auth, header, protectedHeader] of [
+    ["headers", "header", "x-OPERATOR-route", "X-Operator-Route"],
+    ["header_secrets", "api_key", "x-operator-TOKEN", "X-Operator-Token"],
+    ["header_secrets", "bearer", "X-Unused-Header", "AUTHORIZATION"],
+    ["header_secrets", "basic", "X-Unused-Header", "AUTHORIZATION"],
+  ] as const) {
+    binding.connector = parseConnector({
+      ...operatorConnector,
+      headers: source === "headers" ? {[protectedHeader]: "operator-owned-route"} : {},
+      header_secrets: source === "header_secrets" ? {[protectedHeader]: "CONNECTOR_OPERATOR"} : {},
+    });
+    const legacy = managedConnectionDocument({...selected, configuration: validDocument});
+    legacy.configuration.auth_type = auth;
+    legacy.configuration.auth_header = header;
+    selected.configuration = canonicalJson(legacy);
+    await expect(approvedManagedHttpOperations(s.control, configuration))
+      .rejects.toMatchObject({status: 422, code: "INVALID_MANAGED_CONNECTION"});
+  }
+  binding.connector = operatorConnector;
   selected.configuration = validDocument;
   delete binding.context_headers;
   delete binding.request_proof;
