@@ -15,11 +15,13 @@ import { scopedProductionAdmission } from "../infrastructure/scoped-production-a
 import { PostgresMetaOnboardingRepository, metaOnboardingCryptography } from "../infrastructure/meta-onboarding.js";
 import { PostgresMetaOnboardingWriter } from "../infrastructure/meta-onboarding-writer.js";
 import { MetaOnboardingGraphClient } from "../infrastructure/meta-onboarding-graph.js";
+import type { PostgresMetaNumberTransfers } from "../infrastructure/meta-number-transfer.js";
 
 export function createScopedActivation(options: {
   pool: Pool; config: ProductionConfig; legacy: PostgresProductionRepository; clock(): number;
   revalidate(actor: ControlIdentity, client?: PoolClient): Promise<void>;
   isCredential(value: string): boolean;
+  numberTransfers?: Pick<PostgresMetaNumberTransfers, "route">;
 }) {
   const {pool, config, clock, revalidate} = options;
   if (!config.scopedActivation) return undefined;
@@ -29,9 +31,11 @@ export function createScopedActivation(options: {
   const managed = config.managedMeta ? new PostgresManagedMetaRegistry(
     pool, config.managedMeta.app_slot, config.managedMeta.app_id, catalog, clock,
     config.metaWebhookIngress?.accounts,
+    options.numberTransfers,
   ) : undefined;
   const authority = new PostgresProductionGrantAuthority({
     pool, catalog, staticConnections: config.metaWorkflow?.connections ?? [], clock, revalidate,
+    ...(options.numberTransfers ? {numberTransfers: options.numberTransfers} : {}),
     ...(config.metaWorkflow ? {staticAppSlot: config.metaWebhookIngress!.appSlot} : {}),
     ...(config.nativeUssd ? {nativeUssd: config.nativeUssd} : {}),
     ...(managed ? {managed: {configuration: config.managedMeta!, registry: managed}} : {}),

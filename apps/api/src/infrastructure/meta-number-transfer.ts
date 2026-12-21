@@ -36,6 +36,19 @@ export interface MetaNumberTransferOwner {
   application_id: string;
   connection_id: string;
 }
+export async function effectiveMetaWebhookOwner(
+  client: PoolClient,
+  asset: {appSlot: string; appId: string; wabaId: string; phoneNumberId: string},
+  transfers?: Pick<PostgresMetaNumberTransfers, "route">,
+): Promise<MetaNumberTransferOwner | undefined> {
+  const immutable = (await client.query<MetaNumberTransferOwner>(
+    `SELECT tenant_id,application_id,connection_id FROM servinexa_meta_webhook_routes
+     WHERE app_id=$1 AND waba_id=$2 AND phone_number_id=$3 FOR SHARE`,
+    [asset.appId, asset.wabaId, asset.phoneNumberId],
+  )).rows[0];
+  if (!immutable) return undefined;
+  return transfers ? (await transfers.route(client, asset, immutable)).owner : immutable;
+}
 export interface MetaNumberTransferResult {
   manifestDigest: string;
   transferredAt: number;

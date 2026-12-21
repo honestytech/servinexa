@@ -50,6 +50,9 @@ import { MetaProtection } from "../../apps/api/src/infrastructure/meta-graph.js"
 import type { NativeUssdConfiguration } from "../../apps/api/src/config/native-ussd.js";
 import { PrivateJournalValues } from "../../apps/api/src/infrastructure/private-invocation-journal.js";
 import { retainedJournalFallback } from "../../apps/api/src/infrastructure/non-retaining-journal.js";
+import {
+  metaNumberTransferManifest, PostgresMetaNumberTransfers,
+} from "../../apps/api/src/infrastructure/meta-number-transfer.js";
 
 describe("owned PostgreSQL workspace market and managed Production integration", () => {
   let fixture: Awaited<ReturnType<typeof controlSystem>>;
@@ -1092,6 +1095,66 @@ describe("owned PostgreSQL workspace market and managed Production integration",
       canonicalJson([webhook.appSlot, "default", item.target.application_id, item.account.connectionId, stored.event_key]), stored.payload);
     expect(payload).toContain("delivered");
     expect(payload).not.toContain("protected_input_dropped");
+  });
+  it("uses the immutable transfer destination for owner activation and managed routing", async () => {
+    expect((await qualification()).statusCode).toBe(200);
+    const source = await candidate(false), destination = await candidate(false);
+    destination.account.wabaId = source.account.wabaId;
+    destination.account.phoneNumberId = source.account.phoneNumberId;
+    await fixture.pool.query(`UPDATE servinexa_provider_connections SET
+      document=jsonb_set(jsonb_set(document,'{assets,waba_id}',to_jsonb($2::text)),
+        '{assets,phone_number_id}',to_jsonb($3::text)) WHERE id=$1`,
+    [destination.account.connectionId, source.account.wabaId, source.account.phoneNumberId]);
+    await fixture.pool.query("INSERT INTO servinexa_meta_webhook_accounts VALUES($1,$2,'default')",
+      [webhook.appId, source.account.wabaId]);
+    await fixture.pool.query("INSERT INTO servinexa_meta_webhook_routes VALUES($1,$2,$3,'default',$4,$5)",
+      [webhook.appId, source.account.wabaId, source.account.phoneNumberId,
+        source.account.applicationId, source.account.connectionId]);
+    await fixture.pool.query(readFileSync("apps/api/migrations/meta-number-transfer/0001_transfer.sql", "utf8"));
+    const manifest = metaNumberTransferManifest({
+      schema_version: 1, purpose: "meta-number-transfer", deployment: "servinexa-demo-owned",
+      appSlot: webhook.appSlot, appId: webhook.appId, source: source.account, destination: destination.account,
+      sourceProviderDigest: "a".repeat(64), destinationProviderDigest: "b".repeat(64),
+      destinationBinding: {bindingId: destination.target.binding_id, versionId: destination.target.publication_id,
+        fingerprint: digest({binding: destination.publication.binding, version: destination.publication.version})},
+      approval: {reference: "owned-completed-transfer", approvedAt: now - 60, expiresAt: now + 60},
+      minimumHeadroom: {events: 1, bytes: 1},
+    });
+    await fixture.pool.query(`INSERT INTO servinexa_meta_number_transfers VALUES
+      ($1,$2,$3,$4,'default',$5,$6,$7,$8,$9,$10,$11,$12,0,0)`,
+    [source.account.phoneNumberId, webhook.appId, source.account.wabaId, webhook.appSlot,
+      source.target.application_id, source.account.connectionId, destination.target.application_id,
+      destination.account.connectionId, manifest, digest(manifest), "c".repeat(64), now]);
+    const transfers = new PostgresMetaNumberTransfers(fixture.pool, key, () => time);
+    const registry = new PostgresManagedMetaRegistry(fixture.pool, webhook.appSlot, webhook.appId,
+      config.commercialPolicies!.marketCatalog!, () => time, [destination.account], transfers);
+    const connection = staticConnection(destination);
+    const catalog = config.commercialPolicies!.marketCatalog!.forAssignment!(
+      {tenant_id: "default", application_id: destination.target.application_id, environment: "production"}, "owned-market");
+    const authority = (numberTransfers?: PostgresMetaNumberTransfers, fixed = connection) =>
+      new PostgresProductionGrantAuthority({
+        pool: fixture.pool, catalog, clock: () => time, staticConnections: [fixed],
+        staticAppSlot: webhook.appSlot, ...(numberTransfers ? {numberTransfers} : {}),
+        managed: {configuration: config.managedMeta!, registry},
+        revalidate: (actor, client) => (system.control.options.identity as CustomerControlIdentity).revalidate(actor, client),
+      });
+    const repository = new PostgresScopedProductionGrantRepository(fixture.pool);
+    const immutableBefore = (await fixture.pool.query("SELECT * FROM servinexa_meta_webhook_routes ORDER BY phone_number_id")).rows;
+    await expect(repository.guard("default", tx => authority().context(destination.target, tx)))
+      .resolves.toMatchObject({customer_owned: false});
+    const service = new ScopedProductionGrantService(repository, authority(transfers), () => time,
+      {enabled: true, schema_qualified: true});
+    time = Math.max(time, Math.ceil(Date.now() / 1000));
+    const decision = await service.change(admin, destination.target, {
+      request_id: randomBytes(16).toString("hex"), expected_revision: 0, expires_at: now + 300,
+      reason: "Verified transfer owner selects an approved menu",
+    });
+    expect(decision).toMatchObject({outcome: "active", grant: {authorization: "channel_owner"}});
+    expect(await registry.connection(destination.account)).toMatchObject({version_id: destination.target.publication_id});
+    expect((await fixture.pool.query("SELECT * FROM servinexa_meta_webhook_routes ORDER BY phone_number_id")).rows)
+      .toEqual(immutableBefore);
+    await expect(transaction(client => registry.registerRoute(client, {...destination.account,
+      applicationId: source.account.applicationId}))).rejects.toMatchObject({code: "META_STATIC_ACCOUNT_MIGRATION_REQUIRED"});
   });
   it.each([false, true])("preserves static takeover fences and Graph pins, rejecting unsupported commerce=%s", async commerce => {
     expect((await rule()).statusCode).toBe(200);

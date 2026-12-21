@@ -10,6 +10,7 @@ import { ControlRejected } from "../application/control-policy.js";
 import { metaWorkflowConfiguration, type MetaWorkflowConnection } from "../config/meta-workflow.js";
 import { lockProductionWorkspaceSchema, provisionProductionWorkspaceIndexes } from "./scoped-production-indexes.js";
 import { provisionMetaWorkflowInputAuthority } from "./meta-workflow-schema.js";
+import { effectiveMetaWebhookOwner, type PostgresMetaNumberTransfers } from "./meta-number-transfer.js";
 
 const migration = () => readFileSync(new URL("../../migrations/managed-meta/0001_registry.sql", import.meta.url), "utf8");
 const digests = (key: Uint8Array) => ({
@@ -61,6 +62,7 @@ export class PostgresManagedMetaRegistry implements ManagedMetaRegistry<PoolClie
     private readonly catalog: CommercialMarketPolicyCatalog,
     private readonly clock: () => number,
     private readonly staticAccounts: readonly MetaWebhookAccount[] = [],
+    private readonly numberTransfers?: Pick<PostgresMetaNumberTransfers, "route">,
   ) {}
 
   private scope(item: ManagedMetaScope) {
@@ -244,25 +246,33 @@ export class PostgresManagedMetaRegistry implements ManagedMetaRegistry<PoolClie
         item.connectionId !== account.connectionId || item.wabaId !== account.wabaId ||
         item.phoneNumberId !== account.phoneNumberId)))
       return fail("META_STATIC_ACCOUNT_MIGRATION_REQUIRED");
-    await client.query(
-      "INSERT INTO servinexa_meta_webhook_accounts(app_id,waba_id,tenant_id) VALUES($1,$2,$3) ON CONFLICT DO NOTHING",
-      [this.appId, account.wabaId, account.tenantId],
-    );
-    const owner = (await client.query(
-      "SELECT tenant_id FROM servinexa_meta_webhook_accounts WHERE app_id=$1 AND waba_id=$2 FOR SHARE",
-      [this.appId, account.wabaId],
-    )).rows[0];
-    if (owner?.tenant_id !== account.tenantId) return fail("META_ACCOUNT_OWNERSHIP_CONFLICT");
-    await client.query(
-      `INSERT INTO servinexa_meta_webhook_routes VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING`,
-      [this.appId, account.wabaId, account.phoneNumberId, account.tenantId, account.applicationId, account.connectionId],
-    );
-    const route = (await client.query(
-      "SELECT tenant_id,application_id,connection_id FROM servinexa_meta_webhook_routes WHERE app_id=$1 AND waba_id=$2 AND phone_number_id=$3 FOR SHARE",
-      [this.appId, account.wabaId, account.phoneNumberId],
-    )).rows[0];
-    if (route?.tenant_id !== account.tenantId || route.application_id !== account.applicationId ||
-      route.connection_id !== account.connectionId) return fail("META_ROUTE_OWNERSHIP_CONFLICT");
+    const effective = await effectiveMetaWebhookOwner(client, {
+      appSlot: this.appSlot, appId: this.appId, wabaId: account.wabaId, phoneNumberId: account.phoneNumberId,
+    }, this.numberTransfers);
+    if (effective && effective.tenant_id !== account.tenantId) return fail("META_ACCOUNT_OWNERSHIP_CONFLICT");
+    if (effective && (effective.application_id !== account.applicationId || effective.connection_id !== account.connectionId))
+      return fail("META_ROUTE_OWNERSHIP_CONFLICT");
+    if (!effective) {
+      await client.query(
+        "INSERT INTO servinexa_meta_webhook_accounts(app_id,waba_id,tenant_id) VALUES($1,$2,$3) ON CONFLICT DO NOTHING",
+        [this.appId, account.wabaId, account.tenantId],
+      );
+      const owner = (await client.query(
+        "SELECT tenant_id FROM servinexa_meta_webhook_accounts WHERE app_id=$1 AND waba_id=$2 FOR SHARE",
+        [this.appId, account.wabaId],
+      )).rows[0];
+      if (owner?.tenant_id !== account.tenantId) return fail("META_ACCOUNT_OWNERSHIP_CONFLICT");
+      await client.query(
+        `INSERT INTO servinexa_meta_webhook_routes VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING`,
+        [this.appId, account.wabaId, account.phoneNumberId, account.tenantId, account.applicationId, account.connectionId],
+      );
+      const route = (await client.query(
+        "SELECT tenant_id,application_id,connection_id FROM servinexa_meta_webhook_routes WHERE app_id=$1 AND waba_id=$2 AND phone_number_id=$3 FOR SHARE",
+        [this.appId, account.wabaId, account.phoneNumberId],
+      )).rows[0];
+      if (route?.tenant_id !== account.tenantId || route.application_id !== account.applicationId ||
+        route.connection_id !== account.connectionId) return fail("META_ROUTE_OWNERSHIP_CONFLICT");
+    }
     await client.query(
       `INSERT INTO servinexa_managed_meta_routes
        VALUES($1,$2,$3,$4,$5,$6,$7,'active',1,$8)
