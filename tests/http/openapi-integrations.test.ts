@@ -382,7 +382,7 @@ it("accepts OpenAPI and semantic contract versions under the real Google credent
     );
   expect(normalize(document).api_imports).toEqual(document.api_imports);
   for (const credential of [
-    "header.payload.signature",
+    Buffer.from(JSON.stringify({alg: "RS256"})).toString("base64url") + ".e30.c3ln",
     "svx_session_" + "x".repeat(43),
   ]) {
     expect(() =>

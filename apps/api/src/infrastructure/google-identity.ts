@@ -1,6 +1,7 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import {
   createRemoteJWKSet,
+  decodeProtectedHeader,
   jwtVerify,
   type JWTVerifyGetKey,
   type JWTPayload,
@@ -354,11 +355,10 @@ export class GoogleControlIdentity implements ControlVerifier {
       await this.store.revoke(this.#sessionProof(source), this.clock());
   }
   isCredential(value: string) {
-    return (
-      opaque.test(value) ||
-      serviceTokenPattern.test(value) ||
-      (!/^\d+\.\d+\.\d+(?:-[A-Za-z0-9-]+)?$/.test(value) &&
-        /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(value))
-    );
+    if (opaque.test(value) || serviceTokenPattern.test(value)) return true;
+    try {
+      decodeProtectedHeader(value);
+      return true;
+    } catch { return false; }
   }
 }
