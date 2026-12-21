@@ -17,6 +17,33 @@ function state(outcome: TransitionOutcome): ExecutionState {
 
 describe("customer-owned experience starters", () => {
   const templates = customerExperienceTemplates();
+  it("allows public dotted capability identifiers while keeping compact tokens out of published content", () => {
+    const header = Buffer.from(JSON.stringify({alg: "RS256"})).toString("base64url");
+    const payload = Buffer.from(JSON.stringify({sub: "synthetic"})).toString("base64url");
+    const credential = `${header}.${payload}.synthetic-signature`;
+    const classify = (value: string) => GoogleControlIdentity.prototype.isCredential(value);
+    const emptyAlgorithm = Buffer.from(JSON.stringify({alg: ""})).toString("base64url");
+    for (const value of ["rent.tenant.enroll", "rent.tenant.leases", "1.2.3",
+      "e30.rent.list.call.read", `${emptyAlgorithm}.rent.list.call.read`]) {
+      expect(classify(value)).toBe(false);
+      const definition = parseExperience(parseJson(templates[0]!.definition));
+      definition.name = value;
+      expect(() => normalizeExperienceDocument({
+        ...templates[0]!, definition: JSON.stringify(definition),
+      }, new Uint8Array(32), classify)).not.toThrow();
+    }
+    const sendgrid = `SG.${"a".repeat(22)}.${"b".repeat(43)}`;
+    const discord = `${Buffer.from("123456789012345678").toString("base64url")}.abcdef.${"a".repeat(27)}`;
+    for (const value of [credential, `${header}..synthetic-signature`, `svx_session_${"a".repeat(43)}`,
+      sendgrid, discord, `public.value.${"a".repeat(32)}`]) {
+      expect(classify(value)).toBe(true);
+      const definition = parseExperience(parseJson(templates[0]!.definition));
+      definition.name = value;
+      expect(() => normalizeExperienceDocument({
+        ...templates[0]!, definition: JSON.stringify(definition),
+      }, new Uint8Array(32), classify)).toThrow("SECRET_PAYLOAD");
+    }
+  });
   it.each(templates.map((template) => [template.name, template] as const))(
     "validates %s as a publishable capability-free document with readable step names",
     (_name, template) => {

@@ -1,6 +1,7 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import {
   createRemoteJWKSet,
+  decodeProtectedHeader,
   jwtVerify,
   type JWTVerifyGetKey,
   type JWTPayload,
@@ -354,11 +355,14 @@ export class GoogleControlIdentity implements ControlVerifier {
       await this.store.revoke(this.#sessionProof(source), this.clock());
   }
   isCredential(value: string) {
-    return (
-      opaque.test(value) ||
-      serviceTokenPattern.test(value) ||
-      (!/^\d+\.\d+\.\d+(?:-[A-Za-z0-9-]+)?$/.test(value) &&
-        /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(value))
-    );
+    if (opaque.test(value) || serviceTokenPattern.test(value)) return true;
+    if (/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(value) &&
+      !/^\d+\.\d+\.\d+(?:-[A-Za-z0-9-]+)?$/.test(value) &&
+      (!/^[a-z][a-z0-9_-]*\.[a-z][a-z0-9_-]*\.[a-z][a-z0-9_-]*$/.test(value) ||
+        value.split(".").some(part => part.length >= 20))) return true;
+    try {
+      const header = decodeProtectedHeader(value);
+      return typeof header.alg === "string" && header.alg.trim().length > 0;
+    } catch { return false; }
   }
 }
