@@ -11,6 +11,10 @@ import {
   Handle,
   Position,
   MarkerType,
+  BaseEdge,
+  SmoothStepEdge,
+  EdgeLabelRenderer,
+  getSmoothStepPath,
   useNodesInitialized,
   useNodesState,
   useReactFlow,
@@ -20,6 +24,7 @@ import {
   type Node,
   type NodeChange,
   type Edge,
+  type EdgeProps,
   type Connection,
 } from "@xyflow/react";
 import {
@@ -46,12 +51,29 @@ import {
 } from "../lib/canvas-layout";
 import { integrationLabel } from "../lib/menu";
 import {
+  arrangeExperienceNodes,
+  canvasReturnLanes,
+} from "../lib/canvas-auto-arrange";
+import {
+  absoluteCanvasNodes,
+  apiFlowConnections,
+  apiCallPosition,
+  canvasApiConnectors,
+  realApiLayoutPositions,
+  type ApiLinkVisibility,
+} from "../lib/canvas-api-connectors";
+import {
   ChevronDown,
   ChevronUp,
+  ArrowUpRight,
   Focus,
+  Cable,
+  EyeOff,
   RotateCcw,
+  WandSparkles,
   Plus,
   Pencil,
+  TriangleAlert,
   Copy,
   Trash2,
   MousePointer2,
@@ -102,8 +124,10 @@ type ExperienceCard = Node<
     routes: ReturnType<typeof stepRoutes>;
     editable: boolean;
     onEdit: () => void;
+    operation?: string;
+    failure?: { name: string; onInspect: () => void };
   },
-  "experience"
+  "experience" | "apiConnector"
 >;
 function ExperienceNode({ data, selected }: NodeProps<ExperienceCard>) {
   const { t } = useLocale();
@@ -117,7 +141,9 @@ function ExperienceNode({ data, selected }: NodeProps<ExperienceCard>) {
     ? t("Show fewer choices")
     : t("Show {0} more choices", { 0: data.choices.length - 3 });
   return (
-    <div className={`flow-card canonical-node${selected ? " selected" : ""}`}>
+    <div
+      className={`flow-card canonical-node${data.operation ? " shared-api-call" : ""}${selected ? " selected" : ""}`}
+    >
       <Handle
         id="in"
         type="target"
@@ -140,7 +166,9 @@ function ExperienceNode({ data, selected }: NodeProps<ExperienceCard>) {
         </strong>
       </div>
       {data.entry && <span className="muted small">{t("Entry step")}</span>}
-      <p className="flow-title">{data.message}</p>
+      <p className="flow-title" title={data.operation}>
+        {data.operation ?? data.message}
+      </p>
       {data.choices.length > 0 && (
         <ul
           id={choicesId}
@@ -158,24 +186,6 @@ function ExperienceNode({ data, selected }: NodeProps<ExperienceCard>) {
             </li>
           ))}
         </ul>
-      )}
-      {data.choices.length > 3 && (
-        <Button
-          type="button"
-          iconOnly
-          className="flow-expand nodrag nopan"
-          icon={expanded ? <ChevronUp /> : <ChevronDown />}
-          aria-controls={choicesId}
-          aria-expanded={expanded}
-          aria-label={t("{0} for {1}", { 0: expandLabel, 1: data.name })}
-          onKeyDown={(event) => event.stopPropagation()}
-          onClick={(event) => {
-            event.stopPropagation();
-            setExpanded((value) => !value);
-          }}
-        >
-          {expandLabel}
-        </Button>
       )}
       {data.routes.some((route) => route.key.startsWith("list:")) && (
         <ul className="flow-routes nodrag" aria-label={t("Menu choices")}>
@@ -202,19 +212,55 @@ function ExperienceNode({ data, selected }: NodeProps<ExperienceCard>) {
       {data.kind === "end" && (
         <div className="flow-foot">{t("Session ends here")}</div>
       )}
-      {data.editable && (
-        <Button
-          type="button"
-          iconOnly
-          className="secondary canvas-node-edit nodrag nopan"
-          icon={<Pencil />}
-          onClick={(event) => {
-            event.stopPropagation();
-            data.onEdit();
-          }}
-        >
-          {t("Edit step")}
-        </Button>
+      {(data.editable || data.failure || data.choices.length > 3) && (
+        <div className="canvas-node-actions nodrag nopan">
+          {data.editable && (
+            <Button
+              type="button"
+              iconOnly
+              className="secondary canvas-node-edit nodrag nopan"
+              icon={<Pencil />}
+              onClick={(event) => {
+                event.stopPropagation();
+                data.onEdit();
+              }}
+            >
+              {t("Edit step")}
+            </Button>
+          )}
+          {data.choices.length > 3 && (
+            <Button
+              type="button"
+              iconOnly
+              className="canvas-node-expand nodrag nopan"
+              icon={expanded ? <ChevronUp /> : <ChevronDown />}
+              aria-controls={choicesId}
+              aria-expanded={expanded}
+              aria-label={t("{0} for {1}", { 0: expandLabel, 1: data.name })}
+              onKeyDown={(event) => event.stopPropagation()}
+              onClick={(event) => {
+                event.stopPropagation();
+                setExpanded((value) => !value);
+              }}
+            >
+              {expandLabel}
+            </Button>
+          )}
+          {data.failure && (
+            <Button
+              type="button"
+              iconOnly
+              className="canvas-failure-link nodrag nopan"
+              icon={<TriangleAlert />}
+              onClick={(event) => {
+                event.stopPropagation();
+                data.failure!.onInspect();
+              }}
+            >
+              {t("On failure: {0}", { 0: data.failure.name })}
+            </Button>
+          )}
+        </div>
       )}
       {data.routes.map((route, index) => (
         <Handle
@@ -236,12 +282,108 @@ function ExperienceNode({ data, selected }: NodeProps<ExperienceCard>) {
     </div>
   );
 }
-const nodeTypes = { experience: ExperienceNode };
+function ApiConnectorNode({ data }: NodeProps<ExperienceCard>) {
+  const { t } = useLocale();
+  return (
+    <div
+      className="shared-api-connector"
+      role="group"
+      aria-label={t("Shared API connector: {0}", { 0: data.name })}
+    >
+      <header>
+        <Webhook size={18} aria-hidden="true" />
+        <div>
+          <strong>{data.name}</strong>
+          <small>{data.message}</small>
+        </div>
+        <Button
+          type="button"
+          iconOnly
+          className="nodrag nopan"
+          icon={<Maximize />}
+          onClick={(event) => {
+            event.stopPropagation();
+            data.onEdit();
+          }}
+        >
+          {t("Show individual API steps")}
+        </Button>
+      </header>
+    </div>
+  );
+}
+const nodeTypes = {
+  experience: ExperienceNode,
+  apiConnector: ApiConnectorNode,
+};
+function ExperienceConnection(props: EdgeProps) {
+  const lane = props.data?.laneY;
+  if (typeof lane !== "number")
+    return (
+      <SmoothStepEdge
+        {...props}
+        pathOptions={{ borderRadius: 8, offset: 24 }}
+      />
+    );
+  const { id, sourceX, sourceY, targetX, targetY, markerEnd, label, style } =
+    props;
+  const out = sourceX + 24;
+  const incoming = targetX - 24;
+  return (
+    <BaseEdge
+      id={id}
+      path={`M ${sourceX} ${sourceY} H ${out} V ${lane} H ${incoming} V ${targetY} H ${targetX}`}
+      markerEnd={markerEnd}
+      label={label}
+      labelX={(out + incoming) / 2}
+      labelY={lane}
+      style={style}
+    />
+  );
+}
+function ApiHandoffConnection(props: EdgeProps) {
+  const [, labelX, labelY] = getSmoothStepPath({
+    ...props,
+    borderRadius: 8,
+    offset: 24,
+  });
+  const lane = props.data?.laneY;
+  return (
+    <>
+      <ExperienceConnection {...props} label={undefined} />
+      <EdgeLabelRenderer>
+        <button
+          type="button"
+          className="canvas-api-handoff-label nodrag nopan"
+          style={{
+            transform: `translate(-50%, -50%) translate(${labelX}px,${typeof lane === "number" ? lane : labelY}px)`,
+          }}
+          aria-label={props.data?.inspectLabel as string}
+          title={props.data?.inspectLabel as string}
+          onClick={(event) => {
+            event.stopPropagation();
+            (props.data?.onInspect as (() => void) | undefined)?.();
+          }}
+        >
+          <Webhook size={12} aria-hidden="true" />
+          {props.label}
+        </button>
+      </EdgeLabelRenderer>
+    </>
+  );
+}
+const edgeTypes = {
+  experience: ExperienceConnection,
+  apiHandoff: ApiHandoffConnection,
+};
 type CanvasView = "all" | "routes" | "manual";
 function CanvasTools({
   revision,
   selected,
   onReset,
+  onArrange,
+  arranging,
+  editable,
   obscured,
   view,
   onViewChange,
@@ -249,13 +391,25 @@ function CanvasTools({
   revision: number;
   selected: string;
   onReset: () => void;
+  onArrange: () => void;
+  arranging: boolean;
+  editable: boolean;
   obscured: boolean;
   view: CanvasView;
   onViewChange: (view: CanvasView) => void;
 }) {
   const { t } = useLocale();
   const initialized = useNodesInitialized();
-  const { fitView, getEdges, zoomIn, zoomOut, zoomTo } = useReactFlow();
+  const {
+    fitView,
+    fitBounds,
+    getNodes,
+    getNodesBounds,
+    getEdges,
+    zoomIn,
+    zoomOut,
+    zoomTo,
+  } = useReactFlow();
   const { zoom } = useViewport();
   const fitted = useRef(false);
   const previousRevision = useRef(revision);
@@ -266,18 +420,48 @@ function CanvasTools({
       const ids = new Set([selection]);
       if (mode === "routes")
         getEdges().forEach((edge) => {
-          if (edge.source === selection || edge.target === selection) {
+          if (
+            !edge.hidden &&
+            (edge.source === selection || edge.target === selection)
+          ) {
             ids.add(edge.source);
             ids.add(edge.target);
           }
         });
+      const visible = getNodes().filter(
+        (node) => mode === "all" || ids.has(node.id),
+      );
+      const lanes = getEdges()
+        .filter(
+          (edge) =>
+            !edge.hidden &&
+            (mode === "all" || (ids.has(edge.source) && ids.has(edge.target))),
+        )
+        .flatMap((edge) =>
+          typeof edge.data?.laneY === "number" ? [edge.data.laneY] : [],
+        );
+      if (visible.length && lanes.length) {
+        const bounds = getNodesBounds(visible);
+        const top = Math.min(bounds.y, ...lanes);
+        const bottom = Math.max(bounds.y + bounds.height, ...lanes);
+        void fitBounds(
+          {
+            x: bounds.x - 32,
+            y: top,
+            width: bounds.width + 64,
+            height: bottom - top,
+          },
+          { padding: 0.2 },
+        );
+        return;
+      }
       void fitView({
         padding: 0.2,
         maxZoom: 1,
         ...(mode !== "all" ? { nodes: [...ids].map((id) => ({ id })) } : {}),
       });
     },
-    [fitView, getEdges],
+    [fitView, fitBounds, getNodes, getNodesBounds, getEdges],
   );
   useEffect(() => {
     if (!initialized) return;
@@ -341,7 +525,8 @@ function CanvasTools({
           iconOnly
           type="button"
           icon={<Route />}
-          aria-pressed={view === "routes"}
+          disabled={!selected}
+          aria-pressed={!!selected && view === "routes"}
           onClick={() => {
             onViewChange("routes");
             show("routes", selected);
@@ -359,6 +544,16 @@ function CanvasTools({
           }}
         >
           {t("Zoom to 100 percent")}
+        </Button>
+        <Button
+          iconOnly
+          type="button"
+          icon={<WandSparkles />}
+          disabled={!editable || !initialized || arranging}
+          aria-busy={arranging}
+          onClick={onArrange}
+        >
+          {t(arranging ? "Arranging canvas..." : "Auto-arrange")}
         </Button>
         <Button
           iconOnly
@@ -418,8 +613,14 @@ function CanvasDesigner({
   const { t } = useLocale();
   const definition = canvasDefinition(documentValue);
   const canvas = documentValue.canvas;
-  const { fitView, getNodes, screenToFlowPosition, zoomTo } =
-    useReactFlow<ExperienceCard>();
+  const {
+    fitView,
+    fitBounds,
+    getNodesBounds,
+    getNodes,
+    screenToFlowPosition,
+    zoomTo,
+  } = useReactFlow<ExperienceCard>();
   const wideToolbar = useStore((state) => state.width >= 768);
   const root = useRef<HTMLDivElement>(null);
   const [editing, setEditing] = useState<string | null>(startEditing ?? null);
@@ -431,6 +632,30 @@ function CanvasDesigner({
   const [view, setView] = useState<CanvasView>("all");
   const pendingSelection = useRef<string[] | null>(null);
   const [selectedEdges, setSelectedEdges] = useState<string[]>([]);
+  const [includeFailureRoutes, setIncludeFailureRoutes] = useState(false);
+  const [apiLinkVisibility, setApiLinkVisibility] =
+    useState<ApiLinkVisibility>("selected");
+  const [inspectedConnection, setInspectedConnection] = useState<{
+    id: string;
+    selection: string;
+  } | null>(null);
+  const [incomingOpen, setIncomingOpen] = useState(false);
+  const [arranging, setArranging] = useState(false);
+  const [sharedApis, setSharedApis] = useState(true);
+  const [connectorPositions, setConnectorPositions] = useState<
+    CanvasMetadata["positions"]
+  >({});
+  const arrangeRequest = useRef(0);
+  const currentDocument = useRef(documentValue);
+  currentDocument.current = documentValue;
+  const currentEditable = useRef(editable);
+  currentEditable.current = editable;
+  useEffect(
+    () => () => {
+      arrangeRequest.current++;
+    },
+    [],
+  );
   const [shortcuts, setShortcuts] = useState(false);
   const [tools, setTools] = useState(false);
   useEffect(() => {
@@ -448,6 +673,7 @@ function CanvasDesigner({
   const selectionChanged = useCallback(
     ({ nodes }: { nodes: ExperienceCard[] }) => {
       const ids = nodes.map((node) => node.id);
+      if (!ids.length) setView((view) => (view === "routes" ? "manual" : view));
       setSelection((previous) =>
         previous.length === ids.length &&
         previous.every((id, index) => id === ids[index])
@@ -486,7 +712,11 @@ function CanvasDesigner({
   };
   const positions = () => ({
     ...canvas.positions,
-    ...Object.fromEntries(getNodes().map((node) => [node.id, node.position])),
+    ...Object.fromEntries(
+      absoluteCanvasNodes(getNodes())
+        .filter((node) => definition.nodes[node.id])
+        .map((node) => [node.id, node.position]),
+    ),
   });
   const addStep = (kind: FlowStep["type"], point?: { x: number; y: number }) =>
     run(() => {
@@ -520,8 +750,25 @@ function CanvasDesigner({
       setPalette(false);
       setContext(null);
     });
-  const focus = (ids: string[]) => {
+  const focus = (ids: string[], laneY?: number) => {
     setView("manual");
+    if (laneY !== undefined) {
+      const bounds = getNodesBounds(
+        getNodes().filter((node) => ids.includes(node.id)),
+      );
+      const top = Math.min(bounds.y, laneY);
+      const bottom = Math.max(bounds.y + bounds.height, laneY);
+      void fitBounds(
+        {
+          x: bounds.x - 32,
+          y: top,
+          width: bounds.width + 64,
+          height: bottom - top,
+        },
+        { padding: 0.3 },
+      );
+      return;
+    }
     void fitView({
       nodes: ids.map((id) => ({ id })),
       padding: 0.3,
@@ -530,6 +777,8 @@ function CanvasDesigner({
   };
   const edit = (id: string) => {
     if (!editable) return;
+    setInspectedConnection(null);
+    setSelectedEdges([]);
     onSelect(id);
     setEditing(id);
     setPalette(false);
@@ -593,7 +842,7 @@ function CanvasDesigner({
   const align = (mode: "left" | "top" | "horizontal") => {
     if (!editable || selection.length < 2) return;
     const selected = getNodes()
-      .filter((node) => selection.includes(node.id))
+      .filter((node) => layoutSelection.has(node.id))
       .sort((a, b) => a.position.x - b.position.x);
     if (selected.length < 2) return;
     const left = Math.min(...selected.map((node) => node.position.x));
@@ -611,8 +860,9 @@ function CanvasDesigner({
         y: mode === "top" ? top : node.position.y,
       };
     });
-    emittedPositions.current = next;
-    onChange({ ...documentValue, canvas: { ...canvas, positions: next } });
+    const arranged = realApiLayoutPositions(next, connectors);
+    emittedPositions.current = arranged;
+    onChange({ ...documentValue, canvas: { ...canvas, positions: arranged } });
   };
   const removeSelection = () => {
     if (!editable) return;
@@ -635,60 +885,179 @@ function CanvasDesigner({
       stepRoutes(node).flatMap((route) => (route.target ? [route.target] : [])),
     ),
   );
-  const cards: ExperienceCard[] = orderedNodes
-    .filter(
-      ({ id }) =>
-        id !== definition.navigation.goodbye_target ||
-        id === definition.entry ||
-        forwardTargets.has(id),
-    )
-    .map(({ id, depth }, index) => {
-      const node = definition.nodes[id]!;
-      const navigation = navigationFor(definition, id);
-      return {
-        id,
-        type: "experience",
-        position: canvas.positions[id] ?? { x: depth * 290, y: 50 },
-        selected: id === selected,
-        data: {
-          name: integrationLabel(
-            id,
-            canvas.names[id],
-            t("Step {0}", { 0: index + 1 }),
-          ),
-          kind: node.type,
-          routes: stepRoutes(node),
-          editable,
-          onEdit: () => edit(id),
-          entry: id === definition.entry,
-          choices: node.type === "menu" ? node.choices : [],
-          navigation: [
-            ...(navigation.history_return
-              ? [{ id: "0", label: t("Previous screen") }]
-              : []),
-            ...(navigation.main_menu_return
-              ? [{ id: "00", label: t("Main menu") }]
-              : []),
-            ...(navigation.goodbye_target
-              ? [{ id: "99", label: t("Goodbye") }]
-              : []),
-          ],
-          message:
-            "message" in node
-              ? (definition.messages[node.message] ?? "")
-              : t("Decision"),
-        },
-      };
-    });
-  const [nodes, setNodes, onNodesChange] = useNodesState<ExperienceCard>(
-    separateOverlappingNodes(cards),
+  const cardNodes = orderedNodes.filter(
+    ({ id }) =>
+      id !== definition.navigation.goodbye_target ||
+      id === definition.entry ||
+      forwardTargets.has(id),
   );
+  const stepNames = new Map(
+    cardNodes.map(({ id }, index) => [
+      id,
+      integrationLabel(id, canvas.names[id], t("Step {0}", { 0: index + 1 })),
+    ]),
+  );
+  const selectStep = (id: string) => {
+    onSelect(id);
+    setNodes((items) =>
+      items.map((item) => ({ ...item, selected: item.id === id })),
+    );
+    setSelection([id]);
+    setSelectedEdges([]);
+    setInspectedConnection(null);
+    setIncomingOpen(true);
+  };
+  const inspectConnection = (
+    source: string,
+    target: string,
+    id: string,
+    next: string,
+  ) => {
+    selectStep(next);
+    setInspectedConnection({ id, selection: next });
+    const laneY = renderedEdges.find((edge) => edge.id === id)?.data?.laneY;
+    focus([source, target], typeof laneY === "number" ? laneY : undefined);
+  };
+  const cards: ExperienceCard[] = cardNodes.map(({ id, depth }) => {
+    const node = definition.nodes[id]!;
+    const navigation = navigationFor(definition, id);
+    return {
+      id,
+      type: "experience",
+      position: canvas.positions[id] ?? { x: depth * 290, y: 50 },
+      selected: id === selected,
+      data: {
+        name: stepNames.get(id)!,
+        kind: node.type,
+        routes: stepRoutes(node),
+        editable,
+        onEdit: () => edit(id),
+        ...(node.type === "action" && definition.nodes[node.failure]
+          ? {
+              failure: {
+                name: stepNames.get(node.failure)!,
+                onInspect: () =>
+                  inspectConnection(
+                    id,
+                    node.failure,
+                    `${id}:failure:${node.failure}`,
+                    node.failure,
+                  ),
+              },
+            }
+          : {}),
+        entry: id === definition.entry,
+        choices: node.type === "menu" ? node.choices : [],
+        navigation: [
+          ...(navigation.history_return
+            ? [{ id: "0", label: t("Previous screen") }]
+            : []),
+          ...(navigation.main_menu_return
+            ? [{ id: "00", label: t("Main menu") }]
+            : []),
+          ...(navigation.goodbye_target
+            ? [{ id: "99", label: t("Goodbye") }]
+            : []),
+        ],
+        message:
+          "message" in node
+            ? (definition.messages[node.message] ?? "")
+            : t("Decision"),
+      },
+    };
+  });
+  const groupedCalls = new Set(
+    (sharedApis ? canvasApiConnectors(documentValue, cards) : []).flatMap(
+      (connector) => connector.calls.map((call) => call.id),
+    ),
+  );
+  const repairNodes = (items: ExperienceCard[]) => {
+    const ordinary = items.filter((node) => !groupedCalls.has(node.id));
+    if (
+      ordinary.some((node) => !node.measured?.width || !node.measured?.height)
+    )
+      return items;
+    const repaired = new Map(
+      separateOverlappingNodes(ordinary).map((node) => [node.id, node]),
+    );
+    return items.map((node) => repaired.get(node.id) ?? node);
+  };
+  const [nodes, setNodes, onNodesChange] = useNodesState<ExperienceCard>(
+    repairNodes(cards),
+  );
+  const availableConnectors = canvasApiConnectors(documentValue, nodes);
+  const connectors = sharedApis ? availableConnectors : [];
+  const connectorByCall = new Map(
+    connectors.flatMap((connector) =>
+      connector.calls.map((call) => [call.id, connector.id] as const),
+    ),
+  );
+  const layoutSelection = new Set(
+    selection.map((id) => connectorByCall.get(id) ?? id),
+  );
+  const toggleSharedApis = (value: boolean) => {
+    arrangeRequest.current++;
+    setArranging(false);
+    setSharedApis(value);
+    setConnectorPositions({});
+    setLayoutRevision((value) => value + 1);
+    setView("all");
+  };
+  const displayedNodes: ExperienceCard[] = connectors.map((connector) => ({
+    id: connector.id,
+    type: "apiConnector",
+    position: connectorPositions[connector.id] ?? connector.position,
+    width: connector.width,
+    height: connector.height,
+    measured: { width: connector.width, height: connector.height },
+    selectable: false,
+    connectable: false,
+    focusable: false,
+    deletable: false,
+    data: {
+      name: integrationLabel(connector.name),
+      message: t("{0} actions · {1} calls", {
+        0: new Set(connector.calls.map((call) => call.operation)).size,
+        1: connector.calls.length,
+      }),
+      kind: "action",
+      entry: false,
+      choices: [],
+      navigation: [],
+      routes: [],
+      editable,
+      onEdit: () => toggleSharedApis(false),
+    },
+  }));
+  for (const node of nodes) {
+    const connector = connectors.find(
+      (connector) => connectorByCall.get(node.id) === connector.id,
+    );
+    if (!connector) displayedNodes.push(node);
+    else {
+      const index = connector.calls.findIndex((call) => call.id === node.id);
+      displayedNodes.push({
+        ...node,
+        parentId: connector.id,
+        extent: "parent",
+        draggable: false,
+        position: apiCallPosition(index),
+        style: { width: 304, height: 96 },
+        data: {
+          ...node.data,
+          operation: connector.calls[index]!.operation,
+          navigation: [],
+        },
+      });
+    }
+  }
   const previousPositions = useRef(canvas.positions);
   const previousSelection = useRef(selected);
   const emittedPositions = useRef<CanvasMetadata["positions"] | null>(null);
   const [layoutRevision, setLayoutRevision] = useState(0);
   useEffect(() => {
     const reload = previousPositions.current !== canvas.positions;
+    if (reload) setConnectorPositions({});
     previousPositions.current = canvas.positions;
     const repair = reload && canvas.positions !== emittedPositions.current;
     const selectionChanged = previousSelection.current !== selected;
@@ -709,7 +1078,7 @@ function CanvasDesigner({
           ? item.position
           : (previous.get(item.id)?.position ?? item.position),
       }));
-      return repair ? separateOverlappingNodes(updated) : updated;
+      return repair ? repairNodes(updated) : updated;
     });
   }, [documentValue, selected, editable, t, setNodes]);
   const edges: Edge[] = [];
@@ -727,10 +1096,10 @@ function CanvasDesigner({
         target,
         sourceHandle: routes[0],
         targetHandle: "in",
-        data: { routes },
+        data: { routes, failure },
         selected: selectedEdges.includes(`${id}:${routes.join(",")}:${target}`),
         label,
-        type: "default",
+        type: "experience",
         markerEnd: {
           type: MarkerType.ArrowClosed,
           color: failure ? "#945000" : "#5142b9",
@@ -785,23 +1154,103 @@ function CanvasDesigner({
       link(node.failure, t("Failure"), true, ["failure"]);
     }
   }
+  const inspected =
+    inspectedConnection?.selection === selected &&
+    edges.some((edge) => edge.id === inspectedConnection.id)
+      ? inspectedConnection.id
+      : null;
+  for (const edge of edges) {
+    edge.hidden =
+      !includeFailureRoutes &&
+      edge.data?.failure === true &&
+      edge.id !== inspected;
+    if (edge.id === inspected) edge.className += " canonical-inspected-edge";
+  }
+  const renderedEdges = apiFlowConnections(
+    definition,
+    edges,
+    connectorByCall,
+    selection,
+    selection.length ? inspected : null,
+    apiLinkVisibility,
+  );
+  const returnLanes = canvasReturnLanes(
+    absoluteCanvasNodes(displayedNodes),
+    renderedEdges.filter((edge) => !edge.hidden),
+  );
+  for (const edge of renderedEdges) {
+    const laneY = returnLanes.get(edge.id);
+    if (laneY !== undefined) {
+      edge.data = { ...edge.data, laneY };
+      edge.className += " canonical-return-edge";
+    }
+    const calls = edge.data?.apiCalls as string[] | undefined;
+    if (calls?.length) {
+      const call = calls[0]!;
+      const step = definition.nodes[call]!;
+      const action =
+        step.type === "action"
+          ? integrationLabel(step.capability.split(".").at(-1)!)
+          : stepNames.get(call)!;
+      if (edge.data?.showApiLabel)
+        edge.label = t("{0} · API: {1}", {
+          0: String(edge.label ?? ""),
+          1: action,
+        });
+      edge.data = {
+        ...edge.data,
+        inspectLabel: t("Inspect API call: {0}", {
+          0: calls.map((id) => stepNames.get(id)).join(" → "),
+        }),
+        onInspect: () => {
+          selectStep(call);
+          focus([call]);
+        },
+      };
+    }
+  }
+  const focusedStep = selection.includes(selected)
+    ? selected
+    : (selection[0] ?? "");
+  const incoming = edges.filter((edge) => edge.target === focusedStep);
+  const incomingVisible =
+    incomingOpen &&
+    incoming.length > 0 &&
+    !editing &&
+    !overlayOpen &&
+    !search &&
+    !palette;
   const move = (changes: NodeChange<ExperienceCard>[]) => {
+    const groupMoves = changes.filter(
+      (change) =>
+        change.type === "position" &&
+        connectors.some((connector) => connector.id === change.id),
+    );
+    for (const change of groupMoves)
+      if (change.type === "position" && change.position)
+        setConnectorPositions((previous) => ({
+          ...previous,
+          [change.id]: change.position!,
+        }));
+    changes = changes
+      .filter((change) => !("id" in change) || definition.nodes[change.id])
+      .filter(
+        (change) =>
+          !(change.type === "position" && connectorByCall.has(change.id)),
+      );
     onNodesChange(changes);
     if (changes.some((change) => change.type === "dimensions")) {
-      setNodes(separateOverlappingNodes);
+      setNodes(repairNodes);
       setLayoutRevision((value) => value + 1);
     }
-    const positions = {
-      ...canvas.positions,
-      ...Object.fromEntries(nodes.map((node) => [node.id, node.position])),
-    };
+    const nextPositions = positions();
     for (const change of changes)
       if (
         change.type === "position" &&
         change.position &&
         change.dragging === undefined
       )
-        positions[change.id] = change.position;
+        nextPositions[change.id] = change.position;
     if (
       editable &&
       changes.some(
@@ -811,8 +1260,11 @@ function CanvasDesigner({
           change.dragging === undefined,
       )
     ) {
-      emittedPositions.current = positions;
-      onChange({ ...documentValue, canvas: { ...canvas, positions } });
+      emittedPositions.current = nextPositions;
+      onChange({
+        ...documentValue,
+        canvas: { ...canvas, positions: nextPositions },
+      });
     }
   };
   return (
@@ -1043,7 +1495,7 @@ function CanvasDesigner({
               type="button"
               iconOnly
               icon={<AlignStartVertical />}
-              disabled={!editable || selection.length < 2}
+              disabled={!editable || layoutSelection.size < 2}
               onClick={() => align("left")}
             >
               {t("Align left")}
@@ -1052,7 +1504,7 @@ function CanvasDesigner({
               type="button"
               iconOnly
               icon={<AlignStartHorizontal />}
-              disabled={!editable || selection.length < 2}
+              disabled={!editable || layoutSelection.size < 2}
               onClick={() => align("top")}
             >
               {t("Align top")}
@@ -1061,7 +1513,7 @@ function CanvasDesigner({
               type="button"
               iconOnly
               icon={<AlignHorizontalDistributeCenter />}
-              disabled={!editable || selection.length < 3}
+              disabled={!editable || layoutSelection.size < 3}
               onClick={() => align("horizontal")}
             >
               {t("Distribute horizontally")}
@@ -1081,14 +1533,83 @@ function CanvasDesigner({
             >
               {t("Snap to grid")}
             </Button>
+            {availableConnectors.length > 0 && (
+              <Button
+                type="button"
+                iconOnly
+                icon={<Webhook />}
+                aria-pressed={sharedApis}
+                onClick={() => toggleSharedApis(!sharedApis)}
+              >
+                {t("Group API calls")}
+              </Button>
+            )}
+            {connectors.length > 0 && (
+              <div
+                className="canvas-api-link-modes"
+                role="group"
+                aria-label={t("API links")}
+              >
+                {(
+                  [
+                    ["selected", "API links: Selected", Focus],
+                    ["all", "API links: All", Cable],
+                    ["hidden", "API links: Hidden", EyeOff],
+                  ] as const
+                ).map(([mode, label, Icon]) => (
+                  <Button
+                    key={mode}
+                    type="button"
+                    iconOnly
+                    icon={<Icon />}
+                    aria-pressed={apiLinkVisibility === mode}
+                    onClick={() => {
+                      if (apiLinkVisibility === mode) return;
+                      setApiLinkVisibility(mode);
+                      setInspectedConnection(null);
+                      setSelectedEdges([]);
+                    }}
+                  >
+                    {t(label)}
+                  </Button>
+                ))}
+              </div>
+            )}
+            <Button
+              type="button"
+              iconOnly
+              icon={<Route />}
+              aria-pressed={includeFailureRoutes}
+              onClick={() => {
+                setIncludeFailureRoutes((value) => !value);
+                setInspectedConnection(null);
+                setSelectedEdges([]);
+              }}
+            >
+              {t("Include failure routes")}
+            </Button>
+            <Button
+              type="button"
+              iconOnly
+              icon={<ListTree />}
+              disabled={!incoming.length || !!editing || overlayOpen}
+              aria-expanded={incomingVisible}
+              onClick={() => {
+                setIncomingOpen(!incomingVisible);
+                setSearch(false);
+                setPalette(false);
+              }}
+            >
+              {t("Incoming steps")}
+            </Button>
             <Button
               type="button"
               iconOnly
               icon={<MapIcon />}
               aria-pressed={minimap}
-              onClick={() => setMinimap(!minimap)}
+              onClick={() => setMinimap((value) => !value)}
             >
-              {t("Toggle minimap")}
+              {t("Show minimap")}
             </Button>
             <Button
               type="button"
@@ -1121,10 +1642,69 @@ function CanvasDesigner({
       {error && !deleting && <MessageBar role="alert">{t(error)}</MessageBar>}
       <CanvasTools
         revision={layoutRevision}
-        selected={selected}
+        selected={focusedStep}
         view={view}
         onViewChange={setView}
         obscured={!!editing || overlayOpen}
+        arranging={arranging}
+        editable={editable}
+        onArrange={() => {
+          if (!editable || arranging) return;
+          const snapshot = documentValue;
+          const request = ++arrangeRequest.current;
+          setArranging(true);
+          setError("");
+          void arrangeExperienceNodes(
+            definition,
+            getNodes().filter((node) => !node.parentId),
+            connectorByCall,
+          )
+            .then((arranged) => realApiLayoutPositions(arranged, connectors))
+            .then((arranged) => {
+              if (
+                request !== arrangeRequest.current ||
+                !currentEditable.current
+              )
+                return;
+              if (currentDocument.current !== snapshot) {
+                setError("The menu changed while arranging. Try again.");
+                return;
+              }
+              const positions = { ...snapshot.canvas.positions, ...arranged };
+              const changed = Object.entries(arranged).some(
+                ([id, point]) =>
+                  point.x !== snapshot.canvas.positions[id]?.x ||
+                  point.y !== snapshot.canvas.positions[id]?.y,
+              );
+              if (changed) {
+                emittedPositions.current = positions;
+                onChange({
+                  ...snapshot,
+                  canvas: { ...snapshot.canvas, positions },
+                });
+                setNodes((items) =>
+                  items.map((node) => ({
+                    ...node,
+                    position: positions[node.id]!,
+                  })),
+                );
+              }
+              setIncomingOpen(false);
+              setInspectedConnection(null);
+              setSelectedEdges([]);
+              setView("all");
+              setLayoutRevision((value) => value + 1);
+            })
+            .catch(() => {
+              if (request === arrangeRequest.current)
+                setError(
+                  "Could not arrange the canvas. Your layout has not changed.",
+                );
+            })
+            .finally(() => {
+              if (request === arrangeRequest.current) setArranging(false);
+            });
+        }}
         onReset={() => {
           const levels = new Map(
             orderedNodes.map(({ id, depth }) => [id, depth]),
@@ -1153,39 +1733,53 @@ function CanvasDesigner({
       />
       <ReactFlow
         proOptions={{ hideAttribution: true }}
-        nodes={nodes}
-        edges={edges}
+        nodes={displayedNodes}
+        edges={renderedEdges}
         nodeTypes={nodeTypes}
+        edgeTypes={edgeTypes}
         onMoveStart={(event) => {
           if (event) setView("manual");
         }}
         onNodesChange={move}
         onNodeDragStart={(_, node) => {
-          if (selection.length <= 1) onSelect(node.id);
+          if (definition.nodes[node.id] && selection.length <= 1)
+            onSelect(node.id);
         }}
         onNodeDragStop={(_, node, moved) => {
           if (!editable) return;
-          const positions = {
-            ...canvas.positions,
-            ...Object.fromEntries(
-              nodes.map((item) => [item.id, item.position]),
-            ),
-          };
-          for (const item of moved) positions[item.id] = item.position;
-          positions[node.id] = node.position;
-          emittedPositions.current = positions;
-          onChange({ ...documentValue, canvas: { ...canvas, positions } });
+          const next = positions();
+          for (const item of [...moved, node]) {
+            if (definition.nodes[item.id] && !item.parentId)
+              next[item.id] = item.position;
+            else if (connectors.some((connector) => connector.id === item.id))
+              Object.assign(
+                next,
+                realApiLayoutPositions(
+                  { [item.id]: item.position },
+                  connectors,
+                ),
+              );
+          }
+          emittedPositions.current = next;
+          onChange({
+            ...documentValue,
+            canvas: { ...canvas, positions: next },
+          });
         }}
         onNodeClick={(event, node) => {
+          if (!definition.nodes[node.id]) return;
           setContext(null);
           setTools(false);
           setSelectedEdges([]);
-          if (!event.shiftKey && !event.metaKey && !event.ctrlKey)
+          if (!event.shiftKey && !event.metaKey && !event.ctrlKey) {
+            setInspectedConnection(null);
+            setIncomingOpen(true);
             onSelect(node.id);
+          }
         }}
         onNodeDoubleClick={(event, node) => {
           event.stopPropagation();
-          edit(node.id);
+          if (definition.nodes[node.id]) edit(node.id);
         }}
         onDragOver={(event) => {
           if (editable) {
@@ -1205,6 +1799,13 @@ function CanvasDesigner({
         onPaneClick={() => {
           setContext(null);
           setTools(false);
+          setSelection([]);
+          setNodes((items) =>
+            items.map((node) => ({ ...node, selected: false })),
+          );
+          setInspectedConnection(null);
+          setSelectedEdges([]);
+          setIncomingOpen(false);
         }}
         onPaneContextMenu={(event) => {
           event.preventDefault();
@@ -1224,7 +1825,11 @@ function CanvasDesigner({
         }}
         onNodeContextMenu={(event, node) => {
           event.preventDefault();
+          if (!definition.nodes[node.id]) return;
           onSelect(node.id);
+          setInspectedConnection(null);
+          setSelectedEdges([]);
+          setIncomingOpen(true);
           setSelection([node.id]);
           const bounds = root
             .current!.querySelector(".react-flow")!
@@ -1242,6 +1847,10 @@ function CanvasDesigner({
           });
         }}
         onEdgeClick={(event, edge) => {
+          if (edge.data?.apiCalls) {
+            if (edge.data.showApiLabel) (edge.data.onInspect as () => void)();
+            return;
+          }
           setNodes((items) =>
             items.map((node) => ({ ...node, selected: false })),
           );
@@ -1493,14 +2102,7 @@ function CanvasDesigner({
                     type="button"
                     icon={<Focus />}
                     onClick={() => {
-                      onSelect(node.id);
-                      setNodes((items) =>
-                        items.map((item) => ({
-                          ...item,
-                          selected: item.id === node.id,
-                        })),
-                      );
-                      setSelection([node.id]);
+                      selectStep(node.id);
                       focus([node.id]);
                       setSearch(false);
                     }}
@@ -1514,6 +2116,77 @@ function CanvasDesigner({
                   .includes(query.toLowerCase()),
               ) && <p>{t("No matching steps.")}</p>}
             </div>
+          </Panel>
+        )}
+        {incomingVisible && (
+          <Panel
+            position="top-right"
+            className="canvas-incoming-panel nowheel nodrag nopan"
+            role="region"
+            aria-label={t("Incoming steps")}
+          >
+            <header>
+              <div className="canvas-incoming-heading">
+                <div className="canvas-incoming-title">
+                  <h3>{t("Incoming steps")}</h3>
+                  <span className="canvas-incoming-count" aria-hidden="true">
+                    {incoming.length}
+                  </span>
+                </div>
+                <p title={stepNames.get(focusedStep)}>
+                  {stepNames.get(focusedStep)}
+                </p>
+              </div>
+              <Button
+                type="button"
+                iconOnly
+                className="icon-button"
+                icon={<X />}
+                onClick={() => setIncomingOpen(false)}
+              >
+                {t("Close incoming steps")}
+              </Button>
+            </header>
+            <ul className="canvas-incoming-list">
+              {incoming.map((edge) => {
+                const [, , SourceIcon] = stepTypes.find(
+                  ([kind]) => kind === definition.nodes[edge.source].type,
+                )!;
+                const label = t("From {0}: {1}", {
+                  0: stepNames.get(edge.source),
+                  1: edge.label,
+                });
+                return (
+                  <li key={edge.id}>
+                    <button
+                      type="button"
+                      className="canvas-incoming-link"
+                      aria-label={label}
+                      title={`${label} (${edge.source})`}
+                      onClick={() =>
+                        inspectConnection(
+                          edge.source,
+                          edge.target,
+                          edge.id,
+                          edge.source,
+                        )
+                      }
+                    >
+                      <SourceIcon aria-hidden="true" />
+                      <span className="canvas-incoming-source">
+                        {stepNames.get(edge.source)}
+                      </span>
+                      <span
+                        className={`canvas-incoming-route${edge.className?.split(" ").includes("canonical-failure-edge") ? " is-failure" : ""}`}
+                      >
+                        {edge.label}
+                      </span>
+                      <ArrowUpRight aria-hidden="true" />
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
           </Panel>
         )}
         {editing && definition.nodes[editing] && (

@@ -20,6 +20,17 @@ import {
   stepRoutes,
 } from "../lib/canvas-editing";
 import { orderExperienceNodes } from "../lib/canvas-layout";
+import {
+  arrangeExperienceNodes,
+  canvasReturnLanes,
+} from "../lib/canvas-auto-arrange";
+import {
+  absoluteCanvasNodes,
+  apiFlowConnections,
+  apiCallPosition,
+  canvasApiConnectors,
+  realApiLayoutPositions,
+} from "../lib/canvas-api-connectors";
 import { useEditHistory } from "../lib/use-edit-history";
 import CanvasStepEditor from "../components/canvas-step-editor";
 import { render } from "./render";
@@ -74,6 +85,446 @@ function listFixture() {
     };
   });
 }
+
+describe("shared API connectors", () => {
+  it("keeps the basic flow connected through labeled call links and reveals only the inspected API wiring", () => {
+    const { document, definition, nodes } = rental();
+    const [connector] = canvasApiConnectors(document, nodes);
+    const members = new Map(
+      connector.calls.map((call) => [call.id, connector.id]),
+    );
+    const edges = Object.entries(definition.nodes).flatMap(([id, step]) =>
+      stepRoutes(step).flatMap((route) =>
+        route.target
+          ? [
+              {
+                id: `${id}:${route.key}:${route.target}`,
+                source: id,
+                target: route.target,
+                hidden: route.key === "failure",
+                data: { failure: route.key === "failure" },
+              },
+            ]
+          : [],
+      ),
+    );
+    const before = structuredClone(edges);
+    const shown = apiFlowConnections(
+      definition,
+      edges,
+      members,
+      "home",
+      null,
+      "selected",
+    ).filter((edge) => !edge.hidden);
+    const wires = shown.filter(
+      (edge) => members.has(edge.source) || members.has(edge.target),
+    );
+    expect(wires).toHaveLength(1);
+    expect(wires[0].source).toBe("home");
+    const deselected = apiFlowConnections(
+      definition,
+      edges,
+      members,
+      [],
+      null,
+      "selected",
+    ).filter((edge) => !edge.hidden);
+    expect(
+      deselected.some(
+        (edge) => members.has(edge.source) || members.has(edge.target),
+      ),
+    ).toBe(false);
+    expect(deselected.some((edge) => edge.data?.apiCalls)).toBe(true);
+    expect(deselected.some((edge) => edge.type === "apiHandoff")).toBe(false);
+    const apiEntry = apiFlowConnections(
+      { ...definition, entry: "load_leases" },
+      edges,
+      members,
+      [],
+      null,
+      "selected",
+    );
+    expect(
+      apiEntry
+        .filter((edge) => !edge.hidden)
+        .some((edge) => members.has(edge.source) || members.has(edge.target)),
+    ).toBe(false);
+    const multiple = apiFlowConnections(
+      definition,
+      edges,
+      members,
+      ["load_leases", "next_receipts"],
+      null,
+      "selected",
+    );
+    expect(
+      multiple.find((edge) => edge.id === "load_leases:success:leases")?.hidden,
+    ).toBe(false);
+    expect(
+      multiple.find((edge) => edge.id === "next_receipts:success:receipts")
+        ?.hidden,
+    ).toBe(false);
+    for (const edge of edges.filter(
+      (edge) =>
+        !edge.data.failure &&
+        !members.has(edge.source) &&
+        !members.has(edge.target),
+    ))
+      expect(shown.some((visible) => visible.id === edge.id)).toBe(true);
+    for (const edge of edges.filter(
+      (edge) =>
+        !edge.data.failure &&
+        !members.has(edge.source) &&
+        !members.has(edge.target),
+    ))
+      expect(deselected.some((visible) => visible.id === edge.id)).toBe(true);
+    for (const call of connector.calls.filter(
+      (call) => call.id !== "load_leases",
+    )) {
+      const step = definition.nodes[call.id];
+      if (step.type !== "action") throw new Error("Action required");
+      const handoffs = shown.filter((edge) =>
+        (edge.data?.apiCalls as string[] | undefined)?.includes(call.id),
+      );
+      expect(handoffs.length).toBeGreaterThan(0);
+      expect(
+        handoffs.every(
+          (edge) =>
+            edge.target === step.success &&
+            edge.reconnectable === false &&
+            edge.deletable === false,
+        ),
+      ).toBe(true);
+    }
+    const inspected = apiFlowConnections(
+      definition,
+      edges,
+      members,
+      "unavailable",
+      "next_leases:failure:unavailable",
+      "selected",
+    );
+    expect(
+      inspected.find((edge) => edge.id === "next_leases:success:leases")
+        ?.hidden,
+    ).toBe(true);
+    expect(
+      inspected.find((edge) => edge.id === "load_leases:success:leases")
+        ?.hidden,
+    ).toBe(true);
+    expect(
+      apiFlowConnections(definition, edges, members, "home", null, "all"),
+    ).toEqual(edges);
+    const hidden = apiFlowConnections(
+      definition,
+      edges,
+      members,
+      ["load_leases"],
+      null,
+      "hidden",
+    ).filter((edge) => !edge.hidden);
+    expect(
+      hidden.some(
+        (edge) => members.has(edge.source) || members.has(edge.target),
+      ),
+    ).toBe(false);
+    expect(hidden.some((edge) => edge.type === "apiHandoff")).toBe(false);
+    expect(hidden.filter((edge) => edge.data?.apiCalls).length).toBeGreaterThan(
+      0,
+    );
+    expect(edges).toEqual(before);
+  });
+
+  it("keeps API-chain and branch outcomes connected without exposing unselected connector links", () => {
+    const { document, definition, nodes } = rental();
+    const [connector] = canvasApiConnectors(document, nodes);
+    const members = new Map(
+      connector.calls.map((call) => [call.id, connector.id]),
+    );
+    const edges = [
+      { id: "in", source: "home", target: "load_leases" },
+      { id: "chain", source: "load_leases", target: "next_leases" },
+      { id: "out", source: "next_leases", target: "leases" },
+    ];
+    const shown = apiFlowConnections(
+      definition,
+      edges,
+      members,
+      "unavailable",
+      null,
+      "selected",
+    );
+    expect(shown.find((edge) => edge.data?.apiCalls)).toMatchObject({
+      source: "home",
+      target: "leases",
+      data: { apiCalls: ["load_leases", "next_leases"] },
+    });
+    const branches = apiFlowConnections(
+      definition,
+      [...edges, { id: "alternate", source: "next_leases", target: "history" }],
+      members,
+      "unavailable",
+      null,
+      "selected",
+    );
+    expect(branches.find((edge) => edge.id === "out")?.hidden).toBe(true);
+    expect(branches.find((edge) => edge.id === "alternate")?.hidden).toBe(true);
+    expect(
+      branches
+        .filter((edge) => edge.data?.apiCalls)
+        .map((edge) => edge.target)
+        .sort(),
+    ).toEqual(["history", "leases"]);
+    const cyclic = apiFlowConnections(
+      definition,
+      [
+        ...edges.slice(0, 2),
+        { id: "cycle", source: "next_leases", target: "load_leases" },
+      ],
+      members,
+      "unavailable",
+      null,
+      "selected",
+    );
+    expect(cyclic.some((edge) => !edge.hidden)).toBe(false);
+  });
+
+  function rental() {
+    const document = JSON.parse(
+      readFileSync("../demos/rent-service.studio.json", "utf8"),
+    ) as ExperienceDocument;
+    const definition = canvasDefinition(document);
+    const nodes = Object.keys(definition.nodes).map((id) => ({
+      id,
+      data: {},
+      position: document.canvas.positions[id] ?? { x: 0, y: 0 },
+      measured: { width: 256, height: 220 },
+    }));
+    return { document, definition, nodes };
+  }
+
+  it("groups the eleven rental callers behind one connector without merging their seven typed contracts", async () => {
+    const { document, definition, nodes } = rental();
+    const before = structuredClone(document);
+    const connectors = canvasApiConnectors(document, nodes);
+    expect(connectors).toHaveLength(1);
+    const connector = connectors[0]!;
+    expect(connector.name).toBe("rent.tenant");
+    expect(connector.calls).toHaveLength(11);
+    expect(new Set(connector.calls.map((call) => call.operation)).size).toBe(7);
+    const members = new Map(
+      connector.calls.map((call) => [call.id, connector.id]),
+    );
+    const roots = [
+      ...nodes.filter((node) => !members.has(node.id)),
+      {
+        id: connector.id,
+        data: {},
+        position: connector.position,
+        measured: { width: connector.width, height: connector.height },
+      },
+    ];
+    const arranged = await arrangeExperienceNodes(definition, roots, members);
+    const positions = realApiLayoutPositions(arranged, connectors);
+    expect(Object.keys(positions).sort()).toEqual(
+      Object.keys(definition.nodes).sort(),
+    );
+    const reloaded = canvasApiConnectors(
+      { ...document, canvas: { ...document.canvas, positions } },
+      nodes,
+    );
+    expect(reloaded[0].position).toEqual(arranged[connector.id]);
+    const projected = absoluteCanvasNodes([
+      { id: connector.id, data: {}, position: arranged[connector.id] },
+      ...connector.calls.map((call, index) => ({
+        id: call.id,
+        parentId: connector.id,
+        data: {},
+        position: apiCallPosition(index),
+      })),
+    ]);
+    for (const call of connector.calls)
+      expect(projected.find((node) => node.id === call.id)!.position).toEqual(
+        positions[call.id],
+      );
+    expect(document).toEqual(before);
+  });
+
+  it("keeps operation namespaces and versions separate and skips unresolved capabilities", () => {
+    const { document, nodes } = rental();
+    const caps = JSON.parse(document.capabilities);
+    caps[0].execution.operation_id = "other.tenant.leases";
+    const altered = { ...document, capabilities: canonicalJson(caps, false) };
+    const groups = canvasApiConnectors(altered, nodes);
+    expect(groups.map((group) => group.name).sort()).toEqual([
+      "other.tenant",
+      "rent.tenant",
+    ]);
+    caps[0].execution.operation_id = "rent.tenant.leases";
+    caps[0].execution.operation_version = "2.0";
+    expect(
+      canvasApiConnectors(
+        { ...document, capabilities: canonicalJson(caps, false) },
+        nodes,
+      ),
+    ).toHaveLength(2);
+    expect(
+      canvasApiConnectors({ ...document, capabilities: "[]" }, nodes),
+    ).toEqual([]);
+  });
+
+  it("does not combine HTTP calls across different connection IDs or deployment revisions", () => {
+    const { document, nodes } = rental();
+    const caps = JSON.parse(document.capabilities);
+    for (const cap of caps)
+      cap.execution = {
+        kind: "http",
+        integration_revision: "revision_shared",
+        method: "GET",
+        path: "/records",
+      };
+    const http = { ...document, capabilities: canonicalJson(caps, false) };
+    expect(canvasApiConnectors(http, nodes)).toHaveLength(1);
+    const api_connections = Object.fromEntries(
+      caps.map(
+        (cap: { id: string; contract_version: string }, index: number) => [
+          `${cap.id}:${cap.contract_version}`,
+          String(index).padStart(32, "0"),
+        ],
+      ),
+    );
+    const separated = canvasApiConnectors({ ...http, api_connections }, nodes);
+    expect(separated.length).toBeGreaterThan(1);
+    expect(
+      separated.every(
+        (group) =>
+          new Set(group.calls.map((call) => call.operation)).size === 1,
+      ),
+    ).toBe(true);
+    for (const cap of caps)
+      cap.execution.integration_revision = `revision_${cap.id}`;
+    expect(
+      canvasApiConnectors(
+        { ...http, capabilities: canonicalJson(caps, false) },
+        nodes,
+      ).every(
+        (group) =>
+          new Set(group.calls.map((call) => call.operation)).size === 1,
+      ),
+    ).toBe(true);
+  });
+});
+
+describe("canvas auto-arrange", () => {
+  it("lays out the rental branches without overlap, keeps API steps inline and isolates the shared error node", async () => {
+    const document = JSON.parse(
+      readFileSync("../demos/rent-service.studio.json", "utf8"),
+    ) as ExperienceDocument;
+    const before = structuredClone(document);
+    const definition = canvasDefinition(document);
+    const nodes = Object.keys(definition.nodes).map((id) => ({
+      id,
+      data: {},
+      position: document.canvas.positions[id] ?? { x: 0, y: 0 },
+      measured: {
+        width: id === "load_leases" ? 320 : 256,
+        height: id === "lease_menu" ? 360 : 220,
+      },
+    }));
+    const positions = await arrangeExperienceNodes(definition, nodes);
+    expect(Object.keys(positions).sort()).toEqual(
+      Object.keys(definition.nodes).sort(),
+    );
+    expect(positions.load_leases.x).toBeLessThan(positions.leases.x);
+    const main = nodes.filter((node) => node.id !== "unavailable");
+    expect(positions.unavailable.x).toBeGreaterThan(
+      Math.max(
+        ...main.map((node) => positions[node.id].x + node.measured.width),
+      ),
+    );
+    for (const [index, node] of nodes.entries())
+      for (const other of nodes.slice(index + 1)) {
+        const a = positions[node.id],
+          b = positions[other.id];
+        expect(
+          a.x < b.x + other.measured.width &&
+            a.x + node.measured.width > b.x &&
+            a.y < b.y + other.measured.height &&
+            a.y + node.measured.height > b.y,
+        ).toBe(false);
+      }
+    expect(
+      await arrangeExperienceNodes(definition, [...nodes].reverse()),
+    ).toEqual(positions);
+    expect(document).toEqual(before);
+  });
+
+  it("keeps incomplete, detached and self-looping steps without changing their routes", async () => {
+    const added = addCanvasStep(
+      fixture(),
+      "menu",
+      { x: 5000, y: -200 },
+      "Detached",
+      "Continue",
+    );
+    const document = editCanvas(added.document, (definition) => {
+      const node = definition.nodes[added.id];
+      if (node.type !== "menu") throw new Error("Menu fixture required");
+      node.choices.push({
+        id: "2",
+        label: "Again",
+        target: added.id,
+        assign: {},
+      });
+    });
+    const before = structuredClone(document);
+    const definition = canvasDefinition(document);
+    const nodes = Object.keys(definition.nodes).map((id) => ({
+      id,
+      data: {},
+      position: { x: 5000, y: -200 },
+    }));
+    const positions = await arrangeExperienceNodes(definition, nodes);
+    expect(Object.keys(positions).sort()).toEqual(
+      Object.keys(definition.nodes).sort(),
+    );
+    expect(
+      Object.values(positions).every(
+        ({ x, y }) => Number.isFinite(x) && Number.isFinite(y),
+      ),
+    ).toBe(true);
+    expect(document).toEqual(before);
+  });
+
+  it("routes backward and self-loop connections in distinct lanes outside measured cards", () => {
+    const nodes = [
+      {
+        id: "start",
+        data: {},
+        position: { x: 0, y: -100 },
+        measured: { width: 256, height: 300 },
+      },
+      {
+        id: "next",
+        data: {},
+        position: { x: 500, y: 100 },
+        measured: { width: 256, height: 400 },
+      },
+    ];
+    const edges = [
+      { id: "forward", source: "start", target: "next" },
+      { id: "return", source: "next", target: "start" },
+      { id: "loop", source: "next", target: "next" },
+    ];
+    const lanes = canvasReturnLanes(nodes, edges);
+    expect(lanes.has("forward")).toBe(false);
+    expect(lanes.size).toBe(2);
+    expect(new Set(lanes.values()).size).toBe(2);
+    for (const y of lanes.values()) expect(y < -100 || y > 500).toBe(true);
+    expect(canvasReturnLanes(nodes, [...edges].reverse())).toEqual(lanes);
+  });
+});
 
 describe("canvas draft operations", () => {
   it("exposes and redirects both required list routes, remaps duplicates and protects incoming list links", () => {

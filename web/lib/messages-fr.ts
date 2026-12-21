@@ -8,6 +8,28 @@ import { studioGuideFrench } from "./studio-guide-messages-fr";
 import { scopedProductionFrench } from "./scoped-production-messages-fr";
 
 export const frenchMessages: Record<string, string> = {
+  "Shared API connector: {0}": "Connecteur API partagé : {0}",
+  "Show individual API steps": "Afficher les étapes API individuelles",
+  "Group API calls": "Regrouper les appels API",
+  "API links": "Liens API",
+  "API links: Selected": "Liens API : sélectionnés",
+  "API links: All": "Liens API : tous",
+  "API links: Hidden": "Liens API : masqués",
+  "Include failure routes": "Inclure les chemins d’échec",
+  "Show minimap": "Afficher la mini-carte",
+  "{0} · API: {1}": "{0} · API : {1}",
+  "Inspect API call: {0}": "Examiner l’appel API : {0}",
+  "{0} actions · {1} calls": "{0} actions · {1} appels",
+  "Auto-arrange": "Organiser automatiquement",
+  "Arranging canvas...": "Organisation du canevas...",
+  "The menu changed while arranging. Try again.":
+    "Le menu a changé pendant l’organisation. Réessayez.",
+  "Could not arrange the canvas. Your layout has not changed.":
+    "Impossible d’organiser le canevas. Votre disposition n’a pas changé.",
+  "On failure: {0}": "En cas d’échec : {0}",
+  "Incoming steps": "Étapes entrantes",
+  "Close incoming steps": "Fermer les étapes entrantes",
+  "From {0}: {1}": "Depuis {0} : {1}",
   "Create output variable": "Créer une variable de sortie",
   "Create output variable for {0}": "Créer une variable de sortie pour {0}",
   "Activate shared variables in Settings before creating array output variables.":
