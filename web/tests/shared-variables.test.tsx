@@ -97,7 +97,7 @@ it("keeps modern flow settings global, separates navigation from searchable vari
   expect(screen.getByText("No matching variables.")).toBeVisible();
 });
 
-it("shows existing managed demo actions without rewriting flows or enabling manual HTTP conversion", () => {
+it("shows existing managed demo actions without rewriting flows or enabling manual HTTP conversion", async () => {
   const source = JSON.parse(
     readFileSync("../demos/service-request.mock.json", "utf8"),
   );
@@ -135,7 +135,9 @@ it("shows existing managed demo actions without rewriting flows or enabling manu
   );
   expect(screen.getByRole("radiogroup", { name: "API action" })).toBeVisible();
   expect(screen.queryByText("No endpoints yet.")).not.toBeInTheDocument();
-  expect(screen.getByText(/Binding status is not verified here/)).toBeVisible();
+  expect(
+    await screen.findByText(/Binding status is not verified here/),
+  ).toBeVisible();
   expect(
     screen.queryByRole("button", { name: "Update API specification" }),
   ).not.toBeInTheDocument();

@@ -17,6 +17,7 @@
     "@servinexa/api-client": "workspace:*",
     "@servinexa/contracts": "workspace:*",
     "@xyflow/react": "^12.10.0",
+    "elkjs": "^0.12.2",
     "lucide-react": "^0.468.0",
     "next": "16.4.5",
     "react": "^19.2.0",
