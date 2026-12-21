@@ -228,8 +228,8 @@ it("shows managed fields, types and requirements without opening technical detai
   expect(within(inputs).getByText("invitation_code")).toBeVisible();
   expect(within(inputs).getByText("cursor")).toBeVisible();
   expect(within(inputs).getAllByText("string")).toHaveLength(2);
-  expect(within(inputs).getByText("Required")).toBeVisible();
-  expect(within(inputs).getByText("Optional")).toBeVisible();
+  expect(within(inputs).getByRole("img", { name: "Required" })).toBeVisible();
+  expect(within(inputs).getByRole("img", { name: "Optional" })).toBeVisible();
   expect(
     within(inputs).getByText('Allowed values: "next", "previous"'),
   ).toBeVisible();
@@ -370,7 +370,9 @@ it("localizes managed controls and permission explanations without translating a
   expect(
     within(details).getByRole("region", { name: "Sorties" }),
   ).toBeVisible();
-  expect(within(details).getAllByText("Obligatoire").length).toBeGreaterThan(0);
+  expect(
+    within(details).getAllByRole("img", { name: "Obligatoire" }).length,
+  ).toBeGreaterThan(0);
   expect(
     within(details).getByText(/Les paramètres de connexion/),
   ).toBeVisible();

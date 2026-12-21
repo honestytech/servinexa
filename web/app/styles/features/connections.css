@@ -386,13 +386,18 @@
 }
 .api-contract-fields > div {
   display: grid;
-  gap: 0.5rem;
+  grid-template-columns: minmax(0, 1fr) max-content;
+  align-items: center;
+  gap: 0.25rem 0.75rem;
   padding-block: 0.75rem;
   border-block-end: 1px solid var(--colorNeutralStroke2);
 }
+.api-contract-fields dt {
+  min-width: 0;
+}
 .api-contract-fields dd {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   gap: 0.5rem;
   margin: 0;
@@ -402,10 +407,18 @@
   overflow-wrap: anywhere;
   white-space: normal;
 }
-.api-contract-values {
-  flex-basis: 100%;
+.api-contract-fields dd > code {
+  white-space: nowrap;
+}
+.api-contract-fields .api-contract-values {
+  display: block;
+  grid-column: 1 / -1;
   font-size: var(--text-sm);
   color: var(--colorNeutralForeground2);
+}
+.api-contract-requirement:focus-visible {
+  outline: 2px solid var(--colorStrokeFocus2);
+  outline-offset: 2px;
 }
 .api-workspace-connection {
   margin-inline-start: 0.5rem;

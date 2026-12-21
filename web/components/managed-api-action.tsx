@@ -1,6 +1,8 @@
 "use client";
 
 import { useState } from "react";
+import { Tooltip } from "@fluentui/react-components";
+import { Asterisk, CircleDashed } from "lucide-react";
 import type { ControlClient } from "@servinexa/api-client";
 import {
   canonicalJson,
@@ -35,19 +37,38 @@ function ContractFields({
               </dt>
               <dd>
                 <code>{field.type}</code>
-                <Badge>
-                  {t(schema.required.includes(name) ? "Required" : "Optional")}
-                </Badge>
-                {"enum" in field && field.enum && (
-                  <span className="api-contract-values">
-                    {t("Allowed values: {0}", {
-                      0: field.enum
-                        .map((value) => canonicalJson(value, false))
-                        .join(", "),
-                    })}
-                  </span>
-                )}
+                <Tooltip
+                  content={t(
+                    schema.required.includes(name) ? "Required" : "Optional",
+                  )}
+                  relationship="description"
+                >
+                  <Badge
+                    className="api-contract-requirement"
+                    size="medium"
+                    role="img"
+                    aria-label={t(
+                      schema.required.includes(name) ? "Required" : "Optional",
+                    )}
+                    tabIndex={0}
+                  >
+                    {schema.required.includes(name) ? (
+                      <Asterisk size={14} aria-hidden="true" />
+                    ) : (
+                      <CircleDashed size={14} aria-hidden="true" />
+                    )}
+                  </Badge>
+                </Tooltip>
               </dd>
+              {"enum" in field && field.enum && (
+                <dd className="api-contract-values">
+                  {t("Allowed values: {0}", {
+                    0: field.enum
+                      .map((value) => canonicalJson(value, false))
+                      .join(", "),
+                  })}
+                </dd>
+              )}
             </div>
           ))}
         </dl>

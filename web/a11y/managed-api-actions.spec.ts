@@ -458,6 +458,22 @@ for (const role of ["admin", "viewer"] as const) {
         .getByRole("region", { name: "Inputs", exact: true })
         .getByText("invitation_code", { exact: true }),
     ).toBeVisible();
+    const field = details
+      .getByRole("region", { name: "Inputs", exact: true })
+      .locator(".api-contract-fields > div")
+      .filter({ has: page.getByText("invitation_code", { exact: true }) });
+    const boxes = await Promise.all([
+      field.getByRole("term").boundingBox(),
+      field.getByText("string", { exact: true }).boundingBox(),
+      field.getByRole("img", { name: "Required", exact: true }).boundingBox(),
+    ]);
+    const centers = boxes.map((box) => {
+      expect(box).not.toBeNull();
+      return box!.y + box!.height / 2;
+    });
+    expect(Math.max(...centers) - Math.min(...centers)).toBeLessThan(2);
+    await field.getByRole("img", { name: "Required", exact: true }).focus();
+    await expect(page.getByRole("tooltip")).toContainText("Required");
     await expect(
       details
         .getByRole("region", { name: "Outputs", exact: true })
