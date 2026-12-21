@@ -1,4 +1,5 @@
 import type { FastifyRequest } from "fastify";
+import { lstatSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
   digest,
@@ -72,6 +73,7 @@ export async function reserveLocalRentEnrollment(
 }
 
 export class LocalRentTenantIntegration {
+  #handoffObserved = false;
   #current:
     | {
         fingerprint: string;
@@ -95,12 +97,31 @@ export class LocalRentTenantIntegration {
   ) {
     if (process.env.NODE_ENV !== "development")
       throw new ControlRejected(403, "LOOPBACK_TENANT_CLIENT_REQUIRED");
+    this.#hasHandoff();
+  }
+  #hasHandoff(): boolean {
+    if (!this.#handoffObserved)
+      this.#handoffObserved = [
+        this.options.configurationFile,
+        this.options.admissionFile,
+        this.options.secretsFile,
+        join(dirname(this.options.configurationFile), "operations.json"),
+      ].some((file) => {
+        try {
+          lstatSync(file);
+          return true;
+        } catch (error) {
+          return (error as NodeJS.ErrnoException).code !== "ENOENT";
+        }
+      });
+    return this.#handoffObserved;
   }
   #load() {
     const fail = (): never => {
       throw new ControlRejected(503, "PRIVATE_RENT_HANDOFF_REQUIRED");
     };
     try {
+      this.#hasHandoff();
       const source = readProtectedRentJson(this.options.configurationFile);
       const approval = readProtectedRentJson(this.options.admissionFile);
       const contractMode =
@@ -217,12 +238,15 @@ export class LocalRentTenantIntegration {
     }
   }
   connectionConfiguration(tenant: string, app: string, capability: string, version: string): ManagedConnectionRegistration | undefined {
-    if (app !== this.options.applicationId) return undefined;
-    try {
-      return this.#load().operations.connectionConfiguration?.(tenant, app, capability, version);
-    } catch {
-      return undefined;
-    }
+    if (app !== this.options.applicationId || !this.#hasHandoff()) return undefined;
+    return this.#load().operations.connectionConfiguration?.(tenant, app, capability, version);
+  }
+  isConnectionCredential(value: string, tenant: string, app: string): boolean {
+    if (app !== this.options.applicationId || !this.#hasHandoff()) return false;
+    const operations = this.#load().operations;
+    if (!operations.isConnectionCredential)
+      throw new ControlRejected(503, "PRIVATE_RENT_HANDOFF_REQUIRED");
+    return operations.isConnectionCredential(value, tenant, app);
   }
   proof(
     request: FastifyRequest,
