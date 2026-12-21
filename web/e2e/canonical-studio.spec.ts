@@ -2203,6 +2203,22 @@ test("canvas keeps the basic flow connected and shared failures use incoming lin
     "data-id",
     "load_leases:failure:unavailable",
   );
+  await expect
+    .poll(() =>
+      canvas
+        .locator(".canonical-inspected-edge .react-flow__edge-path")
+        .evaluate((path) => {
+          const viewport = path.closest(".react-flow")!.getBoundingClientRect();
+          const bounds = path.getBoundingClientRect();
+          return (
+            bounds.left >= viewport.left - 2 &&
+            bounds.right <= viewport.right + 2 &&
+            bounds.top >= viewport.top - 2 &&
+            bounds.bottom <= viewport.bottom + 2
+          );
+        }),
+    )
+    .toBe(true);
   const incoming = canvas.getByRole("region", {
     name: "Incoming steps",
     exact: true,
@@ -2228,9 +2244,7 @@ test("canvas keeps the basic flow connected and shared failures use incoming lin
   });
   expect(incomingLayout.width).toBeLessThanOrEqual(288);
   expect(incomingLayout.height).toBeLessThanOrEqual(320);
-  expect(incomingLayout.rowHeight).toBeGreaterThanOrEqual(
-    info.project.name === "mobile" ? 44 : 36,
-  );
+  expect(incomingLayout.rowHeight).toBeGreaterThanOrEqual(44);
   expect(incomingLayout.rowHeight).toBeLessThanOrEqual(44);
   expect(incomingLayout.scrolls).toBe(true);
   expect(incomingLayout.overflows).toBe(false);
@@ -2377,7 +2391,50 @@ test("shared API connector preserves caller mappings, routes and saved layout", 
   await expect(connector).toHaveCount(1);
   await expect(connector).toContainText("7 actions · 11 calls");
   await expect(canvas.locator(".shared-api-call")).toHaveCount(11);
-  const originalPosition = await connector.getAttribute("style");
+  const geometryIsMeasured = () =>
+    canvas.evaluate((element) => {
+      const frame = element
+        .querySelector(".shared-api-connector")!
+        .getBoundingClientRect();
+      const header = element
+        .querySelector(".shared-api-connector header")!
+        .getBoundingClientRect();
+      const zoom = new DOMMatrix(
+        getComputedStyle(element.querySelector(".react-flow__viewport")!)
+          .transform,
+      ).a;
+      const rows = [...element.querySelectorAll(".shared-api-call")]
+        .map((row) => ({
+          bounds: row.getBoundingClientRect(),
+          actions: row
+            .querySelector(".canvas-node-actions")!
+            .getBoundingClientRect(),
+        }))
+        .sort((a, b) => a.bounds.top - b.bounds.top);
+      return (
+        rows[0].bounds.top >= header.bottom &&
+        rows.at(-1)!.bounds.bottom <= frame.bottom &&
+        rows.every(
+          (row, index) =>
+            row.actions.bottom <= row.bounds.bottom + 0.5 &&
+            (!index ||
+              Math.abs(
+                row.bounds.top - rows[index - 1].bounds.bottom - 8 * zoom,
+              ) < 0.5),
+        )
+      );
+    });
+  await expect.poll(geometryIsMeasured).toBe(true);
+  const enlargedText = await page.addStyleTag({
+    content:
+      ".shared-api-call .flow-name, .shared-api-connector header strong { font-size: 30px !important; } .shared-api-call .flow-title { font-size: 24px !important; }",
+  });
+  await expect.poll(geometryIsMeasured).toBe(true);
+  await enlargedText.evaluate((style) => style.parentNode?.removeChild(style));
+  await expect.poll(geometryIsMeasured).toBe(true);
+  const connectorPosition = () =>
+    connector.evaluate((node) => (node as HTMLElement).style.transform);
+  let originalPosition = await connectorPosition();
   const forwardIds = await canvas
     .locator(".canonical-forward-edge")
     .evaluateAll((edges) =>
@@ -2427,8 +2484,32 @@ test("shared API connector preserves caller mappings, routes and saved layout", 
     ),
   ).toBeLessThanOrEqual(2);
   await expect(
-    canvas.getByRole("button", { name: /^Inspect API call:/ }).first(),
+    canvas.getByRole("button", { name: /Inspect API call:/ }).first(),
   ).toBeAttached();
+  expect(
+    await canvas
+      .locator(".canvas-api-handoff-label")
+      .first()
+      .evaluate((button) =>
+        button.getAttribute("aria-label")!.includes(button.textContent!.trim()),
+      ),
+  ).toBe(true);
+  const selectedWire = canvas.locator(
+    '.react-flow__edge[data-id="home:choice:1:load_leases"]',
+  );
+  const wirePoint = await selectedWire
+    .locator(".react-flow__edge-path")
+    .evaluate((path) => {
+      const shape = path as SVGPathElement;
+      const point = shape.getPointAtLength(shape.getTotalLength() / 2);
+      return new DOMPoint(point.x, point.y)
+        .matrixTransform(shape.getScreenCTM()!)
+        .toJSON();
+    });
+  await page.mouse.click(wirePoint.x, wirePoint.y);
+  await expect(selectedWire).toHaveClass(/selected/);
+  await expect(selectedWire.locator(".react-flow__edgeupdater")).toHaveCount(2);
+  await canvas.locator('.react-flow__node[data-id="home"] .flow-meta').click();
   await showCanvasTools(page);
   const linkModes = canvas
     .getByRole("toolbar", { name: "Canvas editing tools", exact: true })
@@ -2528,6 +2609,37 @@ test("shared API connector preserves caller mappings, routes and saved layout", 
   await expect(
     page.getByRole("button", { name: "Save draft", exact: true }),
   ).toBeDisabled();
+  await canvas.getByRole("button", { name: "Fit view", exact: true }).click();
+  const menuHeader = canvas.locator(
+    '.react-flow__node[data-id="home"] .flow-meta',
+  );
+  const menuBox = (await menuHeader.boundingBox())!;
+  await page.mouse.move(
+    menuBox.x + menuBox.width / 2,
+    menuBox.y + menuBox.height / 2,
+  );
+  await page.mouse.down();
+  await page.mouse.move(
+    menuBox.x + menuBox.width / 2 + 24,
+    menuBox.y + menuBox.height / 2 + 16,
+    { steps: 8 },
+  );
+  await page.mouse.up();
+  await save(page);
+  const afterMenuMove = await page.request.get(
+    `${controlApiRoot}/studio/apps/${app.id}/drafts`,
+    { headers },
+  );
+  expect(afterMenuMove.ok()).toBe(true);
+  const movedDraft = ((await afterMenuMove.json()) as { items: StudioDraft[] })
+    .items[0]!;
+  for (const id of callIds)
+    expect(movedDraft.canvas.positions[id]).toEqual(
+      source.canvas.positions[id],
+    );
+  await open();
+  await expect.poll(geometryIsMeasured).toBe(true);
+  originalPosition = await connectorPosition();
   const editCall = async (id: string) => {
     await canvas
       .getByRole("button", { name: "Search steps", exact: true })
@@ -2599,20 +2711,16 @@ test("shared API connector preserves caller mappings, routes and saved layout", 
   });
   await arrange.click();
   await expect(arrange).toBeEnabled({ timeout: 30000 });
-  await expect
-    .poll(() => connector.getAttribute("style"))
-    .not.toBe(originalPosition);
-  const arranged = await connector.getAttribute("style");
+  await expect.poll(connectorPosition).not.toBe(originalPosition);
+  const arranged = await connectorPosition();
   await page
     .getByRole("button", { name: "Undo canvas change", exact: true })
     .click();
-  await expect
-    .poll(() => connector.getAttribute("style"))
-    .toBe(originalPosition);
+  await expect.poll(connectorPosition).toBe(originalPosition);
   await page
     .getByRole("button", { name: "Redo canvas change", exact: true })
     .click();
-  await expect.poll(() => connector.getAttribute("style")).toBe(arranged);
+  await expect.poll(connectorPosition).toBe(arranged);
   const arrangedIds = await canvas
     .locator(".canonical-forward-edge")
     .evaluateAll((edges) => edges.map((edge) => edge.getAttribute("data-id")));
@@ -2628,8 +2736,8 @@ test("shared API connector preserves caller mappings, routes and saved layout", 
     { steps: 8 },
   );
   await page.mouse.up();
-  await expect.poll(() => connector.getAttribute("style")).not.toBe(arranged);
-  const dragged = await connector.getAttribute("style");
+  await expect.poll(connectorPosition).not.toBe(arranged);
+  const dragged = await connectorPosition();
   await save(page);
   const response = await page.request.get(
     `${controlApiRoot}/studio/apps/${app.id}/drafts`,
@@ -2650,7 +2758,7 @@ test("shared API connector preserves caller mappings, routes and saved layout", 
   );
   await open();
   await expect(connector).toHaveCount(1);
-  await expect.poll(() => connector.getAttribute("style")).toBe(dragged);
+  await expect.poll(connectorPosition).toBe(dragged);
 });
 
 test("auto-arrange is explicit, undoable and preserves the rental menu when saved", async ({

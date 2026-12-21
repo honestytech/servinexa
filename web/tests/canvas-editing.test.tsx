@@ -23,6 +23,7 @@ import { orderExperienceNodes } from "../lib/canvas-layout";
 import {
   arrangeExperienceNodes,
   canvasReturnLanes,
+  canvasReturnPath,
 } from "../lib/canvas-auto-arrange";
 import {
   absoluteCanvasNodes,
@@ -304,6 +305,181 @@ describe("shared API connectors", () => {
     return { document, definition, nodes };
   }
 
+  it("keeps explicitly selected API edges visible without selected endpoint nodes, except in Hidden mode", () => {
+    const { document, definition, nodes } = rental();
+    const [connector] = canvasApiConnectors(document, nodes);
+    const members = new Map(
+      connector.calls.map((call) => [call.id, connector.id]),
+    );
+    const edge = {
+      id: "selected",
+      source: "load_leases",
+      target: "leases",
+      selected: true,
+    };
+    expect(
+      apiFlowConnections(definition, [edge], members, [], null, "selected")[0]
+        .hidden,
+    ).toBeFalsy();
+    expect(
+      apiFlowConnections(definition, [edge], members, [], null, "hidden")[0]
+        .hidden,
+    ).toBe(true);
+  });
+
+  it("connects a grouped API entry chain to its first ordinary screen without showing real API wires", () => {
+    const { document, definition, nodes } = rental();
+    const [connector] = canvasApiConnectors(document, nodes);
+    const members = new Map(
+      connector.calls.map((call) => [call.id, connector.id]),
+    );
+    const edges = [
+      { id: "entry", source: "load_leases", target: "next_leases" },
+      { id: "out", source: "next_leases", target: "leases" },
+    ];
+    for (const mode of ["selected", "hidden"] as const) {
+      const visible = apiFlowConnections(
+        { ...definition, entry: "load_leases" },
+        edges,
+        members,
+        [],
+        null,
+        mode,
+      ).filter((edge) => !edge.hidden);
+      expect(visible).toHaveLength(1);
+      expect(visible[0]).toMatchObject({
+        source: connector.id,
+        sourceHandle: "continuation",
+        target: "leases",
+        data: { apiCalls: ["load_leases", "next_leases"], showApiLabel: false },
+        reconnectable: false,
+      });
+    }
+  });
+
+  it("merges reconvergent caller routes without dropping branch metadata or expanding paths exponentially", () => {
+    const { document, definition, nodes } = rental();
+    const [connector] = canvasApiConnectors(document, nodes);
+    const members = new Map(
+      connector.calls.map((call) => [call.id, connector.id]),
+    );
+    const edges = [
+      { id: "in", source: "home", target: "load_leases" },
+      {
+        id: "left",
+        source: "load_leases",
+        target: "next_leases",
+        label: "Left",
+      },
+      { id: "right", source: "load_leases", target: "enroll", label: "Right" },
+      { id: "left-join", source: "next_leases", target: "load_lease" },
+      { id: "right-join", source: "enroll", target: "load_lease" },
+      { id: "out", source: "load_lease", target: "leases" },
+    ];
+    const projected = apiFlowConnections(
+      definition,
+      edges,
+      members,
+      [],
+      null,
+      "hidden",
+    ).filter((edge) => edge.data?.apiCalls);
+    expect(projected).toHaveLength(1);
+    expect(new Set(projected[0].data?.apiCalls as string[])).toEqual(
+      new Set(["load_leases", "next_leases", "enroll", "load_lease"]),
+    );
+    expect(new Set(projected[0].data?.apiRoutes as string[])).toEqual(
+      new Set(edges.slice(1).map((edge) => edge.id)),
+    );
+    expect(projected[0].label).toContain("Left");
+    expect(projected[0].label).toContain("Right");
+    const cyclic = apiFlowConnections(
+      definition,
+      [...edges, { id: "back", source: "load_lease", target: "load_leases" }],
+      members,
+      [],
+      null,
+      "hidden",
+    );
+    expect(cyclic.filter((edge) => edge.data?.apiCalls)).toHaveLength(1);
+  });
+
+  it("preserves connector anchors across caller reordering, removal and addition", () => {
+    const { document, definition, nodes } = rental();
+    const [connector] = canvasApiConnectors(document, nodes);
+    const anchor = { x: 5100, y: 120 };
+    const positions = {
+      ...document.canvas.positions,
+      ...realApiLayoutPositions({ [connector.id]: anchor }, [connector]),
+    };
+    const saved = { ...document, canvas: { ...document.canvas, positions } };
+    const previous = {
+      connectors: canvasApiConnectors(saved, nodes),
+      positions,
+    };
+    const reordered = structuredClone(definition);
+    if (reordered.nodes.home.type !== "menu") throw new Error("Menu required");
+    reordered.nodes.home.choices.reverse();
+    const changed = { ...saved, definition: canonicalJson(reordered) };
+    expect(
+      canvasApiConnectors(changed, nodes, { previous })[0].position,
+    ).toEqual(anchor);
+    const removed = nodes.filter((node) => node.id !== connector.calls[2].id);
+    expect(canvasApiConnectors(changed, removed)[0].position).toEqual(anchor);
+    const extended = structuredClone(reordered);
+    extended.nodes.extra_call = structuredClone(extended.nodes.load_leases);
+    const added = {
+      ...changed,
+      definition: canonicalJson(extended),
+      canvas: {
+        ...saved.canvas,
+        positions: { ...positions, extra_call: { x: -500, y: 0 } },
+      },
+    };
+    expect(
+      canvasApiConnectors(added, [
+        ...nodes,
+        { ...nodes[0], id: "extra_call" },
+      ])[0].position,
+    ).toEqual(anchor);
+    const withoutFirst = nodes.filter(
+      (node) => node.id !== connector.calls[0].id,
+    );
+    expect(
+      canvasApiConnectors(changed, withoutFirst, { previous })[0].position,
+    ).toEqual(anchor);
+  });
+
+  it("uses measured header and row heights for every call offset and saved position", () => {
+    const { document, nodes } = rental();
+    const [initial] = canvasApiConnectors(document, nodes);
+    const heights = {
+      [initial.id]: 128,
+      [initial.calls[0].id]: 164,
+      [initial.calls[1].id]: 144,
+    };
+    const [connector] = canvasApiConnectors(document, nodes, { heights });
+    expect(apiCallPosition(0, connector).y).toBe(128);
+    expect(apiCallPosition(1, connector).y).toBe(300);
+    expect(apiCallPosition(2, connector).y).toBe(452);
+    const anchor = { x: 5100, y: 120 };
+    const positions = realApiLayoutPositions({ [connector.id]: anchor }, [
+      connector,
+    ]);
+    const saved = { ...document, canvas: { ...document.canvas, positions } };
+    const beforeMeasure = canvasApiConnectors(saved, nodes);
+    expect(
+      canvasApiConnectors(saved, nodes, {
+        heights,
+        previous: { connectors: beforeMeasure, positions },
+      })[0].position,
+    ).toEqual(anchor);
+    expect(connector.height).toBeGreaterThan(
+      apiCallPosition(connector.calls.length - 1, connector).y +
+        connector.calls.at(-1)!.height,
+    );
+  });
+
   it("groups the eleven rental callers behind one connector without merging their seven typed contracts", async () => {
     const { document, definition, nodes } = rental();
     const before = structuredClone(document);
@@ -523,6 +699,73 @@ describe("canvas auto-arrange", () => {
     expect(new Set(lanes.values()).size).toBe(2);
     for (const y of lanes.values()) expect(y < -100 || y > 500).toBe(true);
     expect(canvasReturnLanes(nodes, [...edges].reverse())).toEqual(lanes);
+  });
+
+  it("leaves same-column and overlapping-column forward routes local", () => {
+    const nodes = [
+      {
+        id: "a",
+        data: {},
+        position: { x: 0, y: 0 },
+        measured: { width: 300, height: 100 },
+      },
+      {
+        id: "b",
+        data: {},
+        position: { x: 0, y: 200 },
+        measured: { width: 300, height: 100 },
+      },
+      {
+        id: "c",
+        data: {},
+        position: { x: 150, y: 400 },
+        measured: { width: 300, height: 100 },
+      },
+    ];
+    expect(
+      canvasReturnLanes(nodes, [
+        { id: "stack", source: "a", target: "b" },
+        { id: "forward", source: "a", target: "c" },
+      ]).size,
+    ).toBe(0);
+  });
+
+  it("routes both return legs around wider cards instead of crossing their content", () => {
+    const obstacles = [
+      { x: 500, y: 400, width: 240, height: 180 },
+      { x: 0, y: 0, width: 300, height: 100 },
+      { x: 450, y: 150, width: 360, height: 180 },
+      { x: -100, y: 200, width: 360, height: 100 },
+    ];
+    for (const lane of [-64, 700]) {
+      const path = canvasReturnPath(
+        { x: 740, y: 490 },
+        { x: 0, y: 50 },
+        lane,
+        obstacles,
+      );
+      expect(path[0]).toEqual({ x: 740, y: 490 });
+      expect(path.at(-1)).toEqual({ x: 0, y: 50 });
+      expect(path.some((point) => point.y === lane)).toBe(true);
+      for (let index = 1; index < path.length; index++) {
+        const a = path[index - 1],
+          b = path[index];
+        expect(a.x === b.x || a.y === b.y).toBe(true);
+        for (const box of obstacles) {
+          const crosses =
+            a.y === b.y
+              ? a.y > box.y &&
+                a.y < box.y + box.height &&
+                Math.max(a.x, b.x) > box.x &&
+                Math.min(a.x, b.x) < box.x + box.width
+              : a.x > box.x &&
+                a.x < box.x + box.width &&
+                Math.max(a.y, b.y) > box.y &&
+                Math.min(a.y, b.y) < box.y + box.height;
+          expect(crosses).toBe(false);
+        }
+      }
+    }
   });
 });
 

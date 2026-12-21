@@ -127,10 +127,7 @@ export function canvasReturnLanes(
     const source = byId.get(edge.source);
     const target = byId.get(edge.target);
     if (!source || !target) continue;
-    if (
-      target.position.x >
-      source.position.x + (source.measured?.width || source.width || 256)
-    )
+    if (source.id !== target.id && target.position.x >= source.position.x)
       continue;
     const middle =
       source.position.y +
@@ -145,4 +142,174 @@ export function canvasReturnLanes(
     );
   }
   return lanes;
+}
+
+export type CanvasObstacle = {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+};
+type Point = { x: number; y: number };
+
+export function canvasReturnPath(
+  source: Point,
+  target: Point,
+  laneY: number,
+  obstacles: CanvasObstacle[],
+): Point[] {
+  const stub = (point: Point, direction: 1 | -1) => {
+    const gaps = obstacles
+      .filter((box) => point.y > box.y && point.y < box.y + box.height)
+      .map((box) =>
+        direction === 1 ? box.x - point.x : point.x - box.x - box.width,
+      )
+      .filter((gap) => gap > 0);
+    return {
+      x: point.x + direction * Math.min(24, ...gaps.map((gap) => gap / 2)),
+      y: point.y,
+    };
+  };
+  const exit = stub(source, 1);
+  const entrance = stub(target, -1);
+  const xs = [
+    ...new Set([
+      exit.x,
+      entrance.x,
+      ...obstacles.flatMap((box) => [box.x - 16, box.x + box.width + 16]),
+    ]),
+  ].sort((a, b) => a - b);
+  const ys = [
+    ...new Set([
+      source.y,
+      target.y,
+      laneY,
+      ...obstacles.flatMap((box) => [box.y - 16, box.y + box.height + 16]),
+    ]),
+  ].sort((a, b) => a - b);
+  const point = (index: number): Point => ({
+    x: xs[index % xs.length],
+    y: ys[Math.floor(index / xs.length)],
+  });
+  const clear = (a: Point, b: Point) =>
+    obstacles.every((box) =>
+      a.y === b.y
+        ? a.y <= box.y - 12 ||
+          a.y >= box.y + box.height + 12 ||
+          Math.max(a.x, b.x) <= box.x - 12 ||
+          Math.min(a.x, b.x) >= box.x + box.width + 12
+        : a.x <= box.x - 12 ||
+          a.x >= box.x + box.width + 12 ||
+          Math.max(a.y, b.y) <= box.y - 12 ||
+          Math.min(a.y, b.y) >= box.y + box.height + 12,
+    );
+  const leg = (start: Point): Point[] => {
+    const first = ys.indexOf(start.y) * xs.length + xs.indexOf(start.x);
+    const costs = new Map<number, number>([[first, 0]]);
+    const previous = new Map<number, number>();
+    const heap: { index: number; cost: number; priority: number }[] = [];
+    const push = (index: number, cost: number) => {
+      const item = {
+        index,
+        cost,
+        priority: cost + Math.abs(point(index).y - laneY),
+      };
+      let child = heap.length;
+      heap.push(item);
+      while (child > 0) {
+        const parent = Math.floor((child - 1) / 2);
+        if (heap[parent].priority <= item.priority) break;
+        heap[child] = heap[parent];
+        child = parent;
+      }
+      heap[child] = item;
+    };
+    const pop = () => {
+      const first = heap[0];
+      const last = heap.pop()!;
+      if (heap.length) {
+        let parent = 0;
+        while (parent * 2 + 1 < heap.length) {
+          let child = parent * 2 + 1;
+          if (
+            child + 1 < heap.length &&
+            heap[child + 1].priority < heap[child].priority
+          )
+            child++;
+          if (heap[child].priority >= last.priority) break;
+          heap[parent] = heap[child];
+          parent = child;
+        }
+        heap[parent] = last;
+      }
+      return first;
+    };
+    push(first, 0);
+    while (heap.length) {
+      const current = pop();
+      if (current.cost !== costs.get(current.index)) continue;
+      const a = point(current.index);
+      if (a.y === laneY) {
+        const path = [a];
+        let index = current.index;
+        while (previous.has(index)) {
+          index = previous.get(index)!;
+          path.unshift(point(index));
+        }
+        return path;
+      }
+      const x = current.index % xs.length;
+      const y = Math.floor(current.index / xs.length);
+      for (const [dx, dy] of [
+        [-1, 0],
+        [1, 0],
+        [0, -1],
+        [0, 1],
+      ]) {
+        if (
+          x + dx < 0 ||
+          x + dx >= xs.length ||
+          y + dy < 0 ||
+          y + dy >= ys.length
+        )
+          continue;
+        const next = (y + dy) * xs.length + x + dx;
+        const b = point(next);
+        if (!clear(a, b)) continue;
+        const cost = current.cost + Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
+        if (cost >= (costs.get(next) ?? Infinity)) continue;
+        costs.set(next, cost);
+        previous.set(next, current.index);
+        push(next, cost);
+      }
+    }
+    return [start, { x: start.x, y: laneY }];
+  };
+  const path = [
+    source,
+    ...leg(exit),
+    ...leg(entrance).reverse(),
+    target,
+  ].filter(
+    (point, index, points) =>
+      !index ||
+      point.x !== points[index - 1].x ||
+      point.y !== points[index - 1].y,
+  );
+  return path.filter((point, index) => {
+    const before = path[index - 1],
+      after = path[index + 1];
+    return (
+      !before ||
+      !after ||
+      !(
+        (before.x === point.x &&
+          after.x === point.x &&
+          (point.y - before.y) * (after.y - point.y) >= 0) ||
+        (before.y === point.y &&
+          after.y === point.y &&
+          (point.x - before.x) * (after.x - point.x) >= 0)
+      )
+    );
+  });
 }

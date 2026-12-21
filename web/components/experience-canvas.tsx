@@ -53,6 +53,8 @@ import { integrationLabel } from "../lib/menu";
 import {
   arrangeExperienceNodes,
   canvasReturnLanes,
+  canvasReturnPath,
+  type CanvasObstacle,
 } from "../lib/canvas-auto-arrange";
 import {
   absoluteCanvasNodes,
@@ -124,6 +126,7 @@ type ExperienceCard = Node<
     routes: ReturnType<typeof stepRoutes>;
     editable: boolean;
     onEdit: () => void;
+    onHeaderMeasure?: (height: number) => void;
     operation?: string;
     failure?: { name: string; onInspect: () => void };
   },
@@ -284,13 +287,31 @@ function ExperienceNode({ data, selected }: NodeProps<ExperienceCard>) {
 }
 function ApiConnectorNode({ data }: NodeProps<ExperienceCard>) {
   const { t } = useLocale();
+  const header = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const element = header.current;
+    if (!element || !data.onHeaderMeasure) return;
+    const observer = new ResizeObserver(() =>
+      data.onHeaderMeasure?.(element.offsetHeight + 12),
+    );
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [data.onHeaderMeasure]);
   return (
     <div
       className="shared-api-connector"
       role="group"
       aria-label={t("Shared API connector: {0}", { 0: data.name })}
     >
-      <header>
+      {data.entry && (
+        <Handle
+          id="continuation"
+          type="source"
+          position={Position.Right}
+          isConnectable={false}
+        />
+      )}
+      <header ref={header}>
         <Webhook size={18} aria-hidden="true" />
         <div>
           <strong>{data.name}</strong>
@@ -327,27 +348,46 @@ function ExperienceConnection(props: EdgeProps) {
     );
   const { id, sourceX, sourceY, targetX, targetY, markerEnd, label, style } =
     props;
-  const out = sourceX + 24;
-  const incoming = targetX - 24;
+  const points = canvasReturnPath(
+    { x: sourceX, y: sourceY },
+    { x: targetX, y: targetY },
+    lane,
+    (props.data?.obstacles as CanvasObstacle[] | undefined) ?? [],
+  );
+  const horizontal = points.filter((point) => point.y === lane);
   return (
     <BaseEdge
       id={id}
-      path={`M ${sourceX} ${sourceY} H ${out} V ${lane} H ${incoming} V ${targetY} H ${targetX}`}
+      path={points
+        .map((point, index) => `${index ? "L" : "M"} ${point.x} ${point.y}`)
+        .join(" ")}
       markerEnd={markerEnd}
       label={label}
-      labelX={(out + incoming) / 2}
+      labelX={(horizontal[0].x + horizontal[horizontal.length - 1].x) / 2}
       labelY={lane}
       style={style}
     />
   );
 }
 function ApiHandoffConnection(props: EdgeProps) {
-  const [, labelX, labelY] = getSmoothStepPath({
+  const [, smoothX, labelY] = getSmoothStepPath({
     ...props,
     borderRadius: 8,
     offset: 24,
   });
   const lane = props.data?.laneY;
+  const lanePoints =
+    typeof lane === "number"
+      ? canvasReturnPath(
+          { x: props.sourceX, y: props.sourceY },
+          { x: props.targetX, y: props.targetY },
+          lane,
+          (props.data?.obstacles as CanvasObstacle[] | undefined) ?? [],
+        ).filter((point) => point.y === lane)
+      : [];
+  const labelX = lanePoints.length
+    ? (lanePoints[0].x + lanePoints[lanePoints.length - 1].x) / 2
+    : smoothX;
   return (
     <>
       <ExperienceConnection {...props} label={undefined} />
@@ -358,7 +398,7 @@ function ApiHandoffConnection(props: EdgeProps) {
           style={{
             transform: `translate(-50%, -50%) translate(${labelX}px,${typeof lane === "number" ? lane : labelY}px)`,
           }}
-          aria-label={props.data?.inspectLabel as string}
+          aria-label={`${String(props.label ?? "")} - ${String(props.data?.inspectLabel ?? "")}`}
           title={props.data?.inspectLabel as string}
           onClick={(event) => {
             event.stopPropagation();
@@ -466,6 +506,10 @@ function CanvasTools({
   useEffect(() => {
     if (!initialized) return;
     if (fitted.current && previousRevision.current === revision) return;
+    if (fitted.current && view === "manual") {
+      previousRevision.current = revision;
+      return;
+    }
     const frame = requestAnimationFrame(() => {
       fitted.current = true;
       previousRevision.current = revision;
@@ -645,6 +689,18 @@ function CanvasDesigner({
   const [connectorPositions, setConnectorPositions] = useState<
     CanvasMetadata["positions"]
   >({});
+  const [connectorHeights, setConnectorHeights] = useState<
+    Record<string, number>
+  >({});
+  const previousConnectors = useRef<{
+    connectors: ReturnType<typeof canvasApiConnectors>;
+    positions: CanvasMetadata["positions"];
+  } | null>(null);
+  const pendingConnectionFocus = useRef<{
+    id: string;
+    source: string;
+    target: string;
+  } | null>(null);
   const arrangeRequest = useRef(0);
   const currentDocument = useRef(documentValue);
   currentDocument.current = documentValue;
@@ -714,7 +770,7 @@ function CanvasDesigner({
     ...canvas.positions,
     ...Object.fromEntries(
       absoluteCanvasNodes(getNodes())
-        .filter((node) => definition.nodes[node.id])
+        .filter((node) => definition.nodes[node.id] && !node.parentId)
         .map((node) => [node.id, node.position]),
     ),
   });
@@ -756,13 +812,17 @@ function CanvasDesigner({
       const bounds = getNodesBounds(
         getNodes().filter((node) => ids.includes(node.id)),
       );
+      const all = getNodesBounds(getNodes());
       const top = Math.min(bounds.y, laneY);
       const bottom = Math.max(bounds.y + bounds.height, laneY);
       void fitBounds(
         {
-          x: bounds.x - 32,
+          x: Math.min(bounds.x, all.x) - 48,
           y: top,
-          width: bounds.width + 64,
+          width:
+            Math.max(bounds.x + bounds.width, all.x + all.width) -
+            Math.min(bounds.x, all.x) +
+            96,
           height: bottom - top,
         },
         { padding: 0.3 },
@@ -914,9 +974,8 @@ function CanvasDesigner({
     next: string,
   ) => {
     selectStep(next);
+    pendingConnectionFocus.current = { id, source, target };
     setInspectedConnection({ id, selection: next });
-    const laneY = renderedEdges.find((edge) => edge.id === id)?.data?.laneY;
-    focus([source, target], typeof laneY === "number" ? laneY : undefined);
   };
   const cards: ExperienceCard[] = cardNodes.map(({ id, depth }) => {
     const node = definition.nodes[id]!;
@@ -985,7 +1044,25 @@ function CanvasDesigner({
   const [nodes, setNodes, onNodesChange] = useNodesState<ExperienceCard>(
     repairNodes(cards),
   );
-  const availableConnectors = canvasApiConnectors(documentValue, nodes);
+  const connectorNodes =
+    previousConnectors.current?.positions !== canvas.positions
+      ? nodes.map((node) => ({
+          ...node,
+          position: canvas.positions[node.id] ?? node.position,
+        }))
+      : nodes;
+  const availableConnectors = canvasApiConnectors(
+    documentValue,
+    connectorNodes,
+    {
+      heights: connectorHeights,
+      previous: previousConnectors.current ?? undefined,
+    },
+  );
+  previousConnectors.current = {
+    connectors: availableConnectors,
+    positions: canvas.positions,
+  };
   const connectors = sharedApis ? availableConnectors : [];
   const connectorByCall = new Map(
     connectors.flatMap((connector) =>
@@ -1021,12 +1098,18 @@ function CanvasDesigner({
         1: connector.calls.length,
       }),
       kind: "action",
-      entry: false,
+      entry: connector.calls.some((call) => call.id === definition.entry),
       choices: [],
       navigation: [],
       routes: [],
       editable,
       onEdit: () => toggleSharedApis(false),
+      onHeaderMeasure: (height) =>
+        setConnectorHeights((previous) =>
+          previous[connector.id] === height
+            ? previous
+            : { ...previous, [connector.id]: height },
+        ),
     },
   }));
   for (const node of nodes) {
@@ -1041,8 +1124,10 @@ function CanvasDesigner({
         parentId: connector.id,
         extent: "parent",
         draggable: false,
-        position: apiCallPosition(index),
-        style: { width: 304, height: 96 },
+        position: apiCallPosition(index, connector),
+        height: undefined,
+        measured: { width: 304, height: connector.calls[index].height },
+        style: { width: 304 },
         data: {
           ...node.data,
           operation: connector.calls[index]!.operation,
@@ -1163,7 +1248,8 @@ function CanvasDesigner({
     edge.hidden =
       !includeFailureRoutes &&
       edge.data?.failure === true &&
-      edge.id !== inspected;
+      edge.id !== inspected &&
+      !edge.selected;
     if (edge.id === inspected) edge.className += " canonical-inspected-edge";
   }
   const renderedEdges = apiFlowConnections(
@@ -1171,17 +1257,31 @@ function CanvasDesigner({
     edges,
     connectorByCall,
     selection,
-    selection.length ? inspected : null,
+    inspected,
     apiLinkVisibility,
   );
+  const absoluteNodes = absoluteCanvasNodes(displayedNodes);
   const returnLanes = canvasReturnLanes(
-    absoluteCanvasNodes(displayedNodes),
+    absoluteNodes,
     renderedEdges.filter((edge) => !edge.hidden),
   );
   for (const edge of renderedEdges) {
     const laneY = returnLanes.get(edge.id);
     if (laneY !== undefined) {
-      edge.data = { ...edge.data, laneY };
+      edge.data = {
+        ...edge.data,
+        laneY,
+        obstacles: absoluteNodes.map((node) => ({
+          x: node.position.x,
+          y: node.position.y,
+          width: node.measured?.width || node.width || 256,
+          height:
+            node.type === "apiConnector"
+              ? (connectors.find((connector) => connector.id === node.id)
+                  ?.headerHeight ?? 88) - 12
+              : node.measured?.height || node.height || 192,
+        })),
+      };
       edge.className += " canonical-return-edge";
     }
     const calls = edge.data?.apiCalls as string[] | undefined;
@@ -1200,7 +1300,7 @@ function CanvasDesigner({
       edge.data = {
         ...edge.data,
         inspectLabel: t("Inspect API call: {0}", {
-          0: calls.map((id) => stepNames.get(id)).join(" → "),
+          0: calls.map((id) => stepNames.get(id)).join(", "),
         }),
         onInspect: () => {
           selectStep(call);
@@ -1209,6 +1309,21 @@ function CanvasDesigner({
       };
     }
   }
+  useEffect(() => {
+    const pending = pendingConnectionFocus.current;
+    if (!pending) return;
+    const edge = renderedEdges.find((edge) => edge.id === pending.id);
+    if (!edge) return;
+    const frame = requestAnimationFrame(() => {
+      pendingConnectionFocus.current = null;
+      const laneY = edge.hidden ? undefined : edge.data?.laneY;
+      focus(
+        [pending.source, pending.target],
+        typeof laneY === "number" ? laneY : undefined,
+      );
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [renderedEdges]);
   const focusedStep = selection.includes(selected)
     ? selected
     : (selection[0] ?? "");
@@ -1221,6 +1336,22 @@ function CanvasDesigner({
     !search &&
     !palette;
   const move = (changes: NodeChange<ExperienceCard>[]) => {
+    for (const change of changes)
+      if (
+        change.type === "dimensions" &&
+        change.dimensions &&
+        connectorByCall.has(change.id)
+      ) {
+        const height = change.dimensions.height;
+        if (connectorHeights[change.id] !== height) {
+          setConnectorHeights((previous) =>
+            previous[change.id] === height
+              ? previous
+              : { ...previous, [change.id]: height },
+          );
+          setLayoutRevision((value) => value + 1);
+        }
+      }
     const groupMoves = changes.filter(
       (change) =>
         change.type === "position" &&
@@ -1236,7 +1367,10 @@ function CanvasDesigner({
       .filter((change) => !("id" in change) || definition.nodes[change.id])
       .filter(
         (change) =>
-          !(change.type === "position" && connectorByCall.has(change.id)),
+          !(
+            (change.type === "position" || change.type === "dimensions") &&
+            connectorByCall.has(change.id)
+          ),
       );
     onNodesChange(changes);
     if (changes.some((change) => change.type === "dimensions")) {

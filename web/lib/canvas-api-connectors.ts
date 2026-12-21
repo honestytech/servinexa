@@ -12,21 +12,37 @@ type Point = { x: number; y: number };
 export type ApiConnector = {
   id: string;
   name: string;
-  calls: { id: string; operation: string }[];
+  calls: { id: string; operation: string; height: number }[];
   position: Point;
+  headerHeight: number;
+  ready: boolean;
   width: number;
   height: number;
 };
 
-const rowHeight = 104;
 const headerHeight = 88;
-export function apiCallPosition(index: number): Point {
-  return { x: 16, y: headerHeight + index * rowHeight };
+export function apiCallPosition(
+  index: number,
+  connector?: Pick<ApiConnector, "calls" | "headerHeight">,
+): Point {
+  return {
+    x: 16,
+    y: connector
+      ? connector.headerHeight +
+        connector.calls
+          .slice(0, index)
+          .reduce((sum, call) => sum + call.height + 8, 0)
+      : headerHeight + index * 120,
+  };
 }
 
 export function canvasApiConnectors(
   document: ExperienceDocument,
   nodes: Node[],
+  options: {
+    heights?: Readonly<Record<string, number>>;
+    previous?: { connectors: ApiConnector[]; positions: Record<string, Point> };
+  } = {},
 ): ApiConnector[] {
   const definition = canvasDefinition(document);
   const capabilities = (parseJson(document.capabilities) as unknown[]).map(
@@ -74,7 +90,11 @@ export function canvasApiConnectors(
       name = execution.integration_revision;
     }
     const group = groups.get(key) ?? { name, calls: [] };
-    group.calls.push({ id, operation: capability.id });
+    group.calls.push({
+      id,
+      operation: capability.id,
+      height: options.heights?.[id] ?? (id === definition.entry ? 136 : 112),
+    });
     groups.set(key, group);
   }
   const shared = [...groups].filter(([, group]) => group.calls.length > 1);
@@ -89,30 +109,63 @@ export function canvasApiConnectors(
     ),
   );
   const top = Math.min(50, ...ordinary.map((node) => node.position.y));
+  const ready = ordinary.every(
+    (node) => node.measured?.width && node.measured?.height,
+  );
   return shared.map(([key, group], index) => {
     let id = `$api:${key}`;
     while (available.has(id)) id += ":";
     available.add(id);
-    const points = group.calls.map(
-      (call) => document.canvas.positions[call.id],
+    const height = options.heights?.[id] ?? headerHeight;
+    const previous = options.previous?.connectors.find(
+      (connector) => connector.id === id,
     );
-    const first = points[0];
+    const surviving =
+      previous?.calls.filter((call) =>
+        group.calls.some((next) => next.id === call.id),
+      ) ?? [];
+    const unchanged =
+      surviving.length > 0 &&
+      surviving.every((call) => {
+        const before = options.previous!.positions[call.id];
+        const after = document.canvas.positions[call.id];
+        return before?.x === after?.x && before?.y === after?.y;
+      });
+    const columns = new Map<number, Point[]>();
+    for (const call of group.calls) {
+      const point = document.canvas.positions[call.id];
+      if (point) {
+        const x = Math.round(point.x * 1000000) / 1000000;
+        columns.set(x, [...(columns.get(x) ?? []), point]);
+      }
+    }
+    const points =
+      [...columns.values()]
+        .sort((a, b) => b.length - a.length)[0]
+        ?.sort((a, b) => a.y - b.y) ?? [];
     const aligned =
-      first &&
-      points.every(
-        (point, index) =>
-          point &&
-          point.x === first.x &&
-          Math.abs(point.y - first.y - index * rowHeight) < 0.000001,
-      );
+      points.length > group.calls.length / 2 &&
+      points.length > 1 &&
+      (points.length === group.calls.length ||
+        points.some(
+          (point, index) => index > 0 && point.y - points[index - 1].y <= 224,
+        ));
     return {
       id,
       ...group,
-      position: aligned
-        ? { x: first.x - 16, y: first.y - headerHeight }
-        : { x: right + 192 + index * 480, y: top },
+      position:
+        unchanged && previous!.ready && previous!.headerHeight === height
+          ? previous!.position
+          : aligned
+            ? { x: points[0].x - 16, y: points[0].y - height }
+            : { x: right + 192 + index * 480, y: top },
+      headerHeight: height,
+      ready,
       width: 336,
-      height: headerHeight + group.calls.length * rowHeight + 8,
+      height:
+        height +
+        group.calls.reduce((sum, call) => sum + call.height + 8, 0) +
+        8,
     };
   });
 }
@@ -143,7 +196,7 @@ export function realApiLayoutPositions(
     delete result[connector.id];
     if (!position) continue;
     connector.calls.forEach((call, index) => {
-      const offset = apiCallPosition(index);
+      const offset = apiCallPosition(index, connector);
       result[call.id] = { x: position.x + offset.x, y: position.y + offset.y };
     });
   }
@@ -173,56 +226,96 @@ export function apiFlowConnections(
           !(
             selectedIds.has(edge.source) ||
             selectedIds.has(edge.target) ||
-            (selectedIds.size > 0 && edge.id === inspected)
+            edge.selected ||
+            edge.id === inspected
           ))),
   }));
   const outgoing = new Map<string, Edge[]>();
   for (const edge of edges)
     if (!edge.data?.failure && definition.nodes[edge.target])
       outgoing.set(edge.source, [...(outgoing.get(edge.source) ?? []), edge]);
-  for (const edge of edges) {
-    if (
-      edge.data?.failure ||
-      members.has(edge.source) ||
-      !members.has(edge.target)
-    )
-      continue;
-    const pending = [
-      {
-        target: edge.target,
-        calls: [] as string[],
-        path: [] as string[],
-        labels: [] as string[],
-      },
-    ];
-    const visited = new Set<string>();
-    for (const continuation of pending) {
-      if (members.has(continuation.target)) {
-        if (visited.has(continuation.target)) continue;
-        visited.add(continuation.target);
-        for (const next of outgoing.get(continuation.target) ?? [])
-          pending.push({
-            target: next.target,
-            calls: [...continuation.calls, continuation.target],
-            path: [...continuation.path, next.id],
-            labels:
-              (outgoing.get(continuation.target)?.length ?? 0) > 1
-                ? [...continuation.labels, String(next.label ?? "")]
-                : continuation.labels,
-          });
-        continue;
+  const incoming = edges.filter(
+    (edge) =>
+      !edge.data?.failure &&
+      !members.has(edge.source) &&
+      members.has(edge.target),
+  );
+  const entry = edges.find(
+    (edge) => edge.source === definition.entry && !edge.data?.failure,
+  );
+  if (entry && members.has(definition.entry))
+    incoming.push({
+      ...entry,
+      id: `$api-entry:${definition.entry}`,
+      source: members.get(definition.entry)!,
+      sourceHandle: "continuation",
+      target: definition.entry,
+      label: "",
+    });
+  for (const edge of incoming) {
+    type Continuation = {
+      calls: Set<string>;
+      path: Set<string>;
+      labels: Set<string>;
+    };
+    const states = new Map<string, Continuation>([
+      [edge.target, { calls: new Set(), path: new Set(), labels: new Set() }],
+    ]);
+    const terminals = new Map<
+      string,
+      { edge: Edge; continuation: Continuation }
+    >();
+    const pending = [edge.target];
+    for (let index = 0; index < pending.length; index++) {
+      const id = pending[index];
+      const current = states.get(id)!;
+      for (const next of outgoing.get(id) ?? []) {
+        const grouped = members.has(next.target);
+        const previous = grouped
+          ? states.get(next.target)
+          : terminals.get(next.id)?.continuation;
+        const continuation: Continuation = {
+          calls: new Set([...(previous?.calls ?? []), ...current.calls, id]),
+          path: new Set([...(previous?.path ?? []), ...current.path, next.id]),
+          labels: new Set([
+            ...(previous?.labels ?? []),
+            ...current.labels,
+            ...((outgoing.get(id)?.length ?? 0) > 1
+              ? [String(next.label ?? "")]
+              : []),
+          ]),
+        };
+        if (
+          previous &&
+          continuation.calls.size === previous.calls.size &&
+          continuation.path.size === previous.path.size &&
+          continuation.labels.size === previous.labels.size
+        )
+          continue;
+        if (grouped) {
+          states.set(next.target, continuation);
+          pending.push(next.target);
+        } else terminals.set(next.id, { edge: next, continuation });
       }
+    }
+    for (const { edge: terminal, continuation } of terminals.values()) {
+      const calls = [...continuation.calls];
       const showApiLabel =
         visibility === "selected" &&
         (selectedIds.has(edge.source) ||
-          continuation.calls.some((id) => selectedIds.has(id)));
+          calls.some((id) => selectedIds.has(id)));
       result.push({
         ...edge,
-        id: `$api-route:${JSON.stringify([edge.id, continuation.path.at(-1)])}`,
-        target: continuation.target,
+        id: `$api-route:${JSON.stringify([edge.id, [...continuation.path].sort(), terminal.id])}`,
+        target: terminal.target,
         label: [edge.label, ...continuation.labels].filter(Boolean).join(" · "),
         hidden: false,
-        data: { apiCalls: continuation.calls, incoming: edge.id, showApiLabel },
+        data: {
+          apiCalls: calls,
+          apiRoutes: [...continuation.path],
+          incoming: edge.id,
+          showApiLabel,
+        },
         type: showApiLabel ? "apiHandoff" : "experience",
         className: `canonical-forward-edge canonical-api-flow-edge${showApiLabel ? " canonical-api-handoff-edge" : ""}`,
         selected: false,
