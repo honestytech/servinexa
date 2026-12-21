@@ -22,6 +22,7 @@ import type { OperationRuns } from "../infrastructure/operation-runs.js";
 export interface ApprovedManagedHttpOperations {
   bindings: Map<string, HttpIntegration[]>;
   revisions: Map<string, Record<string, string>>;
+  staleApprovals: Map<string, "MANAGED_CONNECTION_APPROVAL_STALE">;
   secrets: SecretProvider;
   isCredential(value: string): boolean;
 }
@@ -68,6 +69,7 @@ export async function approvedManagedHttpOperations(
   );
   const bindings = new Map<string, HttpIntegration[]>();
   const revisions = new Map<string, Record<string, string>>();
+  const staleApprovals = new Map<string, "MANAGED_CONNECTION_APPROVAL_STALE">();
   const secrets = new Map<string, string>();
   const key = (tenant: string, revision: string, reference: string) =>
     JSON.stringify([tenant, revision, reference]);
@@ -83,123 +85,123 @@ export async function approvedManagedHttpOperations(
     if (!connection) fail();
     const current = connection!;
     const scope = scopeKey(current.tenant_id, current.application_id);
-    await control.options.repository.workspace(
+    const app = await control.options.repository.application(
       current.tenant_id,
       current.application_id,
-      (workspace) => {
-        if (workspace.app.status !== "active" || workspace.app.offboarding)
-          fail();
-        const record = workspace.integrations.find(
-          (item) =>
-            item.id === approval.integration_id && item.mode === "managed",
-        );
-        if (!record) fail();
-        const saved = record!;
-        const document = managedConnectionDocument(saved);
-        const capability = parseCapability(parseJson(saved.capability));
-        const capabilityDigest = digest(capability);
-        if (
-          document.capability_digest !== capabilityDigest ||
-          !current.capabilities.some(
-            (item) => digest(item) === capabilityDigest,
-          ) ||
-          document.registered_revision === current.revision ||
-          revisions.get(scope)?.[capabilityDigest]
-        )
-          fail();
-        const existing = (bindings.get(scope) ?? [...current.bindings]).find(
-          (item) =>
-            item.capability_id === capability.id &&
-            item.version === capability.contract_version &&
-            item.capability_digest === capabilityDigest,
-        );
-        if (!existing) fail();
-        const settings = validateManagedConnection(
-          capability,
-          document.configuration,
-        );
-        // Pins, approval, proofs, context injection and result contracts stay operator-owned.
-        if (new URL(settings.base_url).origin !== existing!.egress.origin)
-          fail();
-        const credentialReference = (slot: "secret" | "username") => {
-          const credential = document.credentials[slot];
-          if (!credential) return null;
-          const reference =
-            "CONNECTOR_MANAGED_" +
-            saved.id.toUpperCase() +
-            "_" +
-            slot.toUpperCase();
-          if ("reference" in credential) {
-            const rebound = configuration.secret_references.find(
-              (item) =>
-                item.tenant === current.tenant_id &&
-                item.revision === current.revision &&
-                item.reference === credential.reference,
-            );
-            if (!rebound) fail();
-            return credential.reference;
-          }
-          secrets.set(
-            key(current.tenant_id, current.revision, reference),
-            cipher.open(
-              current.tenant_id,
-              current.application_id,
-              applicationEnvironment(workspace.app),
-              saved.id,
-              slot,
-              credential.sealed,
-            ),
-          );
-          return reference;
-        };
-        const replacement: HttpIntegration = {
-          ...existing!,
-          connector: parseConnector({
-            ...existing!.connector,
-            name: settings.name,
-            base_url: settings.base_url,
-            auth_type: settings.auth_type,
-            auth_header: settings.auth_header,
-            auth_location: settings.auth_location,
-            auth_secret:
-              settings.auth_type === "none"
-                ? null
-                : credentialReference("secret"),
-            auth_username_secret:
-              settings.auth_type === "basic"
-                ? credentialReference("username")
-                : null,
-            timeout_seconds: settings.timeout_seconds,
-          }),
-          transport: {
-            method: settings.method,
-            path: settings.path,
-            ...(settings.method === "POST" &&
-            existing!.transport?.read_only === true
-              ? { read_only: true as const }
-              : {}),
-          },
-          path_parameters: settings.path_parameters,
-          query_parameters: settings.query_parameters,
-          body_parameters: settings.body_parameters,
-          output_parameters: settings.output_parameters,
-        };
-        bindings.set(
-          scope,
-          (bindings.get(scope) ?? [...current.bindings]).map((item) =>
-            item === existing ? replacement : item,
-          ),
-        );
-        revisions.set(scope, {
-          ...revisions.get(scope),
-          [capabilityDigest]: saved.id,
-        });
-      },
     );
+    if (!app || app.status !== "active" || app.offboarding) {
+      staleApprovals.set(scope, "MANAGED_CONNECTION_APPROVAL_STALE");
+      bindings.delete(scope);
+      revisions.delete(scope);
+      continue;
+    }
+    const record = await control.options.repository.managedRevision?.(
+      current.tenant_id,
+      current.application_id,
+      approval.integration_id,
+    );
+    if (!record) fail();
+    const saved = record!;
+    const document = managedConnectionDocument(saved);
+    const capability = parseCapability(parseJson(saved.capability));
+    const capabilityDigest = digest(capability);
+    if (
+      document.capability_digest !== capabilityDigest ||
+      !current.capabilities.some((item) => digest(item) === capabilityDigest) ||
+      document.registered_revision === current.revision ||
+      revisions.get(scope)?.[capabilityDigest]
+    )
+      fail();
+    const existing = (bindings.get(scope) ?? [...current.bindings]).find(
+      (item) =>
+        item.capability_id === capability.id &&
+        item.version === capability.contract_version &&
+        item.capability_digest === capabilityDigest,
+    );
+    if (!existing) fail();
+    const settings = validateManagedConnection(
+      capability,
+      document.configuration,
+      existing!.transport?.read_only === true,
+    );
+    // Pins, approval, proofs, context injection and result contracts stay operator-owned.
+    if (new URL(settings.base_url).origin !== existing!.egress.origin) fail();
+    const credentialReference = (slot: "secret" | "username") => {
+      const credential = document.credentials[slot];
+      if (!credential) return null;
+      const reference =
+        "CONNECTOR_MANAGED_" +
+        saved.id.toUpperCase() +
+        "_" +
+        slot.toUpperCase();
+      if ("reference" in credential) {
+        const rebound = configuration.secret_references.find(
+          (item) =>
+            item.tenant === current.tenant_id &&
+            item.revision === current.revision &&
+            item.reference === credential.reference,
+        );
+        if (!rebound) fail();
+        return credential.reference;
+      }
+      secrets.set(
+        key(current.tenant_id, current.revision, reference),
+        cipher.open(
+          current.tenant_id,
+          current.application_id,
+          applicationEnvironment(app),
+          saved.id,
+          slot,
+          credential.sealed,
+        ),
+      );
+      return reference;
+    };
+    const replacement: HttpIntegration = {
+      ...existing!,
+      connector: parseConnector({
+        ...existing!.connector,
+        name: settings.name,
+        base_url: settings.base_url,
+        auth_type: settings.auth_type,
+        auth_header: settings.auth_header,
+        auth_location: settings.auth_location,
+        auth_secret:
+          settings.auth_type === "none" ? null : credentialReference("secret"),
+        auth_username_secret:
+          settings.auth_type === "basic"
+            ? credentialReference("username")
+            : null,
+        timeout_seconds: settings.timeout_seconds,
+      }),
+      transport: {
+        method: settings.method,
+        path: settings.path,
+        ...(settings.method === "POST" &&
+        existing!.transport?.read_only === true
+          ? { read_only: true as const }
+          : {}),
+      },
+      path_parameters: settings.path_parameters,
+      query_parameters: settings.query_parameters,
+      body_parameters: settings.body_parameters,
+      output_parameters: settings.output_parameters,
+    };
+    bindings.set(
+      scope,
+      (bindings.get(scope) ?? [...current.bindings]).map((item) =>
+        item === existing ? replacement : item,
+      ),
+    );
+    revisions.set(scope, {
+      ...revisions.get(scope),
+      [capabilityDigest]: saved.id,
+    });
   }
   return {
     bindings,
     revisions,
+    staleApprovals,
     secrets: {
       resolve(tenant, revision, reference) {
         const value = secrets.get(key(tenant, revision, reference));

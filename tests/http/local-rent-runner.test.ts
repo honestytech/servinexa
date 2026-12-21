@@ -155,6 +155,19 @@ it("allows only the exact automatic fixture credential and never grants it opera
             `${prefix}/studio/apps/${id}/operation-runs${suffix}`,
           ),
         ).toBe(false);
+    for (const route of [
+      `${prefix}/studio/apps/${app}/operation-r%75ns`,
+      `${prefix}/studio/apps/${app}/%6fperation-runs/${"e".repeat(32)}`,
+      `${prefix}/studio/apps/${app}/operation-r%2575ns`,
+      `${prefix}/studio/apps/${app}/operation-runs%2f`,
+      `${prefix}/studio/apps/${app}/operation-runs%`,
+      prefix.replace("control", "%63ontrol") +
+        `/studio/apps/${app}/operation-runs`,
+    ])
+      expect(authorize("Bearer " + preview, route)).toBe(false);
+    expect(
+      authorize("Bearer " + preview, prefix + "/platform/me?q=%75"),
+    ).toBe(true);
     expect(
       authorize(
         "Bearer " + keys.accessToken,
@@ -727,6 +740,11 @@ it.runIf(process.env.SERVINEXA_RENT_RUNNER_SMOKE === "true")(
           { method, headers: previewHeaders },
         );
         expect(denied.status).toBe(401);
+        const encoded = await fetch(
+          base + `/studio/apps/${automatic.ready.applicationId}/operation-r%75ns`,
+          { method, headers: previewHeaders },
+        );
+        expect(encoded.status).toBe(401);
       }
       for (const headers of [
         { origin: "https://attacker.invalid" },

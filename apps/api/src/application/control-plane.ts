@@ -26,6 +26,7 @@ import { ChannelTesterRouting } from "./channel-tester-routing.js";
 import { ControlRejected, requireRole } from "./control-policy.js";
 import { normalizeExperienceDocument } from "./experience-document.js";
 import { assertPublicContent } from "./public-content.js";
+import type { ManagedConnectionWorkspace } from "./managed-connections.js";
 
 export { ControlRejected, requireRole } from "./control-policy.js";
 export interface ControlVerifier {
@@ -63,13 +64,17 @@ export interface Workspace {
   audit: StudioAudit[];
 }
 export interface ControlRepository {
+  managedConnection?(
+    tenant: string, appId: string, capability: string, version: string, expectedDigest: string,
+  ): Promise<ManagedConnectionWorkspace>;
+  managedRevision?(tenant: string, appId: string, id: string): Promise<ConnectIntegration | undefined>;
   collection<K extends ControlCollection>(
     tenant: string,
     appId: string,
     kind: K,
     offset: number,
     limit: number,
-    options?: {cursor?: string; summary?: boolean},
+    options?: {cursor?: string; summary?: boolean; mode?: "http" | "mock"},
   ): Promise<Page<Workspace[K][number]>>;
   application(
     tenant: string,
@@ -208,7 +213,7 @@ export class ControlPlane {
   }
   async collection<K extends ControlCollection>(
     actor: ControlIdentity, appId: string, kind: K, offset: number, limit: number,
-    options?: {cursor?: string; summary?: boolean},
+    options?: {cursor?: string; summary?: boolean; mode?: "http" | "mock"},
   ) {
     const result = await this.options.repository.collection(requireRole(actor), appId, kind, offset, limit, options);
     if (kind !== "integrations") return result;

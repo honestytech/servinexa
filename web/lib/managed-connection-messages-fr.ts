@@ -10,8 +10,8 @@ export const managedConnectionFrench: Record<string, string> = {
     "Aucun paramètre de connexion enregistré. Les détails des liaisons peuvent être indisponibles, notamment pour les liaisons natives.",
   "Revision ID": "ID de révision",
   "Connection revision {0}": "Révision de connexion {0}",
-  "Path, query and body values name contract input fields. Output names are contract output fields; output values are JSON pointers such as /data/result. Empty mappings send no fields.":
-    "Les valeurs de chemin, de requête et de corps désignent les champs d’entrée du contrat. Les noms de sortie sont les champs de sortie du contrat ; les valeurs de sortie sont des pointeurs JSON tels que /data/result. Les correspondances vides n’envoient aucun champ.",
+  "Path, query and body values name contract input fields. Output names are contract output fields; output values are JSON pointers such as /data/result, or empty for the whole response. Each mapping allows up to 32 fields. Empty mappings send no fields.":
+    "Les valeurs de chemin, de requête et de corps désignent les champs d’entrée du contrat. Les noms de sortie sont les champs de sortie du contrat ; les valeurs de sortie sont des pointeurs JSON tels que /data/result, ou restent vides pour la réponse entière. Chaque correspondance accepte au maximum 32 champs. Les correspondances vides n’envoient aucun champ.",
   "Managed connection": "Connexion gérée",
   "Connection settings require a connected workspace. Binding status is not verified here.":
     "Les paramètres de connexion nécessitent un espace connecté. L’état des liaisons n’est pas vérifié ici.",
@@ -70,8 +70,8 @@ export const managedConnectionFrench: Record<string, string> = {
   "{0} value {1}": "{0} : valeur {1}",
   "Remove {0} field {1}": "Supprimer {0} : champ {1}",
   "Add {0} field": "Ajouter un champ : {0}",
-  "Field mappings require unique, non-empty names and values.":
-    "Les correspondances nécessitent des noms uniques non vides et des valeurs non vides.",
+  "Field mappings require unique, non-empty names and input values, with at most 32 fields per mapping.":
+    "Les correspondances nécessitent des noms uniques non vides et des valeurs d’entrée non vides, avec au maximum 32 champs par correspondance.",
   "This connection changed elsewhere. Your edits are preserved. Discard and reload before saving again.":
     "Cette connexion a été modifiée ailleurs. Vos modifications sont conservées. Abandonnez-les et rechargez avant de réenregistrer.",
   "The registered binding changed. Your edits are preserved. Discard and reload before saving again.":

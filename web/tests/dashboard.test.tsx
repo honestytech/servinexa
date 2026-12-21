@@ -15,9 +15,15 @@ import { fixtureMenu, integrationFixture } from "./fixtures";
 import type { Identity, MenuConfig } from "../lib/menu";
 import { useState } from "react";
 import LanguageSwitcher from "../components/language-switcher";
+import { readFileSync } from "node:fs";
+import { canonicalJson, digest, parseCapability, parseJson, type ExperienceDocument, type ManagedConnectionView } from "@servinexa/contracts";
+import { ControlWorkspace } from "../lib/control-workspace";
 
 vi.mock("../components/menu-graph", () => ({
   default: ({ menu }: { menu: MenuConfig }) => <div aria-label="Test graph fixture">{Object.keys(menu.nodes).join(", ")}</div>,
+}));
+vi.mock("../components/experience-canvas", () => ({
+  default: () => <div aria-label="Test experience graph fixture" />,
 }));
 
 function mockBackend(identity: Partial<Identity> = {}, overrides: Record<string, { status?: number; data: unknown }> = {}) {
@@ -62,7 +68,109 @@ function navigate(name: string) {
 }
 const mutations = (mock: ReturnType<typeof mockBackend>) => mock.mock.calls.filter(([, init]) => init.method !== "GET");
 
+function managedWorkspace() {
+  const experience: ExperienceDocument = JSON.parse(readFileSync("../demos/rent-service.studio.json", "utf8"));
+  const capability = (parseJson(experience.capabilities) as unknown[]).map(parseCapability)[0]!;
+  experience.capabilities = canonicalJson([capability], false);
+  const fetchMock = mockBackend({}, {
+    "GET /menu": { data: { version: 7, menu: fixtureMenu(), experience, generic: true } },
+    "GET /versions/6": { data: { version: 6, menu: fixtureMenu(), experience, generic: true } },
+    "GET /drafts": { data: { items: [{
+      id: "fixture-draft", title: "Fixture saved draft", base_version: 7,
+      menu: fixtureMenu(), experience, generic: true,
+      created_by: "fixture-actor", created_at: 1700000000, status: "draft",
+    }] } },
+  });
+  const workspace = new ControlWorkspace("test-only-token", "fixture-app");
+  const legacy = new Api("test-only-token");
+  vi.spyOn(workspace, "request").mockImplementation(legacy.request.bind(legacy));
+  const scoped = vi.spyOn(Api.prototype, "forApplication").mockReturnValue(workspace);
+  vi.spyOn(workspace.control, "versionSummaries").mockResolvedValue({ items: [], total: 0, offset: 0, limit: 50 });
+  const view: ManagedConnectionView = {
+    capability_id: capability.id, contract_version: capability.contract_version,
+    capability_digest: digest(capability), editable: true, environment: "sandbox",
+    revision: 1, registered_revision: "registered-fixture", state: "pending_activation",
+    configuration: {
+      name: "Synthetic API", base_url: "https://provider.test", method: "POST",
+      path: "/enroll", auth_type: "bearer", auth_header: "Authorization", auth_location: "header",
+      timeout_seconds: 5, path_parameters: {}, query_parameters: {}, body_parameters: {}, output_parameters: {},
+    },
+    active_configuration: null, credentials: { secret: true, username: false }, history: [],
+  };
+  vi.spyOn(workspace.control, "managedConnection").mockResolvedValue(view);
+  const save = vi.spyOn(workspace.control, "saveManagedConnection").mockResolvedValue(view);
+  return { fetchMock, scoped, save, view };
+}
+function replacementAction(kind: "load" | "restore" | "reload") {
+  navigate(kind === "reload" ? "Menu Studio" : "Versions / Audit");
+  return screen.getByRole("button", {
+    name: kind === "load" ? "Load locally: Fixture saved draft"
+      : kind === "restore" ? "Restore into draft: version 6" : "Reload live menu",
+  });
+}
+
 describe("authenticated dashboard workflows", () => {
+  it.each(["load", "restore", "reload"] as const)("protects connection edits and credentials before %s, then resets them only after confirmed replacement", async kind => {
+    const test = managedWorkspace();
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    try {
+      render(<Dashboard />);
+      await signIn();
+      navigate("Connections");
+      await screen.findByDisplayValue("Synthetic API");
+      fireEvent.change(screen.getByLabelText("Request path"), { target: { value: "/unsaved" } });
+      fireEvent.change(screen.getByLabelText("Replacement secret"), { target: { value: "owned-unsaved-secret" } });
+      const replace = replacementAction(kind);
+      const before = test.fetchMock.mock.calls.length;
+      fireEvent.click(replace);
+      expect(confirm).toHaveBeenCalledOnce();
+      expect(test.fetchMock.mock.calls).toHaveLength(before);
+      navigate("Connections");
+      expect(screen.getByLabelText("Request path")).toHaveValue("/unsaved");
+      expect(screen.getByLabelText("Replacement secret")).toHaveValue("owned-unsaved-secret");
+      confirm.mockReturnValue(true);
+      fireEvent.click(replacementAction(kind));
+      await waitFor(() => expect(confirm).toHaveBeenCalledTimes(2));
+      if (kind === "load") await screen.findByText("Draft loaded locally. The published menu has not changed.");
+      else if (kind === "restore") await screen.findByText(/Version 6 restored into your local draft/);
+      else await screen.findByText("Published menu reloaded.");
+      navigate("Connections");
+      await screen.findByDisplayValue("Synthetic API");
+      expect(screen.getByLabelText("Request path")).toHaveValue("/enroll");
+      expect(screen.getByLabelText("Replacement secret")).toHaveValue("");
+      expect(test.save).not.toHaveBeenCalled();
+    } finally {
+      test.scoped.mockRestore();
+      confirm.mockRestore();
+    }
+  });
+  it.each(["load", "restore", "reload"] as const)("blocks %s during a managed connection save without confirming or replacing the document", async kind => {
+    const test = managedWorkspace();
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    let resolve!: (view: ManagedConnectionView) => void;
+    test.save.mockImplementation(() => new Promise(done => { resolve = done; }));
+    try {
+      render(<Dashboard />);
+      await signIn();
+      navigate("Connections");
+      await screen.findByDisplayValue("Synthetic API");
+      fireEvent.change(screen.getByLabelText("Replacement secret"), { target: { value: "owned-pending-secret" } });
+      fireEvent.submit(screen.getByRole("button", { name: "Save connection revision" }).closest("form")!);
+      expect(test.save).toHaveBeenCalledOnce();
+      const replace = replacementAction(kind);
+      const before = test.fetchMock.mock.calls.length;
+      fireEvent.click(replace);
+      expect(confirm).not.toHaveBeenCalled();
+      expect(test.fetchMock.mock.calls).toHaveLength(before);
+      navigate("Connections");
+      expect(screen.getByLabelText("Replacement secret")).toHaveValue("owned-pending-secret");
+      resolve(test.view);
+      await screen.findByText("Connection revision saved; pending activation.");
+    } finally {
+      test.scoped.mockRestore();
+      confirm.mockRestore();
+    }
+  });
   it("separates labeled app context from session and language controls without changing the selected app", async () => {
     const fetchMock = mockBackend();
     render(<Dashboard />);

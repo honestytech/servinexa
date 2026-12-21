@@ -439,7 +439,7 @@ for (const role of ["admin", "viewer"] as const) {
     await expect(library.getByRole("radio")).toHaveCount(7);
     await library
       .getByRole("radio", {
-        name: "Select API rent.tenant.enroll:1.0",
+        name: "Select API Rent tenant enroll · Version 1.0",
         exact: true,
       })
       .check();
@@ -535,7 +535,7 @@ for (const role of ["admin", "viewer"] as const) {
     await search.fill("");
     await library
       .getByRole("radio", {
-        name: "Select API rent.tenant.enroll:1.0",
+        name: "Select API Rent tenant enroll · Version 1.0",
         exact: true,
       })
       .focus();

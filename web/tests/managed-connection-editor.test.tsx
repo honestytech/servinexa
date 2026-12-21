@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { ApiError, type ControlClient } from "@servinexa/api-client";
 import {
   canonicalJson,
@@ -59,8 +59,20 @@ function Language() {
   const { setLanguage } = useLocale();
   return <button onClick={() => setLanguage("fr")}>French</button>;
 }
-function fixture(initial = configured, editable = true) {
-  const managedConnection = vi.fn(async () => initial);
+function fixture(
+  initial = configured,
+  editable = true,
+  load?: () => Promise<ManagedConnectionView>,
+) {
+  const managedConnection = vi.fn(
+    async (
+      _app: string,
+      _capability: string,
+      _version: string,
+      _digest: string,
+      _signal?: AbortSignal,
+    ) => load ? load() : initial,
+  );
   const saveManagedConnection = vi.fn(
     async (
       _app: string,
@@ -163,7 +175,7 @@ it("edits and saves pending revisions with fencing, repeatable mappings and writ
   ).not.toBeVisible();
   expect(
     screen.getByRole("radio", {
-      name: `Select API other.action:${capability.contract_version}`,
+      name: `Select API Other action · Version ${capability.contract_version}`,
     }),
   ).toBeDisabled();
   expect(screen.getByRole("button", { name: "Add API" })).toBeDisabled();
@@ -222,6 +234,10 @@ it("preserves edits on conflict and language changes, then explicitly discards a
   expect(screen.getByLabelText("Request path")).toHaveValue("/edited");
   expect(test.onDirtyChange).toHaveBeenLastCalledWith(true);
   fireEvent.click(screen.getByText("French", { exact: true }));
+  expect(screen.getByRole("radio", {
+    name: `Sélectionner l’API Other action · Version ${capability.contract_version}`,
+    exact: true,
+  })).toBeDisabled();
   expect(screen.getByLabelText("Chemin de la requête")).toHaveValue("/edited");
   expect(screen.getByLabelText("Secret de remplacement")).toHaveValue(
     "synthetic-password",
@@ -440,4 +456,122 @@ it("fences duplicate saves and ignores a late save response from a previous app"
   expect(
     screen.queryByText("Connection revision saved; pending activation."),
   ).toBeNull();
+});
+
+it.each([
+  [
+    "MANAGED_CONNECTION_CAPABILITY_NOT_SAVED",
+    "Save this action in the flow draft before configuring its connection.",
+    "Enregistrez cette action dans le brouillon du flux avant de configurer sa connexion.",
+  ],
+  [
+    "MANAGED_CONNECTION_VERSION_REQUIRED",
+    "Save this action contract version before configuring its connection.",
+    "Enregistrez cette version du contrat de l’action avant de configurer sa connexion.",
+  ],
+])("explains the %s load prerequisite in both languages without locking the workspace", async (code, english, french) => {
+  const test = fixture(configured, true, async () => {
+    throw new ApiError(409, code);
+  });
+  expect(await screen.findByText(english)).toBeVisible();
+  expect(test.onActivityChange).not.toHaveBeenCalledWith(true);
+  fireEvent.click(screen.getByText("French", { exact: true }));
+  expect(screen.getByText(french)).toBeVisible();
+  expect(test.saveManagedConnection).not.toHaveBeenCalled();
+});
+
+it("keeps GET loading navigable and cancels it on unmount", async () => {
+  let resolve!: (view: ManagedConnectionView) => void;
+  const test = fixture(configured, true, () => new Promise((done) => {
+    resolve = done;
+  }));
+  expect(screen.getByRole("radio", {
+    name: `Select API Other action · Version ${capability.contract_version}`,
+  })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Add API" })).toBeEnabled();
+  expect(test.onActivityChange).not.toHaveBeenCalledWith(true);
+  const signal = test.managedConnection.mock.calls[0]![4]!;
+  expect(signal.aborted).toBe(false);
+  test.unmount();
+  expect(signal.aborted).toBe(true);
+  await act(async () => resolve(configured));
+  expect(test.onActivityChange).toHaveBeenLastCalledWith(false);
+});
+
+it.each(["none", "header", "bearer", "basic", "api_key"] as const)(
+  "normalizes %s authentication to headers and never offers query credentials",
+  async (authType) => {
+    const test = fixture({
+      ...configured,
+      configuration: {
+        ...configured.configuration!,
+        auth_type: "api_key",
+        auth_location: "query",
+      },
+    });
+    await screen.findByDisplayValue("Synthetic API");
+    expect(screen.queryByLabelText("Authentication location")).toBeNull();
+    expect(screen.queryByRole("option", { name: "Query", exact: true })).toBeNull();
+    fireEvent.change(screen.getByLabelText("Authentication"), {
+      target: { value: authType },
+    });
+    fireEvent.submit(screen.getByRole("button", {
+      name: "Save connection revision",
+    }).closest("form")!);
+    await screen.findByText("Connection revision saved; pending activation.");
+    expect(test.saveManagedConnection.mock.calls[0]?.[3].configuration)
+      .toMatchObject({ auth_type: authType, auth_location: "header" });
+  },
+);
+
+it("allows only output mapping values to be empty for the root response pointer", async () => {
+  const test = fixture();
+  await screen.findByDisplayValue("Synthetic API");
+  fireEvent.click(screen.getByText("Advanced field mappings", { exact: true }));
+  const output = screen.getByLabelText("Output field mappings value 1");
+  const input = screen.getByLabelText("Body field mappings value 1");
+  expect(output).not.toBeRequired();
+  expect(input).toBeRequired();
+  expect(screen.getByLabelText("Output field mappings field 1")).toBeRequired();
+  fireEvent.change(output, { target: { value: "" } });
+  fireEvent.change(input, { target: { value: "" } });
+  const save = screen.getByRole("button", { name: "Save connection revision" });
+  fireEvent.submit(save.closest("form")!);
+  expect(await screen.findByText(/Field mappings require unique/)).toBeVisible();
+  expect(test.saveManagedConnection).not.toHaveBeenCalled();
+  fireEvent.change(input, { target: { value: "invitation_code" } });
+  fireEvent.click(save);
+  await screen.findByText("Connection revision saved; pending activation.");
+  expect(test.saveManagedConnection.mock.calls[0]?.[3].configuration)
+    .toMatchObject({ output_parameters: { result: "" } });
+});
+
+it.each([32, 33])("bounds mapping rows and submission at 32 fields (loaded %s)", async (count) => {
+  const test = fixture({
+    ...configured,
+    configuration: {
+      ...configured.configuration!,
+      query_parameters: Object.fromEntries(
+        Array.from({ length: count }, (_, i) => [`field_${i}`, "invitation_code"]),
+      ),
+    },
+  });
+  await screen.findByDisplayValue("Synthetic API");
+  fireEvent.click(screen.getByText("Advanced field mappings", { exact: true }));
+  expect(screen.getByRole("button", {
+    name: "Add Query field mappings field",
+  })).toBeDisabled();
+  fireEvent.change(screen.getByLabelText("Request path"), {
+    target: { value: "/changed" },
+  });
+  fireEvent.submit(screen.getByRole("button", {
+    name: "Save connection revision",
+  }).closest("form")!);
+  if (count === 33) {
+    expect(await screen.findByText(/at most 32 fields per mapping/)).toBeVisible();
+    expect(test.saveManagedConnection).not.toHaveBeenCalled();
+  } else {
+    await screen.findByText("Connection revision saved; pending activation.");
+    expect(test.saveManagedConnection).toHaveBeenCalledOnce();
+  }
 });

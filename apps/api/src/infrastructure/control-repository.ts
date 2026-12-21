@@ -3,6 +3,9 @@ import { drizzle } from "drizzle-orm/node-postgres";
 import type { Pool } from "pg";
 import {
   applicationEnvironment,
+  digest,
+  parseCapability,
+  parseJson,
   type StudioApplication,
   type ConnectIntegration,
   type StudioAudit,
@@ -75,9 +78,72 @@ export class PostgresControlRepository implements ControlRepository {
       );
     return rows[0] ? decode<StudioApplication>(rows[0].document) : undefined;
   }
+  async managedRevision(tenant: string, appId: string, id: string) {
+    const table = schema.connectIntegrations;
+    const rows = await this.#db.select({document: table.document}).from(table)
+      .innerJoin(schema.studioApplications, eq(table.application_id, schema.studioApplications.id))
+      .where(and(
+        eq(schema.studioApplications.tenant_id, tenant),
+        eq(table.application_id, appId), eq(table.id, id),
+        sql`${table.document}::jsonb->>'mode'='managed'`,
+      )).limit(1);
+    return rows[0] ? decode<ConnectIntegration>(rows[0].document) : undefined;
+  }
+  managedConnection(
+    tenant: string, appId: string, capability: string, version: string, expectedDigest: string,
+  ) {
+    return this.#db.transaction(async (tx) => {
+      const apps = schema.studioApplications;
+      const rows = await tx.select({document: apps.document}).from(apps)
+        .where(and(eq(apps.tenant_id, tenant), eq(apps.id, appId))).limit(1);
+      if (!rows[0]) throw new ControlRejected(404, "NOT_FOUND");
+      const workspace: import("../application/managed-connections.js").ManagedConnectionWorkspace = {
+        app: decode(rows[0].document), drafts: [], versions: [], integrations: [],
+      };
+      // Seek through indexed, exact-contract candidates without loading authored flows or audit history.
+      for (const table of [schema.studioDrafts, schema.studioVersions]) {
+        let cursor = "";
+        while (!workspace.saved_capability) {
+          const candidates = await tx.select({
+            id: table.id,
+            capabilities: sql<string>`${table.document}::jsonb->>'capabilities'`,
+          }).from(table).where(and(
+            eq(table.application_id, appId),
+            sql`${table.id}>${cursor}`,
+            sql`(${table.document}::jsonb->>'capabilities')::jsonb @> ${JSON.stringify([{id: capability, contract_version: version}])}::jsonb`,
+          )).orderBy(table.id).limit(32);
+          for (const candidate of candidates) {
+            const found = (parseJson(candidate.capabilities) as unknown[])
+              .map(parseCapability).find((item) =>
+                item.id === capability && item.contract_version === version && digest(item) === expectedDigest);
+            if (found) { workspace.saved_capability = found; break; }
+          }
+          if (candidates.length < 32) break;
+          cursor = candidates.at(-1)!.id;
+        }
+        if (workspace.saved_capability) break;
+      }
+      const table = schema.connectIntegrations;
+      const where = and(
+        eq(table.application_id, appId),
+        sql`${table.document}::jsonb->>'mode'='managed'`,
+        sql`(${table.document}::jsonb->>'capability')::jsonb->>'id'=${capability}`,
+        sql`(${table.document}::jsonb->>'capability')::jsonb->>'contract_version'=${version}`,
+      );
+      const records = await tx.select({document: table.document}).from(table).where(where)
+        .orderBy(sql`(${table.document}::jsonb->>'revision')::integer DESC`, desc(table.id)).limit(10);
+      workspace.integrations = records.map((row) => decode<ConnectIntegration>(row.document));
+      const conflicts = await tx.select({id: table.id}).from(table).where(and(
+        where,
+        sql`(${table.document}::jsonb->>'configuration')::jsonb->>'capability_digest' IS DISTINCT FROM ${expectedDigest}`,
+      )).limit(1);
+      workspace.conflicting_contract = conflicts.length > 0;
+      return workspace;
+    }, {isolationLevel: "repeatable read", accessMode: "read only"});
+  }
   collection<K extends ControlCollection>(
     tenant: string, appId: string, kind: K, offset: number, limit: number,
-    options: {cursor?: string; summary?: boolean} = {},
+    options: {cursor?: string; summary?: boolean; mode?: "http" | "mock"} = {},
   ) {
     return this.#db.transaction(async tx => {
       const application = (await tx.select({id: schema.studioApplications.id})
@@ -87,7 +153,12 @@ export class PostgresControlRepository implements ControlRepository {
         )))[0];
       if (!application) throw new ControlRejected(404, "NOT_FOUND");
       const table = tables[kind as ControlCollection];
-      const where = eq(table.application_id, appId);
+      const where = and(eq(table.application_id, appId),
+        kind === "integrations"
+          ? options.mode
+            ? sql`${table.document}::jsonb->>'mode'=${options.mode}`
+            : sql`${table.document}::jsonb->>'mode' IN ('http','mock')`
+          : undefined);
       const total = (await tx.select({total: sql<number>`count(*)::int`})
         .from(table).where(where))[0]!.total;
       if (kind === "bindings") {

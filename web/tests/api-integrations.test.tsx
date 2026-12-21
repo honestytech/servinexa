@@ -10,6 +10,7 @@ import {
   type ExperienceDocument,
 } from "@servinexa/contracts";
 import ApiIntegrations from "../components/api-integrations";
+import { integrationLabel } from "../lib/menu";
 import {
   compileOpenApi,
   importOpenApiOperation,
@@ -52,7 +53,9 @@ function mixed() {
 }
 function select(id: string, version: string) {
   fireEvent.click(
-    screen.getByRole("radio", { name: `Select API ${id}:${version}` }),
+    screen.getByRole("radio", {
+      name: `Select API ${integrationLabel(id.replaceAll(".", "_"))} · Version ${version}`,
+    }),
   );
 }
 
@@ -80,6 +83,20 @@ it("keeps the action list compact with versions and shows searchable description
   expect(
     within(library).queryByText("Authored rental action description"),
   ).toBeNull();
+  fireEvent.change(screen.getByRole("textbox", { name: "Search APIs" }), {
+    target: { value: "Rent tenant enroll" },
+  });
+  expect(within(library).getAllByRole("radio")).toHaveLength(1);
+  expect(
+    within(library).getByRole("radio", {
+      name: "Select API Rent tenant enroll · Version 1.0",
+      exact: true,
+    }),
+  ).toBeInTheDocument();
+  fireEvent.change(screen.getByRole("textbox", { name: "Search APIs" }), {
+    target: { value: enrollment.id },
+  });
+  expect(within(library).getAllByRole("radio")).toHaveLength(1);
   expect(
     screen.getByRole("region", { name: "Selected API" }),
   ).toHaveTextContent("Authored rental action description");

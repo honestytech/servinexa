@@ -9,6 +9,7 @@ import { execFileSync } from "node:child_process";
 import { Pool } from "pg";
 import { isAbsolute, join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { installManagedConnectionReads } from "./managed-connection-schema.ts";
 import type {
   ExperienceDocument,
   OperationRunRequest,
@@ -86,6 +87,7 @@ async function controlSystem(
     "sandbox/0001_usage.sql",
   ])
     await pool.query(readFileSync("apps/api/migrations/" + migration, "utf8"));
+  await installManagedConnectionReads(pool);
   await pool.query(
     "INSERT INTO customer_onboarding(customer_id,profile,status,revision,updated_at) VALUES('default',$1,'draft',1,0) ON CONFLICT DO NOTHING",
     [

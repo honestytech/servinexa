@@ -214,7 +214,7 @@ export class PostgresSandboxHttpStore {
         throw new ControlRejected(422, "INVALID_CAPABILITIES");
       const capabilities = raw.map(parseCapability);
       const rows = await client.query(
-        "SELECT document FROM connect_integrations WHERE application_id=$1 ORDER BY id LIMIT 129",
+        "SELECT document FROM connect_integrations WHERE application_id=$1 AND document::jsonb->>'mode'='http' ORDER BY id LIMIT 129",
         [scope.app],
       );
       if (rows.rows.length > 128)

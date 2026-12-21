@@ -430,7 +430,7 @@ test("compact flow properties and step editing preserve draft semantics and exac
     .click();
   await expect(
     settings.getByRole("radio", {
-      name: l("Select API {0}").replace("{0}", "getExternalRequest:1.0"),
+      name: l("Select API {0}").replace("{0}", `GetExternalRequest · ${l("Version {0}").replace("{0}", "1.0")}`),
       exact: true,
     }),
   ).toBeChecked();
@@ -481,7 +481,7 @@ test("compact flow properties and step editing preserve draft semantics and exac
   });
   await settings
     .getByRole("radio", {
-      name: l("Select API {0}").replace("{0}", "demo.process-decision:1.0"),
+      name: l("Select API {0}").replace("{0}", `Demo process-decision · ${l("Version {0}").replace("{0}", "1.0")}`),
       exact: true,
     })
     .check();

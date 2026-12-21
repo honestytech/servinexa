@@ -65,7 +65,7 @@ export default function ManagedConnectionFields({
                 1: index + 1,
               })}
               value={value}
-              required
+              required={key !== "output_parameters"}
               onChange={(event) =>
                 onChange({
                   ...rows,
@@ -95,7 +95,7 @@ export default function ManagedConnectionFields({
       ))}
       <Button
         type="button"
-        disabled={rows[key].length >= 64}
+        disabled={rows[key].length >= 32}
         onClick={() => onChange({ ...rows, [key]: [...rows[key], ["", ""]] })}
       >
         {t("Add {0} field", { 0: t(titles[key]) })}

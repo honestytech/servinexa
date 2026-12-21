@@ -184,7 +184,7 @@ export default function ApiConnectionSettings({
     void Promise.all([
       client.sandboxHttpPolicy(),
       client.request<Page<ConnectIntegration>>(
-        `/connect/apps/${appId}/integrations`,
+        `/connect/apps/${appId}/integrations?mode=http`,
       ),
     ])
       .then(([configured, list]) => {

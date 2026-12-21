@@ -265,7 +265,7 @@ test("all customer screens localize in French and preserve menu edits and prefer
   await audit(page, "french-catalogue");
   await page.getByRole("button", { name: "Ouvrir l’espace de travail de Accessibility test app" }).click();
   await expect(page.getByRole("heading", { name: "Vue d’ensemble." })).toBeVisible();
-  for (const name of ["Vue d’ensemble", "Studio de menus", "Assistant IA", "Applications et actions", "Livraison / Outbox", "Versions / Journal", "Paramètres de l’app"]) {
+  for (const name of ["Vue d’ensemble", "Studio de menus", "Assistant IA", "Connexions", "Livraison / Outbox", "Versions / Journal", "Paramètres de l’app"]) {
     await navigate(page, name);
     await audit(page, "french-" + name.replaceAll("/", "-"));
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);

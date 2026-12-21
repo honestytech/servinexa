@@ -35,6 +35,18 @@ Concurrent/stale saves fail rather than overwriting another revision. Contracts,
 authored IDs, drafts and publications are not rewritten. History retains up to
 64 revisions per contract; the UI receives the ten most recent revision records.
 
+Before installing this API version, the operator must separately approve and run
+`migrate:scoped-production` to install
+`0012_managed_connection_reads.sql`. It adds the indexed connection-read paths
+and immutable migration metadata. Managed revision history is excluded from
+HTTP connection picker pagination and Sandbox HTTP integration limits.
+
+Saved settings must satisfy the protected executor's method and mapping rules:
+header authentication only, request paths up to 1,024 characters, at most
+32 entries per mapping, and mappings for every required contract field.
+An empty output JSON pointer selects the whole response; input mapping values
+must remain non-empty.
+
 Credential replacements are write-only, encrypted with tenant/application/
 environment/revision/slot scope and an independently domain-separated durable
 key. Omitting a credential retains it; explicitly clearing a required credential
@@ -70,6 +82,8 @@ bound in the new approved revision. Tenant settings cannot replace these approva
 fields. Startup resolves only the named immutable revision, validates the complete
 binding through the established HTTP executor and refuses invalid approvals;
 there is no automatic latest-revision activation. Startup does not call providers.
+An approval for an archived or offboarded application disables only that operation
+scope, without reverting to the original binding or blocking unrelated tenants.
 Newer tenant saves remain pending. Applying/restarting production still requires
 current explicit operational approval.
 

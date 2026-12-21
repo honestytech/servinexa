@@ -22,9 +22,9 @@ const object = (
 });
 const mappings = {
   type: "object",
-  maxProperties: 64,
+  maxProperties: 32,
   propertyNames: text(128),
-  additionalProperties: text(1024, 0),
+  additionalProperties: text(1024),
 };
 const configuration = object({
   name: text(120),
@@ -32,15 +32,15 @@ const configuration = object({
   method: {
     enum: ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"],
   },
-  path: text(2048),
+  path: text(1024),
   auth_type: { enum: ["none", "header", "bearer", "basic", "api_key"] },
   auth_header: text(128),
-  auth_location: { enum: ["header", "query"] },
+  auth_location: { enum: ["header"] },
   timeout_seconds: { type: "number", exclusiveMinimum: 0, maximum: 5 },
   path_parameters: mappings,
   query_parameters: mappings,
   body_parameters: mappings,
-  output_parameters: mappings,
+  output_parameters: { ...mappings, additionalProperties: text(1024, 0) },
 });
 export function registerManagedConnections(
   app: FastifyInstance,

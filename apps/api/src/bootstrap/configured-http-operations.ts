@@ -54,7 +54,10 @@ export function createConfiguredHttpOperations(
   ];
   return createHttpOperationRuns({
     ...options,
-    connections: configuration.connections.map((connection) => {
+    ...(options.managed ? {unavailableScopes: options.managed.staleApprovals} : {}),
+    connections: configuration.connections.filter((connection) =>
+      !options.managed?.staleApprovals.has(JSON.stringify([connection.tenant_id, connection.application_id])),
+    ).map((connection) => {
       const scope = JSON.stringify([connection.tenant_id, connection.application_id]);
       return {
         ...connection,

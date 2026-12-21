@@ -170,7 +170,7 @@ export default function ApiIntegrations({
   };
   const query = search.trim().toLowerCase();
   const visible = capabilities.filter((item) =>
-    `${item.id} ${item.description ?? ""} ${item.contract_version} ${item.execution.kind === "http" ? `${t("HTTP API")} ${item.execution.method} ${item.execution.path}` : item.execution.kind === "generic_operation" ? `${t("Managed action")} ${item.execution.operation_id} ${item.execution.operation_version}` : ""}`
+    `${integrationLabel(item.id.replaceAll(".", "_"))} ${item.id} ${item.description ?? ""} ${item.contract_version} ${item.execution.kind === "http" ? `${t("HTTP API")} ${item.execution.method} ${item.execution.path}` : item.execution.kind === "generic_operation" ? `${t("Managed action")} ${item.execution.operation_id} ${item.execution.operation_version}` : ""}`
       .toLowerCase()
       .includes(query),
   );
@@ -337,7 +337,7 @@ export default function ApiIntegrations({
                   key={`${item.id}:${item.contract_version}`}
                   value={`${item.id}:${item.contract_version}`}
                   aria-label={t("Select API {0}", {
-                    0: `${item.id}:${item.contract_version}`,
+                    0: `${integrationLabel(item.id.replaceAll(".", "_"))} · ${t("Version {0}", { 0: item.contract_version })}`,
                   })}
                   label={
                     <span className="api-workspace-option-content">

@@ -22,7 +22,7 @@ import {
   rmSync,
   fsyncSync,
 } from "node:fs";
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { createRequire } from "node:module";
 import { once } from "node:events";
 import http from "node:http";
@@ -61,7 +61,10 @@ export function localApiAuthorization(
       candidate.length === preview.length &&
       timingSafeEqual(candidate, preview)
     )
-      return !operationRuns.test(canonicalApiPath(pathname));
+      return (
+        !pathname.includes("%") &&
+        !operationRuns.test(canonicalApiPath(pathname))
+      );
     if (
       candidate.length !== unlinked.length ||
       !timingSafeEqual(candidate, unlinked)
@@ -528,6 +531,32 @@ export async function runLocalRentTenant(
         await client.query(
           "INSERT INTO local_rent_harness(singleton) VALUES(true)",
         );
+      }
+      const managedReadSource = readFileSync(
+        "apps/api/migrations/scoped-production/0012_managed_connection_reads.sql",
+        "utf8",
+      );
+      const managedReadDigest = createHash("sha256")
+        .update(managedReadSource)
+        .digest("hex");
+      const managedReadMarker = await client.query(
+        "SELECT to_regclass('public.servinexa_managed_connection_reads_metadata') AS name",
+      );
+      if (!managedReadMarker.rows[0].name) {
+        await client.query(managedReadSource);
+        await client.query(
+          "INSERT INTO public.servinexa_managed_connection_reads_metadata VALUES(true,$1)",
+          [managedReadDigest],
+        );
+      } else {
+        const metadata = await client.query(
+          "SELECT digest FROM public.servinexa_managed_connection_reads_metadata",
+        );
+        if (
+          metadata.rows.length !== 1 ||
+          metadata.rows[0].digest !== managedReadDigest
+        )
+          throw new Error("Owned managed connection read schema mismatch");
       }
       await client.query("COMMIT");
     } catch (error) {

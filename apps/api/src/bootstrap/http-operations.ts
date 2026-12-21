@@ -43,6 +43,7 @@ export function createHttpOperationRuns(options: {
   key: Uint8Array;
   clock: () => number;
   connections: readonly HttpOperationConnection[];
+  unavailableScopes?: ReadonlyMap<string, "MANAGED_CONNECTION_APPROVAL_STALE">;
   secrets: SecretProvider;
   admission(
     proof: unknown,
@@ -58,7 +59,7 @@ export function createHttpOperationRuns(options: {
   allowDevelopmentAdmission?: boolean;
   fixtureCertificate?: string;
 }) {
-  if (!options.connections.length || options.connections.length > 32)
+  if ((!options.connections.length && !options.unavailableScopes?.size) || options.connections.length > 32)
     throw new ControlRejected(422, "INVALID_OPERATION_CONFIGURATION");
   const registry = new Map<
     string,
@@ -218,6 +219,8 @@ export function createHttpOperationRuns(options: {
   return new OperationRuns({
     ...options,
     connectionConfiguration(tenant, app, id, version) {
+      const unavailable = options.unavailableScopes?.get(JSON.stringify([tenant, app]));
+      if (unavailable) throw new ControlRejected(503, unavailable);
       const source = registry.get(JSON.stringify([tenant, app]))?.connection;
       const capability = source?.capabilities.find(
         (item) => item.id === id && item.contract_version === version,
@@ -231,6 +234,7 @@ export function createHttpOperationRuns(options: {
         capability: cloneJson(capability),
         revision: source.revision,
         isCredential: options.isCredential,
+        read_only_post: binding.transport.read_only === true,
         ...(source.tenant_revisions?.[digest(capability)] ? {
           tenant_revision_id: source.tenant_revisions[digest(capability)]!,
         } : {}),
@@ -259,6 +263,8 @@ export function createHttpOperationRuns(options: {
       };
     },
     registry(tenant, app) {
+      const unavailable = options.unavailableScopes?.get(JSON.stringify([tenant, app]));
+      if (unavailable) throw new ControlRejected(503, unavailable);
       const found = registry.get(JSON.stringify([tenant, app]));
       if (!found) return undefined;
       options.checkAvailability?.(found.connection);

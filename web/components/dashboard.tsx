@@ -867,7 +867,8 @@ export default function Dashboard({
   function loadDraft(draft: Draft) {
     if (
       busy ||
-      ((dirty || hasJsonErrors) &&
+      apiActivity ||
+      ((dirty || hasJsonErrors || apiRequestDirty) &&
         !window.confirm(
           ui("Replace your unsaved working changes with this draft?"),
         ))
@@ -882,6 +883,8 @@ export default function Dashboard({
     setDraftId(draft.status === "draft" ? draft.id : "");
     setDraftTitle(draft.title);
     setDirty(false);
+    setApiRequestDirty(false);
+    setDocumentEpoch((value) => value + 1);
     setProposal(null);
     setProposalBase(null);
     setNotice("Draft loaded locally. The published menu has not changed.");
@@ -890,7 +893,9 @@ export default function Dashboard({
   async function reloadLive() {
     if (
       !api ||
-      ((dirty || hasJsonErrors || canvasEditing) &&
+      busy ||
+      apiActivity ||
+      ((dirty || hasJsonErrors || canvasEditing || apiRequestDirty) &&
         !window.confirm(
           ui("Discard unsaved working changes and reload the published menu?"),
         ))
@@ -907,6 +912,8 @@ export default function Dashboard({
       if (application)
         appUpdated({ ...application, published_version: result.version });
       setDirty(false);
+      setApiRequestDirty(false);
+      setDocumentEpoch((value) => value + 1);
       setDraftId("");
       setDraftTitle("");
       setProposal(null);
@@ -1111,7 +1118,8 @@ export default function Dashboard({
       !api ||
       !editable ||
       busy ||
-      ((dirty || hasJsonErrors) &&
+      apiActivity ||
+      ((dirty || hasJsonErrors || apiRequestDirty) &&
         !window.confirm(
           ui("Replace unsaved working changes with this historical version?"),
         ))
@@ -1131,6 +1139,8 @@ export default function Dashboard({
       setDraftId("");
       setDraftTitle(`Restored version ${version}`);
       setDirty(true);
+      setApiRequestDirty(false);
+      setDocumentEpoch((value) => value + 1);
       setProposal(null);
       setProposalBase(null);
       setPage("studio");

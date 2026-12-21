@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
+import { installManagedConnectionReads } from "./managed-connection-schema.js";
 import { localPlatform } from "../../apps/api/src/infrastructure/local-platform.js";
 import { createApp } from "../../apps/api/src/app.js";
 import { ControlPlane } from "../../apps/api/src/application/control-plane.js";
@@ -49,6 +50,7 @@ export async function controlSystem(): Promise<
   await pool.query(
     readFileSync("apps/api/migrations/0003_omnichannel.sql", "utf8"),
   );
+  await installManagedConnectionReads(pool);
   await pool.query(
     readFileSync("apps/api/migrations/sandbox/0001_usage.sql", "utf8"),
   );

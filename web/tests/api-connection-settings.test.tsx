@@ -19,6 +19,7 @@ import CanvasStepEditor from "../components/canvas-step-editor";
 import { addCanvasStep } from "../lib/canvas-editing";
 import { readOpenApi as readUploadedOpenApi } from "../lib/openapi";
 import { readStudioConnections } from "../lib/studio-connections";
+import { integrationLabel } from "../lib/menu";
 import { render } from "./render";
 import { openApiEvidence } from "../../tests/fixtures/openapi";
 
@@ -151,6 +152,9 @@ it("configures and tests in Connections, then connects on the node without losin
     );
   }
   render(<Editor />);
+  expect(client.request).toHaveBeenCalledWith(
+    "/connect/apps/owned-app/integrations?mode=http",
+  );
   expect(screen.queryByLabelText("API action node")).not.toBeInTheDocument();
   expect(screen.queryByLabelText("Connect from")).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Request" })).toBeNull();
@@ -375,7 +379,7 @@ it("searches APIs by method and path without losing the selected connection draf
     />,
   );
   const select = screen.getByRole("radio", {
-    name: `Select API ${compiled.connection.capabilityKey}`,
+    name: `Select API ${integrationLabel(compiled.capability.id.replaceAll(".", "_"))} · Version ${compiled.capability.contract_version}`,
   });
   fireEvent.click(select);
   fireEvent.click(screen.getByRole("button", { name: "Send" }));
@@ -406,7 +410,7 @@ it("searches APIs by method and path without losing the selected connection draf
   });
   expect(
     screen.getByRole("radio", {
-      name: `Select API ${compiled.connection.capabilityKey}`,
+      name: `Select API ${integrationLabel(compiled.capability.id.replaceAll(".", "_"))} · Version ${compiled.capability.contract_version}`,
     }),
   ).toBeChecked();
   expect(onChange).not.toHaveBeenCalled();
@@ -482,7 +486,7 @@ it("lets read-only developers browse APIs while keeping import and connection ch
   );
   fireEvent.click(
     screen.getByRole("radio", {
-      name: `Select API ${compiled.connection.capabilityKey}`,
+      name: `Select API ${integrationLabel(compiled.capability.id.replaceAll(".", "_"))} · Version ${compiled.capability.contract_version}`,
     }),
   );
   expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();

@@ -3782,7 +3782,7 @@ test("Postman request editor creates and persists a public API and downloads uns
   await page.getByRole("button", { name: "Save request", exact: true }).click();
   await expect(
     page.getByRole("radio", {
-      name: "Select API browser_request:1.0",
+      name: "Select API Browser request · Version 1.0",
       exact: true,
     }),
   ).toBeChecked();
@@ -3810,7 +3810,7 @@ test("Postman request editor creates and persists a public API and downloads uns
   });
   await expect(
     page.getByRole("radio", {
-      name: "Select API browser_request:1.0",
+      name: "Select API Browser request · Version 1.0",
       exact: true,
     }),
   ).toBeChecked();
@@ -3916,7 +3916,7 @@ test("Postman request editor creates and persists a public API and downloads uns
     .click();
   await navigate(page, "Connections");
   await page
-    .getByRole("radio", { name: "Select API browser_request:1.0", exact: true })
+    .getByRole("radio", { name: "Select API Browser request · Version 1.0", exact: true })
     .check();
   await expect(
     page.getByRole("textbox", { name: "Request endpoint", exact: true }),
@@ -4000,7 +4000,7 @@ test("Postman request editor creates and persists a public API and downloads uns
     .click();
   await navigate(page, "Connections");
   await page
-    .getByRole("radio", { name: "Select API browser_request:1.0", exact: true })
+    .getByRole("radio", { name: "Select API Browser request · Version 1.0", exact: true })
     .check();
   await page.getByRole("tab", { name: "Body", exact: true }).click();
   await expect(
@@ -4173,10 +4173,29 @@ test("confirmation, French UI and separate operator authorization", async ({
   await navigate(page, "Connections");
   await expect(
     page.getByText("No endpoints yet.", { exact: true }),
-  ).toBeVisible();
-  await expect(
-    page.getByRole("radiogroup", { name: "API action", exact: true }),
   ).toHaveCount(0);
+  const library = page.getByRole("radiogroup", {
+    name: "API action",
+    exact: true,
+  });
+  await expect(library.getByRole("radio")).toHaveCount(1);
+  await expect(
+    library.getByRole("radio", {
+      name: "Select API Demo submit · Version 1.0",
+      exact: true,
+    }),
+  ).toBeChecked();
+  const managed = page.getByRole("region", {
+    name: "Managed action details",
+    exact: true,
+  });
+  await expect(managed).toBeVisible();
+  await expect(
+    managed.getByRole("region", { name: "Inputs", exact: true }),
+  ).toContainText("category");
+  await expect(
+    managed.getByRole("region", { name: "Outputs", exact: true }),
+  ).toContainText("reference");
   await navigate(page, "Menu Studio");
   await page.getByRole("button", { name: "Simulator", exact: true }).click();
   await page

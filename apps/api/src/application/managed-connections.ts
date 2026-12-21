@@ -11,7 +11,11 @@ import {
   type ManagedConnectionSettings,
   type ManagedConnectionView,
 } from "@servinexa/contracts";
-import { parseConnector } from "./connectors.js";
+import {
+  parseConnector,
+  safeMethods,
+  validateParameters,
+} from "./connectors.js";
 import {
   ControlPlane,
   ControlRejected,
@@ -21,6 +25,13 @@ import { requireRole } from "./control-policy.js";
 import { assertPublicContent } from "./public-content.js";
 
 type Slot = "secret" | "username";
+export type ManagedConnectionWorkspace = Pick<
+  Workspace,
+  "app" | "drafts" | "versions" | "integrations"
+> & {
+  saved_capability?: CapabilityVersion;
+  conflicting_contract?: boolean;
+};
 export type ManagedCredential =
   { sealed: string } | { reference: string; revision: string };
 export interface ManagedConnectionDocument {
@@ -38,6 +49,7 @@ export interface ManagedConnectionRegistration {
   revision: string;
   credentials: Partial<Record<Slot, { reference: string; revision: string }>>;
   tenant_revision_id?: string;
+  read_only_post?: boolean;
   isCredential?(value: string): boolean;
 }
 export type ManagedConnectionSource = (
@@ -79,6 +91,7 @@ const mappingKinds = [
 export function validateManagedConnection(
   capability: CapabilityVersion,
   source: ManagedConnectionSettings,
+  readOnlyPost = false,
 ): ManagedConnectionSettings {
   if (
     !source ||
@@ -102,7 +115,7 @@ export function validateManagedConnection(
     !source.name.trim() ||
     source.name.length > 120 ||
     typeof source.path !== "string" ||
-    source.path.length > 2048 ||
+    source.path.length > 1024 ||
     !source.path.startsWith("/") ||
     source.path.startsWith("//") ||
     /[\s\\?#]/.test(source.path) ||
@@ -113,10 +126,39 @@ export function validateManagedConnection(
     !["none", "header", "bearer", "basic", "api_key"].includes(
       source.auth_type,
     ) ||
-    !["header", "query"].includes(source.auth_location) ||
+    source.auth_location !== "header" ||
     !Number.isFinite(source.timeout_seconds) ||
     source.timeout_seconds <= 0 ||
     source.timeout_seconds > 5
+  )
+    invalid();
+  try {
+    parseCapability({
+      ...capability,
+      execution: {
+        kind: "http",
+        method:
+          source.method === "POST" &&
+          readOnlyPost &&
+          capability.policy.effect === "read"
+            ? "GET"
+            : source.method,
+        path: source.path,
+        integration_revision: "managed",
+      },
+    });
+  } catch {
+    return invalid();
+  }
+  if (
+    safeMethods.has(source.method)
+      ? Object.keys(source.body_parameters ?? {}).length > 0
+      : !capability.policy.confirmation_required &&
+        !(
+          source.method === "POST" &&
+          readOnlyPost &&
+          capability.policy.effect === "read"
+        )
   )
     invalid();
   let connector: ReturnType<typeof parseConnector>;
@@ -143,7 +185,7 @@ export function validateManagedConnection(
       !mapping ||
       typeof mapping !== "object" ||
       Array.isArray(mapping) ||
-      Object.keys(mapping).length > 64
+      Object.keys(mapping).length > 32
     )
       invalid();
     for (const [name, value] of Object.entries(mapping)) {
@@ -151,6 +193,7 @@ export function validateManagedConnection(
         !name ||
         name.length > 128 ||
         hasControlCharacter(name) ||
+        name.includes("\x7f") ||
         typeof value !== "string" ||
         value.length > 1024
       )
@@ -158,12 +201,34 @@ export function validateManagedConnection(
       if (kind === "output_parameters") {
         if (
           !Object.hasOwn(capability.outputs.properties, name) ||
-          !value.startsWith("/") ||
+          (value !== "" && !value.startsWith("/")) ||
           /~(?![01])/.test(value)
         )
           invalid();
-      } else if (!Object.hasOwn(capability.inputs.properties, value)) invalid();
+      } else if (!value || !Object.hasOwn(capability.inputs.properties, value))
+        invalid();
     }
+  }
+  const mappedInputs = new Set([
+    ...Object.values(source.path_parameters),
+    ...Object.values(source.query_parameters),
+    ...Object.values(source.body_parameters),
+  ]);
+  if (
+    capability.inputs.required.some((name) => !mappedInputs.has(name)) ||
+    capability.outputs.required.some(
+      (name) => !Object.hasOwn(source.output_parameters, name),
+    )
+  )
+    invalid();
+  try {
+    validateParameters(
+      Object.fromEntries(
+        Object.keys(source.query_parameters).map((name) => [name, "mapped"]),
+      ),
+    );
+  } catch {
+    return invalid();
   }
   for (const match of source.path.matchAll(/\{([^{}]+)\}/g)) {
     if (!Object.hasOwn(source.path_parameters, match[1]!)) invalid();
@@ -202,7 +267,7 @@ export class ManagedConnections {
     private readonly registered?: ManagedConnectionSource,
   ) {}
   #scope(
-    workspace: Workspace,
+    workspace: ManagedConnectionWorkspace,
     id: string,
     version: string,
     expectedDigest: string,
@@ -214,6 +279,7 @@ export class ManagedConnections {
       version,
     );
     const capabilities = [
+      ...(workspace.saved_capability ? [workspace.saved_capability] : []),
       ...(registration ? [registration.capability] : []),
       ...[...workspace.drafts, ...workspace.versions].flatMap((record) =>
         (parseJson(record.capabilities) as unknown[]).map(parseCapability),
@@ -227,6 +293,8 @@ export class ManagedConnections {
     );
     if (!capability || capability.execution.kind !== "generic_operation")
       throw new ControlRejected(409, "MANAGED_CONNECTION_CAPABILITY_NOT_SAVED");
+    if (workspace.conflicting_contract)
+      throw new ControlRejected(409, "MANAGED_CONNECTION_VERSION_REQUIRED");
     const records = workspace.integrations
       .filter((record) => record.mode === "managed")
       .filter((record) => {
@@ -244,7 +312,7 @@ export class ManagedConnections {
   }
   #view(
     actor: ControlIdentity,
-    workspace: Workspace,
+    workspace: ManagedConnectionWorkspace,
     id: string,
     version: string,
     expectedDigest: string,
@@ -294,16 +362,26 @@ export class ManagedConnections {
       }),
     };
   }
-  get(
+  async get(
     actor: ControlIdentity,
     app: string,
     id: string,
     version: string,
     expectedDigest: string,
   ) {
-    return this.control.workspace(actor, app, (workspace) =>
-      this.#view(actor, workspace, id, version, expectedDigest),
+    const tenant = requireRole(actor);
+    const read = this.control.options.repository.managedConnection;
+    if (!read)
+      throw new ControlRejected(503, "MANAGED_CONNECTION_READ_UNAVAILABLE");
+    const workspace = await read.call(
+      this.control.options.repository,
+      tenant,
+      app,
+      id,
+      version,
+      expectedDigest,
     );
+    return this.#view(actor, workspace, id, version, expectedDigest);
   }
   save(
     actor: ControlIdentity,
@@ -334,6 +412,7 @@ export class ManagedConnections {
         const configuration = validateManagedConnection(
           capability,
           change.configuration,
+          registration?.read_only_post,
         );
         const storedCredentials = records.flatMap((record) =>
           Object.entries(managedConnectionDocument(record).credentials).flatMap(

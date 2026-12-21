@@ -142,7 +142,7 @@ test("native Twilio candidate saves through the actual Production API and surviv
     }
     await page
       .getByRole("button", {
-        name: l("Connections", "Applications et actions"),
+        name: l("Connections", "Connexions"),
         exact: true,
       })
       .click();
@@ -295,7 +295,7 @@ test("scoped provider assets and write-only rotation remain configuration-only",
   if (await navigation.isVisible()) await navigation.click();
   await page
     .getByRole("button", {
-      name: l("Connections", "Applications et actions"),
+      name: l("Connections", "Connexions"),
       exact: true,
     })
     .click();

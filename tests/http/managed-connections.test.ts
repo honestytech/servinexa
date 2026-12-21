@@ -17,7 +17,7 @@ import {
   type ControlRepository,
   type Workspace,
 } from "../../apps/api/src/application/control-plane.js";
-import { managedConnectionDocument } from "../../apps/api/src/application/managed-connections.js";
+import { managedConnectionDocument, validateManagedConnection } from "../../apps/api/src/application/managed-connections.js";
 import { ManagedConnectionCredentials } from "../../apps/api/src/infrastructure/managed-connection-credentials.js";
 import { approvedManagedHttpOperations } from "../../apps/api/src/bootstrap/managed-http-operations.js";
 import type { HttpOperationsConfiguration } from "../../apps/api/src/config/http-operations.js";
@@ -117,6 +117,28 @@ function setup() {
     audit: [],
   };
   const repository: ControlRepository = {
+    async managedConnection(tenant, app, capabilityId, version, expectedDigest) {
+      if (tenant !== "owned" || app !== id)
+        throw new ControlRejected(404, "NOT_FOUND");
+      const contracts = [...workspace.drafts, ...workspace.versions]
+        .flatMap((record) => (JSON.parse(record.capabilities) as unknown[]).map(parseCapability));
+      const records = workspace.integrations.filter((record) => {
+        const contract = parseCapability(JSON.parse(record.capability));
+        return record.mode === "managed" && contract.id === capabilityId && contract.contract_version === version;
+      });
+      const saved = contracts.find((contract) => digest(contract) === expectedDigest);
+      return {
+        app: workspace.app, drafts: [], versions: [],
+        ...(saved ? {saved_capability: saved} : {}),
+        integrations: records.slice(0, 10),
+        conflicting_contract: records.some((record) => digest(parseCapability(JSON.parse(record.capability))) !== expectedDigest),
+      };
+    },
+    async managedRevision(tenant, app, revision) {
+      return tenant === "owned" && app === id
+        ? workspace.integrations.find((record) => record.id === revision && record.mode === "managed")
+        : undefined;
+    },
     async collection<K extends ControlCollection>(
       _tenant: string,
       _app: string,
@@ -346,6 +368,35 @@ it.each([
   (change: ManagedConnectionChange) => {
     delete change.credentials;
   },
+  (change: ManagedConnectionChange) => {
+    change.configuration.auth_location = "query";
+  },
+  (change: ManagedConnectionChange) => {
+    change.configuration.path = "/" + "x".repeat(1024);
+  },
+  (change: ManagedConnectionChange) => {
+    change.configuration.query_parameters = {};
+  },
+  (change: ManagedConnectionChange) => {
+    change.configuration.output_parameters = {};
+  },
+  (change: ManagedConnectionChange) => {
+    change.configuration.query_parameters = { identifier: "" };
+  },
+  (change: ManagedConnectionChange) => {
+    change.configuration.query_parameters = Object.fromEntries(
+      Array.from({length: 33}, (_, index) => ["field" + index, "identifier"]),
+    );
+  },
+  (change: ManagedConnectionChange) => {
+    change.configuration.body_parameters = { identifier: "identifier" };
+  },
+  (change: ManagedConnectionChange) => {
+    change.configuration.method = "POST";
+  },
+  (change: ManagedConnectionChange) => {
+    change.configuration.path = "/%2e%2e/status";
+  },
 ])(
   "rejects invalid endpoints, mappings and missing credentials",
   async (mutate) => {
@@ -356,6 +407,35 @@ it.each([
     expect(s.workspace.integrations).toEqual([]);
   },
 );
+
+it("uses the lock-free scoped reader and keeps root output pointers distinct from empty inputs", async () => {
+  const s = setup();
+  const lock = vi.spyOn(s.control.options.repository, "workspace")
+    .mockRejectedValue(new Error("GET must not lock or load workspace history"));
+  const read = vi.spyOn(s.control.options.repository, "managedConnection");
+  expect((await s.request("GET")).statusCode).toBe(200);
+  expect(read).toHaveBeenCalledWith("owned", id, capability.id, capability.contract_version, fingerprint);
+  expect(lock).not.toHaveBeenCalled();
+  lock.mockRestore();
+  const change = settings();
+  change.configuration.output_parameters.state = "";
+  expect((await s.request("PUT", change)).statusCode).toBe(201);
+  expect((await s.request("GET")).json().configuration.output_parameters).toEqual({state: ""});
+});
+
+it("only allows read POST with protected read-only approval and rejects safe-method bodies", () => {
+  const configuration = settings().configuration;
+  configuration.method = "POST";
+  expect(() => validateManagedConnection(capability, configuration)).toThrow("INVALID_MANAGED_CONNECTION");
+  expect(validateManagedConnection(capability, configuration, true).method).toBe("POST");
+  configuration.method = "PUT";
+  expect(() => validateManagedConnection(capability, configuration, true)).toThrow("INVALID_MANAGED_CONNECTION");
+  for (const method of ["GET", "HEAD", "OPTIONS"] as const) {
+    configuration.method = method;
+    configuration.body_parameters = {identifier: "identifier"};
+    expect(() => validateManagedConnection(capability, configuration, true)).toThrow("INVALID_MANAGED_CONNECTION");
+  }
+});
 
 it("preserves short basic usernames without revealing or accepting cross-scope credentials", async () => {
   const s = setup(),
@@ -524,4 +604,15 @@ it("installs only an explicitly approved immutable revision and retains protecte
   );
   expect(shortCredentials.isCredential("fixture.status")).toBe(false);
   expect(shortCredentials.isCredential("customer-42")).toBe(false);
+  for (const state of ["archived", "offboarded"] as const) {
+    s.workspace.app.status = state === "archived" ? "archived" : "active";
+    if (state === "offboarded")
+      s.workspace.app.offboarding = {
+        requested_at: 1, requested_by: "developer", reason: "Owned fixture", credentials_revoked_at: 1,
+      };
+    const stale = await approvedManagedHttpOperations(s.control, configuration);
+    expect(stale.staleApprovals.get(JSON.stringify(["owned", id]))).toBe("MANAGED_CONNECTION_APPROVAL_STALE");
+    expect(stale.bindings.size).toBe(0);
+    expect(stale.revisions.size).toBe(0);
+  }
 });

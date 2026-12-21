@@ -130,7 +130,7 @@ function ScopedSandboxHttpIntegrations({
         }),
       client.sandboxHttpPolicy(),
       client.request<Page<ConnectIntegration>>(
-        `/connect/apps/${application}/integrations`,
+        `/connect/apps/${application}/integrations?mode=http`,
       ),
     ])
       .then(([, configured, list]) => {

@@ -79,6 +79,7 @@ export default function ManagedConnectionEditor({
   const [username, setUsername] = useState("");
   const [dirty, setDirty] = useState(false);
   const [pending, setPending] = useState(false);
+  const [savePending, setSavePending] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [reload, setReload] = useState(0);
@@ -105,6 +106,7 @@ export default function ManagedConnectionEditor({
     setError("");
     setNotice("");
     setPending(true);
+    setSavePending(false);
     void client
       .managedConnection(
         appId,
@@ -116,9 +118,14 @@ export default function ManagedConnectionEditor({
       .then((next) => {
         if (!controller.signal.aborted) accept(next);
       })
-      .catch(() => {
+      .catch((reason) => {
         if (!controller.signal.aborted)
-          setError("Connection settings could not be loaded.");
+          setError(
+            reason instanceof ApiError
+              ? (errors[reason.message] ??
+                  "Connection settings could not be loaded.")
+              : "Connection settings could not be loaded.",
+          );
       })
       .finally(() => {
         if (!controller.signal.aborted) setPending(false);
@@ -140,8 +147,8 @@ export default function ManagedConnectionEditor({
   }, [dirty, onDirtyChange]);
   useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
   useEffect(() => {
-    onActivityChange?.(pending);
-  }, [pending, onActivityChange]);
+    onActivityChange?.(savePending);
+  }, [savePending, onActivityChange]);
   useEffect(() => () => onActivityChange?.(false), [onActivityChange]);
   const canEdit = editable && !!view?.editable;
   const change = <K extends keyof ManagedConnectionSettings>(
@@ -228,8 +235,14 @@ export default function ManagedConnectionEditor({
               const invalid = mappingKeys.some((key) => {
                 const names = rows[key].map(([name]) => name);
                 return (
+                  rows[key].length > 32 ||
                   rows[key].some(
-                    ([name, value]) => !name.trim() || !value.trim(),
+                    ([name, value]) =>
+                      !name.trim() ||
+                      (key !== "output_parameters" && !value.trim()) ||
+                      (key === "output_parameters" &&
+                        value !== "" &&
+                        !value.trim()),
                   ) || new Set(names).size !== names.length
                 );
               });
@@ -237,13 +250,14 @@ export default function ManagedConnectionEditor({
                 if (mappingsDisclosure.current)
                   mappingsDisclosure.current.open = true;
                 setError(
-                  "Field mappings require unique, non-empty names and values.",
+                  "Field mappings require unique, non-empty names and input values, with at most 32 fields per mapping.",
                 );
                 return;
               }
               saving.current = true;
               const savingGeneration = generation.current;
               setPending(true);
+              setSavePending(true);
               setError("");
               setNotice("");
               try {
@@ -290,8 +304,10 @@ export default function ManagedConnectionEditor({
                   );
               } finally {
                 saving.current = false;
-                if (alive.current && generation.current === savingGeneration)
+                if (alive.current && generation.current === savingGeneration) {
                   setPending(false);
+                  setSavePending(false);
+                }
               }
             }}
           >
@@ -376,6 +392,7 @@ export default function ManagedConnectionEditor({
                         event.target
                           .value as ManagedConnectionSettings["auth_type"],
                       );
+                      change("auth_location", "header");
                       setSecret("");
                       setUsername("");
                     }}
@@ -398,25 +415,6 @@ export default function ManagedConnectionEditor({
                         change("auth_header", event.target.value)
                       }
                     />
-                  </Label>
-                )}
-                {settings.auth_type === "api_key" && (
-                  <Label>
-                    {t("Authentication location")}
-                    <Select
-                      aria-label={t("Authentication location")}
-                      value={settings.auth_location}
-                      onChange={(event) =>
-                        change(
-                          "auth_location",
-                          event.target
-                            .value as ManagedConnectionSettings["auth_location"],
-                        )
-                      }
-                    >
-                      <option value="header">{t("Header")}</option>
-                      <option value="query">{t("Query")}</option>
-                    </Select>
                   </Label>
                 )}
                 {settings.auth_type !== "none" && (
@@ -480,7 +478,7 @@ export default function ManagedConnectionEditor({
                 <summary>{t("Advanced field mappings")}</summary>
                 <p>
                   {t(
-                    "Path, query and body values name contract input fields. Output names are contract output fields; output values are JSON pointers such as /data/result. Empty mappings send no fields.",
+                    "Path, query and body values name contract input fields. Output names are contract output fields; output values are JSON pointers such as /data/result, or empty for the whole response. Each mapping allows up to 32 fields. Empty mappings send no fields.",
                   )}
                 </p>
                 <ManagedConnectionFields

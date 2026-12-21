@@ -10,12 +10,15 @@ import { readFileSync } from "node:fs";
 import { afterEach, expect, it, vi } from "vitest";
 import {
   digest,
+  canonicalJson,
   parseCapability,
   parseJson,
   type CapabilityVersion,
   type ExperienceDocument,
   type ManagedConnectionChange,
   type OperationRunView,
+  type ConnectIntegration,
+  type StudioVersion,
 } from "@servinexa/contracts";
 import { createApp } from "../../apps/api/src/app.js";
 import { createConfiguredHttpOperations } from "../../apps/api/src/bootstrap/configured-http-operations.js";
@@ -31,6 +34,7 @@ import { managedConnectionDocument } from "../../apps/api/src/application/manage
 import { CONTROL_TOKENS } from "../control/fixture-data.js";
 import { PrivateJournalValues } from "../../apps/api/src/infrastructure/private-invocation-journal.js";
 import { retainedJournalFallback } from "../../apps/api/src/infrastructure/non-retaining-journal.js";
+import { PostgresSandboxHttpStore } from "../../apps/api/src/infrastructure/sandbox-http-store.js";
 
 const cleanup: (() => Promise<unknown>)[] = [];
 afterEach(async () => {
@@ -134,7 +138,123 @@ it("durably saves tenant connection revisions with atomic conflicts, encrypted c
     )).toBe(true);
     expect(workspace.integrations).toHaveLength(2);
   });
-  await expect(approvedManagedHttpOperations(system.control, configuration)).rejects.toThrow("MANAGED_CONNECTION_APPROVAL_INVALID");
+  const stale = await approvedManagedHttpOperations(system.control, configuration);
+  expect(stale.staleApprovals.get(JSON.stringify([actor.tenant_id, app.id]))).toBe("MANAGED_CONNECTION_APPROVAL_STALE");
+  const unaffected = await system.control.createApplication(actor, "Unaffected scope", "", "sandbox");
+  const secondConnection = structuredClone(configuration.connections[0]!);
+  secondConnection.application_id = unaffected.id;
+  secondConnection.revision = unaffected.id + ".approved1";
+  secondConnection.admission.application_id = unaffected.id;
+  secondConnection.bindings.forEach((binding) => { binding.integration_revision = secondConnection.revision; });
+  configuration.connections.push(secondConnection);
+  const restartedOperations = createConfiguredHttpOperations({
+    control: system.control, journal: new PostgresInvocationJournal(system.pool), key: system.key, clock,
+    configuration, environment: { OWNED_PUBLIC_KEY: publicKey, OWNED_MAPPING_KEY: randomBytes(32).toString("hex") },
+    managed: await approvedManagedHttpOperations(system.control, configuration),
+  });
+  await expect(restartedOperations.policy({...actor, development: false}, app.id))
+    .rejects.toMatchObject({status: 503, code: "MANAGED_CONNECTION_APPROVAL_STALE"});
+  expect(() => restartedOperations.connectionConfiguration!(actor.tenant_id!, app.id, capability.id, capability.contract_version))
+    .toThrow("MANAGED_CONNECTION_APPROVAL_STALE");
+  expect((await restartedOperations.policy({...actor, development: false}, unaffected.id)).enabled).toBe(true);
+  configuration.connections.pop();
+  const entirelyStale = createConfiguredHttpOperations({
+    control: system.control, journal: new PostgresInvocationJournal(system.pool), key: system.key, clock,
+    configuration, environment: {}, managed: stale,
+  });
+  await expect(entirelyStale.policy({...actor, development: false}, app.id))
+    .rejects.toMatchObject({code: "MANAGED_CONNECTION_APPROVAL_STALE"});
+});
+
+it("reads bounded exact managed history without write locks and keeps HTTP picker/workflow limits independent", async () => {
+  const system = await controlSystem();
+  cleanup.push(async () => { await system.app.close(); await system.pool.end(); });
+  const actor = await system.identity.verify(CONTROL_TOKENS.admin);
+  const app = await system.control.createApplication(actor, "Bounded connections", "", "sandbox");
+  const document = JSON.parse(readFileSync("demos/rent-service.studio.json", "utf8")) as ExperienceDocument;
+  await system.control.saveDraft(actor, app.id, {...document, title: "Bounded", base_version: 0});
+  const capability = (parseJson(document.capabilities) as unknown[]).map(parseCapability)
+    .find((item) => item.id === "rent.tenant.leases")!;
+  const service = new ManagedConnections(system.control, new ManagedConnectionCredentials(system.key));
+  const configuration: ManagedConnectionChange["configuration"] = {
+    name: "Bounded", base_url: "https://example.com", method: "GET", path: "/leases",
+    auth_type: "none", auth_header: "Authorization", auth_location: "header", timeout_seconds: 4,
+    path_parameters: {}, query_parameters: {cursor: "cursor", page_size: "page_size"},
+    body_parameters: {}, output_parameters: {items: "/items", next_cursor: "/next_cursor", cleared_code: "/cleared_code"},
+  };
+  await service.save(actor, app.id, capability.id, capability.contract_version, {
+    capability_digest: digest(capability), environment: "sandbox", expected_revision: 0,
+    registered_revision: null, configuration,
+  });
+  const original = (await system.control.options.repository.managedRevision!(
+    actor.tenant_id!, app.id, (await service.get(actor, app.id, capability.id, capability.contract_version, digest(capability))).history[0]!.id,
+  ))!;
+  for (let revision = 2; revision <= 132; revision++) {
+    const record = {...original, id: randomBytes(16).toString("hex"), revision};
+    await system.pool.query("INSERT INTO connect_integrations(id,application_id,document) VALUES($1,$2,$3)",
+      [record.id, app.id, JSON.stringify(record)]);
+  }
+  await system.pool.query("ANALYZE connect_integrations");
+  const plan = await system.pool.query(
+    `EXPLAIN (FORMAT JSON) SELECT document FROM connect_integrations
+     WHERE application_id=$1 AND document::jsonb->>'mode'='managed'
+       AND (document::jsonb->>'capability')::jsonb->>'id'=$2
+       AND (document::jsonb->>'capability')::jsonb->>'contract_version'=$3
+     ORDER BY (document::jsonb->>'revision')::integer DESC,id DESC LIMIT 10`,
+    [app.id, capability.id, capability.contract_version],
+  );
+  expect(JSON.stringify(plan.rows)).toContain("connect_managed_contract_revisions");
+  const client = await system.pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("SELECT id FROM studio_applications WHERE id=$1 FOR UPDATE", [app.id]);
+    const timer = AbortSignal.timeout(2000);
+    const view = await Promise.race([
+      service.get(actor, app.id, capability.id, capability.contract_version, digest(capability)),
+      new Promise<never>((_, reject) => timer.addEventListener("abort", () => reject(new Error("Managed GET waited for workspace write lock")), {once: true})),
+    ]);
+    expect(view.revision).toBe(132);
+    expect(view.history).toHaveLength(10);
+  } finally {
+    await client.query("ROLLBACK");
+    client.release();
+  }
+  const httpCapability = parseCapability({...capability, execution: {kind: "http", method: "GET", path: "/leases", integration_revision: "fixture"}});
+  const http: ConnectIntegration = {...original, id: randomBytes(16).toString("hex"), revision: 1, mode: "http", capability: canonicalJson(httpCapability)};
+  const mock: ConnectIntegration = {...http, id: randomBytes(16).toString("hex"), revision: 2, mode: "mock"};
+  const httpNext: ConnectIntegration = {...http, id: randomBytes(16).toString("hex"), revision: 3};
+  for (const record of [http, mock, httpNext])
+    await system.pool.query("INSERT INTO connect_integrations(id,application_id,document) VALUES($1,$2,$3)",
+      [record.id, app.id, JSON.stringify(record)]);
+  const first = await system.control.collection(actor, app.id, "integrations", 0, 1, {mode: "http"});
+  const next = await system.control.collection(actor, app.id, "integrations", 1, 1, {mode: "http"});
+  expect(first).toMatchObject({total: 2, offset: 0, limit: 1, items: [{id: httpNext.id}]});
+  expect(next).toMatchObject({total: 2, offset: 1, limit: 1, items: [{id: http.id}]});
+  expect((await system.control.collection(actor, app.id, "integrations", 0, 10)).total).toBe(3);
+  const draft = (await system.control.collection(actor, app.id, "drafts", 0, 1)).items[0]!;
+  const version: StudioVersion = {
+    ...document, id: randomBytes(16).toString("hex"), version: 1, draft_id: draft.id, published_at: 1,
+    published_by: actor.actor_id, fingerprint: digest(document),
+    capabilities: canonicalJson([httpCapability]), api_connections: {[`${capability.id}:${capability.contract_version}`]: http.id},
+  };
+  await system.pool.query("INSERT INTO studio_versions(id,application_id,version,draft_id,document) VALUES($1,$2,1,$3,$4)",
+    [version.id, app.id, draft.id, JSON.stringify(version)]);
+  const store = new PostgresSandboxHttpStore(system.pool, randomBytes(32), () => 1, async () => {});
+  const scope = {actor: {...actor, development: false, session_expires_at: 100}, app: app.id, integration: http.id};
+  const workflow = await store.workflow(scope, version.id);
+  expect(workflow.integrations.map((record) => record.id)).toEqual([http.id]);
+  const conflictCapability = parseCapability({...capability, description: "Different contract using the same version"});
+  const conflictDocument = {...managedConnectionDocument(original), capability_digest: digest(conflictCapability)};
+  const oldConflict = {
+    ...original, id: randomBytes(16).toString("hex"), revision: 0,
+    capability: canonicalJson(conflictCapability), configuration: canonicalJson(conflictDocument),
+  };
+  await system.pool.query("INSERT INTO connect_integrations(id,application_id,document) VALUES($1,$2,$3)",
+    [oldConflict.id, app.id, JSON.stringify(oldConflict)]);
+  await expect(service.get(actor, app.id, capability.id, capability.contract_version, digest(capability)))
+    .rejects.toMatchObject({status: 409, code: "MANAGED_CONNECTION_VERSION_REQUIRED"});
+  await expect(service.get({...actor, tenant_id: "another"}, app.id, capability.id, capability.contract_version, digest(capability)))
+    .rejects.toMatchObject({status: 404});
 });
 
 it.each(["production", "development"])(
