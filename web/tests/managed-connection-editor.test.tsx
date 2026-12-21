@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { ApiError, type ControlClient } from "@servinexa/api-client";
 import {
   canonicalJson,
@@ -163,15 +163,15 @@ it("edits and saves pending revisions with fencing, repeatable mappings and writ
   fireEvent.click(
     screen.getByRole("button", { name: "Add Query field mappings field" }),
   );
-  fireEvent.change(screen.getByLabelText("Query field mappings field 1"), {
+  fireEvent.change(screen.getByLabelText("Field name — Query field mappings, row 1"), {
     target: { value: "code" },
   });
-  fireEvent.change(screen.getByLabelText("Query field mappings value 1"), {
+  fireEvent.change(screen.getByLabelText("Mapped value — Query field mappings, row 1"), {
     target: { value: "invitation_code" },
   });
   fireEvent.click(screen.getByText("Advanced field mappings", { exact: true }));
   expect(
-    screen.getByLabelText("Query field mappings value 1"),
+    screen.getByLabelText("Mapped value — Query field mappings, row 1"),
   ).not.toBeVisible();
   expect(
     screen.getByRole("radio", {
@@ -325,11 +325,11 @@ it("treats null configuration as unconfigured, rejects duplicate mapping names a
       screen.getByRole("button", { name: "Add Output field mappings field" }),
     );
     fireEvent.change(
-      screen.getByLabelText(`Output field mappings field ${i}`),
+      screen.getByLabelText(`Field name — Output field mappings, row ${i}`),
       { target: { value: "result" } },
     );
     fireEvent.change(
-      screen.getByLabelText(`Output field mappings value ${i}`),
+      screen.getByLabelText(`Mapped value — Output field mappings, row ${i}`),
       { target: { value: "data.result" } },
     );
   }
@@ -340,8 +340,8 @@ it("treats null configuration as unconfigured, rejects duplicate mapping names a
   expect(
     await screen.findByText(/Field mappings require unique/),
   ).toBeVisible();
-  expect(screen.getByLabelText("Output field mappings field 1")).toBeVisible();
-  expect(screen.getByLabelText("Output field mappings field 1")).toHaveValue(
+  expect(screen.getByLabelText("Field name — Output field mappings, row 1")).toBeVisible();
+  expect(screen.getByLabelText("Field name — Output field mappings, row 1")).toHaveValue(
     "result",
   );
   expect(test.saveManagedConnection).not.toHaveBeenCalled();
@@ -465,8 +465,8 @@ it.each([
   ],
   [
     "MANAGED_CONNECTION_VERSION_REQUIRED",
-    "Save this action contract version before configuring its connection.",
-    "Enregistrez cette version du contrat de l’action avant de configurer sa connexion.",
+    "This action ID and contract version already have different content. Create and save a new contract version before configuring its connection.",
+    "Cet ID d’action et cette version du contrat correspondent déjà à un contenu différent. Créez et enregistrez une nouvelle version du contrat avant de configurer sa connexion.",
   ],
 ])("explains the %s load prerequisite in both languages without locking the workspace", async (code, english, french) => {
   const test = fixture(configured, true, async () => {
@@ -523,15 +523,153 @@ it.each(["none", "header", "bearer", "basic", "api_key"] as const)(
   },
 );
 
+it.each(["none", "bearer", "basic"])(
+  "restores a valid hidden header when changing from an empty custom header to %s",
+  async (authType) => {
+    const test = fixture();
+    await screen.findByDisplayValue("Synthetic API");
+    fireEvent.change(screen.getByLabelText("Authentication"), {
+      target: { value: "header" },
+    });
+    fireEvent.change(screen.getByLabelText("Authentication field name"), {
+      target: { value: "" },
+    });
+    fireEvent.change(screen.getByLabelText("Authentication"), {
+      target: { value: authType },
+    });
+    expect(screen.queryByLabelText("Authentication field name")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Save connection revision" }));
+    await screen.findByText("Connection revision saved; pending activation.");
+    expect(test.saveManagedConnection.mock.calls[0]?.[3].configuration)
+      .toMatchObject({ auth_type: authType, auth_header: "Authorization", auth_location: "header" });
+  },
+);
+
+it("explains rejected credential payloads in both languages and preserves edits for correction", async () => {
+  const test = fixture();
+  test.saveManagedConnection.mockRejectedValue(new ApiError(422, "SECRET_PAYLOAD"));
+  await screen.findByDisplayValue("Synthetic API");
+  fireEvent.change(screen.getByLabelText("Request path"), {
+    target: { value: "/edited" },
+  });
+  fireEvent.change(screen.getByLabelText("Replacement secret"), {
+    target: { value: "synthetic-replacement" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Save connection revision" }));
+  expect(await screen.findByText(
+    "Remove credentials from connection settings and field mappings. Enter credentials only in the write-only Replacement secret and Replacement username fields.",
+  )).toBeVisible();
+  expect(screen.getByLabelText("Request path")).toHaveValue("/edited");
+  expect(screen.getByLabelText("Replacement secret")).toHaveValue("synthetic-replacement");
+  fireEvent.click(screen.getByText("French", { exact: true }));
+  expect(screen.getByText(
+    "Retirez les identifiants des paramètres de connexion et des correspondances de champs. Saisissez les identifiants uniquement dans les champs en écriture seule Secret de remplacement et Nom d’utilisateur de remplacement.",
+  )).toBeVisible();
+  expect(screen.getByLabelText("Secret de remplacement")).toHaveValue("synthetic-replacement");
+  expect(test.onDirtyChange).toHaveBeenLastCalledWith(true);
+  expect(test.execute).not.toHaveBeenCalled();
+});
+
+it("rejects short replacements and Basic usernames containing a colon without losing edits, then accepts the eight-character boundary", async () => {
+  const test = fixture();
+  await screen.findByDisplayValue("Synthetic API");
+  const secret = screen.getByLabelText("Replacement secret");
+  const username = screen.getByLabelText("Replacement username");
+  const save = screen.getByRole("button", { name: "Save connection revision" });
+  const form = save.closest("form")!;
+  expect(secret).toHaveAttribute("minlength", "8");
+  expect(username).toHaveAttribute("minlength", "8");
+  expect(secret).not.toBeRequired();
+  expect(username).not.toBeRequired();
+  fireEvent.change(secret, { target: { value: "1234567" } });
+  fireEvent.submit(form);
+  expect(screen.getByText(
+    "Replacement secrets require at least 8 characters.",
+  )).toBeVisible();
+  expect(secret).toHaveValue("1234567");
+  expect(test.saveManagedConnection).not.toHaveBeenCalled();
+  fireEvent.change(secret, { target: { value: "12345678" } });
+  for (const value of ["1234567", "user:123"]) {
+    fireEvent.change(username, { target: { value } });
+    fireEvent.submit(form);
+    expect(screen.getAllByText(
+      "Basic usernames require at least 8 characters and cannot contain a colon (:).",
+    )).toHaveLength(2);
+    expect(username).toHaveValue(value);
+    expect(test.saveManagedConnection).not.toHaveBeenCalled();
+  }
+  fireEvent.change(username, { target: { value: "user1234" } });
+  fireEvent.click(save);
+  await screen.findByText("Connection revision saved; pending activation.");
+  expect(test.saveManagedConnection.mock.calls[0]?.[3].credentials).toEqual({
+    secret: "12345678", username: "user1234",
+  });
+  fireEvent.click(screen.getByText("French", { exact: true }));
+  expect(screen.getByText(
+    "Les secrets de remplacement nécessitent au moins 8 caractères.",
+    { exact: false },
+  )).toBeVisible();
+  expect(screen.getByText(
+    "Les noms d’utilisateur Basic nécessitent au moins 8 caractères et ne peuvent pas contenir de deux-points (:).",
+  )).toBeVisible();
+  expect(test.execute).not.toHaveBeenCalled();
+});
+
+it("explains that rejected stored credentials must be replaced while preserving unchanged write-only values", async () => {
+  const test = fixture();
+  test.saveManagedConnection.mockRejectedValue(new ApiError(400, "INVALID_MANAGED_CONNECTION"));
+  await screen.findByDisplayValue("Synthetic API");
+  fireEvent.change(screen.getByLabelText("Request path"), {
+    target: { value: "/edited" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Save connection revision" }));
+  expect(await screen.findByText(
+    "Check the connection settings, field mappings and credentials. Replace any stored credentials that do not meet the requirements.",
+  )).toBeVisible();
+  expect(screen.getByText(
+    "Credentials are write-only and never returned. Blank fields retain supported stored credentials only; replace rejected values.",
+  )).toBeVisible();
+  expect(test.saveManagedConnection.mock.calls[0]?.[3]).not.toHaveProperty("credentials");
+  expect(screen.getByLabelText("Request path")).toHaveValue("/edited");
+  expect(test.onDirtyChange).toHaveBeenLastCalledWith(true);
+  fireEvent.click(screen.getByText("French", { exact: true }));
+  expect(screen.getByText(
+    "Vérifiez les paramètres de connexion, les correspondances des champs et les identifiants. Remplacez les identifiants enregistrés qui ne respectent pas les exigences.",
+  )).toBeVisible();
+});
+
+it("includes the visible field labels, mapping group and row in English and French accessible names", async () => {
+  const test = fixture();
+  await screen.findByDisplayValue("Synthetic API");
+  fireEvent.click(screen.getByText("Advanced field mappings", { exact: true }));
+  const english = within(screen.getByRole("region", { name: "Body field mappings" }));
+  expect(english.getByText("Field name")).toBeVisible();
+  expect(english.getByText("Mapped value")).toBeVisible();
+  expect(english.getByRole("textbox", { name: "Field name — Body field mappings, row 1" }))
+    .toHaveValue("invitation");
+  expect(english.getByRole("textbox", { name: "Mapped value — Body field mappings, row 1" }))
+    .toHaveValue("invitation_code");
+  fireEvent.click(screen.getByText("French", { exact: true }));
+  const french = within(screen.getByRole("region", { name: "Correspondances des champs du corps" }));
+  expect(french.getByText("Nom du champ")).toBeVisible();
+  expect(french.getByText("Valeur associée")).toBeVisible();
+  expect(french.getByRole("textbox", { name: "Nom du champ — Correspondances des champs du corps, ligne 1" }))
+    .toHaveValue("invitation");
+  expect(french.getByRole("textbox", { name: "Valeur associée — Correspondances des champs du corps, ligne 1" }))
+    .toHaveValue("invitation_code");
+  expect(test.onDirtyChange).toHaveBeenLastCalledWith(false);
+  expect(test.saveManagedConnection).not.toHaveBeenCalled();
+});
+
 it("allows only output mapping values to be empty for the root response pointer", async () => {
   const test = fixture();
   await screen.findByDisplayValue("Synthetic API");
   fireEvent.click(screen.getByText("Advanced field mappings", { exact: true }));
-  const output = screen.getByLabelText("Output field mappings value 1");
-  const input = screen.getByLabelText("Body field mappings value 1");
+  const output = screen.getByLabelText("Mapped value — Output field mappings, row 1");
+  const input = screen.getByLabelText("Mapped value — Body field mappings, row 1");
   expect(output).not.toBeRequired();
   expect(input).toBeRequired();
-  expect(screen.getByLabelText("Output field mappings field 1")).toBeRequired();
+  expect(screen.getByLabelText("Field name — Output field mappings, row 1")).toBeRequired();
   fireEvent.change(output, { target: { value: "" } });
   fireEvent.change(input, { target: { value: "" } });
   const save = screen.getByRole("button", { name: "Save connection revision" });

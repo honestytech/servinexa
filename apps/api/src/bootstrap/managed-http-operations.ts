@@ -8,13 +8,15 @@ import { ControlPlane, ControlRejected } from "../application/control-plane.js";
 import {
   managedConnectionDocument,
   validateManagedConnection,
+  validateManagedCredential,
 } from "../application/managed-connections.js";
 import type { HttpOperationsConfiguration } from "../config/http-operations.js";
 import { ManagedConnectionCredentials } from "../infrastructure/managed-connection-credentials.js";
 import { parseConnector } from "../application/connectors.js";
-import type {
-  HttpIntegration,
-  SecretProvider,
+import {
+  EnvironmentSecrets,
+  type HttpIntegration,
+  type SecretProvider,
 } from "../infrastructure/http-capabilities.js";
 import { createConfiguredHttpOperations } from "./configured-http-operations.js";
 import type { OperationRuns } from "../infrastructure/operation-runs.js";
@@ -24,7 +26,7 @@ export interface ApprovedManagedHttpOperations {
   revisions: Map<string, Record<string, string>>;
   staleApprovals: Map<string, "MANAGED_CONNECTION_APPROVAL_STALE">;
   secrets: SecretProvider;
-  isCredential(value: string): boolean;
+  isCredential(value: string, tenant: string, app: string): boolean;
 }
 const scopeKey = (tenant: string, app: string) => JSON.stringify([tenant, app]);
 
@@ -54,6 +56,7 @@ export function deferredManagedHttpOperations(
         managed: await approvedManagedHttpOperations(
           options.control,
           options.configuration,
+          options.environment,
         ),
       });
     },
@@ -63,6 +66,7 @@ export function deferredManagedHttpOperations(
 export async function approvedManagedHttpOperations(
   control: ControlPlane,
   configuration: HttpOperationsConfiguration,
+  environment: NodeJS.ProcessEnv = process.env,
 ): Promise<ApprovedManagedHttpOperations> {
   const cipher = new ManagedConnectionCredentials(
     control.options.validationKey,
@@ -71,6 +75,11 @@ export async function approvedManagedHttpOperations(
   const revisions = new Map<string, Record<string, string>>();
   const staleApprovals = new Map<string, "MANAGED_CONNECTION_APPROVAL_STALE">();
   const secrets = new Map<string, string>();
+  const scopedCredentials = new Map<string, Set<string>>();
+  const references = new EnvironmentSecrets(
+    configuration.secret_references,
+    environment,
+  );
   const key = (tenant: string, revision: string, reference: string) =>
     JSON.stringify([tenant, revision, reference]);
   const fail = (): never => {
@@ -126,14 +135,15 @@ export async function approvedManagedHttpOperations(
     );
     // Pins, approval, proofs, context injection and result contracts stay operator-owned.
     if (new URL(settings.base_url).origin !== existing!.egress.origin) fail();
-    const credentialReference = (slot: "secret" | "username") => {
+    const credentialReference = async (slot: "secret" | "username") => {
       const credential = document.credentials[slot];
-      if (!credential) return null;
+      if (!credential) return fail();
       const reference =
         "CONNECTOR_MANAGED_" +
         saved.id.toUpperCase() +
         "_" +
         slot.toUpperCase();
+      let value: string;
       if ("reference" in credential) {
         const rebound = configuration.secret_references.find(
           (item) =>
@@ -142,21 +152,41 @@ export async function approvedManagedHttpOperations(
             item.reference === credential.reference,
         );
         if (!rebound) fail();
-        return credential.reference;
-      }
-      secrets.set(
-        key(current.tenant_id, current.revision, reference),
-        cipher.open(
+        try {
+          value = references.resolve(
+            current.tenant_id,
+            current.revision,
+            credential.reference,
+          );
+        } catch {
+          return fail();
+        }
+      } else {
+        value = cipher.open(
           current.tenant_id,
           current.application_id,
           applicationEnvironment(app),
           saved.id,
           slot,
           credential.sealed,
-        ),
-      );
+        );
+      }
+      validateManagedCredential(settings.auth_type, slot, value);
+      const privateValues = scopedCredentials.get(scope) ?? new Set<string>();
+      privateValues.add(value);
+      scopedCredentials.set(scope, privateValues);
+      if ("reference" in credential) return credential.reference;
+      secrets.set(key(current.tenant_id, current.revision, reference), value);
       return reference;
     };
+    const secret =
+      settings.auth_type === "none"
+        ? null
+        : await credentialReference("secret");
+    const username =
+      settings.auth_type === "basic"
+        ? await credentialReference("username")
+        : null;
     const replacement: HttpIntegration = {
       ...existing!,
       connector: parseConnector({
@@ -166,12 +196,8 @@ export async function approvedManagedHttpOperations(
         auth_type: settings.auth_type,
         auth_header: settings.auth_header,
         auth_location: settings.auth_location,
-        auth_secret:
-          settings.auth_type === "none" ? null : credentialReference("secret"),
-        auth_username_secret:
-          settings.auth_type === "basic"
-            ? credentialReference("username")
-            : null,
+        auth_secret: secret,
+        auth_username_secret: username,
         timeout_seconds: settings.timeout_seconds,
       }),
       transport: {
@@ -210,9 +236,11 @@ export async function approvedManagedHttpOperations(
         return value;
       },
     },
-    isCredential: (value) =>
-      [...secrets.values()].some(
-        (credential) => credential.length >= 8 && value.includes(credential),
+    isCredential: (value, tenant, app) =>
+      [...(scopedCredentials.get(scopeKey(tenant, app)) ?? [])].some(
+        (credential) =>
+          value === credential ||
+          (credential.length >= 8 && value.includes(credential)),
       ),
   };
 }

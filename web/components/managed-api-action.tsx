@@ -10,7 +10,6 @@ import {
   type ExperienceDocument,
 } from "@servinexa/contracts";
 import { useLocale } from "../lib/i18n";
-import { integrationLabel } from "../lib/menu";
 import { Badge, Button, MessageBar } from "./ui";
 import RuntimePhone from "./runtime-phone";
 import TechnicalDetails from "./technical-details";
@@ -82,6 +81,7 @@ function ContractFields({
 export default function ManagedApiAction({
   document,
   capability,
+  name,
   editable,
   client,
   appId,
@@ -91,6 +91,7 @@ export default function ManagedApiAction({
 }: {
   document: ExperienceDocument;
   capability: CapabilityVersion;
+  name: string;
   editable: boolean;
   client?: ControlClient;
   appId?: string;
@@ -136,12 +137,12 @@ export default function ManagedApiAction({
       <TechnicalDetails
         id={capability.id}
         label={t("Action ID")}
-        name={integrationLabel(capability.id.replaceAll(".", "_"))}
+        name={name}
         references={[
           {
             id: capability.execution.operation_id,
             label: t("Operation ID"),
-            name: integrationLabel(capability.id.replaceAll(".", "_")),
+            name,
           },
         ]}
       >

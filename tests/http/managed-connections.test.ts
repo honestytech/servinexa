@@ -17,7 +17,8 @@ import {
   type ControlRepository,
   type Workspace,
 } from "../../apps/api/src/application/control-plane.js";
-import { managedConnectionDocument, validateManagedConnection } from "../../apps/api/src/application/managed-connections.js";
+import { ManagedConnections, managedConnectionDocument, validateManagedConnection } from "../../apps/api/src/application/managed-connections.js";
+import * as managedConnectionValidation from "../../apps/api/src/application/managed-connections.js";
 import { ManagedConnectionCredentials } from "../../apps/api/src/infrastructure/managed-connection-credentials.js";
 import { approvedManagedHttpOperations } from "../../apps/api/src/bootstrap/managed-http-operations.js";
 import type { HttpOperationsConfiguration } from "../../apps/api/src/config/http-operations.js";
@@ -437,11 +438,11 @@ it("only allows read POST with protected read-only approval and rejects safe-met
   }
 });
 
-it("preserves short basic usernames without revealing or accepting cross-scope credentials", async () => {
+it("preserves valid Basic credentials without revealing or accepting cross-scope credentials", async () => {
   const s = setup(),
     change = settings();
   change.configuration.auth_type = "basic";
-  change.credentials = { secret: "x", username: "u" };
+  change.credentials = { secret: secret + "é🔐", username: "owned-user-é🔐" };
   const result = await s.request("PUT", change);
   expect(result.statusCode).toBe(201);
   const record = s.workspace.integrations[0]!;
@@ -451,7 +452,7 @@ it("preserves short basic usernames without revealing or accepting cross-scope c
   const cipher = new ManagedConnectionCredentials(s.key);
   expect(
     cipher.open("owned", id, "sandbox", record.id, "username", sealed),
-  ).toBe("u");
+  ).toBe("owned-user-é🔐");
   expect(() =>
     cipher.open("another", id, "sandbox", record.id, "username", sealed),
   ).toThrow();
@@ -461,6 +462,65 @@ it("preserves short basic usernames without revealing or accepting cross-scope c
   expect(() =>
     cipher.open("owned", id, "sandbox", record.id, "secret", sealed),
   ).toThrow();
+});
+
+it.each([
+  ["bearer", "secret", "short"],
+  ["basic", "secret", "short"],
+  ["basic", "username", "short"],
+  ["basic", "username", "invalid:user"],
+  ["bearer", "secret", "provider\ncredential"],
+  ["header", "secret", "provider\rcredential"],
+  ["api_key", "secret", "provider\0credential"],
+  ["bearer", "secret", "provider🔐credential"],
+  ["header", "secret", "providerécredential"],
+  ["api_key", "secret", "provider\x7fcredential"],
+  ["bearer", "secret", "provider\x01credential"],
+] as const)("rejects new and retained invalid %s %s credentials", async (auth, slot, invalidValue) => {
+  const s = setup();
+  const change = settings();
+  change.configuration.auth_type = auth;
+  change.credentials = {secret, ...(auth === "basic" ? {username: "owned-user"} : {})};
+  change.credentials[slot] = invalidValue;
+  expect((await s.request("PUT", change)).statusCode).toBe(422);
+  expect(s.workspace.integrations).toHaveLength(0);
+  change.credentials[slot] = slot === "secret" ? secret : "owned-user";
+  expect((await s.request("PUT", change)).statusCode).toBe(201);
+  const record = s.workspace.integrations[0]!;
+  const document = managedConnectionDocument(record);
+  document.credentials[slot] = {sealed: new ManagedConnectionCredentials(s.key).seal(
+    "owned", id, "sandbox", record.id, slot, invalidValue,
+  )};
+  record.configuration = canonicalJson(document);
+  change.expected_revision = record.revision;
+  delete change.credentials;
+  expect((await s.request("PUT", change)).statusCode).toBe(422);
+  expect(s.workspace.integrations).toHaveLength(1);
+});
+
+it("revalidates retained Basic passwords when changing to header authentication", async () => {
+  const s = setup(), change = settings();
+  change.configuration.auth_type = "basic";
+  change.credentials = {secret: "line-one\nline-two", username: "owned-user"};
+  expect((await s.request("PUT", change)).statusCode).toBe(201);
+  change.configuration.auth_type = "bearer";
+  change.expected_revision = 1;
+  delete change.credentials;
+  expect((await s.request("PUT", change)).statusCode).toBe(422);
+});
+
+it("validates retained server references before accepting a managed revision", async () => {
+  const s = setup(), change = settings();
+  change.registered_revision = id + ".registered";
+  delete change.credentials;
+  const service = new ManagedConnections(s.control, new ManagedConnectionCredentials(s.key), () => ({
+    capability, configuration: change.configuration, revision: change.registered_revision!,
+    credentials: {secret: {reference: "CONNECTOR_PROVIDER", revision: change.registered_revision!}},
+    resolveCredential: () => "short",
+  }));
+  await expect(service.save(s.actor, id, capability.id, capability.contract_version, change))
+    .rejects.toMatchObject({status: 422, code: "INVALID_MANAGED_CONNECTION"});
+  expect(s.workspace.integrations).toHaveLength(0);
 });
 
 it("round-trips bounded fractional timeouts without changing authored contracts", async () => {
@@ -570,7 +630,9 @@ it("installs only an explicitly approved immutable revision and retains protecte
       installed.connector.auth_secret!,
     ),
   ).toBe(secret);
-  expect(approved.isCredential("Bearer " + secret)).toBe(true);
+  expect(approved.isCredential("Bearer " + secret, "owned", id)).toBe(true);
+  expect(approved.isCredential("Bearer " + secret, "another", id)).toBe(false);
+  expect(approved.isCredential("Bearer " + secret, "owned", "c".repeat(32))).toBe(false);
   expect(() =>
     approved.secrets.resolve(
       "another",
@@ -595,15 +657,49 @@ it("installs only an explicitly approved immutable revision and retains protecte
   const short = settings();
   short.expected_revision = saved.revision;
   short.configuration.auth_type = "basic";
-  short.credentials = { secret: "x", username: "u" };
+  short.credentials = { secret, username: "owned-user" };
   const next = (await s.request("PUT", short)).json<ManagedConnectionView>();
   configuration.managed_revisions[0]!.integration_id = next.history[0]!.id;
   const shortCredentials = await approvedManagedHttpOperations(
     s.control,
     configuration,
   );
-  expect(shortCredentials.isCredential("fixture.status")).toBe(false);
-  expect(shortCredentials.isCredential("customer-42")).toBe(false);
+  expect(shortCredentials.isCredential("fixture.status", "owned", id)).toBe(false);
+  expect(shortCredentials.isCredential("customer-42", "owned", id)).toBe(false);
+  const selected = s.workspace.integrations[0]!;
+  const validDocument = selected.configuration;
+  const legacyShort = managedConnectionDocument(selected);
+  legacyShort.credentials.username = {sealed: new ManagedConnectionCredentials(s.key).seal(
+    "owned", id, "sandbox", selected.id, "username", "u",
+  )};
+  selected.configuration = canonicalJson(legacyShort);
+  // Exercise private classification independently of current approval admission rules.
+  const managedConnectionValidationOriginal = managedConnectionValidation.validateManagedCredential;
+  const validator = vi.spyOn(managedConnectionValidation, "validateManagedCredential")
+    .mockImplementation((auth, slot, value) => {
+      if (slot !== "username" || value !== "u")
+        managedConnectionValidationOriginal(auth, slot, value);
+    });
+  const legacyCredentials = await approvedManagedHttpOperations(s.control, configuration);
+  validator.mockRestore();
+  expect(legacyCredentials.isCredential("u", "owned", id)).toBe(true);
+  expect(legacyCredentials.isCredential("customer-42", "owned", id)).toBe(false);
+  expect(legacyCredentials.isCredential("u", "another", id)).toBe(false);
+  selected.configuration = validDocument;
+  for (const [auth, slot, value] of [
+    ["basic", "secret", "short"],
+    ["basic", "username", "invalid:user"],
+    ["bearer", "secret", "provider\ncredential"],
+  ] as const) {
+    const legacy = managedConnectionDocument({...selected, configuration: validDocument});
+    legacy.configuration.auth_type = auth;
+    legacy.credentials[slot] = {sealed: new ManagedConnectionCredentials(s.key).seal(
+      "owned", id, "sandbox", selected.id, slot, value,
+    )};
+    selected.configuration = canonicalJson(legacy);
+    await expect(approvedManagedHttpOperations(s.control, configuration)).rejects.toMatchObject({status: 422});
+  }
+  selected.configuration = validDocument;
   for (const state of ["archived", "offboarded"] as const) {
     s.workspace.app.status = state === "archived" ? "archived" : "active";
     if (state === "offboarded")

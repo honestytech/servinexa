@@ -12,6 +12,7 @@ import {
   type ManagedConnectionView,
 } from "@servinexa/contracts";
 import {
+  isValidRequestHeaderValue,
   parseConnector,
   safeMethods,
   validateParameters,
@@ -50,6 +51,7 @@ export interface ManagedConnectionRegistration {
   credentials: Partial<Record<Slot, { reference: string; revision: string }>>;
   tenant_revision_id?: string;
   read_only_post?: boolean;
+  resolveCredential?(reference: string): string | Promise<string>;
   isCredential?(value: string): boolean;
 }
 export type ManagedConnectionSource = (
@@ -82,6 +84,22 @@ const invalid = (): never => {
 };
 const hasControlCharacter = (value: string) =>
   [...value].some((character) => character.charCodeAt(0) < 32);
+export function validateManagedCredential(
+  auth: ManagedConnectionSettings["auth_type"],
+  slot: Slot,
+  value: string,
+) {
+  if (
+    typeof value !== "string" ||
+    !value ||
+    !value.isWellFormed() ||
+    value.length < 8 ||
+    Buffer.byteLength(JSON.stringify({ value })) > 4096 ||
+    (auth === "basic" && slot === "username" && value.includes(":")) ||
+    (auth !== "basic" && !isValidRequestHeaderValue(value))
+  )
+    invalid();
+}
 const mappingKinds = [
   "path_parameters",
   "query_parameters",
@@ -394,7 +412,7 @@ export class ManagedConnections {
     return this.control.workspace(
       actor,
       app,
-      (workspace) => {
+      async (workspace) => {
         const { capability, registration, records } = this.#scope(
           workspace,
           id,
@@ -470,12 +488,8 @@ export class ManagedConnections {
             continue;
           const value = change.credentials?.[slot];
           if (typeof value === "string") {
-            if (
-              !value.length ||
-              Buffer.byteLength(JSON.stringify({ value })) > 4096 ||
-              this.control.options.identity.isCredential(value)
-            )
-              invalid();
+            validateManagedCredential(configuration.auth_type, slot, value);
+            if (this.control.options.identity.isCredential(value)) invalid();
             credentials[slot] = {
               sealed: this.cipher.seal(
                 workspace.app.tenant_id,
@@ -488,6 +502,28 @@ export class ManagedConnections {
             };
           } else if (value !== null && previousCredentials[slot]) {
             const retained = previousCredentials[slot]!;
+            let plain: string;
+            if ("reference" in retained) {
+              if (!registration?.resolveCredential) invalid();
+              try {
+                plain = await registration!.resolveCredential!(
+                  retained.reference,
+                );
+              } catch {
+                return invalid();
+              }
+            } else {
+              plain = this.cipher.open(
+                workspace.app.tenant_id,
+                app,
+                change.environment,
+                previous!.id,
+                slot,
+                retained.sealed,
+              );
+            }
+            validateManagedCredential(configuration.auth_type, slot, plain);
+            if (this.control.options.identity.isCredential(plain)) invalid();
             credentials[slot] =
               "reference" in retained
                 ? retained
@@ -498,14 +534,7 @@ export class ManagedConnections {
                       change.environment,
                       recordId,
                       slot,
-                      this.cipher.open(
-                        workspace.app.tenant_id,
-                        app,
-                        change.environment,
-                        previous!.id,
-                        slot,
-                        retained.sealed,
-                      ),
+                      plain,
                     ),
                   };
           }

@@ -1,15 +1,16 @@
-import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
 import type { Pool } from "pg";
+import { provisionManagedConnectionReads } from "../../apps/api/src/infrastructure/managed-connection-read-schema.ts";
 
-export async function installManagedConnectionReads(pool: Pick<Pool, "query">) {
-  const source = readFileSync(
-    "apps/api/migrations/scoped-production/0012_managed_connection_reads.sql",
-    "utf8",
-  );
-  await pool.query(source);
-  await pool.query(
-    "INSERT INTO servinexa_managed_connection_reads_metadata VALUES(true,$1)",
-    [createHash("sha256").update(source).digest("hex")],
-  );
+export async function installManagedConnectionReads(pool: Pool) {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await provisionManagedConnectionReads(client);
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
 }

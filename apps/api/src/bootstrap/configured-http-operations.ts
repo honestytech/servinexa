@@ -44,14 +44,6 @@ export function createConfiguredHttpOperations(
       ),
     ]),
   );
-  const secretNames = [
-    ...configuration.secret_references.map(
-      (reference) => reference.environment,
-    ),
-    ...configuration.connections.map(
-      (connection) => connection.admission.subject_key_environment,
-    ),
-  ];
   return createHttpOperationRuns({
     ...options,
     ...(options.managed ? {unavailableScopes: options.managed.staleApprovals} : {}),
@@ -76,13 +68,24 @@ export function createConfiguredHttpOperations(
         throw new ControlRejected(403, "VERIFIED_ADMISSION_REQUIRED");
       return verifier.verify(proof, scope);
     },
-    isCredential: (value) =>
-      options.managed?.isCredential(value) === true || secretNames.some(
+    isCredential: (value, scope) => {
+      const connection = configuration.connections.find((item) =>
+        item.tenant_id === scope.tenant_id && item.application_id === scope.application_id);
+      if (!connection) return false;
+      const secretNames = [
+        connection.admission.subject_key_environment,
+        ...configuration.secret_references.filter((reference) =>
+          reference.tenant === connection.tenant_id && reference.revision === connection.revision,
+        ).map((reference) => reference.environment),
+      ];
+      return options.managed?.isCredential(value, scope.tenant_id, scope.application_id) === true || secretNames.some(
         (name) =>
           !!environment[name] &&
-          environment[name]!.length >= 8 &&
-          value.includes(environment[name]!),
-      ),
+          (value === environment[name] ||
+            (environment[name]!.length >= 8 &&
+              value.includes(environment[name]!))),
+      );
+    },
     checkAvailability(connection) {
       const source = configuration.connections.find(
         (item) =>

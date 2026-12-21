@@ -49,7 +49,7 @@ export function createHttpOperationRuns(options: {
     proof: unknown,
     scope: OperationScope,
   ): Promise<VerifiedOperationAdmission>;
-  isCredential(value: string): boolean;
+  isCredential(value: string, scope: Pick<HttpOperationConnection, "tenant_id" | "application_id">): boolean;
   checkAvailability?(connection: Readonly<HttpOperationConnection>): void;
   beforeDispatch?(
     request: InvocationRequest,
@@ -166,7 +166,7 @@ export function createHttpOperationRuns(options: {
         revision: connection.revision,
       })),
       admission: options.admission,
-      isCredential: options.isCredential,
+      isCredential: (value) => options.isCredential(value, connection),
       sensitiveInputs: connection.bindings.map((binding) => ({
         capability_digest: binding.capability_digest,
         fields: binding.sensitive_inputs ?? [],
@@ -233,7 +233,8 @@ export function createHttpOperationRuns(options: {
       return {
         capability: cloneJson(capability),
         revision: source.revision,
-        isCredential: options.isCredential,
+        isCredential: (value: string) => options.isCredential(value, {tenant_id: tenant, application_id: app}),
+        resolveCredential: (reference: string) => options.secrets.resolve(tenant, source.revision, reference),
         read_only_post: binding.transport.read_only === true,
         ...(source.tenant_revisions?.[digest(capability)] ? {
           tenant_revision_id: source.tenant_revisions[digest(capability)]!,

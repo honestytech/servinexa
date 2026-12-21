@@ -70,6 +70,8 @@ export interface PreparedRequest {
   body: Uint8Array;
 }
 const bytes = (value: string) => new TextEncoder().encode(value);
+export const isValidRequestHeaderValue = (value: string): boolean =>
+  !/[^\x20-\x7e\t]/.test(value);
 function asciiJson(value: string): string {
   return JSON.stringify(value).replace(
     /[^\x20-\x7e]/g,
@@ -479,7 +481,7 @@ export class ConnectorClient {
       const body = bytes(content);
       if (bytes(url.toString()).length + body.length > 65536)
         fail("RequestTooLarge");
-      if (Object.values(headers).some((value) => /[^\x20-\x7e\t]/.test(value)))
+      if (Object.values(headers).some((value) => !isValidRequestHeaderValue(value)))
         fail("InvalidRequestHeaders");
       return { url: url.toString(), method: action.method, headers, body };
     } catch (error) {

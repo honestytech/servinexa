@@ -36,7 +36,7 @@ interface ControlSystem {
   channels: ReturnType<typeof localPlatform>["channels"];
   key: Uint8Array;
 }
-export async function controlSystem(): Promise<
+export async function controlSystem(options: {managedReadSchema?: boolean} = {}): Promise<
   ControlSystem & { schema: string; pool: ReturnType<typeof poolFor> }
 > {
   const schema = await prepare(),
@@ -50,7 +50,7 @@ export async function controlSystem(): Promise<
   await pool.query(
     readFileSync("apps/api/migrations/0003_omnichannel.sql", "utf8"),
   );
-  await installManagedConnectionReads(pool);
+  if (options.managedReadSchema !== false) await installManagedConnectionReads(pool);
   await pool.query(
     readFileSync("apps/api/migrations/sandbox/0001_usage.sql", "utf8"),
   );

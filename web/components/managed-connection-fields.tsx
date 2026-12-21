@@ -41,7 +41,7 @@ export default function ManagedConnectionFields({
           <Label>
             {t("Field name")}
             <Input
-              aria-label={t("{0} field {1}", {
+              aria-label={t("Field name — {0}, row {1}", {
                 0: t(titles[key]),
                 1: index + 1,
               })}
@@ -60,7 +60,7 @@ export default function ManagedConnectionFields({
           <Label>
             {t("Mapped value")}
             <Input
-              aria-label={t("{0} value {1}", {
+              aria-label={t("Mapped value — {0}, row {1}", {
                 0: t(titles[key]),
                 1: index + 1,
               })}

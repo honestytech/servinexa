@@ -1,9 +1,8 @@
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, ne, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
 import type { Pool } from "pg";
 import {
   applicationEnvironment,
-  digest,
   parseCapability,
   parseJson,
   type StudioApplication,
@@ -28,6 +27,7 @@ import {
   workspaceBytes,
 } from "../application/sandbox-limits.js";
 import { lockSandboxCounter, saveSandboxCounter } from "./sandbox-usage.js";
+import { capabilityContractMetadata } from "./managed-connection-read-schema.js";
 
 const tables = {
   drafts: schema.studioDrafts,
@@ -85,7 +85,7 @@ export class PostgresControlRepository implements ControlRepository {
       .where(and(
         eq(schema.studioApplications.tenant_id, tenant),
         eq(table.application_id, appId), eq(table.id, id),
-        sql`${table.document}::jsonb->>'mode'='managed'`,
+        sql`${table.document}::json->>'mode'='managed'`,
       )).limit(1);
     return rows[0] ? decode<ConnectIntegration>(rows[0].document) : undefined;
   }
@@ -100,42 +100,25 @@ export class PostgresControlRepository implements ControlRepository {
       const workspace: import("../application/managed-connections.js").ManagedConnectionWorkspace = {
         app: decode(rows[0].document), drafts: [], versions: [], integrations: [],
       };
-      // Seek through indexed, exact-contract candidates without loading authored flows or audit history.
-      for (const table of [schema.studioDrafts, schema.studioVersions]) {
-        let cursor = "";
-        while (!workspace.saved_capability) {
-          const candidates = await tx.select({
-            id: table.id,
-            capabilities: sql<string>`${table.document}::jsonb->>'capabilities'`,
-          }).from(table).where(and(
-            eq(table.application_id, appId),
-            sql`${table.id}>${cursor}`,
-            sql`(${table.document}::jsonb->>'capabilities')::jsonb @> ${JSON.stringify([{id: capability, contract_version: version}])}::jsonb`,
-          )).orderBy(table.id).limit(32);
-          for (const candidate of candidates) {
-            const found = (parseJson(candidate.capabilities) as unknown[])
-              .map(parseCapability).find((item) =>
-                item.id === capability && item.contract_version === version && digest(item) === expectedDigest);
-            if (found) { workspace.saved_capability = found; break; }
-          }
-          if (candidates.length < 32) break;
-          cursor = candidates.at(-1)!.id;
-        }
-        if (workspace.saved_capability) break;
-      }
-      const table = schema.connectIntegrations;
-      const where = and(
-        eq(table.application_id, appId),
-        sql`${table.document}::jsonb->>'mode'='managed'`,
-        sql`(${table.document}::jsonb->>'capability')::jsonb->>'id'=${capability}`,
-        sql`(${table.document}::jsonb->>'capability')::jsonb->>'contract_version'=${version}`,
+      const metadata = schema.capabilityContracts;
+      const identity = and(
+        eq(metadata.application_id, appId),
+        eq(metadata.capability_id, capability),
+        eq(metadata.contract_version, version),
       );
-      const records = await tx.select({document: table.document}).from(table).where(where)
-        .orderBy(sql`(${table.document}::jsonb->>'revision')::integer DESC`, desc(table.id)).limit(10);
+      const saved = await tx.select({capability: metadata.capability}).from(metadata).where(and(
+        identity, eq(metadata.capability_digest, expectedDigest),
+        inArray(metadata.source_kind, ["draft", "version"]),
+      )).limit(1);
+      if (saved[0]) workspace.saved_capability = parseCapability(parseJson(saved[0].capability));
+      const table = schema.connectIntegrations;
+      const where = and(identity, eq(metadata.source_kind, "managed"));
+      const records = await tx.select({document: table.document}).from(metadata)
+        .innerJoin(table, and(eq(table.id, metadata.source_id), eq(table.application_id, metadata.application_id)))
+        .where(where).orderBy(desc(metadata.revision), desc(metadata.source_id)).limit(10);
       workspace.integrations = records.map((row) => decode<ConnectIntegration>(row.document));
-      const conflicts = await tx.select({id: table.id}).from(table).where(and(
-        where,
-        sql`(${table.document}::jsonb->>'configuration')::jsonb->>'capability_digest' IS DISTINCT FROM ${expectedDigest}`,
+      const conflicts = await tx.select({id: metadata.source_id}).from(metadata).where(and(
+        where, ne(metadata.capability_digest, expectedDigest),
       )).limit(1);
       workspace.conflicting_contract = conflicts.length > 0;
       return workspace;
@@ -156,8 +139,8 @@ export class PostgresControlRepository implements ControlRepository {
       const where = and(eq(table.application_id, appId),
         kind === "integrations"
           ? options.mode
-            ? sql`${table.document}::jsonb->>'mode'=${options.mode}`
-            : sql`${table.document}::jsonb->>'mode' IN ('http','mock')`
+            ? sql`${table.document}::json->>'mode'=${options.mode}`
+            : sql`${table.document}::json->>'mode' IN ('http','mock')`
           : undefined);
       const total = (await tx.select({total: sql<number>`count(*)::int`})
         .from(table).where(where))[0]!.total;
@@ -189,7 +172,7 @@ export class PostgresControlRepository implements ControlRepository {
       }
       const order = kind === "versions" ? desc(schema.studioVersions.version)
         : kind === "drafts" || kind === "audit" ? sql`(${table.document}::jsonb->>'created_at')::double precision DESC`
-        : kind === "integrations" ? sql`(${table.document}::jsonb->>'revision')::integer DESC`
+        : kind === "integrations" ? sql`(${table.document}::json->>'revision')::integer DESC`
         : desc(table.id);
       const rows = await tx.select({document: kind === "versions" && options.summary
         ? sql<string>`json_build_object('id',${table.id},'version',${schema.studioVersions.version})::text` : table.document}).from(table).where(where)
@@ -285,6 +268,10 @@ export class PostgresControlRepository implements ControlRepository {
           application_id: app.id,
           document: JSON.stringify(draft),
         });
+      if (draft) {
+        const metadata = capabilityContractMetadata(app.id, "drafts", draft);
+        if (metadata.length) await tx.insert(schema.capabilityContracts).values(metadata);
+      }
       if (counter) {
         counter.applications++;
         counter.storage_bytes += bytes;
@@ -440,6 +427,15 @@ export class PostgresControlRepository implements ControlRepository {
                 await tx
                   .insert(table)
                   .values({ id: record.id, application_id: id, document });
+              if (kind === "drafts" || kind === "versions" || kind === "integrations") {
+                const metadata = schema.capabilityContracts;
+                await tx.delete(metadata).where(and(
+                  eq(metadata.application_id, id), eq(metadata.source_id, record.id),
+                  eq(metadata.source_kind, kind === "drafts" ? "draft" : kind === "versions" ? "version" : "managed"),
+                ));
+                const entries = capabilityContractMetadata(id, kind, record as StudioDraft | StudioVersion | ConnectIntegration);
+                if (entries.length) await tx.insert(metadata).values(entries);
+              }
             }
             for (const key of before.keys())
               if (
@@ -456,6 +452,11 @@ export class PostgresControlRepository implements ControlRepository {
                       eq(table.application_id, id),
                     ),
                   );
+                await tx.delete(schema.capabilityContracts).where(and(
+                  eq(schema.capabilityContracts.application_id, id),
+                  eq(schema.capabilityContracts.source_kind, "draft"),
+                  eq(schema.capabilityContracts.source_id, key.slice(kind.length + 1)),
+                ));
               }
           }
           return result;

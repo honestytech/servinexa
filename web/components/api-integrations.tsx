@@ -22,7 +22,7 @@ import ManagedApiAction from "./managed-api-action";
 import ApiActionUsage from "./api-action-usage";
 import TechnicalDetails from "./technical-details";
 import { useLocale } from "../lib/i18n";
-import { integrationLabel } from "../lib/menu";
+import { integrationLabel, resourceLabels } from "../lib/menu";
 import {
   readStudioConnections,
   unresolvedStudioConnections,
@@ -131,6 +131,15 @@ export default function ApiIntegrations({
       item.execution.kind === "http" ||
       item.execution.kind === "generic_operation",
   );
+  const actionNames = resourceLabels(
+    Object.fromEntries(
+      capabilities.map(({ id }) => [
+        id,
+        { name: integrationLabel(id.replaceAll(".", "_")) },
+      ]),
+    ),
+    t("Unnamed action"),
+  );
   const [importOpen, setImportOpen] = useState(() => capabilities.length === 0);
   const capability =
     capabilities.find(
@@ -140,7 +149,12 @@ export default function ApiIntegrations({
     ? `${capability.id}:${capability.contract_version}`
     : "";
   const editingNew = importOpen && !updating;
-  const selectionLocked = actionLocked || requestDirty || editingNew;
+  const unsavedRequest =
+    requestDirty ||
+    connectionDirty ||
+    !!credentials.secret ||
+    !!credentials.username;
+  const selectionLocked = actionLocked || unsavedRequest || editingNew;
   let newId = "new_api";
   for (
     let index = 1;
@@ -170,7 +184,7 @@ export default function ApiIntegrations({
   };
   const query = search.trim().toLowerCase();
   const visible = capabilities.filter((item) =>
-    `${integrationLabel(item.id.replaceAll(".", "_"))} ${item.id} ${item.description ?? ""} ${item.contract_version} ${item.execution.kind === "http" ? `${t("HTTP API")} ${item.execution.method} ${item.execution.path}` : item.execution.kind === "generic_operation" ? `${t("Managed action")} ${item.execution.operation_id} ${item.execution.operation_version}` : ""}`
+    `${actionNames[item.id]} ${item.id} ${item.description ?? ""} ${item.contract_version} ${item.execution.kind === "http" ? `${t("HTTP API")} ${item.execution.method} ${item.execution.path}` : item.execution.kind === "generic_operation" ? `${t("Managed action")} ${item.execution.operation_id} ${item.execution.operation_version}` : ""}`
       .toLowerCase()
       .includes(query),
   );
@@ -194,7 +208,7 @@ export default function ApiIntegrations({
             className="primary"
             icon={<Plus />}
             type="button"
-            disabled={!editable || actionLocked || requestDirty}
+            disabled={!editable || actionLocked || unsavedRequest}
             onClick={() => {
               setUpdating(false);
               setImportOpen(true);
@@ -326,6 +340,7 @@ export default function ApiIntegrations({
               value={key}
               disabled={selectionLocked}
               onChange={(_, data) => {
+                if (selectionLocked) return;
                 setSelected(data.value);
                 setTestOpen(false);
                 setCredentials({ secret: "", username: "" });
@@ -337,12 +352,12 @@ export default function ApiIntegrations({
                   key={`${item.id}:${item.contract_version}`}
                   value={`${item.id}:${item.contract_version}`}
                   aria-label={t("Select API {0}", {
-                    0: `${integrationLabel(item.id.replaceAll(".", "_"))} · ${t("Version {0}", { 0: item.contract_version })}`,
+                    0: `${actionNames[item.id]} · ${t("Version {0}", { 0: item.contract_version })}`,
                   })}
                   label={
                     <span className="api-workspace-option-content">
                       <strong>
-                        {integrationLabel(item.id.replaceAll(".", "_"))}
+                        {actionNames[item.id]}
                       </strong>
                       <span className="api-workspace-option-meta">
                         {item.execution.kind === "http" && (
@@ -386,7 +401,7 @@ export default function ApiIntegrations({
           >
             <header className="api-workspace-detail-heading">
               <div className="api-workspace-title">
-                <h3>{integrationLabel(capability.id.replaceAll(".", "_"))}</h3>
+                <h3>{actionNames[capability.id]}</h3>
                 <div className="api-workspace-option-meta">
                   <Badge>
                     {t(
@@ -451,7 +466,7 @@ export default function ApiIntegrations({
               <TechnicalDetails
                 id={capability.id}
                 label={t("Action ID")}
-                name={integrationLabel(capability.id.replaceAll(".", "_"))}
+                name={actionNames[capability.id]}
               />
             )}
             {!editingNew && (
@@ -463,6 +478,7 @@ export default function ApiIntegrations({
                   key={`${appId}:${environment}:${key}:${digest(capability)}`}
                   document={document}
                   capability={capability}
+                  name={actionNames[capability.id]}
                   editable={editable}
                   client={client}
                   appId={appId}

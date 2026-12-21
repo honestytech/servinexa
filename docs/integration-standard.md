@@ -37,9 +37,26 @@ authored IDs, drafts and publications are not rewritten. History retains up to
 
 Before installing this API version, the operator must separately approve and run
 `migrate:scoped-production` to install
-`0012_managed_connection_reads.sql`. It adds the indexed connection-read paths
-and immutable migration metadata. Managed revision history is excluded from
-HTTP connection picker pagination and Sandbox HTTP integration limits.
+`0012_managed_connection_reads.sql` through
+`provisionManagedConnectionReads`, not by executing that SQL alone. The helper
+uses the caller's transaction, an advisory lock and source-table write locks to
+backfill exact capability-digest metadata from existing drafts, immutable
+publications and managed revisions. Lossless parsing preserves escaped NUL and
+large numbers; original authored documents, publication bytes and stored
+references are not rewritten. The immutable readiness marker is inserted only
+after the complete backfill and commits atomically with it. Subsequent
+provisioning verifies the exact migration-byte digest and fails closed on a
+mismatch; do not overwrite an existing marker to bypass that check.
+
+Keep old application writers quiesced until the migration has committed and the
+upgraded API is active: transaction locks protect the backfill, but old binaries
+do not maintain the new metadata after commit. Upgraded authoring writes maintain
+the projection atomically, including draft deletion and rollback. Connection
+reads use indexed exact-digest lookups and bounded recent revisions, never a GET
+backfill or historical scan. The persistent local runner invokes the same helper
+inside its existing initialization transaction. Managed revision history is
+excluded from HTTP connection picker pagination and Sandbox HTTP integration
+limits. These instructions do not authorize a live migration or deployment.
 
 Saved settings must satisfy the protected executor's method and mapping rules:
 header authentication only, request paths up to 1,024 characters, at most
@@ -53,6 +70,31 @@ key. Omitting a credential retains it; explicitly clearing a required credential
 is rejected. Neither plaintext nor encrypted credential documents are returned
 by the connection API or generic integration collections. Saving performs no
 provider request and grants no execution authority.
+Both the authentication secret/password/token **and the Basic username** must
+contain at least eight UTF-16 code units. The username is treated as private
+credential material, not public metadata: the established executor suppresses
+embedded credential echoes only for values of at least eight code units.
+Allowing a shorter username would therefore require separately reviewed echo
+protection, not merely relaxing form validation. This is a compatibility
+constraint, not a password-strength guarantee.
+
+Every supplied or retained credential must be non-empty, well-formed Unicode,
+and fit within the 4,096-byte UTF-8 limit for its serialized `{"value":...}`
+document. A Basic username must not contain `:`. Bearer, header and API-key
+credentials use the same header-value policy as request preparation: printable
+ASCII (U+0020–U+007E) and horizontal tab only. Other controls, DEL and all
+non-ASCII characters, including Latin-1, are rejected. Basic values retain
+UTF-8/base64 encoding, so that header-value restriction does not apply to them.
+Values are not trimmed or normalized. These checks also apply when
+resolving retained references and approving a revision. Invalid values fail
+with HTTP 422 `INVALID_MANAGED_CONNECTION`; malformed request bodies can instead
+fail HTTP schema validation before these checks.
+
+Studio forms should use `minLength={8}` and matching guidance for both newly
+entered credential fields, without requiring re-entry to retain valid existing
+values. Omitted credentials are revalidated, so unsupported legacy values must
+be replaced before saving or activation. Do not display retained values,
+credential-specific error contents or provider response payloads.
 Application offboarding erases private credential material from every saved
 revision while retaining the settings, contract references and audit history.
 

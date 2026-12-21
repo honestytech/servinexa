@@ -199,14 +199,14 @@ test("saves a pending managed revision with redacted credentials and guarded nav
     })
     .click();
   await details
-    .getByLabel("Query field mappings field 1", { exact: true })
+    .getByLabel("Field name — Query field mappings, row 1", { exact: true })
     .fill("code");
   await details
-    .getByLabel("Query field mappings value 1", { exact: true })
+    .getByLabel("Mapped value — Query field mappings, row 1", { exact: true })
     .fill("invitation_code");
   await details.getByText("Advanced field mappings", { exact: true }).click();
   await expect(
-    details.getByLabel("Query field mappings value 1", { exact: true }),
+    details.getByLabel("Mapped value — Query field mappings, row 1", { exact: true }),
   ).toBeHidden();
   await expect(
     page.getByRole("button", { name: "Add API", exact: true }),
@@ -352,14 +352,14 @@ test("keeps unavailable connection details neutral and reveals collapsed mapping
   await details
     .getByRole("button", { name: "Save connection revision", exact: true })
     .click();
-  const field = details.getByLabel("Query field mappings field 1", {
+  const field = details.getByLabel("Field name — Query field mappings, row 1", {
     exact: true,
   });
   await expect(field).toBeVisible();
   expect(writes).toEqual([]);
   await field.fill("code");
   await details
-    .getByLabel("Query field mappings value 1", { exact: true })
+    .getByLabel("Mapped value — Query field mappings, row 1", { exact: true })
     .fill("invitation_code");
   await advanced.click();
   await details

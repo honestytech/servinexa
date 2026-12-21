@@ -462,6 +462,63 @@ it("keeps request edits in the studio and blocks connection, testing and API swi
   expect(client.sandboxHttpTest).not.toHaveBeenCalled();
 });
 
+it.each(["connection settings", "credentials"])(
+  "preserves HTTP %s when switching to a managed action is attempted",
+  async (kind) => {
+    const { api, client } = fixture();
+    const compiled = compileOpenApi(specification, specification.operations[0]!);
+    const authored = importOpenApiOperation(document, compiled.capability, compiled.connection);
+    render(
+      <ApiIntegrations
+        document={{
+          ...authored,
+          capabilities: canonicalJson([
+            compiled.capability,
+            {
+              ...compiled.capability,
+              id: "owned.managed",
+              execution: { kind: "generic_operation", operation_id: "owned.managed", operation_version: "1.0" },
+            },
+          ], false),
+        }}
+        editable
+        active
+        appId="owned-app"
+        environment="sandbox"
+        client={api}
+        onChange={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    const baseUrl = await screen.findByLabelText("API base URL");
+    await waitFor(() => expect(baseUrl).toBeEnabled());
+    const originalBase = (baseUrl as HTMLInputElement).value;
+    let field: HTMLElement;
+    let original = "";
+    if (kind === "connection settings") {
+      field = baseUrl;
+      original = originalBase;
+    } else {
+      fireEvent.click(screen.getByRole("tab", { name: "Authorization" }));
+      field = screen.getByLabelText("Token");
+    }
+    const value = kind === "connection settings" ? "https://provider.test/edited" : "synthetic-unsaved-credential";
+    fireEvent.change(field, { target: { value } });
+    const managed = screen.getByRole("radio", { name: "Select API Owned managed · Version 1.0" });
+    expect(managed).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Add API" })).toBeDisabled();
+    fireEvent.click(managed);
+    expect(screen.queryByRole("region", { name: "Managed action details" })).toBeNull();
+    expect(field).toBeInTheDocument();
+    expect(field).toHaveValue(value);
+    fireEvent.change(field, { target: { value: original } });
+    await waitFor(() => expect(managed).toBeEnabled());
+    expect(screen.getByRole("button", { name: "Add API" })).toBeEnabled();
+    expect(client.sandboxCredential).not.toHaveBeenCalled();
+    expect(client.sandboxHttpTest).not.toHaveBeenCalled();
+  },
+);
+
 it("lets read-only developers browse APIs while keeping import and connection changes disabled", async () => {
   const { api } = fixture();
   const spec = readUploadedOpenApi(

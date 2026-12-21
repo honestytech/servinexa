@@ -47,8 +47,14 @@ export const managedConnectionFrench: Record<string, string> = {
   Query: "Paramètre de requête",
   "Replacement secret": "Secret de remplacement",
   "Replacement username": "Nom d’utilisateur de remplacement",
-  "Credentials are write-only. Leave blank to retain existing credentials; values are never returned.":
-    "Les identifiants sont accessibles uniquement en écriture. Laissez les champs vides pour conserver les identifiants existants ; les valeurs ne sont jamais renvoyées.",
+  "Credentials are write-only and never returned. Blank fields retain supported stored credentials only; replace rejected values.":
+    "Les identifiants sont accessibles uniquement en écriture et ne sont jamais renvoyés. Les champs vides conservent uniquement les identifiants compatibles déjà enregistrés ; remplacez les valeurs rejetées.",
+  "Replacement secrets require at least 8 characters.":
+    "Les secrets de remplacement nécessitent au moins 8 caractères.",
+  "Do not include CR, LF, NUL or malformed Unicode in credentials.":
+    "Les identifiants ne doivent contenir ni CR, LF, NUL ni séquences Unicode mal formées.",
+  "Basic usernames require at least 8 characters and cannot contain a colon (:).":
+    "Les noms d’utilisateur Basic nécessitent au moins 8 caractères et ne peuvent pas contenir de deux-points (:).",
   "Secret stored": "Secret conservé",
   "No secret stored": "Aucun secret conservé",
   "Username stored": "Nom d’utilisateur conservé",
@@ -66,8 +72,8 @@ export const managedConnectionFrench: Record<string, string> = {
   "Output field mappings": "Correspondances des champs de sortie",
   "Field name": "Nom du champ",
   "Mapped value": "Valeur associée",
-  "{0} field {1}": "{0} : champ {1}",
-  "{0} value {1}": "{0} : valeur {1}",
+  "Field name — {0}, row {1}": "Nom du champ — {0}, ligne {1}",
+  "Mapped value — {0}, row {1}": "Valeur associée — {0}, ligne {1}",
   "Remove {0} field {1}": "Supprimer {0} : champ {1}",
   "Add {0} field": "Ajouter un champ : {0}",
   "Field mappings require unique, non-empty names and input values, with at most 32 fields per mapping.":
@@ -78,12 +84,14 @@ export const managedConnectionFrench: Record<string, string> = {
     "La liaison enregistrée a changé. Vos modifications sont conservées. Abandonnez-les et rechargez avant de réenregistrer.",
   "Save this action in the flow draft before configuring its connection.":
     "Enregistrez cette action dans le brouillon du flux avant de configurer sa connexion.",
-  "Save this action contract version before configuring its connection.":
-    "Enregistrez cette version du contrat de l’action avant de configurer sa connexion.",
+  "This action ID and contract version already have different content. Create and save a new contract version before configuring its connection.":
+    "Cet ID d’action et cette version du contrat correspondent déjà à un contenu différent. Créez et enregistrez une nouvelle version du contrat avant de configurer sa connexion.",
   "Provide the credentials required by this authentication method.":
     "Fournissez les identifiants requis par cette méthode d’authentification.",
-  "Check the connection settings and field mappings.":
-    "Vérifiez les paramètres de connexion et les correspondances des champs.",
+  "Remove credentials from connection settings and field mappings. Enter credentials only in the write-only Replacement secret and Replacement username fields.":
+    "Retirez les identifiants des paramètres de connexion et des correspondances de champs. Saisissez les identifiants uniquement dans les champs en écriture seule Secret de remplacement et Nom d’utilisateur de remplacement.",
+  "Check the connection settings, field mappings and credentials. Replace any stored credentials that do not meet the requirements.":
+    "Vérifiez les paramètres de connexion, les correspondances des champs et les identifiants. Remplacez les identifiants enregistrés qui ne respectent pas les exigences.",
   "The connection revision limit has been reached. Contact your operator.":
     "La limite de révisions de connexion est atteinte. Contactez votre opérateur.",
 };

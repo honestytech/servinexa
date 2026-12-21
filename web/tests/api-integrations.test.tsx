@@ -183,6 +183,60 @@ it("shows managed-only apps without the HTTP empty state, counts exact contract 
   expect(node.inputs).toEqual({ invitation_code: "invite_code" });
 });
 
+it.each(["http", "managed"])("keeps colliding %s action names distinct and consistent in search, headings and copy labels", (kind) => {
+  const action = kind === "http" ? mixed().capability : enrollment;
+  const change = vi.fn();
+  render(
+    <ApiIntegrations
+      document={{
+        ...rental,
+        capabilities: canonicalJson(
+          [{ ...action, id: "rent.tenant" }, { ...action, id: "rent_tenant" }],
+          false,
+        ),
+      }}
+      editable={false}
+      active
+      onChange={change}
+    />,
+  );
+  const library = within(screen.getByRole("radiogroup", { name: "API action" }));
+  expect(library.getByRole("radio", {
+    name: `Select API Rent tenant · 1 · Version ${action.contract_version}`,
+  })).toBeChecked();
+  expect(library.getByRole("radio", {
+    name: `Select API Rent tenant · 2 · Version ${action.contract_version}`,
+  })).toBeEnabled();
+  expect(screen.getByRole("heading", { name: "Rent tenant · 1" })).toBeVisible();
+  fireEvent.click(screen.getByLabelText("Technical details for Action ID: Rent tenant · 1"));
+  expect(screen.getByLabelText("Action ID")).toHaveValue("rent.tenant");
+  expect(screen.getByRole("button", { name: "Copy Action ID for Rent tenant · 1" })).toBeEnabled();
+  fireEvent.change(screen.getByLabelText("Search APIs"), {
+    target: { value: "Rent tenant · 2" },
+  });
+  expect(library.getAllByRole("radio")).toHaveLength(1);
+  fireEvent.click(library.getByRole("radio", {
+    name: `Select API Rent tenant · 2 · Version ${action.contract_version}`,
+  }));
+  expect(screen.getByRole("heading", { name: "Rent tenant · 2" })).toBeVisible();
+  const disclosure = screen.getByLabelText("Technical details for Action ID: Rent tenant · 2");
+  if (!disclosure.parentElement?.hasAttribute("open")) fireEvent.click(disclosure);
+  expect(screen.getByLabelText("Action ID")).toHaveValue("rent_tenant");
+  expect(screen.getByRole("button", { name: "Copy Action ID for Rent tenant · 2" })).toBeEnabled();
+  if (kind === "managed")
+    expect(screen.getByRole("button", { name: "Copy Operation ID for Rent tenant · 2" })).toBeEnabled();
+  fireEvent.change(screen.getByLabelText("Search APIs"), {
+    target: { value: "rent_tenant" },
+  });
+  expect(library.getAllByRole("radio")).toHaveLength(1);
+  expect(screen.getByRole("heading", { name: "Rent tenant · 2" })).toBeVisible();
+  fireEvent.change(screen.getByLabelText("Search APIs"), {
+    target: { value: "Rent tenant" },
+  });
+  expect(library.getAllByRole("radio")).toHaveLength(2);
+  expect(change).not.toHaveBeenCalled();
+});
+
 it("keeps managed contracts inspectable with read-only permissions and blocks existing HTTP edits", () => {
   const fixture = mixed(),
     change = vi.fn();

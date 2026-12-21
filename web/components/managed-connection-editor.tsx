@@ -41,11 +41,13 @@ const errors: Record<string, string> = {
   MANAGED_CONNECTION_CAPABILITY_NOT_SAVED:
     "Save this action in the flow draft before configuring its connection.",
   MANAGED_CONNECTION_VERSION_REQUIRED:
-    "Save this action contract version before configuring its connection.",
+    "This action ID and contract version already have different content. Create and save a new contract version before configuring its connection.",
   MANAGED_CONNECTION_CREDENTIAL_REQUIRED:
     "Provide the credentials required by this authentication method.",
+  SECRET_PAYLOAD:
+    "Remove credentials from connection settings and field mappings. Enter credentials only in the write-only Replacement secret and Replacement username fields.",
   INVALID_MANAGED_CONNECTION:
-    "Check the connection settings and field mappings.",
+    "Check the connection settings, field mappings and credentials. Replace any stored credentials that do not meet the requirements.",
   MANAGED_CONNECTION_HISTORY_LIMIT:
     "The connection revision limit has been reached. Contact your operator.",
 };
@@ -232,6 +234,20 @@ export default function ManagedConnectionEditor({
             onSubmit={async (event) => {
               event.preventDefault();
               if (!canEdit || pending || saving.current || !dirty) return;
+              if (secret && secret.length < 8) {
+                setError("Replacement secrets require at least 8 characters.");
+                return;
+              }
+              if (
+                settings.auth_type === "basic" &&
+                username &&
+                (username.length < 8 || username.includes(":"))
+              ) {
+                setError(
+                  "Basic usernames require at least 8 characters and cannot contain a colon (:).",
+                );
+                return;
+              }
               const invalid = mappingKeys.some((key) => {
                 const names = rows[key].map(([name]) => name);
                 return (
@@ -387,12 +403,12 @@ export default function ManagedConnectionEditor({
                     aria-label={t("Authentication")}
                     value={settings.auth_type}
                     onChange={(event) => {
-                      change(
-                        "auth_type",
-                        event.target
-                          .value as ManagedConnectionSettings["auth_type"],
-                      );
+                      const authType = event.target
+                        .value as ManagedConnectionSettings["auth_type"];
+                      change("auth_type", authType);
                       change("auth_location", "header");
+                      if (authType !== "header" && authType !== "api_key")
+                        change("auth_header", "Authorization");
                       setSecret("");
                       setUsername("");
                     }}
@@ -423,6 +439,7 @@ export default function ManagedConnectionEditor({
                     <Input
                       type="password"
                       autoComplete="new-password"
+                      minLength={8}
                       value={secret}
                       onChange={(event) => {
                         setSecret(event.target.value);
@@ -437,6 +454,8 @@ export default function ManagedConnectionEditor({
                     <Input
                       type="password"
                       autoComplete="new-password"
+                      minLength={8}
+                      pattern="[^:]*"
                       value={username}
                       onChange={(event) => {
                         setUsername(event.target.value);
@@ -450,9 +469,20 @@ export default function ManagedConnectionEditor({
                 <div className="managed-connection-credentials">
                   <p className="managed-connection-note">
                     {t(
-                      "Credentials are write-only. Leave blank to retain existing credentials; values are never returned.",
+                      "Credentials are write-only and never returned. Blank fields retain supported stored credentials only; replace rejected values.",
                     )}
                   </p>
+                  <p className="managed-connection-note">
+                    {t("Replacement secrets require at least 8 characters.")}{" "}
+                    {t("Do not include CR, LF, NUL or malformed Unicode in credentials.")}
+                  </p>
+                  {settings.auth_type === "basic" && (
+                    <p className="managed-connection-note">
+                      {t(
+                        "Basic usernames require at least 8 characters and cannot contain a colon (:).",
+                      )}
+                    </p>
+                  )}
                   <p className="managed-connection-note">
                     {t(
                       view.credentials.secret

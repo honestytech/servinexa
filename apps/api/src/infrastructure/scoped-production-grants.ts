@@ -20,6 +20,7 @@ import { ControlRejected } from "../application/control-policy.js";
 import { productionTransactionError } from "./production-transaction.js";
 import { lockProductionWorkspaceSchema, provisionProductionWorkspaceIndexes, verifyProductionWorkspaceIndexes } from "./scoped-production-indexes.js";
 import { provisionMetaWorkflowInputAuthority, verifyMetaWorkflowInputAuthority } from "./meta-workflow-schema.js";
+import { provisionManagedConnectionReads } from "./managed-connection-read-schema.js";
 export { ProductionTransactionRetryRequired as ScopedProductionGrantRetryRequired } from "./production-transaction.js";
 
 const migration = () =>
@@ -343,6 +344,10 @@ export async function provisionScopedProductionGrantSchema(
       );
     }
     for (const extension of extensions()) {
+      if (extension.table === "servinexa_managed_connection_reads_metadata") {
+        await provisionManagedConnectionReads(client);
+        continue;
+      }
       const marker = (
         await client.query("SELECT to_regclass($1) marker", [extension.table])
       ).rows[0].marker;

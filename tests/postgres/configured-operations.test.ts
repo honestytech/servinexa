@@ -35,6 +35,9 @@ import { CONTROL_TOKENS } from "../control/fixture-data.js";
 import { PrivateJournalValues } from "../../apps/api/src/infrastructure/private-invocation-journal.js";
 import { retainedJournalFallback } from "../../apps/api/src/infrastructure/non-retaining-journal.js";
 import { PostgresSandboxHttpStore } from "../../apps/api/src/infrastructure/sandbox-http-store.js";
+import {
+  capabilityContractMetadata,
+} from "../../apps/api/src/infrastructure/managed-connection-read-schema.js";
 
 const cleanup: (() => Promise<unknown>)[] = [];
 afterEach(async () => {
@@ -186,6 +189,7 @@ it("reads bounded exact managed history without write locks and keeps HTTP picke
     capability_digest: digest(capability), environment: "sandbox", expected_revision: 0,
     registered_revision: null, configuration,
   });
+
   const original = (await system.control.options.repository.managedRevision!(
     actor.tenant_id!, app.id, (await service.get(actor, app.id, capability.id, capability.contract_version, digest(capability))).history[0]!.id,
   ))!;
@@ -193,14 +197,17 @@ it("reads bounded exact managed history without write locks and keeps HTTP picke
     const record = {...original, id: randomBytes(16).toString("hex"), revision};
     await system.pool.query("INSERT INTO connect_integrations(id,application_id,document) VALUES($1,$2,$3)",
       [record.id, app.id, JSON.stringify(record)]);
+    await system.pool.query(
+      "INSERT INTO studio_capability_contracts SELECT * FROM json_populate_recordset(NULL::studio_capability_contracts,$1::json)",
+      [JSON.stringify(capabilityContractMetadata(app.id, "integrations", record))],
+    );
   }
-  await system.pool.query("ANALYZE connect_integrations");
+  await system.pool.query("ANALYZE studio_capability_contracts");
   const plan = await system.pool.query(
-    `EXPLAIN (FORMAT JSON) SELECT document FROM connect_integrations
-     WHERE application_id=$1 AND document::jsonb->>'mode'='managed'
-       AND (document::jsonb->>'capability')::jsonb->>'id'=$2
-       AND (document::jsonb->>'capability')::jsonb->>'contract_version'=$3
-     ORDER BY (document::jsonb->>'revision')::integer DESC,id DESC LIMIT 10`,
+    `EXPLAIN (FORMAT JSON) SELECT source_id FROM studio_capability_contracts
+     WHERE application_id=$1 AND source_kind='managed'
+       AND capability_id=$2 AND contract_version=$3
+     ORDER BY revision DESC,source_id DESC LIMIT 10`,
     [app.id, capability.id, capability.contract_version],
   );
   expect(JSON.stringify(plan.rows)).toContain("connect_managed_contract_revisions");
@@ -251,6 +258,10 @@ it("reads bounded exact managed history without write locks and keeps HTTP picke
   };
   await system.pool.query("INSERT INTO connect_integrations(id,application_id,document) VALUES($1,$2,$3)",
     [oldConflict.id, app.id, JSON.stringify(oldConflict)]);
+  await system.pool.query(
+    "INSERT INTO studio_capability_contracts SELECT * FROM json_populate_recordset(NULL::studio_capability_contracts,$1::json)",
+    [JSON.stringify(capabilityContractMetadata(app.id, "integrations", oldConflict))],
+  );
   await expect(service.get(actor, app.id, capability.id, capability.contract_version, digest(capability)))
     .rejects.toMatchObject({status: 409, code: "MANAGED_CONNECTION_VERSION_REQUIRED"});
   await expect(service.get({...actor, tenant_id: "another"}, app.id, capability.id, capability.contract_version, digest(capability)))
@@ -645,6 +656,54 @@ it("integrates two independent providers using only protected configuration and 
     dispatched: true,
   });
   expect(fixture.counts).toEqual([1, 1]);
+});
+
+it("scopes private provider classification before registration instead of exposing other app/tenant secret matches", async () => {
+    const fixture = await setup();
+    const actor = await fixture.system.identity.verify(CONTROL_TOKENS.admin);
+    const first = fixture.configuration.connections[0]!, second = fixture.configuration.connections[1]!;
+    const capability = first.capabilities[0]!;
+    first.bindings[0]!.connector = parseConnector({...first.bindings[0]!.connector, base_url: "https://example.com"});
+    first.bindings[0]!.egress = {origin: "https://example.com", addresses: ["93.184.216.34"]};
+    const ownSecret = fixture.environment.SERVINEXA_OPERATION_SECRET_PROVIDER_0!;
+    const foreignSecret = fixture.environment.SERVINEXA_OPERATION_SECRET_PROVIDER_1!;
+    const registered = () => fixture.operations().connectionConfiguration!(
+      first.tenant_id, first.application_id, capability.id, capability.contract_version,
+    )!;
+    expect(registered().isCredential!(ownSecret)).toBe(true);
+    expect(registered().isCredential!(foreignSecret)).toBe(false);
+    const foreignApp = await fixture.system.control.createApplication({...actor, tenant_id: "other"}, "Other tenant scope", "");
+    const priorRevision = second.revision;
+    second.application_id = foreignApp.id;
+    second.tenant_id = "other";
+    second.revision = foreignApp.id + ".approved";
+    second.admission.tenant_id = "other";
+    second.admission.application_id = foreignApp.id;
+    second.bindings.forEach((binding) => {
+      binding.tenant_id = "other"; binding.integration_revision = second.revision;
+    });
+    fixture.configuration.secret_references.filter((reference) => reference.revision === priorRevision).forEach((reference) => {
+      reference.tenant = "other"; reference.revision = second.revision;
+    });
+    const operations = fixture.operations();
+    expect(registered().isCredential!(foreignSecret)).toBe(false);
+    const service = new ManagedConnections(fixture.system.control, new ManagedConnectionCredentials(fixture.system.key), operations.connectionConfiguration);
+    const change: ManagedConnectionChange = {
+      capability_digest: digest(capability), environment: "sandbox", expected_revision: 0,
+      registered_revision: first.revision,
+      configuration: {...registered().configuration, name: "Candidate " + foreignSecret},
+    };
+    const saved = await service.save(actor, first.application_id, capability.id, capability.contract_version, change);
+    expect(saved.revision).toBe(1);
+    change.expected_revision = saved.revision;
+    change.configuration.name = "Candidate " + ownSecret;
+    await expect(service.save(actor, first.application_id, capability.id, capability.contract_version, change))
+      .rejects.toMatchObject({code: "SECRET_PAYLOAD"});
+    fixture.environment.SERVINEXA_OPERATION_SECRET_PROVIDER_0 = "short";
+    expect(registered().isCredential!("short")).toBe(true);
+    expect(registered().isCredential!("embedded-short-value")).toBe(false);
+    expect(registered().isCredential!(foreignSecret)).toBe(false);
+    expect(fixture.counts).toEqual([0, 0]);
 });
 
 it.each(["embedded", "escaped", "numeric"] as const)(
