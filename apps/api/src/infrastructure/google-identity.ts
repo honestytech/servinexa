@@ -356,6 +356,10 @@ export class GoogleControlIdentity implements ControlVerifier {
   }
   isCredential(value: string) {
     if (opaque.test(value) || serviceTokenPattern.test(value)) return true;
+    if (/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(value) &&
+      !/^\d+\.\d+\.\d+(?:-[A-Za-z0-9-]+)?$/.test(value) &&
+      (!/^[a-z][a-z0-9_-]*\.[a-z][a-z0-9_-]*\.[a-z][a-z0-9_-]*$/.test(value) ||
+        value.split(".").some(part => part.length >= 20))) return true;
     try {
       const header = decodeProtectedHeader(value);
       return typeof header.alg === "string" && header.alg.trim().length > 0;

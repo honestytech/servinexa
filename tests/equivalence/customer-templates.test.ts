@@ -32,7 +32,10 @@ describe("customer-owned experience starters", () => {
         ...templates[0]!, definition: JSON.stringify(definition),
       }, new Uint8Array(32), classify)).not.toThrow();
     }
-    for (const value of [credential, `${header}..synthetic-signature`, `svx_session_${"a".repeat(43)}`]) {
+    const sendgrid = `SG.${"a".repeat(22)}.${"b".repeat(43)}`;
+    const discord = `${Buffer.from("123456789012345678").toString("base64url")}.abcdef.${"a".repeat(27)}`;
+    for (const value of [credential, `${header}..synthetic-signature`, `svx_session_${"a".repeat(43)}`,
+      sendgrid, discord, `public.value.${"a".repeat(32)}`]) {
       expect(classify(value)).toBe(true);
       const definition = parseExperience(parseJson(templates[0]!.definition));
       definition.name = value;

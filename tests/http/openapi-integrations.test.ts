@@ -383,6 +383,8 @@ it("accepts OpenAPI and semantic contract versions under the real Google credent
   expect(normalize(document).api_imports).toEqual(document.api_imports);
   for (const credential of [
     Buffer.from(JSON.stringify({alg: "RS256"})).toString("base64url") + ".e30.c3ln",
+    `SG.${"a".repeat(22)}.${"b".repeat(43)}`,
+    `${Buffer.from("123456789012345678").toString("base64url")}.abcdef.${"a".repeat(27)}`,
     "svx_session_" + "x".repeat(43),
   ]) {
     expect(() =>
