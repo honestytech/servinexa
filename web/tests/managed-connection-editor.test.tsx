@@ -638,6 +638,49 @@ it("explains that rejected stored credentials must be replaced while preserving 
   )).toBeVisible();
 });
 
+it.each(["none", "header", "bearer", "api_key", "basic"] as const)(
+  "shows only auth-specific %s credential character guidance in English and French",
+  async (authType) => {
+    fixture({
+      ...configured,
+      configuration: { ...configured.configuration!, auth_type: authType },
+    });
+    await screen.findByDisplayValue("Synthetic API");
+    const basic = "Basic credentials support well-formed UTF-8, including CR and LF; they are encoded before transport.";
+    const header = "Use printable ASCII or tab only; other control characters and non-ASCII characters are not supported.";
+    const basicHint = screen.queryByText(basic, { exact: false });
+    const headerHint = screen.queryByText(header, { exact: false });
+    if (authType === "basic") {
+      expect(basicHint).toBeVisible();
+      expect(headerHint).toBeNull();
+      expect(screen.getByText(
+        "Basic usernames require at least 8 characters and cannot contain a colon (:).",
+      )).toBeVisible();
+    } else {
+      expect(basicHint).toBeNull();
+      if (authType === "none") expect(headerHint).toBeNull();
+      else expect(headerHint).toBeVisible();
+    }
+    fireEvent.click(screen.getByText("French", { exact: true }));
+    const frenchBasic = screen.queryByText(
+      "Les identifiants Basic acceptent l’UTF-8 valide, y compris CR et LF ; ils sont encodés avant leur transmission.",
+      { exact: false },
+    );
+    const frenchHeader = screen.queryByText(
+      "Utilisez uniquement des caractères ASCII imprimables ou des tabulations ; les autres caractères de contrôle et les caractères non ASCII ne sont pas pris en charge.",
+      { exact: false },
+    );
+    if (authType === "basic") {
+      expect(frenchBasic).toBeVisible();
+      expect(frenchHeader).toBeNull();
+    } else {
+      expect(frenchBasic).toBeNull();
+      if (authType === "none") expect(frenchHeader).toBeNull();
+      else expect(frenchHeader).toBeVisible();
+    }
+  },
+);
+
 it("includes the visible field labels, mapping group and row in English and French accessible names", async () => {
   const test = fixture();
   await screen.findByDisplayValue("Synthetic API");

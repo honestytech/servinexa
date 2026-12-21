@@ -106,6 +106,19 @@ export function createApp(
     },
   });
   registerApiPaths(app);
+  const repository = control?.options?.repository;
+  if (repository?.verifySchema) {
+    const verify = () => repository.verifySchema!();
+    app.addHook("onReady", verify);
+    app.addHook("onRequest", async (request, reply) => {
+      if (request.routeOptions.url !== "/ready") return;
+      try {
+        await verify();
+      } catch {
+        return reply.code(503).send({ status: "unavailable" });
+      }
+    });
+  }
   if (local.httpAdmission) registerHttpAdmission(app, local.httpAdmission);
   app.setErrorHandler((error, _request, reply) => {
     if (error instanceof UssdFault)

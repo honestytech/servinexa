@@ -51,8 +51,10 @@ export const managedConnectionFrench: Record<string, string> = {
     "Les identifiants sont accessibles uniquement en écriture et ne sont jamais renvoyés. Les champs vides conservent uniquement les identifiants compatibles déjà enregistrés ; remplacez les valeurs rejetées.",
   "Replacement secrets require at least 8 characters.":
     "Les secrets de remplacement nécessitent au moins 8 caractères.",
-  "Do not include CR, LF, NUL or malformed Unicode in credentials.":
-    "Les identifiants ne doivent contenir ni CR, LF, NUL ni séquences Unicode mal formées.",
+  "Basic credentials support well-formed UTF-8, including CR and LF; they are encoded before transport.":
+    "Les identifiants Basic acceptent l’UTF-8 valide, y compris CR et LF ; ils sont encodés avant leur transmission.",
+  "Use printable ASCII or tab only; other control characters and non-ASCII characters are not supported.":
+    "Utilisez uniquement des caractères ASCII imprimables ou des tabulations ; les autres caractères de contrôle et les caractères non ASCII ne sont pas pris en charge.",
   "Basic usernames require at least 8 characters and cannot contain a colon (:).":
     "Les noms d’utilisateur Basic nécessitent au moins 8 caractères et ne peuvent pas contenir de deux-points (:).",
   "Secret stored": "Secret conservé",

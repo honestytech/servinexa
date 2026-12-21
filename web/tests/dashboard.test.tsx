@@ -386,18 +386,20 @@ describe("authenticated dashboard workflows", () => {
   it("confirms deletion of a selected saved draft without removing the working menu", async () => {
     const fetchMock = mockBackend();
     render(<Dashboard />); await signIn(); navigate("Menu Studio");
-    fireEvent.change(screen.getByRole("combobox", { name: "Select saved draft" }), { target: { value: "fixture-draft" } });
-    const title = (screen.getByRole("textbox", { name: "Title" }) as HTMLTextAreaElement).value;
-    fireEvent.click(screen.getByRole("button", { name: "Delete draft" }));
+    fireEvent.change(screen.getByLabelText("Select saved draft"), { target: { value: "fixture-draft" } });
+    const title = (screen.getByLabelText("Title") as HTMLTextAreaElement).value;
+    const draftControls = within(screen.getByRole("region", { name: "Draft management" }));
+    const deleteDraft = draftControls.getByRole("button", { name: "Delete draft" });
+    fireEvent.click(deleteDraft);
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
     expect(mutations(fetchMock)).toHaveLength(0);
-    fireEvent.click(screen.getByRole("button", { name: "Delete draft" }));
+    fireEvent.click(deleteDraft);
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Delete draft" }));
     await screen.findByText("Saved draft deleted. Your working configuration and published menu are unchanged.");
-    expect(screen.getByRole("textbox", { name: "Title" })).toHaveValue(title);
-    expect(screen.getByRole("textbox", { name: "Draft title" })).toHaveValue("Fixture saved draft");
-    expect(screen.getByRole("combobox", { name: "Select saved draft" })).toHaveValue("");
-    expect(screen.getByRole("button", { name: "Delete draft" })).toBeDisabled();
+    expect(screen.getByLabelText("Title")).toHaveValue(title);
+    expect(screen.getByLabelText("Draft title")).toHaveValue("Fixture saved draft");
+    expect(screen.getByLabelText("Select saved draft")).toHaveValue("");
+    expect(draftControls.getByRole("button", { name: "Delete draft" })).toBeDisabled();
     expect(mutations(fetchMock).map(([, init]) => init.method)).toEqual(["DELETE"]);
   });
   it("keeps the draft and dialog intact when deletion is rejected", async () => {

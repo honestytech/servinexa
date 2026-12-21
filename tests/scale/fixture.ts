@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { Pool, type PoolClient, type PoolConfig } from "pg";
+import { installManagedConnectionReads } from "../control/managed-connection-schema.ts";
 
 export const identifier = () => randomBytes(16).toString("hex");
 
@@ -84,6 +85,7 @@ export async function prepareSchema(pool: Pool) {
     ].map((migration) => `apps/api/migrations/${migration}.sql`),
   ];
   for (const file of files) await pool.query(readFileSync(file, "utf8"));
+  await installManagedConnectionReads(pool);
   await pool.query(
     "CREATE TABLE servinexa_billing_metadata(singleton boolean PRIMARY KEY CHECK(singleton),digest text NOT NULL)",
   );

@@ -132,6 +132,11 @@ export async function approvedManagedHttpOperations(
       capability,
       document.configuration,
       existing!.transport?.read_only === true,
+      {
+        connectorHeaderNames: [...Object.keys(existing!.connector.headers), ...Object.keys(existing!.connector.header_secrets)],
+        contextHeaderNames: Object.keys(existing!.context_headers ?? {}),
+        ...(existing!.request_proof ? {requestProofHeader: existing!.request_proof.header} : {}),
+      },
     );
     // Pins, approval, proofs, context injection and result contracts stay operator-owned.
     if (new URL(settings.base_url).origin !== existing!.egress.origin) fail();

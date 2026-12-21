@@ -1,5 +1,6 @@
 import { createDecipheriv, createHash, hkdfSync, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { installManagedConnectionReads } from "../control/managed-connection-schema.js";
 import type { Pool } from "pg";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { canonicalJson, parseJson } from "@servinexa/contracts";
@@ -41,6 +42,7 @@ describe("owned PostgreSQL non-retaining native transport snapshots", () => {
       "demo/0000_baseline.sql", "0001_control_plane.sql", "0002_canonical_ussd.sql",
       "0003_omnichannel.sql", "providers/0001_onboarding.sql",
     ]) await pool.query(readFileSync("apps/api/migrations/" + file, "utf8"));
+    await installManagedConnectionReads(pool);
     await provisionNativeWhatsAppSchema(pool, "native-twilio-whatsapp-additive-v1");
     await provisionMetaWebhookSchema(pool, key, "meta-webhook-ingress-additive-v1");
     await provisionMetaWorkflowSchema(pool, key, "meta-studio-workflow-additive-v1");

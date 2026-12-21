@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { fireEvent, screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import type { ControlClient } from "@servinexa/api-client";
 import {
@@ -426,6 +426,56 @@ it("opens existing mock settings only on demand and resets them when app/environ
   ).toBeNull();
   expect(configureMock).not.toHaveBeenCalled();
   expect(request).not.toHaveBeenCalled();
+});
+
+it("keeps unsaved managed mock fields mounted while their settings are hidden without saving or executing", async () => {
+  const source = JSON.parse(readFileSync("../demos/service-request.mock.json", "utf8"));
+  const templates = vi.fn(async () => ({ items: [] }));
+  const configureMock = vi.fn(), execute = vi.fn(), change = vi.fn();
+  const client = {
+    templates,
+    configureMock,
+    execute,
+    managedConnection: vi.fn(async () => ({
+      configuration: null, active_configuration: null,
+      credentials: { secret: false, username: false },
+      editable: false, revision: 0, history: [],
+    })),
+  } as unknown as ControlClient;
+  render(
+    <ApiIntegrations
+      document={{
+        definition: JSON.stringify(source.experience),
+        capabilities: canonicalJson(source.capabilities, false),
+        canvas: { positions: {}, names: {} },
+      }}
+      editable
+      active
+      client={client}
+      appId={"a".repeat(32)}
+      environment="sandbox"
+      onChange={change}
+    />,
+  );
+  expect(templates).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText("Technical details", { exact: true }));
+  fireEvent.click(screen.getByRole("button", { name: "Mock response settings" }));
+  await act(async () => {});
+  fireEvent.click(screen.getByText("Mock response", { exact: true }));
+  const field = screen.getByLabelText("Mock output demo.submit: reference");
+  fireEvent.change(field, { target: { value: "UNSAVED-001" } });
+  fireEvent.click(screen.getByRole("button", { name: "Hide mock response settings" }));
+  expect(field).toBeInTheDocument();
+  expect(field).not.toBeVisible();
+  expect(screen.queryByRole("button", { name: "Save mock response" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Mock response settings" }));
+  expect(screen.getByLabelText("Mock output demo.submit: reference")).toBe(field);
+  expect(field).toBeVisible();
+  expect(field).toHaveValue("UNSAVED-001");
+  expect(templates).toHaveBeenCalledOnce();
+  expect(configureMock).not.toHaveBeenCalled();
+  expect(execute).not.toHaveBeenCalled();
+  expect(change).not.toHaveBeenCalled();
 });
 
 it("localizes managed controls and permission explanations without translating authored contracts", () => {

@@ -56,6 +56,7 @@ test("native USSD capability authors a persisted release candidate without expos
       { PostgresInvocationJournal },
       { localPlatform },
       { sharedJobAlertTemplate },
+      { provisionManagedConnectionReads },
     ] = await Promise.all(
       [
         "app",
@@ -68,8 +69,20 @@ test("native USSD capability authors a persisted release candidate without expos
         "infrastructure/postgres-journal",
         "infrastructure/local-platform",
         "infrastructure/legacy-studio",
+        "infrastructure/managed-connection-read-schema",
       ].map(load),
     );
+    const schemaClient = await pool.connect();
+    try {
+      await schemaClient.query("BEGIN");
+      await provisionManagedConnectionReads(schemaClient);
+      await schemaClient.query("COMMIT");
+    } catch (error) {
+      await schemaClient.query("ROLLBACK");
+      throw error;
+    } finally {
+      schemaClient.release();
+    }
     const key = randomBytes(32);
     const clock = () => Date.now() / 1000;
     const identity = new DevelopmentControlIdentity(

@@ -474,7 +474,11 @@ export default function ManagedConnectionEditor({
                   </p>
                   <p className="managed-connection-note">
                     {t("Replacement secrets require at least 8 characters.")}{" "}
-                    {t("Do not include CR, LF, NUL or malformed Unicode in credentials.")}
+                    {t(
+                      settings.auth_type === "basic"
+                        ? "Basic credentials support well-formed UTF-8, including CR and LF; they are encoded before transport."
+                        : "Use printable ASCII or tab only; other control characters and non-ASCII characters are not supported.",
+                    )}
                   </p>
                   {settings.auth_type === "basic" && (
                     <p className="managed-connection-note">

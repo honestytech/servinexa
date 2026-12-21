@@ -349,6 +349,14 @@ it.each([
     change.configuration.auth_header = "";
   },
   (change: ManagedConnectionChange) => {
+    change.configuration.auth_type = "header";
+    change.configuration.auth_header = "Accept-Encoding";
+  },
+  (change: ManagedConnectionChange) => {
+    change.configuration.auth_type = "header";
+    change.configuration.auth_header = "X-Servinexa-Invocation-Id";
+  },
+  (change: ManagedConnectionChange) => {
     change.configuration.base_url = "https://user:password@example.com";
   },
   (change: ManagedConnectionChange) => {
@@ -686,6 +694,23 @@ it("installs only an explicitly approved immutable revision and retains protecte
   expect(legacyCredentials.isCredential("customer-42", "owned", id)).toBe(false);
   expect(legacyCredentials.isCredential("u", "another", id)).toBe(false);
   selected.configuration = validDocument;
+  binding.context_headers = {"x-verified-subject": "subject"};
+  binding.request_proof = {
+    profile: "ed25519_request_jwt_v1", header: "x-request-proof",
+    private_key_reference: "CONNECTOR_PROOF", key_id: "owned", issuer: "owned",
+    audience: "https://example.com", claims: {},
+  };
+  for (const header of ["Accept-Encoding", "X-Servinexa-Invocation-Id", "X-Verified-Subject", "X-Request-Proof"]) {
+    const legacy = managedConnectionDocument({...selected, configuration: validDocument});
+    legacy.configuration.auth_type = "header";
+    legacy.configuration.auth_header = header;
+    selected.configuration = canonicalJson(legacy);
+    await expect(approvedManagedHttpOperations(s.control, configuration))
+      .rejects.toMatchObject({status: 422, code: "INVALID_MANAGED_CONNECTION"});
+  }
+  selected.configuration = validDocument;
+  delete binding.context_headers;
+  delete binding.request_proof;
   for (const [auth, slot, value] of [
     ["basic", "secret", "short"],
     ["basic", "username", "invalid:user"],

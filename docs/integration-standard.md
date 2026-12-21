@@ -57,12 +57,24 @@ backfill or historical scan. The persistent local runner invokes the same helper
 inside its existing initialization transaction. Managed revision history is
 excluded from HTTP connection picker pagination and Sandbox HTTP integration
 limits. These instructions do not authorize a live migration or deployment.
+The explicitly approved baseline provisioner also installs this additive schema
+before authored seed writes, without changing the historical baseline SQL or its
+immutable digest. Every PostgreSQL control-plane host verifies the exact `0012`
+marker and required projection at startup and when serving `/ready`, regardless
+of scoped Production activation settings. Startup/readiness never runs DDL or
+backfills. Legacy metadata-only draft/publication records without a capability
+collection contribute no contract authority; malformed authored collections
+abort provisioning and leave the readiness marker absent.
 
 Saved settings must satisfy the protected executor's method and mapping rules:
 header authentication only, request paths up to 1,024 characters, at most
 32 entries per mapping, and mappings for every required contract field.
 An empty output JSON pointer selects the whole response; input mapping values
 must remain non-empty.
+Authentication headers must also satisfy the executor's shared ownership policy:
+`Accept-Encoding`, `X-Servinexa-Invocation-Id`, and headers reserved by the
+registered verified-context or request-proof configuration cannot be reassigned.
+Names are matched case-insensitively at save and explicit activation.
 
 Credential replacements are write-only, encrypted with tenant/application/
 environment/revision/slot scope and an independently domain-separated durable

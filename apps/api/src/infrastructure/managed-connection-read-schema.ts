@@ -25,11 +25,13 @@ export function capabilityContractMetadata(
             ),
           ]
         : []
-      : (
-          parseJson(
-            (record as StudioDraft | StudioVersion).capabilities,
-          ) as unknown[]
-        ).map(parseCapability);
+      : (record as StudioDraft | StudioVersion).capabilities === undefined
+        ? []
+        : (
+            parseJson(
+              (record as StudioDraft | StudioVersion).capabilities,
+            ) as unknown[]
+          ).map(parseCapability);
   return capabilities.map((capability) => ({
     application_id: application,
     source_kind:
@@ -42,6 +44,27 @@ export function capabilityContractMetadata(
     revision:
       kind === "integrations" ? (record as ConnectIntegration).revision : 0,
   }));
+}
+
+export async function verifyManagedConnectionReads(
+  client: Pick<PoolClient, "query">,
+) {
+  const source = readFileSync(
+    new URL(
+      "../../migrations/scoped-production/0012_managed_connection_reads.sql",
+      import.meta.url,
+    ),
+    "utf8",
+  );
+  const expected = createHash("sha256").update(source).digest("hex");
+  const metadata = await client.query(
+    "SELECT digest FROM servinexa_managed_connection_reads_metadata",
+  );
+  if (metadata.rows.length !== 1 || metadata.rows[0].digest !== expected)
+    throw new Error("Managed connection read schema mismatch");
+  await client.query(
+    "SELECT application_id,source_kind,source_id,capability_id,contract_version,capability_digest,capability,revision FROM studio_capability_contracts LIMIT 0",
+  );
 }
 
 /** Explicit provisioning only. The caller owns the transaction and rollback. */

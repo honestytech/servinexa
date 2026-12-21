@@ -38,6 +38,7 @@ import {
   type HttpExecutor,
 } from "../application/execution.js";
 import { ExecutionRejected } from "../application/authorization.js";
+import { validateProtectedHttpHeaderOwnership } from "../application/protected-http-headers.js";
 import {
   assertPrivateTransport,
   ApprovedCustomerNetwork,
@@ -262,12 +263,7 @@ function integration(
           "transfer-encoding",
           "idempotency-key",
           "x-servinexa-invocation-id",
-        ].includes(name) ||
-        [
-          ...Object.keys(value.connector.headers),
-          ...Object.keys(value.connector.header_secrets),
-          value.connector.auth_header,
-        ].some((header) => header.toLowerCase() === name),
+        ].includes(name),
     )
   )
     reject();
@@ -295,16 +291,7 @@ function integration(
       source.request_proof,
       value.egress.origin,
     );
-    if (
-      !value.generic_operation ||
-      [
-        ...Object.keys(value.connector.headers),
-        ...Object.keys(value.connector.header_secrets),
-        ...Object.keys(value.context_headers),
-        value.connector.auth_header,
-      ].some((name) => name.toLowerCase() === value.request_proof!.header)
-    )
-      reject();
+    if (!value.generic_operation) reject();
   }
   value.success_statuses = [...new Set(value.success_statuses)];
   value.definitive_failure_statuses = [
@@ -317,18 +304,15 @@ function integration(
     )
   )
     reject();
-  if (
+  validateProtectedHttpHeaderOwnership(
     [
       ...Object.keys(value.connector.headers),
       ...Object.keys(value.connector.header_secrets),
       value.connector.auth_header,
-    ].some((name) =>
-      ["x-servinexa-invocation-id", "accept-encoding"].includes(
-        name.toLowerCase(),
-      ),
-    )
-  )
-    reject();
+    ],
+    Object.keys(value.context_headers),
+    value.request_proof?.header,
+  );
   if (
     !value.success_contract ||
     [...value.success_contract].length > 2048 ||

@@ -16,10 +16,56 @@ import { provisionManagedConnectionReads } from "../../apps/api/src/infrastructu
 import { installManagedConnectionReads } from "../control/managed-connection-schema.js";
 import { controlSystem } from "../control/support.js";
 import { CONTROL_TOKENS } from "../control/fixture-data.js";
+import { createApp } from "../../apps/api/src/app.js";
 
 const cleanup: (() => Promise<void>)[] = [];
 afterEach(async () => {
   for (const close of cleanup.splice(0)) await close();
+});
+
+it("provisions sparse legacy metadata without granting contract authority and checks every repository host's startup/readiness", async () => {
+  const system = await controlSystem({ managedReadSchema: false });
+  cleanup.push(async () => {
+    await system.app.close();
+    await system.pool.end();
+  });
+  await expect(system.app.ready()).rejects.toThrow("servinexa_managed_connection_reads_metadata");
+  const actor = await system.identity.verify(CONTROL_TOKENS.admin);
+  const app = await system.control.createApplication(actor, "Legacy metadata", "");
+  const original = '{"immutable":"legacy metadata without authored contracts"}';
+  await system.pool.query("INSERT INTO studio_drafts VALUES('legacy-draft',$1,'{}')", [app.id]);
+  await system.pool.query("INSERT INTO studio_versions VALUES('legacy-version',$1,$2,1,'legacy-draft')", [app.id, original]);
+  await installManagedConnectionReads(system.pool);
+  expect((await system.pool.query("SELECT * FROM studio_capability_contracts")).rows).toEqual([]);
+  expect((await system.pool.query("SELECT document FROM studio_versions WHERE id='legacy-version'")).rows[0].document).toBe(original);
+  const host = createApp(system.control);
+  cleanup.unshift(() => host.close());
+  host.get("/ready", async () => ({status: "ok"}));
+  expect((await host.inject("/ready")).statusCode).toBe(200);
+  await system.pool.query("ALTER TABLE servinexa_managed_connection_reads_metadata RENAME TO owned_retained_read_marker");
+  expect((await host.inject("/ready")).statusCode).toBe(503);
+  await system.pool.query("CREATE TABLE servinexa_managed_connection_reads_metadata(digest text)");
+  await system.pool.query("INSERT INTO servinexa_managed_connection_reads_metadata VALUES($1)", ["0".repeat(64)]);
+  expect((await host.inject("/ready")).statusCode).toBe(503);
+  await expect(installManagedConnectionReads(system.pool)).rejects.toThrow("schema mismatch");
+  await system.pool.query("DROP TABLE servinexa_managed_connection_reads_metadata");
+  await system.pool.query("ALTER TABLE owned_retained_read_marker RENAME TO servinexa_managed_connection_reads_metadata");
+  expect((await host.inject("/ready")).statusCode).toBe(200);
+});
+
+it("rolls back explicit backfill on malformed authored capabilities without manufacturing readiness", async () => {
+  const system = await controlSystem({ managedReadSchema: false });
+  cleanup.push(async () => {
+    await system.app.close();
+    await system.pool.end();
+  });
+  const actor = await system.identity.verify(CONTROL_TOKENS.admin);
+  const app = await system.control.createApplication(actor, "Malformed legacy content", "");
+  const original = JSON.stringify({id: "legacy-draft", capabilities: '{"invalid":"not a capability collection"}'});
+  await system.pool.query("INSERT INTO studio_drafts VALUES('legacy-draft',$1,$2)", [app.id, original]);
+  await expect(installManagedConnectionReads(system.pool)).rejects.toThrow();
+  expect((await system.pool.query("SELECT to_regclass('servinexa_managed_connection_reads_metadata') AS name")).rows[0].name).toBeNull();
+  expect((await system.pool.query("SELECT document FROM studio_drafts WHERE id='legacy-draft'")).rows[0].document).toBe(original);
 });
 
 it("backfills lossless legacy contracts before readiness without rewriting NUL or large-number content", async () => {

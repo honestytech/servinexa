@@ -64,6 +64,7 @@ export interface Workspace {
   audit: StudioAudit[];
 }
 export interface ControlRepository {
+  verifySchema?(): Promise<void>;
   managedConnection?(
     tenant: string, appId: string, capability: string, version: string, expectedDigest: string,
   ): Promise<ManagedConnectionWorkspace>;

@@ -27,7 +27,7 @@ import {
   workspaceBytes,
 } from "../application/sandbox-limits.js";
 import { lockSandboxCounter, saveSandboxCounter } from "./sandbox-usage.js";
-import { capabilityContractMetadata } from "./managed-connection-read-schema.js";
+import { capabilityContractMetadata, verifyManagedConnectionReads } from "./managed-connection-read-schema.js";
 
 const tables = {
   drafts: schema.studioDrafts,
@@ -41,14 +41,19 @@ const decode = <T>(document: string): T => JSON.parse(document) as T;
 export class PostgresControlRepository implements ControlRepository {
   readonly #db;
   readonly #sandbox;
+  readonly #pool;
   constructor(
     pool: Pool,
     sandbox?: { limits: SandboxLimits; clock: () => number },
   ) {
+    this.#pool = pool;
     this.#db = drizzle(pool, { schema, logger: false });
     this.#sandbox = sandbox
       ? { ...sandbox, limits: validateSandboxLimits(sandbox.limits) }
       : undefined;
+  }
+  verifySchema() {
+    return verifyManagedConnectionReads(this.#pool);
   }
   async sandboxUsage(tenant: string): Promise<SandboxUsage | null> {
     const policy = this.#sandbox;

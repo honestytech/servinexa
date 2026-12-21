@@ -101,6 +101,7 @@ export default function ManagedApiAction({
 }) {
   const { t } = useLocale();
   const [mocksOpen, setMocksOpen] = useState(false);
+  const [mocksVisited, setMocksVisited] = useState(false);
   if (capability.execution.kind !== "generic_operation") return null;
   return (
     <section
@@ -165,24 +166,32 @@ export default function ManagedApiAction({
         </details>
         {client && appId && (
           <>
-            <Button type="button" onClick={() => setMocksOpen(!mocksOpen)}>
+            <Button
+              type="button"
+              onClick={() => {
+                setMocksVisited(true);
+                setMocksOpen(!mocksOpen);
+              }}
+            >
               {t(
                 mocksOpen
                   ? "Hide mock response settings"
                   : "Mock response settings",
               )}
             </Button>
-            {mocksOpen && (
-              <RuntimePhone
-                key={`${appId}:${capability.id}:${capability.contract_version}`}
-                client={client}
-                appId={appId}
-                document={document}
-                editable={editable}
-                variant="settings"
-                mockCapabilities={canonicalJson([capability], false)}
-                allowRandomMocks={environment === "sandbox"}
-              />
+            {mocksVisited && (
+              <div hidden={!mocksOpen}>
+                <RuntimePhone
+                  key={`${appId}:${capability.id}:${capability.contract_version}`}
+                  client={client}
+                  appId={appId}
+                  document={document}
+                  editable={editable}
+                  variant="settings"
+                  mockCapabilities={canonicalJson([capability], false)}
+                  allowRandomMocks={environment === "sandbox"}
+                />
+              </div>
             )}
           </>
         )}

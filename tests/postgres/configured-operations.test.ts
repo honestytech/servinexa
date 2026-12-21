@@ -658,6 +658,33 @@ it("integrates two independent providers using only protected configuration and 
   expect(fixture.counts).toEqual([1, 1]);
 });
 
+it("rejects managed authentication collisions with executor-owned, verified-context and proof headers before saving", async () => {
+  const fixture = await setup(true);
+  const actor = await fixture.system.identity.verify(CONTROL_TOKENS.admin);
+  const connection = fixture.configuration.connections[0]!;
+  const capability = connection.capabilities[0]!;
+  const binding = connection.bindings[0]!;
+  binding.connector = parseConnector({...binding.connector, base_url: "https://example.com"});
+  binding.egress = {origin: "https://example.com", addresses: ["93.184.216.34"]};
+  binding.request_proof!.audience = binding.egress.origin;
+  const operations = fixture.operations();
+  const registration = operations.connectionConfiguration!(connection.tenant_id, connection.application_id, capability.id, capability.contract_version)!;
+  const service = new ManagedConnections(fixture.system.control, new ManagedConnectionCredentials(fixture.system.key), operations.connectionConfiguration);
+  const change: ManagedConnectionChange = {
+    capability_digest: digest(capability), environment: "sandbox", expected_revision: 0,
+    registered_revision: connection.revision,
+    configuration: {...registration.configuration, name: "Owned candidate", auth_type: "header"},
+  };
+  for (const header of ["Accept-Encoding", "X-Servinexa-Invocation-Id", "X-VeRiFiEd-Subject", "X-Request-Proof"]) {
+    change.configuration.auth_header = header;
+    await expect(service.save(actor, connection.application_id, capability.id, capability.contract_version, change))
+      .rejects.toMatchObject({status: 422, code: "INVALID_MANAGED_CONNECTION"});
+  }
+  change.configuration.auth_header = "X-Provider-Auth";
+  expect((await service.save(actor, connection.application_id, capability.id, capability.contract_version, change)).revision).toBe(1);
+  expect(fixture.counts).toEqual([0, 0]);
+});
+
 it("scopes private provider classification before registration instead of exposing other app/tenant secret matches", async () => {
     const fixture = await setup();
     const actor = await fixture.system.identity.verify(CONTROL_TOKENS.admin);

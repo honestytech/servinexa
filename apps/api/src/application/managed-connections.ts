@@ -24,6 +24,10 @@ import {
 } from "./control-plane.js";
 import { requireRole } from "./control-policy.js";
 import { assertPublicContent } from "./public-content.js";
+import {
+  validateProtectedHttpHeaderOwnership,
+  type ProtectedHttpHeaderPolicy,
+} from "./protected-http-headers.js";
 
 type Slot = "secret" | "username";
 export type ManagedConnectionWorkspace = Pick<
@@ -51,6 +55,7 @@ export interface ManagedConnectionRegistration {
   credentials: Partial<Record<Slot, { reference: string; revision: string }>>;
   tenant_revision_id?: string;
   read_only_post?: boolean;
+  header_policy?: ProtectedHttpHeaderPolicy;
   resolveCredential?(reference: string): string | Promise<string>;
   isCredential?(value: string): boolean;
 }
@@ -110,6 +115,7 @@ export function validateManagedConnection(
   capability: CapabilityVersion,
   source: ManagedConnectionSettings,
   readOnlyPost = false,
+  headerPolicy: ProtectedHttpHeaderPolicy = {},
 ): ManagedConnectionSettings {
   if (
     !source ||
@@ -193,6 +199,11 @@ export function validateManagedConnection(
         source.auth_type === "basic" ? "CONNECTOR_MANAGED_USERNAME" : null,
       timeout_seconds: source.timeout_seconds,
     });
+    validateProtectedHttpHeaderOwnership(
+      [connector.auth_header, ...(headerPolicy.connectorHeaderNames ?? [])],
+      headerPolicy.contextHeaderNames,
+      headerPolicy.requestProofHeader,
+    );
   } catch {
     return invalid();
   }
@@ -431,6 +442,7 @@ export class ManagedConnections {
           capability,
           change.configuration,
           registration?.read_only_post,
+          registration?.header_policy,
         );
         const storedCredentials = records.flatMap((record) =>
           Object.entries(managedConnectionDocument(record).credentials).flatMap(
