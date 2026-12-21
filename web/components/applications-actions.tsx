@@ -16,7 +16,7 @@ export default function ApplicationsActions({
   active: boolean;
   environment: "sandbox" | "production";
   apiActions: ReactNode | ((visible: boolean) => ReactNode);
-  channels?: ReactNode;
+  channels?: ReactNode | ((visible: boolean) => ReactNode);
   status: ReactNode;
 }) {
   const { t } = useLocale();
@@ -30,11 +30,6 @@ export default function ApplicationsActions({
       hidden={!active}
       aria-label={t("Connections")}
     >
-      <p className={styles.introduction}>
-        {t(
-          "Manage API actions and messaging channels. Saving never publishes.",
-        )}
-      </p>
       {status}
       {channels && (
         <TabList
@@ -85,7 +80,11 @@ export default function ApplicationsActions({
           className={`${styles.content} ${styles.channels}`}
           tabIndex={0}
         >
-          {active ? channels : null}
+          {typeof channels === "function"
+            ? channels(active && section === "channels")
+            : active
+              ? channels
+              : null}
         </div>
       )}
     </section>

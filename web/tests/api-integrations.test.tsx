@@ -83,10 +83,9 @@ it("lists mixed HTTP and managed actions with versions, descriptions and search 
     name: "Managed action details",
   });
   expect(
-    within(screen.getByRole("region", { name: "Selected API" })).getByText(
-      enrollment.description || "No description provided.",
-    ),
+    within(library).getByText("Authored rental action description"),
   ).toBeVisible();
+  expect(screen.queryByText("No description provided.")).toBeNull();
   expect(within(details).getByText("Operation version 1.0")).not.toBeVisible();
   expect(
     screen.getByRole("heading", { name: "Rent tenant enroll" }),
@@ -244,6 +243,10 @@ it("opens existing mock settings only on demand and resets them when app/environ
     <ApiIntegrations {...props} appId={"a".repeat(32)} environment="sandbox" />,
   );
   expect(templates).not.toHaveBeenCalled();
+  expect(
+    screen.getByRole("button", { name: "Mock response settings" }),
+  ).not.toBeVisible();
+  fireEvent.click(screen.getByText("Technical details", { exact: true }));
   fireEvent.click(
     screen.getByRole("button", { name: "Mock response settings" }),
   );

@@ -2573,7 +2573,7 @@ export default function Dashboard({
               key={"connections." + application.id}
               active={page === "integrations"}
               environment={environment}
-              apiActions={(paymentSurfaceVisible) =>
+              apiActions={
                 api instanceof ControlWorkspace && experience ? (
                   <section className="api-studio-surface">
                     <ApiIntegrations
@@ -2606,15 +2606,6 @@ export default function Dashboard({
                         />
                       }
                     />
-                    {environment === "sandbox" && (
-                      <Payments
-                        client={api.control}
-                        onActivityChange={setPaymentActivity}
-                        appId={application.id}
-                        admin={identity?.role === "admin" && editable && !busy}
-                        active={paymentSurfaceVisible}
-                      />
-                    )}
                   </section>
                 ) : api instanceof ControlWorkspace ? null : (
                   <IntegrationsEditor
@@ -2666,37 +2657,52 @@ export default function Dashboard({
               channels={
                 api instanceof ControlWorkspace ? (
                   environment === "sandbox" ? (
-                    <>
-                      {experience && (
-                        <OperationTests
-                          key={"operations." + application.id}
-                          client={api.control}
-                          appId={application.id}
-                          document={experience}
-                          editable={editable && !busy}
-                        />
-                      )}
-                      <PhoneVerificationSettingsPanel
-                        key={"phone.verification." + application.id}
-                        client={api.control}
-                        appId={application.id}
-                        editable={publishable && !busy}
-                      />
-                      <Card as="section" className="card">
-                        <h2>{ui("Phone simulator")}</h2>
-                        <p>{ui(sandboxScope)}</p>
-                        <Button
-                          icon={<Smartphone />}
-                          disabled={!!busy}
-                          onClick={() => {
-                            setPage("studio");
-                            setSimulatorOpen(true);
-                          }}
-                        >
-                          {ui("Open phone simulator")}
-                        </Button>
-                      </Card>
-                    </>
+                    (paymentSurfaceVisible) => (
+                      <>
+                        {page === "integrations" && (
+                          <>
+                            {experience && (
+                              <OperationTests
+                                key={"operations." + application.id}
+                                client={api.control}
+                                appId={application.id}
+                                document={experience}
+                                editable={editable && !busy}
+                              />
+                            )}
+                            <PhoneVerificationSettingsPanel
+                              key={"phone.verification." + application.id}
+                              client={api.control}
+                              appId={application.id}
+                              editable={publishable && !busy}
+                            />
+                            <Card as="section" className="card">
+                              <h2>{ui("Phone simulator")}</h2>
+                              <p>{ui(sandboxScope)}</p>
+                              <Button
+                                icon={<Smartphone />}
+                                disabled={!!busy}
+                                onClick={() => {
+                                  setPage("studio");
+                                  setSimulatorOpen(true);
+                                }}
+                              >
+                                {ui("Open phone simulator")}
+                              </Button>
+                            </Card>
+                          </>
+                        )}
+                        {experience && (
+                          <Payments
+                            client={api.control}
+                            onActivityChange={setPaymentActivity}
+                            appId={application.id}
+                            admin={identity?.role === "admin" && editable && !busy}
+                            active={paymentSurfaceVisible}
+                          />
+                        )}
+                      </>
+                    )
                   ) : (
                     <>
                       {controlHistoryError && <MessageBar intent="error">

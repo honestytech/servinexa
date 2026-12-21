@@ -127,6 +127,15 @@ for (const role of ["admin", "viewer"] as const) {
     ).toBeVisible();
     await expect(page.getByText("Used in 1 step")).toBeVisible();
     await expect(
+      page.getByRole("region", {
+        name: "Payments · UAT / test only",
+        exact: true,
+      }),
+    ).toBeHidden();
+    await expect(
+      page.getByRole("button", { name: "Mock response settings", exact: true }),
+    ).toBeHidden();
+    await expect(
       page.getByRole("button", { name: "Update API specification" }),
     ).toHaveCount(0);
     await expect(details.getByText("Operation version 1.0")).not.toBeVisible();

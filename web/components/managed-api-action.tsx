@@ -86,30 +86,30 @@ export default function ManagedApiAction({
           <h4>{t("Outputs")}</h4>
           <pre>{canonicalJson(capability.outputs, false)}</pre>
         </details>
-      </TechnicalDetails>
-      {client && appId && (
-        <>
-          <Button type="button" onClick={() => setMocksOpen(!mocksOpen)}>
-            {t(
-              mocksOpen
-                ? "Hide mock response settings"
-                : "Mock response settings",
+        {client && appId && (
+          <>
+            <Button type="button" onClick={() => setMocksOpen(!mocksOpen)}>
+              {t(
+                mocksOpen
+                  ? "Hide mock response settings"
+                  : "Mock response settings",
+              )}
+            </Button>
+            {mocksOpen && (
+              <RuntimePhone
+                key={`${appId}:${capability.id}:${capability.contract_version}`}
+                client={client}
+                appId={appId}
+                document={document}
+                editable={editable}
+                variant="settings"
+                mockCapabilities={canonicalJson([capability], false)}
+                allowRandomMocks={environment === "sandbox"}
+              />
             )}
-          </Button>
-          {mocksOpen && (
-            <RuntimePhone
-              key={`${appId}:${capability.id}:${capability.contract_version}`}
-              client={client}
-              appId={appId}
-              document={document}
-              editable={editable}
-              variant="settings"
-              mockCapabilities={canonicalJson([capability], false)}
-              allowRandomMocks={environment === "sandbox"}
-            />
-          )}
-        </>
-      )}
+          </>
+        )}
+      </TechnicalDetails>
     </section>
   );
 }

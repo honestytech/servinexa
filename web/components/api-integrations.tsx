@@ -454,9 +454,11 @@ export default function ApiIntegrations({
                 </MessageBar>
               )}
             </header>
-            <p className="api-workspace-description">
-              {capability.description || t("No description provided.")}
-            </p>
+            {capability.description && (
+              <p className="api-workspace-description">
+                {capability.description}
+              </p>
+            )}
             {capability.execution.kind === "http" && (
               <TechnicalDetails
                 id={capability.id}

@@ -11,14 +11,6 @@
   display: none;
 }
 
-.introduction {
-  max-width: 70ch;
-  margin: 0;
-  color: var(--colorNeutralForeground2);
-  font-size: var(--text-sm);
-  line-height: 1.6;
-}
-
 .tabs {
   flex-wrap: wrap;
   gap: var(--space-2);

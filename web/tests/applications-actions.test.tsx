@@ -72,4 +72,46 @@ describe("Connections task navigation", () => {
     expect(screen.queryByRole("tabpanel")).toBeNull();
     expect(screen.queryByText("Channel setup")).toBeNull();
   });
+
+  it("activates testing tools only on their tab and preserves their draft when hidden", () => {
+    const tools = (visible: boolean) => (
+      <>
+        <label>
+          Test draft
+          <input />
+        </label>
+        <output aria-label="Testing active">{String(visible)}</output>
+      </>
+    );
+    const view = render(
+      <ApplicationsActions
+        active
+        environment="sandbox"
+        apiActions={<p>API setup</p>}
+        channels={tools}
+        status={null}
+      />,
+    );
+    expect(screen.getByLabelText("Testing active")).toHaveTextContent("false");
+    expect(screen.getByLabelText("Test draft")).not.toBeVisible();
+    fireEvent.click(screen.getByRole("tab", { name: "Channels & testing" }));
+    expect(screen.getByLabelText("Testing active")).toHaveTextContent("true");
+    fireEvent.change(screen.getByLabelText("Test draft"), {
+      target: { value: "Keep unsent test" },
+    });
+    fireEvent.click(screen.getByRole("tab", { name: "API actions" }));
+    expect(screen.getByLabelText("Testing active")).toHaveTextContent("false");
+    view.rerender(
+      <ApplicationsActions
+        active={false}
+        environment="sandbox"
+        apiActions={<p>API setup</p>}
+        channels={tools}
+        status={null}
+      />,
+    );
+    expect(screen.getByLabelText("Test draft")).toHaveValue("Keep unsent test");
+    expect(screen.getByLabelText("Test draft")).not.toBeVisible();
+    expect(screen.getByLabelText("Testing active")).toHaveTextContent("false");
+  });
 });
