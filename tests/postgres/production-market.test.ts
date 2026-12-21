@@ -1140,6 +1140,10 @@ describe("owned PostgreSQL workspace market and managed Production integration",
       });
     const repository = new PostgresScopedProductionGrantRepository(fixture.pool);
     const immutableBefore = (await fixture.pool.query("SELECT * FROM servinexa_meta_webhook_routes ORDER BY phone_number_id")).rows;
+    const unrestrictedRegistry = new PostgresManagedMetaRegistry(fixture.pool, webhook.appSlot, webhook.appId,
+      config.commercialPolicies!.marketCatalog!, () => time, [], transfers);
+    await expect(transaction(client => unrestrictedRegistry.registerRoute(client, source.account)))
+      .rejects.toMatchObject({code: "META_ROUTE_OWNERSHIP_CONFLICT"});
     await expect(repository.guard("default", tx => authority().context(destination.target, tx)))
       .resolves.toMatchObject({customer_owned: false});
     const service = new ScopedProductionGrantService(repository, authority(transfers), () => time,

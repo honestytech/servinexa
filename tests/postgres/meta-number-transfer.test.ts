@@ -29,6 +29,10 @@ import { MetaCommerce } from "../../apps/api/src/infrastructure/meta-commerce.js
 import { PostgresProviderSecrets } from "../../apps/api/src/infrastructure/provider-secrets.js";
 import type { MetaWorkflowConfiguration } from "../../apps/api/src/config/meta-workflow.js";
 import type { MetaStockPort } from "../../apps/api/src/application/meta-stock.js";
+import {
+  PostgresManagedMetaRegistry, provisionManagedMetaSchema,
+} from "../../apps/api/src/infrastructure/managed-meta-registry.js";
+import { CommercialMarketCatalog } from "../../apps/api/src/application/commercial-market-catalog.js";
 
 const id = () => randomBytes(16).toString("hex");
 const eventKey = "a".repeat(64), peer = "b".repeat(64);
@@ -365,6 +369,50 @@ describe("deployment-only static Meta number transfer", () => {
     const client = await pool.connect();
     try { expect((await service.route(client, asset(), sourceOwner())).owner).toEqual(destinationOwner()); }
     finally { client.release(); }
+  });
+  it("keeps a completed transfer idempotent after the destination selects a managed menu", async () => {
+    await service.transfer(m, await admission());
+    await provisionManagedMetaSchema(pool, key, "managed-meta-registry-additive-v1");
+    const registry = new PostgresManagedMetaRegistry(pool, m.appSlot, m.appId,
+      new CommercialMarketCatalog({schema_version: 2, profiles: [], assignments: []}),
+      () => now, [m.destination], service);
+    const previous = JSON.parse((await pool.query("SELECT document FROM studio_versions WHERE id=$1",
+      [m.destinationBinding.versionId])).rows[0].document) as StudioVersion;
+    const version = {...previous, id: id(), draft_id: id(), version: previous.version + 1};
+    await pool.query("INSERT INTO studio_drafts VALUES($1,$2,'{}')", [version.draft_id, m.destination.applicationId]);
+    await pool.query("INSERT INTO studio_versions VALUES($1,$2,$3,$4,$5)",
+      [version.id, m.destination.applicationId, canonicalJson(version), version.version, version.draft_id]);
+    const next = {...destinationBinding, id: id(), version_id: version.id};
+    await pool.query("INSERT INTO connect_bindings(id,application_id,document,tenant_id,version_id) VALUES($1,$2,$3,$4,$5)",
+      [next.id, m.destination.applicationId, canonicalJson(next), m.destination.tenantId, next.version_id]);
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      await registry.registerRoute(client, m.destination);
+      await registry.bind(client, {...stockConfiguration().connections[0]!,
+        application_id: m.destination.applicationId, provider_connection_id: m.destination.connectionId,
+        provider_revision: m.destination.revision, binding_id: next.id, version_id: next.version_id}, 0);
+      await client.query("COMMIT");
+    } finally { client.release(); }
+    const before = await mutable(), history = await immutable();
+    const selected = await registry.connection(m.destination);
+    expect(selected).toMatchObject({binding_id: next.id});
+    expect(await service.transfer(m, await admission())).toMatchObject({idempotent: true});
+    expect(await registry.connection(m.destination)).toEqual(selected);
+    expect(await mutable()).toEqual(before);
+    expect(await immutable()).toEqual(history);
+    await pool.query("UPDATE servinexa_managed_meta_routes SET app_id='999999' WHERE phone_number_id=$1",
+      [m.destination.phoneNumberId]);
+    await atomicDenial("META_NUMBER_TRANSFER_STATIC_ONLY");
+  });
+  it("still rejects a new transfer when even an exact destination managed route already exists", async () => {
+    await provisionManagedMetaSchema(pool, key, "managed-meta-registry-additive-v1");
+    await pool.query(`INSERT INTO servinexa_managed_meta_routes
+      (app_slot,app_id,waba_id,phone_number_id,tenant_id,application_id,connection_id,state,revision,changed_at)
+      VALUES($1,$2,$3,$4,$5,$6,$7,'active',1,$8)`,
+    [m.appSlot, m.appId, m.destination.wabaId, m.destination.phoneNumberId,
+      m.destination.tenantId, m.destination.applicationId, m.destination.connectionId, now]);
+    await atomicDenial("META_NUMBER_TRANSFER_STATIC_ONLY");
   });
   it("requires the original metadata key, schema approval and dedicated database identity", async () => {
     await expect(verifyMetaNumberTransferSchema(pool, randomBytes(32))).rejects.toMatchObject({code: "META_NUMBER_TRANSFER_SCHEMA_NOT_APPROVED"});
