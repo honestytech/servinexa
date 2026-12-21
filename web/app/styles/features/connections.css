@@ -33,6 +33,10 @@
 .integration-fields {
   min-width: 0;
 }
+.managed-api-action pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .integration-test-result {
   min-width: 0;
   overflow-wrap: anywhere;
@@ -276,36 +280,32 @@
 .api-workspace-option > span {
   display: grid;
   flex: 1;
-  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.25rem 0.5rem;
   min-width: 0;
   width: auto;
 }
 .api-workspace-option .api-workspace-option-meta {
-  display: contents;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.5rem;
+  min-width: 0;
 }
 .api-workspace-option .api-method {
-  grid-column: 1;
-  grid-row: 1;
   font-size: 0.6875rem;
 }
 .api-workspace-option strong {
-  grid-column: 2;
-  grid-row: 1;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
   font-size: 0.8125rem;
 }
 .api-workspace-option .api-workspace-option-meta .muted {
-  grid-column: 2;
-  grid-row: 2;
-  justify-self: end;
   font-size: 0.6875rem;
 }
 .api-workspace-option code {
   grid-column: 1 / -1;
-  grid-row: 2;
   padding-inline-end: 2rem;
   overflow: hidden;
   white-space: nowrap;

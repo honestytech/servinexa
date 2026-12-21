@@ -18,13 +18,15 @@ import {
   parseJson,
   type ExperienceDocument,
 } from "@servinexa/contracts";
-import { Button, Input, Label, MessageBar } from "./ui";
+import { Badge, Button, Input, Label, MessageBar } from "./ui";
 import OpenApiImport from "./openapi-import";
 import ApiRequestEditor, {
   type ApiDraftCredentials,
 } from "./api-request-editor";
 import ApiConnectionSettings from "./api-connection-settings";
 import RuntimePhone from "./runtime-phone";
+import ManagedApiAction from "./managed-api-action";
+import ApiActionUsage from "./api-action-usage";
 import { useLocale } from "../lib/i18n";
 import {
   readStudioConnections,
@@ -130,7 +132,9 @@ export default function ApiIntegrations({
   const raw = parseJson(document.capabilities);
   const allCapabilities = Array.isArray(raw) ? raw.map(parseCapability) : [];
   const capabilities = allCapabilities.filter(
-    (item) => item.execution.kind === "http",
+    (item) =>
+      item.execution.kind === "http" ||
+      item.execution.kind === "generic_operation",
   );
   const [importOpen, setImportOpen] = useState(() => capabilities.length === 0);
   const capability =
@@ -171,7 +175,7 @@ export default function ApiIntegrations({
   };
   const query = search.trim().toLowerCase();
   const visible = capabilities.filter((item) =>
-    `${item.id} ${item.description} ${item.execution.kind === "http" ? `${item.execution.method} ${item.execution.path}` : ""}`
+    `${item.id} ${item.description ?? ""} ${item.contract_version} ${item.execution.kind === "http" ? `${t("HTTP API")} ${item.execution.method} ${item.execution.path}` : item.execution.kind === "generic_operation" ? `${t("Managed action")} ${item.execution.operation_id} ${item.execution.operation_version}` : ""}`
       .toLowerCase()
       .includes(query),
   );
@@ -361,11 +365,21 @@ export default function ApiIntegrations({
                           {item.execution.method}
                         </span>
                       )}
+                      <Badge>
+                        {t(
+                          item.execution.kind === "http"
+                            ? "HTTP API"
+                            : "Managed action",
+                        )}
+                      </Badge>
                       <span className="muted small">
                         {item.contract_version}
                       </span>
                     </span>
                     <strong title={item.id}>{item.id}</strong>
+                    <span>
+                      {item.description || t("No description provided.")}
+                    </span>
                     {item.execution.kind === "http" && (
                       <code title={item.execution.path}>
                         {item.execution.path}
@@ -407,19 +421,21 @@ export default function ApiIntegrations({
                   )}
               </div>
               <div className="api-workspace-actions">
-                <Button
-                  type="button"
-                  icon={<FileUp />}
-                  className="icon-button"
-                  aria-label={t("Update API specification")}
-                  disabled={!editable || selectionLocked}
-                  onClick={() => {
-                    setUpdating(true);
-                    setImportOpen(true);
-                  }}
-                >
-                  {t("Update API specification")}
-                </Button>
+                {capability.execution.kind === "http" && (
+                  <Button
+                    type="button"
+                    icon={<FileUp />}
+                    className="icon-button"
+                    aria-label={t("Update API specification")}
+                    disabled={!editable || selectionLocked}
+                    onClick={() => {
+                      setUpdating(true);
+                      setImportOpen(true);
+                    }}
+                  >
+                    {t("Update API specification")}
+                  </Button>
+                )}
                 {onConnect && (
                   <Button
                     type="button"
@@ -439,76 +455,95 @@ export default function ApiIntegrations({
                 </MessageBar>
               )}
             </header>
-            <div hidden={editingNew}>
-              <ApiRequestEditor
-                key={digest(document.api_imports?.[key] ?? capability)}
-                document={document}
-                capability={capability}
-                editable={editable && !actionLocked}
-                onDirtyChange={setRequestDirty}
-                onSave={savedRequest}
-                credentials={credentials}
-                onCredentialsChange={setCredentials}
-                onTest={
-                  client && appId
-                    ? () => {
-                        setTestOpen(true);
-                        setSendVersion((version) => version + 1);
-                      }
-                    : undefined
-                }
-              />
-            </div>
-            <section
-              hidden={!testOpen || editingNew}
-              aria-label={t("API test")}
-              className="api-request-test"
-            >
-              <header className="api-workspace-section-heading">
-                <h4>{t("Test request")}</h4>
-                <Button
-                  type="button"
-                  className="icon-button"
-                  icon={<X />}
-                  aria-label={t("Close API test")}
-                  disabled={actionLocked}
-                  onClick={() => setTestOpen(false)}
-                />
-              </header>
-              {(active || visited) && client && appId && (
-                <ApiConnectionSettings
-                  onDirtyChange={setConnectionDirty}
-                  key={appId}
+            {!editingNew && (
+              <ApiActionUsage document={document} capability={capability} />
+            )}
+            {capability.execution.kind === "generic_operation" &&
+              !editingNew && (
+                <ManagedApiAction
+                  key={`${appId}:${environment}:${key}`}
+                  document={document}
+                  capability={capability}
+                  editable={editable}
                   client={client}
                   appId={appId}
-                  document={document}
-                  editable={editable && !requestDirty && !editingNew}
-                  selectedCapability={key}
                   environment={environment}
-                  step="test"
-                  sendVersion={sendVersion}
-                  draftCredentials={credentials}
-                  onCredentialsCleared={() =>
-                    setCredentials({ secret: "", username: "" })
-                  }
-                  onActivityChange={setActionLocked}
-                  onConnectionChange={(id) => {
-                    if (document.api_connections?.[key] !== id)
-                      onChange({
-                        ...document,
-                        api_connections: {
-                          ...document.api_connections,
-                          [key]: id,
-                        },
-                      });
-                  }}
                 />
               )}
-            </section>
+            {capability.execution.kind === "http" && (
+              <div hidden={editingNew}>
+                <ApiRequestEditor
+                  key={digest(document.api_imports?.[key] ?? capability)}
+                  document={document}
+                  capability={capability}
+                  editable={editable && !actionLocked}
+                  onDirtyChange={setRequestDirty}
+                  onSave={savedRequest}
+                  credentials={credentials}
+                  onCredentialsChange={setCredentials}
+                  onTest={
+                    client && appId
+                      ? () => {
+                          setTestOpen(true);
+                          setSendVersion((version) => version + 1);
+                        }
+                      : undefined
+                  }
+                />
+              </div>
+            )}
+            {capability.execution.kind === "http" && (
+              <section
+                hidden={!testOpen || editingNew}
+                aria-label={t("API test")}
+                className="api-request-test"
+              >
+                <header className="api-workspace-section-heading">
+                  <h4>{t("Test request")}</h4>
+                  <Button
+                    type="button"
+                    className="icon-button"
+                    icon={<X />}
+                    aria-label={t("Close API test")}
+                    disabled={actionLocked}
+                    onClick={() => setTestOpen(false)}
+                  />
+                </header>
+                {(active || visited) && client && appId && (
+                  <ApiConnectionSettings
+                    onDirtyChange={setConnectionDirty}
+                    key={appId}
+                    client={client}
+                    appId={appId}
+                    document={document}
+                    editable={editable && !requestDirty && !editingNew}
+                    selectedCapability={key}
+                    environment={environment}
+                    step="test"
+                    sendVersion={sendVersion}
+                    draftCredentials={credentials}
+                    onCredentialsCleared={() =>
+                      setCredentials({ secret: "", username: "" })
+                    }
+                    onActivityChange={setActionLocked}
+                    onConnectionChange={(id) => {
+                      if (document.api_connections?.[key] !== id)
+                        onChange({
+                          ...document,
+                          api_connections: {
+                            ...document.api_connections,
+                            [key]: id,
+                          },
+                        });
+                    }}
+                  />
+                )}
+              </section>
+            )}
           </section>
         </div>
       )}
-      {capability && (
+      {capability?.execution.kind === "http" && (
         <div className="api-workspace-mocks" hidden={!testOpen || editingNew}>
           {(active || visited) && client && appId && (
             <RuntimePhone

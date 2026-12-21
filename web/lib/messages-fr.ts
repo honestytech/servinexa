@@ -8,6 +8,29 @@ import { studioGuideFrench } from "./studio-guide-messages-fr";
 import { scopedProductionFrench } from "./scoped-production-messages-fr";
 
 export const frenchMessages: Record<string, string> = {
+  "HTTP API": "API HTTP",
+  "Managed action": "Action gérée",
+  "Managed action details": "Détails de l’action gérée",
+  "No description provided.": "Aucune description fournie.",
+  "Operation version {0}": "Version de l’opération {0}",
+  "Operation ID": "ID de l’opération",
+  Inputs: "Entrées",
+  Outputs: "Sorties",
+  "Usage in this flow": "Utilisation dans ce flux",
+  "Used by {0} action steps in this working copy.":
+    "Utilisée par {0} étapes d’action dans cette copie de travail.",
+  "Use Connect on a node to select this action and configure its input, output and routing mappings. Editing requires permission and changes only the working copy; saving never publishes.":
+    "Utilisez Connecter à un nœud pour sélectionner cette action et configurer ses correspondances d’entrée, de sortie et de routage. La modification nécessite une autorisation et ne change que la copie de travail ; l’enregistrement ne publie jamais.",
+  "Read-only access. You can inspect this action; editing requires permission.":
+    "Accès en lecture seule. Vous pouvez consulter cette action ; sa modification nécessite une autorisation.",
+  "Deployment-managed connection: endpoints, credentials, permissions and tenant/app bindings are configured by the deployment operator in the protected operation configuration or native-channel workflow configuration. Studio cannot edit these settings. This listing does not prove that a binding is installed or authorized in this environment.":
+    "Connexion gérée au déploiement : les points d’accès, identifiants, autorisations et liaisons espace/application sont configurés par l’opérateur de déploiement dans la configuration protégée des opérations ou du workflow de canal natif. Studio ne peut pas modifier ces paramètres. Cette liste ne prouve pas qu’une liaison est installée ou autorisée dans cet environnement.",
+  "Contract changes require a new version through the existing versioned contract workflow and matching deployment bindings. Existing published versions are unchanged.":
+    "Les changements de contrat nécessitent une nouvelle version via le processus existant de gestion des versions de contrat et des liaisons de déploiement correspondantes. Les versions déjà publiées restent inchangées.",
+  "Input and output contracts (read-only)":
+    "Contrats d’entrée et de sortie (lecture seule)",
+  "Hide mock response settings": "Masquer les paramètres de réponse fictive",
+  "Mock response settings": "Paramètres de réponse fictive",
   "Create output variable": "Créer une variable de sortie",
   "Create output variable for {0}": "Créer une variable de sortie pour {0}",
   "Activate shared variables in Settings before creating array output variables.":

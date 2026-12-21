@@ -1,0 +1,287 @@
+import { readFileSync } from "node:fs";
+import { fireEvent, screen, within } from "@testing-library/react";
+import { expect, it, vi } from "vitest";
+import type { ControlClient } from "@servinexa/api-client";
+import {
+  canonicalJson,
+  parseCapability,
+  parseExperienceDraft,
+  parseJson,
+  type ExperienceDocument,
+} from "@servinexa/contracts";
+import ApiIntegrations from "../components/api-integrations";
+import {
+  compileOpenApi,
+  importOpenApiOperation,
+  readOpenApi,
+} from "../lib/openapi";
+import { openApiEvidence } from "../../tests/fixtures/openapi";
+import { render } from "./render";
+
+const rental: ExperienceDocument = JSON.parse(
+  readFileSync("../demos/rent-service.studio.json", "utf8"),
+);
+const managed = (parseJson(rental.capabilities) as unknown[]).map(
+  parseCapability,
+);
+managed[0] = {
+  ...managed[0]!,
+  description: "Authored rental action description",
+};
+rental.capabilities = canonicalJson(managed, false);
+const enrollment = managed.find((item) => item.id === "rent.tenant.enroll")!;
+const httpFixture = JSON.parse(
+  readFileSync("../demos/api-directed-process.mock.json", "utf8"),
+);
+function mixed() {
+  const source = readOpenApi(
+    openApiEvidence(httpFixture.capabilities[0], {
+      base_url: "https://provider.test/v1",
+      auth_type: "bearer",
+    }).document,
+  );
+  const compiled = compileOpenApi(source, source.operations[0]!);
+  return {
+    capability: compiled.capability,
+    document: importOpenApiOperation(
+      rental,
+      compiled.capability,
+      compiled.connection,
+    ),
+  };
+}
+function select(id: string, version: string) {
+  fireEvent.click(
+    screen.getByRole("radio", { name: `Select API ${id}:${version}` }),
+  );
+}
+
+it("lists mixed HTTP and managed actions with versions, descriptions and search without changing the flow", () => {
+  const fixture = mixed(),
+    change = vi.fn(),
+    connect = vi.fn();
+  const before = canonicalJson(fixture.document);
+  render(
+    <ApiIntegrations
+      document={fixture.document}
+      editable
+      active
+      onChange={change}
+      onConnect={connect}
+    />,
+  );
+  const library = screen.getByRole("complementary", { name: "Your APIs" });
+  expect(within(library).getAllByRole("radio")).toHaveLength(
+    managed.length + 1,
+  );
+  expect(within(library).getAllByText("Managed action")).toHaveLength(
+    managed.length,
+  );
+  expect(within(library).getByText("HTTP API")).toBeVisible();
+  select(enrollment.id, enrollment.contract_version);
+  const details = screen.getByRole("region", {
+    name: "Managed action details",
+  });
+  expect(
+    within(details).getByText(
+      enrollment.description || "No description provided.",
+    ),
+  ).toBeVisible();
+  expect(within(details).getByText("Operation version 1.0")).toBeVisible();
+  expect(
+    screen.getByText("Used by 1 action steps in this working copy."),
+  ).toBeVisible();
+  expect(
+    screen.queryByRole("button", { name: "Update API specification" }),
+  ).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Connect on a node" }));
+  expect(connect).toHaveBeenCalledOnce();
+  fireEvent.change(screen.getByRole("textbox", { name: "Search APIs" }), {
+    target: { value: "managed action" },
+  });
+  expect(within(library).getAllByRole("radio")).toHaveLength(managed.length);
+  fireEvent.change(screen.getByRole("textbox", { name: "Search APIs" }), {
+    target: { value: "" },
+  });
+  select(fixture.capability.id, fixture.capability.contract_version);
+  expect(
+    screen.getByRole("button", { name: "Update API specification" }),
+  ).toBeEnabled();
+  expect(change).not.toHaveBeenCalled();
+  expect(canonicalJson(fixture.document)).toBe(before);
+});
+
+it("shows managed-only apps without the HTTP empty state, counts exact contract versions and preserves aliased node mappings", () => {
+  const definition = parseExperienceDraft(parseJson(rental.definition));
+  definition.capability_refs.enrollment_alias =
+    definition.capability_refs[enrollment.id]!;
+  const node = definition.nodes.enroll!;
+  if (node.type !== "action") throw new Error("Expected enrollment action");
+  node.capability = "enrollment_alias";
+  const document = {
+    ...rental,
+    definition: canonicalJson(definition),
+    capabilities: canonicalJson(
+      [...managed, { ...enrollment, contract_version: "2.0" }],
+      false,
+    ),
+  };
+  const change = vi.fn();
+  render(
+    <ApiIntegrations document={document} editable active onChange={change} />,
+  );
+  select(enrollment.id, enrollment.contract_version);
+  expect(screen.queryByText("No endpoints yet.")).toBeNull();
+  expect(
+    screen.queryByRole("region", { name: "Create or import an API" }),
+  ).toBeNull();
+  expect(screen.getByText(/Deployment-managed connection:/)).toBeVisible();
+  expect(
+    screen.getByText("Used by 1 action steps in this working copy."),
+  ).toBeVisible();
+  select(enrollment.id, "2.0");
+  expect(
+    screen.getByText("Used by 0 action steps in this working copy."),
+  ).toBeVisible();
+  expect(change).not.toHaveBeenCalled();
+  expect(node.inputs).toEqual({ invitation_code: "invite_code" });
+});
+
+it("keeps managed contracts inspectable with read-only permissions and blocks existing HTTP edits", () => {
+  const fixture = mixed(),
+    change = vi.fn();
+  render(
+    <ApiIntegrations
+      document={fixture.document}
+      editable={false}
+      active
+      onChange={change}
+    />,
+  );
+  select(enrollment.id, enrollment.contract_version);
+  expect(
+    screen.getByText(/Read-only access\. You can inspect this action/),
+  ).toBeVisible();
+  const details = screen.getByRole("region", {
+    name: "Managed action details",
+  });
+  fireEvent.click(
+    within(details).getByText("Input and output contracts (read-only)"),
+  );
+  expect(within(details).getByText(/"invitation_code"/)).toBeVisible();
+  fireEvent.click(within(details).getByText("Technical details"));
+  expect(
+    within(details).getByRole("textbox", { name: "Operation ID" }),
+  ).toHaveValue(
+    enrollment.execution.kind === "generic_operation"
+      ? enrollment.execution.operation_id
+      : "",
+  );
+  expect(screen.getByRole("button", { name: "Add API" })).toBeDisabled();
+  select(fixture.capability.id, fixture.capability.contract_version);
+  expect(
+    screen.getByRole("button", { name: "Update API specification" }),
+  ).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Save request" })).toBeDisabled();
+  expect(change).not.toHaveBeenCalled();
+});
+
+it("preserves HTTP editing and OpenAPI updates in a mixed app without altering managed contracts or canvas mappings", () => {
+  const fixture = mixed(),
+    change = vi.fn();
+  render(
+    <ApiIntegrations
+      document={fixture.document}
+      editable
+      active
+      onChange={change}
+    />,
+  );
+  select(fixture.capability.id, fixture.capability.contract_version);
+  fireEvent.change(screen.getByRole("textbox", { name: "Request endpoint" }), {
+    target: { value: "https://provider.test/v2/orders" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Save request" }));
+  expect(change).toHaveBeenCalledOnce();
+  const next = change.mock.calls[0]![0] as ExperienceDocument;
+  expect(next.definition).toBe(fixture.document.definition);
+  expect(next.canvas).toEqual(fixture.document.canvas);
+  expect(
+    (parseJson(next.capabilities) as unknown[])
+      .map(parseCapability)
+      .filter((item) => item.execution.kind === "generic_operation"),
+  ).toEqual(managed);
+  fireEvent.click(
+    screen.getByRole("button", { name: "Update API specification" }),
+  );
+  expect(
+    screen.getByRole("region", { name: "Update API specification" }),
+  ).toBeVisible();
+});
+
+it("opens existing mock settings only on demand and resets them when app/environment scope changes without executing providers", () => {
+  const templates = vi.fn(async () => ({ items: [] }));
+  const configureMock = vi.fn();
+  const request = vi.fn();
+  const client = {
+    templates,
+    configureMock,
+    request,
+  } as unknown as ControlClient;
+  const props = {
+    document: rental,
+    editable: false,
+    active: true,
+    onChange: vi.fn(),
+    client,
+  };
+  const view = render(
+    <ApiIntegrations {...props} appId={"a".repeat(32)} environment="sandbox" />,
+  );
+  expect(templates).not.toHaveBeenCalled();
+  fireEvent.click(
+    screen.getByRole("button", { name: "Mock response settings" }),
+  );
+  expect(templates).toHaveBeenCalledOnce();
+  expect(
+    screen.getByRole("button", { name: "Save mock response" }),
+  ).toBeDisabled();
+  view.rerender(
+    <ApiIntegrations
+      {...props}
+      appId={"b".repeat(32)}
+      environment="production"
+    />,
+  );
+  expect(
+    screen.queryByRole("button", { name: "Save mock response" }),
+  ).toBeNull();
+  expect(configureMock).not.toHaveBeenCalled();
+  expect(request).not.toHaveBeenCalled();
+});
+
+it("localizes managed controls and permission explanations without translating authored contracts", () => {
+  window.localStorage.setItem("servinexa-language", "fr");
+  render(
+    <ApiIntegrations
+      document={rental}
+      editable={false}
+      active
+      onChange={vi.fn()}
+    />,
+  );
+  const details = screen.getByRole("region", {
+    name: "Détails de l’action gérée",
+  });
+  expect(
+    within(details).getByText(/Connexion gérée au déploiement/),
+  ).toBeVisible();
+  expect(within(details).getByText(/Accès en lecture seule/)).toBeVisible();
+  const selected = screen.getByRole("radio", {
+    checked: true,
+  }) as HTMLInputElement;
+  const cap = managed.find(
+    (item) => `${item.id}:${item.contract_version}` === selected.value,
+  )!;
+  expect(within(details).getByText(cap.description!)).toBeVisible();
+});

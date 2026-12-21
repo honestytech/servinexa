@@ -30,7 +30,7 @@ import net from "node:net";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { Pool } from "pg";
-import { API_PATHS } from "@servinexa/contracts";
+import { API_PATHS, canonicalApiPath } from "@servinexa/contracts";
 import { studioProxy } from "../tests/control/proxy.ts";
 
 interface LoginKeys {
@@ -39,18 +39,34 @@ interface LoginKeys {
   accessToken: string;
   unlinkedAccessToken: string;
 }
-export function localApiAuthorization(keys: LoginKeys, applicationId: string) {
+export function localApiAuthorization(
+  keys: LoginKeys,
+  applicationId: string,
+  previewCredential?: string,
+) {
   const primary = localAuthorization(keys);
   const unlinked = Buffer.from("Bearer " + keys.unlinkedAccessToken);
+  const preview = previewCredential
+    ? Buffer.from("Bearer " + previewCredential)
+    : undefined;
+  const operationRuns = new RegExp(
+    "^" + API_PATHS.control + "/studio/apps/[^/]+/operation-runs(?:/|$)",
+  );
   return (value: string | undefined, url = "") => {
     if (primary(value)) return true;
     const candidate = Buffer.from(value ?? "");
+    const pathname = url.split("?")[0] ?? "";
+    if (
+      preview &&
+      candidate.length === preview.length &&
+      timingSafeEqual(candidate, preview)
+    )
+      return !operationRuns.test(canonicalApiPath(pathname));
     if (
       candidate.length !== unlinked.length ||
       !timingSafeEqual(candidate, unlinked)
     )
       return false;
-    const pathname = url.split("?")[0];
     return (
       pathname === "/health" ||
       ["/api/v1/control", "/control/api"].some((prefix) => {
@@ -63,6 +79,15 @@ export function localApiAuthorization(keys: LoginKeys, applicationId: string) {
       })
     );
   };
+}
+export function localPreviewRequest(headers: http.IncomingHttpHeaders) {
+  const host = headers.host;
+  return (
+    typeof host === "string" &&
+    /^(?:127\.0\.0\.1|localhost|\[::1\]):[0-9]+$/.test(host) &&
+    (!headers.origin || headers.origin === "http://" + host) &&
+    headers["sec-fetch-site"] !== "cross-site"
+  );
 }
 export function privateDirectory(directory: string) {
   mkdirSync(directory, { recursive: true, mode: 0o700 });
@@ -129,6 +154,7 @@ export function frontendEnvironment(
   loginFile: string,
   api: string,
   buildDirectory: string,
+  browserAuth = true,
 ) {
   // Deliberate allowlist: provider credentials/handoffs never enter Next.
   return {
@@ -138,6 +164,7 @@ export function frontendEnvironment(
     NODE_ENV: "development",
     NEXT_TELEMETRY_DISABLED: "1",
     SERVINEXA_RENT_FRONTEND_LOGIN: loginFile,
+    SERVINEXA_RENT_FRONTEND_BROWSER_AUTH: String(browserAuth),
     SERVINEXA_LOCAL_API_URL: api,
     SERVINEXA_SINGLE_HOST: "true",
     SERVINEXA_LOCAL_NEXT_DIST: buildDirectory,
@@ -146,20 +173,23 @@ export function frontendEnvironment(
 export async function privateStudioReadiness(
   address: string,
   accessToken: string,
+  browserAuth = true,
 ) {
   const anonymous = await fetch(address + "/studio", {
     redirect: "manual",
     signal: AbortSignal.timeout(2000),
   });
   await anonymous.body?.cancel();
-  if (anonymous.status !== 401) return { protected: false, ready: false };
+  const protectedFrontend = anonymous.status === 401;
+  if (anonymous.status !== (browserAuth ? 401 : 200))
+    return { protected: protectedFrontend, ready: false };
   const authenticated = await fetch(address + "/studio", {
     headers: { authorization: "Bearer " + accessToken },
     redirect: "manual",
     signal: AbortSignal.timeout(2000),
   });
   await authenticated.body?.cancel();
-  if (!authenticated.ok) return { protected: true, ready: false };
+  if (!authenticated.ok) return { protected: protectedFrontend, ready: false };
   const headers = { authorization: "Bearer " + accessToken };
   const identity = await fetch(
     address + "/servinexa-api" + API_PATHS.control + "/platform/me",
@@ -167,7 +197,7 @@ export async function privateStudioReadiness(
   );
   if (!identity.ok) {
     await identity.body?.cancel();
-    return { protected: true, ready: false };
+    return { protected: protectedFrontend, ready: false };
   }
   const actor = (await identity.json()) as {
     tenant_id?: unknown;
@@ -178,20 +208,20 @@ export async function privateStudioReadiness(
     typeof actor.tenant_id !== "string" ||
     actor.role === "operator"
   )
-    return { protected: true, ready: false };
+    return { protected: protectedFrontend, ready: false };
   const onboarding = await fetch(
     address + "/servinexa-api" + API_PATHS.control + "/platform/onboarding",
     { headers, redirect: "manual", signal: AbortSignal.timeout(2000) },
   );
   if (!onboarding.ok) {
     await onboarding.body?.cancel();
-    return { protected: true, ready: false };
+    return { protected: protectedFrontend, ready: false };
   }
   const workspace = (await onboarding.json()) as {
     profile?: { name?: unknown };
   };
   return {
-    protected: true,
+    protected: protectedFrontend,
     ready: typeof workspace?.profile?.name === "string",
   };
 }
@@ -318,7 +348,11 @@ function preserveFrontendTypes(buildDirectory: string) {
   };
 }
 export async function runLocalRentTenant(
-  options: { studioPort?: number } = {},
+  options: {
+    studioPort?: number;
+    browserAuth?: boolean;
+    autoLogin?: boolean;
+  } = {},
 ) {
   if (
     process.env.NODE_ENV === "production" ||
@@ -329,6 +363,8 @@ export async function runLocalRentTenant(
       "Private local runner refuses production and external database configuration",
     );
   process.env.NODE_ENV = "development";
+  const autoLogin = options.autoLogin === true;
+  const browserAuth = options.browserAuth ?? !autoLogin;
   process.umask(0o077);
   const directory = path.resolve(
     process.env.SERVINEXA_RENT_LOCAL_DIRECTORY ?? "data/rent-local",
@@ -519,13 +555,20 @@ export async function runLocalRentTenant(
       await import("../apps/api/dist/infrastructure/platform-repository.js");
     const { epochClock, randomIdentifier } =
       await import("../apps/api/dist/infrastructure/development-auth.js");
+    const previewCredential = autoLogin
+      ? "fixture-studio-admin-" + randomBytes(30).toString("base64url")
+      : undefined;
     class PrivateIdentity extends DevelopmentControlIdentity {
       async configuration() {
         return {
           configured: false,
           development: true,
           production_allowed: false,
-          local_credential: keys.accessToken,
+          ...(previewCredential
+            ? { local_credential: previewCredential }
+            : browserAuth
+              ? { local_credential: keys.accessToken }
+              : {}),
         };
       }
     }
@@ -539,6 +582,18 @@ export async function runLocalRentTenant(
           keys.unlinkedAccessToken,
           { actor_id: "admin", tenant_id: "default", role: "admin" as const },
         ],
+        ...(previewCredential
+          ? [
+              [
+                previewCredential,
+                {
+                  actor_id: "admin",
+                  tenant_id: "default",
+                  role: "admin" as const,
+                },
+              ] as const,
+            ]
+          : []),
       ]),
       "development",
     );
@@ -631,13 +686,33 @@ export async function runLocalRentTenant(
       operationRuns: integration,
       operationAdmission: integration.proof.bind(integration),
     });
-    const authorizeApi = localApiAuthorization(keys, applicationId);
+    const authorizeApi = localApiAuthorization(
+      keys,
+      applicationId,
+      previewCredential,
+    );
     app.addHook("onRequest", async (request, reply) => {
+      if (autoLogin) {
+        reply.header("Cache-Control", "no-store");
+        if (!localPreviewRequest(request.headers))
+          return reply
+            .code(403)
+            .send({ error: "LOCAL_PREVIEW_ORIGIN_REQUIRED" });
+      }
+      if (
+        !browserAuth &&
+        request.method === "GET" &&
+        canonicalApiPath(request.url.split("?")[0] ?? "") ===
+          API_PATHS.control + "/auth/config"
+      )
+        return;
       if (!authorizeApi(request.headers.authorization, request.url)) {
-        return reply
-          .code(401)
-          .header("WWW-Authenticate", 'Basic realm="Private local Studio"')
-          .send({ error: "AUTH_REQUIRED" });
+        if (browserAuth)
+          reply.header(
+            "WWW-Authenticate",
+            'Basic realm="Private local Studio"',
+          );
+        return reply.code(401).send({ error: "AUTH_REQUIRED" });
       }
       if (request.headers.authorization?.startsWith("Basic "))
         request.headers.authorization = "Bearer " + keys.accessToken;
@@ -660,7 +735,13 @@ export async function runLocalRentTenant(
       ],
       {
         cwd: path.resolve("web"),
-        env: frontendEnvironment(process.env, loginFile, api, buildDirectory),
+        env: frontendEnvironment(
+          process.env,
+          loginFile,
+          api,
+          buildDirectory,
+          browserAuth,
+        ),
         stdio: ["ignore", "pipe", "pipe"],
       },
     );
@@ -676,11 +757,15 @@ export async function runLocalRentTenant(
       if (child.exitCode !== null) break;
       let probe: Awaited<ReturnType<typeof privateStudioReadiness>> | undefined;
       try {
-        probe = await privateStudioReadiness(web, keys.accessToken);
+        probe = await privateStudioReadiness(
+          web,
+          keys.accessToken,
+          browserAuth,
+        );
       } catch {
         /* Wait only for this owned frontend. */
       }
-      if (probe && !probe.protected)
+      if (probe && probe.protected !== browserAuth)
         throw new Error("Private Studio authentication guard failed");
       ready = probe?.ready ?? false;
       if (ready) break;
@@ -690,13 +775,19 @@ export async function runLocalRentTenant(
       throw new Error("Private owned Studio did not become ready");
     proxy = await studioProxy(web, web, api, {
       ...(options.studioPort === undefined ? {} : { port: options.studioPort }),
-      authorize: (value, url = "") => {
-        if (localAuthorization(keys)(value)) return true;
-        const prefix = ["/servinexa-api/", "/admin/servinexa-api/"].find(
-          (prefix) => url.startsWith(prefix),
-        );
-        return !!prefix && authorizeApi(value, url.slice(prefix.length - 1));
-      },
+      ...(browserAuth
+        ? {
+            authorize: (value: string | undefined, url = "") => {
+              if (localAuthorization(keys)(value)) return true;
+              const prefix = ["/servinexa-api/", "/admin/servinexa-api/"].find(
+                (prefix) => url.startsWith(prefix),
+              );
+              return (
+                !!prefix && authorizeApi(value, url.slice(prefix.length - 1))
+              );
+            },
+          }
+        : {}),
     });
     const readiness = await fetch(api + "/health", {
       headers: { authorization: "Bearer " + keys.accessToken },
@@ -721,7 +812,7 @@ export async function runLocalRentTenant(
       }),
     );
     console.log(
-      `Private local Studio: ${proxy.url}/studio\nConnection info file: ${connectionInfo}\nBasic login file: ${loginFile}\nPrimary access key file: ${localAccessFile}\nUnlinked access key file: ${unlinkedAccessFile}\nDurable execution key: ${keyFile}\nApplication ID file: ${appFile}\nPrivate handoffs: ${directory}/{connection,admission,secrets}.json\nUse the separate confirmed operation panel. Missing handoffs disable real calls.\nNo publication, payment or live USSD activation. Ctrl-C preserves local history.`,
+      `Private local Studio: ${proxy.url}/studio\nConnection info file: ${connectionInfo}\n${browserAuth ? `Basic login file: ${loginFile}` : "Browser username/password prompt disabled (localhost only)."}\n${autoLogin ? "Automatic synthetic fixture sign-in enabled; its preview credential cannot execute real operations." : "Studio access token still required."}\nPrimary access key file: ${localAccessFile}\nUnlinked access key file: ${unlinkedAccessFile}\nDurable execution key: ${keyFile}\nApplication ID file: ${appFile}\nPrivate handoffs: ${directory}/{connection,admission,secrets}.json\nUse the separate confirmed operation panel. Missing handoffs disable real calls.\nNo publication, payment or live USSD activation. Ctrl-C preserves local history.`,
     );
     await stopped;
   } finally {
@@ -743,7 +834,8 @@ export async function runLocalRentTenant(
   }
 }
 if (process.env.SERVINEXA_RENT_FRONTEND_LOGIN) {
-  installFrontendGuard(process.env.SERVINEXA_RENT_FRONTEND_LOGIN);
+  if (process.env.SERVINEXA_RENT_FRONTEND_BROWSER_AUTH !== "false")
+    installFrontendGuard(process.env.SERVINEXA_RENT_FRONTEND_LOGIN);
 } else if (
   process.argv[1] &&
   import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href
