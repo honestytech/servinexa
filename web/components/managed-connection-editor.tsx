@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { RefreshCw } from "lucide-react";
 import { ApiError, type ControlClient } from "@servinexa/api-client";
 import {
   canonicalJson,
@@ -156,11 +157,31 @@ export default function ManagedConnectionEditor({
       className="managed-connection-editor"
       aria-label={t("Managed connection")}
     >
-      <p>
-        {t(
-          "Saving creates a pending revision only. It never tests, executes, publishes or activates this action. Activation requires separate protected approval. Binding status is not verified here.",
-        )}
-      </p>
+      <header className="managed-connection-heading">
+        <h4>{t("Connection settings")}</h4>
+        <div className="managed-connection-status">
+          {view?.configuration && (
+            <Badge>
+              {t(
+                view.state === "pending_activation"
+                  ? "Pending activation"
+                  : "Registered · not verified",
+              )}
+            </Badge>
+          )}
+          {dirty && <Badge>{t("Unsaved changes")}</Badge>}
+          {!pending && (
+            <Button
+              type="button"
+              icon={<RefreshCw />}
+              iconOnly={!dirty}
+              onClick={() => setReload((value) => value + 1)}
+            >
+              {t(dirty ? "Discard changes and reload" : "Reload connection")}
+            </Button>
+          )}
+        </div>
+      </header>
       {error && <MessageBar intent="error">{t(error)}</MessageBar>}
       {notice && (
         <MessageBar role="status" intent="success">
@@ -169,11 +190,6 @@ export default function ManagedConnectionEditor({
       )}
       {pending && (
         <p role="status">{t("Loading or saving connection settings…")}</p>
-      )}
-      {!pending && (
-        <Button type="button" onClick={() => setReload((value) => value + 1)}>
-          {t(dirty ? "Discard changes and reload" : "Reload connection")}
-        </Button>
       )}
       {view && (
         <>
@@ -186,8 +202,10 @@ export default function ManagedConnectionEditor({
           )}
           {view.active_configuration ? (
             <section aria-label={t("Active connection")}>
-              <h4>{t("Active connection")}</h4>
-              <Badge>{t("Registered · not verified")}</Badge>
+              <div className="managed-connection-heading">
+                <h4>{t("Active connection")}</h4>
+                <Badge>{t("Registered · not verified")}</Badge>
+              </div>
               <p className="managed-connection-endpoint">
                 {view.active_configuration.method}{" "}
                 {view.active_configuration.base_url}
@@ -199,12 +217,8 @@ export default function ManagedConnectionEditor({
               </details>
             </section>
           ) : (
-            <p className="muted">
-              {t(
-                view.configuration
-                  ? "Registered binding details are unavailable; a native binding may still exist."
-                  : "No saved connection settings. Registered binding details may be unavailable, including for native bindings.",
-              )}
+            <p className="managed-connection-note">
+              {t("Binding status is not verified here.")}
             </p>
           )}
           <form
@@ -281,21 +295,10 @@ export default function ManagedConnectionEditor({
               }
             }}
           >
-            {view.configuration && (
-              <>
-                <h4>{t("Saved connection")}</h4>
-                <Badge>
-                  {t(
-                    view.state === "pending_activation"
-                      ? "Pending activation"
-                      : "Registered · not verified",
-                  )}
-                </Badge>
-              </>
-            )}
-            {dirty && <Badge>{t("Unsaved changes")}</Badge>}
-            <fieldset disabled={!canEdit || pending}>
-              <legend>{t("Connection settings")}</legend>
+            <fieldset
+              disabled={!canEdit || pending}
+              aria-label={t("Connection settings")}
+            >
               <div className="managed-connection-grid">
                 <Label>
                   {t("Connection name")}
@@ -445,24 +448,28 @@ export default function ManagedConnectionEditor({
                   </Label>
                 )}
               </div>
-              <p>
-                {t(
-                  "Credentials are write-only. Leave blank to retain existing credentials; values are never returned.",
-                )}
-              </p>
-              <p>
-                {t(
-                  view.credentials.secret
-                    ? "Secret stored"
-                    : "No secret stored",
-                )}{" "}
-                ·{" "}
-                {t(
-                  view.credentials.username
-                    ? "Username stored"
-                    : "No username stored",
-                )}
-              </p>
+              {settings.auth_type !== "none" && (
+                <div className="managed-connection-credentials">
+                  <p className="managed-connection-note">
+                    {t(
+                      "Credentials are write-only. Leave blank to retain existing credentials; values are never returned.",
+                    )}
+                  </p>
+                  <p className="managed-connection-note">
+                    {t(
+                      view.credentials.secret
+                        ? "Secret stored"
+                        : "No secret stored",
+                    )}
+                    {settings.auth_type === "basic" &&
+                      ` · ${t(
+                        view.credentials.username
+                          ? "Username stored"
+                          : "No username stored",
+                      )}`}
+                  </p>
+                </div>
+              )}
               <details
                 ref={mappingsDisclosure}
                 onInvalidCapture={() => {
@@ -485,9 +492,16 @@ export default function ManagedConnectionEditor({
                   }}
                 />
               </details>
-              <Button type="submit" className="primary" disabled={!dirty}>
-                {t("Save connection revision")}
-              </Button>
+              <div className="managed-connection-save">
+                <Button type="submit" className="primary" disabled={!dirty}>
+                  {t("Save connection revision")}
+                </Button>
+                <p className="managed-connection-note">
+                  {t(
+                    "Saves a pending revision without testing, executing or publishing. Activation requires separate approval.",
+                  )}
+                </p>
+              </div>
             </fieldset>
           </form>
           {view.history.length > 0 && (

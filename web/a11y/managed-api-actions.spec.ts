@@ -291,10 +291,7 @@ test("keeps unavailable connection details neutral and reveals collapsed mapping
   const writes = await open(page, "admin", { saves, unconfigured: true });
   const details = page.getByRole("region", { name: "Managed action details" });
   await expect(
-    details.getByText(
-      "No saved connection settings. Registered binding details may be unavailable, including for native bindings.",
-      { exact: true },
-    ),
+    details.getByText("Binding status is not verified here.", { exact: true }),
   ).toBeVisible();
   await expect(
     details.getByText("Not configured", { exact: true }),
@@ -314,6 +311,19 @@ test("keeps unavailable connection details neutral and reveals collapsed mapping
   await expect(
     details.getByLabel("Authentication", { exact: true }),
   ).toBeVisible();
+  await expect(details.getByText(/Credentials are write-only/)).toHaveCount(0);
+  await expect(
+    details.getByText(/No secret stored|No username stored/),
+  ).toHaveCount(0);
+  const reload = details.getByRole("button", {
+    name: "Reload connection",
+    exact: true,
+  });
+  await reload.focus();
+  await expect(page.getByRole("tooltip")).toContainText("Reload connection");
+  const reloadBox = await reload.boundingBox();
+  expect(reloadBox!.width).toBeGreaterThanOrEqual(44);
+  expect(reloadBox!.height).toBeGreaterThanOrEqual(44);
   await details
     .getByLabel("Connection name", { exact: true })
     .fill("Synthetic read API");
@@ -483,7 +493,9 @@ for (const role of ["admin", "viewer"] as const) {
       details.getByRole("textbox", { name: "Action ID", exact: true }),
     ).toBeHidden();
     await expect(
-      details.getByText(/Binding status is not verified here/),
+      details
+        .getByRole("region", { name: "Active connection", exact: true })
+        .getByText("Registered · not verified", { exact: true }),
     ).toBeVisible();
     await expect(page.getByText("Used in 1 step")).toBeVisible();
     await expect(
@@ -509,7 +521,7 @@ for (const role of ["admin", "viewer"] as const) {
       .click();
     await expect(
       details.getByText(/Configuration: protected operation/),
-    ).toBeVisible();
+    ).toHaveCount(0);
     await details.getByText("Input and output contracts (read-only)").click();
     await expect(
       details.getByText(/Changing inputs or outputs requires/),

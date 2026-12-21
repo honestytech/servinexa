@@ -344,11 +344,6 @@ export default function ApiIntegrations({
                       <strong>
                         {integrationLabel(item.id.replaceAll(".", "_"))}
                       </strong>
-                      {item.description && (
-                        <span className="api-workspace-option-description">
-                          {item.description}
-                        </span>
-                      )}
                       <span className="api-workspace-option-meta">
                         {item.execution.kind === "http" && (
                           <span
@@ -358,13 +353,6 @@ export default function ApiIntegrations({
                             {item.execution.method}
                           </span>
                         )}
-                        <Badge>
-                          {t(
-                            item.execution.kind === "http"
-                              ? "HTTP API"
-                              : "Managed action",
-                          )}
-                        </Badge>
                         <span className="muted small">
                           {t("Version {0}", { 0: item.contract_version })}
                         </span>
@@ -397,7 +385,7 @@ export default function ApiIntegrations({
             aria-label={t("Selected API")}
           >
             <header className="api-workspace-detail-heading">
-              <div>
+              <div className="api-workspace-title">
                 <h3>{integrationLabel(capability.id.replaceAll(".", "_"))}</h3>
                 <div className="api-workspace-option-meta">
                   <Badge>

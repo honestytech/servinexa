@@ -1,4 +1,8 @@
 export const managedConnectionFrench: Record<string, string> = {
+  "Binding status is not verified here.":
+    "L’état de la liaison n’est pas vérifié ici.",
+  "Saves a pending revision without testing, executing or publishing. Activation requires separate approval.":
+    "Enregistre une révision en attente sans test, exécution ni publication. L’activation nécessite une approbation distincte.",
   "Advanced field mappings": "Correspondances avancées des champs",
   "Registered binding details are unavailable; a native binding may still exist.":
     "Les détails de la liaison enregistrée sont indisponibles ; une liaison native peut néanmoins exister.",

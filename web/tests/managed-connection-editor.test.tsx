@@ -262,6 +262,12 @@ it.each([
     ).toBeDisabled();
     expect(test.saveManagedConnection).not.toHaveBeenCalled();
     expect(test.execute).not.toHaveBeenCalled();
+    expect(
+      screen.getAllByText(
+        "Connection settings are read-only. Developer permission is required.",
+      ),
+    ).toHaveLength(1);
+    expect(screen.queryByText(/Read-only access\. You can inspect/)).toBeNull();
   },
 );
 
@@ -275,9 +281,7 @@ it("treats null configuration as unconfigured, rejects duplicate mapping names a
     history: [],
   });
 
-  await screen.findByText(
-    "No saved connection settings. Registered binding details may be unavailable, including for native bindings.",
-  );
+  await screen.findByText("Binding status is not verified here.");
   expect(screen.queryByText("Not configured")).toBeNull();
   expect(screen.queryByText("No saved revisions.")).toBeNull();
   expect(screen.queryByText("Saved revision 0")).toBeNull();
@@ -352,9 +356,7 @@ it.each(["none", "bearer"])(
       state: "unconfigured",
       history: [],
     });
-    await screen.findByText(
-      "No saved connection settings. Registered binding details may be unavailable, including for native bindings.",
-    );
+    await screen.findByText("Binding status is not verified here.");
     fireEvent.change(screen.getByLabelText("Connection name"), {
       target: { value: "Owned HTTPS connection" },
     });
@@ -370,6 +372,16 @@ it.each(["none", "bearer"])(
     fireEvent.change(screen.getByLabelText("Authentication"), {
       target: { value: authType },
     });
+    expect(screen.queryByText("No username stored")).toBeNull();
+    expect(screen.queryByText("Username stored")).toBeNull();
+    const credentialGuidance = screen.queryByText(/Credentials are write-only/);
+    if (authType === "none") {
+      expect(credentialGuidance).toBeNull();
+      expect(screen.queryByText("Secret stored")).toBeNull();
+    } else {
+      expect(credentialGuidance).toBeVisible();
+      expect(screen.getByText("Secret stored")).toBeVisible();
+    }
     if (authType === "bearer")
       fireEvent.change(screen.getByLabelText("Replacement secret"), {
         target: { value: "synthetic-bearer-secret" },

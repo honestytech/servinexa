@@ -56,7 +56,7 @@ function select(id: string, version: string) {
   );
 }
 
-it("lists mixed HTTP and managed actions with versions, descriptions and search without changing the flow", () => {
+it("keeps the action list compact with versions and shows searchable descriptions only for the selected action", () => {
   const fixture = mixed(),
     change = vi.fn(),
     connect = vi.fn();
@@ -74,17 +74,26 @@ it("lists mixed HTTP and managed actions with versions, descriptions and search 
   expect(within(library).getAllByRole("radio")).toHaveLength(
     managed.length + 1,
   );
-  expect(within(library).getAllByText("Managed action")).toHaveLength(
-    managed.length,
-  );
-  expect(within(library).getByText("HTTP API")).toBeVisible();
+  expect(within(library).queryByText("Managed action")).toBeNull();
+  expect(within(library).queryByText("HTTP API")).toBeNull();
+  expect(within(library).getAllByText("Version 1.0").length).toBeGreaterThan(0);
+  expect(
+    within(library).queryByText("Authored rental action description"),
+  ).toBeNull();
+  expect(
+    screen.getByRole("region", { name: "Selected API" }),
+  ).toHaveTextContent("Authored rental action description");
+  fireEvent.change(screen.getByRole("textbox", { name: "Search APIs" }), {
+    target: { value: "Authored rental action description" },
+  });
+  expect(within(library).getAllByRole("radio")).toHaveLength(1);
+  fireEvent.change(screen.getByRole("textbox", { name: "Search APIs" }), {
+    target: { value: "" },
+  });
   select(enrollment.id, enrollment.contract_version);
   const details = screen.getByRole("region", {
     name: "Managed action details",
   });
-  expect(
-    within(library).getByText("Authored rental action description"),
-  ).toBeVisible();
   expect(screen.queryByText("No description provided.")).toBeNull();
   expect(within(details).getByText("Operation version 1.0")).not.toBeVisible();
   expect(
@@ -143,11 +152,9 @@ it("shows managed-only apps without the HTTP empty state, counts exact contract 
   expect(screen.getByText(/Binding status is not verified here/)).toBeVisible();
   expect(screen.queryByText("Where settings are managed")).toBeNull();
   expect(screen.queryByText(/Deployment-managed connection:/)).toBeNull();
-  expect(
-    screen.getByText(/Configuration: protected operation/),
-  ).not.toBeVisible();
+  expect(screen.queryByText(/Configuration: protected operation/)).toBeNull();
   fireEvent.click(screen.getByText("Technical details", { exact: true }));
-  expect(screen.getByText(/Configuration: protected operation/)).toBeVisible();
+  expect(screen.getByText("Operation version 1.0")).toBeVisible();
   expect(
     screen.getByText(/Changing inputs or outputs requires/),
   ).not.toBeVisible();

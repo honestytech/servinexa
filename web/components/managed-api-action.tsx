@@ -126,7 +126,7 @@ export default function ManagedApiAction({
           )}
         </p>
       )}
-      {!editable && (
+      {!editable && !(client && appId) && (
         <MessageBar intent="info">
           {t(
             "Read-only access. You can inspect this action; editing requires permission.",
@@ -145,11 +145,6 @@ export default function ManagedApiAction({
           },
         ]}
       >
-        <p>
-          {t(
-            "Configuration: protected operation or native-channel workflow settings for this tenant/app.",
-          )}
-        </p>
         <p>
           {t("Operation version {0}", {
             0: capability.execution.operation_version,
