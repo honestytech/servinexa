@@ -1848,7 +1848,7 @@ test("canvas-first editing opens settings on demand, edits steps, supports histo
           : [];
       }),
     );
-  expect(topControls).toHaveLength(info.project.name === "desktop" ? 20 : 9);
+  expect(topControls).toHaveLength(info.project.name === "desktop" ? 21 : 9);
   expect(
     Math.max(...topControls.map((button) => button.y)) -
       Math.min(...topControls.map((button) => button.y)),
@@ -2355,6 +2355,285 @@ test("canvas keeps the basic flow connected and shared failures use incoming lin
   }
 });
 
+test("outgoing steps card navigates real routes without changing the menu", async ({
+  page,
+}, info) => {
+  const name = "Outgoing canvas " + info.project.name + " " + Date.now();
+  const headers = { Authorization: `Bearer ${adminToken}` };
+  const creation = await page.request.post(`${controlApiRoot}/studio/apps`, {
+    headers,
+    data: { name, description: "" },
+  });
+  expect(creation.status()).toBe(201);
+  const app = (await creation.json()) as StudioApplication;
+  const source = JSON.parse(
+    readFileSync("../demos/rent-service.studio.json", "utf8"),
+  ) as ExperienceDocument;
+  const draft = await page.request.post(
+    `${controlApiRoot}/studio/apps/${app.id}/drafts`,
+    {
+      headers,
+      data: {
+        ...source,
+        canvas: {
+          ...source.canvas,
+          names: {
+            ...source.canvas.names,
+            load_leases: "Load API",
+            lease_menu: "Rental options",
+            activation_gate: "Activation gate",
+            goodbye: "Goodbye",
+          },
+        },
+        title: "Outgoing rental menu",
+        base_version: 0,
+      },
+    },
+  );
+  expect(draft.status()).toBe(201);
+  await page.goto("/studio");
+  await connect(page);
+  await page
+    .getByRole("button", { name: `Open workspace for ${name}`, exact: true })
+    .click();
+  await navigate(page, "Menu Studio");
+  const canvas = page.getByRole("region", {
+    name: "Experience canvas",
+    exact: true,
+  });
+  const outgoing = canvas.getByRole("region", {
+    name: "Outgoing steps",
+    exact: true,
+  });
+  const incoming = canvas.getByRole("region", {
+    name: "Incoming steps",
+    exact: true,
+  });
+  const outgoingButton = canvas.getByRole("button", {
+    name: "Outgoing steps",
+    exact: true,
+    includeHidden: true,
+  });
+  const incomingButton = canvas.getByRole("button", {
+    name: "Incoming steps",
+    exact: true,
+    includeHidden: true,
+  });
+  const select = async (label: string) => {
+    await canvas
+      .getByRole("button", { name: "Search steps", exact: true })
+      .click();
+    await expect(incomingButton).toHaveAttribute("aria-pressed", "false");
+    await expect(outgoingButton).toHaveAttribute("aria-pressed", "false");
+    const search = canvas.getByRole("search", {
+      name: "Search steps",
+      exact: true,
+    });
+    await search.getByRole("textbox").fill(label);
+    await search.getByRole("button", { name: label, exact: true }).click();
+    await showCanvasTools(page);
+  };
+  await select("Load API");
+  await canvas
+    .locator('.react-flow__node[data-id="load_leases"] .flow-name')
+    .click();
+  await showCanvasTools(page);
+  const incomingArrow = canvas.locator(
+    '.react-flow__edge[data-id="home:choice:1:load_leases"]',
+  );
+  const outgoingArrow = canvas.locator(
+    '.react-flow__edge[data-id="load_leases:success:leases"]',
+  );
+  await expect(incomingArrow).toHaveClass(/canonical-incoming-highlight/);
+  await expect(outgoingArrow).toHaveClass(/canonical-outgoing-highlight/);
+  await expect(incomingArrow.locator(".react-flow__edge-path")).toHaveCSS(
+    "stroke-width",
+    "3.5px",
+  );
+  await expect(outgoingArrow.locator(".react-flow__edge-path")).toHaveCSS(
+    "stroke-width",
+    "3.5px",
+  );
+  await expect(
+    canvas.locator(
+      '.react-flow__edge[data-id="enter_code:next:code_navigation"]',
+    ),
+  ).not.toHaveClass(/canonical-connected-edge/);
+  await outgoingButton.click();
+  await expect(outgoingButton).toHaveAttribute("aria-expanded", "true");
+  await expect(incomingButton).toHaveAttribute("aria-expanded", "true");
+  await expect(outgoingButton).toHaveAttribute("aria-pressed", "true");
+  await expect(incomingButton).toHaveAttribute("aria-pressed", "true");
+  await expect(outgoingButton).toHaveCSS(
+    "background-color",
+    "rgb(236, 232, 249)",
+  );
+  await expect(incomingButton).toHaveCSS(
+    "background-color",
+    "rgb(236, 232, 249)",
+  );
+  await expect(incoming).toBeVisible();
+  await expect(outgoing.locator("header p")).toHaveText("Load API");
+  await expect(outgoing.getByRole("listitem")).toHaveCount(2);
+  await expect(outgoing.locator(".canvas-outgoing-count")).toHaveText("2");
+  await expect(
+    outgoing.getByRole("button", { name: "To Leases: Success", exact: true }),
+  ).toBeVisible();
+  await expect(
+    outgoing.getByRole("button", {
+      name: "To Unavailable: Failure",
+      exact: true,
+    }),
+  ).toBeVisible();
+  await expect(
+    outgoing.locator(".canvas-outgoing-route.is-failure"),
+  ).toHaveText("Failure");
+  const layout = await outgoing.evaluate((panel) => {
+    const list = panel.querySelector("ul")!;
+    return {
+      width: panel.getBoundingClientRect().width,
+      height: panel.getBoundingClientRect().height,
+      rowHeight: panel.querySelector("li button")!.getBoundingClientRect()
+        .height,
+      overflows: list.scrollWidth > list.clientWidth,
+    };
+  });
+  expect(layout.width).toBeLessThanOrEqual(288);
+  expect(layout.height).toBeLessThanOrEqual(320);
+  expect(layout.rowHeight).toBe(44);
+  expect(layout.overflows).toBe(false);
+  await outgoing
+    .getByRole("button", { name: "To Unavailable: Failure", exact: true })
+    .press("Enter");
+  await expect(
+    canvas.locator('.react-flow__node[data-id="unavailable"]'),
+  ).toBeFocused();
+  await expect(canvas.locator(".canonical-inspected-edge")).toHaveAttribute(
+    "data-id",
+    "load_leases:failure:unavailable",
+  );
+  await expect(outgoing.locator("header p")).toHaveText("Unavailable");
+  await expect(incoming.locator("header p")).toHaveText("Unavailable");
+  const assertCardsDoNotOverlap = async () => {
+    const first = (await incoming.boundingBox())!;
+    const second = (await outgoing.boundingBox())!;
+    const bounds = (await canvas.locator(".react-flow").boundingBox())!;
+    expect(first.y + first.height).toBeLessThanOrEqual(second.y - 7);
+    expect(second.y + second.height).toBeLessThanOrEqual(
+      bounds.y + bounds.height,
+    );
+    expect(first.x).toBeGreaterThanOrEqual(bounds.x);
+    expect(second.x + second.width).toBeLessThanOrEqual(
+      bounds.x + bounds.width,
+    );
+  };
+  await assertCardsDoNotOverlap();
+  const minimap = canvas.getByRole("button", {
+    name: "Show minimap",
+    exact: true,
+  });
+  await minimap.click();
+  await assertCardsDoNotOverlap();
+  const minimapBox = (await canvas
+    .locator(".react-flow__minimap")
+    .boundingBox())!;
+  const outgoingBox = (await outgoing.boundingBox())!;
+  expect(outgoingBox.y + outgoingBox.height).toBeLessThanOrEqual(minimapBox.y);
+  await minimap.click();
+  await outgoing
+    .getByRole("button", { name: "Close outgoing steps", exact: true })
+    .press("Enter");
+  await expect(canvas).toBeFocused();
+  await expect(outgoingButton).toHaveAttribute("aria-expanded", "false");
+  await expect(outgoingButton).toHaveAttribute("aria-pressed", "false");
+  await expect(outgoingButton).not.toHaveCSS(
+    "background-color",
+    "rgb(236, 232, 249)",
+  );
+  await expect(incoming).toBeVisible();
+  await expect(incomingButton).toHaveAttribute("aria-expanded", "true");
+  await expect(incomingButton).toHaveAttribute("aria-pressed", "true");
+  await outgoingButton.click();
+  await expect(outgoing).toBeVisible();
+  await incomingButton.click();
+  await expect(outgoing).toBeVisible();
+  await expect(incoming).toHaveCount(0);
+  await expect(incomingButton).toHaveAttribute("aria-expanded", "false");
+  await expect(incomingButton).toHaveAttribute("aria-pressed", "false");
+  await expect(outgoingButton).toHaveAttribute("aria-pressed", "true");
+  await incomingButton.click();
+  await expect(incoming).toBeVisible();
+  await expect(incomingButton).toHaveAttribute("aria-expanded", "true");
+  await outgoingButton.click();
+  await expect(outgoing).toHaveCount(0);
+  await expect(incomingButton).toHaveAttribute("aria-expanded", "true");
+  await outgoingButton.click();
+  await expect(outgoing).toBeVisible();
+  await outgoingButton.click();
+  await expect(outgoing).toHaveCount(0);
+  await expect(incoming).toBeVisible();
+  await expect(outgoingButton).toHaveAttribute("aria-expanded", "false");
+
+  await select("Rental options");
+  await outgoingButton.click();
+  await expect(outgoing.getByRole("listitem")).toHaveCount(6);
+  await outgoing
+    .getByRole("button", { name: "To Goodbye: Exit", exact: true })
+    .press("Enter");
+  await expect(
+    canvas.locator('.react-flow__node[data-id="goodbye"]'),
+  ).toBeFocused();
+  await expect(outgoing).toHaveCount(0);
+  await expect(outgoingButton).toBeDisabled();
+  await expect(outgoingButton).toHaveAttribute("aria-expanded", "false");
+  await expect(outgoingButton).toHaveAttribute("aria-pressed", "false");
+  await expect(incomingButton).toBeEnabled();
+
+  await select("Activation gate");
+  await expect(outgoing).toBeVisible();
+  await expect(outgoing.getByRole("listitem")).toHaveCount(3);
+  await expect(
+    outgoing.getByRole("button", {
+      name: "To Unavailable: Otherwise",
+      exact: true,
+    }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Save draft", exact: true }),
+  ).toBeDisabled();
+  if (info.project.name === "mobile") {
+    await select("Load API");
+    await page
+      .getByRole("button", {
+        name: "Français — Passer l’interface en français",
+        exact: true,
+      })
+      .click();
+    const frenchOutgoing = page.getByRole("region", {
+      name: "Étapes sortantes",
+      exact: true,
+    });
+    await expect(
+      frenchOutgoing.getByRole("button", {
+        name: "Vers Unavailable : Échec",
+        exact: true,
+      }),
+    ).toBeVisible();
+    await frenchOutgoing
+      .getByRole("button", {
+        name: "Fermer les étapes sortantes",
+        exact: true,
+      })
+      .press("Enter");
+    await expect(
+      page.getByRole("region", {
+        name: "Canevas de l’expérience",
+        exact: true,
+      }),
+    ).toBeFocused();
+  }
+});
+
 test("shared API connector preserves caller mappings, routes and saved layout", async ({
   page,
 }, info) => {
@@ -2585,6 +2864,7 @@ test("shared API connector preserves caller mappings, routes and saved layout", 
   await canvas
     .locator(".react-flow__pane")
     .click({ position: { x: 12, y: 12 } });
+  await expect(canvas.locator(".canonical-connected-edge")).toHaveCount(0);
   expect(
     await canvas.locator(".canonical-forward-edge").evaluateAll(
       (edges, calls) =>
@@ -2613,6 +2893,18 @@ test("shared API connector preserves caller mappings, routes and saved layout", 
   await expect(
     canvas.getByRole("button", { name: "Incoming steps", exact: true }),
   ).toHaveAttribute("aria-expanded", "false");
+  await expect(
+    canvas.getByRole("button", { name: "Incoming steps", exact: true }),
+  ).toHaveAttribute("aria-pressed", "false");
+  await expect(
+    canvas.getByRole("button", { name: "Outgoing steps", exact: true }),
+  ).toBeDisabled();
+  await expect(
+    canvas.getByRole("button", { name: "Outgoing steps", exact: true }),
+  ).toHaveAttribute("aria-expanded", "false");
+  await expect(
+    canvas.getByRole("button", { name: "Outgoing steps", exact: true }),
+  ).toHaveAttribute("aria-pressed", "false");
   await expect(canvas.locator(".canvas-api-handoff-label")).toHaveCount(0);
   await expect.poll(connectorWireIds).toEqual([]);
   const deselectedIds = await canvas
