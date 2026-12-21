@@ -13,6 +13,7 @@ import {
   type StudioRuntime,
 } from "../application/control-plane.js";
 import type { ChannelPublication } from "../application/channels.js";
+import { hasUnsupportedSensitiveDefaults } from "../application/channel-menu-authority.js";
 import {
   ExecutionRejected,
   type CapabilityGrant,
@@ -32,9 +33,9 @@ import { NonRetainingJournalValues } from "./non-retaining-journal.js";
 import { PrivateInvocationJournal } from "./private-invocation-journal.js";
 
 export class NativeChannelRuntime implements PrivateChannelRuntime {
-  readonly privateInputs: boolean;
+  #privateInputs: boolean;
   readonly #privacy: NonRetainingJournalValues;
-  readonly #journal: InvocationJournal;
+  #journal: InvocationJournal;
   constructor(
     private readonly options: {
       channel: "ussd" | "whatsapp";
@@ -45,15 +46,18 @@ export class NativeChannelRuntime implements PrivateChannelRuntime {
       executor:
         HttpExecutor | ((identity?: VerifiedChannelIdentity) => HttpExecutor);
       grants: readonly CapabilityGrant[];
+      privateValues?: NonRetainingJournalValues;
+      verifiedPhoneCapabilities?: readonly string[];
       sensitiveInputs?: readonly {
-        capability_digest: string;
+        capability_digest?: string;
+        publication_digest?: string;
         fields: readonly string[];
       }[];
     },
   ) {
-    this.privateInputs =
+    this.#privateInputs =
       options.sensitiveInputs?.some((item) => item.fields.length) === true;
-    this.#privacy = new NonRetainingJournalValues(options.key, options.clock);
+    this.#privacy = options.privateValues ?? new NonRetainingJournalValues(options.key, options.clock);
     this.#journal = this.privateInputs
       ? new PrivateInvocationJournal(
           options.journal,
@@ -61,6 +65,14 @@ export class NativeChannelRuntime implements PrivateChannelRuntime {
           this.#privacy,
         )
       : options.journal;
+  }
+  get privateInputs() { return this.#privateInputs; }
+  retainSensitiveInputs(inputs: NonNullable<typeof this.options.sensitiveInputs>) {
+    this.options.sensitiveInputs = inputs;
+    if (!this.#privateInputs && inputs.some(input => input.fields.length)) {
+      this.#privateInputs = true;
+      this.#journal = new PrivateInvocationJournal(this.options.journal, this.options.key, this.#privacy);
+    }
   }
   retirePrivateInputs(simulation: string) {
     this.#privacy.retire(`native.${this.options.channel}.${simulation}`);
@@ -103,19 +115,23 @@ export class NativeChannelRuntime implements PrivateChannelRuntime {
       (actor.session_expires_at ?? 0) <= this.options.clock()
     )
       throw new ControlRejected(403, "NATIVE_EXECUTION_DENIED");
-    if (
-      this.privateInputs &&
-      (!identity ||
-        identity.conversation_id !== simulation.id ||
-        typeof identity.phone !== "string" ||
-        !/^\+[1-9][0-9]{1,14}$(?![\s\S])/.test(identity.phone))
-    )
-      throw new ControlRejected(403, "VERIFIED_CHANNEL_IDENTITY_REQUIRED");
     const definition = parseExperience(parseJson(simulation.definition));
     const raw = parseJson(simulation.capabilities);
     if (!Array.isArray(raw))
       throw new ControlRejected(422, "INVALID_CAPABILITIES");
     const capabilities = raw.map(parseCapability);
+    const verified = identity?.conversation_id === simulation.id &&
+      typeof identity.phone === "string" && /^\+[1-9][0-9]{1,14}$(?![\s\S])/.test(identity.phone)
+      ? identity : undefined;
+    if (!verified && Object.values(definition.nodes).some(node => {
+      if (node.type !== "action") return false;
+      const ref = definition.capability_refs[node.capability];
+      const cap = capabilities.find(item => item.id === ref?.id && item.contract_version === ref.version);
+      return cap && (this.options.verifiedPhoneCapabilities?.includes(digest(cap)) ||
+        this.options.sensitiveInputs?.some(item =>
+          item.capability_digest === digest(cap) && item.fields.length > 0));
+    }))
+      throw new ControlRejected(403, "VERIFIED_CHANNEL_IDENTITY_REQUIRED");
     for (const node of Object.values(definition.nodes)) {
       if (node.type !== "action") continue;
       const ref = definition.capability_refs[node.capability]!;
@@ -130,9 +146,9 @@ export class NativeChannelRuntime implements PrivateChannelRuntime {
           (!node.confirmation_required || !cap.policy.confirmation_required))
       )
         throw new ControlRejected(403, "NATIVE_CAPABILITY_NOT_APPROVED");
-      const fields = this.options.sensitiveInputs?.find(
+      const fields = this.options.sensitiveInputs?.filter(
         (item) => item.capability_digest === digest(cap),
-      )?.fields;
+      ).flatMap(item => item.fields);
       if (
         fields?.some(
           (field) =>
@@ -143,15 +159,7 @@ export class NativeChannelRuntime implements PrivateChannelRuntime {
       )
         throw new ControlRejected(422, "SENSITIVE_OPERATION_INPUT_REQUIRED");
     }
-    if (
-      this.privateInputs &&
-      Object.values(definition.variables).some(
-        (variable) =>
-          variable.sensitivity === "sensitive" &&
-          variable.default !== undefined &&
-          variable.default !== "",
-      )
-    )
+    if (this.privateInputs && hasUnsupportedSensitiveDefaults(definition))
       throw new ControlRejected(422, "SENSITIVE_DEFAULT_NOT_ALLOWED");
     const prefix = "native." + this.options.channel;
     const id = prefix + "." + simulation.id;
@@ -263,7 +271,7 @@ export class NativeChannelRuntime implements PrivateChannelRuntime {
         if (request) {
           const executor =
             typeof this.options.executor === "function"
-              ? this.options.executor(identity)
+              ? this.options.executor(verified)
               : this.options.executor;
           view = await service.executeHttp(worker, id, request.invocation_id, {
             kind: executor.kind,

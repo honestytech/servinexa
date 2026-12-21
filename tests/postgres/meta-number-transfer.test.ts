@@ -131,9 +131,10 @@ describe("deployment-only static Meta number transfer", () => {
       [m.destination.applicationId])).rows[0].document) as StudioApplication;
     await pool.query("UPDATE studio_applications SET document=$2 WHERE id=$1",
       [app.id, canonicalJson({...app, version: version.version})]);
-    destinationBinding = {...destinationBinding, version_id: version.id};
-    await pool.query("UPDATE connect_bindings SET document=$2,version_id=$3 WHERE id=$1",
-      [destinationBinding.id, canonicalJson(destinationBinding), version.id]);
+    await pool.query("DELETE FROM connect_bindings WHERE id=$1", [destinationBinding.id]);
+    destinationBinding = {...destinationBinding, id: id(), version_id: version.id};
+    await pool.query("INSERT INTO connect_bindings(id,application_id,document,tenant_id,version_id) VALUES($1,$2,$3,$4,$5)",
+      [destinationBinding.id, m.destination.applicationId, canonicalJson(destinationBinding), m.destination.tenantId, version.id]);
     m.destinationBinding = {
       bindingId: destinationBinding.id, versionId: version.id,
       fingerprint: grantFor({

@@ -89,6 +89,8 @@ describe("owned PostgreSQL independent Production grants", () => {
     await pool.query(
       readFileSync("apps/api/migrations/0001_control_plane.sql", "utf8"),
     );
+    await pool.query(readFileSync("apps/api/migrations/0002_canonical_ussd.sql", "utf8"));
+    await pool.query(readFileSync("apps/api/migrations/0003_omnichannel.sql", "utf8"));
     await pool.query(
       "INSERT INTO customers VALUES('default','Synthetic workspace')",
     );
@@ -161,6 +163,114 @@ describe("owned PostgreSQL independent Production grants", () => {
       ),
     ).rejects.toThrow("immutable");
   });
+  it("rejects a missing or incompatible live-session index even with a retained migration marker", async () => {
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("DROP INDEX connect_channel_live_binding_expiry");
+      await expect(verifyScopedProductionGrantSchema(client)).rejects.toMatchObject({
+        code: "SCOPED_PRODUCTION_SCHEMA_NOT_QUALIFIED",
+      });
+      await client.query("CREATE INDEX connect_channel_live_binding_expiry ON connect_channel_sessions(binding_id,application_id)");
+      await expect(verifyScopedProductionGrantSchema(client)).rejects.toMatchObject({
+        code: "SCOPED_PRODUCTION_SCHEMA_NOT_QUALIFIED",
+      });
+    } finally { await client.query("ROLLBACK"); client.release(); }
+  });
+  it("qualifies the additive publication-history index and rejects drift without rewriting retained metadata", async () => {
+    const source = readFileSync("apps/api/migrations/scoped-production/0010_binding_history.sql", "utf8");
+    expect((await pool.query("SELECT digest FROM servinexa_binding_history_metadata")).rows)
+      .toEqual([{digest: createHash("sha256").update(source).digest("hex")}]);
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("DROP INDEX connect_binding_publication_history");
+      await expect(verifyScopedProductionGrantSchema(client)).rejects.toMatchObject({code: "SCOPED_PRODUCTION_SCHEMA_NOT_QUALIFIED"});
+      await client.query("CREATE INDEX connect_binding_publication_history ON connect_bindings(application_id,version_id,id)");
+      await expect(verifyScopedProductionGrantSchema(client)).rejects.toMatchObject({code: "SCOPED_PRODUCTION_SCHEMA_NOT_QUALIFIED"});
+    } finally { await client.query("ROLLBACK"); client.release(); }
+  });
+  it("retains and qualifies the publication-privacy lookup index, rejecting index drift", async () => {
+    const source = readFileSync("apps/api/migrations/scoped-production/0011_publication_privacy.sql", "utf8");
+    expect((await pool.query("SELECT digest FROM servinexa_publication_privacy_metadata")).rows)
+      .toEqual([{digest: createHash("sha256").update(source).digest("hex")}]);
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("SET LOCAL enable_seqscan=off");
+      const plan = (await client.query(
+        "EXPLAIN SELECT id FROM studio_versions WHERE application_id=$1 AND studio_publication_privacy_digest(document::jsonb->>'definition')=$2",
+        ["a".repeat(32), "b".repeat(64)],
+      )).rows;
+      expect(JSON.stringify(plan)).toContain("studio_version_publication_privacy");
+      await client.query("SAVEPOINT privacy_function");
+      await client.query(`CREATE OR REPLACE FUNCTION studio_publication_privacy_digest(source text)
+        RETURNS text LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$ SELECT source $$`);
+      await expect(verifyScopedProductionGrantSchema(client)).rejects.toMatchObject({code: "SCOPED_PRODUCTION_SCHEMA_NOT_QUALIFIED"});
+      await client.query("ROLLBACK TO SAVEPOINT privacy_function");
+      await client.query("DROP INDEX studio_version_publication_privacy");
+      await expect(verifyScopedProductionGrantSchema(client)).rejects.toMatchObject({code: "SCOPED_PRODUCTION_SCHEMA_NOT_QUALIFIED"});
+      await client.query("CREATE INDEX studio_version_publication_privacy ON studio_versions(application_id,id)");
+      await expect(verifyScopedProductionGrantSchema(client)).rejects.toMatchObject({code: "SCOPED_PRODUCTION_SCHEMA_NOT_QUALIFIED"});
+    } finally { await client.query("ROLLBACK"); client.release(); }
+  });
+  it.each(["missing", "disabled", "function", "index"])("rejects an incompatible %s ownership guard with intact migration markers", async mode => {
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      if (mode === "missing") await client.query("DROP TRIGGER connect_channel_owner ON connect_bindings");
+      if (mode === "disabled") await client.query("ALTER TABLE connect_bindings DISABLE TRIGGER connect_channel_owner");
+      if (mode === "function") await client.query(`CREATE OR REPLACE FUNCTION connect_channel_owner_guard()
+        RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END; $$`);
+      if (mode === "index") await client.query(`DROP INDEX connect_binding_account_version;
+        CREATE INDEX connect_binding_account_version ON connect_bindings(version_id)`);
+      await expect(verifyScopedProductionGrantSchema(client)).rejects.toMatchObject({
+        code: "SCOPED_PRODUCTION_SCHEMA_NOT_QUALIFIED",
+      });
+    } finally { await client.query("ROLLBACK"); client.release(); }
+  });
+  it.each([
+    ["menu heads", "DROP TABLE servinexa_ussd_menu_heads"],
+    ["channel controls", "DROP TABLE servinexa_channel_controls"],
+    ["control events", "DROP TABLE servinexa_channel_control_events CASCADE"],
+    ["head identity", "ALTER TABLE servinexa_ussd_menu_heads DROP CONSTRAINT servinexa_ussd_menu_heads_pkey"],
+    ["head revision", "ALTER TABLE servinexa_ussd_menu_heads DROP CONSTRAINT servinexa_ussd_menu_heads_channel_revision_check"],
+    ["channel scope", "ALTER TABLE servinexa_channel_controls DROP CONSTRAINT servinexa_channel_controls_channel_check"],
+    ["event revision", "ALTER TABLE servinexa_channel_control_events DROP CONSTRAINT servinexa_channel_control_events_revision_check"],
+    ["nullable restriction", "ALTER TABLE servinexa_channel_controls ALTER COLUMN restricted DROP NOT NULL"],
+    ["missing audit trigger", "DROP TRIGGER servinexa_channel_control_events_immutable ON servinexa_channel_control_events"],
+    ["disabled audit trigger", "ALTER TABLE servinexa_channel_control_events DISABLE TRIGGER servinexa_channel_control_events_immutable"],
+    ["replaced audit guard", "CREATE OR REPLACE FUNCTION studio_immutable_record() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END; $$"],
+  ])("rejects %s schema drift with intact menu migration markers", async (_name, sql) => {
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query(sql);
+      await expect(verifyScopedProductionGrantSchema(client)).rejects.toMatchObject({
+        code: "SCOPED_PRODUCTION_SCHEMA_NOT_QUALIFIED",
+      });
+    } finally { await client.query("ROLLBACK"); client.release(); }
+  });
+  it.each([
+    ["servinexa_ussd_menu_heads", "servinexa_production_scoped_grants", "drop"],
+    ["servinexa_channel_controls", "servinexa_channel_control_events", "drop"],
+    ["servinexa_channel_control_events", "servinexa_production_activation_decisions", "drop"],
+    ["servinexa_channel_control_events", "servinexa_production_activation_decisions", "immediate"],
+  ])("requires the %s to %s foreign-key safeguard (%s)", async (table, reference, mode) => {
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      const constraint = (await client.query<{conname: string}>(
+        "SELECT conname FROM pg_constraint WHERE conrelid=to_regclass($1) AND confrelid=to_regclass($2)",
+        [table, reference],
+      )).rows[0]!.conname.replace(/"/g, '""');
+      await client.query(`ALTER TABLE ${table} ${mode === "drop" ? "DROP" : "ALTER"} CONSTRAINT "${constraint}"` +
+        (mode === "immediate" ? " NOT DEFERRABLE" : ""));
+      await expect(verifyScopedProductionGrantSchema(client)).rejects.toMatchObject({
+        code: "SCOPED_PRODUCTION_SCHEMA_NOT_QUALIFIED",
+      });
+    } finally { await client.query("ROLLBACK"); client.release(); }
+  });
   it("adds suspension schema without rewriting the existing immutable grant-schema digest", async () => {
     const upgradeSchema = schema + "_upgrade";
     await administration.query(`CREATE SCHEMA ${upgradeSchema}`);
@@ -176,6 +286,21 @@ describe("owned PostgreSQL independent Production grants", () => {
       await upgrade.query(
         readFileSync("apps/api/migrations/0001_control_plane.sql", "utf8"),
       );
+      await upgrade.query(readFileSync("apps/api/migrations/0002_canonical_ussd.sql", "utf8"));
+      await upgrade.query(readFileSync("apps/api/migrations/0003_omnichannel.sql", "utf8"));
+      await upgrade.query(`
+        INSERT INTO customers VALUES('default','Existing owner');
+        INSERT INTO studio_applications VALUES('old-app','default','{}'),('other-app','default','{}');
+        INSERT INTO studio_drafts VALUES('old-draft','old-app','{}'),('next-draft','old-app','{}');
+        INSERT INTO studio_versions VALUES('old-version','old-app','{"immutable":"original"}',1,'old-draft'),
+          ('next-version','old-app','{"immutable":"successor"}',2,'next-draft');
+        INSERT INTO connect_bindings VALUES('old-phone','old-app',
+          '{"channel":"whatsapp","account_id":"owned-phone","account_mode":"business_owned","version_id":"old-version"}',
+          'default',NULL,'old-version');
+        INSERT INTO connect_bindings VALUES('old-code','old-app',
+          '{"channel":"ussd","execution_mode":"production","service_key":"779","version_id":"old-version"}','default','779','old-version');
+      `);
+      const retained = (await upgrade.query("SELECT * FROM connect_bindings ORDER BY id")).rows;
       const source = readFileSync(
         "apps/api/migrations/scoped-production/0001_grants.sql",
         "utf8",
@@ -189,11 +314,70 @@ describe("owned PostgreSQL independent Production grants", () => {
       await expect(verifyScopedProductionGrantSchema(upgrade)).rejects.toThrow(
         "does not exist",
       );
+      for (const [file, table] of [
+        ["0005_customer_channel_menus.sql", "servinexa_customer_channel_menu_metadata"],
+        ["0006_local_ussd_identity.sql", "servinexa_local_ussd_identity_metadata"],
+      ]) {
+        const migration = readFileSync("apps/api/migrations/scoped-production/" + file, "utf8");
+        await upgrade.query(migration);
+        await upgrade.query(`INSERT INTO ${table} VALUES(true,$1)`,
+          [createHash("sha256").update(migration).digest("hex")]);
+      }
+      await upgrade.query(`INSERT INTO connect_bindings VALUES('next-code','old-app',
+        '{"channel":"ussd","execution_mode":"production","service_key":"779","version_id":"next-version"}',
+        'default','779','next-version');
+        INSERT INTO servinexa_production_scoped_grants VALUES
+        ('default','old-app','old-code','old-version',1,'active',5000,
+          '{"tenant_id":"default","application_id":"old-app","binding_id":"old-code","publication_id":"old-version","channel_revision":7}'),
+        ('default','old-app','next-code','next-version',1,'revoked',5000,
+          '{"tenant_id":"default","application_id":"old-app","binding_id":"next-code","publication_id":"next-version","channel_revision":8}');
+      `);
+      const grantsBefore = (await upgrade.query("SELECT * FROM servinexa_production_scoped_grants ORDER BY binding_id")).rows;
       await provisionScopedProductionGrantSchema(
         upgrade,
         "scoped-production-grants-additive-v1",
       );
       await verifyScopedProductionGrantSchema(upgrade);
+      expect((await upgrade.query(
+        "SELECT digest FROM servinexa_meta_runtime_cache_metadata",
+      )).rows).toEqual([{digest: createHash("sha256").update(readFileSync(
+        "apps/api/migrations/scoped-production/0009_meta_runtime_cache.sql",
+      )).digest("hex")}]);
+      const explain = await upgrade.connect();
+      try {
+        await explain.query("SET enable_seqscan=off");
+        const plan = await explain.query(`EXPLAIN (FORMAT JSON) SELECT 1 FROM connect_channel_sessions
+          WHERE binding_id='old-phone' AND (document::jsonb->>'expires_at')::double precision>1
+          AND document::jsonb#>>'{last,interaction,type}' IS DISTINCT FROM 'end' LIMIT 1`);
+        expect(JSON.stringify(plan.rows)).toContain("connect_channel_live_binding_expiry");
+      } finally { await explain.query("RESET enable_seqscan"); explain.release(); }
+      expect((await upgrade.query("SELECT * FROM connect_bindings WHERE id<>'next-code' ORDER BY id")).rows).toEqual(retained);
+      expect((await upgrade.query("SELECT * FROM servinexa_production_scoped_grants ORDER BY binding_id")).rows).toEqual(grantsBefore);
+      expect((await upgrade.query("SELECT binding_id,channel_revision FROM servinexa_ussd_menu_heads")).rows)
+        .toEqual([{binding_id: "next-code", channel_revision: 8}]);
+      expect((await upgrade.query(
+        "SELECT channel,asset,restricted FROM servinexa_channel_controls",
+      )).rows).toEqual([{channel: "ussd", asset: "779", restricted: true}]);
+      await expect(upgrade.query("DELETE FROM servinexa_channel_control_events"))
+        .rejects.toThrow("immutable control-plane record");
+      await provisionScopedProductionGrantSchema(upgrade, "scoped-production-grants-additive-v1");
+      await upgrade.query(`
+        INSERT INTO connect_bindings VALUES('next-phone','old-app',
+          '{"channel":"whatsapp","account_id":"owned-phone","account_mode":"business_owned","version_id":"next-version"}',
+          'default',NULL,'next-version');
+      `);
+      await upgrade.query(`INSERT INTO connect_bindings VALUES('local-code','old-app',
+        '{"channel":"ussd","local_active":true,"enabled":false,"service_key":"778","version_id":"old-version"}',
+        'default','778','old-version')`);
+      await expect(upgrade.query(`INSERT INTO connect_bindings SELECT 'duplicate-local','old-app',
+        document,tenant_id,service_key,'next-version' FROM connect_bindings WHERE id='local-code'`))
+        .rejects.toMatchObject({constraint: "connect_binding_local_code"});
+      await expect(upgrade.query(`INSERT INTO connect_bindings SELECT 'stolen-phone','other-app',document,tenant_id,service_key,version_id
+        FROM connect_bindings WHERE id='old-phone'`)).rejects.toThrow("channel account belongs to another application");
+      await expect(upgrade.query(`INSERT INTO connect_bindings SELECT 'stolen-code','other-app',document,tenant_id,service_key,version_id
+        FROM connect_bindings WHERE id='old-code'`)).rejects.toThrow("USSD service belongs to another application");
+      await expect(upgrade.query("UPDATE connect_bindings SET version_id='next-version' WHERE id='old-phone'"))
+        .rejects.toThrow("channel binding identity is immutable");
       expect(
         (
           await upgrade.query(

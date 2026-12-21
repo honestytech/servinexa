@@ -246,6 +246,11 @@ export interface Page<T> {
   total: number;
   offset: number;
   limit: number;
+  next_cursor?: string;
+}
+export interface StudioVersionSummary {
+  id: string;
+  version: number;
 }
 export interface SimulationResponse {
   id: string;

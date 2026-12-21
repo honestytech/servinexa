@@ -90,15 +90,25 @@ export interface ProductionGrantContext {
   /** Digest of authoritative country/sector/provider assets + revisions/market policy. */
   eligibility_digest: string;
   verification_expires_at: number;
+  channel_eligibility_expires_at?: number;
   tenant_suspended: boolean;
   application_active: boolean;
   publication_current: boolean;
+  privacy_policy_eligible?: boolean;
+  privacy_policy_static_only?: boolean;
   provider_eligible: boolean;
   market_eligible: boolean;
   capability_free: boolean;
   low_risk: boolean;
+  /** Server-verified channel ownership with no expansion of approved operations. */
+  customer_owned?: boolean;
+  next_channel_revision?: number;
+  channel_restricted?: boolean;
 }
 export interface ScopedProductionGrantAuthority {
+  menuSelections?(
+    tenant: string, application: string, transaction: ScopedGrantTransaction,
+  ): Promise<ProductionMenuSelection[]>;
   /** Optional transaction-bound queue/projection invalidation on suspension or resume. */
   commitWorkspaceSuspension?(
     suspension: ProductionWorkspaceSuspension,
@@ -108,6 +118,7 @@ export interface ScopedProductionGrantAuthority {
   commitGrant?(
     grant: ScopedProductionGrant,
     transaction: ScopedGrantTransaction,
+    decision?: ProductionGrantDecision,
   ): Promise<void>;
   /** Current platform Operator session/allowlist validation without tenant wildcard authority. */
   validateGlobalOperator(
@@ -138,6 +149,7 @@ export interface ScopedProductionGrantAuthority {
   context(
     target: ScopedProductionTarget,
     transaction: ScopedGrantTransaction,
+    changing?: boolean,
   ): Promise<ProductionGrantContext>;
   /** Lock workspace/suspension/verification authority through callback completion,
    * including when no scoped grant exists and the caller uses legacy fallback.
@@ -146,6 +158,13 @@ export interface ScopedProductionGrantAuthority {
     tenant: string,
     transaction: ScopedGrantTransaction,
   ): Promise<void>;
+}
+export interface ProductionMenuSelection {
+  channel: "ussd" | "whatsapp";
+  binding_id: string;
+  publication_id: string;
+  service_key?: string;
+  provider_connection_id?: string;
 }
 export interface ScopedProductionGrantQualification {
   enabled: boolean;
@@ -268,8 +287,9 @@ export class ScopedProductionGrantService {
   private async context(
     target: ScopedProductionTarget,
     tx: ScopedGrantTransaction,
+    changing = false,
   ) {
-    const context = await this.authority.context(target, tx);
+    const context = await this.authority.context(target, tx, changing);
     if (
       !same(context.target, target) ||
       !validMarket(context.market) ||
@@ -282,7 +302,7 @@ export class ScopedProductionGrantService {
       fail(403, "PRODUCTION_CONTEXT_INVALID");
     return context;
   }
-  private blockers(context: ProductionGrantContext, now: number) {
+  private blockers(context: ProductionGrantContext, now: number, owner = false) {
     return [
       ...(!context.production ? ["PRODUCTION_REQUIRED"] : []),
       ...(!context.workspace_verified ||
@@ -291,8 +311,13 @@ export class ScopedProductionGrantService {
         ? ["WORKSPACE_APPROVAL_REQUIRED"]
         : []),
       ...(context.tenant_suspended ? ["TENANT_SUSPENDED"] : []),
+      ...(context.channel_eligibility_expires_at !== undefined &&
+        (!Number.isFinite(context.channel_eligibility_expires_at) || context.channel_eligibility_expires_at <= now)
+        ? ["PRODUCTION_ELIGIBILITY_WINDOW_EXCEEDED"] : []),
       ...(!context.application_active ? ["APPLICATION_INACTIVE"] : []),
       ...(!context.publication_current ? ["PUBLICATION_CHANGED"] : []),
+      ...(context.privacy_policy_eligible === false && (owner || !context.privacy_policy_static_only)
+        ? ["PRIVACY_POLICY_LIMIT_EXCEEDED"] : []),
       ...(!context.provider_eligible ? ["PROVIDER_INELIGIBLE"] : []),
       ...(!context.market_eligible ? ["MARKET_INELIGIBLE"] : []),
     ];
@@ -371,13 +396,16 @@ export class ScopedProductionGrantService {
           grant,
         };
         await tx.saveGrant(grant, input.expected_revision);
-        await this.authority.commitGrant?.(grant, tx);
+        await this.authority.commitGrant?.(grant, tx, decision);
         await tx.appendDecision(requestDigest, decision);
         return decision;
       }
-      const context = await this.context(target, tx);
+      const context = await this.context(target, tx, true);
       const blockers =
-        operation === "revoke" ? [] : this.blockers(context, now);
+        operation === "revoke" ? [] : this.blockers(context, now,
+          operation === "request" && context.customer_owned === true);
+      if (operation === "request" && context.channel_restricted)
+        blockers.push("OPERATOR_REVOKED");
       if (
         operation !== "revoke" &&
         (await tx.suspension(target.tenant_id))?.state === "suspended" &&
@@ -393,18 +421,21 @@ export class ScopedProductionGrantService {
           ? await tx.globalRule(context.market_profile_id, context.market)
           : null;
       if (operation === "request") {
-        if (!context.capability_free || !context.low_risk)
+        if (!context.customer_owned && (!context.capability_free || !context.low_risk))
           blockers.push("EXACT_OPERATOR_APPROVAL_REQUIRED");
         if (
+          (!context.customer_owned || globalRule) && (
           !globalRule ||
           globalRule.state !== "approved" ||
           globalRule.expires_at <= now ||
           globalRule.market_profile_id !== context.market_profile_id ||
           !same(globalRule.market, context.market) ||
           input.expires_at > globalRule.expires_at ||
-          input.expires_at > now + globalRule.max_grant_seconds
+          input.expires_at > now + globalRule.max_grant_seconds)
         )
           blockers.push("STANDING_RULE_REQUIRED");
+        if (context.customer_owned && input.expires_at > now + 30 * 86400)
+          blockers.push("PRODUCTION_ELIGIBILITY_WINDOW_EXCEEDED");
         if (
           rule &&
           (rule.state !== "approved" ||
@@ -421,6 +452,9 @@ export class ScopedProductionGrantService {
         input.expires_at > context.verification_expires_at
       )
         blockers.push("WORKSPACE_APPROVAL_EXPIRES");
+      if (operation !== "revoke" && context.channel_eligibility_expires_at !== undefined &&
+        input.expires_at > context.channel_eligibility_expires_at)
+        blockers.push("PRODUCTION_ELIGIBILITY_WINDOW_EXCEEDED");
       const state =
         operation === "revoke"
           ? "revoked"
@@ -437,7 +471,12 @@ export class ScopedProductionGrantService {
         verification_revision: context.verification_revision,
         verification_digest: context.verification_digest,
         eligibility_digest: context.eligibility_digest,
-        authorization: operation === "request" ? "standing_rule" : "operator",
+        authorization: operation === "request"
+          ? context.customer_owned ? "channel_owner" : "standing_rule"
+          : "operator",
+        ...(state === "active" && context.next_channel_revision
+          ? {channel_revision: context.next_channel_revision}
+          : current?.channel_revision ? {channel_revision: current.channel_revision} : {}),
         rule_revision: rule?.revision ?? null,
         global_rule_revision: globalRule?.revision ?? null,
         authorized_by: actor.actor_id,
@@ -460,7 +499,7 @@ export class ScopedProductionGrantService {
         grant,
       };
       await tx.saveGrant(grant, input.expected_revision);
-      await this.authority.commitGrant?.(grant, tx);
+      await this.authority.commitGrant?.(grant, tx, decision);
       await tx.appendDecision(requestDigest, decision);
       return decision;
     });
@@ -678,6 +717,14 @@ export class ScopedProductionGrantService {
       return tx.grant(target);
     });
   }
+  async menuSelections(actor: ControlIdentity, tenant: string, application: string) {
+    this.enabled();
+    if (!validId(tenant) || !validId(application)) fail(422, "INVALID_PRODUCTION_PAGE");
+    return this.repository.guard(tenant, async tx => {
+      await this.actor(actor, tenant, tx, false, true);
+      return {items: await this.authority.menuSelections?.(tenant, application, tx) ?? []};
+    });
+  }
   async list(
     actor: ControlIdentity,
     tenant: string,
@@ -756,7 +803,7 @@ export class ScopedProductionGrantService {
       throw error;
     }
     if (
-      this.blockers(context, now).length ||
+      this.blockers(context, now, grant.authorization === "channel_owner").length ||
       grant.fingerprint !== context.fingerprint ||
       !same(grant.market, context.market) ||
       grant.market_profile_id !== context.market_profile_id ||
@@ -765,27 +812,34 @@ export class ScopedProductionGrantService {
       grant.eligibility_digest !== context.eligibility_digest
     )
       return "denied";
-    if (grant.authorization === "standing_rule") {
+    if (grant.authorization === "standing_rule" || grant.authorization === "channel_owner") {
       const globalRule = await tx.globalRule(
         context.market_profile_id,
         context.market,
       );
       const rule = await tx.rule(target.tenant_id, context.market);
+      const dependsOnGlobalRule = grant.authorization !== "channel_owner";
+      const dependsOnWorkspaceRule = grant.authorization !== "channel_owner";
       if (
-        !context.capability_free ||
-        !context.low_risk ||
-        !globalRule ||
+        (grant.authorization === "channel_owner"
+          ? !context.customer_owned
+          : !context.capability_free || !context.low_risk) ||
+        (grant.authorization === "channel_owner" && grant.expires_at - grant.updated_at > 30 * 86400) ||
+        (dependsOnGlobalRule && !globalRule) ||
+        (globalRule && (
         globalRule.state !== "approved" ||
         globalRule.expires_at <= now ||
         globalRule.market_profile_id !== context.market_profile_id ||
         !same(globalRule.market, context.market) ||
-        globalRule.revision !== grant.global_rule_revision ||
+        (dependsOnGlobalRule && globalRule.revision !== grant.global_rule_revision) ||
         grant.expires_at > globalRule.expires_at ||
-        (rule?.revision ?? null) !== grant.rule_revision ||
+        grant.expires_at - grant.updated_at > globalRule.max_grant_seconds)) ||
+        (dependsOnWorkspaceRule && (rule?.revision ?? null) !== grant.rule_revision) ||
         (rule &&
           (rule.state !== "approved" ||
             rule.expires_at <= now ||
-            grant.expires_at > rule.expires_at))
+            grant.expires_at > rule.expires_at ||
+            grant.expires_at - grant.updated_at > rule.max_grant_seconds))
       )
         return "denied";
     }

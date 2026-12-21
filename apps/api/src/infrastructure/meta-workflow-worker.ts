@@ -90,6 +90,7 @@ export class MetaWorkflowWorker {
     );
   }
   private protectedInputs(item: MetaWorkflowConnection) {
+    if (item.privacy_inputs) return item.privacy_inputs.some(input => input.fields.length > 0);
     return item.integrations.some((integration) =>
       integration.tenant_id === item.tenant_id && !!integration.sensitive_inputs?.length);
   }
@@ -98,15 +99,18 @@ export class MetaWorkflowWorker {
   }
   /** Run before the ingress' durable seal and first INSERT (including its WAL). */
   async protectIngress(client: PoolClient, source: AcceptedMetaWebhookEvent, payload: string) {
+    if (source.event.kind === "status") return payload;
     const account = source.event.account;
-    const item = this.options.runtime.connections.find((candidate) =>
-      candidate.tenant_id === account.tenantId &&
-      candidate.application_id === account.applicationId &&
-      candidate.provider_connection_id === account.connectionId) ??
-      await this.options.managed?.connection({
+    const superseded = await this.options.managed?.hasBinding?.({
+      tenantId: account.tenantId, applicationId: account.applicationId, connectionId: account.connectionId,
+    }, client);
+    const item = await this.options.managed?.connection({
         tenantId: account.tenantId, applicationId: account.applicationId,
         connectionId: account.connectionId,
-      }, client);
+      }, client) ?? (!superseded ? this.options.runtime.connections.find((candidate) =>
+      candidate.tenant_id === account.tenantId &&
+      candidate.application_id === account.applicationId &&
+      candidate.provider_connection_id === account.connectionId) : undefined);
     const dropped = () => ({
       payload: canonicalJson({
         protected_input_dropped: "META_WORKFLOW_INPUT_NOT_QUEUEABLE",
@@ -116,7 +120,6 @@ export class MetaWorkflowWorker {
       quarantine: true,
     });
     if (source.event.kind === "unsupported" || !item) return dropped();
-    if (source.event.kind === "status") return payload;
     if (item.provider_revision !== account.revision ||
       source.receivedAt < item.approved_at || source.receivedAt >= item.expires_at)
       return dropped();
@@ -175,11 +178,15 @@ export class MetaWorkflowWorker {
         item.provider_connection_id === account.connectionId &&
         item.provider_revision === account.revision,
     );
-    const item = fixed ?? await this.options.managed?.connection({
+    const managed = await this.options.managed?.connection({
       tenantId: account.tenantId,
       applicationId: account.applicationId,
       connectionId: account.connectionId,
     }, client);
+    const superseded = await this.options.managed?.hasBinding?.({
+      tenantId: account.tenantId, applicationId: account.applicationId, connectionId: account.connectionId,
+    }, client);
+    const item = managed ?? (!superseded ? fixed : undefined);
     if (
       !item ||
       source.event.kind !== "message" ||
@@ -214,16 +221,19 @@ export class MetaWorkflowWorker {
       VALUES($1,$2,$3,$4,$5,$6,'pending',$7) ON CONFLICT DO NOTHING`,
       [...this.scope(item), source.eventKey, peer, source.receivedAt],
     );
-    if (!fixed) await this.options.managed?.wake(client, {
+    if (managed) await this.options.managed?.wake(client, {
       tenantId: account.tenantId, applicationId: account.applicationId, connectionId: account.connectionId,
     }, source.receivedAt);
   }
   async runOnce() {
     const result = { processed: 0, accepted: 0, unknown: 0, failed: 0 };
-    const fixed = this.options.runtime.connections;
-    const managed = (await this.options.managed?.ready(20) ?? []).filter(
-      (item) => !fixed.some((source) => source.provider_connection_id === item.provider_connection_id),
-    );
+    const managed = await this.options.managed?.ready(20) ?? [];
+    const fixed: MetaWorkflowConnection[] = [];
+    for (const item of this.options.runtime.connections)
+      if (!await this.options.managed?.hasBinding?.({
+        tenantId: item.tenant_id, applicationId: item.application_id,
+        connectionId: item.provider_connection_id,
+      })) fixed.push(item);
     for (const item of [...fixed, ...managed]) {
       const lock = await this.options.pool.connect();
       const id = advisoryLockId(
@@ -251,11 +261,17 @@ export class MetaWorkflowWorker {
         ).rows;
         for (const row of rows) {
           try {
+            let retainInput = false;
             try {
               await this.process(item, row);
+            } catch (error) {
+              retainInput = error instanceof ControlRejected && error.code === "META_WORKFLOW_RUNTIME_CAPACITY";
+              throw error;
             } finally {
-              this.transient.retire(this.inputPurpose(item, row.event_key));
-              this.transient.retire(item.provider_connection_id + ":" + row.event_key);
+              if (!retainInput) {
+                this.transient.retire(this.inputPurpose(item, row.event_key));
+                this.transient.retire(item.provider_connection_id + ":" + row.event_key);
+              }
             }
             result.processed++;
           } catch (error) {
@@ -284,7 +300,7 @@ export class MetaWorkflowWorker {
                 ],
               );
             else {
-              const permanent = this.protectedInputs(item) ||
+              const permanent = code !== "META_WORKFLOW_RUNTIME_CAPACITY" && (this.protectedInputs(item) ||
                 terminalAuthorityFailure(error, this.options.runtime.requiresInputProof(item)) || [
                 "META_WORKFLOW_EXECUTION_CHANGED",
                 "META_WORKFLOW_UNSUPPORTED_MESSAGE",
@@ -298,7 +314,7 @@ export class MetaWorkflowWorker {
                 "META_COMMERCE_INVALID",
                 "META_COMMERCE_DISABLED",
                 "TRANSIENT_INPUT_UNAVAILABLE",
-              ].includes(code);
+              ].includes(code));
               if (permanent) {
                 await lock.query("BEGIN");
                 try {
@@ -571,6 +587,7 @@ export class MetaWorkflowWorker {
     }
     const confirmation = (view: Parameters<typeof runtime.confirmation>[1]) =>
       runtime.confirmation(item, view);
+    await runtime.runTurn(item, row.event_key, async () => {
     const pending = await this.turns.claim({
       connection: item.provider_connection_id,
       peer,
@@ -616,8 +633,7 @@ export class MetaWorkflowWorker {
     if ("response" in pending)
       throw new ControlRejected(409, "NATIVE_WHATSAPP_RECOVERY_REQUIRED");
     try {
-      const view = await runtime.runTurn(item, row.event_key, () =>
-        channels.publishedNativeTurn(pinned, pending.payload));
+      const view = await channels.publishedNativeTurn(pinned, pending.payload);
       const payload = {
         messaging_product: "whatsapp",
         recipient_type: "individual",
@@ -640,6 +656,7 @@ export class MetaWorkflowWorker {
       );
       throw error;
     }
+    });
   }
   private async completeOutput(
     client: PoolClient, item: MetaWorkflowConnection, row: Inbox, peer: string,

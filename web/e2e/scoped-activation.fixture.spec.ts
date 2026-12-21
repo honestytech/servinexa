@@ -285,7 +285,20 @@ test("customer explicitly authorizes Meta and requests only an existing publicat
     else if (path.endsWith("/drafts") || path.endsWith("/audit"))
       response = pageOf([]);
     else if (path.endsWith("/usage")) response = { configured: false };
-    else if (path.endsWith("/bindings")) response = { items: [binding] };
+    else if (path.endsWith("/bindings")) response = pageOf([binding]);
+    else if (path.endsWith("/production-grants/menu-selections"))
+      response = {
+        items: activated
+          ? [
+              {
+                channel: "whatsapp",
+                provider_connection_id: binding.account_id,
+                binding_id: binding.id,
+                publication_id: publication.id,
+              },
+            ]
+          : [],
+      };
     else if (path.endsWith("/providers"))
       response = {
         items: [
@@ -437,7 +450,8 @@ test("customer explicitly authorizes Meta and requests only an existing publicat
       exact: true,
     })
     .click();
-  await expect(panel.getByText("Scoped grant active")).toBeVisible();
+  await expect(panel.getByText("Scoped grant eligible")).toBeVisible();
+  await expect(panel.getByText("Selected channel publication")).toBeVisible();
   expect(writes).toHaveLength(3);
   await audit(page, '[aria-labelledby="native-whatsapp-title-owned-app"]');
 });
@@ -448,10 +462,19 @@ test("Meta commerce requires confirmed catalog reads and exposes scoped requests
   let catalogCalls = 0;
   const commerceCalls: string[] = [];
   let checkout: CommerceCheckoutView | undefined;
-  let stockUpdate:MetaStockUpdate|undefined,stockChecks=0,stockWrites=0,stockReads=0,currentAvailability="in stock";
-  const renderingErrors:string[]=[];
-  page.on("console",message=>{
-    if(message.type()==="error" && /hydration|cannot be a descendant|cannot contain a nested/i.test(message.text()))
+  let stockUpdate: MetaStockUpdate | undefined,
+    stockChecks = 0,
+    stockWrites = 0,
+    stockReads = 0,
+    currentAvailability = "in stock";
+  const renderingErrors: string[] = [];
+  page.on("console", (message) => {
+    if (
+      message.type() === "error" &&
+      /hydration|cannot be a descendant|cannot contain a nested/i.test(
+        message.text(),
+      )
+    )
       renderingErrors.push(message.text());
   });
   await page.route("https://**", (route) => route.abort());
@@ -525,7 +548,7 @@ test("Meta commerce requires confirmed catalog reads and exposes scoped requests
         catalog_id: "123456789",
         accepts_order_requests: true,
         checkout_configured: true,
-        availability_configured:true,
+        availability_configured: true,
       };
     else if (path.endsWith("/commerce/requests"))
       response = {
@@ -537,7 +560,9 @@ test("Meta commerce requires confirmed catalog reads and exposes scoped requests
             catalog_id: "123456789",
             text: "Synthetic shopper note",
             checkout,
-            seller_stock_check:stockChecks?{checked_at:1700000000}:undefined,
+            seller_stock_check: stockChecks
+              ? { checked_at: 1700000000 }
+              : undefined,
             items: [
               {
                 retailer_id: "dress-red-M",
@@ -550,24 +575,37 @@ test("Meta commerce requires confirmed catalog reads and exposes scoped requests
         ],
         next_cursor: null,
       };
-    else if(path.endsWith("/availability/observe")) {
-      expect(route.request().postDataJSON()).toEqual({confirmProviderCalls:true});
-      stockReads++;response={...stockUpdate,observed_availability:currentAvailability,observed_at:1700000000};
-    }
-    else if(path.endsWith("/availability")) {
-      const input=route.request().postDataJSON();
+    else if (path.endsWith("/availability/observe")) {
+      expect(route.request().postDataJSON()).toEqual({
+        confirmProviderCalls: true,
+      });
+      stockReads++;
+      response = {
+        ...stockUpdate,
+        observed_availability: currentAvailability,
+        observed_at: 1700000000,
+      };
+    } else if (path.endsWith("/availability")) {
+      const input = route.request().postDataJSON();
       expect(input.confirmProviderCalls).toBe(true);
       expect(input.retailer_id).toBe("dress-red-M");
       expect(input.expected_availability).toBe(currentAvailability);
-      stockWrites++;currentAvailability=input.availability;
-      stockUpdate={revision:2,operation_id:input.request_id,availability:input.availability,state:"accepted"};
-      response=stockUpdate;
-    }
-    else if(path.endsWith("/stock-check")) {
-      expect(route.request().postDataJSON().confirmPhysicalAvailability).toBe(true);
-      stockChecks++;response={checked_at:1700000000};
-    }
-    else if (path.endsWith("/checkout")) {
+      stockWrites++;
+      currentAvailability = input.availability;
+      stockUpdate = {
+        revision: 2,
+        operation_id: input.request_id,
+        availability: input.availability,
+        state: "accepted",
+      };
+      response = stockUpdate;
+    } else if (path.endsWith("/stock-check")) {
+      expect(route.request().postDataJSON().confirmPhysicalAvailability).toBe(
+        true,
+      );
+      stockChecks++;
+      response = { checked_at: 1700000000 };
+    } else if (path.endsWith("/checkout")) {
       const input = route.request().postDataJSON() as {
         command: string;
         confirmProviderCalls: boolean;
@@ -576,7 +614,7 @@ test("Meta commerce requires confirmed catalog reads and exposes scoped requests
       expect(input.confirmProviderCalls).toBe(true);
       commerceCalls.push(input.command);
       const snapshot = checkoutSnapshotFixture();
-      snapshot.expires_at=4102444800;
+      snapshot.expires_at = 4102444800;
       if (input.command !== "checkout.create") snapshot.payment = "paid";
       if (input.command === "stock.commit" || input.command === "stock.sync") {
         snapshot.stock = "committed";
@@ -610,7 +648,7 @@ test("Meta commerce requires confirmed catalog reads and exposes scoped requests
             price: "19.9900",
             currency: "USD",
             availability: currentAvailability,
-            stock_update:stockUpdate,
+            stock_update: stockUpdate,
           },
         ],
         hasMore: false,
@@ -672,24 +710,52 @@ test("Meta commerce requires confirmed catalog reads and exposes scoped requests
   ).toBeVisible();
   expect(catalogCalls).toBe(1);
   expect(stockWrites).toBe(0);
-  page.once("dialog",dialog=>dialog.dismiss());
-  await panel.getByRole("button",{name:"Mark Synthetic red dress as unavailable",exact:true}).click();
+  page.once("dialog", (dialog) => dialog.dismiss());
+  await panel
+    .getByRole("button", {
+      name: "Mark Synthetic red dress as unavailable",
+      exact: true,
+    })
+    .click();
   expect(stockWrites).toBe(0);
-  page.once("dialog",dialog=>dialog.accept());
-  await panel.getByRole("button",{name:"Mark Synthetic red dress as unavailable",exact:true}).click();
-  await expect(panel.getByText("Meta accepted the availability update. WhatsApp may refresh later.",{exact:true})).toBeVisible();
-  expect(stockWrites).toBe(1);expect(commerceCalls).toEqual([]);
-  page.once("dialog",dialog=>dialog.accept());
-  await panel.getByRole("button",{name:"Refresh Meta availability for Synthetic red dress",exact:true}).click();
-  await expect(panel.getByText(/Meta last reported: out of stock/)).toBeVisible();
-  expect(stockReads).toBe(1);expect(stockWrites).toBe(1);
+  page.once("dialog", (dialog) => dialog.accept());
+  await panel
+    .getByRole("button", {
+      name: "Mark Synthetic red dress as unavailable",
+      exact: true,
+    })
+    .click();
+  await expect(
+    panel.getByText(
+      "Meta accepted the availability update. WhatsApp may refresh later.",
+      { exact: true },
+    ),
+  ).toBeVisible();
+  expect(stockWrites).toBe(1);
+  expect(commerceCalls).toEqual([]);
+  page.once("dialog", (dialog) => dialog.accept());
+  await panel
+    .getByRole("button", {
+      name: "Refresh Meta availability for Synthetic red dress",
+      exact: true,
+    })
+    .click();
+  await expect(
+    panel.getByText(/Meta last reported: out of stock/),
+  ).toBeVisible();
+  expect(stockReads).toBe(1);
+  expect(stockWrites).toBe(1);
   await panel
     .getByRole("button", { name: "Load order requests", exact: true })
     .click();
   await expect(panel.getByText("Synthetic shopper note")).toBeVisible();
-  page.once("dialog",dialog=>dialog.accept());
-  await panel.getByRole("button",{name:"Record physical stock check",exact:true}).click();
-  await expect(panel.getByText("Seller stock check recorded",{exact:true})).toBeVisible();
+  page.once("dialog", (dialog) => dialog.accept());
+  await panel
+    .getByRole("button", { name: "Record physical stock check", exact: true })
+    .click();
+  await expect(
+    panel.getByText("Seller stock check recorded", { exact: true }),
+  ).toBeVisible();
   expect(stockChecks).toBe(1);
   expect(commerceCalls).toEqual([]);
   page.once("dialog", (dialog) => dialog.dismiss());
@@ -744,7 +810,12 @@ test("Meta commerce requires confirmed catalog reads and exposes scoped requests
       }),
     ).toBeVisible();
     await expect(page.getByText("Synthetic shopper note")).toBeVisible();
-    await expect(page.getByRole("button",{name:"Enregistrer la vérification du stock physique",exact:true})).toBeVisible();
+    await expect(
+      page.getByRole("button", {
+        name: "Enregistrer la vérification du stock physique",
+        exact: true,
+      }),
+    ).toBeVisible();
   }
   await audit(
     page,

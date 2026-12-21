@@ -1,5 +1,55 @@
 # Scoped production activation
 
+## Customer-owned channel menus (source, not deployed)
+
+A server-revalidated workspace administrator can activate or roll back immutable
+menus on an already verified, owned WhatsApp number or configured USSD service
+without a new Operator decision for each publication. The recorded authorization
+method is `channel_owner`; request bodies cannot attest ownership. Changing a menu
+does not transfer its number, shortcode, workspace or provider credentials.
+
+Menu revisions may reuse the exact previously approved operation contracts.
+New or modified operations, including payment operations, retain the existing
+approval path. Workspace verification, provider approval, commercial entitlement,
+availability, suspension, explicit platform restrictions and grant expiry remain
+enforced. Revoking a channel publication prevents a customer from circumventing
+that decision with another publication, even before static routing has been
+registered. An explicit Operator approval of an eligible replacement clears the
+channel restriction with an immutable, decision-linked audit event; it does not
+activate or rewrite the revoked, possibly unpublished publication.
+An expired or revoked replacement never silently restores the previous live menu.
+
+WhatsApp uses the managed registry to supersede a retained static template,
+fencing pending static work and preserving its Graph version and address pins.
+Static commerce-enabled templates cannot yet be converted to managed menus:
+unsupported replacements are denied rather than losing catalog or order behavior.
+USSD retains its authenticated service routing and selects the owner-authorized
+publication using a transactionally allocated channel revision for both customer
+and Operator approvals, not wall-clock ordering. Selection is rechecked under
+execution authority after the session lock. Existing session IDs and receipts
+survive menu changes; superseded sessions cannot execute a replacement menu.
+Studio exposes paginated USSD publication selection and scoped activation for
+configured services, including read-only decision inspection. Legacy native
+deployments remain pinned to their existing binding. Protected configuration must
+not assign the same tenant/app/service identity to multiple authenticated gateways.
+Recorded workspace market qualification remains authoritative for USSD admission.
+Changes retain immutable publications, audit and request history.
+No provider payment is initiated, no existing migration is rewritten, and source
+implementation alone neither deploys this policy nor activates a live channel.
+Before rollout, explicitly run the existing scoped-production schema provisioner:
+the additive `0005_customer_channel_menus.sql` retains all channel records
+and historical SQL bytes while allowing same-owner bindings for multiple versions.
+It keeps account/service ownership guards and rejects cross-application reuse.
+The subsequent `0006_local_ussd_identity.sql` preserves unambiguous local USSD
+bindings without changing any preceding migration bytes.
+`0007_channel_menu_heads.sql` backfills indexed USSD selections, including revoked
+heads, and adds bounded ownership/restriction lookup indexes. Routine admission
+does not allocate revisions or scan retained menu history.
+`0008_channel_controls.sql` adds indexed live-session retirement and durable,
+audited channel restrictions, backfilling historical revocations without changing
+existing grants or preceding SQL bytes.
+Startup refuses an unqualified schema rather than upgrading it implicitly.
+
 ## App and version availability
 
 Implemented in source; deployment is separate. See [OS deployment](../deployment.md)

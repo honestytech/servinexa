@@ -36,6 +36,10 @@ export function scopedProductionAdmission(
           grant?.fingerprint !== grantFor(publication).fingerprint)
           result = "denied";
         if (result !== "denied" && fence && staticFence) {
+          if (managed && await managed.hasBinding({
+            tenantId: target.tenant_id, applicationId: target.application_id,
+            connectionId: fence.provider_connection_id,
+          }, client)) result = "denied";
           const item = fixed?.connections.find((candidate) =>
             candidate.tenant_id === target.tenant_id && candidate.application_id === target.application_id &&
             candidate.binding_id === target.binding_id && candidate.version_id === target.publication_id &&

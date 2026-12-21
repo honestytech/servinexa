@@ -215,6 +215,7 @@ it("commercial suspension denies new authenticated/public conversations but pres
   };
   const control = new ControlPlane({
     repository: {
+      collection: async () => { throw new Error("Unexpected collection access"); },
       application: async (tenant, id) =>
         tenant === "workspace" && id === application.id
           ? application

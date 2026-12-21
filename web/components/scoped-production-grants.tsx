@@ -29,6 +29,7 @@ const activationFeedbackCodes = new Set([
   "OPERATOR_REVOKED",
   "MARKET_QUALIFICATION_REQUIRED",
   "PRODUCTION_ELIGIBILITY_WINDOW_EXCEEDED",
+  "PRIVACY_POLICY_LIMIT_EXCEEDED",
   "STANDING_RULE_REQUIRED",
   "EXACT_OPERATOR_APPROVAL_REQUIRED",
   "WORKSPACE_RULE_RESTRICTED",
@@ -41,8 +42,11 @@ export function GrantAction({
   name,
   operator = false,
   disabled = false,
+  disabledMessage,
   changed,
   admission,
+  selectionRequired = false,
+  selected,
 }: {
   api: JsonApi;
   target: ScopedProductionTarget;
@@ -50,11 +54,14 @@ export function GrantAction({
   name: string;
   operator?: boolean;
   disabled?: boolean;
+  disabledMessage?: string;
   changed: (
     blockers?: string[],
     grant?: ScopedProductionGrant,
   ) => Promise<void>;
   admission?: "absent" | "allowed" | "denied";
+  selectionRequired?: boolean;
+  selected?: boolean;
 }) {
   const { t, date } = useLocale();
   const client = useMemo(() => new ScopedProductionClient(api), [api]);
@@ -144,7 +151,7 @@ export function GrantAction({
                   : admission === "denied"
                     ? "Scoped grant blocked"
                     : admission === "allowed"
-                      ? "Scoped grant active"
+                      ? selectionRequired ? "Scoped grant eligible" : "Scoped grant active"
                       : "Recorded grant active · current admission unverified"
                 : grant.state === "denied"
                   ? "Scoped grant denied"
@@ -158,6 +165,9 @@ export function GrantAction({
           </>
         )}
       </div>
+      {selectionRequired && <p>{t(selected === true ? "Selected channel publication"
+        : selected === false ? "This publication is not selected for the channel"
+        : "Channel menu selection is unavailable.")}</p>}
       {admission === "denied" && (
         <p>
           {t(
@@ -177,6 +187,8 @@ export function GrantAction({
           {t(
             grant.authorization === "operator"
               ? "Recorded authorization method: exact Operator decision"
+              : grant.authorization === "channel_owner"
+                ? "Recorded authorization method: verified channel owner"
               : "Recorded authorization method: standing rule",
           )}
         </p>
@@ -263,7 +275,7 @@ export function GrantAction({
       {disabled && (
         <p>
           {t(
-            "Only a Developer can request activation. Read-only status remains available.",
+            disabledMessage ?? "Only a Developer can request activation. Read-only status remains available.",
           )}
         </p>
       )}
@@ -279,14 +291,22 @@ export default function ScopedProductionGrants({
   app,
   candidate,
   developer = false,
+  actionsAvailable = true,
   operator = false,
+  selectionRequired = false,
+  selected,
+  onChanged,
 }: {
   api: JsonApi;
   tenant: string;
   app: string;
   candidate?: { binding: string; publication: string; name: string };
   developer?: boolean;
+  actionsAvailable?: boolean;
   operator?: boolean;
+  selectionRequired?: boolean;
+  selected?: boolean;
+  onChanged?: () => Promise<void>;
 }) {
   const { t } = useLocale();
   const client = useMemo(() => new ScopedProductionClient(api), [api]);
@@ -387,6 +407,7 @@ export default function ScopedProductionGrants({
     } else {
       setRevision((value) => value + 1);
     }
+    await onChanged?.();
   };
   const target = candidate && {
     tenant_id: tenant,
@@ -435,9 +456,14 @@ export default function ScopedProductionGrants({
               target={target}
               grant={match || null}
               name={candidate.name}
-              disabled={!developer}
+              disabled={!developer || !actionsAvailable}
+              disabledMessage={developer && !actionsAvailable
+                ? "Candidate actions require complete publication history containing this version."
+                : undefined}
               changed={changed}
               admission={admission}
+              selectionRequired={selectionRequired}
+              selected={selected}
             />
           )}
           {candidate && !match && page.next_cursor && (

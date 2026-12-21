@@ -1,4 +1,4 @@
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
 import type { Pool } from "pg";
 import {
@@ -16,6 +16,7 @@ import {
   ControlRejected,
   type ControlRepository,
   type Workspace,
+  type ControlCollection,
 } from "../application/control-plane.js";
 import * as schema from "./control-schema.js";
 import {
@@ -73,6 +74,57 @@ export class PostgresControlRepository implements ControlRepository {
         ),
       );
     return rows[0] ? decode<StudioApplication>(rows[0].document) : undefined;
+  }
+  collection<K extends ControlCollection>(
+    tenant: string, appId: string, kind: K, offset: number, limit: number,
+    options: {cursor?: string; summary?: boolean} = {},
+  ) {
+    return this.#db.transaction(async tx => {
+      const application = (await tx.select({id: schema.studioApplications.id})
+        .from(schema.studioApplications).where(and(
+          eq(schema.studioApplications.tenant_id, tenant),
+          eq(schema.studioApplications.id, appId),
+        )))[0];
+      if (!application) throw new ControlRejected(404, "NOT_FOUND");
+      const table = tables[kind as ControlCollection];
+      const where = eq(table.application_id, appId);
+      const total = (await tx.select({total: sql<number>`count(*)::int`})
+        .from(table).where(where))[0]!.total;
+      if (kind === "bindings") {
+        let cursor: {version: number; id: string} | undefined;
+        if (options.cursor) {
+          try {
+            cursor = JSON.parse(Buffer.from(options.cursor, "base64url").toString("utf8"));
+            if (!cursor || !Number.isSafeInteger(cursor.version) || cursor.version < 0 ||
+              typeof cursor.id !== "string" || !/^[a-f0-9]{32}$/.test(cursor.id))
+              throw new Error("Invalid cursor");
+          } catch { throw new ControlRejected(422, "INVALID_PAGINATION"); }
+        }
+        const bindings = schema.connectBindings, versions = schema.studioVersions;
+        const publicationVersion = sql<number>`COALESCE(${versions.version},0)`;
+        const rows = await tx.select({document: bindings.document, version: publicationVersion, id: bindings.id})
+          .from(bindings).leftJoin(versions, and(
+            eq(bindings.application_id, versions.application_id),
+            sql`${versions.id}=COALESCE(${bindings.document}::jsonb->>'version_id',${bindings.version_id})`,
+          )).where(and(eq(bindings.application_id, appId), cursor
+            ? sql`(${publicationVersion},${bindings.id})<(${cursor.version},${cursor.id})` : undefined))
+          .orderBy(desc(publicationVersion), desc(bindings.id)).offset(cursor ? 0 : offset).limit(limit);
+        const last = rows.at(-1);
+        return {items: rows.map(row => decode<Workspace[K][number]>(row.document)), total, offset, limit,
+          ...(last && rows.length === limit && offset + rows.length < total ? {
+            next_cursor: Buffer.from(JSON.stringify({version: last.version, id: last.id})).toString("base64url"),
+          } : {}),
+        };
+      }
+      const order = kind === "versions" ? desc(schema.studioVersions.version)
+        : kind === "drafts" || kind === "audit" ? sql`(${table.document}::jsonb->>'created_at')::double precision DESC`
+        : kind === "integrations" ? sql`(${table.document}::jsonb->>'revision')::integer DESC`
+        : desc(table.id);
+      const rows = await tx.select({document: kind === "versions" && options.summary
+        ? sql<string>`json_build_object('id',${table.id},'version',${schema.studioVersions.version})::text` : table.document}).from(table).where(where)
+        .orderBy(...(kind === "versions" ? [order] : [order, desc(table.id)])).offset(offset).limit(limit);
+      return {items: rows.map(row => decode<Workspace[K][number]>(row.document)), total, offset, limit};
+    }, {isolationLevel: "repeatable read", accessMode: "read only"});
   }
   async integrationReferences(tenant: string, appId: string, ids: string[]) {
     if (!ids.length) return [];
@@ -347,12 +399,14 @@ export class PostgresControlRepository implements ControlRepository {
         };
         if (
           failure.code === "23505" &&
-          failure.constraint === "connect_binding_code"
+          (failure.constraint === "connect_binding_code" ||
+            failure.constraint === "connect_binding_local_code")
         )
           throw new ControlRejected(409, "USSD_CODE_IN_USE");
         if (
           failure.code === "23505" &&
-          failure.constraint === "connect_binding_account"
+          (failure.constraint === "connect_binding_account" ||
+            failure.constraint === "connect_binding_account_version")
         )
           throw new ControlRejected(409, "ACCOUNT_ALREADY_BOUND");
         throw error;

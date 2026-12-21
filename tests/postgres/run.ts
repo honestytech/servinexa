@@ -82,7 +82,8 @@ try {
       "-l",
       log,
       "-o",
-      `-h 127.0.0.1 -p ${port} -k '' -c unix_socket_permissions=0700`,
+      // Full-suite backups lock relations across retained fixture schemas.
+      `-h 127.0.0.1 -p ${port} -k '' -c unix_socket_permissions=0700 -c max_locks_per_transaction=256`,
       "-w",
       "-t",
       "30",

@@ -51,6 +51,7 @@ import {
   saveWorkspaceRecovery,
 } from "../lib/workspace-recovery";
 import { canvasDefinition } from "../lib/canvas-editing";
+import { loadControlPages } from "../lib/control-pages";
 import { Api, errorMessage } from "../lib/api";
 import {
   ControlWorkspace,
@@ -230,7 +231,11 @@ export default function Dashboard({
     editHistory.reset((current) => ({ ...current, experience }));
   const setGeneric = (generic: boolean) =>
     editHistory.reset((current) => ({ ...current, generic }));
-  const [controlVersions, setControlVersions] = useState<StudioVersion[]>([]);
+  const [controlVersions, setControlVersions] = useState<Pick<StudioVersion, "id" | "version">[]>([]);
+  const [controlHistoryError, setControlHistoryError] = useState("");
+  const [controlHistoryLoading, setControlHistoryLoading] = useState(false);
+  const controlHistoryAttempt = useRef(0);
+  const controlHistorySignature = useRef("");
   const [availabilityVersion, setAvailabilityVersion] = useState<{
     id: string;
     version?: number;
@@ -457,6 +462,7 @@ export default function Dashboard({
     setMobileOpen(false);
   }
   function resetWorkspace() {
+    controlHistorySignature.current = "";
     clearWorkspaceRecovery();
     setRecordTotals({});
     setLoadedDraft(null);
@@ -464,6 +470,9 @@ export default function Dashboard({
     setExperience(null);
     setGeneric(false);
     setControlVersions([]);
+    controlHistoryAttempt.current++;
+    setControlHistoryError("");
+    setControlHistoryLoading(false);
     setAvailabilityVersion(null);
     setOverview(null);
     setDrafts(null);
@@ -571,6 +580,26 @@ export default function Dashboard({
         null,
     );
   }
+  async function refreshControlHistory(client: Api, generation = session.current) {
+    if (!(client instanceof ControlWorkspace) || !client.application) return;
+    const attempt = ++controlHistoryAttempt.current;
+    setControlVersions([]);
+    setControlHistoryError("");
+    setControlHistoryLoading(true);
+    try {
+      const versions = await loadControlPages(offset => client.control.versionSummaries(client.application!, offset));
+      if (session.current === generation && controlHistoryAttempt.current === attempt)
+        setControlVersions(versions);
+    } catch (error) {
+      if (session.current === generation && controlHistoryAttempt.current === attempt) {
+        setControlVersions([]);
+        setControlHistoryError(errorMessage(error));
+      }
+    } finally {
+      if (session.current === generation && controlHistoryAttempt.current === attempt)
+        setControlHistoryLoading(false);
+    }
+  }
   async function refreshData(client: Api, generation = session.current) {
     setDataLoading(true);
     const fetchPart = async <T,>(name: string, setter: (data: T) => void) => {
@@ -589,23 +618,6 @@ export default function Dashboard({
       }
     };
     await Promise.all([
-      ...(client instanceof ControlWorkspace && client.application
-        ? [
-            client.control
-              .versions(client.application)
-              .then((value) => {
-                if (session.current === generation)
-                  setControlVersions(value.items);
-              })
-              .catch((error) => {
-                if (session.current === generation)
-                  setDataErrors((value) => ({
-                    ...value,
-                    versions: errorMessage(error),
-                  }));
-              }),
-          ]
-        : []),
       fetchPart<Overview>("overview", (value) => {
         setOverview(value);
         setLiveVersion(value.published_version);
@@ -617,6 +629,13 @@ export default function Dashboard({
       fetchPart<RecordPage<Version>>("versions", (value) => {
         setVersions(value.items);
         setRecordTotals((prev) => ({ ...prev, versions: value.total }));
+        if (client instanceof ControlWorkspace && client.application) {
+          const signature = client.application + ":" + value.total + ":" + (value.items[0]?.version ?? "");
+          if (controlHistorySignature.current !== signature) {
+            controlHistorySignature.current = signature;
+            void refreshControlHistory(client, generation);
+          }
+        }
       }),
       fetchPart<RecordPage<Audit>>("audit", (value) => {
         setAudit(value.items);
@@ -725,6 +744,7 @@ export default function Dashboard({
     if (generation === session.current) clearSession();
   }
   function clearSession(preserveWorkingCopy = false) {
+    controlHistorySignature.current = "";
     if (!preserveWorkingCopy) clearWorkspaceRecovery();
     requestedApplication.current = "";
     setRecordTotals({});
@@ -736,6 +756,9 @@ export default function Dashboard({
     setExperience(null);
     setGeneric(false);
     setControlVersions([]);
+    controlHistoryAttempt.current++;
+    setControlHistoryError("");
+    setControlHistoryLoading(false);
     setAvailabilityVersion(null);
     setToken("");
     setError("");
@@ -2676,6 +2699,12 @@ export default function Dashboard({
                     </>
                   ) : (
                     <>
+                      {controlHistoryError && <MessageBar intent="error">
+                        {ui("Complete publication history is unavailable. Channel choices have been cleared.")}
+                        <Button disabled={controlHistoryLoading} onClick={() => void refreshControlHistory(api)}>
+                          {ui("Retry complete publication history")}
+                        </Button>
+                      </MessageBar>}
                       {production &&
                         (identity.native_whatsapp_configured === true ||
                           identity.native_meta_whatsapp_configured === true ||
@@ -2685,6 +2714,7 @@ export default function Dashboard({
                             client={api.control}
                             appId={application.id}
                             versions={controlVersions}
+                            historyAvailable={!controlHistoryLoading && !controlHistoryError}
                             publisher={publishable}
                             tenant={identity.customer.id}
                             actor={identity.actor_id}
@@ -2710,9 +2740,14 @@ export default function Dashboard({
                           client={api.control}
                           appId={application.id}
                           versions={controlVersions}
+                          historyAvailable={!controlHistoryLoading && !controlHistoryError}
                           publisher={publishable}
                           editable={editable}
                           native={identity.native_ussd_configured === true}
+                          tenant={identity.customer.id}
+                          scopedProduction={
+                            identity.scoped_production_configured === true
+                          }
                           onBound={(binding) =>
                             appUpdated({
                               ...application,

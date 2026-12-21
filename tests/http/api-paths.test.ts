@@ -238,6 +238,7 @@ describe("versioned API paths", () => {
       clock: () => 0,
       newId: () => "synthetic",
       repository: {
+        collection: async () => { throw new Error("No collection access expected"); },
         application: async () => undefined,
         integrationReferences: async () => [],
         applications: async () => [],

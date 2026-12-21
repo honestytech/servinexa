@@ -14,6 +14,7 @@ import {
 import type { ConversationView } from "../../apps/api/src/application/execution.js";
 import { HttpCapabilityExecutor } from "../../apps/api/src/infrastructure/http-capabilities.js";
 import { NativeChannelRuntime } from "../../apps/api/src/infrastructure/native-channel-runtime.js";
+import { NonRetainingJournalValues } from "../../apps/api/src/infrastructure/non-retaining-journal.js";
 import { nativeChannelContext } from "../../apps/api/src/infrastructure/native-channel-context.js";
 import { rentTenantCapabilities } from "../../apps/api/src/integrations/rent-tenant/contracts.js";
 import { rentTenantPhoneBindings } from "../../apps/api/src/integrations/rent-tenant/phone-bindings.js";
@@ -235,6 +236,8 @@ function harness(
   server: Awaited<ReturnType<typeof serverFixture>>,
   name: string,
   spoof = false,
+  phoneHeaders = true,
+  channel: "ussd" | "whatsapp" = "ussd",
 ) {
   vi.stubEnv("NODE_ENV", "test");
   let durable = emptyLocalJournal();
@@ -253,7 +256,7 @@ function harness(
     canvas: { positions: {}, names: {} },
     responses: {},
     context: {
-      channel: "ussd",
+      channel,
       user_id: "usr_" + "b".repeat(64),
       conversation_id: `synthetic-${name}`,
     },
@@ -286,10 +289,11 @@ function harness(
     100,
     true,
   );
+  if (!phoneHeaders) for (const binding of bindings) binding.context_headers = {};
   const secrets = { resolve: vi.fn(() => bearer) };
   const clock = { now: 100 };
   const context = {
-    channel: "ussd" as const,
+    channel,
     tenant_id: actor.tenant_id!,
     application_id: app,
     binding_id: "synthetic-binding",
@@ -302,7 +306,7 @@ function harness(
     binding: {
       id: "synthetic-binding",
       name: "Synthetic native binding",
-      channel: "ussd" as const,
+      channel,
       enabled: true,
       execution_mode: "production" as const,
       version_id: "synthetic-version",
@@ -319,9 +323,9 @@ function harness(
       published_at: 90,
     },
   });
-  const runtime = () =>
+  const runtime = (privateValues?: NonRetainingJournalValues) =>
     new NativeChannelRuntime({
-      channel: "ussd",
+      channel,
       journal,
       key,
       clock: () => clock.now,
@@ -332,6 +336,9 @@ function harness(
         permission: "rent.tenant",
         risks: ["R0", "R1"],
       })),
+      ...(privateValues ? {privateValues} : {}),
+      verifiedPhoneCapabilities: bindings.filter(binding =>
+        Object.values(binding.context_headers ?? {}).includes("verified_phone")).map(binding => binding.capability_digest),
       sensitiveInputs: [
         { capability_digest: digest(enrollment), fields: ["invitation_code"] },
       ],
@@ -379,6 +386,22 @@ function harness(
     snapshot: () => structuredClone(durable),
   };
 }
+
+it("preserves transient collected inputs across compatible runtime renewal without recoverable durable values", async () => {
+  const server = await serverFixture();
+  const f = harness(server, "enroll");
+  const values = new NonRetainingJournalValues(key, () => f.clock.now);
+  const first = f.runtime(values);
+  const created = await f.run("create", undefined, f.identity, first);
+  await f.run("input", {revision: created.revision, turn_id: "renewal-input",
+    event: canonicalJson({type: "value", value: invitation})}, f.identity, first);
+  const sent = server.requests.length;
+  const renewed = f.runtime(values);
+  const recovered = await f.run("get", undefined, f.identity, renewed);
+  expect(canonicalJson(recovered.outcome.state)).toContain(invitation);
+  expect(canonicalJson(f.snapshot())).not.toContain(invitation);
+  expect(server.requests).toHaveLength(sent);
+});
 
 it("dispatches all seven native operations with exact POST mappings, versions and lossless string money", async () => {
   const server = await serverFixture();
@@ -452,6 +475,15 @@ it("rejects absent and noncanonical identity without resolving credentials or di
     expect(f.secrets.resolve).not.toHaveBeenCalled();
   }
   expect(server.requests).toHaveLength(0);
+});
+
+it.each(["ussd", "whatsapp"] as const)("requires verified %s identity for sensitive operations without phone headers", async channel => {
+  const server = await serverFixture();
+  const f = harness(server, "enroll", false, false, channel);
+  await expect(f.run("create", undefined, null)).rejects.toThrow("VERIFIED_CHANNEL_IDENTITY_REQUIRED");
+  expect(f.secrets.resolve).not.toHaveBeenCalled();
+  expect(server.requests).toHaveLength(0);
+  await expect(f.run("create")).resolves.toHaveProperty("outcome");
 });
 
 it("never substitutes a workflow-supplied phone for authenticated channel identity", async () => {

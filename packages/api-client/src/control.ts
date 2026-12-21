@@ -50,6 +50,8 @@ export function controlMessage(code: string): string {
       "An Operator must qualify this workspace against an approved market profile and current verification before Production activation.",
     PRODUCTION_ELIGIBILITY_WINDOW_EXCEEDED:
       "Choose an expiry within 30 days and no later than the current policy, workspace qualification and provider approval. No activation was granted.",
+    PRIVACY_POLICY_LIMIT_EXCEEDED:
+      "Activation denied: this menu exceeds the channel's privacy-policy capacity. Refresh the channel status before another decision; do not assume the current menu remains active.",
     STANDING_RULE_REQUIRED:
       "An approved global standing rule must cover this market scope and requested expiry. Ask a Servinexa Operator to review the policy.",
     EXACT_OPERATOR_APPROVAL_REQUIRED:
@@ -434,6 +436,11 @@ export class ControlClient {
       `/studio/apps/${app}/versions?offset=${offset}`,
     );
   }
+  versionSummaries(app: string, offset = 0) {
+    return this.request<Page<{id: string; version: number}>>(
+      `/studio/apps/${app}/versions?summary=true&offset=${offset}`,
+    );
+  }
   availability(app: string, version_id?: string) {
     return this.request<ApplicationAvailability>(
       `/studio/apps/${app}/availability${version_id ? "?version_id=" + encodeURIComponent(version_id) : ""}`,
@@ -609,8 +616,11 @@ export class ControlClient {
   usage(app: string) {
     return this.request<ChannelUsage>(`/studio/apps/${app}/usage`);
   }
-  bindings(app: string) {
-    return this.request<Page<ChannelBinding>>(`/connect/apps/${app}/bindings`);
+  bindings(app: string, offset = 0, cursor?: string) {
+    return this.request<Page<ChannelBinding>>(
+      `/connect/apps/${app}/bindings${cursor ? "?offset=" + offset + "&cursor=" + encodeURIComponent(cursor)
+        : offset ? "?offset=" + offset : ""}`,
+    );
   }
   sandboxTestRouting(app: string) {
     return this.request<SandboxTestRoutingSettings>(

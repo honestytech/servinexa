@@ -18,6 +18,7 @@ export interface ManagedMetaRegistry<Transaction = never, Connection = unknown> 
     scope: ManagedMetaScope,
     client?: Transaction,
   ): Promise<Connection | undefined>;
+  hasBinding?(scope: ManagedMetaScope, client?: Transaction): Promise<boolean>;
   market(
     connection: Connection,
   ): Promise<CommercialMarketPolicyCatalog>;

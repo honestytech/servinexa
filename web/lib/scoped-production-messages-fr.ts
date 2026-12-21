@@ -1,4 +1,20 @@
 export const scopedProductionFrench: Record<string, string> = {
+  "Activation denied: this menu exceeds the channel's privacy-policy capacity. Refresh the channel status before another decision; do not assume the current menu remains active.":
+    "Activation refusée : ce menu dépasse la capacité de protection des données du canal. Actualisez le statut du canal avant toute autre décision ; ne présumez pas que le menu actuel reste actif.",
+  "Candidate actions require complete publication history containing this version.":
+    "Les actions sur ce candidat nécessitent l’historique complet des publications contenant cette version.",
+  "Scoped grant eligible": "Autorisation ciblée éligible",
+  "Selected channel publication": "Publication sélectionnée pour le canal",
+  "This publication is not selected for the channel":
+    "Cette publication n’est pas sélectionnée pour le canal",
+  "Channel menu selection is unavailable.":
+    "La sélection du menu du canal est indisponible.",
+  "Complete publication history is unavailable. Channel choices have been cleared.":
+    "L’historique complet des publications est indisponible. Les choix des canaux ont été effacés.",
+  "Retry complete publication history":
+    "Recharger l’historique complet des publications",
+  "Verified channel owners can request activation of an immutable menu. Workspace, provider and commercial eligibility still apply. Saving never allocates a shortcode or activates a menu.":
+    "Les propriétaires vérifiés du canal peuvent demander l’activation d’un menu immuable. L’éligibilité de l’espace, du fournisseur et du marché reste requise. Enregistrer n’attribue jamais de code court et n’active aucun menu.",
   "The change was not confirmed. Retry after the current operation finishes.":
     "La modification n’a pas été confirmée. Réessayez une fois l’opération en cours terminée.",
   "Revoked by a Servinexa Operator; explicit Operator approval is required.":
@@ -39,6 +55,8 @@ export const scopedProductionFrench: Record<string, string> = {
     "Mode d’autorisation enregistré : décision précise de l’opérateur",
   "Recorded authorization method: standing rule":
     "Mode d’autorisation enregistré : règle permanente",
+  "Recorded authorization method: verified channel owner":
+    "Mode d’autorisation enregistré : propriétaire vérifié du canal",
   "Publication ID": "Identifiant de la publication",
   "Request activation for {0}": "Demander l’activation de {0}",
   "Approve activation for {0}": "Approuver l’activation de {0}",

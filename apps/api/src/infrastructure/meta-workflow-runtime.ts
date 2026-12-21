@@ -32,6 +32,7 @@ import type {
   MetaWorkflowConnection,
 } from "../config/meta-workflow.js";
 import { NativeChannelRuntime } from "./native-channel-runtime.js";
+import { NonRetainingJournalValues } from "./non-retaining-journal.js";
 import { nativeChannelContext } from "./native-channel-context.js";
 import type { VerifiedChannelIdentity } from "../application/channel-execution.js";
 import { PostgresInvocationJournal } from "./postgres-journal.js";
@@ -180,7 +181,7 @@ export function createMetaWorkflowRuntime(options: {
       true,
       "production",
     );
-    runtimeFor(item);
+    await runtimeFor(item);
     return result;
   };
   const executorFor = (
@@ -231,26 +232,53 @@ export function createMetaWorkflowRuntime(options: {
         : {}),
     });
   };
-  const runtimes = new Map<string, { fingerprint: string; runtime: NativeChannelRuntime }>();
-  const runtimeFor = (item: MetaWorkflowConnection) => {
+  type CachedRuntime = {
+    fingerprint: string; runtime: NativeChannelRuntime; users: number; privateValues: NonRetainingJournalValues;
+  };
+  const runtimes = new Map<string, CachedRuntime>();
+  const retainedValues = new Map<string, NonRetainingJournalValues>();
+  let reservation: Promise<unknown> = Promise.resolve();
+  const runtimeFor = (item: MetaWorkflowConnection, borrow = false): Promise<CachedRuntime> => {
+    const result = reservation.then(async () => {
     const fingerprint = digest(item);
     const cached = runtimes.get(item.binding_id);
     if (cached?.fingerprint === fingerprint) {
       runtimes.delete(item.binding_id);
       runtimes.set(item.binding_id, cached);
-      return cached.runtime;
+      if (borrow) cached.users++;
+      return cached;
+    }
+    if (cached?.users) fail(503, "META_WORKFLOW_RUNTIME_CAPACITY");
+    for (const [id, values] of retainedValues)
+      if (!values.hasPrivateState()) retainedValues.delete(id);
+    if (!cached && runtimes.size >= 128) {
+      for (const [id, retained] of runtimes) {
+        if (retained.users) continue;
+        if (retained.privateValues.hasPrivateState()) {
+          if (retainedValues.size >= 128 && !retainedValues.has(item.binding_id)) continue;
+          retainedValues.set(id, retained.privateValues);
+        }
+        runtimes.delete(id);
+        break;
+      }
+      if (runtimes.size >= 128) fail(503, "META_WORKFLOW_RUNTIME_CAPACITY");
     }
     for (const secret of item.secrets) {
       const value = process.env[secret.environment];
       if (value) secretHash(value);
     }
+    const privateValues = cached?.privateValues ?? retainedValues.get(item.binding_id) ?? new NonRetainingJournalValues(key, clock);
     const runtime = new NativeChannelRuntime({
         channel: "whatsapp",
         journal: new PostgresInvocationJournal(pool),
         key,
         clock,
         grants: item.grants,
-        sensitiveInputs: item.integrations.map((binding) => ({
+        verifiedPhoneCapabilities: item.integrations
+          .filter(integration => Object.values(integration.context_headers ?? {}).includes("verified_phone"))
+          .map(integration => integration.capability_digest),
+        privateValues,
+        sensitiveInputs: item.privacy_inputs ?? item.integrations.map((binding) => ({
           capability_digest: binding.capability_digest,
           fields: binding.sensitive_inputs ?? [],
         })),
@@ -268,16 +296,20 @@ export function createMetaWorkflowRuntime(options: {
           }),
         }),
       });
+    retainedValues.delete(item.binding_id);
     runtimes.delete(item.binding_id);
-    runtimes.set(item.binding_id, { fingerprint, runtime });
-    while (runtimes.size > 128) runtimes.delete(runtimes.keys().next().value!);
-    return runtime;
+    const entry = {fingerprint, runtime, users: 0, privateValues};
+    if (borrow) entry.users++;
+    runtimes.set(item.binding_id, entry);
+    return entry;
+    });
+    reservation = result.catch(() => undefined);
+    return result;
   };
-  for (const item of connections) runtimeFor(item);
   const requiresInputProof = (item: MetaWorkflowConnection) =>
-    !!production.scopedAdmission && connections.some((source) => source.provider_connection_id === item.provider_connection_id);
+    !!production.scopedAdmission && connections.some((source) => canonicalJson(source) === canonicalJson(item));
   const executionFence = (item: MetaWorkflowConnection): ProductionExecutionFence | undefined => {
-    const fixed = connections.some((source) => source.provider_connection_id === item.provider_connection_id);
+    const fixed = connections.some((source) => canonicalJson(source) === canonicalJson(item));
     if (fixed ? !production.scopedAdmission : !options.managed) return undefined;
     if (fixed) return staticMetaExecutionProof(item, options.marketCatalog, clock());
     return {
@@ -293,13 +325,14 @@ export function createMetaWorkflowRuntime(options: {
   ) => {
     if (!candidate.binding.account_id) return fail(403, "NATIVE_EXECUTION_DENIED");
     const originalFence = turnAuthorization.getStore();
-    const item = connections.find(
-      (item) => item.binding_id === candidate.binding.id,
-    ) ?? await options.managed?.connection({
+    const scope = {
       tenantId: candidate.tenant_id,
       applicationId: candidate.application_id,
       connectionId: candidate.binding.account_id,
-    });
+    };
+    const item = await options.managed?.connection(scope) ??
+      (!await options.managed?.hasBinding?.(scope)
+        ? connections.find((item) => item.binding_id === candidate.binding.id) : undefined);
     const currentFence = item ? executionFence(item) : undefined;
     if (originalFence && (!currentFence ||
       originalFence.source !== currentFence.source ||
@@ -347,11 +380,14 @@ export function createMetaWorkflowRuntime(options: {
     executionFence,
     authorizeRequest: <T>(candidate: ChannelPublication, work: (client?: PoolClient) => Promise<T>, admitted = false) =>
       authorize(candidate, (authority) => work(authority.transaction as PoolClient | undefined), admitted),
-    runTurn: <T>(item: MetaWorkflowConnection, eventKey: string, work: () => Promise<T>): Promise<T> => {
-      const fence = executionFence(item);
-      return fence
-        ? turnAuthorization.run({...fence, pending_event_key: eventKey}, work)
-        : work();
+    runTurn: async <T>(item: MetaWorkflowConnection, eventKey: string, work: () => Promise<T>): Promise<T> => {
+      const entry = await runtimeFor(item, true);
+      try {
+        const fence = executionFence(item);
+        return await (fence
+          ? turnAuthorization.run({...fence, pending_event_key: eventKey}, work)
+          : work());
+      } finally { entry.users--; }
     },
     confirmation: (item: MetaWorkflowConnection, view: ChannelConversation) =>
       (item.locale === "fr" ? "CONFIRMER " : "CONFIRM ") +
@@ -379,6 +415,9 @@ export function createMetaWorkflowRuntime(options: {
       await verifyConfiguredMetaWorkflowSchemas(pool, key, connections);
       if (production.scopedAdmission) await verifyMetaWorkflowInputAuthority(pool);
       for (const item of connections) {
+        if (await options.managed?.hasBinding?.({
+          tenantId: item.tenant_id, applicationId: item.application_id, connectionId: item.provider_connection_id,
+        })) continue;
         const pinned = await publication(item);
         executorFor(item, pinned);
         await credential(item);

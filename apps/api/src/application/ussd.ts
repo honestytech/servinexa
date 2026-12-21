@@ -84,9 +84,11 @@ export interface UssdPublication {
   application_id: string;
   binding: ChannelBinding;
   version: StudioVersion;
+  channel_revision?: number;
 }
 export interface UssdSession {
   sandbox?: { application_id: string; version_id: string; revision: number };
+  channel_revision?: number;
   id: string;
   tenant_id: string;
   application_id: string;
@@ -138,6 +140,8 @@ export interface UssdOptions {
   ttlSeconds: number;
   maxTurns: number;
   production?: {
+    protectedInspection?: boolean;
+    sessionIdentity?: (publication: UssdPublication, session: string) => string;
     authorize: <T>(
       publication: UssdPublication,
       work: () => Promise<T>,
@@ -230,9 +234,8 @@ export class CanonicalUssd {
           (item) => item.id === source.version_id,
         );
         if (!version) throw new ControlRejected(404, "NOT_FOUND");
-        const document = this.options.control.document(version);
         const responses = actor.development
-          ? exactMockResponses(workspace, document.capabilities)
+          ? exactMockResponses(workspace, version.capabilities)
           : {};
         const binding: ChannelBinding = {
           id: this.options.control.options.newId(),
@@ -284,14 +287,16 @@ export class CanonicalUssd {
         session.version_id,
         true,
       );
-      const runtime =
-        this.options.production?.runtime(session.binding_id) ??
-        this.options.runtime;
       const metadata = {
         version_id: session.sandbox?.version_id ?? session.version_id,
         last_sequence: session.last_sequence,
         ended: session.ended,
       };
+      if (this.options.production?.protectedInspection)
+        return {...metadata, inspection: "protected_session" as const, view: undefined};
+      const runtime =
+        this.options.production?.runtime(session.binding_id) ??
+        this.options.runtime;
       if (privateChannelRuntime(runtime))
         return {
           ...metadata,
@@ -333,7 +338,8 @@ export class CanonicalUssd {
     const tenant = publication.tenant_id;
     const id = this.options.identify(
       "session",
-      publication.binding.id + ":" + fields.SESSION_ID,
+      this.options.production?.sessionIdentity?.(publication, fields.SESSION_ID) ??
+        publication.binding.id + ":" + fields.SESSION_ID,
     );
     const digest = this.options.identify("request", canonicalJson(fields)),
       sequence = Number(fields.SEQUENCE);
@@ -382,6 +388,7 @@ export class CanonicalUssd {
             binding_id: publication.binding.id,
             mobile_digest: mobile,
             version_id: publication.version.id,
+            ...(publication.channel_revision === undefined ? {} : {channel_revision: publication.channel_revision}),
             ...(selected
               ? {
                   sandbox: {
@@ -448,6 +455,10 @@ export class CanonicalUssd {
             );
           return { id, response: previous.response };
         }
+        if (this.options.production && session.channel_revision === undefined && publication.channel_revision === 1)
+          session.channel_revision = 1;
+        if (this.options.production && session.channel_revision !== publication.channel_revision)
+          throw new UssdFault(409, "Publication changed; start a new session");
         if (sequence !== session.last_sequence + 1)
           throw new UssdFault(409, "SEQUENCE must increase by one");
         if (session.ended)

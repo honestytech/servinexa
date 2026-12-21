@@ -107,6 +107,8 @@ describe("static Meta scoped authority without managed routing", () => {
     for (const path of [
       "apps/api/migrations/demo/0000_baseline.sql",
       "apps/api/migrations/0001_control_plane.sql",
+      "apps/api/migrations/0002_canonical_ussd.sql",
+      "apps/api/migrations/0003_omnichannel.sql",
       "apps/api/migrations/providers/0001_onboarding.sql",
     ])
       await pool.query(readFileSync(path, "utf8"));

@@ -63,6 +63,14 @@ export interface Workspace {
   audit: StudioAudit[];
 }
 export interface ControlRepository {
+  collection<K extends ControlCollection>(
+    tenant: string,
+    appId: string,
+    kind: K,
+    offset: number,
+    limit: number,
+    options?: {cursor?: string; summary?: boolean},
+  ): Promise<Page<Workspace[K][number]>>;
   application(
     tenant: string,
     id: string,
@@ -87,6 +95,7 @@ export interface ControlRepository {
   tenants(): Promise<{ id: string; name: string }[]>;
   createTenant(id: string, name: string): Promise<void>;
 }
+export type ControlCollection = "drafts" | "versions" | "audit" | "integrations" | "bindings";
 export interface StudioRuntime {
   run(
     actor: ControlIdentity,
@@ -196,6 +205,12 @@ export class ControlPlane {
     if (!(await this.options.repository.application(tenant, appId)))
       throw new ControlRejected(404, "NOT_FOUND");
     return this.options.repository.integrationReferences(tenant, appId, ids);
+  }
+  collection<K extends ControlCollection>(
+    actor: ControlIdentity, appId: string, kind: K, offset: number, limit: number,
+    options?: {cursor?: string; summary?: boolean},
+  ) {
+    return this.options.repository.collection(requireRole(actor), appId, kind, offset, limit, options);
   }
   workspace<T>(
     actor: ControlIdentity,

@@ -395,6 +395,35 @@ describe("canonical sandbox and production workspace", () => {
     expect(screen.queryByRole("button", { name: "Start USSD session" })).not.toBeInTheDocument();
     expect(fetcher.mock.calls.filter(([, init]) => init.method === "POST")).toHaveLength(0);
   });
+  it("clears stale channel choices and offers independent retry after complete-history loading fails", async () => {
+    const fetcher = backend({native: true});
+    const original = fetcher.getMockImplementation()!;
+    let fail = true;
+    fetcher.mockImplementation(async (url, init) => {
+      const request = new URL(url, "https://fixture.invalid");
+      if (request.pathname.endsWith(`/studio/apps/${productionId}/versions`)) {
+        const offset = Number(request.searchParams.get("offset") ?? 0);
+        if (offset === 50 && fail) return new Response(JSON.stringify({error: "HISTORY_UNAVAILABLE"}), {status: 503});
+        const items = offset === 50 ? [{...published, application_id: productionId}] :
+          Array.from({length: 50}, (_, index) => ({...published, application_id: productionId,
+            id: index.toString(16).padStart(32, "0"), version: 51 - index}));
+        return new Response(JSON.stringify({items, offset, limit: 50, total: 51}));
+      }
+      return original(url, init);
+    });
+    await login();
+    fireEvent.change(screen.getByRole("combobox", {name: "Environment"}), {target: {value: "production"}});
+    fireEvent.click(await screen.findByRole("button", {name: "Open workspace for Legacy production"}));
+    await waitFor(() => expect(screen.getByRole("button", {name: "Refresh data"})).toBeEnabled());
+    navigate("Applications & Actions");
+    expect(await screen.findByText("Complete publication history is unavailable. Channel choices have been cleared.")).toBeVisible();
+    expect(screen.queryByRole("option", {name: "Published version 51"})).not.toBeInTheDocument();
+    fail = false;
+    fireEvent.click(screen.getByRole("button", {name: "Retry complete publication history"}));
+    await screen.findByRole("option", {name: "Published version 51"});
+    expect(screen.queryByText("Complete publication history is unavailable. Channel choices have been cleared.")).not.toBeInTheDocument();
+  });
+
   it("keeps a dirty canvas intact when inspecting workspace billing and Sandbox limits", async () => {
     const fetcher = backend();
     await login();

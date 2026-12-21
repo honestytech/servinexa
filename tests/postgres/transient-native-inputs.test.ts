@@ -415,6 +415,22 @@ describe("owned PostgreSQL non-retaining native transport snapshots", () => {
     expect(fixture.turn).toHaveBeenCalledOnce();
     expect(parseJson(canonicalJson(fixture.unpack(row)))).not.toHaveProperty("protected_input");
   });
+  it("protects projected privacy policy after its unused executor integration is removed", async () => {
+    const fixture = await metaFixture(false);
+    fixture.item.privacy_inputs = [{capability_digest: "a".repeat(64), fields: ["invitation"]}];
+    expect(fixture.item.integrations).toEqual([]);
+    const body = metaWebhookBody(fixture.config.accounts, {text: invitation});
+    await fixture.ingress.receive(metaWebhookSignature(fixture.config, body), body);
+    const row = await fixture.read(), stored = fixture.unpack(row);
+    expect(JSON.stringify(stored)).not.toContain(invitation);
+    expect(stored).toHaveProperty("protected_input");
+    expect(transient.open(fixture.inputPurpose(row.event_key), stored.protected_input)).toContain(invitation);
+    await fixture.worker.runOnce();
+    expect(fixture.turn).toHaveBeenCalledOnce();
+    expect(() => transient.open(fixture.inputPurpose(row.event_key), stored.protected_input))
+      .toThrow("TRANSIENT_INPUT_UNAVAILABLE");
+    expect(await fixture.read()).toEqual(row);
+  });
   it("retires keys on ingress rollback, including the ciphertext already submitted to PostgreSQL", async () => {
     const fixture = await metaFixture();
     fixture.rejectIngress();

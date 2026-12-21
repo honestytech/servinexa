@@ -118,6 +118,118 @@ describe("authorized canonical control plane on actual PostgreSQL", () => {
       workspace.mockRestore();
     }
   });
+  it("reads bounded, ordered collection pages without workspace loads or application edit locks", async () => {
+    const app = await application(), other = await application();
+    const actor = await s.identity.verify(CONTROL_TOKENS.admin);
+    await configure(app);
+    for (let version = 0; version < 51; version++) {
+      const saved = await s.control.saveDraft(actor, app, {
+        ...document(), title: "Retained menu", base_version: version,
+      });
+      await s.control.publish(actor, app, saved.id, saved.revision);
+    }
+    const workspace = vi.spyOn(s.repository, "workspace").mockRejectedValue(
+      new Error("Collection reads must not load or lock the workspace"),
+    );
+    const lock = await s.pool.connect();
+    try {
+      await lock.query("BEGIN");
+      await lock.query("SELECT id FROM studio_applications WHERE id=$1 FOR UPDATE", [app]);
+      const first = await request(`/studio/apps/${app}/versions`);
+      expect(first.statusCode, first.body).toBe(200);
+      expect(first.json().items.map((version: {version: number}) => version.version))
+        .toEqual(Array.from({length: 50}, (_, index) => 51 - index));
+      const last = await request(`/studio/apps/${app}/versions?offset=50&limit=50`, "viewer");
+      expect(last.statusCode, last.body).toBe(200);
+      expect(last.json()).toMatchObject({total: 51, offset: 50, limit: 50, items: [{version: 1}]});
+      expect((await request(`/studio/apps/${app}/versions`, "outsider")).statusCode).toBe(404);
+      expect((await request(`/studio/apps/${app}/versions`, "operator")).statusCode).toBe(403);
+      expect((await request(`/studio/apps/${other}/versions`)).json()).toMatchObject({total: 0, items: []});
+      for (const [module, kind] of [["studio", "drafts"], ["studio", "audit"],
+        ["connect", "integrations"], ["connect", "bindings"]]) {
+        const response = await request(`/${module}/apps/${app}/${kind}?limit=1`);
+        expect(response.statusCode, response.body).toBe(200);
+        expect(response.json().items.length).toBeLessThanOrEqual(1);
+      }
+      expect(workspace).not.toHaveBeenCalled();
+    } finally {
+      await lock.query("ROLLBACK");
+      lock.release();
+      workspace.mockRestore();
+    }
+  });
+  it("orders binding pages by publication rather than random resource IDs", async () => {
+    const app = await application();
+    const actor = await s.identity.verify(CONTROL_TOKENS.admin);
+    await configure(app);
+    const versions: {id: string}[] = [];
+    for (let base = 0; base < 2; base++) {
+      const saved = await s.control.saveDraft(actor, app, {...document(), title: "Ordered menu", base_version: base});
+      versions.push(await s.control.publish(actor, app, saved.id, saved.revision));
+    }
+    const privacyDigest = (await s.pool.query(
+      "SELECT document,encode(sha256(convert_to(document::jsonb->>'definition','UTF8')),'hex') digest FROM studio_versions WHERE id=$1",
+      [versions[0]!.id],
+    )).rows[0];
+    expect(privacyDigest.digest).toBe(digest(parseJson(JSON.parse(privacyDigest.document).definition)));
+    for (const [index, channel] of ["ussd", "web_chat"].entries()) {
+      for (let version = 0; version < 2; version++) {
+        const id = (version === 0 ? "f" : "0").repeat(30) + String(index + 1).padStart(2, "0");
+        await s.pool.query(
+          "INSERT INTO connect_bindings(id,application_id,tenant_id,version_id,document) VALUES($1,$2,'default',$3,$4)",
+          [id, app, versions[version]!.id, JSON.stringify({
+            id, name: "Ordered binding", channel, enabled: false, version_id: versions[version]!.id,
+          })],
+        );
+      }
+    }
+    const response = await request(`/connect/apps/${app}/bindings`, "viewer");
+    expect(response.statusCode, response.body).toBe(200);
+    const items = response.json().items as {channel: string; version_id: string}[];
+    for (const channel of ["ussd", "web_chat"])
+      expect(items.find(item => item.channel === channel)!.version_id).toBe(versions[1]!.id);
+    expect((await request(`/connect/apps/${app}/bindings?limit=2`)).json().items)
+      .toHaveLength(2);
+    const older = (await request(`/connect/apps/${app}/bindings?offset=2&limit=2`)).json();
+    expect(older).toMatchObject({total: 4, items: [
+      {version_id: versions[0]!.id}, {version_id: versions[0]!.id},
+    ]});
+    const firstPage = (await request(`/connect/apps/${app}/bindings?limit=2`)).json();
+    expect(typeof firstPage.next_cursor).toBe("string");
+    const cursorPage = (await request(`/connect/apps/${app}/bindings?offset=2&limit=2&cursor=${firstPage.next_cursor}`)).json();
+    expect(cursorPage.items).toEqual(older.items);
+    expect((await request(`/connect/apps/${app}/bindings?cursor=invalid`)).statusCode).toBe(422);
+    const summaries = (await request(`/studio/apps/${app}/versions?summary=true`)).json();
+    expect(summaries.items).toEqual([
+      {id: versions[1]!.id, version: 2}, {id: versions[0]!.id, version: 1},
+    ]);
+    expect(JSON.stringify(summaries)).not.toContain("definition");
+    const updated = "f".repeat(30) + "02";
+    await s.pool.query(
+      "UPDATE connect_bindings SET document=jsonb_set(document::jsonb,'{version_id}',to_jsonb($2::text))::text WHERE id=$1",
+      [updated, versions[1]!.id],
+    );
+    expect((await request(`/connect/apps/${app}/bindings?limit=2`)).json().items[0])
+      .toMatchObject({id: updated, channel: "web_chat", version_id: versions[1]!.id});
+    expect((await s.pool.query("SELECT version_id FROM connect_bindings WHERE id=$1", [updated])).rows[0])
+      .toEqual({version_id: versions[0]!.id});
+    const unversioned = ["1".repeat(32), "2".repeat(32), "3".repeat(32)];
+    for (const id of unversioned) await s.pool.query(
+      "INSERT INTO connect_bindings(id,application_id,tenant_id,document) VALUES($1,$2,'default',$3)",
+      [id, app, JSON.stringify({id, name: "Unversioned binding", channel: "ussd", enabled: false})],
+    );
+    const seen: string[] = [];
+    let cursor: string | undefined;
+    for (let offset = 0; offset < 7; offset += 2) {
+      const page = (await request(`/connect/apps/${app}/bindings?limit=2&offset=${offset}` +
+        (cursor ? `&cursor=${cursor}` : ""))).json();
+      expect(page.total).toBe(7);
+      seen.push(...page.items.map((item: {id: string}) => item.id));
+      cursor = page.next_cursor;
+    }
+    expect(new Set(seen).size).toBe(7);
+    expect(seen.slice(-3)).toEqual([...unversioned].reverse());
+  });
   it("persists imported public API evidence through the authenticated draft lifecycle without configuring or executing a provider", async () => {
     const id = await application();
     const specification = readOpenApi(
