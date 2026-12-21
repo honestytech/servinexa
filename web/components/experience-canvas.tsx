@@ -354,6 +354,7 @@ function ExperienceConnection(props: EdgeProps) {
     lane,
     (props.data?.obstacles as CanvasObstacle[] | undefined) ?? [],
   );
+  if (!points.length) return null;
   const horizontal = points.filter((point) => point.y === lane);
   return (
     <BaseEdge
@@ -700,6 +701,7 @@ function CanvasDesigner({
     id: string;
     source: string;
     target: string;
+    selection: string;
   } | null>(null);
   const arrangeRequest = useRef(0);
   const currentDocument = useRef(documentValue);
@@ -974,7 +976,7 @@ function CanvasDesigner({
     next: string,
   ) => {
     selectStep(next);
-    pendingConnectionFocus.current = { id, source, target };
+    pendingConnectionFocus.current = { id, source, target, selection: next };
     setInspectedConnection({ id, selection: next });
   };
   const cards: ExperienceCard[] = cardNodes.map(({ id, depth }) => {
@@ -1313,7 +1315,10 @@ function CanvasDesigner({
     const pending = pendingConnectionFocus.current;
     if (!pending) return;
     const edge = renderedEdges.find((edge) => edge.id === pending.id);
-    if (!edge) return;
+    if (!edge) {
+      pendingConnectionFocus.current = null;
+      return;
+    }
     const frame = requestAnimationFrame(() => {
       pendingConnectionFocus.current = null;
       const laneY = edge.hidden ? undefined : edge.data?.laneY;
@@ -1321,6 +1326,12 @@ function CanvasDesigner({
         [pending.source, pending.target],
         typeof laneY === "number" ? laneY : undefined,
       );
+      const selectedNode = [
+        ...(root.current?.querySelectorAll<HTMLElement>(
+          ".react-flow__node[data-id]",
+        ) ?? []),
+      ].find((node) => node.getAttribute("data-id") === pending.selection);
+      (selectedNode ?? root.current)?.focus({ preventScroll: true });
     });
     return () => cancelAnimationFrame(frame);
   }, [renderedEdges]);
@@ -2276,7 +2287,10 @@ function CanvasDesigner({
                 iconOnly
                 className="icon-button"
                 icon={<X />}
-                onClick={() => setIncomingOpen(false)}
+                onClick={() => {
+                  setIncomingOpen(false);
+                  root.current?.focus({ preventScroll: true });
+                }}
               >
                 {t("Close incoming steps")}
               </Button>

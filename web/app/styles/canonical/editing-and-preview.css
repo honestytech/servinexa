@@ -334,7 +334,12 @@
   font-size: 11px;
   pointer-events: all;
   cursor: pointer;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+.canvas-api-handoff-label svg {
+  flex-shrink: 0;
 }
 .canvas-api-link-modes {
   display: inline-flex;

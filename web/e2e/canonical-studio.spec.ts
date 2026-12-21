@@ -2256,7 +2256,8 @@ test("canvas keeps the basic flow connected and shared failures use incoming lin
   ).toBeVisible();
   await incoming
     .getByRole("button", { name: "Close incoming steps", exact: true })
-    .click();
+    .press("Enter");
+  await expect(canvas).toBeFocused();
   await canvas
     .locator('.react-flow__node[data-id="unavailable"] .flow-meta')
     .click();
@@ -2268,6 +2269,9 @@ test("canvas keeps the basic flow connected and shared failures use incoming lin
   await incoming
     .getByRole("button", { name: "From Load API: Failure", exact: true })
     .press("Enter");
+  await expect(
+    canvas.locator('.react-flow__node[data-id="load_leases"]'),
+  ).toBeFocused();
   await assertBasicFlow();
   await expect(canvas.locator(".canonical-inspected-edge")).toHaveAttribute(
     "data-id",
@@ -2366,6 +2370,9 @@ test("shared API connector preserves caller mappings, routes and saved layout", 
     readFileSync("../demos/rent-service.studio.json", "utf8"),
   ) as ExperienceDocument;
   const definition = JSON.parse(source.definition) as ExperienceDefinition;
+  if (definition.nodes.home.type !== "menu") throw new Error("Menu required");
+  definition.nodes.home.choices[1].label = "R".repeat(120);
+  source.definition = JSON.stringify(definition);
   const draft = await page.request.post(
     `${controlApiRoot}/studio/apps/${app.id}/drafts`,
     {
@@ -2493,6 +2500,12 @@ test("shared API connector preserves caller mappings, routes and saved layout", 
       .evaluate((button) =>
         button.getAttribute("aria-label")!.includes(button.textContent!.trim()),
       ),
+  ).toBe(true);
+  expect(
+    await canvas
+      .locator(".canvas-api-handoff-label")
+      .first()
+      .evaluate((button) => button.scrollWidth <= button.clientWidth + 1),
   ).toBe(true);
   const selectedWire = canvas.locator(
     '.react-flow__edge[data-id="home:choice:1:load_leases"]',

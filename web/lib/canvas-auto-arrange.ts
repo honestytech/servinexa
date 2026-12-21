@@ -172,38 +172,45 @@ export function canvasReturnPath(
   };
   const exit = stub(source, 1);
   const entrance = stub(target, -1);
-  const xs = [
-    ...new Set([
-      exit.x,
-      entrance.x,
-      ...obstacles.flatMap((box) => [box.x - 16, box.x + box.width + 16]),
-    ]),
-  ].sort((a, b) => a - b);
-  const ys = [
-    ...new Set([
-      source.y,
-      target.y,
-      laneY,
-      ...obstacles.flatMap((box) => [box.y - 16, box.y + box.height + 16]),
-    ]),
-  ].sort((a, b) => a - b);
-  const point = (index: number): Point => ({
-    x: xs[index % xs.length],
-    y: ys[Math.floor(index / xs.length)],
-  });
-  const clear = (a: Point, b: Point) =>
-    obstacles.every((box) =>
-      a.y === b.y
-        ? a.y <= box.y - 12 ||
-          a.y >= box.y + box.height + 12 ||
-          Math.max(a.x, b.x) <= box.x - 12 ||
-          Math.min(a.x, b.x) >= box.x + box.width + 12
-        : a.x <= box.x - 12 ||
-          a.x >= box.x + box.width + 12 ||
-          Math.max(a.y, b.y) <= box.y - 12 ||
-          Math.min(a.y, b.y) >= box.y + box.height + 12,
-    );
-  const leg = (start: Point): Point[] => {
+  const leg = (start: Point, clearance = 12): Point[] | null => {
+    const offset = clearance + 4;
+    const xs = [
+      ...new Set([
+        exit.x,
+        entrance.x,
+        ...obstacles.flatMap((box) => [
+          box.x - offset,
+          box.x + box.width + offset,
+        ]),
+      ]),
+    ].sort((a, b) => a - b);
+    const ys = [
+      ...new Set([
+        source.y,
+        target.y,
+        laneY,
+        ...obstacles.flatMap((box) => [
+          box.y - offset,
+          box.y + box.height + offset,
+        ]),
+      ]),
+    ].sort((a, b) => a - b);
+    const point = (index: number): Point => ({
+      x: xs[index % xs.length],
+      y: ys[Math.floor(index / xs.length)],
+    });
+    const clear = (a: Point, b: Point) =>
+      obstacles.every((box) =>
+        a.y === b.y
+          ? a.y <= box.y - clearance ||
+            a.y >= box.y + box.height + clearance ||
+            Math.max(a.x, b.x) <= box.x - clearance ||
+            Math.min(a.x, b.x) >= box.x + box.width + clearance
+          : a.x <= box.x - clearance ||
+            a.x >= box.x + box.width + clearance ||
+            Math.max(a.y, b.y) <= box.y - clearance ||
+            Math.min(a.y, b.y) >= box.y + box.height + clearance,
+      );
     const first = ys.indexOf(start.y) * xs.length + xs.indexOf(start.x);
     const costs = new Map<number, number>([[first, 0]]);
     const previous = new Map<number, number>();
@@ -283,14 +290,12 @@ export function canvasReturnPath(
         push(next, cost);
       }
     }
-    return [start, { x: start.x, y: laneY }];
+    return clearance ? leg(start, clearance === 12 ? 4 : 0) : null;
   };
-  const path = [
-    source,
-    ...leg(exit),
-    ...leg(entrance).reverse(),
-    target,
-  ].filter(
+  const out = leg(exit);
+  const incoming = leg(entrance);
+  if (!out || !incoming) return [];
+  const path = [source, ...out, ...incoming.reverse(), target].filter(
     (point, index, points) =>
       !index ||
       point.x !== points[index - 1].x ||

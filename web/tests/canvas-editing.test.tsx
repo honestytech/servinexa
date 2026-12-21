@@ -767,6 +767,39 @@ describe("canvas auto-arrange", () => {
       }
     }
   });
+
+  it("reduces clearance in narrow manual corridors without falling back through another card", () => {
+    const obstacles = [
+      { x: 0, y: 200, width: 100, height: 100 },
+      { x: 116, y: 200, width: 100, height: 100 },
+      { x: 80, y: 0, width: 80, height: 100 },
+      { x: -400, y: 0, width: 100, height: 100 },
+    ];
+    const path = canvasReturnPath(
+      { x: 100, y: 250 },
+      { x: -400, y: 50 },
+      -64,
+      obstacles,
+    );
+    expect(path.length).toBeGreaterThan(4);
+    for (let index = 1; index < path.length; index++) {
+      const a = path[index - 1],
+        b = path[index];
+      for (const box of obstacles) {
+        expect(
+          a.y === b.y
+            ? a.y > box.y &&
+                a.y < box.y + box.height &&
+                Math.max(a.x, b.x) > box.x &&
+                Math.min(a.x, b.x) < box.x + box.width
+            : a.x > box.x &&
+                a.x < box.x + box.width &&
+                Math.max(a.y, b.y) > box.y &&
+                Math.min(a.y, b.y) < box.y + box.height,
+        ).toBe(false);
+      }
+    }
+  });
 });
 
 describe("canvas draft operations", () => {
