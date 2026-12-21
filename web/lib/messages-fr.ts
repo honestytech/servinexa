@@ -14,7 +14,6 @@ export const frenchMessages: Record<string, string> = {
   "Manage API actions and messaging channels. Saving never publishes.":
     "Gérez les actions API et les canaux de messagerie. L’enregistrement ne publie jamais.",
   "Deployment-managed": "Gérée au déploiement",
-  "Where settings are managed": "Où sont gérés les paramètres",
   "Endpoints, credentials and bindings are managed by your deployment operator, not in Studio. Binding status is not verified here.":
     "Les points d’accès, identifiants et liaisons sont gérés par votre opérateur de déploiement, et non dans Studio. L’état des liaisons n’est pas vérifié ici.",
   "HTTP API": "API HTTP",
@@ -32,10 +31,10 @@ export const frenchMessages: Record<string, string> = {
     "Utilisez Connecter à un nœud pour sélectionner cette action et configurer ses correspondances d’entrée, de sortie et de routage. La modification nécessite une autorisation et ne change que la copie de travail ; l’enregistrement ne publie jamais.",
   "Read-only access. You can inspect this action; editing requires permission.":
     "Accès en lecture seule. Vous pouvez consulter cette action ; sa modification nécessite une autorisation.",
-  "Deployment-managed connection: endpoints, credentials, permissions and tenant/app bindings are configured by the deployment operator in the protected operation configuration or native-channel workflow configuration. Studio cannot edit these settings. This listing does not prove that a binding is installed or authorized in this environment.":
-    "Connexion gérée au déploiement : les points d’accès, identifiants, autorisations et liaisons espace/application sont configurés par l’opérateur de déploiement dans la configuration protégée des opérations ou du workflow de canal natif. Studio ne peut pas modifier ces paramètres. Cette liste ne prouve pas qu’une liaison est installée ou autorisée dans cet environnement.",
-  "Contract changes require a new version through the existing versioned contract workflow and matching deployment bindings. Existing published versions are unchanged.":
-    "Les changements de contrat nécessitent une nouvelle version via le processus existant de gestion des versions de contrat et des liaisons de déploiement correspondantes. Les versions déjà publiées restent inchangées.",
+  "Configuration: protected operation or native-channel workflow settings for this tenant/app.":
+    "Configuration : paramètres protégés des opérations ou du workflow de canal natif pour cet espace/application.",
+  "Changing inputs or outputs requires a new contract version and matching deployment bindings; published versions stay unchanged.":
+    "La modification des entrées ou sorties nécessite une nouvelle version de contrat et les liaisons de déploiement correspondantes ; les versions publiées restent inchangées.",
   "Input and output contracts (read-only)":
     "Contrats d’entrée et de sortie (lecture seule)",
   "Hide mock response settings": "Masquer les paramètres de réponse fictive",

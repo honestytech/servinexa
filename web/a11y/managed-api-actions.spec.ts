@@ -139,12 +139,17 @@ for (const role of ["admin", "viewer"] as const) {
       page.getByRole("button", { name: "Update API specification" }),
     ).toHaveCount(0);
     await expect(details.getByText("Operation version 1.0")).not.toBeVisible();
-    await details.getByText("Where settings are managed").click();
     await expect(
       details.getByText(/Deployment-managed connection:/),
-    ).toBeVisible();
+    ).toHaveCount(0);
     await details.getByText("Technical details", { exact: true }).click();
+    await expect(
+      details.getByText(/Configuration: protected operation/),
+    ).toBeVisible();
     await details.getByText("Input and output contracts (read-only)").click();
+    await expect(
+      details.getByText(/Changing inputs or outputs requires/),
+    ).toBeVisible();
     await expect(details.locator("pre").first()).toContainText(
       "invitation_code",
     );

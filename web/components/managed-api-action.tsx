@@ -49,19 +49,6 @@ export default function ManagedApiAction({
           )}
         </MessageBar>
       )}
-      <details className="api-management-details">
-        <summary>{t("Where settings are managed")}</summary>
-        <p>
-          {t(
-            "Deployment-managed connection: endpoints, credentials, permissions and tenant/app bindings are configured by the deployment operator in the protected operation configuration or native-channel workflow configuration. Studio cannot edit these settings. This listing does not prove that a binding is installed or authorized in this environment.",
-          )}
-        </p>
-        <p>
-          {t(
-            "Contract changes require a new version through the existing versioned contract workflow and matching deployment bindings. Existing published versions are unchanged.",
-          )}
-        </p>
-      </details>
       <TechnicalDetails
         id={capability.id}
         label={t("Action ID")}
@@ -75,12 +62,22 @@ export default function ManagedApiAction({
         ]}
       >
         <p>
+          {t(
+            "Configuration: protected operation or native-channel workflow settings for this tenant/app.",
+          )}
+        </p>
+        <p>
           {t("Operation version {0}", {
             0: capability.execution.operation_version,
           })}
         </p>
         <details>
           <summary>{t("Input and output contracts (read-only)")}</summary>
+          <p>
+            {t(
+              "Changing inputs or outputs requires a new contract version and matching deployment bindings; published versions stay unchanged.",
+            )}
+          </p>
           <h4>{t("Inputs")}</h4>
           <pre>{canonicalJson(capability.inputs, false)}</pre>
           <h4>{t("Outputs")}</h4>

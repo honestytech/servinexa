@@ -141,9 +141,18 @@ it("shows managed-only apps without the HTTP empty state, counts exact contract 
     screen.queryByRole("region", { name: "Create or import an API" }),
   ).toBeNull();
   expect(screen.getByText(/Binding status is not verified here/)).toBeVisible();
-  expect(screen.getByText(/Deployment-managed connection:/)).not.toBeVisible();
-  fireEvent.click(screen.getByText("Where settings are managed"));
-  expect(screen.getByText(/Deployment-managed connection:/)).toBeVisible();
+  expect(screen.queryByText("Where settings are managed")).toBeNull();
+  expect(screen.queryByText(/Deployment-managed connection:/)).toBeNull();
+  expect(
+    screen.getByText(/Configuration: protected operation/),
+  ).not.toBeVisible();
+  fireEvent.click(screen.getByText("Technical details", { exact: true }));
+  expect(screen.getByText(/Configuration: protected operation/)).toBeVisible();
+  expect(
+    screen.getByText(/Changing inputs or outputs requires/),
+  ).not.toBeVisible();
+  fireEvent.click(screen.getByText("Input and output contracts (read-only)"));
+  expect(screen.getByText(/Changing inputs or outputs requires/)).toBeVisible();
   expect(screen.getByText("Used in 1 step")).toBeVisible();
   select(enrollment.id, "2.0");
   expect(screen.getByText("Used in 0 steps")).toBeVisible();
