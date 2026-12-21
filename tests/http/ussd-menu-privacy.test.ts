@@ -11,7 +11,7 @@ it("caches bounded USSD privacy snapshots and invalidates them on revision, expi
     schema_version: "1.1", id: "retained-menu", name: "Retained menu", default_locale: "en",
     entry: "end", messages: {end: "Finished"}, nodes: {end: {type: "end", message: "end"}},
   });
-  const version = {definition, capabilities: "[]"};
+  const version = {id: "publication", definition, capabilities: "[]"};
   const query = vi.fn(async (sql: string) => ({rows: sql.startsWith("SELECT channel_revision")
     ? [{channel_revision: revision}] : [{document: JSON.stringify(version)}]}));
   const database = {query} as unknown as Pool;

@@ -74,6 +74,10 @@ const extensions = () => [
     source: readFileSync(new URL("../../migrations/scoped-production/0010_binding_history.sql", import.meta.url), "utf8"),
   },
   {
+    table: "servinexa_publication_privacy_metadata",
+    source: readFileSync(new URL("../../migrations/scoped-production/0011_publication_privacy.sql", import.meta.url), "utf8"),
+  },
+  {
     table: "servinexa_production_suspension_metadata",
     source: suspensionMigration(),
   },
@@ -131,6 +135,30 @@ export async function verifyScopedProductionGrantSchema(
     history.indnkeyatts !== 3 || history.indnatts !== 3 || history.predicate !== null ||
     history.application !== "application_id" || history.identity !== "id" ||
     normalizeHistory(history.publication) !== "COALESCEdocument::jsonb->>'version_id'::text,version_id::text")
+    throw new ControlRejected(503, "SCOPED_PRODUCTION_SCHEMA_NOT_QUALIFIED");
+  const privacy = (await pool.query(
+    `SELECT i.indisvalid,i.indisready,i.indisunique,i.indnkeyatts,i.indnatts,am.amname,
+      pg_get_expr(i.indpred,i.indrelid) predicate,
+      pg_get_indexdef(i.indexrelid,1,true) application,
+      pg_get_indexdef(i.indexrelid,2,true) publication
+     FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid JOIN pg_am am ON am.oid=c.relam
+     WHERE i.indrelid=to_regclass('studio_versions')
+       AND i.indexrelid=to_regclass('studio_version_publication_privacy')`,
+  )).rows[0];
+  if (!privacy?.indisvalid || !privacy.indisready || privacy.indisunique || privacy.amname !== "btree" ||
+    privacy.indnkeyatts !== 2 || privacy.indnatts !== 2 || privacy.predicate !== null ||
+    privacy.application !== "application_id" ||
+    normalizeHistory(privacy.publication) !== "studio_publication_privacy_digestdocument::jsonb->>'definition'::text")
+    throw new ControlRejected(503, "SCOPED_PRODUCTION_SCHEMA_NOT_QUALIFIED");
+  const privacyDigest = (await pool.query(
+    `SELECT p.provolatile,p.proisstrict,p.proparallel,p.prosecdef,p.proconfig,p.prosrc,l.lanname
+     FROM pg_proc p JOIN pg_language l ON l.oid=p.prolang
+     WHERE p.oid=to_regprocedure('studio_publication_privacy_digest(text)') AND p.prorettype='text'::regtype`,
+  )).rows[0];
+  if (!privacyDigest || privacyDigest.provolatile !== "i" || !privacyDigest.proisstrict ||
+    privacyDigest.proparallel !== "s" || privacyDigest.prosecdef || privacyDigest.proconfig !== null ||
+    privacyDigest.lanname !== "sql" ||
+    privacyDigest.prosrc.replace(/\s/g, "") !== "SELECTpg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(source,'UTF8')),'hex')")
     throw new ControlRejected(503, "SCOPED_PRODUCTION_SCHEMA_NOT_QUALIFIED");
   const index = (await pool.query(
     `SELECT i.indisvalid,i.indisready,i.indisunique,i.indnkeyatts,i.indnatts,am.amname,

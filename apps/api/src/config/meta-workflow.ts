@@ -128,6 +128,7 @@ export function metaWorkflowConfiguration(
           !input || typeof input !== "object" || Array.isArray(input) ||
           Object.keys(input).some(key => !["capability_digest", "publication_digest", "fields"].includes(key)) ||
           ("capability_digest" in input) === ("publication_digest" in input) ||
+          typeof ("capability_digest" in input ? input.capability_digest : input.publication_digest) !== "string" ||
           !/^[a-f0-9]{64}$(?![\s\S])/.test("capability_digest" in input
             ? input.capability_digest : input.publication_digest) ||
           !Array.isArray(input.fields) || input.fields.length > maxMenuPrivacyFields ||

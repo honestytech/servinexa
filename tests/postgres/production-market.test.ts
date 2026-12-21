@@ -741,11 +741,41 @@ describe("owned PostgreSQL workspace market and managed Production integration",
     expect(privateChannelRuntime(native.ussd.options.production!.runtime(original.id))).toBe(true);
     expect((await grants.change(admin, privateTarget, {...input, expected_revision: 2,
       request_id: randomBytes(16).toString("hex")})).outcome).toBe("active");
+    let presentationVersion = safeVersion.version;
+    for (const [index, character] of ["x", "y"].entries()) {
+      const large = {...definition, variables: Object.fromEntries(Array.from({length: 34}, (_, variable) => [
+        "budget_" + variable, {type: "string", max_length: 4096, sensitivity: "public",
+          persistence: "conversation", default: character.repeat(4096)},
+      ]))};
+      const saved = await fixture.control.saveDraft(seed, target.application_id, {
+        definition: canonicalJson(large), capabilities: "[]", canvas: {positions: {}, names: {}},
+        title: "Bounded privacy snapshot", base_version: presentationVersion,
+      });
+      const version = await fixture.control.publish(seed, target.application_id, saved.id, saved.revision);
+      presentationVersion = version.version;
+      const binding = await bindingService.bind(admin, target.application_id, {
+        service_key: "779", version_id: version.id, name: "Bounded snapshot",
+      });
+      const before = (await fixture.pool.query(
+        "SELECT * FROM servinexa_ussd_menu_heads WHERE application_id=$1", [target.application_id],
+      )).rows;
+      const decision = await grants.change(admin, {...target, binding_id: binding.id, publication_id: version.id},
+        {...input, request_id: randomBytes(16).toString("hex")});
+      expect(decision.outcome).toBe(index === 0 ? "active" : "denied");
+      if (index === 1) {
+        expect(decision.blockers).toContain("PRIVACY_POLICY_LIMIT_EXCEEDED");
+        expect((await fixture.pool.query(
+          "SELECT * FROM servinexa_ussd_menu_heads WHERE application_id=$1", [target.application_id],
+        )).rows).toEqual(before);
+      }
+      await expect(native.ready()).resolves.toBeUndefined();
+    }
+    expect((await grants.change(admin, privateTarget, {...input, expected_revision: 3,
+      request_id: randomBytes(16).toString("hex")})).outcome).toBe("active");
     const selected = (await fixture.pool.query(
       "SELECT * FROM servinexa_ussd_menu_heads WHERE tenant_id='default' AND application_id=$1",
       [target.application_id],
     )).rows;
-    let presentationVersion = safeVersion.version;
     const boundedCollect = {...privateDefinition, variables: {entry_value: {
       ...privateDefinition.variables.entry_value, min_length: 256, max_length: 300,
     }}};
@@ -893,6 +923,90 @@ describe("owned PostgreSQL workspace market and managed Production integration",
     time += 1;
     await receive(successor, "START", "15550000888");
     expect(await worker.runOnce()).toMatchObject({accepted: 1});
+  });
+  it.each([false, true])("retains older sensitive output authority across an action-free menu, pending=%s", async pending => {
+    expect((await qualification()).statusCode).toBe(200);
+    const first = await candidate();
+    const capability = {
+      id: "owned.result", contract_version: "1.0",
+      inputs: {type: "object", properties: {}, required: [], additionalProperties: false},
+      outputs: {type: "object", properties: {result: {type: "string", maxLength: 64}},
+        required: ["result"], additionalProperties: false},
+      execution: {kind: "generic_operation", operation_id: "owned.result", operation_version: "1.0"},
+      policy: {effect: "read", risk: "R0", confirmation_required: false},
+    };
+    const connection = staticConnection(first);
+    connection.integrations = [{
+      tenant_id: "default", capability_id: capability.id, version: capability.contract_version,
+      integration_revision: "approved-output-operation", capability_digest: digest(capability),
+      success_contract: "synthetic-output-contract", egress: {origin: "https://provider.example.com", addresses: ["8.8.8.8"]},
+      connector: {name: "Approved output operation", base_url: "https://provider.example.com", auth_type: "none",
+        auth_secret: null, auth_username_secret: null, auth_header: "Authorization", auth_location: "header",
+        headers: {}, header_secrets: {}, query_params: {}, timeout_seconds: 5},
+    }];
+    connection.grants = [{capability_id: capability.id, version: capability.contract_version,
+      permission: "owned.result", risks: ["R0"]}];
+    const catalog = config.commercialPolicies!.marketCatalog!.forAssignment!(
+      {tenant_id: "default", application_id: first.target.application_id, environment: "production"}, "owned-market");
+    const authority = new PostgresProductionGrantAuthority({
+      pool: fixture.pool, catalog, clock: () => time, staticConnections: [connection], staticAppSlot: webhook.appSlot,
+      managed: {configuration: config.managedMeta!, registry: managed},
+      revalidate: (actor, client) => (system.control.options.identity as CustomerControlIdentity).revalidate(actor, client),
+    });
+    const service = new ScopedProductionGrantService(new PostgresScopedProductionGrantRepository(fixture.pool),
+      authority, () => time, {enabled: true, schema_qualified: true});
+    let baseVersion = 1;
+    const publish = async (source: unknown, capabilities: unknown[]): Promise<Candidate> => {
+      const saved = await fixture.control.saveDraft(seed, first.target.application_id, {
+        definition: canonicalJson(source), capabilities: canonicalJson(capabilities),
+        canvas: {positions: {}, names: {}}, title: "Retained output policy", base_version: baseVersion,
+      });
+      const version = await fixture.control.publish(seed, first.target.application_id, saved.id, saved.revision);
+      baseVersion = version.version;
+      const binding = await channels.bind(admin, first.target.application_id, {
+        channel: "whatsapp", account_id: first.account.connectionId, version_id: version.id, name: "Retained output policy",
+      });
+      return {...first, target: {...first.target, binding_id: binding.id, publication_id: version.id},
+        publication: {...first.publication, binding, version}};
+    };
+    const change = (item: Candidate) => {
+      time = Math.max(time, Math.ceil(Date.now() / 1000));
+      return service.change(admin, item.target, {
+        request_id: randomBytes(16).toString("hex"), expected_revision: 0,
+        expires_at: now + 300, reason: "Owner changes approved output menu",
+      });
+    };
+    const privateDefinition = {...definition, entry: "read", variables: {
+      private_result: {type: "string", max_length: 64, sensitivity: "sensitive", persistence: "conversation"},
+    }, capability_refs: {read: {id: capability.id, version: capability.contract_version}},
+    nodes: {end: definition.nodes.end, read: {type: "action", message: "start", capability: "read",
+      inputs: {}, outputs: {result: "private_result"}, authorization: {permission: "owned.result"},
+      confirmation_required: false, success: "end", failure: "end"}}};
+    const privateMenu = await publish(privateDefinition, [capability]);
+    const privateDecision = await change(privateMenu);
+    expect(privateDecision.outcome, canonicalJson(privateDecision)).toBe("active");
+    const session = randomBytes(16).toString("hex");
+    await fixture.pool.query("INSERT INTO connect_channel_sessions VALUES($1,$2,$3,'default',$4)",
+      [session, privateMenu.target.binding_id, first.target.application_id,
+        canonicalJson({expires_at: now + 600, last: {interaction: {type: "input"}}})]);
+    const noAction = await publish(definition, []);
+    expect((await change(noAction)).outcome).toBe("active");
+    if (pending) {
+      await fixture.pool.query("UPDATE connect_channel_sessions SET document=$2 WHERE id=$1",
+        [session, canonicalJson({expires_at: now + 600, last: {interaction: {type: "end"}}})]);
+      time += 1;
+      await receive(noAction);
+      expect((await fixture.pool.query(
+        "SELECT 1 FROM servinexa_meta_workflow_queue WHERE connection_id=$1 AND state='pending'",
+        [first.account.connectionId],
+      )).rows).toHaveLength(1);
+    }
+    const publicDefinition = {...privateDefinition, variables: {
+      public_result: {...privateDefinition.variables.private_result, sensitivity: "public"},
+    }, nodes: {...privateDefinition.nodes, read: {...privateDefinition.nodes.read, outputs: {result: "public_result"}}}};
+    const publicMenu = await publish(publicDefinition, [capability]);
+    expect((await change(publicMenu)).outcome).toBe("denied");
+    expect(await managed.connection(first.account)).toMatchObject({version_id: noAction.target.publication_id});
   });
   it("retains authenticated status callbacks after the managed menu is revoked", async () => {
     expect((await qualification()).statusCode).toBe(200);

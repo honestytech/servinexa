@@ -82,6 +82,13 @@ function fixture() {
   return { source, path, env, file };
 }
 describe("protected Meta workflow configuration", () => {
+  it.each(["capability_digest", "publication_digest"])("rejects coerced non-string %s privacy digests", key => {
+    const parse = (value: unknown) => metaWorkflowConfiguration({schema_version: 1,
+      connections: [{...connection(), privacy_inputs: [{[key]: value, fields: ["entry_value"]}]}]});
+    expect(parse("a".repeat(64)).connections).toHaveLength(1);
+    for (const value of [["a".repeat(64)], null, 123, {value: "a".repeat(64)}])
+      expect(() => parse(value)).toThrow();
+  });
   it("rejects explicit privacy policies that omit retained integration input sensitivity", () => {
     const integration = {tenant_id: "owned", capability_digest: "a".repeat(64), sensitive_inputs: ["entry_value"],
       egress: {origin: "https://business.example", addresses: ["8.8.8.8"]}};

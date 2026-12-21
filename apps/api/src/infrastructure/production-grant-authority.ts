@@ -20,7 +20,7 @@ import type { NativeUssdConfiguration } from "../config/native-ussd.js";
 import type { ProductionGrantContext } from "../application/scoped-production-grants.js";
 import type { PostgresManagedMetaRegistry } from "./managed-meta-registry.js";
 import { verifyProductionWorkspaceIndexes } from "./scoped-production-indexes.js";
-import { retainedUssdMenuPrivacy } from "./ussd-menu-privacy.js";
+import { prospectiveUssdPrivacyEligible, retainedUssdMenuPrivacy } from "./ussd-menu-privacy.js";
 
 const fail = (code: string): never => { throw new ControlRejected(409, code); };
 const clientFor = (transaction: unknown) => transaction as PoolClient;
@@ -265,9 +265,16 @@ export class PostgresProductionGrantAuthority implements ScopedProductionGrantAu
       }
     }
     const approvedVersions = [...new Set([fixed?.version_id, previous?.version_id].filter((id): id is string => !!id))];
-    const approvedDefinitions = approvedVersions.length ? (await client.query<{document: string}>(
-      "SELECT document FROM studio_versions WHERE application_id=$1 AND id=ANY($2::text[])",
-      [target.application_id, approvedVersions],
+    const retainedDigests = mergeMenuSensitiveInputs(staticInputs, previousInputs)
+      .flatMap(input => "publication_digest" in input ? [input.publication_digest] : []);
+    const approvedDefinitions = approvedVersions.length || retainedDigests.length ? (await client.query<{document: string}>(
+      `SELECT document FROM studio_versions WHERE application_id=$1 AND id=ANY($2::text[])
+       UNION ALL SELECT retained.document FROM unnest($3::text[]) AS hashes(publication_digest)
+       CROSS JOIN LATERAL (
+         SELECT document FROM studio_versions WHERE application_id=$1 AND
+           studio_publication_privacy_digest(document::jsonb->>'definition')=hashes.publication_digest LIMIT 1
+       ) retained`,
+      [target.application_id, approvedVersions, retainedDigests],
     )).rows.map(row => parseExperience(parseJson(JSON.parse(row.document).definition))) : [];
     const operationsApproved = approvedMenuOperations(publication, fixed?.integrations ?? [], fixed?.grants ?? [],
       mergeMenuSensitiveInputs(staticInputs, previousInputs).filter(input =>
@@ -419,6 +426,7 @@ export class PostgresProductionGrantAuthority implements ScopedProductionGrantAu
         availabilityOf(application, publication.version.id).state !== "unpublished",
       publication_current: supported && !publication.binding.sandbox_test_routing &&
         operationsApproved,
+      privacy_policy_eligible: prospectiveUssdPrivacyEligible(retainedPrivacy, publication, template.integrations),
       provider_eligible: owned, market_eligible: qualificationCurrent && channelUntil > now &&
         template.eligibility.country === workspace.country,
       capability_free: capabilityFree, low_risk: capabilityFree,

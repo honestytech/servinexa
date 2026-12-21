@@ -167,6 +167,11 @@ describe("authorized canonical control plane on actual PostgreSQL", () => {
       const saved = await s.control.saveDraft(actor, app, {...document(), title: "Ordered menu", base_version: base});
       versions.push(await s.control.publish(actor, app, saved.id, saved.revision));
     }
+    const privacyDigest = (await s.pool.query(
+      "SELECT document,encode(sha256(convert_to(document::jsonb->>'definition','UTF8')),'hex') digest FROM studio_versions WHERE id=$1",
+      [versions[0]!.id],
+    )).rows[0];
+    expect(privacyDigest.digest).toBe(digest(parseJson(JSON.parse(privacyDigest.document).definition)));
     for (const [index, channel] of ["ussd", "web_chat"].entries()) {
       for (let version = 0; version < 2; version++) {
         const id = (version === 0 ? "f" : "0").repeat(30) + String(index + 1).padStart(2, "0");

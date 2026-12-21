@@ -190,6 +190,30 @@ describe("owned PostgreSQL independent Production grants", () => {
       await expect(verifyScopedProductionGrantSchema(client)).rejects.toMatchObject({code: "SCOPED_PRODUCTION_SCHEMA_NOT_QUALIFIED"});
     } finally { await client.query("ROLLBACK"); client.release(); }
   });
+  it("retains and qualifies the publication-privacy lookup index, rejecting index drift", async () => {
+    const source = readFileSync("apps/api/migrations/scoped-production/0011_publication_privacy.sql", "utf8");
+    expect((await pool.query("SELECT digest FROM servinexa_publication_privacy_metadata")).rows)
+      .toEqual([{digest: createHash("sha256").update(source).digest("hex")}]);
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("SET LOCAL enable_seqscan=off");
+      const plan = (await client.query(
+        "EXPLAIN SELECT id FROM studio_versions WHERE application_id=$1 AND studio_publication_privacy_digest(document::jsonb->>'definition')=$2",
+        ["a".repeat(32), "b".repeat(64)],
+      )).rows;
+      expect(JSON.stringify(plan)).toContain("studio_version_publication_privacy");
+      await client.query("SAVEPOINT privacy_function");
+      await client.query(`CREATE OR REPLACE FUNCTION studio_publication_privacy_digest(source text)
+        RETURNS text LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$ SELECT source $$`);
+      await expect(verifyScopedProductionGrantSchema(client)).rejects.toMatchObject({code: "SCOPED_PRODUCTION_SCHEMA_NOT_QUALIFIED"});
+      await client.query("ROLLBACK TO SAVEPOINT privacy_function");
+      await client.query("DROP INDEX studio_version_publication_privacy");
+      await expect(verifyScopedProductionGrantSchema(client)).rejects.toMatchObject({code: "SCOPED_PRODUCTION_SCHEMA_NOT_QUALIFIED"});
+      await client.query("CREATE INDEX studio_version_publication_privacy ON studio_versions(application_id,id)");
+      await expect(verifyScopedProductionGrantSchema(client)).rejects.toMatchObject({code: "SCOPED_PRODUCTION_SCHEMA_NOT_QUALIFIED"});
+    } finally { await client.query("ROLLBACK"); client.release(); }
+  });
   it.each(["missing", "disabled", "function", "index"])("rejects an incompatible %s ownership guard with intact migration markers", async mode => {
     const client = await pool.connect();
     try {

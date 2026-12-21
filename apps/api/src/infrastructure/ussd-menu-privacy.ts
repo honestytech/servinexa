@@ -8,8 +8,26 @@ import type { NativeUssdConnection } from "../config/native-ussd.js";
 type Privacy = {
   inputs: ReturnType<typeof menuSensitiveInputs>;
   definitions: ReturnType<typeof parseExperience>[];
+  publications: string[];
 };
 const caches = new WeakMap<Pool, Map<string, {revision: number; expires: number; privacy: Privacy}>>();
+
+export function prospectiveUssdPrivacyEligible(
+  privacy: Privacy,
+  publication: ChannelPublication,
+  integrations: NativeUssdConnection["integrations"],
+) {
+  const definition = parseExperience(parseJson(publication.version.definition));
+  const definitions = new Map(privacy.definitions.map(item => [canonicalJson(item), item]));
+  definitions.set(canonicalJson(definition), definition);
+  const prospective = {
+    inputs: mergeMenuSensitiveInputs(privacy.inputs, menuSensitiveInputs(publication, integrations)),
+    definitions: [...definitions.values()],
+    publications: [...new Set([...privacy.publications, publication.version.id])],
+  };
+  return prospective.publications.length <= maxMenuPrivacyPolicies &&
+    Buffer.byteLength(canonicalJson(prospective, false)) <= 256 * 1024;
+}
 
 export async function retainedUssdMenuPrivacy(
   database: Pool | PoolClient,
@@ -51,9 +69,13 @@ export async function retainedUssdMenuPrivacy(
   const privacy = {
     inputs: mergeMenuSensitiveInputs(...versions.map(version =>
       menuSensitiveInputs({...publication, version}, template.integrations))),
-    definitions: versions.map(version => parseExperience(parseJson(version.definition))),
+    definitions: [...new Map(versions.map(version => {
+      const definition = parseExperience(parseJson(version.definition));
+      return [canonicalJson(definition), definition] as const;
+    })).values()],
+    publications: versions.map(version => version.id),
   };
-  if (versions.length > maxMenuPrivacyPolicies || Buffer.byteLength(canonicalJson(privacy)) > 256 * 1024)
+  if (versions.length > maxMenuPrivacyPolicies || Buffer.byteLength(canonicalJson(privacy, false)) > 256 * 1024)
     throw new ControlRejected(503, "NATIVE_USSD_RUNTIME_CAPACITY");
   cache.delete(key);
   while (cache.size >= 64) cache.delete(cache.keys().next().value!);
