@@ -101,13 +101,14 @@ export class PostgresControlRepository implements ControlRepository {
           } catch { throw new ControlRejected(422, "INVALID_PAGINATION"); }
         }
         const bindings = schema.connectBindings, versions = schema.studioVersions;
-        const rows = await tx.select({document: bindings.document, version: versions.version, id: bindings.id})
-          .from(versions).innerJoin(bindings, and(
+        const publicationVersion = sql<number>`COALESCE(${versions.version},0)`;
+        const rows = await tx.select({document: bindings.document, version: publicationVersion, id: bindings.id})
+          .from(bindings).leftJoin(versions, and(
             eq(bindings.application_id, versions.application_id),
             sql`${versions.id}=COALESCE(${bindings.document}::jsonb->>'version_id',${bindings.version_id})`,
           )).where(and(eq(bindings.application_id, appId), cursor
-            ? sql`(${versions.version},${bindings.id})<(${cursor.version},${cursor.id})` : undefined))
-          .orderBy(desc(versions.version), desc(bindings.id)).offset(cursor ? 0 : offset).limit(limit);
+            ? sql`(${publicationVersion},${bindings.id})<(${cursor.version},${cursor.id})` : undefined))
+          .orderBy(desc(publicationVersion), desc(bindings.id)).offset(cursor ? 0 : offset).limit(limit);
         const last = rows.at(-1);
         return {items: rows.map(row => decode<Workspace[K][number]>(row.document)), total, offset, limit,
           ...(last && rows.length === limit && offset + rows.length < total ? {

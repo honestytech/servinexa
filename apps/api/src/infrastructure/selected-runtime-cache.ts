@@ -14,7 +14,7 @@ export class SelectedRuntimeCache<T> {
   get(id: string) {
     return this.entries.get(id)?.value;
   }
-  async use<R>(id: string, create: () => T, work: () => Promise<R>): Promise<R> {
+  async use<R>(id: string, create: () => T | Promise<T>, work: () => Promise<R>): Promise<R> {
     let entry = this.entries.get(id);
     if (entry) {
       entry.users++;
@@ -39,7 +39,7 @@ export class SelectedRuntimeCache<T> {
           }
           if (this.entries.size >= this.capacity)
             throw new ControlRejected(503, "NATIVE_USSD_RUNTIME_CAPACITY");
-          reserved = {value: create(), users: 0};
+          reserved = {value: await create(), users: 0};
         }
         reserved.users++;
         this.entries.delete(id);

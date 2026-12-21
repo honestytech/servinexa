@@ -38,8 +38,9 @@ import type { CommercialMarketPolicyCatalog } from "../application/commercial-ma
 import { NativeChannelRuntime } from "./native-channel-runtime.js";
 import { nativeChannelContext } from "./native-channel-context.js";
 import type { VerifiedChannelIdentity } from "../application/channel-execution.js";
-import { menuIntegrations, menuSensitiveInputs } from "../application/channel-menu-authority.js";
+import { approvedMenuOperations, menuIntegrations, menuSensitiveInputs, mergeMenuSensitiveInputs } from "../application/channel-menu-authority.js";
 import { SelectedRuntimeCache } from "./selected-runtime-cache.js";
+import { retainedUssdMenuPrivacy } from "./ussd-menu-privacy.js";
 
 export function createNativeUssd(options: {
   pool: Pool;
@@ -302,8 +303,16 @@ export function createNativeUssd(options: {
       throw new ControlRejected(403, "NATIVE_EXECUTION_DENIED");
     },
   };
-  const createRuntime = (item: SelectedConnection, pinned: UssdPublication) =>
-      new NativeChannelRuntime({
+  const createRuntime = async (item: SelectedConnection, pinned: UssdPublication) => {
+    const template = connections.find(candidate => candidate.tenant_id === item.tenant_id &&
+      candidate.application_id === item.application_id && candidate.service_key === item.service_key)!;
+    const retained = production.scopedAdmission
+      ? await retainedUssdMenuPrivacy(pool, pinned, template, clock()) : {inputs: [], definitions: []};
+    if (production.scopedAdmission && !approvedMenuOperations(pinned, item.integrations, item.grants,
+      retained.inputs.filter(input => !("publication_digest" in input) ||
+        input.publication_digest !== digest(parseJson(pinned.version.definition))), retained.definitions))
+      throw new ControlRejected(403, "NATIVE_USSD_PUBLICATION_CHANGED");
+    return new NativeChannelRuntime({
         channel: "ussd",
         journal,
         key,
@@ -312,7 +321,7 @@ export function createNativeUssd(options: {
         verifiedPhoneCapabilities: menuIntegrations(pinned, item.integrations)
           .filter(integration => Object.values(integration.context_headers ?? {}).includes("verified_phone"))
           .map(integration => integration.capability_digest),
-        sensitiveInputs: menuSensitiveInputs(pinned, item.integrations),
+        sensitiveInputs: mergeMenuSensitiveInputs(retained.inputs, menuSensitiveInputs(pinned, item.integrations)),
         publication: () => publication(item),
         executor: (identity) => ({
           kind: "secure_http",
@@ -327,6 +336,7 @@ export function createNativeUssd(options: {
           }),
         }),
       });
+  };
   const templateFor = (pinned: UssdPublication) => {
     const item = connections.find(item => item.tenant_id === pinned.tenant_id &&
       item.application_id === pinned.application_id && item.service_key === pinned.binding.service_key);

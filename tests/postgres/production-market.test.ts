@@ -17,6 +17,7 @@ import { advisoryLockId, PostgresInvocationJournal } from "../../apps/api/src/in
 import { ProductionRuntime } from "../../apps/api/src/infrastructure/production-runtime.js";
 import { PostgresProductionGrantAuthority } from "../../apps/api/src/infrastructure/production-grant-authority.js";
 import { ProductionService } from "../../apps/api/src/application/production.js";
+import { privateChannelRuntime } from "../../apps/api/src/application/channel-execution.js";
 import { ScopedProductionGrantService } from "../../apps/api/src/application/scoped-production-grants.js";
 import { scopedProductionAdmission } from "../../apps/api/src/infrastructure/scoped-production-admission.js";
 import { PostgresProductionRepository } from "../../apps/api/src/infrastructure/production-repository.js";
@@ -675,11 +676,69 @@ describe("owned PostgreSQL workspace market and managed Production integration",
     expect(JSON.stringify((await fixture.pool.query(
       "SELECT state FROM runtime_conversations WHERE tenant_id='default'",
     )).rows)).not.toContain(privateValue);
+    const withoutIntegrations = structuredClone(configuration);
+    withoutIntegrations.connections[0]!.integrations = [];
+    const privacyAuthority = new PostgresProductionGrantAuthority({
+      pool: fixture.pool, catalog, clock: () => time, staticConnections: [], nativeUssd: withoutIntegrations,
+      revalidate: (actor, client) => (system.control.options.identity as CustomerControlIdentity).revalidate(actor, client),
+    });
+    const privacyGrants = new ScopedProductionGrantService(new PostgresScopedProductionGrantRepository(fixture.pool),
+      privacyAuthority, () => time, {enabled: true, schema_qualified: true});
+    const protectedHead = (await fixture.pool.query(
+      "SELECT * FROM servinexa_ussd_menu_heads WHERE application_id=$1", [target.application_id],
+    )).rows;
+    const publicTargets: ScopedProductionTarget[] = [];
+    let privacyVersion = privateVersion.version;
+    for (const name of ["entry_value", "renamed_value"]) {
+      const publicDefinition = {...privateDefinition,
+        variables: {[name]: {...privateDefinition.variables.entry_value, sensitivity: "public"}},
+        nodes: {...privateDefinition.nodes, collect: {...privateDefinition.nodes.collect, variable: name}}};
+      const saved = await fixture.control.saveDraft(seed, target.application_id, {
+        definition: canonicalJson(publicDefinition), capabilities: "[]", canvas: {positions: {}, names: {}},
+        title: "Reject privacy downgrade", base_version: privacyVersion,
+      });
+      const version = await fixture.control.publish(seed, target.application_id, saved.id, saved.revision);
+      privacyVersion = version.version;
+      const binding = await bindingService.bind(admin, target.application_id, {
+        service_key: "779", version_id: version.id, name: "Public downgrade",
+      });
+      const publicTarget = {...target, binding_id: binding.id, publication_id: version.id};
+      publicTargets.push(publicTarget);
+      expect((await privacyGrants.change(admin, publicTarget, {...input,
+        request_id: randomBytes(16).toString("hex")})).outcome).toBe("denied");
+    }
+    expect((await fixture.pool.query(
+      "SELECT * FROM servinexa_ussd_menu_heads WHERE application_id=$1", [target.application_id],
+    )).rows).toEqual(protectedHead);
+    await renewedNative.ussd.process(routing, {...privateFields, SESSION_ID: "retained-private-policy"});
+    const safeDraft = await fixture.control.saveDraft(seed, target.application_id, {
+      definition: canonicalJson(definition), capabilities: "[]", canvas: {positions: {}, names: {}},
+      title: "No collect successor", base_version: privacyVersion,
+    });
+    const safeVersion = await fixture.control.publish(seed, target.application_id, safeDraft.id, safeDraft.revision);
+    const safeBinding = await bindingService.bind(admin, target.application_id, {
+      service_key: "779", version_id: safeVersion.id, name: "No collect successor",
+    });
+    const safeTarget = {...target, binding_id: safeBinding.id, publication_id: safeVersion.id};
+    expect((await privacyGrants.change(admin, safeTarget, {...input,
+      request_id: randomBytes(16).toString("hex")})).outcome).toBe("active");
+    for (const publicTarget of publicTargets)
+      expect((await privacyGrants.change(admin, publicTarget, {...input, expected_revision: 1,
+        request_id: randomBytes(16).toString("hex")})).outcome).toBe("denied");
+    const privacyProduction = new ProductionService(base.repository, () => time, base.requirements, base.validateActor,
+      base.billingAdmission, base.isCredential, scopedProductionAdmission(privacyGrants, base.repository as PostgresProductionRepository,
+        (actor, client) => (system.control.options.identity as CustomerControlIdentity).revalidate(actor, client)));
+    const privacyNative = createNativeUssd({pool: fixture.pool, control: system.control, production: privacyProduction,
+      configuration: withoutIntegrations, key, clock: () => time, marketCatalog: catalog});
+    await privacyNative.ready();
+    expect(privateChannelRuntime(privacyNative.ussd.options.production!.runtime(safeBinding.id))).toBe(true);
+    expect((await grants.change(admin, privateTarget, {...input, expected_revision: 2,
+      request_id: randomBytes(16).toString("hex")})).outcome).toBe("active");
     const selected = (await fixture.pool.query(
       "SELECT * FROM servinexa_ussd_menu_heads WHERE tenant_id='default' AND application_id=$1",
       [target.application_id],
     )).rows;
-    let presentationVersion = privateVersion.version;
+    let presentationVersion = safeVersion.version;
     const boundedCollect = {...privateDefinition, variables: {entry_value: {
       ...privateDefinition.variables.entry_value, min_length: 256, max_length: 300,
     }}};

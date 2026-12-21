@@ -89,3 +89,14 @@ it("checks all idle runtime candidates in one bounded batch on capacity denial",
   expect(batches).toHaveLength(1);
   expect(batches[0]).toHaveLength(256);
 });
+
+it("awaits private-policy construction and allows retry after construction fails", async () => {
+  const cache = new SelectedRuntimeCache<object>(1, async ids => ids);
+  await expect(cache.use("binding", async () => { throw new Error("Policy unavailable"); },
+    async () => { throw new Error("Must not execute"); })).rejects.toThrow("Policy unavailable");
+  expect(cache.get("binding")).toBeUndefined();
+  const state = {privateInputs: true};
+  await cache.use("binding", async () => state, async () => {
+    expect(cache.get("binding")).toBe(state);
+  });
+});

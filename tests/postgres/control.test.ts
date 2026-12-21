@@ -208,6 +208,22 @@ describe("authorized canonical control plane on actual PostgreSQL", () => {
       .toMatchObject({id: updated, channel: "web_chat", version_id: versions[1]!.id});
     expect((await s.pool.query("SELECT version_id FROM connect_bindings WHERE id=$1", [updated])).rows[0])
       .toEqual({version_id: versions[0]!.id});
+    const unversioned = ["1".repeat(32), "2".repeat(32), "3".repeat(32)];
+    for (const id of unversioned) await s.pool.query(
+      "INSERT INTO connect_bindings(id,application_id,tenant_id,document) VALUES($1,$2,'default',$3)",
+      [id, app, JSON.stringify({id, name: "Unversioned binding", channel: "ussd", enabled: false})],
+    );
+    const seen: string[] = [];
+    let cursor: string | undefined;
+    for (let offset = 0; offset < 7; offset += 2) {
+      const page = (await request(`/connect/apps/${app}/bindings?limit=2&offset=${offset}` +
+        (cursor ? `&cursor=${cursor}` : ""))).json();
+      expect(page.total).toBe(7);
+      seen.push(...page.items.map((item: {id: string}) => item.id));
+      cursor = page.next_cursor;
+    }
+    expect(new Set(seen).size).toBe(7);
+    expect(seen.slice(-3)).toEqual([...unversioned].reverse());
   });
   it("persists imported public API evidence through the authenticated draft lifecycle without configuring or executing a provider", async () => {
     const id = await application();

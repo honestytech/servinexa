@@ -20,6 +20,7 @@ import type { NativeUssdConfiguration } from "../config/native-ussd.js";
 import type { ProductionGrantContext } from "../application/scoped-production-grants.js";
 import type { PostgresManagedMetaRegistry } from "./managed-meta-registry.js";
 import { verifyProductionWorkspaceIndexes } from "./scoped-production-indexes.js";
+import { retainedUssdMenuPrivacy } from "./ussd-menu-privacy.js";
 
 const fail = (code: string): never => { throw new ControlRejected(409, code); };
 const clientFor = (transaction: unknown) => transaction as PoolClient;
@@ -381,6 +382,11 @@ export class PostgresProductionGrantAuthority implements ScopedProductionGrantAu
         {confirmationInputs: !menuSensitiveInputs(publication, template.integrations).some(input => input.fields.length)});
     }
     catch (error) { if (error instanceof ControlRejected) supported = false; else throw error; }
+    const retainedPrivacy = await retainedUssdMenuPrivacy(client, publication, template, now);
+    const operationsApproved = approvedMenuOperations(publication, template.integrations, template.grants,
+      retainedPrivacy.inputs.filter(input => !("publication_digest" in input) ||
+        input.publication_digest !== digest(parseJson(publication.version.definition))),
+      retainedPrivacy.definitions);
     const capabilityFree = canonicalJson(parseJson(publication.version.capabilities)) === "[]";
     const head = changing ? (await client.query(
       `SELECT h.channel_revision,h.binding_id,h.publication_id,g.state,g.expires_at
@@ -412,11 +418,11 @@ export class PostgresProductionGrantAuthority implements ScopedProductionGrantAu
         availabilityOf(application).state !== "unpublished" &&
         availabilityOf(application, publication.version.id).state !== "unpublished",
       publication_current: supported && !publication.binding.sandbox_test_routing &&
-        approvedMenuOperations(publication, template.integrations, template.grants),
+        operationsApproved,
       provider_eligible: owned, market_eligible: qualificationCurrent && channelUntil > now &&
         template.eligibility.country === workspace.country,
       capability_free: capabilityFree, low_risk: capabilityFree,
-      customer_owned: owned && approvedMenuOperations(publication, template.integrations, template.grants),
+      customer_owned: owned && operationsApproved,
       ...(nextRevision === undefined ? {} : {next_channel_revision: nextRevision}),
       channel_restricted: changing && await this.channelRestricted(publication, tx),
     };
