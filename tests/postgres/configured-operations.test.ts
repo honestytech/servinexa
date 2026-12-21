@@ -28,7 +28,7 @@ import type { HttpOperationsConfiguration } from "../../apps/api/src/config/http
 import { controlFor, controlSystem } from "../control/support.js";
 import { ManagedConnections } from "../../apps/api/src/application/managed-connections.js";
 import { ManagedConnectionCredentials } from "../../apps/api/src/infrastructure/managed-connection-credentials.js";
-import { approvedManagedHttpOperations } from "../../apps/api/src/bootstrap/managed-http-operations.js";
+import { approvedManagedHttpOperations, deferredManagedHttpOperations } from "../../apps/api/src/bootstrap/managed-http-operations.js";
 import { ApplicationOffboarding } from "../../apps/api/src/infrastructure/application-offboarding.js";
 import { managedConnectionDocument } from "../../apps/api/src/application/managed-connections.js";
 import { CONTROL_TOKENS } from "../control/fixture-data.js";
@@ -39,6 +39,7 @@ import {
   capabilityContractMetadata,
 } from "../../apps/api/src/infrastructure/managed-connection-read-schema.js";
 import { createRentTenantOperationRuns } from "../../apps/api/src/integrations/rent-tenant/bootstrap.js";
+import { createLegacyRentTenantOperationRuns } from "../../apps/api/src/integrations/rent-tenant/legacy.js";
 import { rentTenantConfiguration } from "../../apps/api/src/integrations/rent-tenant/configuration.js";
 import { rentTenantCapabilities } from "../../apps/api/src/integrations/rent-tenant/contracts.js";
 import { contractNativeRentBindings } from "../control/contract-native-rent-provider.js";
@@ -783,6 +784,83 @@ it("scopes private provider classification before registration instead of exposi
     expect(fixture.counts).toEqual([0, 0]);
 });
 
+it("screens unbound action settings against same-app environment credentials without classifying other app/tenant secrets", async () => {
+  const fixture = await setup();
+  const actor = await fixture.system.identity.verify(CONTROL_TOKENS.admin);
+  const [first, second] = fixture.configuration.connections;
+  const foreignApp = await fixture.system.control.createApplication({...actor, tenant_id: "other"}, "Foreign credential scope", "");
+  const foreign = structuredClone(second!);
+  foreign.tenant_id = "other";
+  foreign.application_id = foreignApp.id;
+  foreign.revision = foreignApp.id + ".r1";
+  foreign.admission.tenant_id = foreign.tenant_id;
+  foreign.admission.application_id = foreign.application_id;
+  for (const binding of foreign.bindings) {
+    binding.tenant_id = foreign.tenant_id;
+    binding.integration_revision = foreign.revision;
+  }
+  fixture.configuration.connections.push(foreign);
+  fixture.environment.SERVINEXA_OPERATION_SECRET_FOREIGN_PROVIDER = "owned-foreign-tenant-provider-secret";
+  fixture.configuration.secret_references.push({
+    tenant: foreign.tenant_id, revision: foreign.revision, reference: "CONNECTOR_PROVIDER",
+    environment: "SERVINEXA_OPERATION_SECRET_FOREIGN_PROVIDER",
+  });
+  const capability = parseCapability({
+    ...first!.capabilities[0]!, id: "owned.unbound",
+    execution: {kind: "generic_operation", operation_id: "owned.unbound", operation_version: "1.0"},
+  });
+  const source = JSON.parse(readFileSync("demos/status-inquiry.mock.json", "utf8"));
+  source.experience.schema_version = "1.3";
+  source.experience.capability_refs.lookup.id = capability.id;
+  source.experience.nodes.lookup.authorization.permission = first!.permission;
+  await fixture.system.control.saveDraft(actor, first!.application_id, {
+    title: "Unbound action", base_version: 0,
+    definition: JSON.stringify(source.experience),
+    capabilities: canonicalJson([capability]), canvas: {positions: {}, names: {}},
+  });
+  const deferred = deferredManagedHttpOperations({
+    control: fixture.system.control,
+    journal: new PostgresInvocationJournal(fixture.system.pool),
+    key: fixture.system.key, clock: () => Math.floor(Date.now() / 1000),
+    configuration: fixture.configuration, environment: fixture.environment,
+  });
+  await deferred.initialize();
+  const operations = deferred.operationRuns;
+  expect(operations.connectionConfiguration!(first!.tenant_id, first!.application_id, capability.id, capability.contract_version)).toBeUndefined();
+  const api = createApp(fixture.system.control, {operationRuns: operations});
+  cleanup.push(() => api.close());
+  const change: ManagedConnectionChange = {
+    capability_digest: digest(capability), environment: "sandbox", expected_revision: 0, registered_revision: null,
+    configuration: {
+      name: "Unbound action", base_url: "https://example.com", method: "GET", path: "/status",
+      auth_type: "bearer", auth_header: "Authorization", auth_location: "header", timeout_seconds: 2,
+      path_parameters: {}, query_parameters: {identifier: "identifier"}, body_parameters: {},
+      output_parameters: {status: "/status"},
+    },
+    credentials: {secret: "owned-unbound-action-secret"},
+  };
+  const request = () => api.inject({
+    method: "PUT",
+    url: `/api/v1/control/connect/apps/${first!.application_id}/managed-actions/${capability.id}/${capability.contract_version}/connection`,
+    headers: {authorization: "Bearer " + CONTROL_TOKENS.admin}, payload: change,
+  });
+  const ownSecret = fixture.environment.SERVINEXA_OPERATION_SECRET_PROVIDER_0!;
+  change.configuration.name = "Public " + ownSecret;
+  expect((await request()).json()).toEqual({error: "SECRET_PAYLOAD"});
+  for (const secret of [
+    fixture.environment.SERVINEXA_OPERATION_SECRET_PROVIDER_1!,
+    fixture.environment.SERVINEXA_OPERATION_SECRET_FOREIGN_PROVIDER!,
+  ]) {
+    change.configuration.name = "Public " + secret;
+    const response = await request();
+    expect(response.statusCode).toBe(201);
+    change.expected_revision = response.json().revision;
+  }
+  change.configuration.name = "Public " + ownSecret;
+  expect((await request()).json()).toEqual({error: "SECRET_PAYLOAD"});
+  expect(fixture.counts).toEqual([0, 0]);
+});
+
 it("scopes native rent credentials, subject keys and additional references before exposing managed-save classification", async () => {
   const system = await controlSystem();
   cleanup.push(async () => { await system.app.close(); await system.pool.end(); });
@@ -833,12 +911,19 @@ it("scopes native rent credentials, subject keys and additional references befor
   });
   const capability = capabilities.find((item) => item.id === "rent.tenant.leases")!;
   const first = configuration.connections[0]!;
+  const legacy = createLegacyRentTenantOperationRuns({
+    control: system.control,
+    configuration: {...configuration, connections: configuration.connections.map((item) => ({...item, contract_mode: "legacy_raw_api"}))},
+    environment, journal: new PostgresInvocationJournal(system.pool), key: system.key, clock: () => now,
+  });
   const registered = (index: number) => {
     const connection = configuration.connections[index]!;
     return operations.connectionConfiguration!(connection.tenant_id, connection.application_id, capability.id, capability.contract_version)!;
   };
   const own = registered(0);
   expect(own.isCredential!(environment[first.credential_environment]!)).toBe(true);
+  expect(operations.isConnectionCredential!(environment[first.credential_environment]!, first.tenant_id, first.application_id)).toBe(true);
+  expect(legacy.isConnectionCredential!(environment[first.credential_environment]!, first.tenant_id, first.application_id)).toBe(true);
   expect(own.isCredential!("short0")).toBe(true);
   expect(own.isCredential!("prefix-short0")).toBe(false);
   for (const index of [1, 2]) {
@@ -851,6 +936,8 @@ it("scopes native rent credentials, subject keys and additional references befor
       expect(registered(index).isCredential!(environment[name]!)).toBe(true);
       expect(own.isCredential!(environment[name]!)).toBe(false);
     }
+    expect(operations.isConnectionCredential!(environment[connection.credential_environment]!, first.tenant_id, first.application_id)).toBe(false);
+    expect(legacy.isConnectionCredential!(environment[connection.credential_environment]!, first.tenant_id, first.application_id)).toBe(false);
   }
   const service = new ManagedConnections(system.control, new ManagedConnectionCredentials(system.key), operations.connectionConfiguration);
   const change: ManagedConnectionChange = {
@@ -863,6 +950,9 @@ it("scopes native rent credentials, subject keys and additional references befor
     change.configuration.name = "Public " + environment[configuration.connections[index]!.credential_environment]!;
     change.expected_revision = (await service.save(actor, first.application_id, capability.id, capability.contract_version, change)).revision;
   }
+  environment[first.credential_environment] = "short";
+  expect(legacy.isConnectionCredential!("short", first.tenant_id, first.application_id)).toBe(true);
+  expect(legacy.isConnectionCredential!("embedded-short-value", first.tenant_id, first.application_id)).toBe(false);
 });
 
 it.each(["embedded", "escaped", "numeric"] as const)(

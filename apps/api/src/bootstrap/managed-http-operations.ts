@@ -49,6 +49,9 @@ export function deferredManagedHttpOperations(
           NonNullable<OperationRuns["connectionConfiguration"]>
         >
       ) => ready().connectionConfiguration?.(...args),
+      isConnectionCredential: (
+        ...args: Parameters<NonNullable<OperationRuns["isConnectionCredential"]>>
+      ) => ready().isConnectionCredential?.(...args) ?? false,
     },
     async initialize() {
       current = createConfiguredHttpOperations({

@@ -218,6 +218,12 @@ export function createHttpOperationRuns(options: {
   }
   return new OperationRuns({
     ...options,
+    isConnectionCredential(value, tenant, app) {
+      const unavailable = options.unavailableScopes?.get(JSON.stringify([tenant, app]));
+      if (unavailable) throw new ControlRejected(503, unavailable);
+      const connection = registry.get(JSON.stringify([tenant, app]))?.connection;
+      return connection ? options.isCredential(value, connection) : false;
+    },
     connectionConfiguration(tenant, app, id, version) {
       const unavailable = options.unavailableScopes?.get(JSON.stringify([tenant, app]));
       if (unavailable) throw new ControlRejected(503, unavailable);

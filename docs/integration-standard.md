@@ -98,6 +98,9 @@ when establishing contract authority; malformed present collections are rejected
 Configured credential classifiers also restrict provider credentials,
 subject-mapping keys and additional secret references to the requested
 tenant/application and its registered revision.
+This scope-level screening runs independently of the selected action's binding:
+an authored but unbound action cannot disclose a bound action's environment-backed
+credentials through its public settings.
 Both the authentication secret/password/token **and the Basic username** must
 contain at least eight UTF-16 code units. The username is treated as private
 credential material, not public metadata: the established executor suppresses

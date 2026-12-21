@@ -534,7 +534,7 @@ describe("inspectors and local simulator", () => {
     const props = { editable: true, onChange: change, onJsonValidity: vi.fn() };
     const { rerender } = render(<IntegrationsEditor menu={menu} {...props} />);
     const originalName = kind === "connector" ? "Fixture app" : "Fetch balance";
-    fireEvent.change(screen.getByRole("textbox", { name: `${originalName} friendly name` }), { target: { value: name } });
+    fireEvent.change(screen.getByLabelText(`${originalName} friendly name`), { target: { value: name } });
     const updated = change.mock.lastCall![0] as MenuConfig;
     expect(Object.keys(updated.connectors!)).toEqual(["fixture_app"]);
     expect(Object.keys(updated.actions!)).toEqual(["fetch_balance"]);
@@ -542,12 +542,13 @@ describe("inspectors and local simulator", () => {
     expect(updated.on_session_end).toEqual(["fetch_balance"]);
     rerender(<IntegrationsEditor menu={updated} {...props} />);
     expect(screen.getByRole("heading", { name })).toBeVisible();
-    if (kind === "connector") expect(screen.getByRole("option", { name })).toHaveValue(id);
+    if (kind === "connector") expect(within(screen.getByLabelText("Fetch balance connector")).getByRole("option", { name })).toHaveValue(id);
     if (kind === "action") {
-      fireEvent.click(screen.getByRole("combobox", { name: "Session completion actions" }));
+      const completionActions = screen.getByLabelText("Session completion actions");
+      fireEvent.click(completionActions);
       expect(screen.getByRole("menuitemcheckbox", { name })).toHaveAttribute("aria-checked", "true");
-      fireEvent.keyDown(screen.getByRole("combobox", { name: "Session completion actions" }), { key: "Escape" });
-      fireEvent.click(screen.getByRole("button", { name: `Remove ${name} from Session completion actions` }));
+      fireEvent.keyDown(completionActions, { key: "Escape" });
+      fireEvent.click(screen.getByLabelText(`Remove ${name} from Session completion actions`));
       expect(change.mock.lastCall![0].on_session_end).toEqual([]);
     }
   });
@@ -564,18 +565,20 @@ describe("inspectors and local simulator", () => {
     fireEvent.change(screen.getByLabelText("Fixture app authentication"), { target: { value: "basic" } });
     fireEvent.change(screen.getByLabelText("Fixture app username secret reference"), { target: { value: "CONNECTOR_TEST_USERNAME" } });
     fireEvent.click(screen.getByText("Request headers"));
-    fireEvent.click(screen.getByRole("button", { name: "Add field to Fetch balance headers" }));
-    const name = screen.getByLabelText("Fetch balance headers field 1 name");
+    const headers = within(screen.getByRole("group", { name: "Fetch balance headers" }));
+    fireEvent.click(headers.getByRole("button", { name: "Add field to Fetch balance headers" }));
+    const name = headers.getByLabelText("Fetch balance headers field 1 name");
     name.focus();
     fireEvent.change(name, { target: { value: "X-Account" } });
     expect(name).toHaveFocus();
-    fireEvent.change(screen.getByLabelText("Fetch balance headers field 1 value"), { target: { value: "{mobile_number}" } });
+    fireEvent.change(headers.getByLabelText("Fetch balance headers field 1 value"), { target: { value: "{mobile_number}" } });
     fireEvent.click(screen.getByText("Query parameters"));
-    const addQueryField = screen.getByRole("button", { name: "Add field to Fetch balance query parameters" });
+    const queryFields = within(screen.getByRole("group", { name: "Fetch balance query parameters" }));
+    const addQueryField = queryFields.getByRole("button", { name: "Add field to Fetch balance query parameters" });
     for (const [index, value] of ["first", "{input}"].entries()) {
       fireEvent.click(addQueryField);
-      fireEvent.change(screen.getByLabelText(`Fetch balance query parameters field ${index + 1} name`), { target: { value: "tag" } });
-      fireEvent.change(screen.getByLabelText(`Fetch balance query parameters field ${index + 1} value`), { target: { value } });
+      fireEvent.change(queryFields.getByLabelText(`Fetch balance query parameters field ${index + 1} name`), { target: { value: "tag" } });
+      fireEvent.change(queryFields.getByLabelText(`Fetch balance query parameters field ${index + 1} value`), { target: { value } });
     }
     expect(current.actions!.fetch_balance.query_params).toEqual({ tag: ["first", "{input}"] });
     expect(current.actions!.fetch_balance.headers).toEqual({ "X-Account": "{mobile_number}" });
@@ -592,22 +595,23 @@ describe("inspectors and local simulator", () => {
       return <IntegrationsEditor menu={menu} editable onJsonValidity={vi.fn()} onChange={next => { current = next; setMenu(next); }} />;
     }
     render(<Editor />);
-    const format = screen.getByRole("combobox", { name: "Fetch balance body format" });
+    const format = screen.getByLabelText("Fetch balance body format");
     fireEvent.change(format, { target: { value: "json" } });
-    fireEvent.change(screen.getByRole("textbox", { name: "Fetch balance body JSON" }), { target: { value: '[{"phone":"{mobile_number}"}]' } });
+    fireEvent.change(screen.getByLabelText("Fetch balance body JSON"), { target: { value: '[{"phone":"{mobile_number}"}]' } });
     fireEvent.change(format, { target: { value: "raw" } });
-    fireEvent.change(screen.getByRole("textbox", { name: "Fetch balance raw body" }), { target: { value: "<phone>{mobile_number}</phone>" } });
-    fireEvent.change(screen.getByRole("textbox", { name: "Fetch balance content type" }), { target: { value: "application/xml" } });
+    fireEvent.change(screen.getByLabelText("Fetch balance raw body"), { target: { value: "<phone>{mobile_number}</phone>" } });
+    fireEvent.change(screen.getByLabelText("Fetch balance content type"), { target: { value: "application/xml" } });
     fireEvent.change(format, { target: { value: "form" } });
-    fireEvent.click(screen.getByRole("button", { name: "Add field to Fetch balance body fields" }));
-    fireEvent.change(screen.getByRole("textbox", { name: "Fetch balance body fields field 1 name" }), { target: { value: "phone" } });
-    fireEvent.change(screen.getByRole("textbox", { name: "Fetch balance body fields field 1 value" }), { target: { value: "{mobile_number}" } });
+    const bodyFields = within(screen.getByRole("group", { name: "Fetch balance body fields" }));
+    fireEvent.click(bodyFields.getByRole("button", { name: "Add field to Fetch balance body fields" }));
+    fireEvent.change(bodyFields.getByLabelText("Fetch balance body fields field 1 name"), { target: { value: "phone" } });
+    fireEvent.change(bodyFields.getByLabelText("Fetch balance body fields field 1 value"), { target: { value: "{mobile_number}" } });
     expect(current.actions!.fetch_balance).toMatchObject({
       body: [{ phone: "{mobile_number}" }], raw_body: "<phone>{mobile_number}</phone>",
       form_fields: { phone: "{mobile_number}" }, content_type: null,
     });
     fireEvent.change(format, { target: { value: "json" } });
-    expect(screen.getByRole("textbox", { name: "Fetch balance body JSON" })).toHaveValue(JSON.stringify([{ phone: "{mobile_number}" }], null, 2));
+    expect(screen.getByLabelText("Fetch balance body JSON")).toHaveValue(JSON.stringify([{ phone: "{mobile_number}" }], null, 2));
   });
   it("preserves unknown extension fields when editing connectors and menu nodes", () => {
     const menu = integrationFixture();

@@ -56,7 +56,7 @@ import {
 } from "./http/native-whatsapp.js";
 
 export interface LocalPlatformOptions {
-  operationRuns?: Pick<OperationRuns, "run" | "policy" | "connectionConfiguration">;
+  operationRuns?: Pick<OperationRuns, "run" | "policy" | "connectionConfiguration" | "isConnectionCredential">;
   operationAdmission?: OperationAdmission;
   payments?: PaymentService;
   paymentCallbacks?: PaymentCallbacks;

@@ -253,6 +253,7 @@ export async function registerControlPlane(
       control,
       new ManagedConnectionCredentials(control.options.validationKey),
       local.operationRuns?.connectionConfiguration?.bind(local.operationRuns),
+      local.operationRuns?.isConnectionCredential?.bind(local.operationRuns),
     ));
     registerProviderOnboarding(scoped, actor, local.providerOnboarding);
     registerMetaCommerce(scoped, actor, local.metaCommerce);

@@ -67,6 +67,11 @@ export type ManagedConnectionSource = (
   capability: string,
   version: string,
 ) => ManagedConnectionRegistration | undefined;
+export type ManagedCredentialClassifier = (
+  value: string,
+  tenant: string,
+  app: string,
+) => boolean;
 export interface ManagedCredentialStorage {
   seal(
     tenant: string,
@@ -294,6 +299,7 @@ export class ManagedConnections {
     private readonly control: ControlPlane,
     private readonly cipher: ManagedCredentialStorage,
     private readonly registered?: ManagedConnectionSource,
+    private readonly isCredential?: ManagedCredentialClassifier,
   ) {}
   #scope(
     workspace: ManagedConnectionWorkspace,
@@ -479,6 +485,7 @@ export class ManagedConnections {
           ],
           (value) =>
             this.control.options.identity.isCredential(value) ||
+            this.isCredential?.(value, workspace.app.tenant_id, app) === true ||
             registration?.isCredential?.(value) === true ||
             [
               ...storedCredentials,
