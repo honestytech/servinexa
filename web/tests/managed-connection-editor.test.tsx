@@ -236,7 +236,6 @@ it("preserves edits on conflict and language changes, then explicitly discards a
   fireEvent.click(screen.getByText("French", { exact: true }));
   expect(screen.getByRole("radio", {
     name: `Sélectionner l’API Other action · Version ${capability.contract_version}`,
-    exact: true,
   })).toBeDisabled();
   expect(screen.getByLabelText("Chemin de la requête")).toHaveValue("/edited");
   expect(screen.getByLabelText("Secret de remplacement")).toHaveValue(
@@ -511,7 +510,7 @@ it.each(["none", "header", "bearer", "basic", "api_key"] as const)(
     });
     await screen.findByDisplayValue("Synthetic API");
     expect(screen.queryByLabelText("Authentication location")).toBeNull();
-    expect(screen.queryByRole("option", { name: "Query", exact: true })).toBeNull();
+    expect(screen.queryByRole("option", { name: "Query" })).toBeNull();
     fireEvent.change(screen.getByLabelText("Authentication"), {
       target: { value: authType },
     });

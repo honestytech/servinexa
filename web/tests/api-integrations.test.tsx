@@ -90,7 +90,6 @@ it("keeps the action list compact with versions and shows searchable description
   expect(
     within(library).getByRole("radio", {
       name: "Select API Rent tenant enroll · Version 1.0",
-      exact: true,
     }),
   ).toBeInTheDocument();
   fireEvent.change(screen.getByRole("textbox", { name: "Search APIs" }), {
