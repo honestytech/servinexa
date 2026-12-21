@@ -22,7 +22,9 @@ describe("customer-owned experience starters", () => {
     const payload = Buffer.from(JSON.stringify({sub: "synthetic"})).toString("base64url");
     const credential = `${header}.${payload}.synthetic-signature`;
     const classify = (value: string) => GoogleControlIdentity.prototype.isCredential(value);
-    for (const value of ["rent.tenant.enroll", "rent.tenant.leases", "1.2.3"]) {
+    const emptyAlgorithm = Buffer.from(JSON.stringify({alg: ""})).toString("base64url");
+    for (const value of ["rent.tenant.enroll", "rent.tenant.leases", "1.2.3",
+      "e30.rent.list.call.read", `${emptyAlgorithm}.rent.list.call.read`]) {
       expect(classify(value)).toBe(false);
       const definition = parseExperience(parseJson(templates[0]!.definition));
       definition.name = value;

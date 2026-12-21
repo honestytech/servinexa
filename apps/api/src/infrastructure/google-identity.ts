@@ -357,8 +357,8 @@ export class GoogleControlIdentity implements ControlVerifier {
   isCredential(value: string) {
     if (opaque.test(value) || serviceTokenPattern.test(value)) return true;
     try {
-      decodeProtectedHeader(value);
-      return true;
+      const header = decodeProtectedHeader(value);
+      return typeof header.alg === "string" && header.alg.trim().length > 0;
     } catch { return false; }
   }
 }
