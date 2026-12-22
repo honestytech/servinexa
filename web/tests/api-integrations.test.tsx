@@ -4,6 +4,7 @@ import { expect, it, vi } from "vitest";
 import type { ControlClient } from "@servinexa/api-client";
 import {
   canonicalJson,
+  digest,
   parseCapability,
   parseExperienceDraft,
   parseJson,
@@ -378,6 +379,7 @@ it("preserves HTTP editing and OpenAPI updates in a mixed app without altering m
 it("opens existing mock settings only on demand and resets them when app/environment scope changes without executing providers", () => {
   const templates = vi.fn(async () => ({ items: [] }));
   const configureMock = vi.fn();
+  const latestMockResponse = vi.fn(async () => null);
   const request = vi.fn(async () => ({ items: [], total: 0, offset: 0, limit: 100 }));
   const client = {
     managedConnection: vi.fn(async () => ({
@@ -389,6 +391,7 @@ it("opens existing mock settings only on demand and resets them when app/environ
       history: [],
     })),
     templates,
+    latestMockResponse,
     configureMock,
     request,
   } as unknown as ControlClient;
@@ -425,10 +428,10 @@ it("opens existing mock settings only on demand and resets them when app/environ
     screen.queryByRole("button", { name: "Save mock response" }),
   ).toBeNull();
   expect(configureMock).not.toHaveBeenCalled();
-  expect(request).toHaveBeenCalledWith(
-    `/connect/apps/${"a".repeat(32)}/integrations?mode=mock&limit=100&offset=0`,
-    undefined, "GET", expect.any(AbortSignal),
+  expect(latestMockResponse).toHaveBeenCalledWith(
+    "a".repeat(32), digest(managed[0]!), expect.any(AbortSignal),
   );
+  expect(request).not.toHaveBeenCalled();
 });
 
 it("keeps unsaved managed mock fields mounted while their settings are hidden without saving or executing", async () => {
@@ -437,6 +440,7 @@ it("keeps unsaved managed mock fields mounted while their settings are hidden wi
   const configureMock = vi.fn(), execute = vi.fn(), change = vi.fn();
   const client = {
     templates,
+    latestMockResponse: vi.fn(async () => null),
     request: vi.fn(async () => ({ items: [], total: 0, offset: 0, limit: 100 })),
     configureMock,
     execute,
@@ -492,6 +496,7 @@ it.each(["managed", "http"])("protects unsaved %s mocks from action switching, A
   const dirty = vi.fn(), activity = vi.fn(), change = vi.fn(), execute = vi.fn();
   const client = {
     templates: vi.fn(async () => ({ items: [] })),
+    latestMockResponse: vi.fn(async () => null),
     request: vi.fn(async () => ({ items: [], total: 0, offset: 0, limit: 100 })),
     configureMock, execute,
     sandboxHttpPolicy: vi.fn(async () => ({ enabled: false, self_service: false, origins: [], egress: [] })),
@@ -537,6 +542,11 @@ it.each(["managed", "http"])("protects unsaved %s mocks from action switching, A
   expect(field).toHaveValue("UNSAVED-MOCK");
   expect(field).toBeVisible();
   if (kind === "http") {
+    const close = screen.getByLabelText("Close API test", { selector: "button" });
+    expect(close).toBeDisabled();
+    fireEvent.click(close);
+    expect(field).toBeVisible();
+    expect(screen.getByLabelText("Discard mock changes", { selector: "button" })).toBeVisible();
     expect(screen.getByLabelText("Save request", { selector: "button" })).toBeDisabled();
     expect(screen.getByLabelText("Update API specification", { selector: "button" })).toBeDisabled();
     fireEvent.change(screen.getByLabelText(`Mock output ${capability.id}: next_node`), { target: { value: "0" } });
@@ -562,10 +572,60 @@ it.each(["managed", "http"])("protects unsaved %s mocks from action switching, A
   await waitFor(() => expect(dirty).toHaveBeenLastCalledWith(false));
   expect(target).toBeEnabled();
   expect(screen.getByLabelText("Add API", { selector: "button" })).toBeEnabled();
+  if (kind === "http")
+    expect(screen.getByLabelText("Close API test", { selector: "button" })).toBeEnabled();
   expect(change).not.toHaveBeenCalled();
   expect(execute).not.toHaveBeenCalled();
   fireEvent.click(target);
   expect(target).toBeChecked();
+  confirm.mockRestore();
+});
+
+it("loads HTTP mocks only on explicit Send and retains the editor while closing and reopening the same test panel", async () => {
+  const fixture = mixed();
+  const other = { ...fixture.capability, id: "owned.other" };
+  const templates = vi.fn(async () => ({ items: [] }));
+  const configureMock = vi.fn(), execute = vi.fn(), change = vi.fn();
+  const client = {
+    templates, configureMock, execute,
+    latestMockResponse: vi.fn(async () => null),
+    request: vi.fn(async () => ({ items: [], total: 0, offset: 0, limit: 100 })),
+    sandboxHttpPolicy: vi.fn(async () => ({ enabled: false, self_service: false, origins: [], egress: [] })),
+  } as unknown as ControlClient;
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  render(<ApiIntegrations document={{
+    ...fixture.document, capabilities: canonicalJson([fixture.capability, other], false),
+  }} editable active client={client} appId="owned-app" environment="sandbox" onChange={change} />);
+  const label = `Mock output ${fixture.capability.id}: message`;
+  await act(async () => {});
+  expect(templates).not.toHaveBeenCalled();
+  expect(screen.queryByLabelText(label)).toBeNull();
+  select(other.id, other.contract_version);
+  select(fixture.capability.id, fixture.capability.contract_version);
+  await act(async () => {});
+  expect(templates).not.toHaveBeenCalled();
+  expect(screen.queryByLabelText(label)).toBeNull();
+  fireEvent.click(screen.getByLabelText("Send", { selector: "button" }));
+  await act(async () => {});
+  fireEvent.click(screen.getByText("Mock response", { exact: true }));
+  const field = screen.getByLabelText(label);
+  expect(field).toBeVisible();
+  expect(templates).toHaveBeenCalledOnce();
+  fireEvent.click(screen.getByLabelText("Close API test", { selector: "button" }));
+  expect(field).toBeInTheDocument();
+  expect(field).not.toBeVisible();
+  fireEvent.click(screen.getByLabelText("Send", { selector: "button" }));
+  expect(field).toBeVisible();
+  expect(screen.getByLabelText(label)).toBe(field);
+  expect(templates).toHaveBeenCalledOnce();
+  select(other.id, other.contract_version);
+  expect(field).not.toBeInTheDocument();
+  select(fixture.capability.id, fixture.capability.contract_version);
+  expect(screen.queryByLabelText(label)).toBeNull();
+  expect(templates).toHaveBeenCalledOnce();
+  expect(configureMock).not.toHaveBeenCalled();
+  expect(execute).not.toHaveBeenCalled();
+  expect(change).not.toHaveBeenCalled();
   confirm.mockRestore();
 });
 

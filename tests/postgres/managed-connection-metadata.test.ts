@@ -9,6 +9,7 @@ import {
   type ExperienceDocument,
   type ManagedConnectionChange,
   type StudioVersion,
+  type ConnectIntegration,
 } from "@servinexa/contracts";
 import { ManagedConnections } from "../../apps/api/src/application/managed-connections.js";
 import { ManagedConnectionCredentials } from "../../apps/api/src/infrastructure/managed-connection-credentials.js";
@@ -21,6 +22,63 @@ import { createApp } from "../../apps/api/src/app.js";
 const cleanup: (() => Promise<void>)[] = [];
 afterEach(async () => {
   for (const close of cleanup.splice(0)) await close();
+});
+
+it("upgrades existing read metadata with lossless mock backfill and gates readiness on its index", async () => {
+  const system = await controlSystem();
+  cleanup.push(async () => { await system.app.close(); await system.pool.end(); });
+  const actor = await system.identity.verify(CONTROL_TOKENS.admin);
+  const app = await system.control.createApplication(actor, "Legacy exact mocks", "");
+  const capability = parseCapability({
+    id: "mock.backfill", description: "Preserve NUL \0", contract_version: "1.0",
+    inputs: {type: "object", properties: {}, required: [], additionalProperties: false},
+    outputs: {type: "object", properties: {old: {type: "integer", minimum: 0, maximum: 999999999999999999999999n}, text: {type: "string", maxLength: 64}}, required: ["old", "text"], additionalProperties: false},
+    execution: {kind: "generic_operation", operation_id: "mock.backfill", operation_version: "1.0"},
+    policy: {effect: "read", risk: "R0", confirmation_required: false},
+  });
+  const record: ConnectIntegration = {
+    id: randomBytes(16).toString("hex"), name: "Legacy mock", mode: "mock", revision: 1,
+    capability: canonicalJson(capability), response: '{"old":900719925474099312345,"text":"\\u0000"}',
+    configuration: "{}", approved: false, execution_enabled: false,
+  };
+  const original = JSON.stringify(record);
+  await system.pool.query("INSERT INTO connect_integrations VALUES($1,$2,$3)", [record.id, app.id, original]);
+  const host = createApp(system.control);
+  cleanup.unshift(() => host.close());
+  host.get("/ready", async () => ({status: "ok"}));
+  expect((await host.inject("/ready")).statusCode).toBe(200);
+  await system.pool.query("DROP TABLE servinexa_mock_response_reads_metadata; DROP TABLE connect_mock_contracts");
+  expect((await host.inject("/ready")).statusCode).toBe(503);
+  await installManagedConnectionReads(system.pool);
+  expect((await host.inject("/ready")).statusCode).toBe(200);
+  expect(await system.control.latestMockResponse(actor, app.id, digest(capability))).toEqual(record);
+  expect((await system.pool.query("SELECT document FROM connect_integrations WHERE id=$1", [record.id])).rows[0].document).toBe(original);
+  await system.pool.query("DROP INDEX connect_mock_contract_latest");
+  expect((await host.inject("/ready")).statusCode).toBe(503);
+  await expect(installManagedConnectionReads(system.pool)).rejects.toThrow("index unavailable");
+});
+
+it.each(["contract", "identity"] as const)("rolls back explicit mock backfill on malformed %s instead of marking an incomplete projection ready", async (failure) => {
+  const system = await controlSystem({managedReadSchema: false});
+  cleanup.push(async () => { await system.app.close(); await system.pool.end(); });
+  const actor = await system.identity.verify(CONTROL_TOKENS.admin);
+  const app = await system.control.createApplication(actor, "Malformed legacy mock", "");
+  const sourceId = randomBytes(16).toString("hex");
+  const recordId = failure === "identity" ? randomBytes(16).toString("hex") : sourceId;
+  const cap = parseCapability((parseJson(system.templates[0]!.capabilities) as unknown[])[0]);
+  const record = {
+    id: recordId, mode: "mock", revision: 1,
+    capability: failure === "contract" ? "not JSON" : canonicalJson(cap), response: "{}",
+  };
+  const original = JSON.stringify(record);
+  if (failure === "identity")
+    await system.pool.query("INSERT INTO connect_integrations VALUES($1,$2,$3)", [
+      recordId, app.id, JSON.stringify({...record, mode: "http"}),
+    ]);
+  await system.pool.query("INSERT INTO connect_integrations VALUES($1,$2,$3)", [sourceId, app.id, original]);
+  await expect(installManagedConnectionReads(system.pool)).rejects.toThrow();
+  expect((await system.pool.query("SELECT to_regclass('servinexa_mock_response_reads_metadata') AS name")).rows[0].name).toBeNull();
+  expect((await system.pool.query("SELECT document FROM connect_integrations WHERE id=$1", [sourceId])).rows[0].document).toBe(original);
 });
 
 it("fences pending and historical credentials across actions without classifying another app or tenant's stored secrets", async () => {

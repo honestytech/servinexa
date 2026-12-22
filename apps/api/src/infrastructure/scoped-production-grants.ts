@@ -83,6 +83,10 @@ const extensions = () => [
     source: readFileSync(new URL("../../migrations/scoped-production/0012_managed_connection_reads.sql", import.meta.url), "utf8"),
   },
   {
+    table: "servinexa_mock_response_reads_metadata",
+    source: readFileSync(new URL("../../migrations/scoped-production/0013_mock_response_reads.sql", import.meta.url), "utf8"),
+  },
+  {
     table: "servinexa_production_suspension_metadata",
     source: suspensionMigration(),
   },

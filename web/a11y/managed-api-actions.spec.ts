@@ -112,6 +112,18 @@ async function open(
             ]
           : [],
       };
+    } else if (path.startsWith(`/connect/apps/${app.id}/mock-responses/`)) {
+      const { digest, parseCapability, parseJson } =
+        await import("@servinexa/contracts");
+      const expected = path.split("/").at(-1);
+      response =
+        mocks
+          .filter(
+            (item) =>
+              item.mode === "mock" &&
+              digest(parseCapability(parseJson(item.capability))) === expected,
+          )
+          .sort((a, b) => b.revision - a.revision)[0] ?? null;
     } else if (path === `/connect/apps/${app.id}/integrations`) {
       if (route.request().method() === "POST") {
         const body = route.request().postDataJSON() as ConnectIntegration;
@@ -204,12 +216,15 @@ async function open(
 test("loads saved mock responses on reopen and guards unsaved mock selection without execution", async ({
   page,
 }) => {
-  const { canonicalJson, parseCapability, parseJson } = await import("@servinexa/contracts");
+  const { canonicalJson, parseCapability, parseJson } =
+    await import("@servinexa/contracts");
   const source = JSON.parse(
     readFileSync("../demos/service-request.mock.json", "utf8"),
   );
   const capability = source.capabilities[0];
-  const other = parseCapability((parseJson(document.capabilities) as unknown[])[0]);
+  const other = parseCapability(
+    (parseJson(document.capabilities) as unknown[])[0],
+  );
   const authored: ExperienceDocument = {
     definition: canonicalJson(source.experience),
     capabilities: canonicalJson([capability, other], false),

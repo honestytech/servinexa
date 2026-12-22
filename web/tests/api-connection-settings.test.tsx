@@ -45,6 +45,7 @@ const imported = compileOpenApi(
 function fixture(enabled = true, selfService = false) {
   const client = {
     templates: vi.fn(async () => ({ items: [] })),
+    latestMockResponse: vi.fn(async () => null),
     request: vi.fn(async (path: string) =>
       path.includes("/integrations")
         ? { items: [] as ConnectIntegration[], total: 0, offset: 0, limit: 100 }

@@ -65,6 +65,7 @@ export interface Workspace {
 }
 export interface ControlRepository {
   verifySchema?(): Promise<void>;
+  latestMockResponse?(tenant: string, appId: string, capabilityDigest: string): Promise<ConnectIntegration | null>;
   managedConnection?(
     tenant: string, appId: string, capability: string, version: string, expectedDigest: string,
   ): Promise<ManagedConnectionWorkspace>;
@@ -211,6 +212,17 @@ export class ControlPlane {
     if (!(await this.options.repository.application(tenant, appId)))
       throw new ControlRejected(404, "NOT_FOUND");
     return this.options.repository.integrationReferences(tenant, appId, ids);
+  }
+  async latestMockResponse(actor: ControlIdentity, appId: string, capabilityDigest: string) {
+    const tenant = requireRole(actor);
+    if (!/^[a-f0-9]{64}$/.test(capabilityDigest))
+      throw new ControlRejected(422, "INVALID_CAPABILITY_DIGEST");
+    const lookup = this.options.repository.latestMockResponse;
+    if (!lookup) throw new ControlRejected(503, "MOCK_RESPONSE_READ_UNAVAILABLE");
+    const record = await lookup.call(this.options.repository, tenant, appId, capabilityDigest);
+    if (record && (record.mode !== "mock" || digest(parseCapability(parseJson(record.capability))) !== capabilityDigest))
+      throw new ControlRejected(503, "MOCK_RESPONSE_READ_UNAVAILABLE");
+    return record;
   }
   async collection<K extends ControlCollection>(
     actor: ControlIdentity, appId: string, kind: K, offset: number, limit: number,

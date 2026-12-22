@@ -748,6 +748,21 @@ export async function registerControlPlane(
         ),
       }),
     );
+    scoped.get(
+      root + "/connect/apps/:appId/mock-responses/:capabilityDigest",
+      {
+        schema: {
+          params: body({
+            appId: identifier,
+            capabilityDigest: {type: "string", pattern: "^[a-f0-9]{64}$"},
+          }),
+        },
+      },
+      async (request) => control.latestMockResponse(
+        actor(request), ids(request).appId,
+        (request.params as {capabilityDigest: string}).capabilityDigest,
+      ),
+    );
     scoped.post(
       root + "/connect/apps/:appId/integrations",
       {

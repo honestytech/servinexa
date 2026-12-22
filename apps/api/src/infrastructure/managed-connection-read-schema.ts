@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import type { PoolClient } from "pg";
+import { provisionMockResponseReads, verifyMockResponseReads } from "./mock-response-read-schema.ts";
 import {
   canonicalJson,
   digest,
@@ -65,6 +66,7 @@ export async function verifyManagedConnectionReads(
   await client.query(
     "SELECT application_id,source_kind,source_id,capability_id,contract_version,capability_digest,capability,revision FROM studio_capability_contracts LIMIT 0",
   );
+  await verifyMockResponseReads(client);
 }
 
 /** Explicit provisioning only. The caller owns the transaction and rollback. */
@@ -91,6 +93,7 @@ export async function provisionManagedConnectionReads(
     );
     if (metadata.rows.length !== 1 || metadata.rows[0].digest !== expected)
       throw new Error("Managed connection read schema mismatch");
+    await provisionMockResponseReads(client);
     return;
   }
   // Freeze legacy sources until the lossless backfill and readiness marker commit together.
@@ -134,4 +137,5 @@ export async function provisionManagedConnectionReads(
     "INSERT INTO servinexa_managed_connection_reads_metadata VALUES(true,$1)",
     [expected],
   );
+  await provisionMockResponseReads(client);
 }

@@ -107,6 +107,7 @@ export default function ApiIntegrations({
   const [requestNotice, setRequestNotice] = useState(false);
   const [updating, setUpdating] = useState(false);
   const [testOpen, setTestOpen] = useState(false);
+  const [mockContextVisited, setMockContextVisited] = useState("");
   const [sendVersion, setSendVersion] = useState(0);
   const [credentials, setCredentials] = useState<ApiDraftCredentials>({
     secret: "",
@@ -159,6 +160,9 @@ export default function ApiIntegrations({
   const key = capability
     ? `${capability.id}:${capability.contract_version}`
     : "";
+  const mockContext = capability
+    ? `${appId}:${environment}:${key}:${digest(capability)}`
+    : "";
   const editingNew = importOpen && !updating;
   const unsavedRequest =
     requestDirty ||
@@ -193,6 +197,7 @@ export default function ApiIntegrations({
     setImportOpen(false);
     setUpdating(false);
     setTestOpen(false);
+    setMockContextVisited("");
   };
   const query = search.trim().toLowerCase();
   const visible = capabilities.filter((item) =>
@@ -330,6 +335,7 @@ export default function ApiIntegrations({
               setSelected(connection.capabilityKey);
               setSearch("");
               setTestOpen(false);
+              setMockContextVisited("");
               setCredentials({ secret: "", username: "" });
               setImportOpen(false);
               setUpdating(false);
@@ -355,6 +361,7 @@ export default function ApiIntegrations({
                 if (selectionLocked) return;
                 setSelected(data.value);
                 setTestOpen(false);
+                setMockContextVisited("");
                 setCredentials({ secret: "", username: "" });
               }}
             >
@@ -514,6 +521,7 @@ export default function ApiIntegrations({
                     client && appId
                       ? () => {
                           setTestOpen(true);
+                          setMockContextVisited(mockContext);
                           setSendVersion((version) => version + 1);
                         }
                       : undefined
@@ -534,7 +542,7 @@ export default function ApiIntegrations({
                     className="icon-button"
                     icon={<X />}
                     aria-label={t("Close API test")}
-                    disabled={actionLocked}
+                    disabled={actionLocked || mockDirty}
                     onClick={() => setTestOpen(false)}
                   />
                 </header>
@@ -574,9 +582,9 @@ export default function ApiIntegrations({
       )}
       {capability?.execution.kind === "http" && (
         <div className="api-workspace-mocks" hidden={!testOpen || editingNew}>
-          {(active || visited) && client && appId && (
+          {mockContextVisited === mockContext && client && appId && (
             <RuntimePhone
-              key={`${appId}:${environment}:${key}:${digest(capability)}`}
+              key={mockContext}
               client={client}
               appId={appId}
               document={document}

@@ -112,7 +112,7 @@ describe("authenticated dashboard workflows", () => {
   it.each(["load", "restore", "reload"] as const)("protects unsaved managed mocks before %s and resets them only after confirmed document replacement", async kind => {
     const test = managedWorkspace();
     vi.spyOn(test.workspace.control, "templates").mockResolvedValue({ items: [] });
-    vi.spyOn(test.workspace.control, "request").mockResolvedValue({ items: [], total: 0, offset: 0, limit: 100 });
+    vi.spyOn(test.workspace.control, "latestMockResponse").mockResolvedValue(null);
     const configure = vi.spyOn(test.workspace.control, "configureMock");
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
     const openMocks = async () => {

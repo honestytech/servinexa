@@ -36,20 +36,24 @@ authored IDs, drafts and publications are not rewritten. History retains up to
 64 revisions per contract; the UI receives the ten most recent revision records.
 
 Before installing this API version, the operator must separately approve and run
-`migrate:scoped-production` to install
-`0012_managed_connection_reads.sql` through
-`provisionManagedConnectionReads`, not by executing that SQL alone. The helper
+`pnpm --filter @servinexa/api migrate:scoped-production` in the
+[accepted deployment environment](deployment.md), with
+`SERVINEXA_SCOPED_PRODUCTION_SCHEMA_APPROVED` matching its configured deployment
+identity. This installs `0012_managed_connection_reads.sql` and required additive
+`0013_mock_response_reads.sql` through `provisionManagedConnectionReads`, not by
+executing either SQL file alone. The helper
 uses the caller's transaction, an advisory lock and source-table write locks to
 backfill exact capability-digest metadata from existing drafts, immutable
-publications and managed revisions. Lossless parsing preserves escaped NUL and
-large numbers; original authored documents, publication bytes and stored
-references are not rewritten. The immutable readiness marker is inserted only
-after the complete backfill and commits atomically with it. Subsequent
+publications, managed revisions and saved mocks. Lossless parsing preserves
+escaped NUL and large numbers; original authored documents, publication bytes and
+stored references are not rewritten. The independent immutable readiness markers
+are inserted only after their complete backfills and commit atomically with them. Subsequent
 provisioning verifies the exact migration-byte digest and fails closed on a
 mismatch; do not overwrite an existing marker to bypass that check.
 
-Keep old application writers quiesced until the migration has committed and the
-upgraded API is active: transaction locks protect the backfill, but old binaries
+Keep old application writers quiesced until both additive migrations and their
+backfills have committed and the upgraded API is active: transaction locks
+protect the backfills, but old binaries
 do not maintain the new metadata after commit. Upgraded authoring writes maintain
 the projection atomically, including draft deletion and rollback. Connection
 reads use indexed exact-digest lookups and bounded recent revisions, never a GET
@@ -60,11 +64,25 @@ limits. These instructions do not authorize a live migration or deployment.
 The explicitly approved baseline provisioner also installs this additive schema
 before authored seed writes, without changing the historical baseline SQL or its
 immutable digest. Every PostgreSQL control-plane host verifies the exact `0012`
-marker and required projection at startup and when serving `/ready`, regardless
-of scoped Production activation settings. Startup/readiness never runs DDL or
+and `0013` markers, required projections and mock lookup index at startup and when
+serving `/ready`, regardless of scoped Production activation settings. Startup/readiness never runs DDL or
 backfills. Legacy metadata-only draft/publication records without a capability
 collection contribute no contract authority; malformed authored collections
 abort provisioning and leave the readiness marker absent.
+
+`GET /api/v1/control/connect/apps/:appId/mock-responses/:capabilityDigest`
+returns the latest stored `ConnectIntegration` mock for that exact canonical
+contract, or JSON `null` when none exists. The typed client method is
+`latestMockResponse(appId, digest(capability), signal?)`. Reads enforce the same
+tenant/application and read-role boundary as integration collections. The indexed
+projection orders by revision descending, then integration ID descending; it
+does not page through unrelated mocks, load a workspace, take its edit lock or
+impose a history-scan quota. Response JSON remains the original string.
+Migration `0013` safely backfills existing mock identities in bounded batches
+before its independent immutable marker commits, without SQL JSONB casts of
+authored content. Upgraded integration writes maintain that projection in their
+existing transaction. Even an already-`0012` installation must run the explicit
+provisioner before this API starts; do not apply `0013` SQL without its backfill.
 
 Saved settings must satisfy the protected executor's method and mapping rules:
 header authentication only, request paths up to 1,024 characters, at most

@@ -85,6 +85,16 @@ export default function RuntimePhone({
   useEffect(() => () => onActivityChange?.(false), [onActivityChange]);
   const setNotice = useNotification();
   const generation = useRef(0);
+  const mockGeneration = useRef(0);
+  const mockWritePending = useRef(false);
+  useEffect(() => {
+    mockGeneration.current++;
+    mockWritePending.current = false;
+    setMockSaving(false);
+    return () => {
+      mockGeneration.current++;
+    };
+  }, [client, appId, capabilities]);
   const providedMocks = useRef(mockResponses);
   providedMocks.current = mockResponses;
   useEffect(() => {
@@ -175,12 +185,12 @@ export default function RuntimePhone({
     };
   }, [client, appId, definitionId, capabilities, variant, mockReload]);
   const changeMock = (value: string) => {
-    if (!editable || mockLoading || mockLoadFailed) return;
+    if (!editable || mockLoading || mockLoadFailed || mockSaving) return;
     setMock(value);
     setMockDirty(true);
   };
   async function run(work: () => Promise<void>) {
-    if (busy) return;
+    if (busy || mockSaving) return;
     const current = generation.current;
     setBusy(true);
     setError("");
@@ -194,6 +204,55 @@ export default function RuntimePhone({
       if (current === generation.current) {
         setBusy(false);
         setCalling(false);
+      }
+    }
+  }
+  async function saveMocks() {
+    if (
+      !editable ||
+      busy ||
+      mockWritePending.current ||
+      mockLoading ||
+      mockLoadFailed ||
+      !mockValid
+    )
+      return;
+    const current = mockGeneration.current;
+    mockWritePending.current = true;
+    setMockSaving(true);
+    setError("");
+    setNotice("");
+    try {
+      const responses = parseJson(mock) as Record<string, string>;
+      const raw = parseJson(capabilities);
+      if (!Array.isArray(raw)) throw new Error("INVALID_CAPABILITIES");
+      for (const value of raw) {
+        if (current !== mockGeneration.current) return;
+        const cap = parseCapability(value);
+        const response =
+          responses[cap.id + ":" + cap.contract_version] ??
+          (cap.outputs.required.length === 0 ? "{}" : undefined);
+        if (typeof response !== "string")
+          throw new Error("INVALID_MOCK_OUTPUT");
+        await client.configureMock(
+          appId,
+          cap.description || t("Mock capability"),
+          canonicalJson(cap),
+          response,
+        );
+      }
+      if (current === mockGeneration.current) {
+        setSavedMock(mock);
+        setMockDirty(false);
+        setNotice(controlMessage("MOCK_CONFIGURED"));
+      }
+    } catch (error) {
+      if (current === mockGeneration.current)
+        setError(controlMessage(errorMessage(error)));
+    } finally {
+      if (current === mockGeneration.current) {
+        mockWritePending.current = false;
+        setMockSaving(false);
       }
     }
   }
@@ -409,6 +468,7 @@ export default function RuntimePhone({
             value={input}
             disabled={
               busy ||
+              mockSaving ||
               !editable ||
               (!!simulation &&
                 !["collect", "menu", "confirmation"].includes(
@@ -427,6 +487,7 @@ export default function RuntimePhone({
           <PhoneDialPad
             disabled={
               busy ||
+              mockSaving ||
               !editable ||
               (!!simulation &&
                 !["menu", "collect", "confirmation"].includes(
@@ -438,7 +499,11 @@ export default function RuntimePhone({
         </PhoneChrome>
       )}
       {variant === "all" && (
-        <Button icon={<RotateCcw />} disabled={busy} onClick={reset}>
+        <Button
+          icon={<RotateCcw />}
+          disabled={busy || mockSaving}
+          onClick={reset}
+        >
           {t("Reset simulator")}
         </Button>
       )}
@@ -450,7 +515,7 @@ export default function RuntimePhone({
         ).length > 0 && (
           <details
             onChangeCapture={() => {
-              if (editable && !mockLoading && !mockLoadFailed)
+              if (editable && !mockLoading && !mockLoadFailed && !mockSaving)
                 setMockDirty(true);
             }}
           >
@@ -464,7 +529,13 @@ export default function RuntimePhone({
               randomizable={allowRandomMocks}
               capabilities={mockCapabilities ?? document.capabilities}
               value={mock}
-              editable={editable && !busy && !mockLoading && !mockLoadFailed}
+              editable={
+                editable &&
+                !busy &&
+                !mockSaving &&
+                !mockLoading &&
+                !mockLoadFailed
+              }
               onChange={changeMock}
               onValidity={setMockValid}
             />
@@ -477,7 +548,11 @@ export default function RuntimePhone({
                     aria-label={t("Mock responses by capability")}
                     value={mock}
                     disabled={
-                      !editable || busy || mockLoading || mockLoadFailed
+                      !editable ||
+                      busy ||
+                      mockSaving ||
+                      mockLoading ||
+                      mockLoadFailed
                     }
                     onChange={(event) => changeMock(event.target.value)}
                   />
@@ -487,39 +562,14 @@ export default function RuntimePhone({
             <Button
               icon={<Settings />}
               disabled={
-                !editable || busy || !mockValid || mockLoading || mockLoadFailed
+                !editable ||
+                busy ||
+                mockSaving ||
+                !mockValid ||
+                mockLoading ||
+                mockLoadFailed
               }
-              onClick={() => {
-                if (busy || mockLoading || mockLoadFailed) return;
-                const current = generation.current;
-                setMockSaving(true);
-                void run(async () => {
-                  const responses = parseJson(mock) as Record<string, string>,
-                    raw = parseJson(mockCapabilities ?? document.capabilities);
-                  if (!Array.isArray(raw))
-                    throw new Error("INVALID_CAPABILITIES");
-                  for (const value of raw) {
-                    if (current !== generation.current) return;
-                    const cap = parseCapability(value),
-                      response =
-                        responses[cap.id + ":" + cap.contract_version] ??
-                        (cap.outputs.required.length === 0 ? "{}" : undefined);
-                    if (typeof response !== "string")
-                      throw new Error("INVALID_MOCK_OUTPUT");
-                    await client.configureMock(
-                      appId,
-                      cap.description || t("Mock capability"),
-                      canonicalJson(cap),
-                      response,
-                    );
-                  }
-                  if (current === generation.current) {
-                    setSavedMock(mock);
-                    setMockDirty(false);
-                    setNotice(controlMessage("MOCK_CONFIGURED"));
-                  }
-                }).finally(() => setMockSaving(false));
-              }}
+              onClick={() => void saveMocks()}
             >
               {t(
                 variant === "settings"
@@ -530,7 +580,12 @@ export default function RuntimePhone({
             <Button
               type="button"
               disabled={
-                !editable || busy || mockLoading || mockLoadFailed || !mockDirty
+                !editable ||
+                busy ||
+                mockSaving ||
+                mockLoading ||
+                mockLoadFailed ||
+                !mockDirty
               }
               onClick={() => {
                 setMock(savedMock);

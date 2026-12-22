@@ -11,12 +11,14 @@ import {
   parseJson,
   type ExperienceDocument,
   type StudioDraft,
+  type ConnectIntegration,
 } from "@servinexa/contracts";
 import { CONTROL_TOKENS } from "../control/fixture-data.js";
 import { controlSystem } from "../control/support.js";
 import { poolFor } from "./support.js";
 import { PostgresControlRepository } from "../../apps/api/src/infrastructure/control-repository.js";
 import { createApp } from "../../apps/api/src/app.js";
+import { mockContractMetadata } from "../../apps/api/src/infrastructure/mock-response-read-schema.js";
 
 describe("authorized canonical control plane on actual PostgreSQL", () => {
   let s: Awaited<ReturnType<typeof controlSystem>>;
@@ -83,6 +85,84 @@ describe("authorized canonical control plane on actual PostgreSQL", () => {
       ).toBe(201);
     }
   };
+  it("looks up exact latest mock contracts beyond 2000 newer records without workspace loads or edit locks", async () => {
+    const app = await application(), other = await application();
+    const cap = parseCapability({
+      id: "mock.exact", contract_version: "1.0", description: "Lossless authored NUL \0",
+      inputs: {type: "object", properties: {}, required: [], additionalProperties: false},
+      outputs: {type: "object", properties: {counter: {type: "integer", minimum: 0, maximum: 999999999999999999999999n}, message: {type: "string", maxLength: 64}}, required: ["counter", "message"], additionalProperties: false},
+      execution: {kind: "generic_operation", operation_id: "mock.exact", operation_version: "1.0"},
+      policy: {effect: "read", risk: "R0", confirmation_required: false},
+    });
+    const response = '{"counter":900719925474099312345,"message":"owned\\u0000text"}';
+    const configureMock = () => request(`/connect/apps/${app}/integrations`, "editor", {
+      name: "Exact mock", mode: "mock", capability: canonicalJson(cap), response, configuration: "{}",
+    });
+    const first = await configureMock();
+    expect(first.statusCode, first.body).toBe(201);
+    const actor = await s.identity.verify(CONTROL_TOKENS.admin);
+    await expect(s.repository.workspace(actor.tenant_id!, app, (workspace) => {
+      workspace.integrations[0]!.revision = 0;
+    })).rejects.toThrow("Invalid mock integration revision");
+    expect(await s.control.latestMockResponse(actor, app, digest(cap))).toEqual(first.json());
+    const otherCap = parseCapability({...cap, description: "Different exact contract"});
+    const history: ConnectIntegration[] = Array.from({length: 2005}, (_, index) => ({
+      ...first.json<ConnectIntegration>(), id: (index + 1).toString(16).padStart(32, "0"),
+      capability: canonicalJson(otherCap), revision: index + 2,
+    }));
+    const insert = async (records: ConnectIntegration[]) => {
+      await s.pool.query(
+        "INSERT INTO connect_integrations SELECT * FROM json_populate_recordset(NULL::connect_integrations,$1::json)",
+        [JSON.stringify(records.map((record) => ({id: record.id, application_id: app, document: JSON.stringify(record)})))],
+      );
+      await s.pool.query(
+        "INSERT INTO connect_mock_contracts SELECT * FROM json_populate_recordset(NULL::connect_mock_contracts,$1::json)",
+        [JSON.stringify(records.map((record) => mockContractMetadata(app, record)))],
+      );
+    };
+    await insert(history);
+    const old = await request(`/connect/apps/${app}/mock-responses/${digest(cap)}`, "viewer");
+    expect(old.statusCode, old.body).toBe(200);
+    expect(old.json()).toEqual(first.json());
+    const latest = await configureMock();
+    expect(latest.statusCode, latest.body).toBe(201);
+    const current = latest.json<ConnectIntegration>();
+    const lookup = (target: string, fingerprint = digest(cap), actor: keyof typeof CONTROL_TOKENS = "viewer") =>
+      request(`/connect/apps/${target}/mock-responses/${fingerprint}`, actor);
+    expect((await lookup(app)).json()).toEqual(current);
+    const ties = ["e".repeat(31) + "1", "e".repeat(31) + "2"].map((id) => ({
+      ...current, id, revision: current.revision + 1,
+    }));
+    await insert(ties);
+    const workspace = vi.spyOn(s.repository, "workspace").mockRejectedValue(new Error("Lookup must remain indexed"));
+    const lock = await s.pool.connect();
+    try {
+      await lock.query("BEGIN");
+      await lock.query("SELECT id FROM studio_applications WHERE id=$1 FOR UPDATE", [app]);
+      const saved = await lookup(app);
+      expect(saved.statusCode, saved.body).toBe(200);
+      expect(saved.json()).toEqual(ties[1]);
+      expect(saved.json().response).toBe(response);
+      expect((await lookup(app, digest({...cap, description: "Unsaved contract"}))).json()).toBeNull();
+      expect((await lookup(other)).json()).toBeNull();
+      expect((await lookup(app, digest(cap), "outsider")).statusCode).toBe(404);
+      expect((await lookup(app, digest(cap), "operator")).statusCode).toBe(403);
+      expect((await lookup(app, "invalid")).statusCode).toBe(422);
+      expect(workspace).not.toHaveBeenCalled();
+    } finally {
+      await lock.query("ROLLBACK");
+      lock.release();
+      workspace.mockRestore();
+    }
+    await s.pool.query("ANALYZE connect_mock_contracts");
+    const plan = await s.pool.query(
+      `EXPLAIN (COSTS OFF) SELECT i.document FROM connect_mock_contracts m
+       JOIN connect_integrations i ON i.id=m.integration_id AND i.application_id=m.application_id
+       WHERE m.application_id=$1 AND m.capability_digest=$2
+       ORDER BY m.revision DESC,m.integration_id DESC LIMIT 1`, [app, digest(cap)],
+    );
+    expect(JSON.stringify(plan.rows)).toContain("connect_mock_contract_latest");
+  });
   it("resolves bounded integration references without loading or locking a workspace and preserves tenant/app scope", async () => {
     const app = await application(), other = await application();
     await configure(app);

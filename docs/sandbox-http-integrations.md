@@ -61,9 +61,11 @@ specification updates until the same recorded test is inspected.
    Simulation mock responses are available in this view without provider calls.
    Mock editors load the latest saved response for the exact action contract,
    using a built-in template only when no matching saved response exists.
-   Failed or incomplete reads block editing and saving until retried. Reads are
-   bounded to 20 pages of 100 newest-first mock records; exceeding that bound
-   fails closed rather than replacing an unverified saved response.
+   Failed reads block editing and saving until retried. An indexed lookup uses
+   the app and exact contract digest, without scanning unrelated mock history.
+   HTTP mock settings load only after explicit **Send**; a clean panel can be
+   hidden and reopened without reloading. Closing is blocked while mock edits
+   or a mock save are pending, keeping Save and Discard reachable.
    Unsaved mock fields, including invalid buffered values, block action switching,
    adding APIs and HTTP contract changes. Save or **Discard mock changes** to
    continue; hiding settings and changing interface language retain edits.

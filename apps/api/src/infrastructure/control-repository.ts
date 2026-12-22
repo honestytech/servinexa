@@ -28,6 +28,7 @@ import {
 } from "../application/sandbox-limits.js";
 import { lockSandboxCounter, saveSandboxCounter } from "./sandbox-usage.js";
 import { capabilityContractMetadata, verifyManagedConnectionReads } from "./managed-connection-read-schema.js";
+import { mockContractMetadata } from "./mock-response-read-schema.js";
 
 const tables = {
   drafts: schema.studioDrafts,
@@ -93,6 +94,22 @@ export class PostgresControlRepository implements ControlRepository {
         sql`${table.document}::json->>'mode'='managed'`,
       )).limit(1);
     return rows[0] ? decode<ConnectIntegration>(rows[0].document) : undefined;
+  }
+  latestMockResponse(tenant: string, appId: string, capabilityDigest: string) {
+    return this.#db.transaction(async (tx) => {
+      const apps = schema.studioApplications;
+      const app = await tx.select({id: apps.id}).from(apps)
+        .where(and(eq(apps.tenant_id, tenant), eq(apps.id, appId))).limit(1);
+      if (!app[0]) throw new ControlRejected(404, "NOT_FOUND");
+      const metadata = schema.mockContracts, integrations = schema.connectIntegrations;
+      const rows = await tx.select({document: integrations.document}).from(metadata)
+        .innerJoin(integrations, and(
+          eq(integrations.id, metadata.integration_id),
+          eq(integrations.application_id, metadata.application_id),
+        )).where(and(eq(metadata.application_id, appId), eq(metadata.capability_digest, capabilityDigest)))
+        .orderBy(desc(metadata.revision), desc(metadata.integration_id)).limit(1);
+      return rows[0] ? decode<ConnectIntegration>(rows[0].document) : null;
+    }, {isolationLevel: "repeatable read", accessMode: "read only"});
   }
   managedConnection(
     tenant: string, appId: string, capability: string, version: string, expectedDigest: string,
@@ -440,6 +457,13 @@ export class PostgresControlRepository implements ControlRepository {
                 ));
                 const entries = capabilityContractMetadata(id, kind, record as StudioDraft | StudioVersion | ConnectIntegration);
                 if (entries.length) await tx.insert(metadata).values(entries);
+              }
+              if (kind === "integrations") {
+                await tx.delete(schema.mockContracts).where(and(
+                  eq(schema.mockContracts.application_id, id), eq(schema.mockContracts.integration_id, record.id),
+                ));
+                const metadata = mockContractMetadata(id, record as ConnectIntegration);
+                if (metadata) await tx.insert(schema.mockContracts).values(metadata);
               }
             }
             for (const key of before.keys())

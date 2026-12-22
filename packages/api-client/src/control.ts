@@ -264,6 +264,12 @@ export class ControlClient {
   identity() {
     return this.request<ScopedControlIdentity>("/platform/me");
   }
+  latestMockResponse(app: string, capabilityDigest: string, signal?: AbortSignal) {
+    return this.request<ConnectIntegration | null>(
+      `${API_PATHS.control}/connect/apps/${encodeURIComponent(app)}/mock-responses/${encodeURIComponent(capabilityDigest)}`,
+      undefined, "GET", signal,
+    );
+  }
   managedConnection(app: string, capability: string, version: string, capabilityDigest: string, signal?: AbortSignal) {
     return this.request<ManagedConnectionView>(
       `${API_PATHS.control}/connect/apps/${encodeURIComponent(app)}/managed-actions/${encodeURIComponent(capability)}/${encodeURIComponent(version)}/connection?digest=${encodeURIComponent(capabilityDigest)}`,
