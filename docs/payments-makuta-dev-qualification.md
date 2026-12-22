@@ -104,7 +104,8 @@ browser or a local backend to make testing easier.
 ### Initiating and observing a DEV case
 
 In an existing, authorized Sandbox workspace, open **Applications & Actions >
-API actions > Payments**, then **Open DEV payment simulator**. This is the
+API actions > Payments**. The **MAKUTA DEV test** form is shown directly, without
+a phone frame, launch toggle or preparation step. This is the
 dedicated real-request test app, **not** Menu Studio's mock-only workflow simulator.
 It reuses the authenticated, app-scoped UAT payment service, approvals, confirmation,
 durable request/business-reference fences and automatic verification.
@@ -112,13 +113,15 @@ It does not register a new tenant application or approve a connection automatica
 
 1. Select the approved native MAKUTA connection, then a workbook case.
    All 17 cases are available in the catalog; methods absent from the selected
-   connection are disabled. N/A annotations stay visible, not automatically
+   connection are disabled. Expectations are under **Scenario guidance**;
+   N/A annotations stay visible, not automatically
    treated as exclusions or passes. Case titles retain the supplied English
    workbook wording. Guidance and N/A explanations support English and French;
    literal provider messages, protocol fields and case IDs remain unchanged.
-2. Choose **Prepare selected DEV scenario**. Enter the phone, email and exact
-   amount manually; no contact or amount is prefilled. The app supplies an editable
-   case-tagged business reference and reason. Confirm the configured currency and
+2. Selecting a case opens its form. Enter the phone, email and exact
+   amount manually; no contact or amount is prefilled. The app generates a
+   case-tagged business reference and reason, available under request technical
+   details rather than requiring extra inputs. Confirm the configured currency and
    fee policy. Never change references to bypass an unresolved payment.
 3. Review and explicitly confirm the UAT request. Only this confirmation initiates
    payment. Case selection does not send an undocumented scenario flag to MAKUTA
@@ -126,14 +129,14 @@ It does not register a new tenant application or approve a connection automatica
    Wrong PIN, wallet cancellation, limits and 3DS challenges happen outside Servinexa.
 4. For Visa, open the validated hosted checkout link and complete any issuer
    authentication there. The simulator never asks for card details or a wallet PIN.
-5. Watch the phone's payment history. **Unverified callback hint received** is
+5. Watch the payment history below the form. **Unverified callback hint received** is
    separate from the payment result and does not establish its sender. Actual
    MAKUTA delivery needs provider-side delivery evidence. Arrival alone cannot
    turn pending into paid/failed: the worker independently verifies MAKUTA's
    actual result. No raw callback body, PIN, CAVV or invented rejection reason is
    displayed.
 
-The visible DEV simulator refreshes recorded history every ten seconds under the
+The visible payment page refreshes recorded history every ten seconds under the
 existing twelve-cycle limit. It also watches for late callback hints on terminal
 payments in the displayed page and rotates exact-request reads for tracked
 payments outside that page. Once paused, **Refresh history (no provider call)**

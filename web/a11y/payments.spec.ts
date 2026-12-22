@@ -3,6 +3,8 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import type { PaymentFeeMode, PaymentView } from "@servinexa/contracts";
 import { controlApiPathname, controlApiRoute } from "../e2e/control-paths";
 
+const productionCapture =
+  process.env.SERVINEXA_PAYMENT_PRODUCTION_CAPTURE === "1";
 const app = {
   id: "synthetic-uat-app",
   tenant_id: "synthetic-workspace",
@@ -90,6 +92,23 @@ async function open(
   await page.route(controlApiRoute(), async (route) => {
     const url = new URL(route.request().url());
     const path = controlApiPathname(url.pathname) ?? "";
+    if (productionCapture && path === "/auth/config")
+      return route.fulfill({
+        json: {
+          configured: true,
+          development: false,
+          provider: "google",
+          session_restore: true,
+          signup_enabled: true,
+        },
+      });
+    if (productionCapture && path === "/auth/session")
+      return route.fulfill({
+        json: {
+          token: "svx_session_" + "s".repeat(43),
+          expires_at: 4000000000,
+        },
+      });
     if (route.request().method() !== "GET") writes.push(path);
     else if (path.startsWith("/payments/")) paymentReads.push(path);
     let response: unknown;
@@ -165,13 +184,15 @@ async function open(
       });
     await route.fulfill({ json: response });
   });
-  await page.goto("/studio?local_auth=manual");
-  await page
-    .getByLabel("Customer-service bearer token")
-    .fill("synthetic-browser-token");
-  await page
-    .getByRole("button", { name: "Connect workspace", exact: true })
-    .click();
+  await page.goto(productionCapture ? "/studio" : "/studio?local_auth=manual");
+  if (!productionCapture) {
+    await page
+      .getByLabel("Customer-service bearer token")
+      .fill("synthetic-browser-token");
+    await page
+      .getByRole("button", { name: "Connect workspace", exact: true })
+      .click();
+  }
   if (environment === "production")
     await page
       .getByRole("combobox", { name: "Environment", exact: true })
@@ -230,7 +251,7 @@ async function guardedUnload(page: Page) {
   });
 }
 
-test("MAKUTA DEV phone simulator initiates a chosen Visa case and displays callback then verified result", async ({
+test("MAKUTA DEV test page initiates a chosen Visa case and displays callback then verified result", async ({
   page,
 }) => {
   await page.clock.install();
@@ -270,26 +291,36 @@ test("MAKUTA DEV phone simulator initiates a chosen Visa case and displays callb
       });
     },
   );
-  const openSimulator = panel.getByRole("button", {
-    name: "Open DEV payment simulator",
-  });
-  await openSimulator.focus();
-  await openSimulator.press("Enter");
-  const closeSimulator = panel.getByRole("button", {
-    name: "Close DEV payment simulator",
-  });
-  await expect(closeSimulator).toBeFocused();
-  await closeSimulator.press("Enter");
-  await expect(openSimulator).toBeFocused();
-  await openSimulator.press("Enter");
-  await expect(closeSimulator).toBeFocused();
-  const simulator = page.getByRole("region", {
-    name: "MAKUTA DEV payment simulator",
-  });
-  await simulator.getByLabel("MAKUTA workbook case").selectOption("VISA-2.10a");
-  await simulator
-    .getByRole("button", { name: "Prepare selected DEV scenario" })
+  const simulator = panel;
+  const capture = async (phase: string) => {
+    const directory = process.env.SERVINEXA_PAYMENT_SCREENSHOTS;
+    if (directory) {
+      await panel
+        .getByRole("heading", {
+          name: "Payments · UAT / test only",
+          exact: true,
+        })
+        .click();
+      await panel.screenshot({
+        path: `${directory}/${test.info().project.name}-${phase}.png`,
+        animations: "disabled",
+      });
+    }
+  };
+  await panel
+    .getByRole("button", { name: "Refresh history (no provider call)" })
     .click();
+  await expect(panel.getByText("No recorded UAT payments.")).toBeVisible();
+  await simulator.getByLabel("MAKUTA workbook case").selectOption("MPE-001");
+  await expect(
+    simulator.getByLabel("Amount (decimal, no grouping)", { exact: true }),
+  ).toBeFocused();
+  await capture("mpesa-form");
+  await simulator
+    .getByRole("button", { name: "Cancel payment", exact: true })
+    .click();
+  await simulator.getByLabel("MAKUTA workbook case").selectOption("VISA-2.1");
+  await expect(page.locator(".phone")).toHaveCount(0);
   await expect(
     simulator.getByLabel("Test phone number (not a card number / PAN or PIN)", {
       exact: true,
@@ -311,6 +342,7 @@ test("MAKUTA DEV phone simulator initiates a chosen Visa case and displays callb
   await simulator
     .getByLabel("Amount (decimal, no grouping)", { exact: true })
     .fill("12.50");
+  await capture("visa-form");
   await simulator.getByRole("button", { name: "Review UAT payment" }).click();
   expect(creates).toBe(0);
   await page
@@ -329,6 +361,7 @@ test("MAKUTA DEV phone simulator initiates a chosen Visa case and displays callb
   await expect(
     simulator.getByText("Paid (UAT only)", { exact: true }),
   ).toHaveCount(0);
+  await capture("callback-pending");
   recorded = {
     ...recorded,
     state: "paid",
@@ -343,6 +376,7 @@ test("MAKUTA DEV phone simulator initiates a chosen Visa case and displays callb
     simulator.getByRole("link", { name: /Open UAT checkout/ }),
   ).toHaveCount(0);
   expect(creates).toBe(1);
+  await capture("verified-result");
   expect(
     await simulator.evaluate(
       (element) => element.scrollWidth <= element.clientWidth + 1,
