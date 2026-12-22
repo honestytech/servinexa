@@ -230,6 +230,117 @@ async function guardedUnload(page: Page) {
   });
 }
 
+test("MAKUTA DEV phone simulator initiates a chosen Visa case and displays callback then verified result", async ({
+  page,
+}) => {
+  await page.clock.install();
+  const { panel } = await open(page);
+  let creates = 0;
+  let recorded: PaymentView | undefined;
+  await page.route(
+    controlApiRoute("payments/apps/*/connections/*/payments*"),
+    async (route) => {
+      if (route.request().method() === "POST") {
+        ++creates;
+        const body = route.request().postDataJSON();
+        expect(body).toMatchObject({
+          operator: "DRC_VISA_CNP",
+          account_number: "+15555550123",
+          email: "manual@example.test",
+          amount_minor: "1250",
+          confirmProviderCalls: true,
+        });
+        recorded = {
+          ...payment,
+          request_id: body.request_id,
+          business_reference: body.business_reference,
+          provider_transaction_id: "synthetic-visa-transaction",
+          operator: "DRC_VISA_CNP",
+          amount_minor: "1250",
+          state: "pending",
+        };
+        return route.fulfill({ json: recorded });
+      }
+      return route.fulfill({
+        json: {
+          items: recorded ? [recorded] : [],
+          total: recorded ? 1 : 0,
+          next_cursor: null,
+        },
+      });
+    },
+  );
+  await panel
+    .getByRole("button", { name: "Open DEV payment simulator" })
+    .click();
+  const simulator = page.getByRole("region", {
+    name: "MAKUTA DEV payment simulator",
+  });
+  await simulator.getByLabel("MAKUTA workbook case").selectOption("VISA-2.10a");
+  await simulator
+    .getByRole("button", { name: "Prepare selected DEV scenario" })
+    .click();
+  await expect(
+    simulator.getByLabel("Test phone number (not a card number / PAN or PIN)", {
+      exact: true,
+    }),
+  ).toHaveValue("");
+  await expect(
+    simulator.getByLabel("Test email (required for card checkout)", {
+      exact: true,
+    }),
+  ).toHaveValue("");
+  await simulator
+    .getByLabel("Test phone number (not a card number / PAN or PIN)", {
+      exact: true,
+    })
+    .fill("+15555550123");
+  await simulator
+    .getByLabel("Test email (required for card checkout)", { exact: true })
+    .fill("manual@example.test");
+  await simulator
+    .getByLabel("Amount (decimal, no grouping)", { exact: true })
+    .fill("12.50");
+  await simulator.getByRole("button", { name: "Review UAT payment" }).click();
+  expect(creates).toBe(0);
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Confirm UAT payment" })
+    .click();
+  await expect(simulator.getByText("Pending", { exact: true })).toBeVisible();
+  await expect(
+    simulator.getByRole("link", { name: /Open UAT checkout/ }),
+  ).toHaveAttribute("target", "_blank");
+  recorded = { ...recorded!, callback_received: true };
+  await page.clock.fastForward(10_000);
+  await expect(
+    simulator.getByRole("status", { name: "MAKUTA callback status" }),
+  ).toContainText("MAKUTA callback received");
+  await expect(
+    simulator.getByText("Paid (UAT only)", { exact: true }),
+  ).toHaveCount(0);
+  recorded = {
+    ...recorded,
+    state: "paid",
+    checked_at: 1700000010,
+    checkout_url: null,
+  };
+  await page.clock.fastForward(10_000);
+  await expect(
+    simulator.getByText("Paid (UAT only)", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    simulator.getByRole("link", { name: /Open UAT checkout/ }),
+  ).toHaveCount(0);
+  expect(creates).toBe(1);
+  expect(
+    await simulator.evaluate(
+      (element) => element.scrollWidth <= element.clientWidth + 1,
+    ),
+  ).toBe(true);
+  await audit(page, panel);
+});
+
 test("lost creation responses recover beyond the first history page by exact request ID without replacing history or authored API edits", async ({
   page,
 }) => {

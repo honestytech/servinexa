@@ -17,6 +17,7 @@ import ApplicationsActions from "../components/applications-actions";
 import LanguageSwitcher from "../components/language-switcher";
 import { render } from "./render";
 import { WorkspaceControlClient } from "../lib/sandbox-usage-events";
+import { makutaCaseOperator, makutaDevCases } from "../lib/makuta-dev-cases";
 
 const connection: PaymentConnectionView = {
   id: "c".repeat(32),
@@ -113,6 +114,328 @@ function deferred<T>() {
 }
 
 describe("customer UAT payments", () => {
+  it.each(["paid", "failed"] as const)(
+    "DEV phone simulator displays callback receipt before the independently verified %s result without resending",
+    async (state) => {
+      vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+      try {
+        const { client, request } = fixture({
+          connections: [{ ...connection, operators: ["DRC_MPESA"] }],
+        });
+        const normal = request.getMockImplementation()!;
+        let current: PaymentView = {
+          ...payment,
+          state: "pending",
+          operator: "DRC_MPESA",
+          provider_transaction_id: "synthetic-operator-transaction",
+          checkout_url: null,
+        };
+        request.mockImplementation((path, body) =>
+          path.endsWith("/status") || body
+            ? normal(path, body)
+            : Promise.resolve({
+                items: [current],
+                total: 1,
+                next_cursor: null,
+              }),
+        );
+        render(<Payments client={client} appId="test-app" admin active />);
+        await act(async () => {});
+        await act(async () => {
+          fireEvent.click(
+            screen.getByRole("button", {
+              name: "Open DEV payment simulator",
+            }),
+          );
+        });
+        const simulator = within(
+          screen.getByRole("region", {
+            name: "MAKUTA DEV payment simulator",
+          }),
+        );
+        expect(
+          simulator.getByRole("status", {
+            name: "MAKUTA callback status",
+          }),
+        ).toHaveTextContent("No MAKUTA callback recorded yet");
+        current = { ...current, callback_received: true };
+        await act(async () => {
+          vi.advanceTimersByTime(10_000);
+        });
+        expect(
+          simulator.getByRole("status", {
+            name: "MAKUTA callback status",
+          }),
+        ).toHaveTextContent("MAKUTA callback received");
+        expect(simulator.getByText("Pending")).toBeVisible();
+        expect(simulator.queryByText("Paid (UAT only)")).toBeNull();
+        current = { ...current, state, checked_at: 1_700_000_010 };
+        await act(async () => {
+          vi.advanceTimersByTime(10_000);
+        });
+        expect(
+          simulator.getByText(state === "paid" ? "Paid (UAT only)" : "Failed"),
+        ).toBeVisible();
+        expect(posts(request)).toHaveLength(0);
+        expect(
+          request.mock.calls.some(([path]) => path.endsWith("/verify")),
+        ).toBe(false);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+  it("DEV phone simulator continues bounded history reads for a callback arriving after payment verification", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    try {
+      const { client, request } = fixture();
+      const normal = request.getMockImplementation()!;
+      let received = false;
+      request.mockImplementation((path, body) =>
+        path.endsWith("/status") || body
+          ? normal(path, body)
+          : Promise.resolve({
+              items: [
+                {
+                  ...payment,
+                  state: "paid",
+                  checkout_url: null,
+                  callback_received: received,
+                },
+              ],
+              total: 1,
+              next_cursor: null,
+            }),
+      );
+      render(<Payments client={client} appId="test-app" admin active />);
+      await act(async () => {});
+      await act(async () => {
+        fireEvent.click(
+          screen.getByRole("button", { name: "Open DEV payment simulator" }),
+        );
+      });
+      const before = request.mock.calls.length;
+      received = true;
+      await act(async () => {
+        vi.advanceTimersByTime(10_000);
+      });
+      expect(request.mock.calls.length).toBe(before + 1);
+      expect(
+        screen.getByRole("status", { name: "MAKUTA callback status" }),
+      ).toHaveTextContent("MAKUTA callback received");
+      await act(async () => {
+        vi.advanceTimersByTime(60_000);
+      });
+      expect(request.mock.calls.length).toBe(before + 1);
+      expect(posts(request)).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it.each(makutaDevCases)(
+    "MAKUTA test app initiates %s only after manual contact entry and explicit confirmation",
+    async (caseId) => {
+      const { client, request } = fixture({
+        connections: [
+          {
+            ...connection,
+            operators: ["DRC_MPESA", "DRC_VISA_CNP"],
+          },
+        ],
+      });
+      render(<Payments client={client} appId="test-app" admin active />);
+      fireEvent.click(
+        await screen.findByRole("button", {
+          name: "Open DEV payment simulator",
+        }),
+      );
+      fireEvent.change(screen.getByLabelText("MAKUTA workbook case"), {
+        target: { value: caseId },
+      });
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: "Prepare selected DEV scenario",
+        }),
+      );
+      const phone = screen.getByLabelText(
+        "Test phone number (not a card number / PAN or PIN)",
+      );
+      const email = screen.getByLabelText(
+        "Test email (required for card checkout)",
+      );
+      const amount = screen.getByLabelText("Amount (decimal, no grouping)");
+      expect(phone).toHaveValue("");
+      expect(email).toHaveValue("");
+      expect(amount).toHaveValue("");
+      expect(screen.getByLabelText("Payment operator")).toHaveValue(
+        makutaCaseOperator(caseId),
+      );
+      expect(screen.getByLabelText("Payment operator")).toBeDisabled();
+      fireEvent.change(phone, { target: { value: "+15555550123" } });
+      fireEvent.change(email, { target: { value: "manual@example.test" } });
+      fireEvent.change(amount, { target: { value: "12.50" } });
+      review();
+      expect(posts(request)).toHaveLength(0);
+      expect(
+        within(screen.getByRole("dialog")).getByText(caseId),
+      ).toBeVisible();
+      confirm();
+      await waitFor(() => expect(posts(request)).toHaveLength(1));
+      expect(posts(request)[0]![0]).toBe(
+        `/payments/apps/test-app/connections/${connection.id}/payments`,
+      );
+      expect(posts(request)[0]![1]).toMatchObject({
+        business_reference: expect.stringMatching(
+          new RegExp(`^MAKUTA-${caseId.replaceAll(".", "\\.")}-[a-f0-9]{32}$`),
+        ),
+        operator: makutaCaseOperator(caseId),
+        account_number: "+15555550123",
+        email: "manual@example.test",
+        amount_minor: "1250",
+        currency: "USD",
+        confirmProviderCalls: true,
+      });
+      expect(posts(request)[0]![1]).not.toHaveProperty("testCase");
+      expect(posts(request)[0]![1]).not.toHaveProperty("pin");
+    },
+  );
+  it("MAKUTA test app cannot enable unapproved operators or bypass read-only access", async () => {
+    const { client, request } = fixture({
+      connections: [{ ...connection, operators: ["DRC_VISA_CNP"] }],
+    });
+    const view = render(
+      <Payments client={client} appId="test-app" admin active />,
+    );
+    fireEvent.click(
+      await screen.findByText("MAKUTA DEV test app · 17 workbook scenarios"),
+    );
+    expect(screen.getByRole("option", { name: /MPE-001/ })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("MAKUTA workbook case"), {
+      target: { value: "VISA-2.1" },
+    });
+    expect(
+      screen.getByRole("button", {
+        name: "Prepare selected DEV scenario",
+      }),
+    ).toBeEnabled();
+    view.rerender(
+      <Payments client={client} appId="test-app" admin={false} active />,
+    );
+    expect(
+      screen.getByRole("button", {
+        name: "Prepare selected DEV scenario",
+      }),
+    ).toBeDisabled();
+    expect(posts(request)).toHaveLength(0);
+  });
+  it.each(["paid", "failed"] as const)(
+    "Visa hosted checkout hands off authentication and refreshes %s without another financial request",
+    async (state) => {
+      const { client, request } = fixture({
+        connections: [{ ...connection, operators: ["DRC_VISA_CNP"] }],
+      });
+      let recorded: PaymentView | undefined;
+      const normal = request.getMockImplementation()!;
+      request.mockImplementation((path, body) => {
+        if (body) {
+          recorded = {
+            ...payment,
+            request_id: (body as { request_id: string }).request_id,
+            operator: "DRC_VISA_CNP",
+            state: "pending",
+          };
+          return Promise.resolve(recorded);
+        }
+        if (path.endsWith("/status")) return normal(path);
+        return Promise.resolve({
+          items: recorded ? [recorded] : [],
+          total: recorded ? 1 : 0,
+          next_cursor: null,
+        });
+      });
+      render(<Payments client={client} appId="test-app" admin active />);
+      await add("12.50");
+      fireEvent.change(
+        screen.getByLabelText("Test email (required for card checkout)"),
+        { target: { value: "synthetic@example.test" } },
+      );
+      review();
+      confirm();
+      await screen.findByText(/Continue on MAKUTA.*hosted checkout/);
+      const link = screen.getByRole("link", {
+        name: "Open UAT checkout for Authored-Order-7",
+      });
+      expect(link).toHaveAttribute("href", payment.checkout_url);
+      expect(link).toHaveAttribute("target", "_blank");
+      expect(link).toHaveAttribute("rel", "noopener noreferrer");
+      expect(
+        screen.queryByLabelText(/^(PIN|CVV|Card number|OTP)$/i),
+      ).toBeNull();
+      expect(document.querySelector("iframe")).toBeNull();
+      expect(posts(request)).toHaveLength(1);
+      expect(posts(request)[0]![1]).toMatchObject({
+        operator: "DRC_VISA_CNP",
+        email: "synthetic@example.test",
+        amount_minor: "1250",
+      });
+      recorded = { ...recorded!, state };
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: "Refresh history (no provider call)",
+        }),
+      );
+      await screen.findByText(state === "paid" ? "Paid (UAT only)" : "Failed");
+      expect(
+        screen.queryByRole("link", {
+          name: /Open UAT checkout/,
+        }),
+      ).toBeNull();
+      expect(
+        screen.queryByRole("button", {
+          name: /Retry not-sent payment/,
+        }),
+      ).toBeNull();
+      expect(posts(request)).toHaveLength(1);
+    },
+  );
+  it("Visa hosted checkout explains a missing link in both languages without offering a replacement", async () => {
+    const { client, request } = fixture({
+      page: {
+        items: [
+          {
+            ...payment,
+            operator: "DRC_VISA_CNP",
+            state: "pending",
+            checkout_url: null,
+          },
+        ],
+        total: 1,
+        next_cursor: null,
+      },
+    });
+    render(
+      <>
+        <LanguageSwitcher />
+        <Payments client={client} appId="test-app" admin active />
+      </>,
+    );
+    await screen.findByText(/No approved card checkout link is available yet/);
+    expect(
+      screen.queryByRole("link", { name: /Open UAT checkout/ }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: /Retry not-sent payment/ }),
+    ).toBeNull();
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Français — Passer l’interface en français",
+      }),
+    );
+    expect(
+      screen.getByText(/Aucun lien de paiement par carte approuvé/),
+    ).toBeVisible();
+    expect(posts(request)).toHaveLength(0);
+  });
   it.each(["disabled", "empty", "replacement"])(
     "keeps cancellation, focus and remaining routes accessible after refreshed settings become %s",
     async (change) => {
