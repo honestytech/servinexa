@@ -17,6 +17,8 @@ import {
 } from "../application/payments.js";
 import { EgressPolicy } from "../infrastructure/http-egress.js";
 
+export const DEFAULT_MAKUTA_CREATE_TIMEOUT_SECONDS = 60;
+
 export interface PaymentConnectionBase {
   id: string;
   name: string;
@@ -43,6 +45,7 @@ export type PaymentConnection = PaymentConnectionBase &
   );
 export interface MakutaAccount {
   endpoint_profile?: "dedicated_uat" | "shared_gateway_dev_scope";
+  create_timeout_seconds?: number;
   servinexa_merchant_reference: string;
   extension: string;
   client_id: string;
@@ -204,6 +207,9 @@ export function makutaConfiguration(source: unknown): MakutaConfiguration {
           ...(Object.hasOwn(account, "endpoint_profile")
             ? ["endpoint_profile"]
             : []),
+          ...(Object.hasOwn(account, "create_timeout_seconds")
+            ? ["create_timeout_seconds"]
+            : []),
         ]
           .sort()
           .join(",") ||
@@ -221,7 +227,11 @@ export function makutaConfiguration(source: unknown): MakutaConfiguration {
       account.servinexa_merchant_model_confirmed !== true ||
       !["dedicated_uat", "shared_gateway_dev_scope"].includes(
         account.endpoint_profile ?? "dedicated_uat",
-      )
+      ) ||
+      (Object.hasOwn(account, "create_timeout_seconds") &&
+        (!Number.isInteger(account.create_timeout_seconds) ||
+          account.create_timeout_seconds! < 15 ||
+          account.create_timeout_seconds! > 120))
     )
       return fail();
     const shared = account.endpoint_profile === "shared_gateway_dev_scope";

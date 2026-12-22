@@ -2621,10 +2621,24 @@ describe("customer UAT payments", () => {
     expect(posts(request)).toHaveLength(1);
   });
 
-  it.each(["ignores_signal", "rejects_on_abort"] as const)(
-    "settles stalled initiation and recovery deadlines while retaining the original request and never resending (%s)",
-    async (transport) => {
-      const { client, request } = fixture();
+  it.each([
+    { transport: "ignores_signal", seconds: undefined, deadline: 30_000 },
+    { transport: "rejects_on_abort", seconds: undefined, deadline: 30_000 },
+    { transport: "ignores_signal", seconds: 90, deadline: 105_000 },
+    { transport: "rejects_on_abort", seconds: 90, deadline: 105_000 },
+  ])(
+    "settles stalled initiation and recovery deadlines while retaining the original request and never resending ($transport, $seconds seconds)",
+    async ({ transport, seconds, deadline }) => {
+      const { client, request } = fixture({
+        connections: [
+          {
+            ...connection,
+            ...(seconds === undefined
+              ? {}
+              : { create_timeout_seconds: seconds }),
+          },
+        ],
+      });
       const normal = request.getMockImplementation()!;
       const stranded = deferred<PaymentView>();
       let postSignal: AbortSignal | undefined;
@@ -2672,7 +2686,7 @@ describe("customer UAT payments", () => {
           confirm();
         });
         await act(async () => {
-          vi.advanceTimersByTime(29_999);
+          vi.advanceTimersByTime(deadline - 1);
         });
         expect(postSignal!.aborted).toBe(false);
         expect(screen.getByRole("dialog")).toBeInTheDocument();

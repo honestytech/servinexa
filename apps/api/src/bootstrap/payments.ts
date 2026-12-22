@@ -4,7 +4,10 @@ import {
   PaymentService,
   type RegisteredPaymentRoute,
 } from "../application/payment-service.js";
-import type { MakutaConfiguration } from "../config/makuta.js";
+import {
+  DEFAULT_MAKUTA_CREATE_TIMEOUT_SECONDS,
+  type MakutaConfiguration,
+} from "../config/makuta.js";
 import { MakutaProvider } from "../infrastructure/makuta-provider.js";
 import { MerchantPaymentProvider } from "../infrastructure/merchant-payment-provider.js";
 import { PostgresPayments } from "../infrastructure/payment-store.js";
@@ -48,6 +51,13 @@ export function createPayments(
           name: connection.name,
           environment: "uat",
           mode: connection.mode,
+          ...(connection.mode === "servinexa_makuta"
+            ? {
+                create_timeout_seconds:
+                  configuration.makuta_account!.create_timeout_seconds ??
+                  DEFAULT_MAKUTA_CREATE_TIMEOUT_SECONDS,
+              }
+            : {}),
           operators: [...connection.operators],
           currencies: structuredClone(connection.currencies),
           fee_mode: connection.fee_mode ?? "DEDUCT",

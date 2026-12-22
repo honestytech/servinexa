@@ -65,6 +65,7 @@ export interface PaymentConnectionView {
   name: string;
   environment: "uat";
   mode: "servinexa_makuta" | "merchant_api";
+  create_timeout_seconds?: number;
   operators: string[];
   currencies: { code: string; minor_unit_exponent: number }[];
   fee_mode?: PaymentFeeMode;

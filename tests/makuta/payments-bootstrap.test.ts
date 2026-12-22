@@ -182,6 +182,29 @@ describe("native payment approval-window composition", () => {
       }
     },
   );
+  it("exposes the operator creation deadline without changing the existing route authority", async () => {
+    const bindings: string[] = [];
+    for (const seconds of [undefined, 90]) {
+      const config = configuration(100, 100);
+      if (seconds !== undefined)
+        config.makuta_account!.create_timeout_seconds = seconds;
+      const { service } = createPayments(
+        {} as Pool,
+        config,
+        Buffer.alloc(32),
+        () => 110,
+        async () => {},
+      );
+      expect(
+        (await service.status(actor, application)).connections[0]
+          ?.create_timeout_seconds,
+      ).toBe(seconds ?? 60);
+      await service.create(actor, application, connection, input);
+      bindings.push(doubles.store.claim.mock.calls.at(-1)![0].route.binding);
+    }
+    expect(bindings[1]).toBe(bindings[0]);
+  });
+
   it("preserves legacy DEDUCT route authority while fencing an explicit customer-paid policy change", async () => {
     const bindings: string[] = [];
     for (const fee_mode of [undefined, "DEDUCT", "ADD"] as const) {

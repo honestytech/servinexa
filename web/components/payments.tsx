@@ -861,13 +861,16 @@ function PaymentSession({
     setLoading(false);
     setDraft((previous) => previous && { ...previous, frozen: command.body });
     try {
-      const result = await boundedRequest(controller, 30_000, () =>
-        client.request<PaymentView>(
-          paymentPath,
-          command.body,
-          "POST",
-          controller.signal,
-        ),
+      const result = await boundedRequest(
+        controller,
+        ((connection.create_timeout_seconds ?? 15) + 15) * 1000,
+        () =>
+          client.request<PaymentView>(
+            paymentPath,
+            command.body,
+            "POST",
+            controller.signal,
+          ),
       );
       if (current !== generation.current) return;
       setDraft(undefined);
