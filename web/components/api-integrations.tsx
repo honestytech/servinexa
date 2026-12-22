@@ -58,10 +58,13 @@ export default function ApiIntegrations({
   const groupId = useId();
   const [selected, setSelected] = useState("");
   const [search, setSearch] = useState("");
-  const [actionLocked, setActionLocked] = useState(false);
+  const [connectionActive, setConnectionActive] = useState(false);
+  const [mockSaving, setMockSaving] = useState(false);
+  const actionLocked = connectionActive || mockSaving;
   const [requestDirty, setRequestDirty] = useState(false);
   const [openApiDirty, setOpenApiDirty] = useState(false);
   const [connectionDirty, setConnectionDirty] = useState(false);
+  const [mockDirty, setMockDirty] = useState(false);
   const connectionScope = appId + canonicalJson(document.api_connections ?? {});
   const [connectionLookup, setConnectionLookup] = useState<{
     scope: string;
@@ -114,10 +117,18 @@ export default function ApiIntegrations({
       requestDirty ||
         openApiDirty ||
         connectionDirty ||
+        mockDirty ||
         !!credentials.secret ||
         !!credentials.username,
     );
-  }, [requestDirty, openApiDirty, connectionDirty, credentials, onDirtyChange]);
+  }, [
+    requestDirty,
+    openApiDirty,
+    connectionDirty,
+    mockDirty,
+    credentials,
+    onDirtyChange,
+  ]);
   useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
   const [visited, setVisited] = useState(active);
   useEffect(() => {
@@ -152,6 +163,7 @@ export default function ApiIntegrations({
   const unsavedRequest =
     requestDirty ||
     connectionDirty ||
+    mockDirty ||
     !!credentials.secret ||
     !!credentials.username;
   const selectionLocked = actionLocked || unsavedRequest || editingNew;
@@ -356,9 +368,7 @@ export default function ApiIntegrations({
                   })}
                   label={
                     <span className="api-workspace-option-content">
-                      <strong>
-                        {actionNames[item.id]}
-                      </strong>
+                      <strong>{actionNames[item.id]}</strong>
                       <span className="api-workspace-option-meta">
                         {item.execution.kind === "http" && (
                           <span
@@ -484,7 +494,9 @@ export default function ApiIntegrations({
                   appId={appId}
                   environment={environment}
                   onDirtyChange={setRequestDirty}
-                  onActivityChange={setActionLocked}
+                  onActivityChange={setConnectionActive}
+                  onMockDirtyChange={setMockDirty}
+                  onMockActivityChange={setMockSaving}
                 />
               )}
             {capability.execution.kind === "http" && (
@@ -493,7 +505,7 @@ export default function ApiIntegrations({
                   key={digest(document.api_imports?.[key] ?? capability)}
                   document={document}
                   capability={capability}
-                  editable={editable && !actionLocked}
+                  editable={editable && !actionLocked && !mockDirty}
                   onDirtyChange={setRequestDirty}
                   onSave={savedRequest}
                   credentials={credentials}
@@ -542,7 +554,7 @@ export default function ApiIntegrations({
                     onCredentialsCleared={() =>
                       setCredentials({ secret: "", username: "" })
                     }
-                    onActivityChange={setActionLocked}
+                    onActivityChange={setConnectionActive}
                     onConnectionChange={(id) => {
                       if (document.api_connections?.[key] !== id)
                         onChange({
@@ -564,6 +576,7 @@ export default function ApiIntegrations({
         <div className="api-workspace-mocks" hidden={!testOpen || editingNew}>
           {(active || visited) && client && appId && (
             <RuntimePhone
+              key={`${appId}:${environment}:${key}:${digest(capability)}`}
               client={client}
               appId={appId}
               document={document}
@@ -571,6 +584,8 @@ export default function ApiIntegrations({
               variant="settings"
               mockCapabilities={canonicalJson([capability], false)}
               allowRandomMocks={environment === "sandbox"}
+              onDirtyChange={setMockDirty}
+              onActivityChange={setMockSaving}
             />
           )}
         </div>

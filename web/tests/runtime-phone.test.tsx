@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import { readFileSync } from "node:fs";
 import { expect, it, vi } from "vitest";
@@ -18,6 +18,13 @@ import RuntimePhone from "../components/runtime-phone";
 import { PhoneChrome } from "../components/phone-simulator";
 import { render } from "./render";
 import { TransitionEngine } from "@servinexa/runtime";
+import LanguageSwitcher from "../components/language-switcher";
+
+function noSavedMocks(client: ControlClient) {
+  return vi.spyOn(client, "request").mockResolvedValue({
+    items: [], total: 0, offset: 0, limit: 100,
+  });
+}
 
 it.each(["1", "2"])(
   "reviews the submission and accepts only input 1 or 2 (%s)",
@@ -205,6 +212,7 @@ it("configures mock responses using typed fields and blocks invalid values witho
     readFileSync("../demos/service-request.mock.json", "utf8"),
   );
   const client = new ControlClient("fixture-runtime-phone");
+  noSavedMocks(client);
   vi.spyOn(client, "templates").mockResolvedValue({ items: [] });
   const configure = vi
     .spyOn(client, "configureMock")
@@ -272,6 +280,7 @@ it("saves only the selected endpoint mock rather than every document capability"
     readFileSync("../demos/status-inquiry.mock.json", "utf8"),
   ).capabilities[0];
   const client = new ControlClient("fixture-scoped-mocks");
+  noSavedMocks(client);
   vi.spyOn(client, "templates").mockResolvedValue({ items: [] });
   const configure = vi
     .spyOn(client, "configureMock")
@@ -312,6 +321,7 @@ it("regenerates valid Sandbox mock outputs and replaces invalid buffered text wi
     readFileSync("../demos/service-request.mock.json", "utf8"),
   );
   const client = new ControlClient("fixture-runtime-phone");
+  noSavedMocks(client);
   vi.spyOn(client, "templates").mockResolvedValue({ items: [] });
   const configure = vi
     .spyOn(client, "configureMock")
@@ -394,6 +404,7 @@ it("shows the computer's local clock and updates when the minute changes", () =>
 
 it("does not restore an old Runtime session after the working experience changes", async () => {
   const client = new ControlClient("fixture-runtime-phone");
+  noSavedMocks(client);
   vi.spyOn(client, "templates").mockResolvedValue({ items: [] });
   let finish!: (value: SimulationResponse) => void;
   vi.spyOn(client, "simulate").mockReturnValue(
@@ -458,6 +469,7 @@ it("does not restore an old Runtime session after the working experience changes
 
 it("allows dialling before a mock call and cancels pending calls without restoring stale responses", async () => {
   const client = new ControlClient("fixture-runtime-phone");
+  noSavedMocks(client);
   vi.spyOn(client, "templates").mockResolvedValue({ items: [] });
   let finish!: (value: SimulationResponse) => void;
   const simulate = vi.spyOn(client, "simulate").mockReturnValue(
@@ -506,6 +518,7 @@ it("allows dialling before a mock call and cancels pending calls without restori
 
 it("keeps an in-flight phone preview when only the canvas layout changes", async () => {
   const client = new ControlClient("fixture-runtime-phone");
+  noSavedMocks(client);
   vi.spyOn(client, "templates").mockResolvedValue({ items: [] });
   let finish!: (value: SimulationResponse) => void;
   const simulate = vi.spyOn(client, "simulate").mockReturnValue(
@@ -564,4 +577,159 @@ it("keeps an in-flight phone preview when only the canvas layout changes", async
     screen.queryByRole("button", { name: "Start preview" }),
   ).not.toBeInTheDocument();
   expect(simulate).toHaveBeenCalledTimes(1);
+});
+
+it.each(["managed", "http"])("loads the latest exact saved %s mock, not a template or another contract, and preserves local edits across rerenders and language changes", async kind => {
+  const source = JSON.parse(readFileSync("../demos/service-request.mock.json", "utf8"));
+  const capability = {
+    ...source.capabilities[0],
+    ...(kind === "http" ? { execution: {
+      kind: "http", integration_revision: "owned-mock", method: "POST", path: "/submit",
+    } } : {}),
+  };
+  const document: ExperienceDocument = {
+    definition: canonicalJson(source.experience),
+    capabilities: canonicalJson([capability], false),
+    canvas: { positions: {}, names: {} },
+  };
+  const client = new ControlClient("fixture-saved-mocks");
+  const templates = vi.spyOn(client, "templates").mockResolvedValue({
+    items: [{ ...document, name: "Synthetic template", responses: { "demo.submit:1.0": '{"reference":"TEMPLATE-001"}' } }],
+  });
+  const integration = (capability: unknown, reference: string, revision: number) => ({
+    mode: "mock", capability: canonicalJson(capability), response: canonicalJson({ reference }, false), revision,
+  });
+  const request = vi.spyOn(client, "request")
+    .mockResolvedValueOnce({ items: [
+      integration({ ...capability, contract_version: "2.0" }, "WRONG-VERSION", 14),
+      integration({ ...capability, description: "Different contract digest" }, "WRONG-CONTRACT", 13),
+    ], total: 4, offset: 0, limit: 2 })
+    .mockResolvedValueOnce({ items: [
+      integration(capability, "SAVED-012", 12),
+      integration(capability, "OLDER-011", 11),
+    ], total: 4, offset: 2, limit: 2 });
+  const configure = vi.spyOn(client, "configureMock").mockResolvedValue({} as ConnectIntegration);
+  const simulate = vi.spyOn(client, "simulate"), execute = vi.spyOn(client, "execute");
+  const dirty = vi.fn(), activity = vi.fn();
+  const props = { client, appId: "owned-app", editable: true, variant: "settings" as const, onDirtyChange: dirty, onActivityChange: activity };
+  const view = render(<><LanguageSwitcher /><RuntimePhone {...props} document={document} /></>);
+  const field = await screen.findByDisplayValue("SAVED-012");
+  fireEvent.click(screen.getByText("Mock response", { exact: true }));
+  expect(field).toBeVisible();
+  expect(dirty).toHaveBeenLastCalledWith(false);
+  expect(activity).not.toHaveBeenCalledWith(true);
+  expect(request.mock.calls.map(call => call[0])).toEqual([
+    "/connect/apps/owned-app/integrations?mode=mock&limit=100&offset=0",
+    "/connect/apps/owned-app/integrations?mode=mock&limit=100&offset=2",
+  ]);
+  fireEvent.change(field, { target: { value: "LOCAL-EDIT" } });
+  expect(dirty).toHaveBeenLastCalledWith(true);
+  view.rerender(<><LanguageSwitcher /><RuntimePhone {...props} document={{
+    ...document, definition: canonicalJson({ ...source.experience, name: "Working definition rename" }),
+  }} /></>);
+  fireEvent.click(screen.getByLabelText("Français — Passer l’interface en français"));
+  expect(screen.getByDisplayValue("LOCAL-EDIT")).toBeVisible();
+  expect(dirty).toHaveBeenLastCalledWith(true);
+  expect(templates).toHaveBeenCalledOnce();
+  expect(request).toHaveBeenCalledTimes(2);
+  expect(configure).not.toHaveBeenCalled();
+  expect(simulate).not.toHaveBeenCalled();
+  expect(execute).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByLabelText("English — Switch interface to English"));
+  fireEvent.click(screen.getByLabelText("Save mock response", { selector: "button" }));
+  await waitFor(() => expect(dirty).toHaveBeenLastCalledWith(false));
+  expect(configure).toHaveBeenCalledWith(
+    "owned-app", "Mock capability", canonicalJson(capability), '{"reference":"LOCAL-EDIT"}',
+  );
+  expect(simulate).not.toHaveBeenCalled();
+  expect(execute).not.toHaveBeenCalled();
+});
+
+it("fails closed on mock loading errors, retries, and preserves edits and the saved baseline after a failed explicit save", async () => {
+  const source = JSON.parse(readFileSync("../demos/service-request.mock.json", "utf8"));
+  const client = new ControlClient("fixture-failed-mocks");
+  vi.spyOn(client, "templates").mockResolvedValue({
+    items: [{
+      name: "Synthetic template", definition: canonicalJson(source.experience),
+      capabilities: canonicalJson(source.capabilities, false), canvas: { positions: {}, names: {} },
+      responses: { "demo.submit:1.0": '{"reference":"STALE-TEMPLATE"}' },
+    }],
+  });
+  const request = vi.spyOn(client, "request").mockRejectedValueOnce(new Error("Fixture load failed"))
+    .mockResolvedValue({ items: [{
+      mode: "mock", capability: canonicalJson(source.capabilities[0]), response: '{"reference":"CURRENT-SAVED"}',
+    }], total: 1, offset: 0, limit: 100 });
+  const configure = vi.spyOn(client, "configureMock").mockRejectedValueOnce(new Error("Fixture mock save failed"));
+  const dirty = vi.fn();
+  render(<RuntimePhone client={client} appId="owned-app" editable variant="settings" onDirtyChange={dirty} document={{
+    definition: canonicalJson(source.experience), capabilities: canonicalJson(source.capabilities, false),
+    canvas: { positions: {}, names: {} },
+  }} />);
+  fireEvent.click(screen.getByText("Mock response", { exact: true }));
+  const field = screen.getByLabelText("Mock output demo.submit: reference");
+  const save = screen.getByLabelText("Save mock response", { selector: "button" });
+  expect(field).toBeDisabled();
+  expect(save).toBeDisabled();
+  expect(await screen.findByRole("alert")).toHaveTextContent("Saved mock responses could not be loaded.");
+  expect(field).toBeDisabled();
+  expect(save).toBeDisabled();
+  expect(screen.queryByDisplayValue("STALE-TEMPLATE")).toBeNull();
+  fireEvent.click(screen.getByLabelText("Retry loading mock responses", { selector: "button" }));
+  await screen.findByDisplayValue("CURRENT-SAVED");
+  expect(field).toBeEnabled();
+  expect(request).toHaveBeenCalledTimes(2);
+  expect(configure).not.toHaveBeenCalled();
+  fireEvent.change(field, { target: { value: "UNSAVED-AFTER-FAILURE" } });
+  fireEvent.click(save);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Fixture mock save failed");
+  expect(field).toHaveValue("UNSAVED-AFTER-FAILURE");
+  expect(dirty).toHaveBeenLastCalledWith(true);
+  fireEvent.click(screen.getByLabelText("Discard mock changes", { selector: "button" }));
+  expect(screen.getByDisplayValue("CURRENT-SAVED")).toBeInTheDocument();
+  expect(dirty).toHaveBeenLastCalledWith(false);
+  expect(configure).toHaveBeenCalledOnce();
+});
+
+it("fails closed when the bounded mock history cannot establish an exact saved response", async () => {
+  const source = JSON.parse(readFileSync("../demos/service-request.mock.json", "utf8"));
+  const client = new ControlClient("fixture-bounded-mocks");
+  vi.spyOn(client, "templates").mockResolvedValue({ items: [] });
+  const request = vi.spyOn(client, "request").mockResolvedValue({
+    items: Array.from({ length: 100 }, () => ({
+      mode: "mock", capability: canonicalJson({ ...source.capabilities[0], contract_version: "2.0" }),
+      response: '{"reference":"OTHER-VERSION"}',
+    })), total: 2001, limit: 100,
+  });
+  render(<RuntimePhone client={client} appId="owned-app" editable variant="settings" document={{
+    definition: canonicalJson(source.experience), capabilities: canonicalJson(source.capabilities, false),
+    canvas: { positions: {}, names: {} },
+  }} />);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Saved mock responses could not be loaded.");
+  expect(request).toHaveBeenCalledTimes(20);
+  fireEvent.click(screen.getByText("Mock response", { exact: true }));
+  expect(screen.getByLabelText("Save mock response", { selector: "button" })).toBeDisabled();
+});
+
+it("aborts old mock reads and ignores their late results after a confirmed app replacement", async () => {
+  const source = JSON.parse(readFileSync("../demos/service-request.mock.json", "utf8"));
+  const document: ExperienceDocument = {
+    definition: canonicalJson(source.experience), capabilities: canonicalJson(source.capabilities, false),
+    canvas: { positions: {}, names: {} },
+  };
+  const client = new ControlClient("fixture-stale-mocks");
+  vi.spyOn(client, "templates").mockResolvedValue({ items: [] });
+  let finish!: (value: unknown) => void;
+  const response = (reference: string) => ({ items: [{
+    mode: "mock", capability: canonicalJson(source.capabilities[0]), response: canonicalJson({ reference }, false),
+  }], total: 1, offset: 0, limit: 100 });
+  const request = vi.spyOn(client, "request")
+    .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
+    .mockResolvedValueOnce(response("NEW-APP"));
+  const view = render(<RuntimePhone client={client} appId="old-app" editable variant="settings" document={document} />);
+  view.rerender(<RuntimePhone client={client} appId="new-app" editable variant="settings" document={document} />);
+  await screen.findByDisplayValue("NEW-APP");
+  expect(request.mock.calls[0]![3]?.aborted).toBe(true);
+  await act(async () => finish(response("OLD-APP")));
+  expect(screen.getByDisplayValue("NEW-APP")).toBeInTheDocument();
+  expect(screen.queryByDisplayValue("OLD-APP")).toBeNull();
 });

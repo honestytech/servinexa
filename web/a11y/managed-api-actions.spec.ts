@@ -2,9 +2,11 @@ import { readFileSync } from "node:fs";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import type {
+  ConnectIntegration,
   ExperienceDocument,
   ManagedConnectionChange,
   ManagedConnectionSettings,
+  StudioTemplate,
 } from "@servinexa/contracts";
 import { controlApiPathname, controlApiRoute } from "../e2e/control-paths";
 
@@ -35,9 +37,13 @@ async function open(
     conflict?: boolean;
     saves?: ManagedConnectionChange[];
     unconfigured?: boolean;
+    document?: ExperienceDocument;
+    mocks?: ConnectIntegration[];
+    templates?: StudioTemplate[];
   } = {},
 ) {
   const writes: string[] = [];
+  let mocks = [...(options.mocks ?? [])];
   let configuration: ManagedConnectionSettings = {
     name: "Synthetic API",
     base_url: "https://provider.test",
@@ -106,7 +112,33 @@ async function open(
             ]
           : [],
       };
-    } else if (path === "/platform/me")
+    } else if (path === `/connect/apps/${app.id}/integrations`) {
+      if (route.request().method() === "POST") {
+        const body = route.request().postDataJSON() as ConnectIntegration;
+        if (body.mode !== "mock")
+          return route.fulfill({
+            status: 422,
+            json: { error: "SYNTHETIC_MOCK_ONLY" },
+          });
+        const saved: ConnectIntegration = {
+          ...body,
+          id: "c".repeat(32),
+          revision: Math.max(0, ...mocks.map((item) => item.revision)) + 1,
+          approved: false,
+          execution_enabled: false,
+        };
+        mocks = [saved, ...mocks];
+        return route.fulfill({ status: 201, json: saved });
+      }
+      if (url.searchParams.get("mode") !== "mock")
+        return route.fulfill({
+          status: 422,
+          json: { error: "SYNTHETIC_MOCK_ONLY" },
+        });
+      response = pageOf(mocks);
+    } else if (path === "/studio/templates")
+      response = { items: options.templates ?? [] };
+    else if (path === "/platform/me")
       response = { role, actor_id: "synthetic-user", tenant_id: app.tenant_id };
     else if (path === "/platform/onboarding")
       response = {
@@ -129,7 +161,7 @@ async function open(
     else if (path.endsWith("/versions"))
       response = pageOf([
         {
-          ...document,
+          ...(options.document ?? document),
           id: "synthetic-version",
           version: 1,
           published_at: 1700000000,
@@ -169,6 +201,106 @@ async function open(
   return writes;
 }
 
+test("loads saved mock responses on reopen and guards unsaved mock selection without execution", async ({
+  page,
+}) => {
+  const { canonicalJson, parseCapability, parseJson } = await import("@servinexa/contracts");
+  const source = JSON.parse(
+    readFileSync("../demos/service-request.mock.json", "utf8"),
+  );
+  const capability = source.capabilities[0];
+  const other = parseCapability((parseJson(document.capabilities) as unknown[])[0]);
+  const authored: ExperienceDocument = {
+    definition: canonicalJson(source.experience),
+    capabilities: canonicalJson([capability, other], false),
+    canvas: { positions: {}, names: {} },
+  };
+  const writes = await open(page, "admin", {
+    document: authored,
+    templates: [
+      {
+        ...authored,
+        name: "Synthetic built-in template",
+        responses: { "demo.submit:1.0": '{"reference":"STALE-TEMPLATE"}' },
+      },
+    ],
+    mocks: [
+      {
+        id: "b".repeat(32),
+        revision: 3,
+        name: "Synthetic saved mock",
+        mode: "mock",
+        capability: canonicalJson(capability),
+        response: '{"reference":"CURRENT-SAVED"}',
+        configuration: "{}",
+        approved: false,
+        execution_enabled: false,
+      },
+    ],
+  });
+  const selected = page.getByRole("radio", {
+    name: "Select API Demo submit · Version 1.0",
+    exact: true,
+  });
+  const alternative = page.getByRole("radio", {
+    name: `Select API Rent tenant leases · Version ${other.contract_version}`,
+    exact: true,
+  });
+  const field = page.getByLabel("Mock output demo.submit: reference", {
+    exact: true,
+  });
+  const showMocks = async () => {
+    await page
+      .getByLabel("Technical details for Action ID: Demo submit", {
+        exact: true,
+      })
+      .click();
+    await page
+      .getByRole("button", { name: "Mock response settings", exact: true })
+      .click();
+    await page.getByText("Mock response", { exact: true }).click();
+  };
+  await expect(selected).toBeChecked();
+  await expect(alternative).toBeEnabled();
+  await showMocks();
+  await expect(field).toHaveValue("CURRENT-SAVED");
+  await field.fill("UNSAVED-MOCK");
+  await expect(alternative).toBeDisabled();
+  await expect(
+    page.getByRole("button", { name: "Add API", exact: true }),
+  ).toBeDisabled();
+  await expect(selected).toBeChecked();
+  await page
+    .getByRole("button", { name: "Hide mock response settings", exact: true })
+    .click();
+  await expect(field).toBeHidden();
+  await page
+    .getByRole("button", { name: "Mock response settings", exact: true })
+    .click();
+  await expect(field).toHaveValue("UNSAVED-MOCK");
+  expect(writes).toEqual([]);
+  await page
+    .getByRole("button", { name: "Discard mock changes", exact: true })
+    .click();
+  await expect(field).toHaveValue("CURRENT-SAVED");
+  await expect(alternative).toBeEnabled();
+  await alternative.click();
+  await selected.click();
+  await showMocks();
+  await expect(field).toHaveValue("CURRENT-SAVED");
+  await field.fill("EXPLICITLY-SAVED");
+  await page
+    .getByRole("button", { name: "Save mock response", exact: true })
+    .click();
+  await expect(alternative).toBeEnabled();
+  expect(writes).toEqual([`/connect/apps/${app.id}/integrations`]);
+  await alternative.click();
+  await selected.click();
+  await showMocks();
+  await expect(field).toHaveValue("EXPLICITLY-SAVED");
+  expect(writes).toEqual([`/connect/apps/${app.id}/integrations`]);
+});
+
 test("saves a pending managed revision with redacted credentials and guarded navigation without execution", async ({
   page,
 }) => {
@@ -206,7 +338,9 @@ test("saves a pending managed revision with redacted credentials and guarded nav
     .fill("invitation_code");
   await details.getByText("Advanced field mappings", { exact: true }).click();
   await expect(
-    details.getByLabel("Mapped value — Query field mappings, row 1", { exact: true }),
+    details.getByLabel("Mapped value — Query field mappings, row 1", {
+      exact: true,
+    }),
   ).toBeHidden();
   await expect(
     page.getByRole("button", { name: "Add API", exact: true }),
@@ -307,27 +441,40 @@ test("blocks native multiline clipboard paste into Basic credentials without cha
       await paste(field, `synthetic${separator}clipboard-credential`);
       await expect(secret).toHaveValue("owned-password-01");
       await expect(username).toHaveValue("owned-username-01");
-      await expect(details.getByText(
-        "Multiline credential paste or drop blocked. These fields cannot preserve CR/LF; the existing value is unchanged.",
-        { exact: true },
-      )).toBeVisible();
+      await expect(
+        details.getByText(
+          "Multiline credential paste or drop blocked. These fields cannot preserve CR/LF; the existing value is unchanged.",
+          { exact: true },
+        ),
+      ).toBeVisible();
     }
   }
   expect(writes).toEqual([]);
-  await page.getByRole("button", {
-    name: "Français — Passer l’interface en français",
+  await page
+    .getByRole("button", {
+      name: "Français — Passer l’interface en français",
+      exact: true,
+    })
+    .click();
+  const frenchDetails = page.getByRole("region", {
+    name: "Détails de l’action gérée",
+  });
+  const frenchSecret = frenchDetails.getByLabel("Secret de remplacement", {
     exact: true,
-  }).click();
-  const frenchDetails = page.getByRole("region", { name: "Détails de l’action gérée" });
-  const frenchSecret = frenchDetails.getByLabel("Secret de remplacement", { exact: true });
-  const frenchUsername = frenchDetails.getByLabel("Nom d’utilisateur de remplacement", { exact: true });
+  });
+  const frenchUsername = frenchDetails.getByLabel(
+    "Nom d’utilisateur de remplacement",
+    { exact: true },
+  );
   await paste(frenchSecret, "synthetic\r\nclipboard-credential");
   await expect(frenchSecret).toHaveValue("owned-password-01");
   await expect(frenchUsername).toHaveValue("owned-username-01");
-  await expect(frenchDetails.getByText(
-    "Collage ou dépôt d’identifiants multilignes bloqué. Ces champs ne peuvent pas conserver CR/LF ; la valeur existante reste inchangée.",
-    { exact: true },
-  )).toBeVisible();
+  await expect(
+    frenchDetails.getByText(
+      "Collage ou dépôt d’identifiants multilignes bloqué. Ces champs ne peuvent pas conserver CR/LF ; la valeur existante reste inchangée.",
+      { exact: true },
+    ),
+  ).toBeVisible();
   await paste(frenchSecret, "single-line-password");
   await paste(frenchUsername, "single-line-username");
   await expect(frenchSecret).toHaveValue("single-line-password");

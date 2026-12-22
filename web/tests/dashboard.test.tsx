@@ -100,7 +100,7 @@ function managedWorkspace() {
   };
   vi.spyOn(workspace.control, "managedConnection").mockResolvedValue(view);
   const save = vi.spyOn(workspace.control, "saveManagedConnection").mockResolvedValue(view);
-  return { fetchMock, scoped, save, view };
+  return { fetchMock, scoped, save, view, workspace };
 }
 function replacementAction(kind: "load" | "restore" | "reload") {
   navigate(kind === "reload" ? "Menu Studio" : "Versions / Audit");
@@ -109,6 +109,50 @@ function replacementAction(kind: "load" | "restore" | "reload") {
 }
 
 describe("authenticated dashboard workflows", () => {
+  it.each(["load", "restore", "reload"] as const)("protects unsaved managed mocks before %s and resets them only after confirmed document replacement", async kind => {
+    const test = managedWorkspace();
+    vi.spyOn(test.workspace.control, "templates").mockResolvedValue({ items: [] });
+    vi.spyOn(test.workspace.control, "request").mockResolvedValue({ items: [], total: 0, offset: 0, limit: 100 });
+    const configure = vi.spyOn(test.workspace.control, "configureMock");
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const openMocks = async () => {
+      fireEvent.click(screen.getByLabelText("Technical details for Action ID: Rent tenant leases"));
+      fireEvent.click(screen.getByLabelText("Mock response settings", { selector: "button" }));
+      const field = screen.getByLabelText("Mock output rent.tenant.leases: next_cursor");
+      await waitFor(() => expect(field).toBeEnabled());
+      fireEvent.click(screen.getByText("Mock response", { exact: true }));
+      return field;
+    };
+    try {
+      render(<Dashboard />);
+      await signIn();
+      navigate("Connections");
+      await screen.findByDisplayValue("Synthetic API");
+      const field = await openMocks();
+      fireEvent.change(field, { target: { value: "owned-unsaved-cursor" } });
+      fireEvent.click(replacementAction(kind));
+      expect(confirm).toHaveBeenCalledOnce();
+      navigate("Connections");
+      expect(field).toBeVisible();
+      expect(field).toHaveValue("owned-unsaved-cursor");
+      confirm.mockReturnValue(true);
+      fireEvent.click(replacementAction(kind));
+      if (kind === "load") await screen.findByText("Draft loaded locally. The published menu has not changed.");
+      else if (kind === "restore") await screen.findByText(/Version 6 restored into your local draft/);
+      else await screen.findByText("Published menu reloaded.");
+      expect(confirm).toHaveBeenCalledTimes(2);
+      navigate("Connections");
+      await screen.findByDisplayValue("Synthetic API");
+      expect(await openMocks()).toHaveValue("");
+      expect(field).not.toBeInTheDocument();
+      expect(configure).not.toHaveBeenCalled();
+      expect(test.save).not.toHaveBeenCalled();
+      expect(mutations(test.fetchMock)).toHaveLength(0);
+    } finally {
+      test.scoped.mockRestore();
+      confirm.mockRestore();
+    }
+  });
   it.each(["load", "restore", "reload"] as const)("protects connection edits and credentials before %s, then resets them only after confirmed replacement", async kind => {
     const test = managedWorkspace();
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);

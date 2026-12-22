@@ -59,6 +59,16 @@ specification updates until the same recorded test is inspected.
    Inspect its recorded test ID; use
    **Check this test without sending again** for unresolved outcomes.
    Simulation mock responses are available in this view without provider calls.
+   Mock editors load the latest saved response for the exact action contract,
+   using a built-in template only when no matching saved response exists.
+   Failed or incomplete reads block editing and saving until retried. Reads are
+   bounded to 20 pages of 100 newest-first mock records; exceeding that bound
+   fails closed rather than replacing an unverified saved response.
+   Unsaved mock fields, including invalid buffered values, block action switching,
+   adding APIs and HTTP contract changes. Save or **Discard mock changes** to
+   continue; hiding settings and changing interface language retain edits.
+   Loading a draft, restoring history or reloading the live flow requires
+   confirmation before discarding mock edits, and is blocked during mock saves.
 4. Choose **Connect on a node** to open **Menu Studio**. Add or select an
    **API action** node and choose its **API capability** in the node editor.
    Review input and output variable mappings and success/failure routes on that

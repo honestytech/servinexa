@@ -88,6 +88,8 @@ export default function ManagedApiAction({
   environment,
   onDirtyChange,
   onActivityChange,
+  onMockDirtyChange,
+  onMockActivityChange,
 }: {
   document: ExperienceDocument;
   capability: CapabilityVersion;
@@ -98,6 +100,8 @@ export default function ManagedApiAction({
   environment?: "sandbox" | "production";
   onDirtyChange?: (dirty: boolean) => void;
   onActivityChange?: (pending: boolean) => void;
+  onMockDirtyChange?: (dirty: boolean) => void;
+  onMockActivityChange?: (pending: boolean) => void;
 }) {
   const { t } = useLocale();
   const [mocksOpen, setMocksOpen] = useState(false);
@@ -190,6 +194,8 @@ export default function ManagedApiAction({
                   variant="settings"
                   mockCapabilities={canonicalJson([capability], false)}
                   allowRandomMocks={environment === "sandbox"}
+                  onDirtyChange={onMockDirtyChange}
+                  onActivityChange={onMockActivityChange}
                 />
               </div>
             )}

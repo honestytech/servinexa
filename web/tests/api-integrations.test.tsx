@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { act, fireEvent, screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import type { ControlClient } from "@servinexa/api-client";
 import {
@@ -378,7 +378,7 @@ it("preserves HTTP editing and OpenAPI updates in a mixed app without altering m
 it("opens existing mock settings only on demand and resets them when app/environment scope changes without executing providers", () => {
   const templates = vi.fn(async () => ({ items: [] }));
   const configureMock = vi.fn();
-  const request = vi.fn();
+  const request = vi.fn(async () => ({ items: [], total: 0, offset: 0, limit: 100 }));
   const client = {
     managedConnection: vi.fn(async () => ({
       configuration: null,
@@ -425,7 +425,10 @@ it("opens existing mock settings only on demand and resets them when app/environ
     screen.queryByRole("button", { name: "Save mock response" }),
   ).toBeNull();
   expect(configureMock).not.toHaveBeenCalled();
-  expect(request).not.toHaveBeenCalled();
+  expect(request).toHaveBeenCalledWith(
+    `/connect/apps/${"a".repeat(32)}/integrations?mode=mock&limit=100&offset=0`,
+    undefined, "GET", expect.any(AbortSignal),
+  );
 });
 
 it("keeps unsaved managed mock fields mounted while their settings are hidden without saving or executing", async () => {
@@ -434,6 +437,7 @@ it("keeps unsaved managed mock fields mounted while their settings are hidden wi
   const configureMock = vi.fn(), execute = vi.fn(), change = vi.fn();
   const client = {
     templates,
+    request: vi.fn(async () => ({ items: [], total: 0, offset: 0, limit: 100 })),
     configureMock,
     execute,
     managedConnection: vi.fn(async () => ({
@@ -476,6 +480,93 @@ it("keeps unsaved managed mock fields mounted while their settings are hidden wi
   expect(configureMock).not.toHaveBeenCalled();
   expect(execute).not.toHaveBeenCalled();
   expect(change).not.toHaveBeenCalled();
+});
+
+it.each(["managed", "http"])("protects unsaved %s mocks from action switching, Add API and contract edits until explicitly saved", async kind => {
+  const source = JSON.parse(readFileSync("../demos/service-request.mock.json", "utf8"));
+  const fixture = mixed();
+  const capability = kind === "managed" ? source.capabilities[0] : fixture.capability;
+  const other = kind === "managed" ? fixture.capability : source.capabilities[0];
+  let finishSave!: (value: object) => void;
+  const configureMock = vi.fn(() => new Promise(resolve => { finishSave = resolve; }));
+  const dirty = vi.fn(), activity = vi.fn(), change = vi.fn(), execute = vi.fn();
+  const client = {
+    templates: vi.fn(async () => ({ items: [] })),
+    request: vi.fn(async () => ({ items: [], total: 0, offset: 0, limit: 100 })),
+    configureMock, execute,
+    sandboxHttpPolicy: vi.fn(async () => ({ enabled: false, self_service: false, origins: [], egress: [] })),
+    managedConnection: vi.fn(async () => ({
+      configuration: null, active_configuration: null,
+      credentials: { secret: false, username: false },
+      editable: true, revision: 0, history: [],
+    })),
+  } as unknown as ControlClient;
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  render(<ApiIntegrations document={{
+    ...fixture.document,
+    definition: canonicalJson(source.experience),
+    capabilities: canonicalJson([capability, other], false),
+  }} editable active client={client} appId="owned-app" environment="sandbox"
+    onChange={change} onDirtyChange={dirty} onActivityChange={activity} />);
+  if (kind === "managed") {
+    fireEvent.click(screen.getByText("Technical details", { exact: true }));
+    fireEvent.click(screen.getByLabelText("Mock response settings", { selector: "button" }));
+  } else {
+    fireEvent.click(screen.getByLabelText("Send", { selector: "button" }));
+  }
+  await act(async () => {});
+  fireEvent.click(screen.getByText("Mock response", { exact: true }));
+  const label = `Mock output ${capability.id}: ${kind === "managed" ? "reference" : "message"}`;
+  let field = screen.getByLabelText(label);
+  const target = screen.getByRole("radio", { name: `Select API ${integrationLabel(other.id.replaceAll(".", "_"))} · Version ${other.contract_version}` });
+  expect(target).toBeEnabled();
+  fireEvent.change(field, { target: { value: "x".repeat(200) } });
+  expect(dirty).toHaveBeenLastCalledWith(true);
+  expect(target).toBeDisabled();
+  expect(screen.getByLabelText("Save mock response", { selector: "button" })).toBeDisabled();
+  fireEvent.click(screen.getByLabelText("Discard mock changes", { selector: "button" }));
+  expect(dirty).toHaveBeenLastCalledWith(false);
+  expect(target).toBeEnabled();
+  field = screen.getByLabelText(label);
+  expect(field).toHaveValue("");
+  fireEvent.change(field, { target: { value: "UNSAVED-MOCK" } });
+  expect(dirty).toHaveBeenLastCalledWith(true);
+  expect(target).toBeDisabled();
+  expect(screen.getByLabelText("Add API", { selector: "button" })).toBeDisabled();
+  fireEvent.click(target);
+  expect(field).toHaveValue("UNSAVED-MOCK");
+  expect(field).toBeVisible();
+  if (kind === "http") {
+    expect(screen.getByLabelText("Save request", { selector: "button" })).toBeDisabled();
+    expect(screen.getByLabelText("Update API specification", { selector: "button" })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText(`Mock output ${capability.id}: next_node`), { target: { value: "0" } });
+  }
+  const connectionName = kind === "managed" ? screen.getByLabelText("Connection name") as HTMLInputElement : null;
+  const originalName = connectionName?.value;
+  if (connectionName) fireEvent.change(connectionName, { target: { value: "Unsaved connection" } });
+  expect(configureMock).not.toHaveBeenCalled();
+  expect(change).not.toHaveBeenCalled();
+  expect(execute).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByLabelText("Save mock response", { selector: "button" }));
+  await waitFor(() => expect(configureMock).toHaveBeenCalledOnce());
+  expect(activity).toHaveBeenLastCalledWith(true);
+  expect(target).toBeDisabled();
+  await act(async () => finishSave({}));
+  expect(activity).toHaveBeenLastCalledWith(false);
+  if (connectionName) {
+    expect(dirty).toHaveBeenLastCalledWith(true);
+    expect(target).toBeDisabled();
+    fireEvent.click(screen.getByLabelText("Discard changes and reload", { selector: "button" }));
+    await waitFor(() => expect(screen.getByLabelText("Connection name")).toHaveValue(originalName));
+  }
+  await waitFor(() => expect(dirty).toHaveBeenLastCalledWith(false));
+  expect(target).toBeEnabled();
+  expect(screen.getByLabelText("Add API", { selector: "button" })).toBeEnabled();
+  expect(change).not.toHaveBeenCalled();
+  expect(execute).not.toHaveBeenCalled();
+  fireEvent.click(target);
+  expect(target).toBeChecked();
+  confirm.mockRestore();
 });
 
 it("localizes managed controls and permission explanations without translating authored contracts", () => {

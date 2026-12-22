@@ -47,7 +47,7 @@ function fixture(enabled = true, selfService = false) {
     templates: vi.fn(async () => ({ items: [] })),
     request: vi.fn(async (path: string) =>
       path.includes("/integrations")
-        ? { items: [] as ConnectIntegration[] }
+        ? { items: [] as ConnectIntegration[], total: 0, offset: 0, limit: 100 }
         : Promise.reject(new Error("Unexpected request")),
     ),
     sandboxHttpPolicy: vi.fn(async () => ({
@@ -280,7 +280,7 @@ it("recovers from a loading failure and selects the saved connection without dis
   } as ConnectIntegration;
   client.request
     .mockRejectedValueOnce(new Error("Unavailable"))
-    .mockResolvedValue({ items: [saved] });
+    .mockResolvedValue({ items: [saved], total: 1, offset: 0, limit: 100 });
   render(
     <ApiConnectionSettings
       client={api}
@@ -717,6 +717,7 @@ it.each([false, true, "wrong contract"] as const)(
       api_connections: { [key]: "a".repeat(32) },
     };
     client.request.mockResolvedValue({
+      total: exists ? 1 : 0, offset: 0, limit: 100,
       items: exists
         ? [
             {
@@ -775,7 +776,7 @@ it("resolves only the unique referenced IDs in one bounded request", async () =>
   const { api, client } = fixture();
   const first = "a".repeat(32),
     second = "b".repeat(32);
-  client.request.mockResolvedValue({ items: [] });
+  client.request.mockResolvedValue({ items: [], total: 0, offset: 0, limit: 100 });
   expect(
     await readStudioConnections(api, "destination-app", [first, second, first]),
   ).toEqual([]);
@@ -807,7 +808,7 @@ it.each(["pending", "failed"])(
       api_connections: { [key]: "a".repeat(32) },
     };
     client.request.mockImplementation(async (path) => {
-      if (!path.includes("/resolve?")) return { items: [] };
+      if (!path.includes("/resolve?")) return { items: [], total: 0, offset: 0, limit: 100 };
       if (state === "failed") throw new Error("Connection unavailable");
       return new Promise(() => {});
     });
@@ -896,7 +897,7 @@ it("edits an explicitly selected connection as a new record and restores that se
     }),
   } as ConnectIntegration;
   const other = { ...original, id: "b".repeat(32), name: "Other" };
-  client.request.mockResolvedValue({ items: [other, original] });
+  client.request.mockResolvedValue({ items: [other, original], total: 2, offset: 0, limit: 100 });
   client.configureHttp.mockImplementationOnce(
     async (_app, name, capability, configuration) => ({
       ...original,
@@ -944,7 +945,7 @@ it("edits an explicitly selected connection as a new record and restores that se
     "https://provider.test/v2",
   );
   view.unmount();
-  client.request.mockResolvedValue({ items: [original, other, replacement] });
+  client.request.mockResolvedValue({ items: [original, other, replacement], total: 3, offset: 0, limit: 100 });
   render(
     <ApiConnectionSettings
       client={api}

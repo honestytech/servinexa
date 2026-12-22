@@ -1,4 +1,10 @@
 export const flowSettingsFrench: Record<string, string> = {
+  "Loading saved mock responses…":
+    "Chargement des réponses simulées enregistrées…",
+  "Saved mock responses could not be loaded. Retry before editing or saving.":
+    "Impossible de charger les réponses simulées enregistrées. Réessayez avant de modifier ou d’enregistrer.",
+  "Retry loading mock responses": "Recharger les réponses simulées",
+  "Discard mock changes": "Abandonner les modifications de simulation",
   Params: "Paramètres",
   "Format JSON": "Mettre en forme le JSON",
   "Format XML": "Mettre en forme le XML",
