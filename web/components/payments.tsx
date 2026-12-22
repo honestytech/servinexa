@@ -609,7 +609,7 @@ function PaymentSession({
     if (!requestId || busy || !recorded) return;
     noticeRequest.current = requestId;
     focusAdd.current = !!document
-      .getElementById(`${id}-reference`)
+      .getElementById(`${id}-amount`)
       ?.closest("form")
       ?.contains(document.activeElement);
     setDraft((previous) =>
@@ -658,10 +658,8 @@ function PaymentSession({
   ]);
 
   useEffect(() => {
-    if (draft && !draft.frozen)
-      document
-        .getElementById(`${id}-${draft.testCase ? "amount" : "reference"}`)
-        ?.focus();
+    if (draft && !draft.frozen && !draft.testCase)
+      document.getElementById(`${id}-reference`)?.focus();
     else if (!draft && focusAdd.current) {
       focusAdd.current = false;
       const restoreFocus = () => {
@@ -1148,7 +1146,12 @@ function PaymentSession({
                   <Select
                     id={`${id}-workbook-case`}
                     value={selectedCase}
-                    disabled={!canCall || busy || !!draft || !!confirmation}
+                    disabled={
+                      !canCall ||
+                      busy ||
+                      !!confirmation ||
+                      (!!draft && (!draft.testCase || !!draft.frozen))
+                    }
                     onChange={(event) => {
                       const chosen = makutaDevCases.find(
                         (item) => item[0] === event.target.value,
@@ -1156,7 +1159,7 @@ function PaymentSession({
                       if (
                         !canCall ||
                         busy ||
-                        draft ||
+                        (draft && (!draft.testCase || draft.frozen)) ||
                         confirmation ||
                         !chosen ||
                         !connection.operators.includes(
@@ -1172,10 +1175,11 @@ function PaymentSession({
                         testCase: chosen[0],
                         reference: `MAKUTA-${chosen[0]}-${requestId}`,
                         reason: `MAKUTA DEV ${chosen[0]}: ${chosen[1]}`,
-                        amount: "",
-                        phone: "",
-                        email: "",
-                        currency: connection.currencies[0]!.code,
+                        amount: draft?.amount ?? "",
+                        phone: draft?.phone ?? "",
+                        email: draft?.email ?? "",
+                        currency:
+                          draft?.currency ?? connection.currencies[0]!.code,
                         operator: makutaCaseOperator(chosen[0]),
                       });
                     }}

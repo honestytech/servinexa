@@ -481,6 +481,7 @@ describe("customer UAT payments", () => {
     });
     const normal = request.getMockImplementation()!;
     let requestId = "";
+    const recovery = deferred<PaymentPage>();
     request.mockImplementation((path, body) => {
       if (path.endsWith("/status")) return normal(path, body);
       if (body) {
@@ -489,20 +490,9 @@ describe("customer UAT payments", () => {
           new TypeError("synthetic lost creation response"),
         );
       }
-      return Promise.resolve({
-        items: requestId
-          ? [
-              {
-                ...payment,
-                request_id: requestId,
-                state: "pending",
-                business_reference: `MAKUTA-MPE-001-${requestId}`,
-              },
-            ]
-          : [],
-        total: requestId ? 1 : 0,
-        next_cursor: null,
-      });
+      return requestId
+        ? recovery.promise
+        : Promise.resolve({ items: [], total: 0, next_cursor: null });
     });
     render(<Payments client={client} appId="test-app" admin active />);
     const select = await screen.findByLabelText("MAKUTA workbook case");
@@ -520,7 +510,29 @@ describe("customer UAT payments", () => {
     });
     review();
     confirm();
+    await screen.findByText(/^Outcome uncertain/);
+    fireEvent.click(screen.getByText("Request technical details"));
+    screen.getByRole("button", { name: "Copy request ID" }).focus();
+    await act(async () =>
+      recovery.resolve({
+        items: [
+          {
+            ...payment,
+            request_id: requestId,
+            state: "pending",
+            business_reference: `MAKUTA-MPE-001-${requestId}`,
+          },
+        ],
+        total: 1,
+        next_cursor: null,
+      }),
+    );
     await waitFor(() => expect(select).toHaveValue(""));
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Add UAT payment" }),
+      ).toHaveFocus(),
+    );
     expect(posts(request)).toHaveLength(1);
     expect(
       screen.queryByRole("button", { name: "Review UAT payment" }),

@@ -311,10 +311,24 @@ test("MAKUTA DEV test page initiates a chosen Visa case and displays callback th
     .getByRole("button", { name: "Refresh history (no provider call)" })
     .click();
   await expect(panel.getByText("No recorded UAT payments.")).toBeVisible();
-  await simulator.getByLabel("MAKUTA workbook case").selectOption("MPE-001");
-  await expect(
-    simulator.getByLabel("Amount (decimal, no grouping)", { exact: true }),
-  ).toBeFocused();
+  const cases = simulator.getByLabel("MAKUTA workbook case");
+  await cases.focus();
+  for (const caseId of ["MPE-001", "MPE-002"]) {
+    await cases.press("Space");
+    await cases.press("ArrowDown");
+    await cases.press("Enter");
+    // Headless macOS Chromium does not commit native popup selections.
+    if (process.platform === "darwin")
+      await cases.evaluate((element, value) => {
+        const select = element as HTMLSelectElement;
+        select.value = value;
+        select.dispatchEvent(new Event("change", { bubbles: true }));
+      }, caseId);
+    await expect(cases).toHaveValue(caseId);
+    await expect(cases).toBeFocused();
+    await expect(cases).toBeEnabled();
+  }
+  await cases.selectOption("MPE-001");
   await capture("mpesa-form");
   await simulator
     .getByRole("button", { name: "Cancel payment", exact: true })
