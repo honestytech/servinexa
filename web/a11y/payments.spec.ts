@@ -212,7 +212,7 @@ async function open(
     .getByRole("button", { name: "Applications & Actions", exact: true })
     .click();
   const panel = page.getByRole("region", {
-    name: /^(Payments · UAT \/ test only|Paiements · UAT \/ test uniquement)$/,
+    name: /^(Test a payment|Tester un paiement)$/,
   });
   if (environment === "sandbox" && !options.holdFirstStatus)
     await expect(
@@ -297,7 +297,7 @@ test("MAKUTA DEV test page initiates a chosen Visa case and displays callback th
     if (directory) {
       await panel
         .getByRole("heading", {
-          name: "Payments · UAT / test only",
+          name: "Test a payment",
           exact: true,
         })
         .click();
@@ -311,7 +311,7 @@ test("MAKUTA DEV test page initiates a chosen Visa case and displays callback th
     .getByRole("button", { name: "Refresh history (no provider call)" })
     .click();
   await expect(panel.getByText("No recorded UAT payments.")).toBeVisible();
-  const cases = simulator.getByLabel("MAKUTA workbook case");
+  const cases = simulator.getByLabel("Test scenario");
   await cases.focus();
   for (const caseId of ["MPE-001", "MPE-002"]) {
     await cases.press("Space");
@@ -333,7 +333,7 @@ test("MAKUTA DEV test page initiates a chosen Visa case and displays callback th
   await simulator
     .getByRole("button", { name: "Cancel payment", exact: true })
     .click();
-  await simulator.getByLabel("MAKUTA workbook case").selectOption("VISA-2.1");
+  await simulator.getByLabel("Test scenario").selectOption("VISA-2.1");
   await expect(page.locator(".phone")).toHaveCount(0);
   await expect(
     simulator.getByLabel("Test phone number (not a card number / PAN or PIN)", {
@@ -356,6 +356,33 @@ test("MAKUTA DEV test page initiates a chosen Visa case and displays callback th
   await simulator
     .getByLabel("Amount (decimal, no grouping)", { exact: true })
     .fill("12.50");
+  const amountBounds = await simulator
+    .getByLabel("Amount (decimal, no grouping)", { exact: true })
+    .boundingBox();
+  const currencyBounds = await simulator
+    .getByLabel("Currency", { exact: true })
+    .boundingBox();
+  expect(amountBounds).not.toBeNull();
+  expect(currencyBounds).not.toBeNull();
+  expect(Math.abs(amountBounds!.y - currencyBounds!.y)).toBeLessThan(2);
+  expect(currencyBounds!.x).toBeGreaterThanOrEqual(
+    amountBounds!.x + amountBounds!.width,
+  );
+  const formBounds = await simulator.locator("form").boundingBox();
+  expect(formBounds).not.toBeNull();
+  expect(formBounds!.height).toBeLessThan(page.viewportSize()!.height);
+  await expect(
+    simulator.getByText("Workbook expectation:", { exact: false }),
+  ).not.toBeVisible();
+  await simulator
+    .getByText("Request technical details", { exact: true })
+    .click();
+  await expect(
+    simulator.getByText("Workbook expectation:", { exact: false }),
+  ).toBeVisible();
+  await simulator
+    .getByText("Request technical details", { exact: true })
+    .click();
   await capture("visa-form");
   await simulator.getByRole("button", { name: "Review UAT payment" }).click();
   expect(creates).toBe(0);
@@ -1610,7 +1637,7 @@ for (const removed of [false, true]) {
     await cancel.click();
     await expect(cancel).toHaveCount(0);
     await expect(
-      panel.getByRole("heading", { name: "Paiements · UAT / test uniquement" }),
+      panel.getByRole("heading", { name: "Tester un paiement" }),
     ).toBeFocused();
     expect(posts).toBe(1);
   });

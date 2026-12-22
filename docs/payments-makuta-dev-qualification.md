@@ -104,7 +104,7 @@ browser or a local backend to make testing easier.
 ### Initiating and observing a DEV case
 
 In an existing, authorized Sandbox workspace, open **Applications & Actions >
-API actions > Payments**. The **MAKUTA DEV test** form is shown directly, without
+API actions > Payments**. The **Test a payment** card is shown directly, without
 a phone frame, launch toggle or preparation step. This is the
 dedicated real-request test app, **not** Menu Studio's mock-only workflow simulator.
 It reuses the authenticated, app-scoped UAT payment service, approvals, confirmation,
@@ -113,7 +113,7 @@ It does not register a new tenant application or approve a connection automatica
 
 1. Select the approved native MAKUTA connection, then a workbook case.
    All 17 cases are available in the catalog; methods absent from the selected
-   connection are disabled. Expectations are under **Scenario guidance**;
+   connection are disabled. Expectations are under **Request technical details**;
    N/A annotations stay visible, not automatically
    treated as exclusions or passes. Case titles retain the supplied English
    workbook wording. Guidance and N/A explanations support English and French;
@@ -128,7 +128,7 @@ It does not register a new tenant application or approve a connection automatica
    or force a success/failure; use its approved operator/issuer test fixtures.
    Wrong PIN, wallet cancellation, limits and 3DS challenges happen outside Servinexa.
 4. For Visa, open the validated hosted checkout link and complete any issuer
-   authentication there. The simulator never asks for card details or a wallet PIN.
+   authentication there. The form never asks for card details or a wallet PIN.
 5. Watch the payment history below the form. **Unverified callback hint received** is
    separate from the payment result and does not establish its sender. Actual
    MAKUTA delivery needs provider-side delivery evidence. Arrival alone cannot
@@ -139,14 +139,14 @@ It does not register a new tenant application or approve a connection automatica
 The visible payment page refreshes recorded history every ten seconds under the
 existing twelve-cycle limit. It also watches for late callback hints on terminal
 payments in the displayed page and rotates exact-request reads for tracked
-payments outside that page. Once paused, **Refresh history (no provider call)**
+payments outside that page. Once paused, **Refresh**
 continues that rotation. History refresh never resends creation or makes a provider
 verification request; server-side verification/recovery remains independent.
 Missing callbacks, polling expiry and unknown results do not imply failure.
 
 Local tests exercise initiation for every catalog entry with manually supplied
 contacts, plus callback-before-result and result-before-callback display.
-The browser regression exercises the phone UI on desktop/mobile with intercepted
+The browser regression exercises the compact form on desktop/mobile with intercepted
 synthetic API responses; it never contacts MAKUTA or an issuer.
 No live application, protected configuration or deployed endpoint was changed.
 

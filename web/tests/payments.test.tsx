@@ -377,7 +377,7 @@ describe("customer UAT payments", () => {
         name: "Français — Passer l’interface en français",
       }),
     );
-    const select = screen.getByLabelText("Cas de test MAKUTA");
+    const select = screen.getByLabelText("Scénario de test");
     for (const [caseId, guidance, annotation] of [
       ["MPE-003", /Saisissez un PIN uniquement/, null],
       [
@@ -398,7 +398,7 @@ describe("customer UAT payments", () => {
       ],
     ] as const) {
       fireEvent.change(select, { target: { value: caseId } });
-      fireEvent.click(screen.getByText("Conseils du scénario"));
+      fireEvent.click(screen.getByText("Détails techniques de la demande"));
       expect(screen.getByText(guidance)).toBeVisible();
       if (annotation) expect(screen.getByText(annotation)).toBeVisible();
       if (caseId === "MPE-003")
@@ -428,7 +428,7 @@ describe("customer UAT payments", () => {
       });
       render(<Payments client={client} appId="test-app" admin active />);
       await screen.findByRole("heading", { name: "MAKUTA DEV test" });
-      fireEvent.change(screen.getByLabelText("MAKUTA workbook case"), {
+      fireEvent.change(screen.getByLabelText("Test scenario"), {
         target: { value: caseId },
       });
       expect(
@@ -495,7 +495,7 @@ describe("customer UAT payments", () => {
         : Promise.resolve({ items: [], total: 0, next_cursor: null });
     });
     render(<Payments client={client} appId="test-app" admin active />);
-    const select = await screen.findByLabelText("MAKUTA workbook case");
+    const select = await screen.findByLabelText("Test scenario");
     fireEvent.change(select, { target: { value: "MPE-001" } });
     fireEvent.change(
       screen.getByLabelText(
@@ -552,7 +552,7 @@ describe("customer UAT payments", () => {
     );
     await screen.findByRole("heading", { name: "MAKUTA DEV test" });
     expect(screen.getByRole("option", { name: /MPE-001/ })).toBeDisabled();
-    fireEvent.change(screen.getByLabelText("MAKUTA workbook case"), {
+    fireEvent.change(screen.getByLabelText("Test scenario"), {
       target: { value: "VISA-2.1" },
     });
     expect(
@@ -738,7 +738,7 @@ describe("customer UAT payments", () => {
         );
       } else
         expect(
-          screen.getByRole("heading", { name: "Payments · UAT / test only" }),
+          screen.getByRole("heading", { name: "Test a payment" }),
         ).toHaveFocus();
       expect(posts(request)).toHaveLength(1);
     },
@@ -1957,7 +1957,11 @@ describe("customer UAT payments", () => {
       }),
     ).toBeNull();
     expect(
-      within(record).getByText("90071992547409.93 USD · TEST_MOBILE"),
+      within(record).getByText(
+        (_text, element) =>
+          element?.tagName === "P" &&
+          element.textContent === "90071992547409.93 USD · TEST_MOBILE",
+      ),
     ).toBeVisible();
     expect(within(record).getByRole("link")).toHaveAttribute(
       "rel",
@@ -3280,7 +3284,7 @@ describe("customer UAT payments", () => {
     ).toBeVisible();
     fireEvent.click(screen.getByRole("tab", { name: "Channels & testing" }));
     expect(
-      screen.queryByRole("heading", { name: "Payments · UAT / test only" }),
+      screen.queryByRole("heading", { name: "Test a payment" }),
     ).toBeNull();
     fireEvent.click(screen.getByRole("tab", { name: "API actions" }));
     fireEvent.click(
