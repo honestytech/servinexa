@@ -88,6 +88,21 @@ engine. Provider-owned scenarios in the table remain open until actually run.
 
 ## Interactive DEV payment test app
 
+### Real MAKUTA execution must use GCP
+
+MAKUTA accepts signed requests only from the approved GCP server. Real DEV
+payments must therefore use that backend, where the existing native adapter
+signs the requests with protected server-side credentials. A local backend or
+public callback tunnel does not bypass this provider-origin restriction.
+
+Local tests validate Servinexa with synthetic responses; they are not MAKUTA
+qualification. A local UI may use an explicitly authorized GCP API configuration,
+but provider requests and verification must still originate from GCP, and MAKUTA
+must reach the configured callback endpoint there. Never copy signing keys to the
+browser or a local backend to make testing easier.
+
+### Initiating and observing a DEV case
+
 In an existing, authorized Sandbox workspace, open **Applications & Actions >
 API actions > Payments**, then **Open DEV payment simulator**. This is the
 dedicated real-request test app, **not** Menu Studio's mock-only workflow simulator.
