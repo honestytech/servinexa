@@ -96,6 +96,9 @@ and approvals.
 For example, add `"create_timeout_seconds": 90` inside the existing
 `makuta_account` object. The connection status advertises the effective deadline
 to Studio, which waits an additional 15 seconds for the API response. The
+selected connection status is refreshed before each confirmed creation so open
+tabs pick up operator changes; a failed refresh preserves the draft
+and blocks dispatch until settings can be loaded again. The
 canonical Nginx control-API locations and Next.js API proxies allow 150 seconds,
 covering the maximum supported deadline; upgrading existing Nginx configuration
 requires a separately qualified config test and reload. Timeout changes preserve
