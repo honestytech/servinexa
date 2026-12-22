@@ -73,6 +73,7 @@ async function open(
     approvedAt?: number;
     holdFirstStatus?: boolean;
     feeMode?: PaymentFeeMode;
+    singleConnection?: boolean;
   } = {},
 ) {
   const writes: string[] = [];
@@ -169,7 +170,7 @@ async function open(
             mode: "merchant_api",
             operators: ["Merchant_Authored_Route", "DRC_VISA_CNP"],
           },
-        ],
+        ].filter((_item, index) => !options.singleConnection || index === 0),
       };
     } else if (path.endsWith("/payments"))
       response = {
@@ -255,7 +256,14 @@ test("MAKUTA DEV test page initiates a chosen Visa case and displays callback th
   page,
 }) => {
   await page.clock.install();
-  const { panel } = await open(page);
+  const { panel } = await open(
+    page,
+    "admin",
+    "sandbox",
+    {},
+    connection.expires_at,
+    { singleConnection: true },
+  );
   let creates = 0;
   let recorded: PaymentView | undefined;
   await page.route(
@@ -307,10 +315,19 @@ test("MAKUTA DEV test page initiates a chosen Visa case and displays callback th
       });
     }
   };
+  const historyToggle = panel.getByText("History", { exact: true });
+  const historyDisclosure = historyToggle.locator("..").locator("..");
+  if (
+    !(await historyDisclosure.evaluate(
+      (element) => (element as HTMLDetailsElement).open,
+    ))
+  )
+    await historyToggle.click();
   await panel
     .getByRole("button", { name: "Refresh history (no provider call)" })
     .click();
-  await expect(panel.getByText("No recorded UAT payments.")).toBeVisible();
+  await expect(panel.getByText("No recorded UAT payments.")).toBeAttached();
+  await expect(historyDisclosure).not.toHaveAttribute("open", "");
   const cases = simulator.getByLabel("Test scenario");
   await cases.focus();
   for (const caseId of ["MPE-001", "MPE-002"]) {
@@ -328,6 +345,33 @@ test("MAKUTA DEV test page initiates a chosen Visa case and displays callback th
     await expect(cases).toBeFocused();
     await expect(cases).toBeEnabled();
   }
+  await cases.selectOption("MPE-001");
+  await expect(
+    simulator.getByLabel("UAT payment connection", { exact: true }),
+  ).not.toBeVisible();
+  const optionalEmail = simulator.getByLabel(
+    "Test email (required for card checkout)",
+    { exact: true },
+  );
+  await expect(optionalEmail).not.toBeVisible();
+  await simulator
+    .getByLabel("Amount (decimal, no grouping)", { exact: true })
+    .fill("1.00");
+  await simulator
+    .getByLabel("Test phone number (not a card number / PAN or PIN)", {
+      exact: true,
+    })
+    .fill("+15555550123");
+  await simulator.getByText("Details", { exact: true }).click();
+  await optionalEmail.fill("invalid");
+  await simulator.getByText("Details", { exact: true }).click();
+  await simulator.getByRole("button", { name: "Review UAT payment" }).click();
+  await expect(optionalEmail).toBeVisible();
+  await expect(optionalEmail).toBeFocused();
+  expect(creates).toBe(0);
+  await optionalEmail.fill("");
+  await simulator.getByText("Details", { exact: true }).click();
+  await cases.selectOption("MPE-002");
   await cases.selectOption("MPE-001");
   await capture("mpesa-form");
   await simulator
@@ -371,18 +415,17 @@ test("MAKUTA DEV test page initiates a chosen Visa case and displays callback th
   const formBounds = await simulator.locator("form").boundingBox();
   expect(formBounds).not.toBeNull();
   expect(formBounds!.height).toBeLessThan(page.viewportSize()!.height);
+  const panelBounds = await panel.boundingBox();
+  expect(panelBounds).not.toBeNull();
+  expect(panelBounds!.height).toBeLessThan(page.viewportSize()!.height);
   await expect(
     simulator.getByText("Workbook expectation:", { exact: false }),
   ).not.toBeVisible();
-  await simulator
-    .getByText("Request technical details", { exact: true })
-    .click();
+  await simulator.getByText("Details", { exact: true }).click();
   await expect(
     simulator.getByText("Workbook expectation:", { exact: false }),
   ).toBeVisible();
-  await simulator
-    .getByText("Request technical details", { exact: true })
-    .click();
+  await simulator.getByText("Details", { exact: true }).click();
   await capture("visa-form");
   await simulator.getByRole("button", { name: "Review UAT payment" }).click();
   expect(creates).toBe(0);
@@ -508,6 +551,7 @@ test("lost creation responses recover beyond the first history page by exact req
     .getByRole("dialog")
     .getByRole("button", { name: "Confirm UAT payment", exact: true })
     .click();
+  await panel.getByText("History", { exact: true }).click();
   await expect(
     panel.getByText("No recorded UAT payments.", { exact: true }),
   ).toBeVisible();
@@ -668,6 +712,7 @@ for (const recovery of ["empty", "offline"] as const) {
         exact: true,
       }),
     ).toBeFocused();
+    await panel.getByText("Détails", { exact: true }).click();
     await expect(
       panel.getByRole("combobox", {
         name: "Connexion de paiement UAT",

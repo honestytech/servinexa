@@ -398,7 +398,7 @@ describe("customer UAT payments", () => {
       ],
     ] as const) {
       fireEvent.change(select, { target: { value: caseId } });
-      fireEvent.click(screen.getByText("Détails techniques de la demande"));
+      fireEvent.click(screen.getByText("Détails", { exact: true }));
       expect(screen.getByText(guidance)).toBeVisible();
       if (annotation) expect(screen.getByText(annotation)).toBeVisible();
       if (caseId === "MPE-003")
@@ -511,7 +511,7 @@ describe("customer UAT payments", () => {
     review();
     confirm();
     await screen.findByText(/^Outcome uncertain/);
-    fireEvent.click(screen.getByText("Request technical details"));
+    fireEvent.click(screen.getByText("Details", { exact: true }));
     screen.getByRole("button", { name: "Copy request ID" }).focus();
     await act(async () =>
       recovery.resolve({
@@ -916,6 +916,7 @@ describe("customer UAT payments", () => {
       </>,
     );
     await screen.findByText(/no manual status check is needed/);
+    fireEvent.click(screen.getByText("Details", { exact: true }));
     fireEvent.click(screen.getByText("How results update"));
     expect(
       screen.getByText(/merchant APIs may use daily read-only checks/),
@@ -2044,6 +2045,7 @@ describe("customer UAT payments", () => {
     expect(
       within(record).getByText("Servinexa’s own MAKUTA account"),
     ).toBeVisible();
+    fireEvent.click(screen.getByText("Details", { exact: true }));
     fireEvent.click(screen.getByText("Connection technical details"));
     expect(
       screen.getByText(
@@ -2396,7 +2398,7 @@ describe("customer UAT payments", () => {
     );
     await add("1.23");
     historyRequest.value = screen
-      .getByText("Request technical details")
+      .getByText("Details", { exact: true })
       .closest("details")!
       .querySelector("code")!.textContent!;
     await act(async () => {
@@ -3276,6 +3278,7 @@ describe("customer UAT payments", () => {
       </>,
     );
     await add("1,23");
+    fireEvent.click(screen.getByText("Details", { exact: true }));
     fireEvent.click(screen.getByText("Connection technical details"));
     expect(
       screen.getByText(

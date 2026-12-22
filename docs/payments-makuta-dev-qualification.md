@@ -111,17 +111,19 @@ It reuses the authenticated, app-scoped UAT payment service, approvals, confirma
 durable request/business-reference fences and automatic verification.
 It does not register a new tenant application or approve a connection automatically.
 
-1. Select the approved native MAKUTA connection, then a workbook case.
+1. Select a workbook case. A single approved connection is under **Details**;
+   when several connections are approved, choose one above the scenario.
    All 17 cases are available in the catalog; methods absent from the selected
-   connection are disabled. Expectations are under **Request technical details**;
+   connection are disabled. Expectations are under **Details**;
    N/A annotations stay visible, not automatically
    treated as exclusions or passes. Case titles retain the supplied English
    workbook wording. Guidance and N/A explanations support English and French;
    literal provider messages, protocol fields and case IDs remain unchanged.
-2. Selecting a case opens its form. Enter the phone, email and exact
+2. Selecting a case opens its form. Enter the phone and exact
    amount manually; no contact or amount is prefilled. The app generates a
-   case-tagged business reference and reason, available under request technical
-   details rather than requiring extra inputs. Confirm the configured currency and
+   case-tagged business reference and reason, available under **Details**
+   rather than requiring extra inputs. Email stays visible when required for Visa;
+   optional email is under **Details**. Confirm the configured currency and
    fee policy. Never change references to bypass an unresolved payment.
 3. Review and explicitly confirm the UAT request. Only this confirmation initiates
    payment. Case selection does not send an undocumented scenario flag to MAKUTA
@@ -129,7 +131,8 @@ It does not register a new tenant application or approve a connection automatica
    Wrong PIN, wallet cancellation, limits and 3DS challenges happen outside Servinexa.
 4. For Visa, open the validated hosted checkout link and complete any issuer
    authentication there. The form never asks for card details or a wallet PIN.
-5. Watch the payment history below the form. **Unverified callback hint received** is
+5. Watch **History** below the form. Empty history is collapsed; recorded results
+   open automatically. **Unverified callback hint received** is
    separate from the payment result and does not establish its sender. Actual
    MAKUTA delivery needs provider-side delivery evidence. Arrival alone cannot
    turn pending into paid/failed: the worker independently verifies MAKUTA's
