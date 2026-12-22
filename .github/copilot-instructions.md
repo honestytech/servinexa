@@ -8,20 +8,36 @@ documents record historical scope, not today's deployment status.
 ## Contribution scope
 
 Only GitHub user `cmbuyamba` is exempt from the UI-only contribution policy.
-All other contributors, administrators and bots are limited to presentation-only
-CSS and static raster images. Preserve functionality, accessibility, permissions,
-network behavior and the approved brand assets.
+All other contributors, administrators and bots may change all Studio and Admin
+UI components, pages, styling and UI interactions, but never backend or
+infrastructure. Preserve business rules, API contracts, authorization, payment
+behavior, accessibility and the approved brand assets.
 
-The enforced allowlist is `web/app/styles/**/*.css`, `web/app/globals.css`,
-`web/app/studio/studio.css`, `web/public/servinexa-widget.css`,
-`admin-web/{app,components}/**/*.module.css`, and raster images
+The enforced allowlist is `.tsx`, `.jsx` and `.css` under
+`{web,admin-web}/{app,components}/`, UI component `.test.tsx` files under
+`{web,admin-web}/tests/`, `web/public/servinexa-widget.{css,js}`, and raster images
 (`png`, `jpg`, `jpeg`, `webp`, `gif`, `avif`) under `web/public/images/`.
-Files must be regular, non-executable files; renames must stay inside the
-allowlist. Other contributors may not change JSX/TSX, JavaScript/TypeScript,
-SVG masters, APIs, business logic, authentication, payments, schemas, data,
-dependencies, tests, configuration, CI, policy or deployment. Frontend directories
-are not automatically presentation-only: components contain behavior and policy.
-The owner must author any broader change separately.
+API/server directories and `.server.tsx` modules are excluded. Files must be
+regular, non-executable files; renames must stay inside the allowlist. Backend,
+infra, auth/data libraries, contracts, provider integrations, payments, migrations,
+dependencies, configuration, CI, policy and deployment are owner-only. The owner
+must author any backend or infrastructure change separately.
+
+Allowed component files may contain existing effects, permission checks or API
+calls. The automated path check does not prove that edits inside them are
+UI-only. Required owner review must reject changes to business/auth/payment
+logic, network contracts or server behavior, including moving such changes into
+a component to evade the path guard. Never treat a green scope check as semantic
+approval.
+
+Frontend rendering lives in `web/` and `admin-web/`; authoritative backend
+behavior stays in `apps/api/` and protected packages. Frontends use only the public
+`@servinexa/api-client` and `@servinexa/contracts` interfaces, not server source
+imports. `pnpm ui:boundaries`, included in required CI, rejects backend/infra
+imports, undeclared server dependencies, computed module loading, server actions
+and private environment access throughout UI source. Designer PRs cannot modify
+the checker, API client, contracts or frontend auth/data libraries to bypass this
+separation. Server authorization remains mandatory regardless of UI state.
 
 Out-of-scope PRs targeting `main` are automatically closed. An unverifiable scope
 fails closed. Allowed UI PRs still require normal CI and `cmbuyamba` approval.

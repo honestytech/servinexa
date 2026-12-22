@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   enforceUiScope,
-  isPresentationPath,
+  isUiPath,
   scopeViolations,
 } from "../../scripts/ui-contribution-policy.ts";
 
@@ -18,18 +18,27 @@ const css = "web/app/styles/features/login.css";
 const tree = [{ path: css, mode: "100644", type: "blob" }];
 
 describe("UI-only contribution policy", () => {
-  it("allows explicit presentation paths, not entire frontend directories", () => {
+  it("allows all UI components and pages, not backend or infrastructure paths", () => {
     for (const path of [
       css,
       "web/public/images/new-banner.png",
       "admin-web/components/whatsapp-review.module.css",
+      "web/components/dashboard.tsx",
+      "admin-web/components/credit-management.tsx",
+      "web/app/studio/page.tsx",
+      "admin-web/app/platform/page.tsx",
+      "web/tests/dashboard.test.tsx",
+      "web/public/servinexa-widget.js",
     ]) {
-      expect(isPresentationPath(path), path).toBe(true);
+      expect(isUiPath(path), path).toBe(true);
     }
     for (const path of [
-      "web/components/dashboard.tsx",
       "web/lib/operator-auth.ts",
+      "admin-web/lib/operator-api.ts",
       "web/app/api/route.ts",
+      "web/app/api/hidden.tsx",
+      "admin-web/app/server/invoke.tsx",
+      "web/components/session.server.tsx",
       "apps/api/src/app.ts",
       "packages/runtime/src/index.ts",
       "package.json",
@@ -37,11 +46,10 @@ describe("UI-only contribution policy", () => {
       ".github/workflows/ui-scope.yml",
       ".github/CODEOWNERS",
       "Dockerfile",
-      "web/public/servinexa-widget.js",
       "web/public/brand/servinexa-logo.svg",
       "web/app/styles/../api/server.css",
     ]) {
-      expect(isPresentationPath(path), path).toBe(false);
+      expect(isUiPath(path), path).toBe(false);
     }
   });
 
@@ -82,6 +90,8 @@ describe("UI-only contribution policy", () => {
 
   it.each([
     ["designer", css, true],
+    ["designer", "web/components/dashboard.tsx", true],
+    ["designer", "admin-web/components/credit-management.tsx", true],
     ["designer", "apps/api/src/app.ts", false],
     ["another-admin", "package.json", false],
     ["dependabot[bot]", "pnpm-lock.yaml", false],
@@ -98,9 +108,13 @@ describe("UI-only contribution policy", () => {
         mutations.push({ path, method, body });
         return {} as T;
       }
-      if (path.endsWith("/files?per_page=100"))
+      if (path.includes("/files?per_page=100"))
         return [{ filename, status: "modified" }] as T;
-      if (path.includes("/git/trees/")) return { truncated: false, tree } as T;
+      if (path.includes("/git/trees/"))
+        return {
+          truncated: false,
+          tree: [{ path: filename, mode: "100644", type: "blob" }],
+        } as T;
       return current as T;
     };
     expect(await enforceUiScope(123, request)).toBe(allowed);
@@ -129,7 +143,7 @@ describe("UI-only contribution policy", () => {
     ): Promise<T> => {
       if (method === "PATCH") closed.push(body);
       if (method !== "GET") return {} as T;
-      if (path.endsWith("/files?per_page=100"))
+      if (path.includes("/files?per_page=100"))
         return [{ filename: "package.json", status: "modified" }] as T;
       if (path.includes("/git/trees/")) return { truncated: false, tree } as T;
       reads++;
@@ -150,7 +164,7 @@ describe("UI-only contribution policy", () => {
           mutations.push(method);
           return {} as T;
         }
-        if (path.endsWith("/files?per_page=100"))
+        if (path.includes("/files?per_page=100"))
           return (
             incomplete === "files"
               ? []
@@ -163,4 +177,29 @@ describe("UI-only contribution policy", () => {
       expect(mutations).not.toContain("PATCH");
     },
   );
+
+  it("reviews component redesigns spanning multiple file-list pages", async () => {
+    const files = Array.from({ length: 101 }, (_, index) => ({
+      filename: `web/components/ui-${index}.tsx`,
+      status: "modified",
+    }));
+    const request = async <T>(path: string, method = "GET"): Promise<T> => {
+      if (method !== "GET") return {} as T;
+      if (path.includes("/files?per_page=100&page=1"))
+        return files.slice(0, 100) as T;
+      if (path.includes("/files?per_page=100&page=2"))
+        return files.slice(100) as T;
+      if (path.includes("/git/trees/"))
+        return {
+          truncated: false,
+          tree: files.map((file) => ({
+            path: file.filename,
+            mode: "100644",
+            type: "blob",
+          })),
+        } as T;
+      return { ...pr, changed_files: files.length } as T;
+    };
+    expect(await enforceUiScope(123, request)).toBe(true);
+  });
 });

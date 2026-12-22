@@ -3,7 +3,7 @@ import { pathToFileURL } from "node:url";
 export const policyOwner = "cmbuyamba";
 export const policyContext = "UI-only contribution scope";
 const repository = "honestytech/servinexa";
-const maximumFiles = 100;
+const maximumFiles = 3000;
 
 interface PullRequest {
   number: number;
@@ -28,18 +28,23 @@ interface TreeEntry {
 
 type Request = <T>(path: string, method?: string, body?: unknown) => Promise<T>;
 
-export function isPresentationPath(path: string): boolean {
+export function isUiPath(path: string): boolean {
   if (path.split("/").some((part) => !part || part === "." || part === "..")) {
     return false;
   }
+  if (
+    /^(?:web|admin-web)\/app\/(?:.*\/)?(?:api|server)(?:\/|$)/.test(path) ||
+    path.endsWith(".server.tsx")
+  ) {
+    return false;
+  }
   return (
-    /^web\/app\/styles\/.+\.css$/.test(path) ||
+    /^(?:web|admin-web)\/(?:app|components)\/.+\.(?:tsx|jsx|css)$/.test(path) ||
+    /^(?:web|admin-web)\/tests\/.+\.test\.tsx$/.test(path) ||
     [
-      "web/app/globals.css",
-      "web/app/studio/studio.css",
       "web/public/servinexa-widget.css",
+      "web/public/servinexa-widget.js",
     ].includes(path) ||
-    /^admin-web\/(?:app|components)\/.+\.module\.css$/.test(path) ||
     /^web\/public\/images\/.+\.(?:png|jpe?g|webp|gif|avif)$/.test(path)
   );
 }
@@ -51,11 +56,10 @@ export function scopeViolations(
   const entries = new Map(tree.map((entry) => [entry.path, entry]));
   return files.flatMap((file) => {
     if (
-      !isPresentationPath(file.filename) ||
+      !isUiPath(file.filename) ||
       !["added", "modified", "removed", "renamed"].includes(file.status) ||
       (file.status === "renamed" &&
-        (!file.previous_filename ||
-          !isPresentationPath(file.previous_filename)))
+        (!file.previous_filename || !isUiPath(file.previous_filename)))
     ) {
       return [file.filename];
     }
@@ -92,19 +96,22 @@ export async function enforceUiScope(
   const statusPath = `${prefix}/statuses/${pr.head.sha}`;
   const status = (state: string, description: string) =>
     request(statusPath, "POST", { state, context: policyContext, description });
-  await status(
-    "pending",
-    "Checking the owner exception and presentation-only scope",
-  );
+  await status("pending", "Checking the owner exception and UI-only scope");
   try {
     let violations: string[] = [];
     if (pr.user.login.toLowerCase() !== policyOwner) {
       if (pr.changed_files > maximumFiles) {
-        violations = ["PR exceeds the 100-file presentation review limit"];
+        violations = ["PR exceeds GitHub's 3000-file inspection limit"];
       } else {
-        const files = await request<ChangedFile[]>(
-          `${prPath}/files?per_page=100`,
-        );
+        const files: ChangedFile[] = [];
+        for (let page = 1; files.length < pr.changed_files; page++) {
+          const batch = await request<ChangedFile[]>(
+            `${prPath}/files?per_page=100&page=${page}`,
+          );
+          if (!batch.length || batch.length > 100)
+            throw new Error("Incomplete PR file list");
+          files.push(...batch);
+        }
         if (files.length !== pr.changed_files)
           throw new Error("Incomplete PR file list");
         const headRepository = pr.head.repo?.full_name;
@@ -125,17 +132,14 @@ export async function enforceUiScope(
     if (snapshot(current) !== snapshot(pr))
       throw new Error("PR changed during scope review");
     if (violations.length) {
-      await status(
-        "failure",
-        "Rejected: changes exceed presentation-only scope",
-      );
+      await status("failure", "Rejected: changes exceed UI-only scope");
       if (pr.state === "open") {
         const paths = violations
           .slice(0, 20)
           .map((path) => `    ${JSON.stringify(path)}`)
           .join("\n");
         await request(`${prefix}/issues/${number}/comments`, "POST", {
-          body: `This PR is rejected by the UI-only contribution policy.\n\nOnly @${policyOwner} is exempt. Other contributors may change approved CSS and static raster images only; React/TypeScript, behavior, APIs, authentication, payments, data, dependencies, CI and deployment are owner-only. Symlinks and executable files are not allowed.\n\nOut-of-scope changes:\n\n${paths}\n\nSubmit a new presentation-only PR. The owner must author any broader changes separately.`,
+          body: `This PR is rejected by the UI-only contribution policy.\n\nOnly @${policyOwner} is exempt. Other contributors may change Studio/Admin UI components, pages, styles, UI component tests and approved static images. Backend, infrastructure, auth/data libraries, contracts, payments, dependencies, CI and deployment are owner-only. Symlinks and executable files are not allowed.\n\nOut-of-scope changes:\n\n${paths}\n\nSubmit a new UI-only PR. The owner must author any backend or infrastructure changes separately.`,
         });
         const latest = await request<PullRequest>(prPath);
         if (snapshot(latest) !== snapshot(pr))
@@ -148,7 +152,7 @@ export async function enforceUiScope(
       "success",
       pr.user.login.toLowerCase() === policyOwner
         ? "Repository owner is exempt from the UI-only scope restriction"
-        : "Presentation-only paths; owner approval and normal CI are still required",
+        : "UI paths only; owner review must verify no backend or infrastructure changes",
     );
     return true;
   } catch (error) {
