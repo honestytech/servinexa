@@ -59,6 +59,24 @@ specification updates until the same recorded test is inspected.
    Inspect its recorded test ID; use
    **Check this test without sending again** for unresolved outcomes.
    Simulation mock responses are available in this view without provider calls.
+   Mock editors load the latest saved response for the exact action contract,
+   using a built-in template only when no matching saved response exists.
+   Failed reads block editing and saving until retried. An indexed lookup uses
+   the app and exact contract digest, without scanning unrelated mock history.
+   Multi-action views use at most four concurrent lookups; cancellation or a
+   failed lookup stops further queued reads without returning partial results.
+   HTTP mock settings load only after explicit **Send**; a clean panel can be
+   hidden and reopened without reloading. Closing is blocked while mock edits
+   or a mock save are pending, keeping Save and Discard reachable.
+   Unsaved mock fields, including invalid buffered values, block action switching,
+   adding APIs and HTTP contract changes. Save or **Discard mock changes** to
+   continue; hiding settings and changing interface language retain edits.
+   JSON examples must be applied with **Use example** or cleared before saving;
+   unapplied text never silently saves the previous response. Selected-action
+   mock settings remain available before the action is connected to a flow node.
+   Loading a draft, restoring history or reloading the live flow requires
+   confirmation before discarding mock edits, and is blocked during mock saves.
+   Canvas undo/redo is blocked while API edits or saves are pending.
 4. Choose **Connect on a node** to open **Menu Studio**. Add or select an
    **API action** node and choose its **API capability** in the node editor.
    Review input and output variable mappings and success/failure routes on that

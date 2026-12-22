@@ -21,6 +21,7 @@ const identity = {
 };
 const control = {
   options: {
+    validationKey: new Uint8Array(32).fill(1),
     identity: {
       development: false,
       verify: async (token: unknown) => {

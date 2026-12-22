@@ -145,7 +145,7 @@ export interface ConnectIntegration {
   id: string;
   revision: number;
   name: string;
-  mode: "mock" | "http";
+  mode: "mock" | "http" | "managed";
   capability: string;
   response: string;
   configuration: string;

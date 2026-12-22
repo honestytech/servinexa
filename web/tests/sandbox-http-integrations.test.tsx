@@ -121,6 +121,9 @@ describe("scoped Sandbox API test controls", () => {
     fireEvent.change(await screen.findByLabelText("Saved HTTP integration"), {
       target: { value: "a".repeat(32) },
     });
+    expect(client.request).toHaveBeenCalledWith(
+      "/connect/apps/owned-app/integrations?mode=http",
+    );
     const send = await screen.findByRole("button", {
       name: "Send real Sandbox test",
     });

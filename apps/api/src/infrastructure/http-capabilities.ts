@@ -7,7 +7,6 @@ import {
   parseJson,
   PythonFloat,
   serializeFlatXml,
-  xmlName,
   signResult,
   validatePayload,
   validateValue,
@@ -24,12 +23,15 @@ import {
 import {
   ConnectorClient,
   ConnectorError,
+  httpPathSlot as pathSlot,
   parseConnector,
   pointer,
   safeMethods,
   scalarText,
   secretReferences,
+  validateHttpPathParameters,
   validateParameters,
+  validateXmlTransport,
   type Connector,
 } from "../application/connectors.js";
 import {
@@ -38,6 +40,7 @@ import {
   type HttpExecutor,
 } from "../application/execution.js";
 import { ExecutionRejected } from "../application/authorization.js";
+import { validateProtectedHttpHeaderOwnership } from "../application/protected-http-headers.js";
 import {
   assertPrivateTransport,
   ApprovedCustomerNetwork,
@@ -159,7 +162,6 @@ type Integration = Omit<Required<HttpIntegration>, "request_proof"> & {
   generic_operation: boolean;
   request_proof?: HttpRequestProof;
 };
-const pathSlot = /\{([A-Za-z0-9][A-Za-z0-9_.-]{0,63})\}/g;
 function integration(
   source: HttpIntegration,
   cap: CapabilityVersion,
@@ -203,11 +205,7 @@ function integration(
       : {}),
   };
   value.context_headers = source.context_headers ?? {};
-  if (
-    typeof value.xml_root !== "string" ||
-    (value.xml_root && !xmlName(value.xml_root))
-  )
-    reject();
+  validateXmlTransport(value.xml_root, execution.method, Object.keys(value.body_parameters ?? {}));
   if (
     value.xml_root &&
     (Object.entries(value.connector.headers).some(
@@ -262,12 +260,7 @@ function integration(
           "transfer-encoding",
           "idempotency-key",
           "x-servinexa-invocation-id",
-        ].includes(name) ||
-        [
-          ...Object.keys(value.connector.headers),
-          ...Object.keys(value.connector.header_secrets),
-          value.connector.auth_header,
-        ].some((header) => header.toLowerCase() === name),
+        ].includes(name),
     )
   )
     reject();
@@ -295,16 +288,7 @@ function integration(
       source.request_proof,
       value.egress.origin,
     );
-    if (
-      !value.generic_operation ||
-      [
-        ...Object.keys(value.connector.headers),
-        ...Object.keys(value.connector.header_secrets),
-        ...Object.keys(value.context_headers),
-        value.connector.auth_header,
-      ].some((name) => name.toLowerCase() === value.request_proof!.header)
-    )
-      reject();
+    if (!value.generic_operation) reject();
   }
   value.success_statuses = [...new Set(value.success_statuses)];
   value.definitive_failure_statuses = [
@@ -317,18 +301,15 @@ function integration(
     )
   )
     reject();
-  if (
+  validateProtectedHttpHeaderOwnership(
     [
       ...Object.keys(value.connector.headers),
       ...Object.keys(value.connector.header_secrets),
       value.connector.auth_header,
-    ].some((name) =>
-      ["x-servinexa-invocation-id", "accept-encoding"].includes(
-        name.toLowerCase(),
-      ),
-    )
-  )
-    reject();
+    ],
+    Object.keys(value.context_headers),
+    value.request_proof?.header,
+  );
   if (
     !value.success_contract ||
     [...value.success_contract].length > 2048 ||
@@ -431,11 +412,6 @@ function integration(
     ),
   );
   if (
-    value.xml_root &&
-    Object.keys(value.body_parameters).some((name) => !xmlName(name))
-  )
-    reject();
-  if (
     Object.keys(value.body_parameters).some(
       (name) =>
         !name ||
@@ -446,14 +422,7 @@ function integration(
     )
   )
     reject();
-  const slots = new Set(
-    [...execution.path.matchAll(pathSlot)].map((match) => match[1]!),
-  );
-  if (
-    slots.size !== Object.keys(value.path_parameters).length ||
-    Object.keys(value.path_parameters).some((name) => !slots.has(name))
-  )
-    reject();
+  validateHttpPathParameters(execution.path, value.path_parameters);
   const inputs = new Set([
     ...Object.values(value.path_parameters),
     ...Object.values(value.query_parameters),
@@ -478,7 +447,7 @@ function integration(
     reject();
   if (
     safeMethods.has(execution.method)
-      ? Object.keys(value.body_parameters).length > 0 || !!value.xml_root
+      ? Object.keys(value.body_parameters).length > 0
       : !cap.policy.confirmation_required && value.transport.read_only !== true
   )
     reject();

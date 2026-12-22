@@ -124,6 +124,7 @@ describe("protected Meta workflow configuration", () => {
   it("advertises authoring independently of active connections without exposing protected configuration or bypassing authentication", async () => {
     const control = {
       options: {
+        validationKey: new Uint8Array(32).fill(1),
         identity: {
           development: false,
           verify: async (token: unknown) => {

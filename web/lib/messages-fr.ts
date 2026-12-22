@@ -6,8 +6,45 @@ import { providerFrench } from "./provider-messages-fr";
 import { flowSettingsFrench } from "./flow-settings-messages-fr";
 import { studioGuideFrench } from "./studio-guide-messages-fr";
 import { scopedProductionFrench } from "./scoped-production-messages-fr";
+import { managedConnectionFrench } from "./managed-connection-messages-fr";
 
 export const frenchMessages: Record<string, string> = {
+  ...managedConnectionFrench,
+  Connections: "Connexions",
+  "Used in 1 step": "Utilisée dans 1 étape",
+  "Used in {0} steps": "Utilisée dans {0} étapes",
+  "Manage API actions and messaging channels. Saving never publishes.":
+    "Gérez les actions API et les canaux de messagerie. L’enregistrement ne publie jamais.",
+  "Deployment-managed": "Gérée au déploiement",
+  "Endpoints, credentials and bindings are managed by your deployment operator, not in Studio. Binding status is not verified here.":
+    "Les points d’accès, identifiants et liaisons sont gérés par votre opérateur de déploiement, et non dans Studio. L’état des liaisons n’est pas vérifié ici.",
+  "HTTP API": "API HTTP",
+  "Managed action": "Action gérée",
+  "Managed action details": "Détails de l’action gérée",
+  "No description provided.": "Aucune description fournie.",
+  "Operation version {0}": "Version de l’opération {0}",
+  "Operation ID": "ID de l’opération",
+  Inputs: "Entrées",
+  Outputs: "Sorties",
+  Required: "Obligatoire",
+  Optional: "Facultatif",
+  "No fields.": "Aucun champ.",
+  "Allowed values: {0}": "Valeurs autorisées : {0}",
+  "Usage in this flow": "Utilisation dans ce flux",
+  "Used by {0} action steps in this working copy.":
+    "Utilisée par {0} étapes d’action dans cette copie de travail.",
+  "Use Connect on a node to select this action and configure its input, output and routing mappings. Editing requires permission and changes only the working copy; saving never publishes.":
+    "Utilisez Connecter à un nœud pour sélectionner cette action et configurer ses correspondances d’entrée, de sortie et de routage. La modification nécessite une autorisation et ne change que la copie de travail ; l’enregistrement ne publie jamais.",
+  "Read-only access. You can inspect this action; editing requires permission.":
+    "Accès en lecture seule. Vous pouvez consulter cette action ; sa modification nécessite une autorisation.",
+  "Configuration: protected operation or native-channel workflow settings for this tenant/app.":
+    "Configuration : paramètres protégés des opérations ou du workflow de canal natif pour cet espace/application.",
+  "Changing inputs or outputs requires a new contract version and matching deployment bindings; published versions stay unchanged.":
+    "La modification des entrées ou sorties nécessite une nouvelle version de contrat et les liaisons de déploiement correspondantes ; les versions publiées restent inchangées.",
+  "Input and output contracts (read-only)":
+    "Contrats d’entrée et de sortie (lecture seule)",
+  "Hide mock response settings": "Masquer les paramètres de réponse fictive",
+  "Mock response settings": "Paramètres de réponse fictive",
   "Shared API connector: {0}": "Connecteur API partagé : {0}",
   "Show individual API steps": "Afficher les étapes API individuelles",
   "Group API calls": "Regrouper les appels API",
@@ -61,8 +98,8 @@ export const frenchMessages: Record<string, string> = {
     "Fichier Studio exporté. Les modifications non enregistrées restent non enregistrées.",
   "Reconfigure API connections in this app: {0}":
     "Reconfigurez les connexions API dans cette application : {0}",
-  "API connections could not be checked. Verify them in Applications & Actions.":
-    "Les connexions API n’ont pas pu être vérifiées. Vérifiez-les dans Applications et actions.",
+  "API connections could not be checked. Verify them in Connections.":
+    "Les connexions API n’ont pas pu être vérifiées. Vérifiez-les dans Connexions.",
   ...scopedProductionFrench,
   "UAT payment retry requested (previous request not sent)":
     "Nouvel essai de paiement UAT demandé (demande précédente non envoyée)",
@@ -1214,7 +1251,7 @@ export const frenchMessages: Record<string, string> = {
   "Menu Studio": "Studio de menus",
   "AI Assistant": "Assistant IA",
   "Versions / Audit": "Versions / Journal",
-  "Applications & Actions": "Applications et actions",
+  "Applications & Actions": "Connexions",
   "Delivery / Outbox": "Livraison / Outbox",
   "App settings": "Paramètres de l’app",
   "Expand navigation": "Développer la navigation",
@@ -2112,6 +2149,6 @@ export const frenchMessages: Record<string, string> = {
     "Espace de travail rouvert. Vos applications et brouillons enregistrés sont inchangés.",
   "Browser recovery is unavailable. Save your draft before your session expires.":
     "La récupération dans ce navigateur est indisponible. Enregistrez votre brouillon avant l’expiration de la session.",
-  "Use an HTTPS-enabled Sandbox to configure and test your API in Applications & Actions.":
-    "Utilisez un Sandbox avec les tests HTTPS activés pour configurer et tester votre API dans Applications et actions.",
+  "Use an HTTPS-enabled Sandbox to configure and test your API in Connections.":
+    "Utilisez un Sandbox avec les tests HTTPS activés pour configurer et tester votre API dans Connexions.",
 };

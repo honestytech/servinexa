@@ -23,6 +23,7 @@ import type { Pool } from "pg";
 import { createApp, type LocalPlatformOptions } from "../app.js";
 import type { InvocationJournal } from "../application/journal.js";
 import { createConfiguredHttpOperations } from "./configured-http-operations.js";
+import { deferredManagedHttpOperations } from "./managed-http-operations.js";
 import { ControlPlane, ControlRejected } from "../application/control-plane.js";
 import { AuthorPreviewRuntime } from "../infrastructure/studio-runtime.js";
 import {
@@ -450,10 +451,14 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig, e
     ? createPayments(pool, config.makuta, config.executionKey, clock, (actor, client) => identity.revalidate(actor, client))
     : undefined;
   const operationContext = { control, journal: new PostgresInvocationJournal(pool), key: config.executionKey, clock };
+  const managedOperations = config.httpOperations?.managed_revisions?.length
+    ? deferredManagedHttpOperations({ ...operationContext, configuration: config.httpOperations })
+    : undefined;
   const operations = extensions.operations?.(operationContext) ??
+    (managedOperations ? {operationRuns: managedOperations.operationRuns} :
     (config.httpOperations ? { operationRuns: createConfiguredHttpOperations({
       ...operationContext, configuration: config.httpOperations,
-    }) } : undefined);
+    }) } : undefined));
   const app = createApp(control, {
     ...operations,
     ...(payments ? { payments: payments.service } : {}),
@@ -638,6 +643,7 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig, e
     ...(commercialOnboarding ? { commercialOnboarding } : {}),
   });
   app.addHook("onReady", () => verifyProductionActivationSchemas(pool, config));
+  if (managedOperations) app.addHook("onReady", managedOperations.initialize);
   if (payments) {
     let timer: ReturnType<typeof setInterval> | undefined;
     let cycle: Promise<unknown> | undefined;

@@ -273,6 +273,7 @@ try {
         0,
         selected.length,
         "tests/postgres/configured-operations.test.ts",
+        "tests/postgres/managed-connection-metadata.test.ts",
       );
     if (process.argv.includes("--payments"))
       selected.splice(0, selected.length, "tests/postgres/payments.test.ts");

@@ -36,7 +36,7 @@ test("connected rent tenant uses explicit real API consent, private inputs and c
     exact: true,
   });
   if (await navigation.isVisible()) await navigation.click();
-  await page.getByRole("button", { name: "Applications & Actions", exact: true }).click();
+  await page.getByRole("button", { name: "Connections", exact: true }).click();
   await page.getByRole("tab", { name: "Channels & testing", exact: true }).click();
   const panel = page.getByRole("region", {
     name: "Real API workflow test",

@@ -211,7 +211,20 @@ The host creates protected local access files and a nonsecret
 `connection-info.json`. That file records separate `studio_url` and `api_url`
 origins. Direct API clients use `api_url` with the private `local-access.txt`
 Bearer key; the browser's Basic login is an outer Studio gate, not verified
-channel admission. An operator privately provisions mode-0600
+channel admission. For isolated localhost UI testing, an explicit
+`runLocalRentTenant({ browserAuth: false })` skips only that outer
+username/password gate. Studio still requires the private access token; protected
+API routes remain authenticated and real-call admission is unchanged. The default
+keeps the outer gate enabled. This option is not a production authentication setting.
+For prompt-free synthetic UI testing, `runLocalRentTenant({ autoLogin: true })`
+also uses the existing HTTP-loopback automatic sign-in with a separate, ephemeral
+fixture credential. It defaults the outer gate off, never publishes the private
+manual access key, and does not persist the fixture credential in browser storage.
+That preview identity cannot access real operation-run endpoints; normal manual
+credentials and provider admission remain separate. Automatic mode rejects
+non-loopback hosts and cross-origin browser API requests. Use
+`?local_auth=manual` to test the token sign-in screen explicitly.
+An operator privately provisions mode-0600
 `connection.json`, `admission.json` and `secrets.json` in that directory. Native
 mode (the default, or explicit `contract_mode: "native_http"`) additionally
 requires owner-private `operations.json`, an array of exactly seven approved

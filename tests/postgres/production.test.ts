@@ -1,5 +1,6 @@
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { installManagedConnectionReads } from "../control/managed-connection-schema.js";
 import { Pool } from "pg";
 import {
   afterAll,
@@ -2700,6 +2701,7 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
         "apps/api/migrations/0003_omnichannel.sql",
       ])
         await pool.query(readFileSync(migration, "utf8"));
+      await installManagedConnectionReads(pool);
       await pool.query(
         "CREATE TABLE native_whatsapp_schema(singleton boolean PRIMARY KEY,digest text)",
       );

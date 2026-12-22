@@ -18,6 +18,7 @@ export * from "./openapi.js";
 export * from "./xml.js";
 export * from "./context.js";
 export * from "./operations.js";
+export * from "./managed-connections.js";
 export * from "./phone-verification.js";
 export * from "./whatsapp-review.js";
 export * from "./scoped-production-grants.js";

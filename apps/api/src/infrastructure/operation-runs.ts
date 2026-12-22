@@ -11,6 +11,7 @@ import {
   type OperationRunView,
 } from "@servinexa/contracts";
 import { ControlPlane, ControlRejected } from "../application/control-plane.js";
+import type { ManagedConnectionSource, ManagedCredentialClassifier } from "../application/managed-connections.js";
 import { TrustedExecutionService } from "../application/execution.js";
 import {
   ExecutionRejected,
@@ -64,6 +65,8 @@ export type OperationRunRegistry = OperationRegistryPolicy &
       }
   );
 export class OperationRuns {
+  readonly connectionConfiguration?: ManagedConnectionSource | undefined;
+  readonly isConnectionCredential?: ManagedCredentialClassifier | undefined;
   readonly #journal: InvocationJournal;
   readonly #privacy: NonRetainingJournalValues;
   constructor(
@@ -73,8 +76,12 @@ export class OperationRuns {
       key: Uint8Array;
       clock: () => number;
       registry(tenant: string, app: string): OperationRunRegistry | undefined;
+      connectionConfiguration?: ManagedConnectionSource;
+      isConnectionCredential?: ManagedCredentialClassifier;
     },
   ) {
+    this.connectionConfiguration = options.connectionConfiguration;
+    this.isConnectionCredential = options.isConnectionCredential;
     this.#privacy = new NonRetainingJournalValues(options.key, options.clock);
     this.#journal = new PrivateInvocationJournal(
       options.journal,

@@ -97,7 +97,7 @@ it("keeps modern flow settings global, separates navigation from searchable vari
   expect(screen.getByText("No matching variables.")).toBeVisible();
 });
 
-it("removes built-in demo actions from API integrations without rewriting existing sample flows", () => {
+it("shows existing managed demo actions without rewriting flows or enabling manual HTTP conversion", async () => {
   const source = JSON.parse(
     readFileSync("../demos/service-request.mock.json", "utf8"),
   );
@@ -110,6 +110,14 @@ it("removes built-in demo actions from API integrations without rewriting existi
     request = vi.fn(),
     sandboxHttpPolicy = vi.fn();
   const client = {
+    managedConnection: vi.fn(async () => ({
+      configuration: null,
+      active_configuration: null,
+      credentials: { secret: false, username: false },
+      editable: false,
+      revision: 0,
+      history: [],
+    })),
     templates: vi.fn(async () => ({ items: [] })),
     request,
     sandboxHttpPolicy,
@@ -125,11 +133,14 @@ it("removes built-in demo actions from API integrations without rewriting existi
       active
     />,
   );
+  expect(screen.getByRole("radiogroup", { name: "API action" })).toBeVisible();
+  expect(screen.queryByText("No endpoints yet.")).not.toBeInTheDocument();
   expect(
-    screen.queryByRole("radiogroup", { name: "API action" }),
+    await screen.findByText(/Binding status is not verified here/),
+  ).toBeVisible();
+  expect(
+    screen.queryByRole("button", { name: "Update API specification" }),
   ).not.toBeInTheDocument();
-  expect(screen.getByText("No endpoints yet.")).toBeVisible();
-  expect(screen.getByLabelText("OpenAPI file")).toBeInTheDocument();
   expect(screen.queryByText("Built-in action")).not.toBeInTheDocument();
   expect(screen.queryByText("Mock response")).not.toBeInTheDocument();
   expect(screen.queryByLabelText("Capabilities JSON")).not.toBeInTheDocument();
@@ -198,7 +209,7 @@ it("keeps mock settings usable while a canvas draft has disconnected steps", asy
     within(screen.getByRole("radiogroup", { name: "API action" })).getAllByRole(
       "radio",
     ),
-  ).toHaveLength(1);
+  ).toHaveLength(2);
   expect(
     screen.queryByLabelText("Mock output demo.submit: reference"),
   ).not.toBeInTheDocument();

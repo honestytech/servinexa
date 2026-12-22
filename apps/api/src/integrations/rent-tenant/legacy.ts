@@ -118,7 +118,7 @@ export function createLegacyRentTenantOperationRuns(options: {
           [item.credential_environment, item.subject_key_environment].some(
             (name) => {
               const secret = environment[name];
-              return !!secret && secret.length >= 8 && value.includes(secret);
+              return !!secret && (value === secret || (secret.length >= 8 && value.includes(secret)));
             },
           ) || local?.isSensitive(value) === true,
       };
@@ -130,6 +130,8 @@ export function createLegacyRentTenantOperationRuns(options: {
   );
   return new OperationRuns({
     ...options,
+    isConnectionCredential: (value, tenant, app) =>
+      registry.get(JSON.stringify([tenant, app]))?.value.isCredential(value) === true,
     registry: (tenant, app) => {
       const found = registry.get(JSON.stringify([tenant, app]));
       if (!found) return undefined;

@@ -93,7 +93,9 @@ async function open(
     if (route.request().method() !== "GET") writes.push(path);
     else if (path.startsWith("/payments/")) paymentReads.push(path);
     let response: unknown;
-    if (path === "/platform/me")
+    if (path === "/auth/config")
+      response = { configured: false, development: true };
+    else if (path === "/platform/me")
       response = { role, actor_id: "synthetic-user", tenant_id: app.tenant_id };
     else if (path === "/platform/onboarding")
       response = {
@@ -188,8 +190,11 @@ async function open(
   if ((page.viewportSize()?.width ?? 1440) < 900) await navigation.click();
   await page
     .getByRole("navigation", { name: "Main navigation" })
-    .getByRole("button", { name: "Applications & Actions", exact: true })
+    .getByRole("button", { name: "Connections", exact: true })
     .click();
+  expect(paymentReads).toEqual([]);
+  if (environment === "sandbox")
+    await page.getByRole("tab", { name: "Channels & testing", exact: true }).click();
   const panel = page.getByRole("region", {
     name: /^(Payments · UAT \/ test only|Paiements · UAT \/ test uniquement)$/,
   });
@@ -228,6 +233,18 @@ async function guardedUnload(page: Page) {
     window.dispatchEvent(event);
     return event.defaultPrevented;
   });
+}
+
+async function authorApiDraft(page: Page, value: string) {
+  await page.getByRole("tab", { name: "API actions", exact: true }).click();
+  await page.getByLabel("API action ID", { exact: true }).fill(value);
+  await Promise.all([
+    page.waitForResponse((response) =>
+      response.request().method() === "GET" &&
+      new URL(response.url()).pathname.endsWith("/payments"),
+    ),
+    page.getByRole("tab", { name: "Channels & testing", exact: true }).click(),
+  ]);
 }
 
 test("MAKUTA DEV phone simulator initiates a chosen Visa case and displays callback then verified result", async ({
@@ -356,6 +373,7 @@ test("lost creation responses recover beyond the first history page by exact req
 }) => {
   await page.clock.install();
   const { panel } = await open(page);
+  await authorApiDraft(page, "unrelated_authored_action");
   let requestId: string | undefined;
   let creates = 0;
   let reads = 0;
@@ -413,9 +431,6 @@ test("lost creation responses recover beyond the first history page by exact req
       });
     },
   );
-  await page
-    .getByLabel("API action ID", { exact: true })
-    .fill("unrelated_authored_action");
   await panel
     .getByRole("button", { name: "Add UAT payment", exact: true })
     .click();
@@ -477,10 +492,6 @@ test("lost creation responses recover beyond the first history page by exact req
     "unrelated_authored_action",
   );
   expect(await guardedUnload(page)).toBe(true);
-  await page
-    .getByRole("button", { name: "Discard request edits", exact: true })
-    .click();
-  await expect.poll(() => guardedUnload(page)).toBe(false);
   expect(creates).toBe(1);
   expect(reads).toBe(2);
   expect(lookups).toBe(2);
@@ -494,6 +505,11 @@ test("lost creation responses recover beyond the first history page by exact req
   expect(lookups).toBe(3);
   expect(creates).toBe(1);
   await audit(page, tracked);
+  await page.getByRole("tab", { name: "API actions", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Discard request edits", exact: true })
+    .click();
+  await expect.poll(() => guardedUnload(page)).toBe(false);
 });
 
 for (const recovery of ["empty", "offline"] as const) {
@@ -501,9 +517,7 @@ for (const recovery of ["empty", "offline"] as const) {
     page,
   }) => {
     const { panel } = await open(page);
-    await page
-      .getByLabel("API action ID", { exact: true })
-      .fill("unrelated_authored_action");
+    await authorApiDraft(page, "unrelated_authored_action");
     const apiInput = page.locator('input[value="unrelated_authored_action"]');
     let creates = 0;
     await page.route(
@@ -609,6 +623,7 @@ for (const recovery of ["empty", "offline"] as const) {
         exact: true,
       })
       .click();
+    await page.getByRole("tab", { name: "API actions", exact: true }).click();
     await page
       .getByRole("button", { name: "Discard request edits", exact: true })
       .click();
@@ -947,16 +962,19 @@ test("automatic confirmation polls only the visible payment surface, retains dra
   ).toBeVisible();
   await audit(page, panel);
   await page
-    .getByRole("tab", { name: "Channels & testing", exact: true })
+    .getByRole("tab", { name: "API actions", exact: true })
     .click();
   await expect(panel).toBeHidden();
   await page.clock.fastForward(30_000);
   expect(reads).toBe(1);
-  await page.getByRole("tab", { name: "API actions", exact: true }).click();
+  await page.getByRole("tab", { name: "Channels & testing", exact: true }).click();
   await expect.poll(() => reads).toBe(2);
   await expect(
     panel.getByLabel("Business reference", { exact: true }),
   ).toHaveValue("Retained-draft");
+  await expect(
+    panel.getByRole("button", { name: "Refresh history (no provider call)", exact: true }),
+  ).toBeEnabled();
   terminal = true;
   await page.clock.fastForward(10_000);
   await expect(
@@ -1109,10 +1127,11 @@ test("Studio file actions and authored API buffers retain their independent guar
   let dialog = page.getByRole("dialog", { name: "Import menu", exact: true });
   await expect(dialog.getByRole("checkbox")).toHaveCount(0);
   await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
-  await navigate("Applications & Actions");
+  await navigate("Connections");
   await expect(
     panel.getByLabel("Business reference", { exact: true }),
   ).toHaveValue("Payment-draft-kept");
+  await page.getByRole("tab", { name: "API actions", exact: true }).click();
   await page
     .getByLabel("API action ID", { exact: true })
     .fill("unapplied_authored_api");
@@ -1137,10 +1156,11 @@ test("Studio file actions and authored API buffers retain their independent guar
   ).toBeDisabled();
   await audit(page, dialog);
   await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
-  await navigate("Applications & Actions");
+  await navigate("Connections");
   await expect(page.getByLabel("API action ID", { exact: true })).toHaveValue(
     "unapplied_authored_api",
   );
+  await page.getByRole("tab", { name: "Channels & testing", exact: true }).click();
   await expect(
     panel.getByLabel("Business reference", { exact: true }),
   ).toHaveValue("Payment-draft-kept");
@@ -1148,6 +1168,7 @@ test("Studio file actions and authored API buffers retain their independent guar
     .getByRole("button", { name: "Cancel payment", exact: true })
     .click();
   expect(await guardedUnload(page)).toBe(true);
+  await page.getByRole("tab", { name: "API actions", exact: true }).click();
   await page
     .getByRole("button", { name: "Discard request edits", exact: true })
     .click();

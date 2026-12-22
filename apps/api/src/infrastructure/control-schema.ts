@@ -24,6 +24,22 @@ export const studioVersions = pgTable("studio_versions", {
     .references(() => studioDrafts.id),
 });
 export const connectIntegrations = pgTable("connect_integrations", columns());
+export const mockContracts = pgTable("connect_mock_contracts", {
+  application_id: varchar("application_id", {length: 32}).notNull(),
+  integration_id: varchar("integration_id", {length: 32}).primaryKey(),
+  capability_digest: varchar("capability_digest", {length: 64}).notNull(),
+  revision: integer("revision").notNull(),
+});
+export const capabilityContracts = pgTable("studio_capability_contracts", {
+  application_id: varchar("application_id", {length: 32}).notNull(),
+  source_kind: text("source_kind").notNull(),
+  source_id: varchar("source_id", {length: 32}).notNull(),
+  capability_id: varchar("capability_id", {length: 128}).notNull(),
+  contract_version: varchar("contract_version", {length: 64}).notNull(),
+  capability_digest: varchar("capability_digest", {length: 64}).notNull(),
+  capability: text("capability").notNull(),
+  revision: integer("revision").notNull(),
+});
 export const connectBindings = pgTable("connect_bindings", {
   ...columns(),
   tenant_id: varchar("tenant_id", { length: 64 }),

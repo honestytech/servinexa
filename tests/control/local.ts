@@ -18,6 +18,7 @@ import {
 } from "./fixture-data.ts";
 import { omnichannelDemo } from "./omnichannel-demo.ts";
 import { studioProxy } from "./proxy.ts";
+import { provisionManagedConnectionReads } from "../../apps/api/src/infrastructure/managed-connection-read-schema.ts";
 
 if (process.env.SERVINEXA_RENT_LOCAL_DIRECTORY ||
     process.env.SERVINEXA_RENT_TENANT_CONFIG_FILE ||
@@ -285,6 +286,7 @@ try {
   await pool.query(
     readFileSync("apps/api/migrations/0003_omnichannel.sql", "utf8"),
   );
+  await provisionManagedConnectionReads(pool);
   await pool.query(
     readFileSync("apps/api/migrations/sandbox/0001_usage.sql", "utf8"),
   );

@@ -6,6 +6,11 @@ import { readProtectedText } from "./protected-json.js";
 
 export interface HttpOperationsConfiguration {
   schema_version: 1;
+  managed_revisions?: {
+    tenant_id: string;
+    application_id: string;
+    integration_id: string;
+  }[];
   connections: (HttpOperationConnection & {
     admission: VerifiedAdmissionConfiguration;
   })[];
@@ -27,8 +32,7 @@ export function httpOperationsConfiguration(
     return fail();
   const config = source as HttpOperationsConfiguration;
   if (
-    Object.keys(config).sort().join(",") !==
-      "connections,schema_version,secret_references" ||
+    Object.keys(config).some((key) => !["connections", "schema_version", "secret_references", "managed_revisions"].includes(key)) ||
     config.schema_version !== 1 ||
     !Array.isArray(config.connections) ||
     !config.connections.length ||
@@ -37,6 +41,18 @@ export function httpOperationsConfiguration(
     config.secret_references.length > 128
   )
     return fail();
+  if (config.managed_revisions !== undefined && (
+    !Array.isArray(config.managed_revisions) || config.managed_revisions.length > 64 ||
+    config.managed_revisions.some((item) =>
+      !item || typeof item !== "object" ||
+      Object.keys(item).sort().join(",") !== "application_id,integration_id,tenant_id" ||
+      !/^[a-f0-9]{32}$/.test(item.integration_id) ||
+      !config.connections.some((connection) =>
+        connection.tenant_id === item.tenant_id && connection.application_id === item.application_id,
+      ),
+    ) ||
+    new Set(config.managed_revisions.map((item) => item.integration_id)).size !== config.managed_revisions.length
+  )) return fail();
   for (const connection of config.connections) {
     if (
       !connection ||

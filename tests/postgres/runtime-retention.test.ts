@@ -9,6 +9,7 @@ import { createRuntimeRetention } from "../../apps/api/src/bootstrap/runtime-ret
 import { provisionRuntimeRetentionSchema, verifyRuntimeRetentionSchema } from "../../apps/api/src/bootstrap/runtime-retention-schema.js";
 import { fixtureUrl, poolFor, start, system, TOKENS } from "./support.js";
 import { controlFor } from "../control/support.js";
+import { installManagedConnectionReads } from "../control/managed-connection-schema.js";
 import { CONTROL_TOKENS } from "../control/fixture-data.js";
 import { advisoryLockId } from "../../apps/api/src/infrastructure/postgres-journal.js";
 import { AuthorPreviewRuntime } from "../../apps/api/src/infrastructure/studio-runtime.js";
@@ -40,6 +41,7 @@ async function fixture(work: (s: ReturnType<typeof system>, schema: string) => P
   try {
     for (const migration of [...migrations, "runtime/0002_journal_retention"])
       await pool.query(readFileSync(`apps/api/migrations/${migration}.sql`, "utf8"));
+    await installManagedConnectionReads(pool);
     await pool.query("INSERT INTO customers VALUES('default','Synthetic'),('other','Synthetic other')");
     await pool.query(`INSERT INTO studio_applications VALUES
       ('app','default','{"environment":"sandbox"}'),
