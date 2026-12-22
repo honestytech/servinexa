@@ -584,6 +584,59 @@ it("rejects disclosure of retained and historical credentials through public set
   expect((await s.request("GET")).body).not.toContain(secret);
 });
 
+it.each(["path", "base_url"] as const)(
+  "rejects percent-encoded submitted, retained and historical credentials in %s",
+  async (field) => {
+    const s = setup();
+    expect((await s.request("PUT", settings())).statusCode).toBe(201);
+    const rotated = settings();
+    rotated.expected_revision = 1;
+    rotated.credentials = {secret: "owned-rotated-credential-000002"};
+    expect((await s.request("PUT", rotated)).statusCode).toBe(201);
+    for (const credential of [secret, rotated.credentials.secret!]) {
+      const change = settings();
+      change.expected_revision = 2;
+      delete change.credentials;
+      change.configuration[field] = (field === "path" ? "/status/" : "https://example.com/") +
+        credential.replace("-", "%2d");
+      const response = await s.request("PUT", change);
+      expect(response.statusCode).toBe(422);
+      expect(response.json().error).toBe("SECRET_PAYLOAD");
+    }
+    const submitted = settings();
+    submitted.expected_revision = 2;
+    submitted.credentials = {secret: "owned-submitted-credential-000003"};
+    submitted.configuration[field] = (field === "path" ? "/status/" : "https://example.com/") +
+      submitted.credentials.secret!.replace("-", "%2D");
+    const response = await s.request("PUT", submitted);
+    expect(response.statusCode).toBe(422);
+    expect(response.json().error).toBe("SECRET_PAYLOAD");
+    expect(s.workspace.integrations).toHaveLength(2);
+  },
+);
+
+it("rejects malformed URL escapes without affecting ordinary percent text in public names", async () => {
+  const s = setup();
+  for (const field of ["path", "base_url"] as const) {
+    for (const escaped of ["%", "%2G", "%FF", "%E0%A4"]) {
+      const change = settings();
+      change.configuration[field] = (field === "path" ? "/status/" : "https://example.com/") + escaped;
+      const response = await s.request("PUT", change);
+      expect(response.statusCode).toBe(422);
+      expect(response.json().error).toBe("INVALID_MANAGED_CONNECTION");
+      expect(s.workspace.integrations).toHaveLength(0);
+    }
+  }
+  const change = settings();
+  change.configuration.name = "Status 100% complete";
+  change.configuration.path = "/status/%e2%9c%93/%25literal/%2fpart/a+b";
+  change.configuration.base_url = "https://example.com/api/%25prefix";
+  const saved = await s.request("PUT", change);
+  expect(saved.statusCode).toBe(201);
+  expect(saved.json().configuration).toEqual(change.configuration);
+  expect((await s.request("GET")).json().configuration).toEqual(change.configuration);
+});
+
 it("rejects another pending action's current and historical same-app credentials in public settings", async () => {
   const s = setup();
   const other = parseCapability({

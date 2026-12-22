@@ -101,6 +101,9 @@ tenant/application and its registered revision.
 This scope-level screening runs independently of the selected action's binding:
 an authored but unbound action cannot disclose a bound action's environment-backed
 credentials through its public settings.
+Screening also checks one percent-decoded view of the bounded URL fields against
+the same scoped credentials. Malformed URL escapes/UTF-8 are rejected; decoding is
+not recursive and never rewrites the authored base URL or path.
 The persistent local rent adapter forwards the same scoped classifier for native
 and legacy handoffs. Partial, unreadable or invalid handoffs fail closed, including
 handoffs removed after observation. Synthetic authoring remains available when no

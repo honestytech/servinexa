@@ -856,6 +856,27 @@ it("screens unbound action settings against same-app environment credentials wit
     expect(response.statusCode).toBe(201);
     change.expected_revision = response.json().revision;
   }
+  change.configuration.name = "Unbound action";
+  const encoded = (value: string) => "%" + value.charCodeAt(0).toString(16).padStart(2, "0") + value.slice(1);
+  for (const field of ["path", "base_url"] as const) {
+    change.configuration.path = "/status";
+    change.configuration.base_url = "https://example.com";
+    const prefix = field === "path" ? "/status/" : "https://example.com/";
+    change.configuration[field] = prefix + encoded(ownSecret);
+    const blocked = await request();
+    expect(blocked.statusCode).toBe(422);
+    expect(blocked.json()).toEqual({error: "SECRET_PAYLOAD"});
+    for (const value of [
+      fixture.environment.SERVINEXA_OPERATION_SECRET_PROVIDER_1!,
+      fixture.environment.SERVINEXA_OPERATION_SECRET_FOREIGN_PROVIDER!,
+    ]) {
+      change.configuration[field] = prefix + encoded(value);
+      const response = await request();
+      expect(response.statusCode).toBe(201);
+      expect(response.json().configuration[field]).toBe(change.configuration[field]);
+      change.expected_revision = response.json().revision;
+    }
+  }
   change.configuration.name = "Public " + ownSecret;
   expect((await request()).json()).toEqual({error: "SECRET_PAYLOAD"});
   expect(fixture.counts).toEqual([0, 0]);

@@ -478,6 +478,14 @@ export class ManagedConnections {
             configuration.name,
             configuration.base_url,
             configuration.path,
+            // Decode URL fields once for screening; retain the bounded authored values.
+            ...[configuration.base_url, configuration.path].map((value) => {
+              try {
+                return decodeURIComponent(value);
+              } catch {
+                return invalid();
+              }
+            }),
             configuration.auth_header,
             ...mappingKinds.flatMap((kind) =>
               Object.entries(configuration[kind]).flat(),
