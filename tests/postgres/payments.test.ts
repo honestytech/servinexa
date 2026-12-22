@@ -1,5 +1,13 @@
-import { randomBytes } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { generateKeyPairSync, randomBytes } from "node:crypto";
+import {
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { Pool } from "pg";
 import {
   afterAll,
@@ -10,7 +18,15 @@ import {
   it,
   vi,
 } from "vitest";
-import type { ControlIdentity, CreatePayment } from "@servinexa/contracts";
+import {
+  MAKUTA_UAT_CALLBACK_PATH,
+  MAKUTA_UAT_RETURN_PATH,
+  type ControlIdentity,
+  type CreatePayment,
+  type PaymentView,
+} from "@servinexa/contracts";
+import { createApp } from "../../apps/api/src/app.js";
+import type { ControlPlane } from "../../apps/api/src/application/control-plane.js";
 import { ControlRejected } from "../../apps/api/src/application/control-policy.js";
 import { PaymentAutomation } from "../../apps/api/src/application/payment-automation.js";
 import {
@@ -25,6 +41,10 @@ import {
 } from "../../apps/api/src/application/payments.js";
 import { PostgresPayments } from "../../apps/api/src/infrastructure/payment-store.js";
 import { PaymentProtection } from "../../apps/api/src/infrastructure/payment-protection.js";
+import { MakutaProvider } from "../../apps/api/src/infrastructure/makuta-provider.js";
+import type { PinnedTransport } from "../../apps/api/src/infrastructure/http-egress.js";
+import type { PreparedRequest } from "../../apps/api/src/application/connectors.js";
+import type { PaymentConnection } from "../../apps/api/src/config/makuta.js";
 import {
   provisionPaymentSchema,
   verifyPaymentSchema,
@@ -67,6 +87,7 @@ describe("owned durable payment journal", () => {
     service: PaymentService,
     route: RegisteredPaymentRoute,
     now: number;
+  let nativeDirectory: string;
   const revalidate = vi.fn(async () => {});
   const worker = () => new PaymentAutomation(store, [route], () => now);
   let provider: PaymentProvider;
@@ -76,6 +97,18 @@ describe("owned durable payment journal", () => {
     checkout_url: "https://pay.example/checkout",
   });
   beforeAll(async () => {
+    nativeDirectory = realpathSync(
+      mkdtempSync(join(tmpdir(), "servinexa-makuta-workbook-")),
+    );
+    const keys = generateKeyPairSync("rsa", { modulusLength: 2048 });
+    writeFileSync(
+      join(nativeDirectory, "private.pem"),
+      keys.privateKey.export({ type: "pkcs8", format: "pem" }),
+      { mode: 0o600 },
+    );
+    writeFileSync(join(nativeDirectory, "secret"), "synthetic-only-secret", {
+      mode: 0o600,
+    });
     cluster = await createOwnedRetentionCluster();
     const owned = createOwnedRetentionPool({
       connectionString: cluster.databaseUrl,
@@ -105,8 +138,16 @@ describe("owned durable payment journal", () => {
       ]);
   });
   afterAll(async () => {
-    await closePool?.();
-    cluster?.close();
+    try {
+      await closePool?.();
+    } finally {
+      try {
+        cluster?.close();
+      } finally {
+        if (nativeDirectory)
+          rmSync(nativeDirectory, { recursive: true, force: true });
+      }
+    }
   });
   beforeEach(async () => {
     now = 1000.25;
@@ -156,6 +197,408 @@ describe("owned durable payment journal", () => {
     };
     store = new PostgresPayments(pool, key, () => now, revalidate);
     service = new PaymentService(store, [route], () => now);
+  });
+  function nativeWorkbook(operator: "DRC_MPESA" | "DRC_VISA_CNP") {
+    const requests: PreparedRequest[] = [];
+    const checkout =
+      "https://dev-pg.makuta.cash/checkout?session=synthetic%2Fuat";
+    let reference = "";
+    let outcome: Record<string, unknown> | null = {
+      status: "TP",
+      url: checkout,
+    };
+    const transport: Pick<PinnedTransport, "request"> = {
+      async request(_policy, request) {
+        requests.push(request);
+        const reply = (value: unknown) => ({
+          status: 200,
+          headers: { "content-type": "application/json" },
+          payload: Buffer.from(JSON.stringify(value)),
+        });
+        if (request.url.endsWith("/oauth2/token"))
+          return reply({
+            access_token: "synthetic-only-token",
+            token_type: "Bearer",
+          });
+        if (request.method === "POST")
+          reference = JSON.parse(
+            Buffer.from(request.body).toString(),
+          ).thirdPartyReference;
+        if (!outcome)
+          throw new Error("Synthetic provider response unavailable");
+        return reply({
+          id: "synthetic-workbook-transaction",
+          thirdPartyReference: reference,
+          currency: "USD",
+          amount: "12.50",
+          amountDebited: "12.50",
+          amountCredited: "12.50",
+          totalFee: "0",
+          feeMode: "DEDUCT",
+          ...outcome,
+        });
+      },
+    };
+    const configured: PaymentConnection = {
+      id: connection,
+      name: "Synthetic workbook route",
+      expires_at: 10000,
+      tenant_id: "owned",
+      application_id: app,
+      approved_at: 900,
+      approval_reference: "synthetic-workbook-approval",
+      uat_no_real_debit_confirmed: true,
+      mode: "servinexa_makuta",
+      operators: [operator],
+      currencies: [{ code: "USD", minor_unit_exponent: 2 }],
+      checkout_origins: ["https://dev-pg.makuta.cash"],
+    };
+    provider = new MakutaProvider(
+      {
+        servinexa_merchant_reference: "synthetic-workbook-merchant",
+        extension: "synthetic-extension",
+        client_id: "synthetic-client",
+        client_secret_file: join(nativeDirectory, "secret"),
+        private_key_file: join(nativeDirectory, "private.pem"),
+        credential_revision: "synthetic-revision",
+        auth_addresses: ["8.8.8.8"],
+        gateway_addresses: ["1.1.1.1"],
+        approval_reference: "synthetic-account-approval",
+        approved_at: 900,
+        expires_at: 10000,
+        servinexa_merchant_model_confirmed: true,
+      },
+      configured,
+      () => now,
+      transport,
+    );
+    route.provider = provider;
+    route.view = {
+      ...route.view,
+      operators: configured.operators,
+      currencies: configured.currencies,
+    };
+    const http = createApp(
+      {
+        options: {
+          identity: {
+            development: false,
+            verify: async (token: unknown) => {
+              if (token !== "synthetic-workbook-session")
+                throw new ControlRejected(401, "AUTH_REQUIRED");
+              return developer();
+            },
+          },
+        },
+      } as unknown as ControlPlane,
+      {
+        payments: service,
+        paymentCallbacks: {
+          record: async (id, reference) => {
+            await store.callback(id, [route], reference);
+          },
+        },
+      },
+    );
+    return {
+      http,
+      checkout,
+      requests,
+      headers: { authorization: "Bearer synthetic-workbook-session" },
+      path: `/control/api/payments/apps/${app}/connections/${connection}/payments`,
+      input: {
+        ...input(),
+        operator,
+        currency: "USD",
+        amount_minor: "1250",
+      },
+      respond: (value: typeof outcome) => {
+        outcome = value;
+      },
+    };
+  }
+
+  it.each([
+    {
+      testCase: "Visa 2.1",
+      authenticationStatus: "Y",
+      status: "TS",
+      state: "paid",
+    },
+    {
+      testCase: "Visa 2.2",
+      authenticationStatus: "N",
+      status: "TF",
+      state: "failed",
+    },
+    {
+      testCase: "Visa 2.10a",
+      authenticationStatus: "Y",
+      status: "TS",
+      state: "paid",
+    },
+  ] as const)(
+    "$testCase: native hosted checkout and callback require independent financial verification",
+    async ({ testCase, authenticationStatus, status, state }) => {
+      const fixture = nativeWorkbook("DRC_VISA_CNP");
+      const authentication = {
+        authenticationStatus,
+        ...(authenticationStatus === "Y"
+          ? { eciRaw: "05", cavv: "synthetic-do-not-retain-cavv" }
+          : {}),
+      };
+      fixture.respond({
+        ...authentication,
+        status,
+        url: authenticationStatus === "N" ? null : fixture.checkout,
+      });
+      try {
+        const created = await fixture.http.inject({
+          method: "POST",
+          url: fixture.path,
+          headers: fixture.headers,
+          payload: fixture.input,
+        });
+        expect(created.statusCode).toBe(200);
+        const payment = created.json<PaymentView>();
+        expect(payment.state).toBe("pending");
+        expect(payment.checkout_url).toBe(
+          authenticationStatus === "N" ? null : fixture.checkout,
+        );
+        const returned = await fixture.http.inject(
+          MAKUTA_UAT_RETURN_PATH +
+            `?authenticationStatus=${authenticationStatus}&eciRaw=05&cavv=synthetic-do-not-retain-cavv&status=TS`,
+        );
+        expect(returned.statusCode).toBe(200);
+        expect(returned.body).toContain("does not confirm payment");
+        expect(returned.body).not.toContain("synthetic-do-not-retain-cavv");
+        expect(fixture.requests).toHaveLength(2);
+        if (testCase === "Visa 2.10a") {
+          fixture.respond({ status: "TP" });
+          now += 5;
+          expect(await worker().runOnce()).toBe(true);
+          expect(
+            (await service.page(developer(), app, connection)).items[0],
+          ).toMatchObject({ state: "pending", checkout_url: fixture.checkout });
+          fixture.respond({ status, ...authentication });
+        }
+        const callback = await fixture.http.inject({
+          method: "POST",
+          url: MAKUTA_UAT_CALLBACK_PATH,
+          payload: {
+            txnId: payment.provider_transaction_id,
+            ...authentication,
+            status: "TS",
+          },
+        });
+        expect(callback.statusCode).toBe(200);
+        expect(
+          (await service.page(developer(), app, connection)).items[0]!.state,
+        ).toBe("pending");
+        expect(await worker().runOnce()).toBe(true);
+        const verified = (
+          await fixture.http.inject({
+            url: fixture.path,
+            headers: fixture.headers,
+          })
+        ).json<{ items: PaymentView[] }>().items[0]!;
+        expect(verified).toMatchObject({
+          id: payment.id,
+          state,
+          checkout_url: null,
+          callback_received: true,
+          amount_minor: "1250",
+        });
+        expect(fixture.requests.filter((r) => r.method === "GET")).toHaveLength(
+          testCase === "Visa 2.10a" ? 2 : 1,
+        );
+        expect(
+          fixture.requests.filter((r) => r.url.endsWith("/ctob")),
+        ).toHaveLength(1);
+        const row = (
+          await pool.query(
+            "SELECT payload FROM servinexa_payments WHERE id=$1",
+            [payment.id],
+          )
+        ).rows[0];
+        const record = new PaymentProtection(key).open<PaymentRecord>(
+          ["payments.v1", "owned", app, connection, payment.id],
+          row.payload,
+        );
+        expect(JSON.stringify(record)).not.toMatch(
+          /authenticationStatus|eciRaw|cavv/,
+        );
+      } finally {
+        await fixture.http.close();
+      }
+    },
+  );
+  it.each(["create", "verify"] as const)(
+    "Visa 2.8: unavailable %s response survives restart and recovers without repeating financial creation",
+    async (stage) => {
+      const fixture = nativeWorkbook("DRC_VISA_CNP");
+      const unresolved = stage === "create" ? "unknown" : "pending";
+      fixture.respond(
+        stage === "create"
+          ? null
+          : {
+              status: "TP",
+              authenticationStatus: "U",
+              url: fixture.checkout,
+            },
+      );
+      try {
+        const created = await fixture.http.inject({
+          method: "POST",
+          url: fixture.path,
+          headers: fixture.headers,
+          payload: fixture.input,
+        });
+        const payment = created.json<PaymentView>();
+        expect(created.statusCode).toBe(200);
+        fixture.respond(null);
+        if (stage === "verify") {
+          now += 5;
+          expect(await worker().runOnce()).toBe(true);
+        }
+        store = new PostgresPayments(pool, key, () => now, revalidate);
+        service = new PaymentService(store, [route], () => now);
+        expect(
+          await service.create(developer(), app, connection, fixture.input),
+        ).toMatchObject({
+          id: payment.id,
+          state: unresolved,
+          retry_eligible: false,
+        });
+        expect(
+          (await service.page(developer(), app, connection)).items[0],
+        ).toMatchObject({
+          checkout_url: stage === "create" ? null : fixture.checkout,
+        });
+        fixture.respond({ status: "TF", url: null });
+        now += 60;
+        expect(
+          (
+            await fixture.http.inject({
+              method: "POST",
+              url: MAKUTA_UAT_CALLBACK_PATH,
+              payload: { txnId: "synthetic-workbook-transaction" },
+            })
+          ).statusCode,
+        ).toBe(200);
+        if (stage === "create") expect(await worker().runOnce()).toBe(true);
+        expect(await worker().runOnce()).toBe(true);
+        expect(
+          (await service.page(developer(), app, connection)).items[0],
+        ).toMatchObject({
+          id: payment.id,
+          state: "failed",
+          checkout_url: null,
+        });
+        expect(
+          fixture.requests.filter((r) => r.url.endsWith("/ctob")),
+        ).toHaveLength(1);
+      } finally {
+        await fixture.http.close();
+      }
+    },
+  );
+  it("MPE-001/MPE-012/MPE-013: native decimal collection becomes paid only after callback-triggered verification", async () => {
+    const fixture = nativeWorkbook("DRC_MPESA");
+    try {
+      const created = await fixture.http.inject({
+        method: "POST",
+        url: fixture.path,
+        headers: fixture.headers,
+        payload: fixture.input,
+      });
+      expect(created.statusCode).toBe(200);
+      const payment = created.json<PaymentView>();
+      expect(payment.state).toBe("pending");
+      expect(Buffer.from(fixture.requests[1]!.body).toString()).toContain(
+        '"amount":12.50,',
+      );
+      fixture.respond({ status: "TS", url: null });
+      expect(
+        (
+          await fixture.http.inject({
+            method: "POST",
+            url: MAKUTA_UAT_CALLBACK_PATH,
+            payload: { txnId: payment.provider_transaction_id },
+          })
+        ).statusCode,
+      ).toBe(200);
+      expect(await worker().runOnce()).toBe(true);
+      expect(
+        (await service.page(developer(), app, connection)).items[0],
+      ).toMatchObject({ id: payment.id, state: "paid", amount_minor: "1250" });
+      expect(
+        fixture.requests.filter((r) => r.url.endsWith("/ctob")),
+      ).toHaveLength(1);
+    } finally {
+      await fixture.http.close();
+    }
+  });
+  it("MPE-003: rejects caller-supplied PINs before persistence or provider preparation", async () => {
+    await expect(
+      service.create(developer(), app, connection, {
+        ...input(),
+        pin: "synthetic-do-not-collect-pin",
+      }),
+    ).rejects.toMatchObject({ status: 422, code: "PAYMENT_INPUT_INVALID" });
+    expect(provider.prepare).not.toHaveBeenCalled();
+    expect(provider.create).not.toHaveBeenCalled();
+    expect((await service.page(developer(), app, connection)).total).toBe(0);
+  });
+  it("MPE-003: independently verifies an operator rejection relayed by MAKUTA without retaining the raw reason", async () => {
+    const fixture = nativeWorkbook("DRC_MPESA");
+    try {
+      const created = await fixture.http.inject({
+        method: "POST",
+        url: fixture.path,
+        headers: fixture.headers,
+        payload: fixture.input,
+      });
+      expect(created.statusCode).toBe(200);
+      const payment = created.json<PaymentView>();
+      fixture.respond({
+        status: "TF",
+        message: "Incorrect PIN",
+        url: null,
+      });
+      const callback = await fixture.http.inject({
+        method: "POST",
+        url: MAKUTA_UAT_CALLBACK_PATH,
+        payload: {
+          txnId: payment.provider_transaction_id,
+          status: "TF",
+          message: "Incorrect PIN",
+        },
+      });
+      expect(callback.statusCode).toBe(200);
+      expect(
+        (await service.page(developer(), app, connection)).items[0]!.state,
+      ).toBe("pending");
+      expect(await worker().runOnce()).toBe(true);
+      expect(
+        (await service.page(developer(), app, connection)).items[0]!.state,
+      ).toBe("failed");
+      const row = (
+        await pool.query("SELECT payload FROM servinexa_payments WHERE id=$1", [
+          payment.id,
+        ])
+      ).rows[0];
+      const record = new PaymentProtection(key).open<PaymentRecord>(
+        ["payments.v1", "owned", app, connection, payment.id],
+        row.payload,
+      );
+      expect(JSON.stringify(record)).not.toContain("Incorrect PIN");
+      expect(
+        fixture.requests.filter((r) => r.url.endsWith("/ctob")),
+      ).toHaveLength(1);
+    } finally {
+      await fixture.http.close();
+    }
   });
   it("persists bounded redacted response diagnostics across restart without exposing them in history or retrying an unknown payment", async () => {
     const request = input();
