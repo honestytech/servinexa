@@ -104,6 +104,11 @@ credentials through its public settings.
 Screening also checks one percent-decoded view of the bounded URL fields against
 the same scoped credentials. Malformed URL escapes/UTF-8 are rejected; decoding is
 not recursive and never rewrites the authored base URL or path.
+Registered settings are screened before returning either the displayed or active
+configuration, including source-only/read-only views before any managed revision.
+This uses scoped classifiers without loading workspace history. Raw path slots
+and their mappings share the protected executor's grammar; percent decoding for
+credential screening does not make an encoded slot name valid.
 The persistent local rent adapter forwards the same scoped classifier for native
 and legacy handoffs. Partial, unreadable or invalid handoffs fail closed, including
 handoffs removed after observation. Synthetic authoring remains available when no

@@ -57,14 +57,15 @@ function mockBackend(identity: Partial<Identity> = {}, overrides: Record<string,
 }
 async function signIn() {
   fireEvent.change(await screen.findByLabelText("Customer-service bearer token"), { target: { value: "test-only-token" } });
-  fireEvent.click(screen.getByRole("button", { name: "Connect workspace" }));
+  fireEvent.click(screen.getByLabelText("Connect workspace", { selector: "button" }));
   await screen.findByRole("heading", { name: /^My apps/ });
-  fireEvent.click(await screen.findByRole("button", { name: "Open workspace for Fixture application" }));
+  fireEvent.click(await screen.findByLabelText("Open workspace for Fixture application", { selector: "button" }));
   await screen.findByRole("navigation", { name: "Main navigation" });
-  await waitFor(() => expect(screen.getByRole("button", { name: "Refresh data" })).toBeEnabled());
+  const refresh = await screen.findByLabelText("Refresh data", { selector: "button" });
+  await waitFor(() => expect(refresh).toBeEnabled());
 }
 function navigate(name: string) {
-  fireEvent.click(within(screen.getByRole("navigation", { name: "Main navigation" })).getByRole("button", { name }));
+  fireEvent.click(within(screen.getByLabelText("Main navigation", { selector: "nav" })).getByLabelText(name, { selector: "button" }));
 }
 const mutations = (mock: ReturnType<typeof mockBackend>) => mock.mock.calls.filter(([, init]) => init.method !== "GET");
 
@@ -103,10 +104,8 @@ function managedWorkspace() {
 }
 function replacementAction(kind: "load" | "restore" | "reload") {
   navigate(kind === "reload" ? "Menu Studio" : "Versions / Audit");
-  return screen.getByRole("button", {
-    name: kind === "load" ? "Load locally: Fixture saved draft"
-      : kind === "restore" ? "Restore into draft: version 6" : "Reload live menu",
-  });
+  return screen.getByLabelText(kind === "load" ? "Load locally: Fixture saved draft"
+    : kind === "restore" ? "Restore into draft: version 6" : "Reload live menu", { selector: "button" });
 }
 
 describe("authenticated dashboard workflows", () => {
@@ -155,7 +154,7 @@ describe("authenticated dashboard workflows", () => {
       navigate("Connections");
       await screen.findByDisplayValue("Synthetic API");
       fireEvent.change(screen.getByLabelText("Replacement secret"), { target: { value: "owned-pending-secret" } });
-      fireEvent.submit(screen.getByRole("button", { name: "Save connection revision" }).closest("form")!);
+      fireEvent.submit(screen.getByLabelText("Save connection revision", { selector: "button" }).closest("form")!);
       expect(test.save).toHaveBeenCalledOnce();
       const replace = replacementAction(kind);
       const before = test.fetchMock.mock.calls.length;
@@ -182,7 +181,7 @@ describe("authenticated dashboard workflows", () => {
     expect(context.queryByText("Connected", { exact: true })).not.toBeInTheDocument();
     expect(context.queryByRole("group", { name: "Interface language" })).not.toBeInTheDocument();
     expect(header.getByText("Language", { exact: true })).toBeVisible();
-    fireEvent.click(header.getByRole("button", { name: "Français — Passer l’interface en français" }));
+    fireEvent.click(header.getByLabelText("Français — Passer l’interface en français", { selector: "button" }));
     expect(header.getByText("Langue", { exact: true })).toBeVisible();
     expect(header.getByRole("group", { name: "État" })).toBeVisible();
     expect(context.getByRole("combobox")).toHaveValue("fixture-app");
@@ -194,7 +193,7 @@ describe("authenticated dashboard workflows", () => {
     await signIn();
     const heading = screen.getByRole("heading", { name: /^Overview/ });
     expect(heading.parentElement?.querySelector("p")).toHaveAttribute("lang", "en");
-    fireEvent.click(screen.getByRole("button", { name: "Français — Passer l’interface en français" }));
+    fireEvent.click(screen.getByLabelText("Français — Passer l’interface en français", { selector: "button" }));
     expect(heading.parentElement?.querySelector("p")).toHaveAttribute("lang", "fr");
     expect(heading.parentElement?.querySelector("p")).toHaveTextContent("Les sessions");
   });
@@ -204,12 +203,13 @@ describe("authenticated dashboard workflows", () => {
     await signIn();
     navigate("Menu Studio");
     expect(screen.queryByRole("region", { name: "Simulated USSD response" })).not.toBeInTheDocument();
-    const launch = screen.getByRole("button", { name: "Simulator" });
+    const launch = screen.getByLabelText("Simulator", { selector: "button" });
     launch.focus();
     fireEvent.click(launch);
-    expect(screen.getByRole("dialog", { name: "Simulator" })).toBeVisible();
+    const dialog = screen.getByRole("dialog", { name: "Simulator" });
+    expect(dialog).toBeVisible();
     expect(screen.queryByRole("heading", { name: "Phone simulator" })).not.toBeInTheDocument();
-    fireEvent.keyDown(screen.getByRole("dialog", { name: "Simulator" }), { key: "Escape", code: "Escape" });
+    fireEvent.keyDown(dialog, { key: "Escape", code: "Escape" });
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     await waitFor(() => expect(launch).toHaveFocus());
     fireEvent.click(launch);
@@ -230,14 +230,14 @@ describe("authenticated dashboard workflows", () => {
     const inspector = screen.getByRole("region", { name: "Menu inspector" });
     const banner = within(screen.getByRole("banner"));
     fireEvent.change(within(inspector).getByLabelText("Title"), { target: { value: "Cancel — exact customer menu" } });
-    fireEvent.click(banner.getByRole("button", { name: "Français — Passer l’interface en français" }));
+    fireEvent.click(banner.getByLabelText("Français — Passer l’interface en français", { selector: "button" }));
     expect(within(inspector).getByLabelText("Titre")).toHaveValue("Cancel — exact customer menu");
     const drafts = screen.getByLabelText("Sélectionner un brouillon");
     expect(within(drafts).getByRole("option", { name: /Fixture saved draft/ })).toHaveValue("fixture-draft");
-    expect(toolbar.getByRole("button", { name: "Publier" })).toBeEnabled();
+    expect(toolbar.getByLabelText("Publier", { selector: "button" })).toBeEnabled();
     expect(inspector).toBeInTheDocument();
     expect(inspector).toHaveAccessibleName("Inspecteur du menu");
-    fireEvent.click(within(screen.getByRole("navigation", { name: "Navigation principale" })).getByRole("button", { name: "Versions / Journal" }));
+    fireEvent.click(within(screen.getByLabelText("Navigation principale", { selector: "nav" })).getByLabelText("Versions / Journal", { selector: "button" }));
     expect(screen.getAllByRole("columnheader", { name: "État" })).not.toHaveLength(0);
     expect(screen.getByLabelText("Charger localement : Fixture saved draft")).toBeEnabled();
     expect(mutations(fetchMock)).toHaveLength(0);
@@ -253,39 +253,42 @@ describe("authenticated dashboard workflows", () => {
     render(<Dashboard />);
     await signIn();
     navigate("Menu Studio");
-    const save = within(screen.getByRole("region", { name: "Menu inspector" })).getByRole("button", { name: "Save changes" });
+    const inspector = within(screen.getByRole("region", { name: "Menu inspector" }));
+    const save = inspector.getByLabelText("Save changes", { selector: "button" });
     expect(save).toBeDisabled();
-    fireEvent.change(screen.getByRole("textbox", { name: "Friendly name" }), { target: { value: "Currency" } });
+    fireEvent.change(inspector.getByLabelText("Friendly name"), { target: { value: "Currency" } });
     expect(save).toBeEnabled();
     fireEvent.click(save);
     const dialog = await screen.findByRole("dialog", { name: "Save menu draft" });
-    expect(within(dialog).getByRole("button", { name: "Save draft" })).toBeDisabled();
-    fireEvent.change(within(dialog).getByRole("textbox", { name: "Draft name" }), { target: { value: "Node edits" } });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Save draft" }));
+    const saveDraft = within(dialog).getByLabelText("Save draft", { selector: "button" });
+    expect(saveDraft).toBeDisabled();
+    fireEvent.change(within(dialog).getByLabelText("Draft name"), { target: { value: "Node edits" } });
+    fireEvent.click(saveDraft);
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Save menu draft" })).not.toBeInTheDocument());
     expect(mutations(fetchMock)).toHaveLength(1);
     const [url, request] = mutations(fetchMock)[0];
     expect(url).toBe("/backend/admin/api/drafts");
     expect(JSON.parse(request.body as string)).toEqual({ version: 7, title: "Node edits", menu });
     expect(save).toBeDisabled();
-    expect(within(screen.getByRole("region", { name: "Menu inspector" })).getByRole("status")).toHaveTextContent("Draft saved");
+    expect(inspector.getByRole("status")).toHaveTextContent("Draft saved");
   });
   it("keeps failed inspector saves open and preserves edits on cancellation", async () => {
     const fetchMock = mockBackend({}, { "POST /drafts": { status: 409, data: { detail: "Version changed; reload first" } } });
     render(<Dashboard />);
     await signIn();
     navigate("Menu Studio");
-    fireEvent.change(screen.getByRole("textbox", { name: "Friendly name" }), { target: { value: "Welcome" } });
-    const save = screen.getByRole("button", { name: "Save changes" });
+    const friendlyName = screen.getByLabelText("Friendly name");
+    fireEvent.change(friendlyName, { target: { value: "Welcome" } });
+    const save = screen.getByLabelText("Save changes", { selector: "button" });
     fireEvent.click(save);
     const dialog = await screen.findByRole("dialog", { name: "Save menu draft" });
-    fireEvent.change(within(dialog).getByRole("textbox", { name: "Draft name" }), { target: { value: "Working changes" } });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Save draft" }));
+    fireEvent.change(within(dialog).getByLabelText("Draft name"), { target: { value: "Working changes" } });
+    fireEvent.click(within(dialog).getByLabelText("Save draft", { selector: "button" }));
     expect(await within(dialog).findByRole("alert")).toHaveTextContent("Draft was not saved");
     expect(dialog).toBeInTheDocument();
-    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    fireEvent.click(within(dialog).getByLabelText("Cancel", { selector: "button" }));
     await waitFor(() => expect(dialog).not.toBeInTheDocument());
-    expect(screen.getByRole("textbox", { name: "Friendly name" })).toHaveValue("Welcome");
+    expect(screen.getByLabelText("Friendly name")).toHaveValue("Welcome");
     expect(mutations(fetchMock)).toHaveLength(1);
     expect(mutations(fetchMock)[0][0]).toBe("/backend/admin/api/drafts");
   });
@@ -299,8 +302,10 @@ describe("authenticated dashboard workflows", () => {
     expect(screen.queryByRole("button", { name: /Generate ID/ })).not.toBeInTheDocument();
     expect(random).not.toHaveBeenCalled();
     expect(change).not.toHaveBeenCalled();
-    fireEvent.change(screen.getByRole("textbox", { name: `New ${kind} name` }), { target: { value: `Friendly ${kind}` } });
-    fireEvent.click(screen.getByRole("button", { name: `Add ${kind}` }));
+    const newName = screen.getByLabelText(`New ${kind} name`);
+    const add = screen.getByLabelText(`Add ${kind}`, { selector: "button" });
+    fireEvent.change(newName, { target: { value: `Friendly ${kind}` } });
+    fireEvent.click(add);
     const updated = change.mock.calls[0][0] as MenuConfig;
     const collection = kind === "connector" ? "connectors" : "actions";
     expect(Object.keys(updated[collection]!)).toEqual(expect.arrayContaining([
@@ -308,11 +313,11 @@ describe("authenticated dashboard workflows", () => {
     ]));
     const created = Object.entries(updated[collection]!).find(([id]) => id.startsWith(`${kind}_`));
     expect(created?.[1].name).toBe(`Friendly ${kind}`);
-    expect(screen.getByRole("textbox", { name: `New ${kind} name` })).toHaveValue("");
+    expect(screen.getByLabelText(`New ${kind} name`)).toHaveValue("");
     expect(updated.actions!.fetch_balance.connector).toBe("fixture_app");
     expect(updated.on_session_end).toEqual(["fetch_balance"]);
     rerender(<IntegrationsEditor menu={updated} {...props} />);
-    fireEvent.click(screen.getByRole("button", { name: `Add ${kind}` }));
+    fireEvent.click(add);
     const next = change.mock.calls[1][0] as MenuConfig;
     expect(Object.keys(next[collection]!)).toHaveLength(Object.keys(updated[collection]!).length + 1);
     expect(next[collection]![created![0]]).toEqual(created![1]);
@@ -326,16 +331,16 @@ describe("authenticated dashboard workflows", () => {
     expect(storageSpy.mock.calls.every(([key, value]) => key === "servinexa-language" && ["en", "fr"].includes(value))).toBe(true);
     storageSpy.mockRestore();
     navigate("Menu Studio");
-    expect(screen.getByRole("button", { name: "Publish" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Delete draft" })).toBeDisabled();
+    expect(screen.getByLabelText("Publish", { selector: "button" })).toBeDisabled();
+    expect(screen.getByLabelText("Delete draft", { selector: "button" })).toBeDisabled();
     expect(screen.getByLabelText("Title")).toBeDisabled();
     expect(screen.getByLabelText("Selected node")).toBeEnabled();
     navigate("AI Assistant");
-    expect(screen.getByRole("button", { name: "Generate proposal" })).toBeDisabled();
+    expect(screen.getByLabelText("Generate proposal", { selector: "button" })).toBeDisabled();
     expect(screen.getByLabelText("Question")).toBeEnabled();
     navigate("Delivery / Outbox");
     expect(screen.getByText("Fixture delivery failure")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Request retry: delivery delivery-fixture" })).toBeDisabled();
+    expect(screen.getByLabelText("Request retry: delivery delivery-fixture", { selector: "button" })).toBeDisabled();
     expect(mutations(fetchMock)).toHaveLength(0);
   });
   it("never publishes while editing or saving; requires explicit confirmation and base version", async () => {
@@ -347,17 +352,17 @@ describe("authenticated dashboard workflows", () => {
     fireEvent.change(title, { target: { value: "Customer text  \nkept exactly" } });
     fireEvent.change(draftTitle, { target: { value: "Edited fixture" } });
     expect(mutations(fetchMock)).toHaveLength(0);
-    fireEvent.click(toolbar.getByRole("button", { name: "Save draft" }));
+    fireEvent.click(toolbar.getByLabelText("Save draft", { selector: "button" }));
     await screen.findByText("Draft saved. Nothing has been published.");
     const saveCall = mutations(fetchMock)[0];
     expect(JSON.parse(saveCall[1].body as string)).toMatchObject({ version: 7, menu: { nodes: { entry: { title: "Customer text  \nkept exactly" } } } });
     expect(mutations(fetchMock).some(([, init]) => init.method === "PUT")).toBe(false);
     fireEvent.change(title, { target: { value: "Further reviewed text" } });
-    fireEvent.click(toolbar.getByRole("button", { name: "Publish" }));
+    fireEvent.click(toolbar.getByLabelText("Publish", { selector: "button" }));
     const dialog = screen.getByRole("dialog");
     expect(dialog).toBeInTheDocument();
     expect(mutations(fetchMock)).toHaveLength(1);
-    fireEvent.click(within(dialog).getByRole("button", { name: "Confirm publication" }));
+    fireEvent.click(within(dialog).getByLabelText("Confirm publication", { selector: "button" }));
     await screen.findByText("Version 8 published successfully.");
     const publishCall = mutations(fetchMock).find(([, init]) => init.method === "PUT")!;
     expect(JSON.parse(publishCall[1].body as string)).toMatchObject({ version: 7, menu: { nodes: { entry: { title: "Further reviewed text" } } } });
@@ -365,7 +370,7 @@ describe("authenticated dashboard workflows", () => {
   it("restores historical versions into an unsaved draft against current version, never publishes", async () => {
     const fetchMock = mockBackend();
     render(<Dashboard />); await signIn(); navigate("Versions / Audit");
-    fireEvent.click(screen.getByRole("button", { name: "Restore into draft: version 6" }));
+    fireEvent.click(screen.getByLabelText("Restore into draft: version 6", { selector: "button" }));
     await screen.findByText(/Version 6 restored into your local draft against current version 7/);
     expect(screen.getByLabelText("Draft title")).toHaveValue("Restored version 6");
     expect(mutations(fetchMock)).toHaveLength(0);
@@ -373,15 +378,16 @@ describe("authenticated dashboard workflows", () => {
   it.each(["load", "restore"])("keeps history and working edits when %s is cancelled", async kind => {
     const fetchMock = mockBackend();
     render(<Dashboard />); await signIn(); navigate("Menu Studio");
-    fireEvent.change(screen.getByRole("textbox", { name: "Title" }), { target: { value: "Unsaved customer text" } });
+    const title = screen.getByLabelText("Title");
+    fireEvent.change(title, { target: { value: "Unsaved customer text" } });
     navigate("Versions / Audit");
     vi.spyOn(window, "confirm").mockReturnValue(false);
-    fireEvent.click(screen.getByRole("button", { name: kind === "load" ? "Load locally: Fixture saved draft" : "Restore into draft: version 6" }));
+    fireEvent.click(screen.getByLabelText(kind === "load" ? "Load locally: Fixture saved draft" : "Restore into draft: version 6", { selector: "button" }));
     expect(screen.getByRole("heading", { name: "Versions / Audit" })).toBeInTheDocument();
     expect(mutations(fetchMock)).toHaveLength(0);
     expect(fetchMock.mock.calls.some(([url]) => url.endsWith("/versions/6"))).toBe(false);
     navigate("Menu Studio");
-    expect(screen.getByRole("textbox", { name: "Title" })).toHaveValue("Unsaved customer text");
+    expect(screen.getByLabelText("Title")).toHaveValue("Unsaved customer text");
   });
   it("confirms deletion of a selected saved draft without removing the working menu", async () => {
     const fetchMock = mockBackend();
@@ -389,37 +395,38 @@ describe("authenticated dashboard workflows", () => {
     fireEvent.change(screen.getByLabelText("Select saved draft"), { target: { value: "fixture-draft" } });
     const title = (screen.getByLabelText("Title") as HTMLTextAreaElement).value;
     const draftControls = within(screen.getByRole("region", { name: "Draft management" }));
-    const deleteDraft = draftControls.getByRole("button", { name: "Delete draft" });
+    const deleteDraft = draftControls.getByLabelText("Delete draft", { selector: "button" });
     fireEvent.click(deleteDraft);
-    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByLabelText("Cancel", { selector: "button" }));
     expect(mutations(fetchMock)).toHaveLength(0);
     fireEvent.click(deleteDraft);
-    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Delete draft" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByLabelText("Delete draft", { selector: "button" }));
     await screen.findByText("Saved draft deleted. Your working configuration and published menu are unchanged.");
     expect(screen.getByLabelText("Title")).toHaveValue(title);
     expect(screen.getByLabelText("Draft title")).toHaveValue("Fixture saved draft");
     expect(screen.getByLabelText("Select saved draft")).toHaveValue("");
-    expect(draftControls.getByRole("button", { name: "Delete draft" })).toBeDisabled();
+    expect(draftControls.getByLabelText("Delete draft", { selector: "button" })).toBeDisabled();
     expect(mutations(fetchMock).map(([, init]) => init.method)).toEqual(["DELETE"]);
   });
   it("keeps the draft and dialog intact when deletion is rejected", async () => {
     mockBackend({}, { "DELETE /drafts/fixture-draft": { status: 409, data: { error: "Published drafts cannot be deleted" } } });
     render(<Dashboard />); await signIn(); navigate("Menu Studio");
-    fireEvent.change(screen.getByRole("combobox", { name: "Select saved draft" }), { target: { value: "fixture-draft" } });
-    fireEvent.click(screen.getByRole("button", { name: "Delete draft" }));
+    const savedDraft = screen.getByLabelText("Select saved draft");
+    fireEvent.change(savedDraft, { target: { value: "fixture-draft" } });
+    fireEvent.click(screen.getByLabelText("Delete draft", { selector: "button" }));
     const dialog = screen.getByRole("dialog");
-    fireEvent.click(within(dialog).getByRole("button", { name: "Delete draft" }));
+    fireEvent.click(within(dialog).getByLabelText("Delete draft", { selector: "button" }));
     await waitFor(() => expect(within(dialog).getByRole("alert")).toHaveTextContent("Published drafts cannot be deleted"));
-    expect(screen.getByRole("combobox", { name: "Select saved draft" })).toHaveValue("fixture-draft");
+    expect(screen.getByLabelText("Select saved draft")).toHaveValue("fixture-draft");
   });
   it("shows unavailable AI rather than fabricated proposals", async () => {
     const fetchMock = mockBackend({}, { "POST /ai/propose": { status: 503, data: { error: "fixture model down" } } });
     render(<Dashboard />); await signIn(); navigate("AI Assistant");
     expect(screen.getByText("AI configured · availability unverified")).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Natural-language instructions"), { target: { value: "Fixture instruction" } });
-    fireEvent.click(screen.getByRole("button", { name: "Generate proposal" }));
+    fireEvent.click(screen.getByLabelText("Generate proposal", { selector: "button" }));
     await screen.findByText(/fixture model down/);
-    expect(screen.queryByRole("button", { name: "Apply proposal locally" })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Apply proposal locally", { selector: "button" })).not.toBeInTheDocument();
     expect(mutations(fetchMock)).toHaveLength(1);
   });
   it("reviews a real proposal and applies it only locally", async () => {
@@ -427,10 +434,10 @@ describe("authenticated dashboard workflows", () => {
     const fetchMock = mockBackend({}, { "POST /ai/propose": { data: { draft_id: "fixture-ai-draft", menu: proposed, explanation: "Fixture explanation" } } });
     render(<Dashboard />); await signIn(); navigate("AI Assistant");
     fireEvent.change(screen.getByLabelText("Natural-language instructions"), { target: { value: "Fixture instruction" } });
-    fireEvent.click(screen.getByRole("button", { name: "Generate proposal" }));
-    await screen.findByRole("button", { name: "Apply proposal locally" });
+    fireEvent.click(screen.getByLabelText("Generate proposal", { selector: "button" }));
+    const apply = await screen.findByLabelText("Apply proposal locally", { selector: "button" });
     expect(screen.getByText("nodes.entry.title")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Apply proposal locally" }));
+    fireEvent.click(apply);
     navigate("Menu Studio");
     expect(screen.getByLabelText("Title")).toHaveValue("Fixture reviewed proposal");
     expect(mutations(fetchMock)).toHaveLength(1);
@@ -439,18 +446,19 @@ describe("authenticated dashboard workflows", () => {
     mockBackend({}, { "PUT /menu": { status: 409, data: { error: "stale" } } });
     render(<Dashboard />); await signIn(); navigate("Menu Studio");
     fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Fixture not lost" } });
-    fireEvent.click(screen.getByRole("button", { name: "Publish" }));
-    fireEvent.click(screen.getByRole("button", { name: "Confirm publication" }));
+    fireEvent.click(screen.getByLabelText("Publish", { selector: "button" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByLabelText("Confirm publication", { selector: "button" }));
     await screen.findByText(/Version conflict/);
     expect(screen.getByLabelText("Title")).toHaveValue("Fixture not lost");
   });
   it("requests outbox retry only after explicit admin confirmation", async () => {
     const fetchMock = mockBackend(); const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
     render(<Dashboard />); await signIn(); navigate("Delivery / Outbox");
-    fireEvent.click(screen.getByRole("button", { name: "Request retry: delivery delivery-fixture" }));
+    const retry = screen.getByLabelText("Request retry: delivery delivery-fixture", { selector: "button" });
+    fireEvent.click(retry);
     expect(mutations(fetchMock)).toHaveLength(0);
     confirm.mockReturnValue(true);
-    fireEvent.click(screen.getByRole("button", { name: "Request retry: delivery delivery-fixture" }));
+    fireEvent.click(retry);
     await screen.findByText("Retry requested for delivery delivery-fixture.");
     expect(mutations(fetchMock)[0][0]).toBe("/backend/admin/api/outbox/delivery-fixture/retry");
     confirm.mockRestore();
@@ -472,10 +480,11 @@ describe("inspectors and local simulator", () => {
     const props = { api: { request }, connector: menu.connectors!.fixture_app, action: { ...menu.actions!.fetch_balance, path: "/unsaved" }, variables: menu.variables, editable: true, valid: true, name: "Check balance" };
     const { rerender } = render(<IntegrationTest {...props} />);
     fireEvent.click(screen.getByText("Test action"));
-    fireEvent.click(screen.getByRole("button", { name: "Send test for Check balance" }));
+    const send = screen.getByLabelText("Send test for Check balance", { selector: "button" });
+    fireEvent.click(send);
     expect(request).not.toHaveBeenCalled();
     confirm.mockReturnValue(true);
-    fireEvent.click(screen.getByRole("button", { name: "Send test for Check balance" }));
+    fireEvent.click(send);
     expect(await screen.findByRole("status")).toHaveTextContent("Test succeeded");
     expect(request).toHaveBeenCalledOnce();
     expect(request).toHaveBeenCalledWith("/integrations/test", expect.objectContaining({ action: props.action, connector: props.connector, confirmed: true }));
@@ -490,10 +499,11 @@ describe("inspectors and local simulator", () => {
     const props = { api: { request }, connector: menu.connectors!.fixture_app, variables: menu.variables, editable: false, valid: true, name: "Billing API" };
     const { rerender } = render(<IntegrationTest {...props} />);
     fireEvent.click(screen.getByText("Test connector"));
-    expect(screen.getByRole("button", { name: "Send test for Billing API" })).toBeDisabled();
+    const send = screen.getByLabelText("Send test for Billing API", { selector: "button" });
+    expect(send).toBeDisabled();
     rerender(<IntegrationTest {...props} editable />);
-    fireEvent.change(screen.getByRole("textbox", { name: "Sample variables for Billing API" }), { target: { value: '{"broken":' } });
-    expect(screen.getByRole("button", { name: "Send test for Billing API" })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("Sample variables for Billing API"), { target: { value: '{"broken":' } });
+    expect(screen.getByLabelText("Send test for Billing API", { selector: "button" })).toBeDisabled();
     expect(request).not.toHaveBeenCalled();
   });
   it.each(["node", "variable"] as const)("generates %s IDs on Add without new-ID controls or renaming existing keys", kind => {
@@ -510,10 +520,11 @@ describe("inspectors and local simulator", () => {
     if (kind === "node") {
       expect(screen.getByText("Technical details").parentElement).not.toHaveAttribute("open");
       fireEvent.click(screen.getByText("Technical details"));
-      expect(screen.getByRole("textbox", { name: "Node ID" })).toHaveAttribute("readonly");
+      expect(screen.getByLabelText("Node ID")).toHaveAttribute("readonly");
     }
     expect(change).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: `Add ${kind}` }));
+    const add = screen.getByLabelText(`Add ${kind}`, { selector: "button" });
+    fireEvent.click(add);
     const updated = change.mock.lastCall![0] as MenuConfig;
     const collection = kind === "node" ? updated.nodes : updated.variables;
     const id = Object.keys(collection).find(key => !Object.hasOwn(kind === "node" ? menu.nodes : menu.variables, key))!;
@@ -522,7 +533,7 @@ describe("inspectors and local simulator", () => {
     expect(updated.variables.rate).toBe(menu.variables.rate);
     if (kind === "node") expect(select).toHaveBeenCalledWith(id);
     rerender(<MenuEditor menu={updated} selected="entry" {...props} />);
-    fireEvent.click(screen.getByRole("button", { name: `Add ${kind}` }));
+    fireEvent.click(add);
     const next = change.mock.lastCall![0] as MenuConfig;
     expect(Object.keys(kind === "node" ? next.nodes : next.variables)).toHaveLength(Object.keys(collection).length + 1);
   });
@@ -566,7 +577,7 @@ describe("inspectors and local simulator", () => {
     fireEvent.change(screen.getByLabelText("Fixture app username secret reference"), { target: { value: "CONNECTOR_TEST_USERNAME" } });
     fireEvent.click(screen.getByText("Request headers"));
     const headers = within(screen.getByRole("group", { name: "Fetch balance headers" }));
-    fireEvent.click(headers.getByRole("button", { name: "Add field to Fetch balance headers" }));
+    fireEvent.click(headers.getByLabelText("Add field to Fetch balance headers", { selector: "button" }));
     const name = headers.getByLabelText("Fetch balance headers field 1 name");
     name.focus();
     fireEvent.change(name, { target: { value: "X-Account" } });
@@ -574,7 +585,7 @@ describe("inspectors and local simulator", () => {
     fireEvent.change(headers.getByLabelText("Fetch balance headers field 1 value"), { target: { value: "{mobile_number}" } });
     fireEvent.click(screen.getByText("Query parameters"));
     const queryFields = within(screen.getByRole("group", { name: "Fetch balance query parameters" }));
-    const addQueryField = queryFields.getByRole("button", { name: "Add field to Fetch balance query parameters" });
+    const addQueryField = queryFields.getByLabelText("Add field to Fetch balance query parameters", { selector: "button" });
     for (const [index, value] of ["first", "{input}"].entries()) {
       fireEvent.click(addQueryField);
       fireEvent.change(queryFields.getByLabelText(`Fetch balance query parameters field ${index + 1} name`), { target: { value: "tag" } });
@@ -583,7 +594,7 @@ describe("inspectors and local simulator", () => {
     expect(current.actions!.fetch_balance.query_params).toEqual({ tag: ["first", "{input}"] });
     expect(current.actions!.fetch_balance.headers).toEqual({ "X-Account": "{mobile_number}" });
     expect(current.connectors!.fixture_app).toMatchObject({ auth_type: "basic", auth_username_secret: "CONNECTOR_TEST_USERNAME", auth_secret: "CONNECTOR_TEST_TOKEN" });
-    fireEvent.click(screen.getByRole("button", { name: "Français — Passer l’interface en français" }));
+    fireEvent.click(screen.getByLabelText("Français — Passer l’interface en français", { selector: "button" }));
     expect(screen.getByLabelText("En-têtes de Fetch balance : valeur du champ 1")).toHaveValue("{mobile_number}");
     expect(screen.getByLabelText("Paramètres de requête de Fetch balance : valeur du champ 2")).toHaveValue("{input}");
     expect(fetchMock).not.toHaveBeenCalled();
@@ -603,7 +614,7 @@ describe("inspectors and local simulator", () => {
     fireEvent.change(screen.getByLabelText("Fetch balance content type"), { target: { value: "application/xml" } });
     fireEvent.change(format, { target: { value: "form" } });
     const bodyFields = within(screen.getByRole("group", { name: "Fetch balance body fields" }));
-    fireEvent.click(bodyFields.getByRole("button", { name: "Add field to Fetch balance body fields" }));
+    fireEvent.click(bodyFields.getByLabelText("Add field to Fetch balance body fields", { selector: "button" }));
     fireEvent.change(bodyFields.getByLabelText("Fetch balance body fields field 1 name"), { target: { value: "phone" } });
     fireEvent.change(bodyFields.getByLabelText("Fetch balance body fields field 1 value"), { target: { value: "{mobile_number}" } });
     expect(current.actions!.fetch_balance).toMatchObject({
@@ -630,7 +641,7 @@ describe("inspectors and local simulator", () => {
   it("does not delete configured text when making a node terminal", () => {
     const change = vi.fn();
     render(<MenuEditor menu={fixtureMenu()} selected="entry" editable onChange={change} onSelect={vi.fn()} onJsonValidity={vi.fn()} />);
-    fireEvent.click(screen.getByRole("checkbox", { name: /Terminal node/ }));
+    fireEvent.click(screen.getByLabelText(/Terminal node/, { selector: 'input[type="checkbox"]' }));
     expect(screen.getByRole("alert")).toHaveTextContent("Existing text has not been removed");
     expect(change).not.toHaveBeenCalled();
   });
@@ -639,7 +650,7 @@ describe("inspectors and local simulator", () => {
     menu.nodes.entry.choices[0].branches = [{ variable: "balance", equals: 0, target: "done" }];
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     render(<MenuEditor menu={menu} selected="done" editable onChange={change} onSelect={vi.fn()} onJsonValidity={vi.fn()} />);
-    fireEvent.click(screen.getByRole("button", { name: "Delete node" }));
+    fireEvent.click(screen.getByLabelText("Delete node", { selector: "button" }));
     const updated = change.mock.calls[0][0] as MenuConfig;
     expect(updated.nodes.done).toBeUndefined();
     expect(updated.nodes.entry.choices[0]).toMatchObject({ label: "Fixture enabled  ", target: null, enabled: false, branches: [] });
@@ -654,41 +665,46 @@ describe("inspectors and local simulator", () => {
   it("simulates supported and unsupported routes without any network call", () => {
     const fetchMock = vi.fn(); vi.stubGlobal("fetch", fetchMock);
     render(<PhoneSimulator menu={fixtureMenu()} />);
-    fireEvent.click(screen.getByRole("button", { name: "Start preview" }));
+    fireEvent.click(screen.getByLabelText("Start preview", { selector: "button" }));
+    const pad = within(screen.getByRole("group", { name: "Phone dial pad" }));
+    const send = screen.getByLabelText("Send USSD input", { selector: "button" });
     expect(screen.getByText("Fixture enabled")).toBeInTheDocument();
-    fireEvent.click(within(screen.getByRole("group", { name: "Phone dial pad" })).getByRole("button", { name: "9 WXYZ" }));
+    fireEvent.click(pad.getByLabelText("9 WXYZ", { selector: "button" }));
     expect(screen.queryByText(/Unsupported local navigation/)).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Send USSD input" }));
+    fireEvent.click(send);
     expect(screen.getByText(/Unsupported local navigation/)).toBeInTheDocument();
-    fireEvent.click(within(screen.getByRole("group", { name: "Phone dial pad" })).getByRole("button", { name: "1" }));
-    fireEvent.click(screen.getByRole("button", { name: "Send USSD input" }));
+    fireEvent.click(pad.getByLabelText("1", { selector: "button" }));
+    fireEvent.click(send);
     expect(screen.getByText("Fixture terminal")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Send USSD input" })).toBeDisabled();
-    for (const key of within(screen.getByRole("group", { name: "Phone dial pad" })).getAllByRole("button")) expect(key).toBeDisabled();
+    expect(send).toBeDisabled();
+    for (const key of pad.getAllByRole("button")) expect(key).toBeDisabled();
     expect(fetchMock).not.toHaveBeenCalled();
   });
   it("supports dial-pad composition, backspace, keyboard input and reset", () => {
     render(<PhoneSimulator menu={fixtureMenu()} />);
     const pad = screen.getByRole("group", { name: "Phone dial pad" });
     expect(within(pad).getAllByRole("button")).toHaveLength(12);
-    const abcKey = within(pad).getByRole("button", { name: "2 ABC" });
+    const abcKey = within(pad).getByLabelText("2 ABC", { selector: "button" });
     expect(within(abcKey).getByText("2")).toBeVisible();
     expect(within(abcKey).getByText("ABC")).toBeVisible();
-    expect(within(within(pad).getByRole("button", { name: "7 PQRS" })).getByText("PQRS")).toBeVisible();
-    expect(within(pad).getByRole("button", { name: "1" })).toBeEnabled();
-    fireEvent.click(within(pad).getByRole("button", { name: "1" }));
-    expect(screen.getByLabelText("USSD input")).toHaveValue("1");
-    fireEvent.click(screen.getByRole("button", { name: "Start preview" }));
-    for (const name of ["2 ABC", "0 +", "* Star", "# Hash"]) fireEvent.click(within(pad).getByRole("button", { name }));
-    expect(screen.getByLabelText("USSD input")).toHaveValue("20*#");
-    fireEvent.click(screen.getByRole("button", { name: "Delete last input character" }));
-    expect(screen.getByLabelText("USSD input")).toHaveValue("20*");
-    fireEvent.change(screen.getByLabelText("USSD input"), { target: { value: "1" } });
-    expect(screen.getByLabelText("USSD input")).toHaveValue("1");
-    fireEvent.click(screen.getByRole("button", { name: "Reset simulator" }));
-    expect(screen.getByLabelText("USSD input")).toHaveValue("");
-    expect(screen.getByRole("button", { name: "Delete last input character" })).toBeDisabled();
-    expect(within(pad).getByRole("button", { name: "1" })).toBeEnabled();
+    expect(within(within(pad).getByLabelText("7 PQRS", { selector: "button" })).getByText("PQRS")).toBeVisible();
+    const one = within(pad).getByLabelText("1", { selector: "button" });
+    const input = screen.getByLabelText("USSD input");
+    const backspace = screen.getByLabelText("Delete last input character", { selector: "button" });
+    expect(one).toBeEnabled();
+    fireEvent.click(one);
+    expect(input).toHaveValue("1");
+    fireEvent.click(screen.getByLabelText("Start preview", { selector: "button" }));
+    for (const name of ["2 ABC", "0 +", "* Star", "# Hash"]) fireEvent.click(within(pad).getByLabelText(name, { selector: "button" }));
+    expect(input).toHaveValue("20*#");
+    fireEvent.click(backspace);
+    expect(input).toHaveValue("20*");
+    fireEvent.change(input, { target: { value: "1" } });
+    expect(input).toHaveValue("1");
+    fireEvent.click(screen.getByLabelText("Reset simulator", { selector: "button" }));
+    expect(input).toHaveValue("");
+    expect(screen.getByLabelText("Delete last input character", { selector: "button" })).toBeDisabled();
+    expect(within(pad).getByLabelText("1", { selector: "button" })).toBeEnabled();
   });
   it("does not commit malformed advanced JSON", () => {
     const change = vi.fn(); const validity = vi.fn();
@@ -704,7 +720,7 @@ describe("inspectors and local simulator", () => {
   it("supports explicit action ordering without generating application requests", () => {
     const menu = integrationFixture(); const change = vi.fn();
     render(<ActionSelect label="Fixture hooks" actions={menu.actions} value={["first", "second"]} onChange={change} />);
-    fireEvent.click(screen.getByRole("button", { name: "Move Second earlier in Fixture hooks" }));
+    fireEvent.click(screen.getByLabelText("Move Second earlier in Fixture hooks", { selector: "button" }));
     expect(change).toHaveBeenCalledWith(["second", "first"]);
   });
   it("requests trusted rendering with exact working menu and displays the backend struct unchanged", async () => {
@@ -712,7 +728,7 @@ describe("inspectors and local simulator", () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify(response)));
     vi.stubGlobal("fetch", fetchMock);
     render(<TrustedPreview api={new Api("fixture-token")} menu={menu} node="entry" />);
-    fireEvent.click(screen.getByRole("button", { name: "Render selected node" }));
+    fireEvent.click(screen.getByLabelText("Render selected node", { selector: "button" }));
     await waitFor(() => expect(screen.getByText(/Fixture backend render/)).toBeInTheDocument());
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchMock.mock.calls[0][0]).toBe("/backend/admin/api/preview");

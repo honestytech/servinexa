@@ -784,6 +784,37 @@ it("scopes private provider classification before registration instead of exposi
     expect(fixture.counts).toEqual([0, 0]);
 });
 
+it.each(["name", "path"] as const)(
+  "rejects registered %s disclosures before the first managed revision on bounded viewer GETs",
+  async (field) => {
+    const fixture = await setup();
+    const connection = fixture.configuration.connections[0]!;
+    const capability = connection.capabilities[0]!;
+    const binding = connection.bindings[0]!;
+    const credential = fixture.environment.SERVINEXA_OPERATION_SECRET_PROVIDER_0!;
+    const escaped = "%" + credential.charCodeAt(0).toString(16).padStart(2, "0") + credential.slice(1);
+    if (field === "name") binding.connector.name = credential;
+    else binding.transport!.path = "/records/" + escaped + "/{identifier}";
+    const workspace = vi.spyOn(fixture.system.control.options.repository, "workspace")
+      .mockRejectedValue(new Error("GET must not load workspace history"));
+    const read = vi.spyOn(fixture.system.control.options.repository, "managedConnection");
+    const api = createApp(fixture.system.control, {operationRuns: fixture.operations()});
+    cleanup.push(() => api.close());
+    const response = await api.inject({
+      method: "GET",
+      url: `/api/v1/control/connect/apps/${connection.application_id}/managed-actions/${capability.id}/${capability.contract_version}/connection?digest=${digest(capability)}`,
+      headers: {authorization: "Bearer " + CONTROL_TOKENS.viewer},
+    });
+    expect(response.statusCode).toBe(422);
+    expect(response.json()).toEqual({error: "SECRET_PAYLOAD"});
+    expect(response.body).not.toContain(credential);
+    expect(response.body).not.toContain(escaped);
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(workspace).not.toHaveBeenCalled();
+    expect(fixture.counts).toEqual([0, 0]);
+  },
+);
+
 it("screens unbound action settings against same-app environment credentials without classifying other app/tenant secrets", async () => {
   const fixture = await setup();
   const actor = await fixture.system.identity.verify(CONTROL_TOKENS.admin);

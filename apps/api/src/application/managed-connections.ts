@@ -15,6 +15,7 @@ import {
   isValidRequestHeaderValue,
   parseConnector,
   safeMethods,
+  validateHttpPathParameters,
   validateParameters,
   validateXmlTransport,
 } from "./connectors.js";
@@ -255,6 +256,7 @@ export function validateManagedConnection(
   )
     invalid();
   try {
+    validateHttpPathParameters(source.path, source.path_parameters);
     validateXmlTransport(xmlRoot, source.method, Object.keys(source.body_parameters));
     validateParameters(
       Object.fromEntries(
@@ -263,13 +265,6 @@ export function validateManagedConnection(
     );
   } catch {
     return invalid();
-  }
-  for (const match of source.path.matchAll(/\{([^{}]+)\}/g)) {
-    if (!Object.hasOwn(source.path_parameters, match[1]!)) invalid();
-  }
-  if (source.path.replace(/\{[^{}]+\}/g, "").match(/[{}]/)) invalid();
-  for (const name of Object.keys(source.path_parameters)) {
-    if (!source.path.includes("{" + name + "}")) invalid();
   }
   return {
     ...source,
@@ -301,6 +296,42 @@ export class ManagedConnections {
     private readonly registered?: ManagedConnectionSource,
     private readonly isCredential?: ManagedCredentialClassifier,
   ) {}
+  #assertPublicConfiguration(
+    workspace: ManagedConnectionWorkspace,
+    configuration: ManagedConnectionSettings,
+    registration?: ManagedConnectionRegistration,
+    credentials: readonly unknown[] = [],
+  ) {
+    assertPublicContent(
+      [
+        configuration.name,
+        configuration.base_url,
+        configuration.path,
+        // Decode URL fields once for screening; retain the bounded authored values.
+        ...[configuration.base_url, configuration.path].map((value) => {
+          try {
+            return decodeURIComponent(value);
+          } catch {
+            return invalid();
+          }
+        }),
+        configuration.auth_header,
+        ...mappingKinds.flatMap((kind) =>
+          Object.entries(configuration[kind]).flat(),
+        ),
+      ],
+      (value) =>
+        this.control.options.identity.isCredential(value) ||
+        this.isCredential?.(value, workspace.app.tenant_id, workspace.app.id) === true ||
+        registration?.isCredential?.(value) === true ||
+        credentials.some(
+          (credential) =>
+            typeof credential === "string" &&
+            (value === credential ||
+              (credential.length >= 8 && value.includes(credential))),
+        ),
+    );
+  }
   #scope(
     workspace: ManagedConnectionWorkspace,
     id: string,
@@ -365,6 +396,11 @@ export class ManagedConnections {
     const document = latest ? managedConnectionDocument(latest) : undefined;
     const credentials =
       document?.credentials ?? registration?.credentials ?? {};
+    const configuration = document?.configuration ?? registration?.configuration ?? null;
+    if (configuration)
+      this.#assertPublicConfiguration(workspace, configuration, registration);
+    if (registration && registration.configuration !== configuration)
+      this.#assertPublicConfiguration(workspace, registration.configuration, registration);
     return {
       capability_id: id,
       contract_version: version,
@@ -381,8 +417,7 @@ export class ManagedConnections {
           : registration
             ? "registered"
             : "unconfigured",
-      configuration:
-        document?.configuration ?? registration?.configuration ?? null,
+      configuration,
       active_configuration: registration?.configuration ?? null,
       registered_revision: registration?.revision ?? null,
       credentials: {
@@ -473,37 +508,9 @@ export class ManagedConnections {
                 : [],
           ),
         );
-        assertPublicContent(
-          [
-            configuration.name,
-            configuration.base_url,
-            configuration.path,
-            // Decode URL fields once for screening; retain the bounded authored values.
-            ...[configuration.base_url, configuration.path].map((value) => {
-              try {
-                return decodeURIComponent(value);
-              } catch {
-                return invalid();
-              }
-            }),
-            configuration.auth_header,
-            ...mappingKinds.flatMap((kind) =>
-              Object.entries(configuration[kind]).flat(),
-            ),
-          ],
-          (value) =>
-            this.control.options.identity.isCredential(value) ||
-            this.isCredential?.(value, workspace.app.tenant_id, app) === true ||
-            registration?.isCredential?.(value) === true ||
-            [
-              ...storedCredentials,
-              ...Object.values(change.credentials ?? {}),
-            ].some(
-              (credential) =>
-                typeof credential === "string" &&
-                (value === credential ||
-                  (credential.length >= 8 && value.includes(credential))),
-            ),
+        this.#assertPublicConfiguration(
+          workspace, configuration, registration,
+          [...storedCredentials, ...Object.values(change.credentials ?? {})],
         );
         const recordId = this.control.options.newId();
         const previous = records[0];

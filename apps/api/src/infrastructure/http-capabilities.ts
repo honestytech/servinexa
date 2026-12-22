@@ -23,11 +23,13 @@ import {
 import {
   ConnectorClient,
   ConnectorError,
+  httpPathSlot as pathSlot,
   parseConnector,
   pointer,
   safeMethods,
   scalarText,
   secretReferences,
+  validateHttpPathParameters,
   validateParameters,
   validateXmlTransport,
   type Connector,
@@ -160,7 +162,6 @@ type Integration = Omit<Required<HttpIntegration>, "request_proof"> & {
   generic_operation: boolean;
   request_proof?: HttpRequestProof;
 };
-const pathSlot = /\{([A-Za-z0-9][A-Za-z0-9_.-]{0,63})\}/g;
 function integration(
   source: HttpIntegration,
   cap: CapabilityVersion,
@@ -421,14 +422,7 @@ function integration(
     )
   )
     reject();
-  const slots = new Set(
-    [...execution.path.matchAll(pathSlot)].map((match) => match[1]!),
-  );
-  if (
-    slots.size !== Object.keys(value.path_parameters).length ||
-    Object.keys(value.path_parameters).some((name) => !slots.has(name))
-  )
-    reject();
+  validateHttpPathParameters(execution.path, value.path_parameters);
   const inputs = new Set([
     ...Object.values(value.path_parameters),
     ...Object.values(value.query_parameters),

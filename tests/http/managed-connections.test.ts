@@ -9,7 +9,7 @@ import {
   type ManagedConnectionView,
   type Page,
 } from "@servinexa/contracts";
-import { createApp } from "../../apps/api/src/app.js";
+import { createApp, type LocalPlatformOptions } from "../../apps/api/src/app.js";
 import {
   ControlPlane,
   ControlRejected,
@@ -17,7 +17,7 @@ import {
   type ControlRepository,
   type Workspace,
 } from "../../apps/api/src/application/control-plane.js";
-import { ManagedConnections, managedConnectionDocument, validateManagedConnection } from "../../apps/api/src/application/managed-connections.js";
+import { ManagedConnections, managedConnectionDocument, validateManagedConnection, type ManagedConnectionRegistration } from "../../apps/api/src/application/managed-connections.js";
 import * as managedConnectionValidation from "../../apps/api/src/application/managed-connections.js";
 import { ManagedConnectionCredentials } from "../../apps/api/src/infrastructure/managed-connection-credentials.js";
 import { approvedManagedHttpOperations } from "../../apps/api/src/bootstrap/managed-http-operations.js";
@@ -78,7 +78,7 @@ const settings = (): ManagedConnectionChange => ({
   },
   credentials: { secret },
 });
-function setup() {
+function setup(options: LocalPlatformOptions = {}) {
   const key = randomBytes(32);
   const actor: ControlIdentity = {
     actor_id: "developer",
@@ -205,7 +205,7 @@ function setup() {
       },
     },
   });
-  const app = createApp(control);
+  const app = createApp(control, options);
   closes.push(() => app.close());
   const request = (
     method: "GET" | "PUT",
@@ -635,6 +635,97 @@ it("rejects malformed URL escapes without affecting ordinary percent text in pub
   expect(saved.statusCode).toBe(201);
   expect(saved.json().configuration).toEqual(change.configuration);
   expect((await s.request("GET")).json().configuration).toEqual(change.configuration);
+});
+
+it.each(["account%2Did", "account%5Fid", "%61ccount"] as const)(
+  "rejects raw path slot %s even when its decoded contract name is valid",
+  async (slot) => {
+    const s = setup();
+    const change = settings();
+    change.configuration.path = "/status/{" + slot + "}";
+    change.configuration.path_parameters = {[slot]: "identifier"};
+    change.configuration.query_parameters = {};
+    const response = await s.request("PUT", change);
+    expect(response.statusCode).toBe(422);
+    expect(response.json().error).toBe("INVALID_MANAGED_CONNECTION");
+    expect(s.workspace.integrations).toHaveLength(0);
+  },
+);
+
+it("preserves valid raw protected-executor slots, including repeated mixed-case names", async () => {
+  const s = setup();
+  const change = settings();
+  change.configuration.path = "/status/{Account-id}/{Account-id}";
+  change.configuration.path_parameters = {"Account-id": "identifier"};
+  change.configuration.query_parameters = {};
+  const response = await s.request("PUT", change);
+  expect(response.statusCode).toBe(201);
+  expect(response.json().configuration).toEqual(change.configuration);
+});
+
+function registeredSource(classifier: "scope" | "registration") {
+  const registration: ManagedConnectionRegistration = {
+    capability, configuration: settings().configuration, revision: "owned.registered.r1",
+    credentials: {secret: {reference: "CONNECTOR_PROVIDER", revision: "owned.registered.r1"}},
+    ...(classifier === "registration" ? {isCredential: (value: string) => value.includes(secret)} : {}),
+  };
+  const operationRuns: NonNullable<LocalPlatformOptions["operationRuns"]> = {
+    run: async () => { throw new Error("No execution"); },
+    policy: async () => { throw new Error("No execution"); },
+    connectionConfiguration: () => registration,
+    ...(classifier === "scope" ? {
+      isConnectionCredential: (value: string, tenant: string, app: string) =>
+        tenant === "owned" && app === id && value.includes(secret),
+    } : {}),
+  };
+  return {registration, operationRuns};
+}
+
+it.each(["scope", "registration"] as const)(
+  "screens source-only registered settings for viewers through the %s classifier without workspace reads",
+  async (classifier) => {
+    for (const field of ["name", "base_url", "path", "mapping"] as const) {
+      const {registration, operationRuns} = registeredSource(classifier);
+      const s = setup({operationRuns});
+      s.workspace.drafts = [];
+      const workspace = vi.spyOn(s.control.options.repository, "workspace")
+        .mockRejectedValue(new Error("GET must remain bounded"));
+      const read = vi.spyOn(s.control.options.repository, "managedConnection");
+      const original = structuredClone(registration.configuration);
+      const initial = await s.request("GET", undefined, "viewer");
+      expect(initial.statusCode).toBe(200);
+      expect(initial.json().editable).toBe(false);
+      const escaped = secret.replace("-", "%2D");
+      if (field === "mapping") registration.configuration.query_parameters = {[secret]: "identifier"};
+      else registration.configuration[field] = field === "name" ? secret :
+        (field === "base_url" ? "https://example.com/" : "/status/") + escaped;
+      const blocked = await s.request("GET", undefined, "viewer");
+      expect(blocked.statusCode).toBe(422);
+      expect(blocked.json()).toEqual({error: "SECRET_PAYLOAD"});
+      expect(blocked.body).not.toContain(secret);
+      expect(blocked.body).not.toContain(escaped);
+      registration.configuration = original;
+      expect((await s.request("GET", undefined, "other")).statusCode).toBe(404);
+      expect(read).toHaveBeenCalledTimes(3);
+      expect(workspace).not.toHaveBeenCalled();
+    }
+  },
+);
+
+it("screens active registered settings even when a clean pending revision overrides configuration", async () => {
+  const {registration, operationRuns} = registeredSource("scope");
+  const s = setup({operationRuns});
+  const change = settings();
+  change.registered_revision = registration.revision;
+  expect((await s.request("PUT", change)).statusCode).toBe(201);
+  registration.configuration.path = "/status/" + secret.replace("-", "%2d");
+  const workspace = vi.spyOn(s.control.options.repository, "workspace")
+    .mockRejectedValue(new Error("GET must remain bounded"));
+  const response = await s.request("GET", undefined, "viewer");
+  expect(response.statusCode).toBe(422);
+  expect(response.json()).toEqual({error: "SECRET_PAYLOAD"});
+  expect(response.body).not.toContain(secret);
+  expect(workspace).not.toHaveBeenCalled();
 });
 
 it("rejects another pending action's current and historical same-app credentials in public settings", async () => {

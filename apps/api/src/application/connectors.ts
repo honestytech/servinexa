@@ -16,6 +16,16 @@ export class ConnectorError extends Error {
   }
 }
 export const safeMethods = new Set(["GET", "HEAD", "OPTIONS"]);
+export const httpPathSlot = /\{([A-Za-z0-9][A-Za-z0-9_.-]{0,63})\}/g;
+export function validateHttpPathParameters(path: string, mapping: Record<string, string>) {
+  const slots = new Set([...path.matchAll(httpPathSlot)].map((match) => match[1]!));
+  if (
+    /[{}]/.test(path.replace(httpPathSlot, "")) ||
+    slots.size !== Object.keys(mapping).length ||
+    Object.keys(mapping).some((name) => !slots.has(name))
+  )
+    throw new ConnectorError("InvalidHttpIntegration");
+}
 export function validateXmlTransport(
   root: string,
   method: string,
