@@ -75,6 +75,35 @@ Native account fields include the merchant reference, extension, OAuth client ID
 absolute secret-file and PKCS#8 key-file paths, credential revision, separate
 public IPv4 pins for authentication and gateway, and dated provider approval
 of the **Servinexa merchant model**. Client-secret files contain only the secret.
+Operators may set `makuta_account.create_timeout_seconds` to an integer from
+15 through 120; omission defaults to 60 seconds. This is one total deadline for
+OAuth plus payment creation, not a timeout per stage. Verification and reference
+lookups retain their existing 15-second limits.
+
+This setting lives in the protected JSON selected by
+`SERVINEXA_MAKUTA_CONFIG_FILE`, not in a customer's menu or payment request.
+An authorized operator can change it over SSH by editing the corresponding
+host-mounted file with `sudoedit`, preserving its private owner/mode and changing
+only that field. Validate the full configuration privately and apply it through
+the approved application restart/deployment procedure; startup reads the setting,
+so editing the file alone does not hot-reload it. No rebuild or migration is
+required for later timeout adjustments. Do not print the full credential-bearing
+JSON or regenerate references for uncertain payments.
+Before rolling back to a build predating this option, remove only this optional
+field: older strict configuration validators reject it. Preserve all credentials
+and approvals.
+
+For example, add `"create_timeout_seconds": 90` inside the existing
+`makuta_account` object. The connection status advertises the effective deadline
+to Studio, which waits an additional 15 seconds for the API response. The
+selected connection status is refreshed before each confirmed creation so open
+tabs pick up operator changes; a failed refresh preserves the draft
+and blocks dispatch until settings can be loaded again. The
+canonical Nginx control-API locations and Next.js API proxies allow 150 seconds,
+covering the maximum supported deadline; upgrading existing Nginx configuration
+requires a separately qualified config test and reload. Timeout changes preserve
+existing account/route authority and do not resend payments.
+
 Merchant API routes instead declare an exact HTTPS `endpoint`, public IPv4
 `addresses` and an absolute `bearer_secret_file`.
 All secret/configuration files must be regular, owner-owned, single-link,
@@ -340,7 +369,8 @@ An optional validated `request_id` filter performs an indexed, read-only lookup
 within that same tenant/app/connection, without a cursor. This lets a lost-create
 response hand off automatically to its exact durable record even after newer
 payments move it beyond the first history page. It never resubmits creation.
-Studio bounds creation waits to 30 seconds and history reads to eight seconds.
+Studio bounds creation waits to the advertised deadline plus 15 seconds, falling
+back to 30 seconds for older APIs, and history reads to eight seconds.
 An uncertain request stays frozen during read-only recovery. A separately
 confirmed Stop tracking action can dismiss that local draft, including offline,
 without cancelling payment, claiming failure, resending it or changing server

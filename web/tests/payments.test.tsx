@@ -718,6 +718,11 @@ describe("customer UAT payments", () => {
             : "No UAT payment connection has been approved.",
         );
       expect(activity).toHaveBeenLastCalledWith(true);
+      await waitFor(() =>
+        expect(
+          screen.getByRole("button", { name: "Cancel payment" }),
+        ).toHaveFocus(),
+      );
       fireEvent.click(screen.getByRole("button", { name: "Cancel payment" }));
       await waitFor(() => expect(activity).toHaveBeenLastCalledWith(false));
       if (change === "replacement") {
@@ -740,7 +745,7 @@ describe("customer UAT payments", () => {
         expect(
           screen.getByRole("heading", { name: "Test a payment" }),
         ).toHaveFocus();
-      expect(posts(request)).toHaveLength(1);
+      expect(posts(request)).toHaveLength(0);
     },
   );
   it("preserves removed currency and operator choices visibly until explicitly replaced after a fee refresh", async () => {
@@ -799,7 +804,7 @@ describe("customer UAT payments", () => {
     expect(screen.getByLabelText("Business reference")).toHaveValue(
       "Authored-Order-7",
     );
-    expect(posts(request)).toHaveLength(1);
+    expect(posts(request)).toHaveLength(0);
   });
   it.each([false, true])(
     "refreshes a stale fee policy without losing draft edits or automatically resending (failed refresh: %s)",
@@ -813,8 +818,8 @@ describe("customer UAT payments", () => {
           return Promise.reject(
             new ApiError(422, "PAYMENT_FEE_POLICY_CHANGED"),
           );
-        if (!body && path.endsWith("/status") && ++statusReads > 1) {
-          if (failRefresh && statusReads === 2)
+        if (!body && path.endsWith("/status") && ++statusReads > 2) {
+          if (failRefresh && statusReads === 3)
             return Promise.reject(new Error("synthetic settings outage"));
           return Promise.resolve({
             enabled: true,
@@ -2621,10 +2626,116 @@ describe("customer UAT payments", () => {
     expect(posts(request)).toHaveLength(1);
   });
 
-  it.each(["ignores_signal", "rejects_on_abort"] as const)(
-    "settles stalled initiation and recovery deadlines while retaining the original request and never resending (%s)",
-    async (transport) => {
-      const { client, request } = fixture();
+  it("refreshes an increased operator deadline before creation in an already-open session", async () => {
+    const { client, request } = fixture();
+    const normal = request.getMockImplementation()!;
+    const held = deferred<PaymentView>();
+    let statusReads = 0;
+    let postSignal: AbortSignal | undefined;
+    request.mockImplementation(
+      (path, body, _method?: string, signal?: AbortSignal) => {
+        if (path.endsWith("/status"))
+          return Promise.resolve({
+            enabled: true,
+            connections: [
+              {
+                ...connection,
+                create_timeout_seconds: ++statusReads === 1 ? 60 : 120,
+              },
+            ],
+          });
+        if (body) {
+          postSignal = signal;
+          return held.promise.then(() => normal(path, body));
+        }
+        return normal(path, body);
+      },
+    );
+    const view = render(
+      <Payments client={client} appId="test-app" admin active />,
+    );
+    await add("1.23");
+    review();
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    try {
+      await act(async () => {
+        confirm();
+      });
+      expect(statusReads).toBe(2);
+      expect(posts(request)).toHaveLength(1);
+      await act(async () => {
+        vi.advanceTimersByTime(75_000);
+      });
+      expect(postSignal!.aborted).toBe(false);
+      expect(
+        screen.queryByText(/^The initiation response timed out/),
+      ).toBeNull();
+      await act(async () => {
+        held.resolve(payment);
+      });
+      expect(screen.queryByLabelText("Business reference")).toBeNull();
+      expect(posts(request)).toHaveLength(1);
+    } finally {
+      view.unmount();
+      vi.useRealTimers();
+    }
+  });
+
+  it("preserves the draft and blocks dispatch when refreshing the creation deadline fails", async () => {
+    const { client, request } = fixture();
+    const normal = request.getMockImplementation()!;
+    let statusReads = 0;
+    request.mockImplementation((path, body) => {
+      if (path.endsWith("/status") && ++statusReads === 2)
+        return Promise.reject(new Error("synthetic settings outage"));
+      return normal(path, body);
+    });
+    render(<Payments client={client} appId="test-app" admin active />);
+    await add("1.23");
+    review();
+    confirm();
+    await screen.findByText("Payment settings unavailable.");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(posts(request)).toHaveLength(0);
+    expect(screen.getByLabelText("Business reference")).toHaveValue(
+      "Authored-Order-7",
+    );
+    expect(
+      screen.getByRole("button", { name: "Review UAT payment" }),
+    ).toBeDisabled();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Reload payment settings" }),
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Review UAT payment" }),
+      ).toBeEnabled(),
+    );
+    expect(posts(request)).toHaveLength(0);
+    expect(screen.getByLabelText("Business reference")).toHaveValue(
+      "Authored-Order-7",
+    );
+    expect(screen.getByLabelText("Business reference")).toBeEnabled();
+  });
+
+  it.each([
+    { transport: "ignores_signal", seconds: undefined, deadline: 30_000 },
+    { transport: "rejects_on_abort", seconds: undefined, deadline: 30_000 },
+    { transport: "ignores_signal", seconds: 90, deadline: 105_000 },
+    { transport: "rejects_on_abort", seconds: 90, deadline: 105_000 },
+  ])(
+    "settles stalled initiation and recovery deadlines while retaining the original request and never resending ($transport, $seconds seconds)",
+    async ({ transport, seconds, deadline }) => {
+      const { client, request } = fixture({
+        connections: [
+          {
+            ...connection,
+            ...(seconds === undefined
+              ? {}
+              : { create_timeout_seconds: seconds }),
+          },
+        ],
+      });
       const normal = request.getMockImplementation()!;
       const stranded = deferred<PaymentView>();
       let postSignal: AbortSignal | undefined;
@@ -2672,7 +2783,7 @@ describe("customer UAT payments", () => {
           confirm();
         });
         await act(async () => {
-          vi.advanceTimersByTime(29_999);
+          vi.advanceTimersByTime(deadline - 1);
         });
         expect(postSignal!.aborted).toBe(false);
         expect(screen.getByRole("dialog")).toBeInTheDocument();

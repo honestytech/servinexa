@@ -188,7 +188,7 @@ describe("native MAKUTA adapter", () => {
           (value) => diagnostics.push(value),
         ),
       ).rejects.toThrow("Payment provider outcome unknown");
-      await vi.advanceTimersByTimeAsync(15000);
+      await vi.advanceTimersByTimeAsync(60000);
       await rejected;
       expect(diagnostics.slice(-2)).toEqual([
         {
@@ -1077,30 +1077,88 @@ describe("native MAKUTA adapter", () => {
     expect(calls).toHaveLength(1);
   });
 
-  it("shares one 15s deadline between OAuth and financial dispatch", async () => {
+  it("accepts a slow creation response beyond the previous deadline without resending", async () => {
     vi.useFakeTimers();
     try {
       const { provider, transport, calls } = fixture();
       const request = transport.request.bind(transport);
       transport.request = async (...args) => {
         await new Promise((resolve) =>
-          setTimeout(resolve, calls.length ? 6000 : 10000),
+          setTimeout(resolve, calls.length ? 35000 : 10000),
         );
         return request(...args);
       };
       const result = provider
         .create(provider.prepare(input, reference), input, reference)
-        .catch((error: unknown) => error);
-      await vi.advanceTimersByTimeAsync(15000);
-      const error = await result;
-      expect(error).toBeInstanceOf(Error);
-      expect(error).not.toBeInstanceOf(PaymentNotDispatched);
-      expect(calls).toHaveLength(1);
-      expect(calls[0]!.signal.aborted).toBe(true);
-      await vi.advanceTimersByTimeAsync(1000);
+        .then(
+          (value) => ({ value }),
+          (error: unknown) => ({ error }),
+        );
+      await vi.advanceTimersByTimeAsync(45000);
+      expect(await result).toMatchObject({
+        value: { id: providerId, state: "pending" },
+      });
       expect(calls).toHaveLength(2);
+      expect(calls[1]!.signal.aborted).toBe(false);
     } finally {
       vi.useRealTimers();
+    }
+  });
+
+  it.each([undefined, 15, 90, 120])(
+    "shares one configured creation deadline between OAuth and financial dispatch (%s)",
+    async (seconds) => {
+      vi.useFakeTimers();
+      try {
+        const { provider, transport, calls } = fixture(undefined, undefined, {
+          ...account,
+          ...(seconds === undefined ? {} : { create_timeout_seconds: seconds }),
+        });
+        const deadline = (seconds ?? 60) * 1000;
+        const request = transport.request.bind(transport);
+        transport.request = async (...args) => {
+          await new Promise((resolve) =>
+            setTimeout(resolve, calls.length ? 6000 : deadline - 5000),
+          );
+          return request(...args);
+        };
+        const result = provider
+          .create(provider.prepare(input, reference), input, reference)
+          .catch((error: unknown) => error);
+        await vi.advanceTimersByTimeAsync(deadline);
+        const error = await result;
+        expect(error).toBeInstanceOf(Error);
+        expect(error).not.toBeInstanceOf(PaymentNotDispatched);
+        expect(calls).toHaveLength(1);
+        expect(calls[0]!.signal.aborted).toBe(true);
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(calls).toHaveLength(2);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it.each([0, 14, 121, 15.5, NaN, Infinity, "60", null])(
+    "rejects an invalid operator creation timeout (%s)",
+    (seconds) => {
+      expect(() =>
+        fixture(undefined, undefined, {
+          ...account,
+          create_timeout_seconds: seconds as number,
+        }),
+      ).toThrow("Invalid MAKUTA provider configuration");
+    },
+  );
+
+  it("preserves payment authority when only the operator timeout changes", () => {
+    const { provider } = fixture();
+    for (const create_timeout_seconds of [15, 90, 120]) {
+      const configured = fixture(undefined, undefined, {
+        ...account,
+        create_timeout_seconds,
+      });
+      expect(configured.provider.binding).toBe(provider.binding);
     }
   });
 

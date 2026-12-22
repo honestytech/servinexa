@@ -1686,7 +1686,7 @@ for (const removed of [false, true]) {
           exact: true,
         }),
       ).toBeFocused();
-      expect(posts).toBe(1);
+      expect(posts).toBe(0);
       return;
     }
     await expect(
@@ -1713,7 +1713,7 @@ for (const removed of [false, true]) {
     await expect(
       panel.getByRole("heading", { name: "Tester un paiement" }),
     ).toBeFocused();
-    expect(posts).toBe(1);
+    expect(posts).toBe(0);
   });
 }
 

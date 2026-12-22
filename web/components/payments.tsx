@@ -548,8 +548,12 @@ function PaymentSession({
     onActivityChange?.(protectsExit);
   }, [onActivityChange, protectsExit]);
   useEffect(() => {
-    if (unavailableDraft)
+    if (!unavailableDraft) return;
+    const restoreFocus = () =>
       document.getElementById(`${id}-cancel-unavailable`)?.focus();
+    restoreFocus();
+    // Keep recovery focused after the confirmation restores its removed opener.
+    queueMicrotask(restoreFocus);
   }, [id, unavailableDraft]);
   useEffect(() => () => onActivityChange?.(false), [onActivityChange]);
 
@@ -817,6 +821,7 @@ function PaymentSession({
       if (current !== generation.current || controller.signal.aborted) return;
       setStatus(next);
       setPolicyStale(false);
+      return next;
     } catch {
       if (current === generation.current) setStatusError(true);
     }
@@ -859,15 +864,51 @@ function PaymentSession({
     historyRead.current?.abort();
     ++historyGeneration.current;
     setLoading(false);
-    setDraft((previous) => previous && { ...previous, frozen: command.body });
     try {
-      const result = await boundedRequest(controller, 30_000, () =>
-        client.request<PaymentView>(
-          paymentPath,
-          command.body,
-          "POST",
-          controller.signal,
-        ),
+      const next = await refreshFeePolicy(current);
+      if (current !== generation.current) return;
+      if (!next) {
+        setPolicyStale(true);
+        setConfirmation(undefined);
+        return;
+      }
+      const latest = next.connections.find((item) => item.id === selected);
+      if (!next.enabled || !latest) {
+        setConfirmation(undefined);
+        setNotice("options_unavailable");
+        return;
+      }
+      if (
+        (latest.fee_mode ?? "DEDUCT") !== (command.body.fee_mode ?? "DEDUCT")
+      ) {
+        setConfirmation(undefined);
+        setNotice("fee_policy_changed");
+        return;
+      }
+      if (latest.expires_at <= Date.now() / 1000) {
+        setConfirmation(undefined);
+        setNotice("route_expired");
+        return;
+      }
+      if (
+        latest.approved_at !== undefined &&
+        latest.approved_at > Date.now() / 1000
+      ) {
+        setConfirmation(undefined);
+        setNotice("route_not_active");
+        return;
+      }
+      setDraft((previous) => previous && { ...previous, frozen: command.body });
+      const result = await boundedRequest(
+        controller,
+        ((latest.create_timeout_seconds ?? 15) + 15) * 1000,
+        () =>
+          client.request<PaymentView>(
+            paymentPath,
+            command.body,
+            "POST",
+            controller.signal,
+          ),
       );
       if (current !== generation.current) return;
       setDraft(undefined);

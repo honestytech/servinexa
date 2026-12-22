@@ -25,6 +25,7 @@ import {
 } from "../application/payments.js";
 import { ControlRejected } from "../application/control-policy.js";
 import {
+  DEFAULT_MAKUTA_CREATE_TIMEOUT_SECONDS,
   makutaConfiguration,
   protectedPaymentFile,
   type MakutaAccount,
@@ -515,7 +516,11 @@ export class MakutaProvider implements PaymentProvider {
     observe?: PaymentProviderObserver,
   ): Promise<ProviderPayment> {
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 15000);
+    const timeout = setTimeout(
+      () => controller.abort(),
+      (this.#account.create_timeout_seconds ??
+        DEFAULT_MAKUTA_CREATE_TIMEOUT_SECONDS) * 1000,
+    );
     let dispatched = false;
     try {
       const saved = this.#prepared.get(prepared);
