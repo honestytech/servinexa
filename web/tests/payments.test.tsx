@@ -157,7 +157,7 @@ describe("customer UAT payments", () => {
           simulator.getByRole("status", {
             name: "MAKUTA callback status",
           }),
-        ).toHaveTextContent("No MAKUTA callback recorded yet");
+        ).toHaveTextContent("No callback hint recorded yet");
         current = { ...current, callback_received: true };
         await act(async () => {
           vi.advanceTimersByTime(10_000);
@@ -166,7 +166,12 @@ describe("customer UAT payments", () => {
           simulator.getByRole("status", {
             name: "MAKUTA callback status",
           }),
-        ).toHaveTextContent("MAKUTA callback received");
+        ).toHaveTextContent("Unverified callback hint received");
+        expect(
+          simulator.getByRole("status", {
+            name: "MAKUTA callback status",
+          }),
+        ).toHaveTextContent("MAKUTA delivery requires provider-side evidence");
         expect(simulator.getByText("Pending")).toBeVisible();
         expect(simulator.queryByText("Paid (UAT only)")).toBeNull();
         current = { ...current, state, checked_at: 1_700_000_010 };
@@ -222,7 +227,7 @@ describe("customer UAT payments", () => {
       expect(request.mock.calls.length).toBe(before + 1);
       expect(
         screen.getByRole("status", { name: "MAKUTA callback status" }),
-      ).toHaveTextContent("MAKUTA callback received");
+      ).toHaveTextContent("Unverified callback hint received");
       await act(async () => {
         vi.advanceTimersByTime(60_000);
       });
@@ -231,6 +236,221 @@ describe("customer UAT payments", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+  it.each(["automatic", "manual after cap"])(
+    "DEV simulator refreshes late callbacks for multiple terminal off-page payments using %s reads",
+    async (refreshMode) => {
+      vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+      try {
+        const records = ["first", "second"].map((name, index) => ({
+          ...payment,
+          id: String(index).repeat(32),
+          request_id: `${name}-request`,
+          business_reference: `${name}-tracked-order`,
+          state: "pending" as const,
+        }));
+        const { client, request } = fixture();
+        const normal = request.getMockImplementation()!;
+        let initial = true;
+        let received = false;
+        const lookups: string[] = [];
+        request.mockImplementation((path, body) => {
+          if (path.endsWith("/status")) return normal(path, body);
+          if (path.includes("?request_id=")) {
+            const requestId = path.split("?request_id=")[1]!;
+            lookups.push(requestId);
+            return Promise.resolve({
+              items: [
+                {
+                  ...records.find((record) => record.request_id === requestId)!,
+                  state: "paid",
+                  callback_received: received,
+                },
+              ],
+              total: 1,
+              next_cursor: null,
+            });
+          }
+          const items = initial ? records : [];
+          initial = false;
+          return Promise.resolve({
+            items,
+            total: items.length,
+            next_cursor: null,
+          });
+        });
+        render(<Payments client={client} appId="test-app" admin active />);
+        await act(async () => {});
+        await act(async () => {
+          fireEvent.click(
+            screen.getByRole("button", { name: "Open DEV payment simulator" }),
+          );
+        });
+        const initialReads = refreshMode === "automatic" ? 2 : 12;
+        for (let index = 0; index < initialReads; ++index)
+          await act(async () => {
+            vi.advanceTimersByTime(10_000);
+          });
+        expect(lookups).toEqual(
+          Array.from(
+            { length: initialReads },
+            (_, index) => records[index % 2]!.request_id,
+          ),
+        );
+        expect(screen.getAllByText("Paid (UAT only)")).toHaveLength(2);
+        if (refreshMode === "manual after cap")
+          expect(
+            screen.getByText(/Automatic history refresh is paused/),
+          ).toBeVisible();
+        received = true;
+        for (let index = 0; index < 2; ++index) {
+          await act(async () => {
+            if (refreshMode === "automatic") vi.advanceTimersByTime(10_000);
+            else
+              fireEvent.click(
+                screen.getByRole("button", {
+                  name: "Refresh history (no provider call)",
+                }),
+              );
+          });
+          expect(
+            within(
+              screen.getByRole("article", {
+                name: `UAT payment ${records[index]!.business_reference}`,
+              }),
+            ).getByRole("status", { name: "MAKUTA callback status" }),
+          ).toHaveTextContent("Unverified callback hint received");
+        }
+        expect(lookups.slice(initialReads)).toEqual(
+          records.map((record) => record.request_id),
+        );
+        const messages = screen.getAllByRole("status", {
+          name: "MAKUTA callback status",
+        });
+        expect(messages).toHaveLength(1);
+        for (const message of messages)
+          expect(message).toHaveTextContent(
+            "Unverified callback hint received",
+          );
+        await act(async () => {
+          vi.advanceTimersByTime(600_000);
+        });
+        expect(lookups).toHaveLength(initialReads + 2);
+        expect(posts(request)).toHaveLength(0);
+        expect(
+          request.mock.calls.some(([path]) => path.endsWith("/verify")),
+        ).toBe(false);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+  it("restores simulator-toggle focus and exits the phone view when changing connections", async () => {
+    const merchant: PaymentConnectionView = {
+      ...connection,
+      id: "d".repeat(32),
+      name: "Merchant approved account",
+      mode: "merchant_api",
+    };
+    const { client, request } = fixture({
+      connections: [connection, merchant],
+    });
+    render(<Payments client={client} appId="test-app" admin active />);
+    const open = await screen.findByRole("button", {
+      name: "Open DEV payment simulator",
+    });
+    open.focus();
+    fireEvent.click(open);
+    const close = screen.getByRole("button", {
+      name: "Close DEV payment simulator",
+    });
+    await waitFor(() => expect(close).toHaveFocus());
+    fireEvent.click(close);
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Open DEV payment simulator" }),
+      ).toHaveFocus(),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Open DEV payment simulator" }),
+    );
+    fireEvent.change(screen.getByLabelText("UAT payment connection"), {
+      target: { value: merchant.id },
+    });
+    await waitFor(() =>
+      expect(screen.getByLabelText("UAT payment connection")).toHaveFocus(),
+    );
+    expect(
+      screen.queryByRole("region", { name: "MAKUTA DEV payment simulator" }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: /DEV payment simulator/ }),
+    ).toBeNull();
+    fireEvent.change(screen.getByLabelText("UAT payment connection"), {
+      target: { value: connection.id },
+    });
+    await waitFor(() =>
+      expect(screen.getByLabelText("UAT payment connection")).toHaveFocus(),
+    );
+    expect(
+      screen.getByRole("button", { name: "Open DEV payment simulator" }),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole("region", { name: "MAKUTA DEV payment simulator" }),
+    ).toBeNull();
+    expect(posts(request)).toHaveLength(0);
+  });
+  it("localizes scenario safety guidance and N/A explanations while preserving provider literals", async () => {
+    const { client, request } = fixture({
+      connections: [
+        { ...connection, operators: ["DRC_MPESA", "DRC_VISA_CNP"] },
+      ],
+    });
+    render(
+      <>
+        <LanguageSwitcher />
+        <Payments client={client} appId="test-app" admin active />
+      </>,
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Open DEV payment simulator" }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Français — Passer l’interface en français",
+      }),
+    );
+    const select = screen.getByLabelText("Cas de test MAKUTA");
+    for (const [caseId, guidance, annotation] of [
+      ["MPE-003", /Saisissez un PIN uniquement/, null],
+      [
+        "MPE-004",
+        /Ne renvoyez jamais un paiement incertain/,
+        /Note du partenaire : NA/,
+      ],
+      ["MPE-010", /répète par erreur le message/, /Statut du fichier : N\/A/],
+      [
+        "VISA-2.10a",
+        /Ne saisissez jamais ici de données de carte/,
+        /Note du partenaire : NA/,
+      ],
+      [
+        "VISA-2.8",
+        /ne répétez jamais automatiquement la création financière/,
+        null,
+      ],
+    ] as const) {
+      fireEvent.change(select, { target: { value: caseId } });
+      expect(screen.getByText(guidance)).toBeVisible();
+      if (annotation) expect(screen.getByText(annotation)).toBeVisible();
+      if (caseId === "MPE-003")
+        expect(screen.getByText(guidance)).toHaveTextContent("Incorrect PIN");
+      if (caseId === "VISA-2.10a")
+        expect(screen.getByText(guidance)).toHaveTextContent(
+          "authenticationStatus=Y, eciRaw=05, CAVV",
+        );
+    }
+    expect(posts(request)).toHaveLength(0);
   });
   it.each(makutaDevCases)(
     "MAKUTA test app initiates %s only after manual contact entry and explicit confirmation",

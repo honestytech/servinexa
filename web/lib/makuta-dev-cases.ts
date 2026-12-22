@@ -103,6 +103,79 @@ export const makutaDevCases = [
   ],
 ] as const;
 
+const partnerAnnotation = "Note du partenaire : NA ; exclusion non confirmée.";
+const frenchGuidance: Record<
+  (typeof makutaDevCases)[number][0],
+  readonly [string, string]
+> = {
+  "MPE-001": [
+    "Encaissement accepté ; reçu et confirmation du prestataire.",
+    "",
+  ],
+  "MPE-002": ["Rejet par l’opérateur avec « Insufficient Balance ».", ""],
+  "MPE-003": [
+    "Rejet par l’opérateur avec « Incorrect PIN ». Saisissez un PIN uniquement dans l’environnement de l’opérateur télécom, jamais ici ni dans MAKUTA.",
+    "",
+  ],
+  "MPE-004": [
+    "Le prestataire rejette un doublon avec « Transaction already completed ». Ne renvoyez jamais un paiement incertain pour provoquer ce cas.",
+    partnerAnnotation,
+  ],
+  "MPE-005": [
+    "Rejet par le prestataire avec « Invalid Number ».",
+    partnerAnnotation,
+  ],
+  "MPE-006": [
+    "Aucune demande de confirmation de l’opérateur ; rejet « Invalid Number ».",
+    partnerAnnotation,
+  ],
+  "MPE-007": [
+    "Annulez dans l’environnement de l’opérateur. Vérifiez le résultat final réel de MAKUTA ; arrêter le suivi local n’annule pas le paiement.",
+    "",
+  ],
+  "MPE-008": ["Rejet par l’opérateur avec « Daily limit reached ».", ""],
+  "MPE-009": [
+    "Rejet par le prestataire ; aucun crédit du portefeuille partenaire. Utilisez le montant limite approuvé par MAKUTA, pas une limite inventée.",
+    "",
+  ],
+  "MPE-010": [
+    "Rejet sous le minimum ; aucun crédit du portefeuille partenaire. Le fichier répète par erreur le message de dépassement du maximum.",
+    "Statut du fichier : N/A ; exclusion non confirmée.",
+  ],
+  "MPE-011": ["Rejet par l’opérateur avec « Account suspended ».", ""],
+  "MPE-012": [
+    "Montant décimal exact approuvé accepté ; reçu et confirmation du prestataire. Aucune conversion monétaire en virgule flottante.",
+    "",
+  ],
+  "MPE-013": [
+    "MAKUTA livre sa notification après configuration de la liste d’autorisation. Servinexa vérifie indépendamment le statut financier.",
+    "",
+  ],
+  "VISA-2.1": [
+    "Preuve côté prestataire : authenticationStatus=Y, eciRaw=05, CAVV présent ; aucun défi ACS. L’authentification seule ne prouve pas le paiement.",
+    "",
+  ],
+  "VISA-2.2": [
+    "Preuve côté prestataire : authenticationStatus=N, aucun CAVV ni défi ; rejet propre. Vérifiez indépendamment le résultat financier.",
+    "",
+  ],
+  "VISA-2.10a": [
+    "Défi ACS hébergé par le prestataire ou l’émetteur, puis authenticationStatus=Y, eciRaw=05, CAVV présent. Ne saisissez jamais ici de données de carte, d’OTP ou de CAVV.",
+    partnerAnnotation,
+  ],
+  "VISA-2.8": [
+    "Preuve côté prestataire : authenticationStatus=U ou erreur de délai. Gardez le paiement incertain non résolu, reprenez par une vérification en lecture seule et ne répétez jamais automatiquement la création financière.",
+    "",
+  ],
+};
+
+export function makutaCaseGuidance(
+  testCase: (typeof makutaDevCases)[number],
+  french: boolean,
+): readonly [string, string] {
+  return french ? frenchGuidance[testCase[0]] : [testCase[2], testCase[3]];
+}
+
 export function makutaCaseOperator(id: string): string {
   return id.startsWith("MPE-") ? "DRC_MPESA" : "DRC_VISA_CNP";
 }

@@ -270,9 +270,19 @@ test("MAKUTA DEV phone simulator initiates a chosen Visa case and displays callb
       });
     },
   );
-  await panel
-    .getByRole("button", { name: "Open DEV payment simulator" })
-    .click();
+  const openSimulator = panel.getByRole("button", {
+    name: "Open DEV payment simulator",
+  });
+  await openSimulator.focus();
+  await openSimulator.press("Enter");
+  const closeSimulator = panel.getByRole("button", {
+    name: "Close DEV payment simulator",
+  });
+  await expect(closeSimulator).toBeFocused();
+  await closeSimulator.press("Enter");
+  await expect(openSimulator).toBeFocused();
+  await openSimulator.press("Enter");
+  await expect(closeSimulator).toBeFocused();
   const simulator = page.getByRole("region", {
     name: "MAKUTA DEV payment simulator",
   });
@@ -315,7 +325,7 @@ test("MAKUTA DEV phone simulator initiates a chosen Visa case and displays callb
   await page.clock.fastForward(10_000);
   await expect(
     simulator.getByRole("status", { name: "MAKUTA callback status" }),
-  ).toContainText("MAKUTA callback received");
+  ).toContainText("Unverified callback hint received");
   await expect(
     simulator.getByText("Paid (UAT only)", { exact: true }),
   ).toHaveCount(0);

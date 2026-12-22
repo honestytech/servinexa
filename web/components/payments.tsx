@@ -23,7 +23,11 @@ import {
   Select,
 } from "./ui";
 import { useLocale } from "../lib/i18n";
-import { makutaCaseOperator, makutaDevCases } from "../lib/makuta-dev-cases";
+import {
+  makutaCaseGuidance,
+  makutaCaseOperator,
+  makutaDevCases,
+} from "../lib/makuta-dev-cases";
 import { PhoneChrome } from "./phone-simulator";
 
 const HISTORY_AUTO_REFRESH_LIMIT = 12;
@@ -173,6 +177,14 @@ function awaitingConfirmation(payment: PaymentView): boolean {
   return payment.state === "unknown" || payment.state === "pending";
 }
 
+function awaitingCallback(payment: PaymentView): boolean {
+  return (
+    payment.mode === "servinexa_makuta" &&
+    payment.state !== "not_sent" &&
+    !payment.callback_received
+  );
+}
+
 export default function Payments(props: {
   client: ControlClient;
   appId: string;
@@ -273,8 +285,15 @@ function PaymentSession({
   visibleRef.current = visible;
   const sending = useRef(false);
   const focusAdd = useRef(false);
+  const focusControl = useRef<"simulator" | "connection" | undefined>(
+    undefined,
+  );
   const connection = status?.connections.find((item) => item.id === selected);
+  const simulating = devSimulator && connection?.mode === "servinexa_makuta";
   const workbookCase = makutaDevCases.find((item) => item[0] === selectedCase);
+  const [caseExpectation, caseAnnotation] = workbookCase
+    ? makutaCaseGuidance(workbookCase, fr)
+    : ["", ""];
   const path = `/payments/apps/${encodeURIComponent(appId)}`;
   const paymentPath = connection
     ? `${path}/connections/${encodeURIComponent(connection.id)}/payments`
@@ -306,8 +325,9 @@ function PaymentSession({
     (requestId: string, record: PaymentView) => {
       setRecoveryRecords((previous) => ({
         ...Object.fromEntries(
-          Object.entries(previous).filter(([, payment]) =>
-            awaitingConfirmation(payment),
+          Object.entries(previous).filter(
+            ([, payment]) =>
+              awaitingConfirmation(payment) || awaitingCallback(payment),
           ),
         ),
         [requestId]: record,
@@ -475,6 +495,7 @@ function PaymentSession({
     ++historyGeneration.current;
     sending.current = false;
     focusAdd.current = false;
+    focusControl.current = undefined;
     setStatus(undefined);
     setSelected("");
     setSelectedCase("");
@@ -519,6 +540,21 @@ function PaymentSession({
   }, [client, path, reload]);
 
   useEffect(() => {
+    const control = focusControl.current;
+    focusControl.current = undefined;
+    if (!control) return;
+    let current = true;
+    const restoreFocus = () => {
+      if (current) document.getElementById(`${id}-${control}`)?.focus();
+    };
+    restoreFocus();
+    queueMicrotask(restoreFocus);
+    return () => {
+      current = false;
+    };
+  }, [id, selected, simulating]);
+
+  useEffect(() => {
     setRecoveryRecords({});
     setAutomaticRefreshes(0);
     pollPosition.current = 0;
@@ -555,23 +591,16 @@ function PaymentSession({
       setReload((previous) => previous + 1);
   }, [visible, status, statusError]);
 
-  const recoveredPending = recoveryRecordsList.some(awaitingConfirmation);
-  const hasUnconfirmed =
-    recoveredPending ||
-    !!page?.items.some(
-      (payment) =>
-        awaitingConfirmation(payment) ||
-        (devSimulator &&
-          payment.mode === "servinexa_makuta" &&
-          payment.state !== "not_sent" &&
-          !payment.callback_received),
-    );
+  const awaitingUpdate = (payment: PaymentView) =>
+    awaitingConfirmation(payment) || (simulating && awaitingCallback(payment));
+  const recoveredPending = recoveryRecordsList.some(awaitingUpdate);
+  const hasUnconfirmed = recoveredPending || !!page?.items.some(awaitingUpdate);
   const recoveringRequest = draft?.frozen?.request_id;
   useEffect(() => {
     if (stoppingTracking !== recoveringRequest) setStoppingTracking(undefined);
   }, [stoppingTracking, recoveringRequest]);
   const outstanding = Object.entries(recoveryRecords)
-    .filter(([, payment]) => awaitingConfirmation(payment))
+    .filter(([, payment]) => awaitingUpdate(payment))
     .map(([requestId, payment]) => ({
       requestId,
       connectionId: payment.connection_id,
@@ -647,6 +676,7 @@ function PaymentSession({
     recoveryRecords,
     recoveringRequest,
     selected,
+    simulating,
     readHistory,
   ]);
 
@@ -1063,8 +1093,10 @@ function PaymentSession({
             value={selected}
             disabled={busy || !!draft || !!confirmation}
             onChange={(event) => {
+              focusControl.current = "connection";
               setSelected(event.target.value);
               setSelectedCase("");
+              setDevSimulator(false);
               setNotice(undefined);
             }}
           >
@@ -1122,8 +1154,12 @@ function PaymentSession({
               </details>
               {connection.mode === "servinexa_makuta" && (
                 <Button
+                  id={`${id}-simulator`}
                   type="button"
-                  onClick={() => setDevSimulator((open) => !open)}
+                  onClick={() => {
+                    focusControl.current = "simulator";
+                    setDevSimulator((open) => !open);
+                  }}
                 >
                   {devSimulator
                     ? text(
@@ -1137,7 +1173,7 @@ function PaymentSession({
                 </Button>
               )}
               {connection.mode === "servinexa_makuta" && (
-                <details open={devSimulator || undefined}>
+                <details open={simulating || undefined}>
                   <summary>
                     {text(
                       "MAKUTA DEV test app · 17 workbook scenarios",
@@ -1183,11 +1219,11 @@ function PaymentSession({
                           "Workbook expectation: ",
                           "Résultat attendu dans le fichier : ",
                         )}
-                        {workbookCase[2]}
+                        {caseExpectation}
                       </p>
-                      {workbookCase[3] && (
+                      {caseAnnotation && (
                         <MessageBar intent="warning">
-                          {workbookCase[3]}
+                          {caseAnnotation}
                         </MessageBar>
                       )}
                     </>
@@ -1882,7 +1918,7 @@ function PaymentSession({
       )}
     </section>
   );
-  return devSimulator ? (
+  return simulating ? (
     <div
       className={styles.simulator}
       role="region"
@@ -1961,12 +1997,12 @@ function PaymentRecord({
               )
             : payment.callback_received
               ? text(
-                  "MAKUTA callback received. The payment result is established by independent provider verification, not by the callback claim.",
-                  "Notification MAKUTA reçue. Le résultat du paiement est établi par une vérification indépendante auprès du prestataire, et non par le contenu déclaré de la notification.",
+                  "Unverified callback hint received. This flag does not establish its sender; MAKUTA delivery requires provider-side evidence. The payment result is established by independent provider verification.",
+                  "Signal de notification non vérifié reçu. Cet indicateur ne prouve pas son origine ; la livraison par MAKUTA nécessite une preuve côté prestataire. Le résultat du paiement est établi par une vérification indépendante auprès du prestataire.",
                 )
               : text(
-                  "No MAKUTA callback recorded yet. This does not override the independently verified payment status.",
-                  "Aucune notification MAKUTA enregistrée pour le moment. Cela ne modifie pas le statut du paiement vérifié indépendamment.",
+                  "No callback hint recorded yet. This does not override the independently verified payment status.",
+                  "Aucun signal de notification enregistré pour le moment. Cela ne modifie pas le statut du paiement vérifié indépendamment.",
                 )}
         </p>
       )}
