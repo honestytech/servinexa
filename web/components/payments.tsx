@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useId, useRef, useState } from "react";
-import { makeStyles, tokens } from "@fluentui/react-components";
+import { makeStyles, mergeClasses, tokens } from "@fluentui/react-components";
 import { ApiError, type ControlClient } from "@servinexa/api-client";
 import {
   isPaymentPhoneNumber,
@@ -28,7 +28,6 @@ import {
   makutaCaseOperator,
   makutaDevCases,
 } from "../lib/makuta-dev-cases";
-import { PhoneChrome } from "./phone-simulator";
 
 const HISTORY_AUTO_REFRESH_LIMIT = 12;
 
@@ -37,6 +36,15 @@ const useStyles = makeStyles({
     display: "grid",
     gridTemplateColumns: "minmax(0, 1fr)",
     gap: tokens.spacingVerticalM,
+    width: "100%",
+    maxWidth: "560px",
+    boxSizing: "border-box",
+    marginInline: "auto",
+    padding: tokens.spacingHorizontalL,
+    backgroundColor: tokens.colorNeutralBackground1,
+    border: `1px solid ${tokens.colorNeutralStroke2}`,
+    borderRadius: tokens.borderRadiusXLarge,
+    boxShadow: tokens.shadow4,
     minWidth: 0,
     overflowWrap: "anywhere",
     "& button, & select, & input, & a": { minHeight: "44px" },
@@ -48,6 +56,92 @@ const useStyles = makeStyles({
     "& select": { minWidth: 0, maxWidth: "100%" },
     "& a": { display: "inline-flex", alignItems: "center", maxWidth: "100%" },
     "& summary": { minHeight: "44px", cursor: "pointer" },
+    "& label": { marginBottom: 0 },
+    "& p, & h3, & h4, & h5": { marginTop: 0, marginBottom: 0 },
+    "@media (max-width: 640px)": {
+      padding: tokens.spacingHorizontalM,
+    },
+  },
+  header: {
+    display: "flex",
+    justifyContent: "space-between",
+    alignItems: "center",
+    gap: tokens.spacingHorizontalM,
+    "& h3": {
+      fontSize: tokens.fontSizeBase500,
+      lineHeight: tokens.lineHeightBase500,
+      fontWeight: tokens.fontWeightSemibold,
+    },
+  },
+  muted: {
+    color: tokens.colorNeutralForeground2,
+    fontSize: tokens.fontSizeBase200,
+    lineHeight: tokens.lineHeightBase200,
+  },
+  field: {
+    display: "grid",
+    gap: tokens.spacingVerticalXS,
+    minWidth: 0,
+    alignContent: "start",
+    "& > .fui-Input, & > .fui-Select": { width: "100%" },
+    "& > label.fui-Label:not(.checkbox-label)": {
+      display: "flex",
+      flexDirection: "row",
+      alignItems: "center",
+      gap: tokens.spacingHorizontalXS,
+    },
+  },
+  connectionField: {
+    gridTemplateColumns: "auto minmax(0, 1fr)",
+    alignItems: "center",
+    columnGap: tokens.spacingHorizontalM,
+  },
+  fullWidth: {
+    gridColumn: "1 / -1",
+  },
+  form: {
+    display: "grid",
+    gridTemplateColumns: "minmax(0, 1fr)",
+    gap: tokens.spacingVerticalM,
+    minWidth: 0,
+    "& legend": { padding: 0 },
+  },
+  visuallyHidden: {
+    position: "absolute",
+    width: "1px",
+    height: "1px",
+    padding: 0,
+    margin: "-1px",
+    overflow: "hidden",
+    clipPath: "inset(50%)",
+    whiteSpace: "nowrap",
+    border: 0,
+  },
+  history: {
+    display: "grid",
+    gap: tokens.spacingVerticalS,
+    borderTop: `1px solid ${tokens.colorNeutralStroke2}`,
+    paddingTop: tokens.spacingVerticalL,
+    "& h4": { fontSize: tokens.fontSizeBase300 },
+  },
+  historyHeader: {
+    display: "flex",
+    flexWrap: "wrap",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: tokens.spacingHorizontalS,
+  },
+  details: {
+    color: tokens.colorNeutralForeground2,
+    fontSize: tokens.fontSizeBase200,
+    lineHeight: tokens.lineHeightBase300,
+    "& summary": {
+      display: "list-item",
+      alignContent: "center",
+      fontWeight: tokens.fontWeightMedium,
+    },
+    "&[open]": { paddingBottom: tokens.spacingVerticalS },
+    "& p": { marginBottom: tokens.spacingVerticalS },
   },
   fields: {
     display: "grid",
@@ -72,16 +166,15 @@ const useStyles = makeStyles({
     gridTemplateColumns: "minmax(0, 1fr)",
     gap: tokens.spacingVerticalS,
     minWidth: 0,
+    "& > .fui-Badge": { justifySelf: "start" },
   },
-  simulator: {
-    maxWidth: "100%",
-    "& > .phone": { maxWidth: "28rem", minHeight: 0 },
-  },
-  simulatorScreen: {
-    padding: tokens.spacingHorizontalM,
-    maxHeight: "75vh",
-    overflowY: "auto",
-    minWidth: 0,
+  testFields: {
+    gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr)",
+    alignItems: "start",
+    "& > p, & > button": { gridColumn: "1 / -1" },
+    "@media (max-width: 640px)": {
+      "& > div:nth-of-type(n + 3)": { gridColumn: "1 / -1" },
+    },
   },
 });
 
@@ -227,8 +320,6 @@ function PaymentSession({
   const text = (en: string, french: string) => (fr ? french : en);
   const [status, setStatus] = useState<PaymentStatus>();
   const [selected, setSelected] = useState("");
-  const [selectedCase, setSelectedCase] = useState("");
-  const [devSimulator, setDevSimulator] = useState(false);
   const [page, setPage] = useState<PaymentPage>();
   const [recoveryRecords, setRecoveryRecords] = useState<
     Record<string, PaymentView>
@@ -244,6 +335,7 @@ function PaymentSession({
   const [automaticRefreshes, setAutomaticRefreshes] = useState(0);
   const [busy, setBusy] = useState(false);
   const [draft, setDraft] = useState<Draft>();
+  const selectedCase = draft?.testCase ?? "";
   const [confirmation, setConfirmation] = useState<Confirmation>();
   const [notice, setNotice] = useState<
     | "uncertain"
@@ -285,11 +377,8 @@ function PaymentSession({
   visibleRef.current = visible;
   const sending = useRef(false);
   const focusAdd = useRef(false);
-  const focusControl = useRef<"simulator" | "connection" | undefined>(
-    undefined,
-  );
   const connection = status?.connections.find((item) => item.id === selected);
-  const simulating = devSimulator && connection?.mode === "servinexa_makuta";
+  const watchingNativeCallbacks = connection?.mode === "servinexa_makuta";
   const workbookCase = makutaDevCases.find((item) => item[0] === selectedCase);
   const [caseExpectation, caseAnnotation] = workbookCase
     ? makutaCaseGuidance(workbookCase, fr)
@@ -495,11 +584,8 @@ function PaymentSession({
     ++historyGeneration.current;
     sending.current = false;
     focusAdd.current = false;
-    focusControl.current = undefined;
     setStatus(undefined);
     setSelected("");
-    setSelectedCase("");
-    setDevSimulator(false);
     setPage(undefined);
     setDraft(undefined);
     setConfirmation(undefined);
@@ -540,21 +626,6 @@ function PaymentSession({
   }, [client, path, reload]);
 
   useEffect(() => {
-    const control = focusControl.current;
-    focusControl.current = undefined;
-    if (!control) return;
-    let current = true;
-    const restoreFocus = () => {
-      if (current) document.getElementById(`${id}-${control}`)?.focus();
-    };
-    restoreFocus();
-    queueMicrotask(restoreFocus);
-    return () => {
-      current = false;
-    };
-  }, [id, selected, simulating]);
-
-  useEffect(() => {
     setRecoveryRecords({});
     setAutomaticRefreshes(0);
     pollPosition.current = 0;
@@ -592,7 +663,8 @@ function PaymentSession({
   }, [visible, status, statusError]);
 
   const awaitingUpdate = (payment: PaymentView) =>
-    awaitingConfirmation(payment) || (simulating && awaitingCallback(payment));
+    awaitingConfirmation(payment) ||
+    (watchingNativeCallbacks && awaitingCallback(payment));
   const recoveredPending = recoveryRecordsList.some(awaitingUpdate);
   const hasUnconfirmed = recoveredPending || !!page?.items.some(awaitingUpdate);
   const recoveringRequest = draft?.frozen?.request_id;
@@ -632,7 +704,7 @@ function PaymentSession({
     if (!requestId || busy || !recorded) return;
     noticeRequest.current = requestId;
     focusAdd.current = !!document
-      .getElementById(`${id}-reference`)
+      .getElementById(`${id}-amount`)
       ?.closest("form")
       ?.contains(document.activeElement);
     setDraft((previous) =>
@@ -676,12 +748,12 @@ function PaymentSession({
     recoveryRecords,
     recoveringRequest,
     selected,
-    simulating,
+    watchingNativeCallbacks,
     readHistory,
   ]);
 
   useEffect(() => {
-    if (draft && !draft.frozen)
+    if (draft && !draft.frozen && !draft.testCase)
       document.getElementById(`${id}-reference`)?.focus();
     else if (!draft && focusAdd.current) {
       focusAdd.current = false;
@@ -1014,20 +1086,117 @@ function PaymentSession({
     ),
   };
 
+  const connectionSelector = status && status.connections.length > 0 && (
+    <div className={mergeClasses(styles.field, styles.connectionField)}>
+      <Label htmlFor={`${id}-connection`}>
+        {text("Connection", "Connexion")}
+      </Label>
+      <Select
+        id={`${id}-connection`}
+        aria-label={text("UAT payment connection", "Connexion de paiement UAT")}
+        value={selected}
+        disabled={busy || !!draft || !!confirmation}
+        onChange={(event) => {
+          setSelected(event.target.value);
+          setNotice(undefined);
+        }}
+      >
+        {status.connections.map((item) => (
+          <option key={item.id} value={item.id}>
+            {item.name}
+          </option>
+        ))}
+      </Select>
+    </div>
+  );
+  const connectionDetails = connection && (
+    <div className={styles.fields}>
+      {status?.connections.length === 1 && connectionSelector}
+      <details>
+        <summary>
+          {text(
+            "Connection technical details",
+            "Détails techniques de la connexion",
+          )}
+        </summary>
+        <p>
+          {text("Account route: ", "Acheminement : ")}
+          {route(connection.mode)}
+        </p>
+        <p>
+          {text("UAT approval expires: ", "Expiration de l’approbation UAT : ")}
+          {date(connection.expires_at)}
+        </p>
+        <p>
+          {text("Connection ID: ", "Identifiant de connexion : ")}
+          <code>{connection.id}</code>
+        </p>
+        <Button type="button" onClick={() => void copy(connection.id)}>
+          {text("Copy connection ID", "Copier l’identifiant de connexion")}
+        </Button>
+      </details>
+      <details>
+        <summary>
+          {text("How results update", "Actualisation des résultats")}
+        </summary>
+        <p>
+          {text(
+            "For pending or unknown payments, provider confirmation runs automatically on the platform. While visible, recorded history refreshes every 10 seconds for up to 12 refreshes, then pauses until you confirm another UAT payment. Manual refresh remains available. Outstanding requests are checked one at a time in rotation. Refreshing records never calls a provider or resends a payment. Recovery follows the connection policy: merchant APIs may use daily read-only checks; paused Servinexa MAKUTA checks may resume on a fresh matching provider callback. Delays never prove payment success or failure.",
+            "Pour les paiements en attente ou inconnus, la confirmation auprès du prestataire s’effectue automatiquement sur la plateforme. Lorsque cette vue est visible, l’historique enregistré est actualisé toutes les 10 secondes, jusqu’à 12 actualisations, puis s’arrête jusqu’à ce que vous confirmiez un autre paiement UAT. L’actualisation manuelle reste disponible. Les demandes en attente sont consultées une par une, à tour de rôle. Actualiser les enregistrements n’appelle jamais un prestataire et ne renvoie aucun paiement. La reprise suit la politique de connexion : les API des marchands peuvent faire l’objet de contrôles quotidiens en lecture seule ; les contrôles Servinexa MAKUTA suspendus peuvent reprendre après une nouvelle notification correspondante du prestataire. Un délai ne prouve ni la réussite ni l’échec du paiement.",
+          )}
+        </p>
+      </details>
+    </div>
+  );
+  const emailRequired =
+    connection?.mode === "servinexa_makuta" &&
+    draft?.operator === "DRC_VISA_CNP";
+  const emailField = draft && connection && (
+    <div className={styles.field}>
+      <Label htmlFor={`${id}-email`} required={emailRequired}>
+        {text("Email", "E-mail")}
+      </Label>
+      <Input
+        id={`${id}-email`}
+        aria-label={text(
+          connection.mode === "servinexa_makuta"
+            ? "Test email (required for card checkout)"
+            : "Test email (optional)",
+          connection.mode === "servinexa_makuta"
+            ? "E-mail de test (obligatoire pour le paiement par carte)"
+            : "E-mail de test (facultatif)",
+        )}
+        aria-describedby={`${id}-email-help`}
+        type="email"
+        pattern={"[^\\s@]+@[^\\s@]+\\.[^\\s@]+"}
+        title={messages.invalid_email}
+        aria-invalid={notice === "invalid_email"}
+        required={emailRequired}
+        disabled={!canCall || busy || !!draft.frozen}
+        maxLength={254}
+        autoComplete="off"
+        value={draft.email}
+        onChange={(event) => setDraft({ ...draft, email: event.target.value })}
+      />
+      <span id={`${id}-email-help`} className={styles.visuallyHidden}>
+        {emailRequired
+          ? text(
+              "Required for card checkout",
+              "Obligatoire pour le paiement par carte",
+            )
+          : text("Optional", "Facultatif")}
+      </span>
+    </div>
+  );
+
   const panel = (
     <section className={styles.panel} aria-labelledby={`${id}-heading`}>
-      <h3 id={`${id}-heading`} tabIndex={-1}>
-        {text(
-          "Payments · UAT / test only",
-          "Paiements · UAT / test uniquement",
-        )}
-      </h3>
-      <p>
-        {text(
-          "UAT testing only, not production authorization or proof of production readiness. Loading status and history never contacts a payment provider.",
-          "Tests UAT uniquement : ni autorisation de production ni preuve de disponibilité en production. Le chargement du statut et de l’historique ne contacte jamais un prestataire de paiement.",
-        )}
-      </p>
+      <header className={styles.header}>
+        <h3 id={`${id}-heading`} tabIndex={-1}>
+          {text("Test a payment", "Tester un paiement")}
+        </h3>
+        <Badge>{text("UAT only", "UAT uniquement")}</Badge>
+      </header>
       {!admin && (
         <p>
           {text(
@@ -1085,40 +1254,9 @@ function PaymentSession({
       )}
       {status?.enabled && status.connections.length > 0 && (
         <>
-          <Label htmlFor={`${id}-connection`}>
-            {text("UAT payment connection", "Connexion de paiement UAT")}
-          </Label>
-          <Select
-            id={`${id}-connection`}
-            value={selected}
-            disabled={busy || !!draft || !!confirmation}
-            onChange={(event) => {
-              focusControl.current = "connection";
-              setSelected(event.target.value);
-              setSelectedCase("");
-              setDevSimulator(false);
-              setNotice(undefined);
-            }}
-          >
-            {status.connections.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.name}
-              </option>
-            ))}
-          </Select>
+          {status.connections.length > 1 && connectionSelector}
           {connection && (
             <>
-              <p>
-                {text("Account route: ", "Acheminement : ")}
-                {route(connection.mode)}
-              </p>
-              <p>
-                {text(
-                  "UAT approval expires: ",
-                  "Expiration de l’approbation UAT : ",
-                )}
-                {date(connection.expires_at)}
-              </p>
               {expired && (
                 <MessageBar intent="warning">
                   {text(
@@ -1134,93 +1272,84 @@ function PaymentSession({
                   {date(connection.approved_at!)}
                 </MessageBar>
               )}
-              <details>
-                <summary>
-                  {text(
-                    "Connection technical details",
-                    "Détails techniques de la connexion",
-                  )}
-                </summary>
-                <p>
-                  {text("Connection ID: ", "Identifiant de connexion : ")}
-                  <code>{connection.id}</code>
-                </p>
-                <Button type="button" onClick={() => void copy(connection.id)}>
-                  {text(
-                    "Copy connection ID",
-                    "Copier l’identifiant de connexion",
-                  )}
-                </Button>
-              </details>
               {connection.mode === "servinexa_makuta" && (
-                <Button
-                  id={`${id}-simulator`}
-                  type="button"
-                  onClick={() => {
-                    focusControl.current = "simulator";
-                    setDevSimulator((open) => !open);
-                  }}
+                <section
+                  className={styles.fields}
+                  aria-labelledby={`${id}-dev-heading`}
                 >
-                  {devSimulator
-                    ? text(
-                        "Close DEV payment simulator",
-                        "Fermer le simulateur de paiement DEV",
-                      )
-                    : text(
-                        "Open DEV payment simulator",
-                        "Ouvrir le simulateur de paiement DEV",
-                      )}
-                </Button>
-              )}
-              {connection.mode === "servinexa_makuta" && (
-                <details open={simulating || undefined}>
-                  <summary>
-                    {text(
-                      "MAKUTA DEV test app · 17 workbook scenarios",
-                      "Application de test MAKUTA DEV · 17 scénarios du fichier",
-                    )}
-                  </summary>
-                  <p>
-                    {text(
-                      "This test app initiates real DEV payment requests after your confirmation; it is not the mock-only Menu Studio simulator. Select a case, then enter the approved phone number, email and amount manually. Operator/issuer test fixtures determine the actual result; selecting a case does not force an outcome.",
-                      "Cette application lance de vraies demandes de paiement DEV après votre confirmation ; ce n’est pas le simulateur fictif du Menu Studio. Choisissez un cas, puis saisissez manuellement le téléphone, l’e-mail et le montant approuvés. Les données de test de l’opérateur ou de l’émetteur déterminent le résultat réel ; le choix du cas ne force aucun résultat.",
-                    )}
-                  </p>
-                  <Label htmlFor={`${id}-workbook-case`}>
-                    {text("MAKUTA workbook case", "Cas de test MAKUTA")}
-                  </Label>
-                  <Select
-                    id={`${id}-workbook-case`}
-                    value={selectedCase}
-                    disabled={busy || !!draft || !!confirmation}
-                    onChange={(event) => setSelectedCase(event.target.value)}
+                  <h4
+                    id={`${id}-dev-heading`}
+                    className={styles.visuallyHidden}
                   >
-                    <option value="">
-                      {text("Choose a scenario", "Choisissez un scénario")}
-                    </option>
-                    {makutaDevCases.map(([caseId, label]) => (
-                      <option
-                        key={caseId}
-                        value={caseId}
-                        disabled={
+                    {text("MAKUTA DEV test", "Test MAKUTA DEV")}
+                  </h4>
+                  <div className={styles.field}>
+                    <Label htmlFor={`${id}-workbook-case`}>
+                      {text("Test scenario", "Scénario de test")}
+                    </Label>
+                    <Select
+                      id={`${id}-workbook-case`}
+                      value={selectedCase}
+                      disabled={
+                        !canCall ||
+                        busy ||
+                        !!confirmation ||
+                        (!!draft && (!draft.testCase || !!draft.frozen))
+                      }
+                      onChange={(event) => {
+                        const chosen = makutaDevCases.find(
+                          (item) => item[0] === event.target.value,
+                        );
+                        if (
+                          !canCall ||
+                          busy ||
+                          (draft && (!draft.testCase || draft.frozen)) ||
+                          confirmation ||
+                          !chosen ||
                           !connection.operators.includes(
-                            makutaCaseOperator(caseId),
-                          )
-                        }
-                      >
-                        {caseId} · {label}
+                            makutaCaseOperator(chosen[0]),
+                          ) ||
+                          !connection.currencies.length
+                        )
+                          return;
+                        const requestId = crypto
+                          .randomUUID()
+                          .replaceAll("-", "");
+                        setNotice(undefined);
+                        setDraft({
+                          requestId,
+                          testCase: chosen[0],
+                          reference: `MAKUTA-${chosen[0]}-${requestId}`,
+                          reason: `MAKUTA DEV ${chosen[0]}: ${chosen[1]}`,
+                          amount: draft?.amount ?? "",
+                          phone: draft?.phone ?? "",
+                          email: draft?.email ?? "",
+                          currency:
+                            draft?.currency ?? connection.currencies[0]!.code,
+                          operator: makutaCaseOperator(chosen[0]),
+                        });
+                      }}
+                    >
+                      <option value="">
+                        {text("Choose a scenario", "Choisissez un scénario")}
                       </option>
-                    ))}
-                  </Select>
+                      {makutaDevCases.map(([caseId, label]) => (
+                        <option
+                          key={caseId}
+                          value={caseId}
+                          disabled={
+                            !connection.operators.includes(
+                              makutaCaseOperator(caseId),
+                            )
+                          }
+                        >
+                          {caseId} · {label}
+                        </option>
+                      ))}
+                    </Select>
+                  </div>
                   {workbookCase && (
                     <>
-                      <p>
-                        {text(
-                          "Workbook expectation: ",
-                          "Résultat attendu dans le fichier : ",
-                        )}
-                        {caseExpectation}
-                      </p>
                       {caseAnnotation && (
                         <MessageBar intent="warning">
                           {caseAnnotation}
@@ -1228,73 +1357,45 @@ function PaymentSession({
                       )}
                     </>
                   )}
-                  <Button
-                    type="button"
-                    disabled={
-                      !canCall ||
-                      busy ||
-                      !!draft ||
-                      !!confirmation ||
-                      !workbookCase ||
-                      !connection.operators.includes(
-                        makutaCaseOperator(selectedCase),
-                      ) ||
-                      connection.currencies.length === 0
-                    }
-                    onClick={() => {
-                      if (!workbookCase) return;
-                      const requestId = crypto.randomUUID().replaceAll("-", "");
-                      setNotice(undefined);
-                      setDraft({
-                        requestId,
-                        testCase: workbookCase[0],
-                        reference: `MAKUTA-${workbookCase[0]}-${requestId}`,
-                        reason: `MAKUTA DEV ${workbookCase[0]}: ${workbookCase[1]}`,
-                        amount: "",
-                        phone: "",
-                        email: "",
-                        currency: connection.currencies[0]!.code,
-                        operator: makutaCaseOperator(workbookCase[0]),
-                      });
-                    }}
-                  >
-                    {text(
-                      "Prepare selected DEV scenario",
-                      "Préparer le scénario DEV sélectionné",
-                    )}
-                  </Button>
-                </details>
+                </section>
               )}
-              <Button
-                id={`${id}-add`}
-                type="button"
-                disabled={
-                  !canCall ||
-                  busy ||
-                  !!draft ||
-                  !!confirmation ||
-                  connection.currencies.length === 0 ||
-                  connection.operators.length === 0
-                }
-                onClick={() => {
-                  setNotice(undefined);
-                  setDraft({
-                    requestId: crypto.randomUUID().replaceAll("-", ""),
-                    reference: "",
-                    amount: "",
-                    phone: "",
-                    reason: "",
-                    email: "",
-                    currency: connection.currencies[0]!.code,
-                    operator: connection.operators[0]!,
-                  });
-                }}
-              >
-                {text("Add UAT payment", "Ajouter un paiement UAT")}
-              </Button>
+              {!workbookCase && (
+                <Button
+                  id={`${id}-add`}
+                  type="button"
+                  disabled={
+                    !canCall ||
+                    busy ||
+                    !!draft ||
+                    !!confirmation ||
+                    connection.currencies.length === 0 ||
+                    connection.operators.length === 0
+                  }
+                  onClick={() => {
+                    setNotice(undefined);
+                    setDraft({
+                      requestId: crypto.randomUUID().replaceAll("-", ""),
+                      reference: "",
+                      amount: "",
+                      phone: "",
+                      reason: "",
+                      email: "",
+                      currency: connection.currencies[0]!.code,
+                      operator: connection.operators[0]!,
+                    });
+                  }}
+                >
+                  {text("Add UAT payment", "Ajouter un paiement UAT")}
+                </Button>
+              )}
               {draft && (
                 <form
+                  className={styles.form}
                   onInvalidCapture={(event) => {
+                    if (event.target instanceof HTMLInputElement) {
+                      const details = event.target.closest("details");
+                      if (details) details.open = true;
+                    }
                     if (
                       event.target instanceof HTMLInputElement &&
                       event.target.id === `${id}-email`
@@ -1356,35 +1457,26 @@ function PaymentSession({
                   }}
                 >
                   <fieldset
-                    className={styles.fields}
+                    className={mergeClasses(
+                      styles.fields,
+                      draft.testCase ? styles.testFields : undefined,
+                    )}
                     disabled={!canCall || busy || !!draft.frozen}
                   >
-                    <legend>
+                    <legend
+                      className={
+                        draft.testCase ? styles.visuallyHidden : undefined
+                      }
+                    >
                       {draft.retryOf
                         ? text(
                             "Retry proven-not-sent UAT payment",
                             "Réessayer un paiement UAT dont le non-envoi est confirmé",
                           )
-                        : text("New UAT payment", "Nouveau paiement UAT")}
+                        : draft.testCase
+                          ? text("Test details", "Données de test")
+                          : text("New UAT payment", "Nouveau paiement UAT")}
                     </legend>
-                    {draft.testCase && (
-                      <p>
-                        {text("MAKUTA DEV case: ", "Cas MAKUTA DEV : ")}
-                        <strong>{draft.testCase}</strong>
-                        {" · "}
-                        {text(
-                          "No payment is sent until you review and explicitly confirm. Do not start a replacement for an unresolved payment.",
-                          "Aucun paiement n’est envoyé avant votre examen et votre confirmation explicite. Ne créez pas de remplacement pour un paiement non résolu.",
-                        )}
-                      </p>
-                    )}
-                    <p>
-                      {feeDescription(
-                        draft.frozen
-                          ? draft.frozen.fee_mode
-                          : connection.fee_mode,
-                      )}
-                    </p>
                     {draft.retryOf && (
                       <p>
                         {text(
@@ -1393,216 +1485,272 @@ function PaymentSession({
                         )}
                       </p>
                     )}
-                    <Label htmlFor={`${id}-reference`}>
-                      {text("Business reference", "Référence métier")}
-                    </Label>
-                    <Input
-                      id={`${id}-reference`}
-                      required
-                      readOnly={!!draft.retryOf}
-                      maxLength={128}
-                      pattern={"[A-Za-z0-9][A-Za-z0-9_.:\\-]*"}
-                      value={draft.reference}
-                      onChange={(event) =>
-                        setDraft({ ...draft, reference: event.target.value })
-                      }
-                    />
-                    <Label htmlFor={`${id}-currency`}>
-                      {text("Currency", "Devise")}
-                    </Label>
-                    <Select
-                      id={`${id}-currency`}
-                      value={draft.currency}
-                      onChange={(event) =>
-                        setDraft({ ...draft, currency: event.target.value })
-                      }
-                    >
-                      {!connection.currencies.some(
-                        (item) => item.code === draft.currency,
-                      ) && (
-                        <option value={draft.currency} disabled>
-                          {draft.currency}{" "}
-                          {text("(unavailable)", "(indisponible)")}
-                        </option>
-                      )}
-                      {connection.currencies.map((item) => (
-                        <option key={item.code} value={item.code}>
-                          {item.code}
-                        </option>
-                      ))}
-                    </Select>
-                    <Label htmlFor={`${id}-amount`}>
-                      {text(
-                        "Amount (decimal, no grouping)",
-                        "Montant (décimal, sans séparateur de milliers)",
-                      )}
-                    </Label>
-                    <Input
-                      id={`${id}-amount`}
-                      inputMode="decimal"
-                      required
-                      maxLength={25}
-                      value={draft.amount}
-                      onChange={(event) =>
-                        setDraft({ ...draft, amount: event.target.value })
-                      }
-                    />
-                    <p>
-                      {text(
-                        "Allowed decimal places: ",
-                        "Décimales autorisées : ",
-                      )}
-                      {
-                        connection.currencies.find(
-                          (item) => item.code === draft.currency,
-                        )?.minor_unit_exponent
-                      }
-                    </p>
-                    <Label htmlFor={`${id}-operator`}>
-                      {text("Payment operator", "Opérateur de paiement")}
-                    </Label>
-                    <Select
-                      id={`${id}-operator`}
-                      value={draft.operator}
-                      disabled={!!draft.testCase}
-                      onChange={(event) =>
-                        setDraft({ ...draft, operator: event.target.value })
-                      }
-                    >
-                      {!connection.operators.includes(draft.operator) && (
-                        <option value={draft.operator} disabled>
-                          {operatorLabel(draft.operator, connection.mode, fr)}{" "}
-                          {text("(unavailable)", "(indisponible)")}
-                        </option>
-                      )}
-                      {connection.operators.map((operator) => (
-                        <option key={operator} value={operator}>
-                          {operatorLabel(operator, connection.mode, fr)}
-                        </option>
-                      ))}
-                    </Select>
-                    <Label htmlFor={`${id}-phone`}>
-                      {text(
-                        "Test phone number (not a card number / PAN or PIN)",
-                        "Téléphone de test (ni numéro de carte / PAN ni code PIN)",
-                      )}
-                    </Label>
-                    <Input
-                      id={`${id}-phone`}
-                      type="tel"
-                      required
-                      maxLength={16}
-                      pattern="\+?[1-9][0-9]{7,14}"
-                      aria-invalid={notice === "invalid_phone"}
-                      aria-describedby={`${id}-phone-help`}
-                      autoComplete="off"
-                      value={draft.phone}
-                      onChange={(event) =>
-                        setDraft({ ...draft, phone: event.target.value })
-                      }
-                    />
-                    <p id={`${id}-phone-help`}>
-                      {text(
-                        "Use only an approved test phone number. Ambiguous 13–15 digit card-like numbers are rejected. Never enter card numbers, PANs or PINs.",
-                        "Utilisez uniquement un téléphone de test approuvé. Les numéros ambigus de 13 à 15 chiffres ressemblant à une carte sont refusés. Ne saisissez jamais de numéro de carte, de PAN ou de code PIN.",
-                      )}
-                    </p>
-                    <Label htmlFor={`${id}-reason`}>
-                      {text("Payment reason", "Motif du paiement")}
-                    </Label>
-                    <Input
-                      id={`${id}-reason`}
-                      required
-                      maxLength={160}
-                      value={draft.reason}
-                      onChange={(event) =>
-                        setDraft({ ...draft, reason: event.target.value })
-                      }
-                    />
-                    <Label htmlFor={`${id}-email`}>
-                      {text(
-                        connection.mode === "servinexa_makuta"
-                          ? "Test email (required for card checkout)"
-                          : "Test email (optional)",
-                        connection.mode === "servinexa_makuta"
-                          ? "E-mail de test (obligatoire pour le paiement par carte)"
-                          : "E-mail de test (facultatif)",
-                      )}
-                    </Label>
-                    <Input
-                      id={`${id}-email`}
-                      type="email"
-                      pattern={"[^\\s@]+@[^\\s@]+\\.[^\\s@]+"}
-                      title={messages.invalid_email}
-                      aria-invalid={notice === "invalid_email"}
-                      required={
-                        connection.mode === "servinexa_makuta" &&
-                        draft.operator === "DRC_VISA_CNP"
-                      }
-                      maxLength={254}
-                      autoComplete="off"
-                      value={draft.email}
-                      onChange={(event) =>
-                        setDraft({ ...draft, email: event.target.value })
-                      }
-                    />
-                    <Button type="submit">
-                      {text("Review UAT payment", "Examiner le paiement UAT")}
-                    </Button>
-                  </fieldset>
-                  {draft.frozen ? (
-                    <>
-                      <Button
-                        type="button"
-                        disabled={!visible || busy || loading}
-                        onClick={() =>
-                          void history(
-                            undefined,
-                            false,
-                            draft.frozen!.request_id,
-                          )
+                    {!draft.testCase && (
+                      <>
+                        <Label htmlFor={`${id}-reference`}>
+                          {text("Business reference", "Référence métier")}
+                        </Label>
+                        <Input
+                          id={`${id}-reference`}
+                          required
+                          readOnly={!!draft.retryOf}
+                          maxLength={128}
+                          pattern={"[A-Za-z0-9][A-Za-z0-9_.:\\-]*"}
+                          value={draft.reference}
+                          onChange={(event) =>
+                            setDraft({
+                              ...draft,
+                              reference: event.target.value,
+                            })
+                          }
+                        />
+                      </>
+                    )}
+                    <div className={styles.field}>
+                      <Label htmlFor={`${id}-amount`}>
+                        {text("Amount", "Montant")}
+                      </Label>
+                      <Input
+                        id={`${id}-amount`}
+                        aria-label={text(
+                          "Amount (decimal, no grouping)",
+                          "Montant (décimal, sans séparateur de milliers)",
+                        )}
+                        aria-describedby={`${id}-amount-help`}
+                        inputMode="decimal"
+                        required
+                        maxLength={25}
+                        value={draft.amount}
+                        onChange={(event) =>
+                          setDraft({ ...draft, amount: event.target.value })
+                        }
+                      />
+                      <span
+                        id={`${id}-amount-help`}
+                        className={styles.visuallyHidden}
+                      >
+                        {text("Decimal places: ", "Décimales : ")}
+                        {
+                          connection.currencies.find(
+                            (item) => item.code === draft.currency,
+                          )?.minor_unit_exponent
+                        }
+                      </span>
+                    </div>
+                    <div className={styles.field}>
+                      <Label htmlFor={`${id}-currency`}>
+                        {text("Currency", "Devise")}
+                      </Label>
+                      <Select
+                        id={`${id}-currency`}
+                        value={draft.currency}
+                        onChange={(event) =>
+                          setDraft({ ...draft, currency: event.target.value })
                         }
                       >
-                        {text(
-                          "Refresh original request (no provider call)",
-                          "Actualiser la demande d’origine (sans appel au prestataire)",
+                        {!connection.currencies.some(
+                          (item) => item.code === draft.currency,
+                        ) && (
+                          <option value={draft.currency} disabled>
+                            {draft.currency}{" "}
+                            {text("(unavailable)", "(indisponible)")}
+                          </option>
                         )}
-                      </Button>
-                      {canStopTracking && (
+                        {connection.currencies.map((item) => (
+                          <option key={item.code} value={item.code}>
+                            {item.code}
+                          </option>
+                        ))}
+                      </Select>
+                    </div>
+                    {!draft.testCase && (
+                      <>
+                        <Label htmlFor={`${id}-operator`}>
+                          {text("Payment operator", "Opérateur de paiement")}
+                        </Label>
+                        <Select
+                          id={`${id}-operator`}
+                          value={draft.operator}
+                          disabled={!!draft.testCase}
+                          onChange={(event) =>
+                            setDraft({ ...draft, operator: event.target.value })
+                          }
+                        >
+                          {!connection.operators.includes(draft.operator) && (
+                            <option value={draft.operator} disabled>
+                              {operatorLabel(
+                                draft.operator,
+                                connection.mode,
+                                fr,
+                              )}{" "}
+                              {text("(unavailable)", "(indisponible)")}
+                            </option>
+                          )}
+                          {connection.operators.map((operator) => (
+                            <option key={operator} value={operator}>
+                              {operatorLabel(operator, connection.mode, fr)}
+                            </option>
+                          ))}
+                        </Select>
+                      </>
+                    )}
+                    <div
+                      className={mergeClasses(
+                        styles.field,
+                        draft.testCase && !emailRequired
+                          ? styles.fullWidth
+                          : undefined,
+                      )}
+                    >
+                      <Label htmlFor={`${id}-phone`}>
+                        {text("Phone", "Téléphone")}
+                      </Label>
+                      <Input
+                        id={`${id}-phone`}
+                        aria-label={text(
+                          "Test phone number (not a card number / PAN or PIN)",
+                          "Téléphone de test (ni numéro de carte / PAN ni code PIN)",
+                        )}
+                        type="tel"
+                        required
+                        maxLength={16}
+                        pattern="\+?[1-9][0-9]{7,14}"
+                        aria-invalid={notice === "invalid_phone"}
+                        aria-describedby={`${id}-phone-help`}
+                        autoComplete="off"
+                        value={draft.phone}
+                        onChange={(event) =>
+                          setDraft({ ...draft, phone: event.target.value })
+                        }
+                      />
+                    </div>
+                    {!draft.testCase && (
+                      <>
+                        <Label htmlFor={`${id}-reason`}>
+                          {text("Payment reason", "Motif du paiement")}
+                        </Label>
+                        <Input
+                          id={`${id}-reason`}
+                          required
+                          maxLength={160}
+                          value={draft.reason}
+                          onChange={(event) =>
+                            setDraft({ ...draft, reason: event.target.value })
+                          }
+                        />
+                      </>
+                    )}
+                    {(!draft.testCase || emailRequired) && emailField}
+                  </fieldset>
+                  <p id={`${id}-phone-help`} className={styles.visuallyHidden}>
+                    {text(
+                      "Approved test contacts only. Never enter card numbers or PINs here.",
+                      "Contacts de test approuvés uniquement. Ne saisissez jamais de numéro de carte ni de PIN ici.",
+                    )}
+                  </p>
+                  {(!draft.testCase ||
+                    (draft.frozen
+                      ? draft.frozen.fee_mode
+                      : connection.fee_mode) === "ADD") && (
+                    <p className={styles.muted}>
+                      {feeDescription(
+                        draft.frozen
+                          ? draft.frozen.fee_mode
+                          : connection.fee_mode,
+                      )}
+                    </p>
+                  )}
+                  <div className={styles.actions}>
+                    <Button
+                      type="submit"
+                      className="primary"
+                      disabled={!canCall || busy || !!draft.frozen}
+                    >
+                      {text("Review UAT payment", "Examiner le paiement UAT")}
+                    </Button>
+                    {draft.frozen ? (
+                      <>
                         <Button
                           type="button"
-                          disabled={!visible || busy}
+                          disabled={!visible || busy || loading}
                           onClick={() =>
-                            setStoppingTracking(draft.frozen!.request_id)
+                            void history(
+                              undefined,
+                              false,
+                              draft.frozen!.request_id,
+                            )
                           }
                         >
                           {text(
-                            "Stop tracking this request",
-                            "Arrêter le suivi de cette demande",
+                            "Refresh original request (no provider call)",
+                            "Actualiser la demande d’origine (sans appel au prestataire)",
                           )}
                         </Button>
+                        {canStopTracking && (
+                          <Button
+                            type="button"
+                            disabled={!visible || busy}
+                            onClick={() =>
+                              setStoppingTracking(draft.frozen!.request_id)
+                            }
+                          >
+                            {text(
+                              "Stop tracking this request",
+                              "Arrêter le suivi de cette demande",
+                            )}
+                          </Button>
+                        )}
+                      </>
+                    ) : (
+                      <Button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => {
+                          focusAdd.current = true;
+                          setDraft(undefined);
+                          setNotice(undefined);
+                        }}
+                      >
+                        {text("Cancel payment", "Annuler le paiement")}
+                      </Button>
+                    )}
+                  </div>
+                  <details className={styles.details}>
+                    <summary>{text("Details", "Détails")}</summary>
+                    {draft.testCase && !emailRequired && emailField}
+                    {draft.testCase &&
+                      (draft.frozen
+                        ? draft.frozen.fee_mode
+                        : connection.fee_mode) !== "ADD" && (
+                        <p>
+                          {feeDescription(
+                            draft.frozen
+                              ? draft.frozen.fee_mode
+                              : connection.fee_mode,
+                          )}
+                        </p>
                       )}
-                    </>
-                  ) : (
-                    <Button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => {
-                        focusAdd.current = true;
-                        setDraft(undefined);
-                        setNotice(undefined);
-                      }}
-                    >
-                      {text("Cancel payment", "Annuler le paiement")}
-                    </Button>
-                  )}
-                  <details>
-                    <summary>
-                      {text(
-                        "Request technical details",
-                        "Détails techniques de la demande",
-                      )}
-                    </summary>
+                    {workbookCase && (
+                      <p>
+                        {text(
+                          "Workbook expectation: ",
+                          "Résultat attendu dans le fichier : ",
+                        )}
+                        {caseExpectation}
+                      </p>
+                    )}
+                    {draft.testCase && (
+                      <>
+                        <p>
+                          {text("Business reference: ", "Référence métier : ")}
+                          {draft.reference}
+                        </p>
+                        <p>
+                          {text("Payment reason: ", "Motif du paiement : ")}
+                          {draft.reason}
+                        </p>
+                      </>
+                    )}
                     <p>
                       {text("Request ID: ", "Identifiant de demande : ")}
                       <code>{draft.requestId}</code>
@@ -1625,6 +1773,7 @@ function PaymentSession({
                         "Copier l’identifiant de demande",
                       )}
                     </Button>
+                    {connectionDetails}
                   </details>
                 </form>
               )}
@@ -1690,97 +1839,127 @@ function PaymentSession({
                     ))}
                 </section>
               )}
-              <section
-                className={styles.fields}
-                aria-labelledby={`${id}-history-heading`}
+              <details
+                className={mergeClasses(styles.history, styles.details)}
+                open={
+                  !!page?.items.length ||
+                  historyError ||
+                  recoveryError ||
+                  (automaticRefreshes >= HISTORY_AUTO_REFRESH_LIMIT &&
+                    (hasUnconfirmed || !!trackedRequest))
+                }
               >
-                <h4 id={`${id}-history-heading`}>
-                  {text("UAT payment history", "Historique des paiements UAT")}
-                </h4>
-                <p>
-                  {text(
-                    "For pending or unknown payments, provider confirmation runs automatically on the platform. While visible, recorded history refreshes every 10 seconds for up to 12 refreshes, then pauses until you confirm another UAT payment. Manual refresh remains available. Outstanding requests are checked one at a time in rotation. Refreshing records never calls a provider or resends a payment. Recovery follows the connection policy: merchant APIs may use daily read-only checks; paused Servinexa MAKUTA checks may resume on a fresh matching provider callback. Delays never prove payment success or failure.",
-                    "Pour les paiements en attente ou inconnus, la confirmation auprès du prestataire s’effectue automatiquement sur la plateforme. Lorsque cette vue est visible, l’historique enregistré est actualisé toutes les 10 secondes, jusqu’à 12 actualisations, puis s’arrête jusqu’à ce que vous confirmiez un autre paiement UAT. L’actualisation manuelle reste disponible. Les demandes en attente sont consultées une par une, à tour de rôle. Actualiser les enregistrements n’appelle jamais un prestataire et ne renvoie aucun paiement. La reprise suit la politique de connexion : les API des marchands peuvent faire l’objet de contrôles quotidiens en lecture seule ; les contrôles Servinexa MAKUTA suspendus peuvent reprendre après une nouvelle notification correspondante du prestataire. Un délai ne prouve ni la réussite ni l’échec du paiement.",
-                  )}
-                </p>
-                {!loading &&
-                  automaticRefreshes >= HISTORY_AUTO_REFRESH_LIMIT &&
-                  (hasUnconfirmed || trackedRequest) && (
-                    <MessageBar intent="info" role="status">
+                <summary>
+                  <span>{text("History", "Historique")}</span>
+                  {page ? ` (${number(page.total)})` : ""}
+                </summary>
+                <section
+                  className={styles.fields}
+                  aria-labelledby={`${id}-history-heading`}
+                >
+                  <div className={styles.historyHeader}>
+                    <h4
+                      id={`${id}-history-heading`}
+                      className={styles.visuallyHidden}
+                    >
                       {text(
-                        "Automatic history refresh is paused. Use Refresh history to load the latest recorded status.",
-                        "L’actualisation automatique de l’historique est en pause. Utilisez Actualiser l’historique pour consulter le dernier statut enregistré.",
+                        "UAT payment history",
+                        "Historique des paiements UAT",
+                      )}
+                    </h4>
+                    {!loading &&
+                      automaticRefreshes >= HISTORY_AUTO_REFRESH_LIMIT &&
+                      (hasUnconfirmed || trackedRequest) && (
+                        <MessageBar intent="info" role="status">
+                          {text(
+                            "Automatic history refresh is paused. Use Refresh history to load the latest recorded status.",
+                            "L’actualisation automatique de l’historique est en pause. Utilisez Actualiser l’historique pour consulter le dernier statut enregistré.",
+                          )}
+                        </MessageBar>
+                      )}
+                    {page && (
+                      <p className={styles.muted}>
+                        {text(
+                          "Total recorded payments: ",
+                          "Total des paiements enregistrés : ",
+                        )}
+                        {number(page.total)}
+                      </p>
+                    )}
+                    <div className={styles.actions}>
+                      <Button
+                        type="button"
+                        disabled={loading || busy}
+                        aria-label={text(
+                          older
+                            ? "Back to latest payments"
+                            : "Refresh history (no provider call)",
+                          older
+                            ? "Retour aux derniers paiements"
+                            : "Actualiser l’historique (sans appel au prestataire)",
+                        )}
+                        onClick={() => void history()}
+                      >
+                        {text(
+                          older ? "Latest" : "Refresh",
+                          older ? "Derniers paiements" : "Actualiser",
+                        )}
+                      </Button>
+                      {page?.next_cursor && (
+                        <Button
+                          type="button"
+                          disabled={loading || busy}
+                          onClick={() => void history(page.next_cursor!)}
+                        >
+                          {text(
+                            "Next payment page",
+                            "Page suivante des paiements",
+                          )}
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                  {loading && (
+                    <p role="status">
+                      {text(
+                        "Loading payment history…",
+                        "Chargement de l’historique des paiements…",
+                      )}
+                    </p>
+                  )}
+                  {recoveryError && (
+                    <MessageBar intent="warning" role="status">
+                      {text(
+                        "A tracked request could not be refreshed. Existing receipts and request IDs are retained. Refresh history to retry without a provider call.",
+                        "Une demande suivie n’a pas pu être actualisée. Les reçus et identifiants de demande existants sont conservés. Actualisez l’historique pour réessayer sans appel au prestataire.",
                       )}
                     </MessageBar>
                   )}
-                {page && (
-                  <p>
-                    {text(
-                      "Total recorded payments: ",
-                      "Total des paiements enregistrés : ",
-                    )}
-                    {number(page.total)}
-                  </p>
-                )}
-                <div className={styles.actions}>
-                  <Button
-                    type="button"
-                    disabled={loading || busy}
-                    onClick={() => void history()}
-                  >
-                    {text(
-                      older
-                        ? "Back to latest payments"
-                        : "Refresh history (no provider call)",
-                      older
-                        ? "Retour aux derniers paiements"
-                        : "Actualiser l’historique (sans appel au prestataire)",
-                    )}
-                  </Button>
-                  {page?.next_cursor && (
-                    <Button
-                      type="button"
-                      disabled={loading || busy}
-                      onClick={() => void history(page.next_cursor!)}
-                    >
-                      {text("Next payment page", "Page suivante des paiements")}
-                    </Button>
+                  {historyError && (
+                    <MessageBar intent="error" role="status">
+                      {text(
+                        "History unavailable. Refresh history to retry without a provider call.",
+                        "Historique indisponible. Actualisez-le pour réessayer sans appel au prestataire.",
+                      )}
+                    </MessageBar>
                   )}
-                </div>
-                {loading && (
-                  <p role="status">
-                    {text(
-                      "Loading payment history…",
-                      "Chargement de l’historique des paiements…",
-                    )}
-                  </p>
-                )}
-                {recoveryError && (
-                  <MessageBar intent="warning" role="status">
-                    {text(
-                      "A tracked request could not be refreshed. Existing receipts and request IDs are retained. Refresh history to retry without a provider call.",
-                      "Une demande suivie n’a pas pu être actualisée. Les reçus et identifiants de demande existants sont conservés. Actualisez l’historique pour réessayer sans appel au prestataire.",
-                    )}
-                  </MessageBar>
-                )}
-                {historyError && (
-                  <MessageBar intent="error" role="status">
-                    {text(
-                      "History unavailable. Refresh history to retry without a provider call.",
-                      "Historique indisponible. Actualisez-le pour réessayer sans appel au prestataire.",
-                    )}
-                  </MessageBar>
-                )}
-                {page?.items.length === 0 && (
-                  <p>
-                    {text(
-                      "No recorded UAT payments.",
-                      "Aucun paiement UAT enregistré.",
-                    )}
-                  </p>
-                )}
-                {page?.items.slice(0, 100).map(renderRecord)}
-              </section>
+                  {page?.items.length === 0 && (
+                    <p className={styles.muted}>
+                      {text(
+                        "No recorded UAT payments.",
+                        "Aucun paiement UAT enregistré.",
+                      )}
+                    </p>
+                  )}
+                  {page?.items.slice(0, 100).map(renderRecord)}
+                </section>
+              </details>
+              {!draft && (
+                <details className={styles.details}>
+                  <summary>{text("Details", "Détails")}</summary>
+                  {connectionDetails}
+                </details>
+              )}
             </>
           )}
         </>
@@ -1918,22 +2097,7 @@ function PaymentSession({
       )}
     </section>
   );
-  return simulating ? (
-    <div
-      className={styles.simulator}
-      role="region"
-      aria-label={text(
-        "MAKUTA DEV payment simulator",
-        "Simulateur de paiement MAKUTA DEV",
-      )}
-    >
-      <PhoneChrome active>
-        <div className={styles.simulatorScreen}>{panel}</div>
-      </PhoneChrome>
-    </div>
-  ) : (
-    panel
-  );
+  return panel;
 }
 
 function PaymentRecord({
@@ -1984,6 +2148,7 @@ function PaymentRecord({
       </Badge>
       {payment.mode === "servinexa_makuta" && (
         <p
+          className={styles.muted}
           role="status"
           aria-label={text(
             "MAKUTA callback status",
@@ -2007,11 +2172,13 @@ function PaymentRecord({
         </p>
       )}
       <p>
-        {decimal(payment, fr)} {payment.currency} ·{" "}
-        {operatorLabel(payment.operator, payment.mode, fr)}
+        <strong>
+          {decimal(payment, fr)} {payment.currency}
+        </strong>{" "}
+        · {operatorLabel(payment.operator, payment.mode, fr)}
       </p>
-      <p>{route}</p>
-      <p>
+      <p className={styles.muted}>{route}</p>
+      <p className={styles.muted}>
         {text("Created: ", "Créé le : ")}
         {date(payment.created_at)} ·{" "}
         {text("Last verified: ", "Dernière vérification : ")}

@@ -115,7 +115,7 @@ function deferred<T>() {
 
 describe("customer UAT payments", () => {
   it.each(["paid", "failed"] as const)(
-    "DEV phone simulator displays callback receipt before the independently verified %s result without resending",
+    "DEV test page displays callback receipt before the independently verified %s result without resending",
     async (state) => {
       vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
       try {
@@ -141,18 +141,7 @@ describe("customer UAT payments", () => {
         );
         render(<Payments client={client} appId="test-app" admin active />);
         await act(async () => {});
-        await act(async () => {
-          fireEvent.click(
-            screen.getByRole("button", {
-              name: "Open DEV payment simulator",
-            }),
-          );
-        });
-        const simulator = within(
-          screen.getByRole("region", {
-            name: "MAKUTA DEV payment simulator",
-          }),
-        );
+        const simulator = screen;
         expect(
           simulator.getByRole("status", {
             name: "MAKUTA callback status",
@@ -190,7 +179,7 @@ describe("customer UAT payments", () => {
       }
     },
   );
-  it("DEV phone simulator continues bounded history reads for a callback arriving after payment verification", async () => {
+  it("DEV test page continues bounded history reads for a callback arriving after payment verification", async () => {
     vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
     try {
       const { client, request } = fixture();
@@ -214,11 +203,6 @@ describe("customer UAT payments", () => {
       );
       render(<Payments client={client} appId="test-app" admin active />);
       await act(async () => {});
-      await act(async () => {
-        fireEvent.click(
-          screen.getByRole("button", { name: "Open DEV payment simulator" }),
-        );
-      });
       const before = request.mock.calls.length;
       received = true;
       await act(async () => {
@@ -281,11 +265,6 @@ describe("customer UAT payments", () => {
         });
         render(<Payments client={client} appId="test-app" admin active />);
         await act(async () => {});
-        await act(async () => {
-          fireEvent.click(
-            screen.getByRole("button", { name: "Open DEV payment simulator" }),
-          );
-        });
         const initialReads = refreshMode === "automatic" ? 2 : 12;
         for (let index = 0; index < initialReads; ++index)
           await act(async () => {
@@ -345,7 +324,7 @@ describe("customer UAT payments", () => {
       }
     },
   );
-  it("restores simulator-toggle focus and exits the phone view when changing connections", async () => {
+  it("shows a direct DEV test page only for native connections, without a phone or launch step", async () => {
     const merchant: PaymentConnectionView = {
       ...connection,
       id: "d".repeat(32),
@@ -356,32 +335,18 @@ describe("customer UAT payments", () => {
       connections: [connection, merchant],
     });
     render(<Payments client={client} appId="test-app" admin active />);
-    const open = await screen.findByRole("button", {
-      name: "Open DEV payment simulator",
-    });
-    open.focus();
-    fireEvent.click(open);
-    const close = screen.getByRole("button", {
-      name: "Close DEV payment simulator",
-    });
-    await waitFor(() => expect(close).toHaveFocus());
-    fireEvent.click(close);
-    await waitFor(() =>
-      expect(
-        screen.getByRole("button", { name: "Open DEV payment simulator" }),
-      ).toHaveFocus(),
-    );
-    fireEvent.click(
-      screen.getByRole("button", { name: "Open DEV payment simulator" }),
-    );
+    expect(
+      await screen.findByRole("heading", { name: "MAKUTA DEV test" }),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: /DEV payment simulator/ }),
+    ).toBeNull();
+    expect(document.querySelector(".phone")).toBeNull();
     fireEvent.change(screen.getByLabelText("UAT payment connection"), {
       target: { value: merchant.id },
     });
-    await waitFor(() =>
-      expect(screen.getByLabelText("UAT payment connection")).toHaveFocus(),
-    );
     expect(
-      screen.queryByRole("region", { name: "MAKUTA DEV payment simulator" }),
+      screen.queryByRole("heading", { name: "MAKUTA DEV test" }),
     ).toBeNull();
     expect(
       screen.queryByRole("button", { name: /DEV payment simulator/ }),
@@ -389,15 +354,9 @@ describe("customer UAT payments", () => {
     fireEvent.change(screen.getByLabelText("UAT payment connection"), {
       target: { value: connection.id },
     });
-    await waitFor(() =>
-      expect(screen.getByLabelText("UAT payment connection")).toHaveFocus(),
-    );
     expect(
-      screen.getByRole("button", { name: "Open DEV payment simulator" }),
+      screen.getByRole("heading", { name: "MAKUTA DEV test" }),
     ).toBeVisible();
-    expect(
-      screen.queryByRole("region", { name: "MAKUTA DEV payment simulator" }),
-    ).toBeNull();
     expect(posts(request)).toHaveLength(0);
   });
   it("localizes scenario safety guidance and N/A explanations while preserving provider literals", async () => {
@@ -412,15 +371,13 @@ describe("customer UAT payments", () => {
         <Payments client={client} appId="test-app" admin active />
       </>,
     );
-    fireEvent.click(
-      await screen.findByRole("button", { name: "Open DEV payment simulator" }),
-    );
+    await screen.findByRole("heading", { name: "MAKUTA DEV test" });
     fireEvent.click(
       screen.getByRole("button", {
         name: "Français — Passer l’interface en français",
       }),
     );
-    const select = screen.getByLabelText("Cas de test MAKUTA");
+    const select = screen.getByLabelText("Scénario de test");
     for (const [caseId, guidance, annotation] of [
       ["MPE-003", /Saisissez un PIN uniquement/, null],
       [
@@ -441,6 +398,7 @@ describe("customer UAT payments", () => {
       ],
     ] as const) {
       fireEvent.change(select, { target: { value: caseId } });
+      fireEvent.click(screen.getByText("Détails", { exact: true }));
       expect(screen.getByText(guidance)).toBeVisible();
       if (annotation) expect(screen.getByText(annotation)).toBeVisible();
       if (caseId === "MPE-003")
@@ -449,6 +407,11 @@ describe("customer UAT payments", () => {
         expect(screen.getByText(guidance)).toHaveTextContent(
           "authenticationStatus=Y, eciRaw=05, CAVV",
         );
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: "Annuler le paiement",
+        }),
+      );
     }
     expect(posts(request)).toHaveLength(0);
   });
@@ -464,19 +427,15 @@ describe("customer UAT payments", () => {
         ],
       });
       render(<Payments client={client} appId="test-app" admin active />);
-      fireEvent.click(
-        await screen.findByRole("button", {
-          name: "Open DEV payment simulator",
-        }),
-      );
-      fireEvent.change(screen.getByLabelText("MAKUTA workbook case"), {
+      await screen.findByRole("heading", { name: "MAKUTA DEV test" });
+      fireEvent.change(screen.getByLabelText("Test scenario"), {
         target: { value: caseId },
       });
-      fireEvent.click(
-        screen.getByRole("button", {
-          name: "Prepare selected DEV scenario",
-        }),
-      );
+      expect(
+        screen.queryByRole("button", { name: /Prepare selected/ }),
+      ).toBeNull();
+      expect(screen.queryByLabelText("Business reference")).toBeNull();
+      expect(screen.queryByLabelText("Payment reason")).toBeNull();
       const phone = screen.getByLabelText(
         "Test phone number (not a card number / PAN or PIN)",
       );
@@ -487,10 +446,7 @@ describe("customer UAT payments", () => {
       expect(phone).toHaveValue("");
       expect(email).toHaveValue("");
       expect(amount).toHaveValue("");
-      expect(screen.getByLabelText("Payment operator")).toHaveValue(
-        makutaCaseOperator(caseId),
-      );
-      expect(screen.getByLabelText("Payment operator")).toBeDisabled();
+      expect(screen.queryByLabelText("Payment operator")).toBeNull();
       fireEvent.change(phone, { target: { value: "+15555550123" } });
       fireEvent.change(email, { target: { value: "manual@example.test" } });
       fireEvent.change(amount, { target: { value: "12.50" } });
@@ -519,6 +475,74 @@ describe("customer UAT payments", () => {
       expect(posts(request)[0]![1]).not.toHaveProperty("pin");
     },
   );
+  it("resets the case form after recovering a lost creation response without resending", async () => {
+    const { client, request } = fixture({
+      connections: [{ ...connection, operators: ["DRC_MPESA"] }],
+    });
+    const normal = request.getMockImplementation()!;
+    let requestId = "";
+    const recovery = deferred<PaymentPage>();
+    request.mockImplementation((path, body) => {
+      if (path.endsWith("/status")) return normal(path, body);
+      if (body) {
+        requestId = (body as { request_id: string }).request_id;
+        return Promise.reject(
+          new TypeError("synthetic lost creation response"),
+        );
+      }
+      return requestId
+        ? recovery.promise
+        : Promise.resolve({ items: [], total: 0, next_cursor: null });
+    });
+    render(<Payments client={client} appId="test-app" admin active />);
+    const select = await screen.findByLabelText("Test scenario");
+    fireEvent.change(select, { target: { value: "MPE-001" } });
+    fireEvent.change(
+      screen.getByLabelText(
+        "Test phone number (not a card number / PAN or PIN)",
+      ),
+      {
+        target: { value: "+15555550123" },
+      },
+    );
+    fireEvent.change(screen.getByLabelText("Amount (decimal, no grouping)"), {
+      target: { value: "1.23" },
+    });
+    review();
+    confirm();
+    await screen.findByText(/^Outcome uncertain/);
+    fireEvent.click(screen.getByText("Details", { exact: true }));
+    screen.getByRole("button", { name: "Copy request ID" }).focus();
+    await act(async () =>
+      recovery.resolve({
+        items: [
+          {
+            ...payment,
+            request_id: requestId,
+            state: "pending",
+            business_reference: `MAKUTA-MPE-001-${requestId}`,
+          },
+        ],
+        total: 1,
+        next_cursor: null,
+      }),
+    );
+    await waitFor(() => expect(select).toHaveValue(""));
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Add UAT payment" }),
+      ).toHaveFocus(),
+    );
+    expect(posts(request)).toHaveLength(1);
+    expect(
+      screen.queryByRole("button", { name: "Review UAT payment" }),
+    ).toBeNull();
+    fireEvent.change(select, { target: { value: "MPE-002" } });
+    expect(screen.getByLabelText("Amount (decimal, no grouping)")).toHaveValue(
+      "",
+    );
+    expect(posts(request)).toHaveLength(1);
+  });
   it("MAKUTA test app cannot enable unapproved operators or bypass read-only access", async () => {
     const { client, request } = fixture({
       connections: [{ ...connection, operators: ["DRC_VISA_CNP"] }],
@@ -526,25 +550,19 @@ describe("customer UAT payments", () => {
     const view = render(
       <Payments client={client} appId="test-app" admin active />,
     );
-    fireEvent.click(
-      await screen.findByText("MAKUTA DEV test app · 17 workbook scenarios"),
-    );
+    await screen.findByRole("heading", { name: "MAKUTA DEV test" });
     expect(screen.getByRole("option", { name: /MPE-001/ })).toBeDisabled();
-    fireEvent.change(screen.getByLabelText("MAKUTA workbook case"), {
+    fireEvent.change(screen.getByLabelText("Test scenario"), {
       target: { value: "VISA-2.1" },
     });
     expect(
-      screen.getByRole("button", {
-        name: "Prepare selected DEV scenario",
-      }),
+      screen.getByRole("button", { name: "Review UAT payment" }),
     ).toBeEnabled();
     view.rerender(
       <Payments client={client} appId="test-app" admin={false} active />,
     );
     expect(
-      screen.getByRole("button", {
-        name: "Prepare selected DEV scenario",
-      }),
+      screen.getByRole("button", { name: "Review UAT payment" }),
     ).toBeDisabled();
     expect(posts(request)).toHaveLength(0);
   });
@@ -720,7 +738,7 @@ describe("customer UAT payments", () => {
         );
       } else
         expect(
-          screen.getByRole("heading", { name: "Payments · UAT / test only" }),
+          screen.getByRole("heading", { name: "Test a payment" }),
         ).toHaveFocus();
       expect(posts(request)).toHaveLength(1);
     },
@@ -898,6 +916,8 @@ describe("customer UAT payments", () => {
       </>,
     );
     await screen.findByText(/no manual status check is needed/);
+    fireEvent.click(screen.getByText("Details", { exact: true }));
+    fireEvent.click(screen.getByText("How results update"));
     expect(
       screen.getByText(/merchant APIs may use daily read-only checks/),
     ).toBeVisible();
@@ -1287,7 +1307,13 @@ describe("customer UAT payments", () => {
       request.mockImplementation((path, body) => {
         if (!body && path.endsWith("/payments"))
           return Promise.resolve({
-            items: [{ ...payment, state: ++reads >= 3 ? "paid" : "pending" }],
+            items: [
+              {
+                ...payment,
+                state: ++reads >= 3 ? "paid" : "pending",
+                callback_received: true,
+              },
+            ],
             total: 1,
             next_cursor: null,
           });
@@ -1932,7 +1958,11 @@ describe("customer UAT payments", () => {
       }),
     ).toBeNull();
     expect(
-      within(record).getByText("90071992547409.93 USD · TEST_MOBILE"),
+      within(record).getByText(
+        (_text, element) =>
+          element?.tagName === "P" &&
+          element.textContent === "90071992547409.93 USD · TEST_MOBILE",
+      ),
     ).toBeVisible();
     expect(within(record).getByRole("link")).toHaveAttribute(
       "rel",
@@ -2015,6 +2045,8 @@ describe("customer UAT payments", () => {
     expect(
       within(record).getByText("Servinexa’s own MAKUTA account"),
     ).toBeVisible();
+    fireEvent.click(screen.getByText("Details", { exact: true }));
+    fireEvent.click(screen.getByText("Connection technical details"));
     expect(
       screen.getByText(
         "Account route: Merchant-owned API (not customer MAKUTA credentials)",
@@ -2117,6 +2149,7 @@ describe("customer UAT payments", () => {
                     {
                       ...payment,
                       state: kind === "matching_pending" ? "pending" : "paid",
+                      callback_received: true,
                       connection_id:
                         kind === "other_connection"
                           ? "other-connection"
@@ -2229,6 +2262,7 @@ describe("customer UAT payments", () => {
               {
                 ...payment,
                 state: kind === "matching" && lookups >= 3 ? "paid" : "pending",
+                callback_received: true,
                 request_id:
                   kind === "legacy"
                     ? undefined
@@ -2364,7 +2398,7 @@ describe("customer UAT payments", () => {
     );
     await add("1.23");
     historyRequest.value = screen
-      .getByText("Request technical details")
+      .getByText("Details", { exact: true })
       .closest("details")!
       .querySelector("code")!.textContent!;
     await act(async () => {
@@ -3244,6 +3278,8 @@ describe("customer UAT payments", () => {
       </>,
     );
     await add("1,23");
+    fireEvent.click(screen.getByText("Details", { exact: true }));
+    fireEvent.click(screen.getByText("Connection technical details"));
     expect(
       screen.getByText(
         "Account route: Merchant-owned API (not customer MAKUTA credentials)",
@@ -3251,7 +3287,7 @@ describe("customer UAT payments", () => {
     ).toBeVisible();
     fireEvent.click(screen.getByRole("tab", { name: "Channels & testing" }));
     expect(
-      screen.queryByRole("heading", { name: "Payments · UAT / test only" }),
+      screen.queryByRole("heading", { name: "Test a payment" }),
     ).toBeNull();
     fireEvent.click(screen.getByRole("tab", { name: "API actions" }));
     fireEvent.click(
