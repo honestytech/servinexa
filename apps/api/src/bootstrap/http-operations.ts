@@ -7,6 +7,7 @@ import {
 } from "@servinexa/contracts";
 import { ControlPlane, ControlRejected } from "../application/control-plane.js";
 import { ExecutionRejected } from "../application/authorization.js";
+import { parseConnector } from "../application/connectors.js";
 import type { InvocationJournal } from "../application/journal.js";
 import {
   HttpCapabilityExecutor,
@@ -33,6 +34,7 @@ export interface HttpOperationConnection {
   read_only?: boolean;
   capabilities: readonly CapabilityVersion[];
   bindings: readonly HttpIntegration[];
+  tenant_revisions?: Record<string, string>;
 }
 
 export function createHttpOperationRuns(options: {
@@ -41,12 +43,13 @@ export function createHttpOperationRuns(options: {
   key: Uint8Array;
   clock: () => number;
   connections: readonly HttpOperationConnection[];
+  unavailableScopes?: ReadonlyMap<string, "MANAGED_CONNECTION_APPROVAL_STALE">;
   secrets: SecretProvider;
   admission(
     proof: unknown,
     scope: OperationScope,
   ): Promise<VerifiedOperationAdmission>;
-  isCredential(value: string): boolean;
+  isCredential(value: string, scope: Pick<HttpOperationConnection, "tenant_id" | "application_id">): boolean;
   checkAvailability?(connection: Readonly<HttpOperationConnection>): void;
   beforeDispatch?(
     request: InvocationRequest,
@@ -56,7 +59,7 @@ export function createHttpOperationRuns(options: {
   allowDevelopmentAdmission?: boolean;
   fixtureCertificate?: string;
 }) {
-  if (!options.connections.length || options.connections.length > 32)
+  if ((!options.connections.length && !options.unavailableScopes?.size) || options.connections.length > 32)
     throw new ControlRejected(422, "INVALID_OPERATION_CONFIGURATION");
   const registry = new Map<
     string,
@@ -163,7 +166,7 @@ export function createHttpOperationRuns(options: {
         revision: connection.revision,
       })),
       admission: options.admission,
-      isCredential: options.isCredential,
+      isCredential: (value) => options.isCredential(value, connection),
       sensitiveInputs: connection.bindings.map((binding) => ({
         capability_digest: binding.capability_digest,
         fields: binding.sensitive_inputs ?? [],
@@ -215,7 +218,66 @@ export function createHttpOperationRuns(options: {
   }
   return new OperationRuns({
     ...options,
+    isConnectionCredential(value, tenant, app) {
+      const unavailable = options.unavailableScopes?.get(JSON.stringify([tenant, app]));
+      if (unavailable) throw new ControlRejected(503, unavailable);
+      const connection = registry.get(JSON.stringify([tenant, app]))?.connection;
+      return connection ? options.isCredential(value, connection) : false;
+    },
+    connectionConfiguration(tenant, app, id, version) {
+      const unavailable = options.unavailableScopes?.get(JSON.stringify([tenant, app]));
+      if (unavailable) throw new ControlRejected(503, unavailable);
+      const source = registry.get(JSON.stringify([tenant, app]))?.connection;
+      const capability = source?.capabilities.find(
+        (item) => item.id === id && item.contract_version === version,
+      );
+      const binding = source?.bindings.find(
+        (item) => item.capability_id === id && item.version === version,
+      );
+      if (!source || !capability || !binding?.transport) return undefined;
+      const connector = parseConnector(binding.connector);
+      return {
+        capability: cloneJson(capability),
+        revision: source.revision,
+        isCredential: (value: string) => options.isCredential(value, {tenant_id: tenant, application_id: app}),
+        resolveCredential: (reference: string) => options.secrets.resolve(tenant, source.revision, reference),
+        read_only_post: binding.transport.read_only === true,
+        xml_root: binding.xml_root ?? "",
+        header_policy: {
+          connectorHeaderNames: [...Object.keys(connector.headers), ...Object.keys(connector.header_secrets)],
+          contextHeaderNames: Object.keys(binding.context_headers ?? {}),
+          ...(binding.request_proof ? {requestProofHeader: binding.request_proof.header} : {}),
+        },
+        ...(source.tenant_revisions?.[digest(capability)] ? {
+          tenant_revision_id: source.tenant_revisions[digest(capability)]!,
+        } : {}),
+        configuration: {
+          name: connector.name,
+          base_url: connector.base_url,
+          method: binding.transport.method,
+          path: binding.transport.path,
+          auth_type: connector.auth_type,
+          auth_header: connector.auth_header,
+          auth_location: connector.auth_location,
+          timeout_seconds: connector.timeout_seconds,
+          path_parameters: { ...binding.path_parameters },
+          query_parameters: { ...binding.query_parameters },
+          body_parameters: { ...binding.body_parameters },
+          output_parameters: { ...binding.output_parameters },
+        },
+        credentials: {
+          ...(connector.auth_secret ? { secret: {
+            reference: connector.auth_secret, revision: source.revision,
+          } } : {}),
+          ...(connector.auth_username_secret ? { username: {
+            reference: connector.auth_username_secret, revision: source.revision,
+          } } : {}),
+        },
+      };
+    },
     registry(tenant, app) {
+      const unavailable = options.unavailableScopes?.get(JSON.stringify([tenant, app]));
+      if (unavailable) throw new ControlRejected(503, unavailable);
       const found = registry.get(JSON.stringify([tenant, app]));
       if (!found) return undefined;
       options.checkAvailability?.(found.connection);

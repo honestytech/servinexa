@@ -185,7 +185,7 @@ async function navigate(
     .getByRole("navigation", { name: "Main navigation", exact: true })
     .getByRole("button", { name, exact: true })
     .click();
-  if (name === "Applications & Actions")
+  if (name === "Connections")
     await page.getByRole("tab", { name: connectionTask, exact: true }).click();
 }
 async function create(
@@ -276,7 +276,7 @@ test("API importer resets discarded previews and reuses the same specification f
     mimeType: "application/json",
     buffer: Buffer.from(JSON.stringify(specification)),
   };
-  await navigate(page, "Applications & Actions");
+  await navigate(page, "Connections");
   await page.getByRole("button", { name: "Add API", exact: true }).click();
   await page.getByLabel("OpenAPI file", { exact: true }).setInputFiles(file);
   await expect(
@@ -290,7 +290,7 @@ test("API importer resets discarded previews and reuses the same specification f
   await expect(
     page.getByRole("button", { name: "Export menu", exact: true }),
   ).toBeEnabled();
-  await navigate(page, "Applications & Actions");
+  await navigate(page, "Connections");
   for (const id of ["first", "second"]) {
     await page.getByRole("button", { name: "Add API", exact: true }).click();
     const picker = page.getByLabel("OpenAPI file", { exact: true });
@@ -303,7 +303,10 @@ test("API importer resets discarded previews and reuses the same specification f
       .getByRole("button", { name: "Import operation", exact: true })
       .click();
     await expect(
-      page.getByRole("heading", { name: id, exact: true }),
+      page.getByRole("heading", {
+        name: id === "first" ? "First" : "Second",
+        exact: true,
+      }),
     ).toBeVisible();
   }
   await expect(page.getByRole("radio")).toHaveCount(2);
@@ -344,7 +347,7 @@ test("Studio file import and export preserve saved drafts without publishing", a
       positions: { ...original.canvas.positions, [entry]: { x: 321, y: 123 } },
     },
   };
-  await navigate(page, "Applications & Actions");
+  await navigate(page, "Connections");
   await page.getByLabel("API action ID", { exact: true }).fill("unapplied_api");
   await page.getByRole("tab", { name: "Authorization", exact: true }).click();
   await page
@@ -592,7 +595,7 @@ test("Studio file import and export preserve saved drafts without publishing", a
         exact: true,
       })
       .click();
-  await navigate(page, "Applications & Actions");
+  await navigate(page, "Connections");
   await expect(page.getByLabel("API action ID", { exact: true })).toHaveValue(
     "new_api",
   );
@@ -1392,7 +1395,7 @@ test("Studio actions keep contextual icons, readable names and comfortable touch
     "Overview",
     "Menu Studio",
     "AI Assistant",
-    "Applications & Actions",
+    "Connections",
     "Delivery / Outbox",
     "Versions / Audit",
     "App settings",
@@ -3884,7 +3887,7 @@ test("imported 4308 opens on the modern canvas and keeps server-mediated phone b
     .getByRole("button", { name: "Validate experience", exact: true })
     .click();
   await publish(page);
-  await navigate(page, "Applications & Actions", "Channels");
+  await navigate(page, "Connections", "Channels");
   await page
     .getByLabel("Local USSD code", { exact: true })
     .fill(testInfo.project.name === "desktop" ? "4308" : "430800");
@@ -4086,7 +4089,7 @@ test("Postman request editor creates and persists a public API and downloads uns
     page,
     "Request editor fixture " + testInfo.project.name,
   );
-  await navigate(page, "Applications & Actions");
+  await navigate(page, "Connections");
   await expect(
     page.getByText("YOUR CONVERSATION CONTROL CENTER", { exact: true }),
   ).toHaveCount(0);
@@ -4100,8 +4103,11 @@ test("Postman request editor creates and persists a public API and downloads uns
     page.getByRole("heading", { name: "API integrations", exact: true }),
   ).toHaveCount(0);
   await expect(
-    page.getByRole("heading", { name: "API Studio", exact: true }),
+    page.getByRole("heading", { name: "Connections", exact: true }),
   ).toHaveCount(1);
+  await expect(
+    page.getByRole("heading", { name: "API Studio", exact: true }),
+  ).toHaveCount(0);
   await page.getByRole("button", { name: "Add API", exact: true }).click();
   await page
     .getByLabel("API action ID", { exact: true })
@@ -4137,13 +4143,13 @@ test("Postman request editor creates and persists a public API and downloads uns
   await page.getByRole("button", { name: "Save request", exact: true }).click();
   await expect(
     page.getByRole("radio", {
-      name: "Select API browser_request:1.0",
+      name: "Select API Browser request · Version 1.0",
       exact: true,
     }),
   ).toBeChecked();
   await navigate(page, "Menu Studio");
   await save(page);
-  await navigate(page, "Applications & Actions");
+  await navigate(page, "Connections");
   await page.getByRole("tab", { name: "Specification", exact: true }).click();
   const editor = page.getByLabel("OpenAPI specification", { exact: true });
   const spec = JSON.parse(await editor.inputValue());
@@ -4165,7 +4171,7 @@ test("Postman request editor creates and persists a public API and downloads uns
   });
   await expect(
     page.getByRole("radio", {
-      name: "Select API browser_request:1.0",
+      name: "Select API Browser request · Version 1.0",
       exact: true,
     }),
   ).toBeChecked();
@@ -4269,9 +4275,9 @@ test("Postman request editor creates and persists a public API and downloads uns
       exact: true,
     })
     .click();
-  await navigate(page, "Applications & Actions");
+  await navigate(page, "Connections");
   await page
-    .getByRole("radio", { name: "Select API browser_request:1.0", exact: true })
+    .getByRole("radio", { name: "Select API Browser request · Version 1.0", exact: true })
     .check();
   await expect(
     page.getByRole("textbox", { name: "Request endpoint", exact: true }),
@@ -4328,7 +4334,7 @@ test("Postman request editor creates and persists a public API and downloads uns
   );
   await navigate(page, "Menu Studio");
   await save(page);
-  await navigate(page, "Applications & Actions");
+  await navigate(page, "Connections");
   await page.getByRole("tab", { name: "Body", exact: true }).click();
   await page.mouse.move(0, 0);
   await page
@@ -4353,9 +4359,9 @@ test("Postman request editor creates and persists a public API and downloads uns
       exact: true,
     })
     .click();
-  await navigate(page, "Applications & Actions");
+  await navigate(page, "Connections");
   await page
-    .getByRole("radio", { name: "Select API browser_request:1.0", exact: true })
+    .getByRole("radio", { name: "Select API Browser request · Version 1.0", exact: true })
     .check();
   await page.getByRole("tab", { name: "Body", exact: true }).click();
   await expect(
@@ -4408,7 +4414,7 @@ test("visual experience, validation, draft, mock result, publication and canonic
   });
   await expect(validNotice).toHaveCount(1);
   await expect(validNotice).toBeVisible();
-  await navigate(page, "Applications & Actions");
+  await navigate(page, "Connections");
   await page.getByRole("button", { name: "Send", exact: true }).click();
   await page.getByText("Mock response", { exact: true }).click();
   await saveMockResponse(page);
@@ -4441,7 +4447,7 @@ test("visual experience, validation, draft, mock result, publication and canonic
   await expect(
     page.getByText("Experience draft", { exact: true }),
   ).toBeVisible();
-  await navigate(page, "Applications & Actions", "Channels");
+  await navigate(page, "Connections", "Channels");
   await page
     .getByLabel("Local USSD code", { exact: true })
     .fill(testInfo.project.name === "desktop" ? "777001" : "777002");
@@ -4525,13 +4531,32 @@ test("confirmation, French UI and separate operator authorization", async ({
     },
   );
   expect(mock.status(), await mock.text()).toBe(201);
-  await navigate(page, "Applications & Actions");
+  await navigate(page, "Connections");
   await expect(
     page.getByText("No endpoints yet.", { exact: true }),
-  ).toBeVisible();
-  await expect(
-    page.getByRole("radiogroup", { name: "API action", exact: true }),
   ).toHaveCount(0);
+  const library = page.getByRole("radiogroup", {
+    name: "API action",
+    exact: true,
+  });
+  await expect(library.getByRole("radio")).toHaveCount(1);
+  await expect(
+    library.getByRole("radio", {
+      name: "Select API Demo submit · Version 1.0",
+      exact: true,
+    }),
+  ).toBeChecked();
+  const managed = page.getByRole("region", {
+    name: "Managed action details",
+    exact: true,
+  });
+  await expect(managed).toBeVisible();
+  await expect(
+    managed.getByRole("region", { name: "Inputs", exact: true }),
+  ).toContainText("category");
+  await expect(
+    managed.getByRole("region", { name: "Outputs", exact: true }),
+  ).toContainText("reference");
   await navigate(page, "Menu Studio");
   await page.getByRole("button", { name: "Simulator", exact: true }).click();
   await page
@@ -4615,7 +4640,7 @@ test("generic process follows the configured API result rather than a hard-coded
     page.getByLabel("Next step for review", { exact: true }),
   ).toHaveValue("review");
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
-  await navigate(page, "Applications & Actions");
+  await navigate(page, "Connections");
   await page.getByRole("button", { name: "Send", exact: true }).click();
   await page.getByText("Mock response", { exact: true }).click();
   await page.getByText("Response example", { exact: true }).click();

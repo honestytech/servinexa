@@ -130,7 +130,7 @@ function ScopedSandboxHttpIntegrations({
         }),
       client.sandboxHttpPolicy(),
       client.request<Page<ConnectIntegration>>(
-        `/connect/apps/${application}/integrations`,
+        `/connect/apps/${application}/integrations?mode=http`,
       ),
     ])
       .then(([, configured, list]) => {
@@ -254,7 +254,7 @@ function ScopedSandboxHttpIntegrations({
             "Real Sandbox HTTPS tests are not configured on this server. The phone simulator remains mock-only.",
           )}{" "}
           {ui(
-            "Use an HTTPS-enabled Sandbox to configure and test your API in Applications & Actions.",
+            "Use an HTTPS-enabled Sandbox to configure and test your API in Connections.",
           )}
         </MessageBar>
       ) : (
@@ -290,7 +290,7 @@ function ScopedSandboxHttpIntegrations({
             </Select>
           </Label>
           <p className="muted small">
-            {ui("Configure endpoints in Applications & Actions.")}
+            {ui("Configure endpoints in Connections.")}
           </p>
           {selected && (
             <fieldset disabled={!editable || busy}>

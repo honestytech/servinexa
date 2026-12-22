@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import type { Pool } from "pg";
+import { provisionManagedConnectionReads } from "../infrastructure/managed-connection-read-schema.js";
 
 function migrations() {
   return [
@@ -105,6 +106,7 @@ export async function provisionDeploymentSchema(
         ],
       );
     }
+    await provisionManagedConnectionReads(client);
     await client.query("COMMIT");
   } catch (error) {
     await client.query("ROLLBACK");

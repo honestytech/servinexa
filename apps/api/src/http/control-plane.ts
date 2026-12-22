@@ -30,6 +30,9 @@ import { registerCommercialOnboarding } from "./commercial-onboarding.js";
 import type { AvailabilityChange } from "../application/application-lifecycle.js";
 import { registerSandboxHttp } from "./sandbox-http.js";
 import { registerOperationRuns } from "./operation-runs.js";
+import { registerManagedConnections } from "./managed-connections.js";
+import { ManagedConnections } from "../application/managed-connections.js";
+import { ManagedConnectionCredentials } from "../infrastructure/managed-connection-credentials.js";
 import { registerProviderOnboarding } from "./provider-onboarding.js";
 import { registerPhoneVerification } from "./phone-verification.js";
 import { registerApplicationOffboarding } from "./application-offboarding.js";
@@ -246,6 +249,12 @@ export async function registerControlPlane(
     registerApplicationOffboarding(scoped, actor, local.applicationOffboarding);
     registerSandboxHttp(scoped, actor, local.sandboxHttp);
     registerOperationRuns(scoped, actor, local.operationRuns, local.operationAdmission);
+    registerManagedConnections(scoped, actor, new ManagedConnections(
+      control,
+      new ManagedConnectionCredentials(control.options.validationKey),
+      local.operationRuns?.connectionConfiguration?.bind(local.operationRuns),
+      local.operationRuns?.isConnectionCredential?.bind(local.operationRuns),
+    ));
     registerProviderOnboarding(scoped, actor, local.providerOnboarding);
     registerMetaCommerce(scoped, actor, local.metaCommerce);
     registerPayments(scoped, actor, local.payments);
@@ -598,13 +607,15 @@ export async function registerControlPlane(
         `${root}/${module}/apps/:appId/${kind}`,
         { schema: { params: params() } },
         async (request) => {
-          const { offset, limit } = pagination(request, ["cursor", "summary"]);
-          const query = request.query as {cursor?: string; summary?: string};
+          const { offset, limit } = pagination(request, ["cursor", "summary", "mode"]);
+          const query = request.query as {cursor?: string; summary?: string; mode?: "http" | "mock"};
           if ((query.cursor !== undefined && (kind !== "bindings" || !query.cursor || query.cursor.length > 160)) ||
-            (query.summary !== undefined && (kind !== "versions" || query.summary !== "true")))
+            (query.summary !== undefined && (kind !== "versions" || query.summary !== "true")) ||
+            (query.mode !== undefined && (kind !== "integrations" || !["http", "mock"].includes(query.mode))))
             throw new ControlRejected(422, "INVALID_PAGINATION");
           return control.collection(actor(request), ids(request).appId, kind, offset, limit, {
             ...(query.cursor === undefined ? {} : {cursor: query.cursor}), summary: query.summary === "true",
+            ...(query.mode === undefined ? {} : {mode: query.mode}),
           });
         },
       );
@@ -736,6 +747,21 @@ export async function registerControlPlane(
           (request.query as { ids: string }).ids.split(","),
         ),
       }),
+    );
+    scoped.get(
+      root + "/connect/apps/:appId/mock-responses/:capabilityDigest",
+      {
+        schema: {
+          params: body({
+            appId: identifier,
+            capabilityDigest: {type: "string", pattern: "^[a-f0-9]{64}$"},
+          }),
+        },
+      },
+      async (request) => control.latestMockResponse(
+        actor(request), ids(request).appId,
+        (request.params as {capabilityDigest: string}).capabilityDigest,
+      ),
     );
     scoped.post(
       root + "/connect/apps/:appId/integrations",

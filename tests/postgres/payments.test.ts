@@ -281,6 +281,7 @@ describe("owned durable payment journal", () => {
     const http = createApp(
       {
         options: {
+          validationKey: key,
           identity: {
             development: false,
             verify: async (token: unknown) => {

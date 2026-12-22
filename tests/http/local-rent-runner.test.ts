@@ -10,7 +10,7 @@ import {
   existsSync,
   readFileSync,
 } from "node:fs";
-import { createServer } from "node:http";
+import { createServer, request as httpRequest } from "node:http";
 import net from "node:net";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -20,6 +20,7 @@ import {
   frontendEnvironment,
   localAuthorization,
   localApiAuthorization,
+  localPreviewRequest,
   privateDirectory,
   privateFile,
   privateStudioReadiness,
@@ -131,6 +132,110 @@ it("restricts the unlinked login key to health and the exact persisted app opera
   ])
     expect(authorize(key, route)).toBe(false);
 });
+it("allows only the exact automatic fixture credential and never grants it operation execution", () => {
+  const preview = "fixture-studio-admin-" + "f".repeat(40);
+  const app = "c".repeat(32);
+  const authorize = localApiAuthorization(keys, app, preview);
+  for (const prefix of ["/api/v1/control", "/control/api"]) {
+    expect(authorize("Bearer " + preview, prefix + "/platform/me")).toBe(true);
+    expect(authorize("Bearer " + preview + "x", prefix + "/platform/me")).toBe(
+      false,
+    );
+    expect(
+      localApiAuthorization(keys, app)(
+        "Bearer " + preview,
+        prefix + "/platform/me",
+      ),
+    ).toBe(false);
+    for (const id of [app, "d".repeat(32)])
+      for (const suffix of ["", "/" + "e".repeat(32), "?limit=1"])
+        expect(
+          authorize(
+            "Bearer " + preview,
+            `${prefix}/studio/apps/${id}/operation-runs${suffix}`,
+          ),
+        ).toBe(false);
+    for (const route of [
+      `${prefix}/studio/apps/${app}/operation-r%75ns`,
+      `${prefix}/studio/apps/${app}/%6fperation-runs/${"e".repeat(32)}`,
+      `${prefix}/studio/apps/${app}/operation-r%2575ns`,
+      `${prefix}/studio/apps/${app}/operation-runs%2f`,
+      `${prefix}/studio/apps/${app}/operation-runs%`,
+      prefix.replace("control", "%63ontrol") +
+        `/studio/apps/${app}/operation-runs`,
+    ])
+      expect(authorize("Bearer " + preview, route)).toBe(false);
+    expect(authorize("Bearer " + preview, prefix + "/platform/me?q=%75")).toBe(
+      true,
+    );
+    expect(
+      authorize(
+        "Bearer " + keys.accessToken,
+        `${prefix}/studio/apps/${app}/operation-runs`,
+      ),
+    ).toBe(true);
+  }
+});
+it("limits automatic fixture access to literal loopback hosts and same-origin browser requests", () => {
+  for (const host of ["127.0.0.1:35832", "localhost:35832", "[::1]:35832"]) {
+    expect(localPreviewRequest({ host })).toBe(true);
+    expect(
+      localPreviewRequest({
+        host,
+        origin: "http://" + host,
+        "sec-fetch-site": "same-origin",
+      }),
+    ).toBe(true);
+    expect(
+      localPreviewRequest(
+        {
+          host: "127.0.0.1:8082",
+          "x-forwarded-host": host,
+          "x-servinexa-local-preview-forwarding": "owned-fixture-proof",
+          origin: "http://" + host,
+        },
+        "owned-fixture-proof",
+      ),
+    ).toBe(true);
+  }
+  for (const headers of [
+    {},
+    { host: "localhost.attacker.invalid:35832" },
+    { host: "127.0.0.1.attacker.invalid:35832" },
+    { host: "127.0.0.1:35832", origin: "https://attacker.invalid" },
+    { host: "127.0.0.1:35832", origin: "http://127.0.0.1:35833" },
+    { host: "127.0.0.1:35832", origin: "null" },
+    { host: "127.0.0.1:35832", "sec-fetch-site": "cross-site" },
+    {
+      host: "attacker.invalid:35832",
+      "x-forwarded-host": "localhost:35832",
+    },
+    {
+      host: "127.0.0.1:8082",
+      "x-forwarded-host": "attacker.invalid:35832",
+    },
+    {
+      host: "127.0.0.1:8082",
+      "x-forwarded-host": "localhost:35832, attacker.invalid",
+    },
+    {
+      host: "127.0.0.1:8082",
+      "x-forwarded-host": ["localhost:35832"],
+    },
+    {
+      host: "127.0.0.1:8082",
+      "x-forwarded-host": "localhost:35832",
+      origin: "http://localhost:35832",
+    },
+    {
+      host: "127.0.0.1:8082",
+      "x-forwarded-host": "localhost:35832",
+      "x-servinexa-local-preview-forwarding": "wrong-proof",
+      origin: "http://localhost:35832",
+    },
+  ])
+    expect(localPreviewRequest(headers)).toBe(false);
+});
 it("does not pass provider credentials or arbitrary Node preloads to Next", () => {
   const env = frontendEnvironment(
     {
@@ -139,6 +244,7 @@ it("does not pass provider credentials or arbitrary Node preloads to Next", () =
       RENT_API_SECRET: "private",
       GOOGLE_APPLICATION_CREDENTIALS: "/private",
       NODE_OPTIONS: "--import=untrusted",
+      SERVINEXA_RENT_FRONTEND_BROWSER_AUTH: "false",
       SERVINEXA_RENT_SECRETS: "private",
     },
     "/owned/login.json",
@@ -150,6 +256,7 @@ it("does not pass provider credentials or arbitrary Node preloads to Next", () =
   expect(env).not.toHaveProperty("NODE_OPTIONS");
   expect(env).not.toHaveProperty("SERVINEXA_RENT_SECRETS");
   expect(env.SERVINEXA_RENT_FRONTEND_LOGIN).toBe("/owned/login.json");
+  expect(env.SERVINEXA_RENT_FRONTEND_BROWSER_AUTH).toBe("true");
 });
 it.each([
   [200, 200, 200, false, false],
@@ -209,16 +316,38 @@ it.each([
     ]);
   },
 );
-async function upgradeStatus(address: string, authorization?: string) {
+async function upgradeStatus(
+  address: string,
+  authorization?: string,
+  host = "localhost",
+) {
   const url = new URL(address);
   const socket = net.connect(Number(url.port), url.hostname);
   await once(socket, "connect");
   socket.write(
-    `GET /_next/webpack-hmr HTTP/1.1\r\nHost: localhost\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n${authorization ? `Authorization: ${authorization}\r\n` : ""}\r\n`,
+    `GET /_next/webpack-hmr HTTP/1.1\r\nHost: ${host}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n${authorization ? `Authorization: ${authorization}\r\n` : ""}\r\n`,
   );
   const [chunk] = await once(socket, "data");
   socket.destroy();
   return String(chunk);
+}
+function requestWithHeaders(address: string, headers: Record<string, string>) {
+  return new Promise<Response>((resolve, reject) => {
+    const request = httpRequest(address, { headers }, (response) => {
+      const chunks: Buffer[] = [];
+      response.on("data", (chunk: Buffer) => chunks.push(chunk));
+      response.on("error", reject);
+      response.on("end", () =>
+        resolve(
+          new Response(Buffer.concat(chunks).toString("utf8"), {
+            status: response.statusCode ?? 502,
+          }),
+        ),
+      );
+    });
+    request.on("error", reject);
+    request.end();
+  });
 }
 it("protects the proxy including API aliases and websocket upgrades", async () => {
   let calls = 0;
@@ -259,21 +388,71 @@ it("protects the proxy including API aliases and websocket upgrades", async () =
   ).toBe(200);
   expect(await upgradeStatus(proxy.url, basic)).toContain("101");
 });
-it("preloads authentication before an owned frontend creates HTTP and websocket servers", async () => {
+it.each([true, false])(
+  "keeps the frontend username/password gate enabled unless explicitly disabled (%s)",
+  async (browserAuth) => {
+    const root = directory();
+    const login = path.join(root, "login.json");
+    writeFileSync(login, JSON.stringify(keys), { mode: 0o600 });
+    const child: ChildProcess = spawn(
+      process.execPath,
+      [
+        "--import",
+        pathToFileURL(path.resolve("scripts/local-rent-tenant.ts")).href,
+        "--input-type=module",
+        "-e",
+        `import http from 'node:http'; const server=http.createServer((q,s)=>s.end('private')); server.on('upgrade',(q,s)=>s.end('HTTP/1.1 101 Switching Protocols\\r\\n\\r\\n')); server.listen(0,'127.0.0.1',()=>console.log(server.address().port));`,
+      ],
+      {
+        env: {
+          ...process.env,
+          SERVINEXA_RENT_FRONTEND_LOGIN: login,
+          SERVINEXA_RENT_FRONTEND_BROWSER_AUTH: String(browserAuth),
+        },
+        stdio: ["ignore", "pipe", "pipe"],
+      },
+    );
+    cleanups.push(async () => {
+      if (child.exitCode === null && child.signalCode === null) {
+        child.kill("SIGTERM");
+        await once(child, "exit");
+      }
+    });
+    const [output] = await once(child.stdout!, "data");
+    const url = `http://127.0.0.1:${String(output).trim()}`;
+    expect((await fetch(url + "/studio")).status).toBe(browserAuth ? 401 : 200);
+    expect(
+      (await fetch(url + "/servinexa-api/control/api/auth/config")).status,
+    ).toBe(browserAuth ? 401 : 200);
+    expect(await upgradeStatus(url)).toContain(browserAuth ? "401" : "101");
+    expect(
+      (await fetch(url, { headers: { authorization: basic } })).status,
+    ).toBe(200);
+    expect(await upgradeStatus(url, basic)).toContain("101");
+  },
+);
+
+it("guards automatic frontend hosts before rewriting and replaces untrusted forwarded authority", async () => {
   const root = directory();
   const login = path.join(root, "login.json");
   writeFileSync(login, JSON.stringify(keys), { mode: 0o600 });
-  const child: ChildProcess = spawn(
+  const child = spawn(
     process.execPath,
     [
       "--import",
       pathToFileURL(path.resolve("scripts/local-rent-tenant.ts")).href,
       "--input-type=module",
       "-e",
-      `import http from 'node:http'; const server=http.createServer((q,s)=>s.end('private')); server.on('upgrade',(q,s)=>s.end('HTTP/1.1 101 Switching Protocols\\r\\n\\r\\n')); server.listen(0,'127.0.0.1',()=>console.log(server.address().port));`,
+      `import http from 'node:http'; const server=http.createServer((q,s)=>s.end(JSON.stringify(q.headers))); server.on('upgrade',(q,s)=>s.end('HTTP/1.1 101 Switching Protocols\\r\\n\\r\\n')); server.listen(0,'127.0.0.1',()=>console.log(server.address().port));`,
     ],
     {
-      env: { ...process.env, SERVINEXA_RENT_FRONTEND_LOGIN: login },
+      env: {
+        ...process.env,
+        SERVINEXA_RENT_FRONTEND_LOGIN: login,
+        SERVINEXA_RENT_FRONTEND_BROWSER_AUTH: "false",
+        SERVINEXA_RENT_FRONTEND_AUTO_LOGIN: "true",
+        SERVINEXA_RENT_FRONTEND_FORWARDING_KEY: "owned-fixture-proof",
+      },
       stdio: ["ignore", "pipe", "pipe"],
     },
   );
@@ -285,15 +464,39 @@ it("preloads authentication before an owned frontend creates HTTP and websocket 
   });
   const [output] = await once(child.stdout!, "data");
   const url = `http://127.0.0.1:${String(output).trim()}`;
-  expect((await fetch(url + "/studio")).status).toBe(401);
-  expect(
-    (await fetch(url + "/servinexa-api/control/api/auth/config")).status,
-  ).toBe(401);
-  expect(await upgradeStatus(url)).toContain("401");
-  expect((await fetch(url, { headers: { authorization: basic } })).status).toBe(
-    200,
+  const host = new URL(url).host;
+  const denied = await requestWithHeaders(
+    url + "/servinexa-api/control/api/auth/config",
+    {
+      host: "attacker.invalid:35832",
+      "x-forwarded-host": host,
+    },
   );
-  expect(await upgradeStatus(url, basic)).toContain("101");
+  expect(denied.status).toBe(403);
+  expect(await denied.json()).toEqual({
+    error: "LOCAL_PREVIEW_ORIGIN_REQUIRED",
+  });
+  const allowed = await fetch(url, {
+    headers: {
+      origin: url,
+      "x-forwarded-host": "attacker.invalid:35832",
+      forwarded: "host=attacker.invalid",
+      "x-forwarded-proto": "https",
+      "x-servinexa-local-preview-forwarding": "untrusted-client-proof",
+    },
+  });
+  expect(allowed.status).toBe(200);
+  const headers = await allowed.json();
+  expect(headers["x-forwarded-host"]).toBe(host);
+  expect(headers["x-forwarded-proto"]).toBe("http");
+  expect(headers["x-servinexa-local-preview-forwarding"]).toBe(
+    "owned-fixture-proof",
+  );
+  expect(headers).not.toHaveProperty("forwarded");
+  expect(
+    await upgradeStatus(url, undefined, "attacker.invalid:35832"),
+  ).toContain("403");
+  expect(await upgradeStatus(url, undefined, host)).toContain("101");
 });
 
 it.runIf(process.env.SERVINEXA_RENT_RUNNER_SMOKE === "true")(
@@ -306,14 +509,18 @@ it.runIf(process.env.SERVINEXA_RENT_RUNNER_SMOKE === "true")(
     const runner = pathToFileURL(
       path.resolve("scripts/local-rent-tenant.ts"),
     ).href;
-    const launch = async (studioPort?: number) => {
+    const launch = async (
+      studioPort?: number,
+      browserAuth = true,
+      autoLogin = false,
+    ) => {
       let diagnostics = "";
       const child = spawn(
         process.execPath,
         [
           "--input-type=module",
           "-e",
-          `import {runLocalRentTenant} from ${JSON.stringify(runner)}; runLocalRentTenant(${JSON.stringify({ studioPort })}).catch(e=>{ console.error(e.message); process.exitCode=1; });`,
+          `import {runLocalRentTenant} from ${JSON.stringify(runner)}; runLocalRentTenant(${JSON.stringify({ studioPort, browserAuth, autoLogin })}).catch(e=>{ console.error(e.message); process.exitCode=1; });`,
         ],
         {
           env: {
@@ -540,8 +747,37 @@ it.runIf(process.env.SERVINEXA_RENT_RUNNER_SMOKE === "true")(
     expect(existsSync(path.join(root, "postgres", "postmaster.pid"))).toBe(
       false,
     );
-    const second = await launch(Number(new URL(first.ready.studio).port));
+    const second = await launch(
+      Number(new URL(first.ready.studio).port),
+      false,
+    );
     expect(second.ready.studio).toBe(first.ready.studio);
+    for (const address of [
+      second.ready.frontend,
+      new URL(second.ready.studio).origin,
+    ]) {
+      expect((await fetch(address + "/studio")).status).toBe(200);
+      for (const prefix of ["/api/v1/control", "/control/api"]) {
+        const config = await fetch(
+          address + "/servinexa-api" + prefix + "/auth/config",
+        );
+        expect(config.status).toBe(200);
+        expect(await config.json()).not.toHaveProperty("local_credential");
+        const denied = await fetch(
+          address + "/servinexa-api" + prefix + "/platform/me",
+        );
+        expect(denied.status).toBe(401);
+        expect(denied.headers.get("www-authenticate")).toBeNull();
+        const identity = await fetch(
+          address + "/servinexa-api" + prefix + "/platform/me",
+          {
+            headers: primary,
+          },
+        );
+        expect(identity.status).toBe(200);
+        expect(await identity.text()).not.toContain(login.accessToken);
+      }
+    }
     expect(second.ready.applicationId).toBe(first.ready.applicationId);
     expect(privateFile(path.join(root, "execution.key"))).toBe(key);
     expect(JSON.parse(privateFile(path.join(root, "login.json")))).toEqual(
@@ -596,6 +832,92 @@ it.runIf(process.env.SERVINEXA_RENT_RUNNER_SMOKE === "true")(
       await expect(
         fetch(address, { signal: AbortSignal.timeout(1000) }),
       ).rejects.toThrow();
+    const automatic = await launch(
+      Number(new URL(first.ready.studio).port),
+      false,
+      true,
+    );
+    expect(automatic.ready.applicationId).toBe(first.ready.applicationId);
+    const automaticOrigin = new URL(automatic.ready.studio).origin;
+    expect((await fetch(automatic.ready.studio)).status).toBe(200);
+    const automaticConfig = await fetch(
+      automaticOrigin + "/servinexa-api/api/v1/control/auth/config",
+    );
+    expect(automaticConfig.headers.get("cache-control")).toBe("no-store");
+    const { local_credential: previewCredential } =
+      (await automaticConfig.json()) as { local_credential: string };
+    expect(previewCredential).toMatch(
+      /^fixture-studio-admin-[A-Za-z0-9_-]{40}$/,
+    );
+    expect(previewCredential).not.toBe(login.accessToken);
+    const previewHeaders = { authorization: "Bearer " + previewCredential };
+    for (const address of [
+      automatic.ready.api,
+      automatic.ready.frontend + "/servinexa-api",
+      automaticOrigin + "/servinexa-api",
+    ]) {
+      const denied = await requestWithHeaders(
+        address + "/api/v1/control/auth/config",
+        {
+          host: "attacker.invalid:35832",
+          "x-forwarded-host": new URL(address).host,
+        },
+      );
+      expect(denied.status).toBe(403);
+      expect(await denied.text()).not.toContain(previewCredential);
+    }
+    const frontendConfigResponse = await fetch(
+      automatic.ready.frontend + "/servinexa-api/api/v1/control/auth/config",
+      {
+        headers: {
+          origin: automatic.ready.frontend,
+          "x-forwarded-host": "attacker.invalid:35832",
+        },
+      },
+    );
+    expect(frontendConfigResponse.status).toBe(200);
+    expect(await frontendConfigResponse.json()).toMatchObject({
+      local_credential: previewCredential,
+    });
+    for (const prefix of ["/api/v1/control", "/control/api"]) {
+      const base = automaticOrigin + "/servinexa-api" + prefix;
+      const me = await fetch(base + "/platform/me", {
+        headers: previewHeaders,
+      });
+      expect(me.status).toBe(200);
+      expect(await me.json()).toMatchObject({
+        tenant_id: "default",
+        role: "admin",
+      });
+      for (const method of ["GET", "POST"]) {
+        const denied = await fetch(
+          base + `/studio/apps/${automatic.ready.applicationId}/operation-runs`,
+          { method, headers: previewHeaders },
+        );
+        expect(denied.status).toBe(401);
+        const encoded = await fetch(
+          base +
+            `/studio/apps/${automatic.ready.applicationId}/operation-r%75ns`,
+          { method, headers: previewHeaders },
+        );
+        expect(encoded.status).toBe(401);
+      }
+      for (const headers of [
+        { origin: "https://attacker.invalid" },
+        { "sec-fetch-site": "cross-site" },
+      ]) {
+        const denied = await fetch(base + "/auth/config", { headers });
+        expect(denied.status).toBe(403);
+        expect(await denied.text()).not.toContain(previewCredential);
+      }
+    }
+    expect(JSON.parse(privateFile(path.join(root, "login.json")))).toEqual(
+      login,
+    );
+    expect(automatic.diagnostics()).not.toContain(previewCredential);
+    await automatic.close();
+    expect(readFileSync("web/next-env.d.ts", "utf8")).toBe(frontendTypes);
+    expect(readFileSync("web/tsconfig.json", "utf8")).toBe(frontendConfig);
   },
   240000,
 );

@@ -347,6 +347,7 @@ export default function Dashboard({
   const unsavedWorkspace =
     unsavedMenu ||
     settingsDirty ||
+    apiActivity ||
     paymentActivity ||
     !!proposal ||
     !!instruction ||
@@ -491,6 +492,8 @@ export default function Dashboard({
     setDirty(false);
     setSettingsDirty(false);
     setPaymentActivity(false);
+    setApiRequestDirty(false);
+    setApiActivity(false);
     setDraftId("");
     setDraftTitle("");
     setPublishOpen(false);
@@ -504,6 +507,7 @@ export default function Dashboard({
     setNotice("");
   }
   function confirmWorkspaceExit() {
+    if (apiActivity) return false;
     return (
       !unsavedWorkspace ||
       window.confirm(
@@ -768,6 +772,8 @@ export default function Dashboard({
     setEnvironment("sandbox");
     setSettingsDirty(false);
     setRecoveryUnavailable(false);
+    setApiRequestDirty(false);
+    setApiActivity(false);
     setOnboardingOpen(false);
     setOverview(null);
     setDrafts(null);
@@ -847,7 +853,8 @@ export default function Dashboard({
     setNotice("");
   }
   function travelHistory(direction: "undo" | "redo") {
-    if (!editable || busy || hasJsonErrors) return;
+    if (!editable || busy || hasJsonErrors || apiRequestDirty || apiActivity)
+      return;
     const snapshot =
       direction === "undo" ? editHistory.undo() : editHistory.redo();
     if (!snapshot) return;
@@ -861,7 +868,8 @@ export default function Dashboard({
   function loadDraft(draft: Draft) {
     if (
       busy ||
-      ((dirty || hasJsonErrors) &&
+      apiActivity ||
+      ((dirty || hasJsonErrors || apiRequestDirty) &&
         !window.confirm(
           ui("Replace your unsaved working changes with this draft?"),
         ))
@@ -876,6 +884,8 @@ export default function Dashboard({
     setDraftId(draft.status === "draft" ? draft.id : "");
     setDraftTitle(draft.title);
     setDirty(false);
+    setApiRequestDirty(false);
+    setDocumentEpoch((value) => value + 1);
     setProposal(null);
     setProposalBase(null);
     setNotice("Draft loaded locally. The published menu has not changed.");
@@ -884,7 +894,9 @@ export default function Dashboard({
   async function reloadLive() {
     if (
       !api ||
-      ((dirty || hasJsonErrors || canvasEditing) &&
+      busy ||
+      apiActivity ||
+      ((dirty || hasJsonErrors || canvasEditing || apiRequestDirty) &&
         !window.confirm(
           ui("Discard unsaved working changes and reload the published menu?"),
         ))
@@ -901,6 +913,8 @@ export default function Dashboard({
       if (application)
         appUpdated({ ...application, published_version: result.version });
       setDirty(false);
+      setApiRequestDirty(false);
+      setDocumentEpoch((value) => value + 1);
       setDraftId("");
       setDraftTitle("");
       setProposal(null);
@@ -942,7 +956,7 @@ export default function Dashboard({
             );
         } catch {
           connectionWarning = ui(
-            "API connections could not be checked. Verify them in Applications & Actions.",
+            "API connections could not be checked. Verify them in Connections.",
           );
         }
       }
@@ -1105,7 +1119,8 @@ export default function Dashboard({
       !api ||
       !editable ||
       busy ||
-      ((dirty || hasJsonErrors) &&
+      apiActivity ||
+      ((dirty || hasJsonErrors || apiRequestDirty) &&
         !window.confirm(
           ui("Replace unsaved working changes with this historical version?"),
         ))
@@ -1125,6 +1140,8 @@ export default function Dashboard({
       setDraftId("");
       setDraftTitle(`Restored version ${version}`);
       setDirty(true);
+      setApiRequestDirty(false);
+      setDocumentEpoch((value) => value + 1);
       setProposal(null);
       setProposalBase(null);
       setPage("studio");
@@ -1709,7 +1726,7 @@ export default function Dashboard({
               : undefined
           }
         >
-          <div className={page === "integrations" ? "sr-only" : "page-heading"}>
+          <div className="page-heading">
             <div>
               {page !== "integrations" && (
                 <span className="eyebrow">
@@ -1800,7 +1817,7 @@ export default function Dashboard({
           {hasPendingCapability && (
             <MessageBar role="status">
               {ui(
-                "Apply or cancel the capability changes in Applications & Actions before saving or publishing.",
+                "Apply or cancel the capability changes in Connections before saving or publishing.",
               )}
             </MessageBar>
           )}
@@ -2357,6 +2374,8 @@ export default function Dashboard({
                             !editable ||
                             !!busy ||
                             hasJsonErrors ||
+                            apiRequestDirty ||
+                            apiActivity ||
                             !editHistory.canUndo
                           }
                           onClick={() => travelHistory("undo")}
@@ -2373,6 +2392,8 @@ export default function Dashboard({
                             !editable ||
                             !!busy ||
                             hasJsonErrors ||
+                            apiRequestDirty ||
+                            apiActivity ||
                             !editHistory.canRedo
                           }
                           onClick={() => travelHistory("redo")}
@@ -2445,12 +2466,16 @@ export default function Dashboard({
                           editable &&
                           !busy &&
                           !hasJsonErrors &&
+                          !apiRequestDirty &&
+                          !apiActivity &&
                           editHistory.canUndo
                         }
                         canRedo={
                           editable &&
                           !busy &&
                           !hasJsonErrors &&
+                          !apiRequestDirty &&
+                          !apiActivity &&
                           editHistory.canRedo
                         }
                         onEditingChange={setCanvasEditing}
@@ -2477,7 +2502,7 @@ export default function Dashboard({
                       <h2>{ui("Real API testing")}</h2>
                       <p>
                         {ui(
-                          "Configure and test your API in Applications & Actions, then select it on an API action node and map its inputs and outputs. Save and publish a Sandbox version. Choose the saved integration and version below to walk through the entire menu. Each real action requires your confirmation.",
+                          "Configure and test your API in Connections, then select it on an API action node and map its inputs and outputs. Save and publish a Sandbox version. Choose the saved integration and version below to walk through the entire menu. Each real action requires your confirmation.",
                         )}
                       </p>
                       <SandboxHttpIntegrations
@@ -2573,7 +2598,7 @@ export default function Dashboard({
               key={"connections." + application.id}
               active={page === "integrations"}
               environment={environment}
-              apiActions={(paymentSurfaceVisible) =>
+              apiActions={
                 api instanceof ControlWorkspace && experience ? (
                   <section className="api-studio-surface">
                     <ApiIntegrations
@@ -2606,15 +2631,6 @@ export default function Dashboard({
                         />
                       }
                     />
-                    {environment === "sandbox" && (
-                      <Payments
-                        client={api.control}
-                        onActivityChange={setPaymentActivity}
-                        appId={application.id}
-                        admin={identity?.role === "admin" && editable && !busy}
-                        active={paymentSurfaceVisible}
-                      />
-                    )}
                   </section>
                 ) : api instanceof ControlWorkspace ? null : (
                   <IntegrationsEditor
@@ -2666,37 +2682,52 @@ export default function Dashboard({
               channels={
                 api instanceof ControlWorkspace ? (
                   environment === "sandbox" ? (
-                    <>
-                      {experience && (
-                        <OperationTests
-                          key={"operations." + application.id}
-                          client={api.control}
-                          appId={application.id}
-                          document={experience}
-                          editable={editable && !busy}
-                        />
-                      )}
-                      <PhoneVerificationSettingsPanel
-                        key={"phone.verification." + application.id}
-                        client={api.control}
-                        appId={application.id}
-                        editable={publishable && !busy}
-                      />
-                      <Card as="section" className="card">
-                        <h2>{ui("Phone simulator")}</h2>
-                        <p>{ui(sandboxScope)}</p>
-                        <Button
-                          icon={<Smartphone />}
-                          disabled={!!busy}
-                          onClick={() => {
-                            setPage("studio");
-                            setSimulatorOpen(true);
-                          }}
-                        >
-                          {ui("Open phone simulator")}
-                        </Button>
-                      </Card>
-                    </>
+                    (paymentSurfaceVisible) => (
+                      <>
+                        {page === "integrations" && (
+                          <>
+                            {experience && (
+                              <OperationTests
+                                key={"operations." + application.id}
+                                client={api.control}
+                                appId={application.id}
+                                document={experience}
+                                editable={editable && !busy}
+                              />
+                            )}
+                            <PhoneVerificationSettingsPanel
+                              key={"phone.verification." + application.id}
+                              client={api.control}
+                              appId={application.id}
+                              editable={publishable && !busy}
+                            />
+                            <Card as="section" className="card">
+                              <h2>{ui("Phone simulator")}</h2>
+                              <p>{ui(sandboxScope)}</p>
+                              <Button
+                                icon={<Smartphone />}
+                                disabled={!!busy}
+                                onClick={() => {
+                                  setPage("studio");
+                                  setSimulatorOpen(true);
+                                }}
+                              >
+                                {ui("Open phone simulator")}
+                              </Button>
+                            </Card>
+                          </>
+                        )}
+                        {experience && (
+                          <Payments
+                            client={api.control}
+                            onActivityChange={setPaymentActivity}
+                            appId={application.id}
+                            admin={identity?.role === "admin" && editable && !busy}
+                            active={paymentSurfaceVisible}
+                          />
+                        )}
+                      </>
+                    )
                   ) : (
                     <>
                       {controlHistoryError && <MessageBar intent="error">

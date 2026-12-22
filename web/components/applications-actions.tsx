@@ -2,7 +2,7 @@
 
 import { useId, useState, type ReactNode } from "react";
 import { Tab, TabList } from "@fluentui/react-components";
-import { Cable, Code2, MessageSquare } from "lucide-react";
+import { Code2, MessageSquare } from "lucide-react";
 import { useLocale } from "../lib/i18n";
 import styles from "./applications-actions.module.css";
 
@@ -16,7 +16,7 @@ export default function ApplicationsActions({
   active: boolean;
   environment: "sandbox" | "production";
   apiActions: ReactNode | ((visible: boolean) => ReactNode);
-  channels?: ReactNode;
+  channels?: ReactNode | ((visible: boolean) => ReactNode);
   status: ReactNode;
 }) {
   const { t } = useLocale();
@@ -28,21 +28,8 @@ export default function ApplicationsActions({
     <section
       className={styles.workspace}
       hidden={!active}
-      aria-labelledby={`${id}-heading`}
+      aria-label={t("Connections")}
     >
-      <header className={styles.heading}>
-        <span className={styles.mark} aria-hidden="true">
-          <Cable />
-        </span>
-        <div>
-          <h2 id={`${id}-heading`}>{t("Applications & Actions")}</h2>
-          <p>
-            {t(
-              "Connect APIs and messaging channels to your app. Configuration, publication and activation stay separate.",
-            )}
-          </p>
-        </div>
-      </header>
       {status}
       {channels && (
         <TabList
@@ -93,7 +80,11 @@ export default function ApplicationsActions({
           className={`${styles.content} ${styles.channels}`}
           tabIndex={0}
         >
-          {active ? channels : null}
+          {typeof channels === "function"
+            ? channels(active && section === "channels")
+            : active
+              ? channels
+              : null}
         </div>
       )}
     </section>

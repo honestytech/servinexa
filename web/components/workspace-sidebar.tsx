@@ -30,7 +30,7 @@ export const workspacePageLabels = {
   studio: "Menu Studio",
   ai: "AI Assistant",
   history: "Versions / Audit",
-  integrations: "Applications & Actions",
+  integrations: "Connections",
   delivery: "Delivery / Outbox",
   settings: "App settings",
 };

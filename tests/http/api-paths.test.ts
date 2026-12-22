@@ -100,6 +100,18 @@ describe("versioned API paths", () => {
     },
   );
 
+  it("requests exact-contract latest mocks through the typed client without a pagination fallback", async () => {
+    const fetch = vi.fn(async () => Response.json(null));
+    vi.stubGlobal("fetch", fetch);
+    const signal = new AbortController().signal;
+    const app = "a".repeat(32), contract = "b".repeat(64);
+    expect(await new ControlClient("synthetic").latestMockResponse(app, contract, signal)).toBeNull();
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(fetch).toHaveBeenCalledWith(
+      `/servinexa-api/api/v1/control/connect/apps/${app}/mock-responses/${contract}`,
+      expect.objectContaining({method: "GET", signal, cache: "no-store"}),
+    );
+  });
   it("shares admission budgets between old and canonical URLs and preserves HEAD policy", async () => {
     const app = createApp(undefined, {
       httpAdmission: {

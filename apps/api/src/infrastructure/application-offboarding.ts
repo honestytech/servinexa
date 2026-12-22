@@ -1,5 +1,6 @@
 import type { Pool } from "pg";
-import type { ControlIdentity, StudioApplication } from "@servinexa/contracts";
+import { canonicalJson, type ControlIdentity, type StudioApplication } from "@servinexa/contracts";
+import { managedConnectionDocument } from "../application/managed-connections.js";
 import {
   ControlPlane,
   ControlRejected,
@@ -39,6 +40,12 @@ export class ApplicationOffboarding {
     await this.control.workspace(actor, application, (workspace) => {
       if (source.confirmation_name !== workspace.app.name)
         throw new ControlRejected(422, "OFFBOARDING_NAME_MISMATCH");
+      for (const record of workspace.integrations) {
+        if (record.mode !== "managed") continue;
+        const document = managedConnectionDocument(record);
+        if (!Object.keys(document.credentials).length) continue;
+        record.configuration = canonicalJson({ ...document, credentials: {} }, false);
+      }
       if (workspace.app.offboarding) return;
       const current = availabilityOf(workspace.app);
       if (current.revision >= 2147483647)

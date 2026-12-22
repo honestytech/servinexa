@@ -11,45 +11,6 @@
   display: none;
 }
 
-.heading {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-3);
-  padding-block: var(--space-2);
-}
-
-.mark {
-  display: grid;
-  place-items: center;
-  flex: 0 0 2.75rem;
-  min-height: 2.75rem;
-  border: 1px solid var(--colorNeutralStroke2);
-  border-radius: 0.75rem;
-  background: var(--colorNeutralBackground1);
-  color: var(--colorBrandForeground1);
-}
-
-.heading h2 {
-  margin: 0;
-  color: var(--colorNeutralForeground1);
-  font-size: 1.375rem;
-  font-weight: 600;
-  line-height: 1.4;
-  letter-spacing: -0.02em;
-}
-
-.heading > div {
-  min-width: 0;
-}
-
-.heading p {
-  max-width: 70ch;
-  margin: var(--space-1) 0 0;
-  color: var(--colorNeutralForeground2);
-  font-size: var(--text-sm);
-  line-height: 1.6;
-}
-
 .tabs {
   flex-wrap: wrap;
   gap: var(--space-2);
@@ -304,10 +265,6 @@
   .channelFields,
   .steps {
     grid-template-columns: minmax(0, 1fr);
-  }
-
-  .heading h2 {
-    font-size: 1.25rem;
   }
 
   .signupActions > :global(.action-tooltip-target),

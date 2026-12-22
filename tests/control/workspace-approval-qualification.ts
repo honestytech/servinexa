@@ -6,6 +6,7 @@ import net from "node:net";
 import path from "node:path";
 import { Pool } from "pg";
 import { DEFAULT_SANDBOX_LIMITS } from "@servinexa/contracts";
+import { installManagedConnectionReads } from "./managed-connection-schema.ts";
 import {
   assertCommercialBrowserEvidence,
   provisionCommercialBrowser,
@@ -150,6 +151,7 @@ try {
       "apps/api/migrations/website-chat/0001_anonymous_sessions.sql",
     ])
       await pool.query(readFileSync(migration, "utf8"));
+    await installManagedConnectionReads(pool);
     await pool.query("UPDATE customers SET name=$1 WHERE id='default'", [
       "Approval browser " + project,
     ]);

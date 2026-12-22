@@ -46,17 +46,19 @@ function backend({ role = "admin", items = [appFixture("first"), appFixture("sec
 }
 async function login() {
   fireEvent.change(await screen.findByLabelText("Customer-service bearer token"), { target: { value: "fixture-token" } });
-  fireEvent.click(screen.getByRole("button", { name: "Connect workspace" }));
+  fireEvent.click(screen.getByLabelText("Connect workspace", { selector: "button" }));
   await screen.findByRole("heading", { name: /^My apps/ });
-  await waitFor(() => expect(screen.getByRole("button", { name: "Refresh apps" })).toBeEnabled());
+  const refresh = await screen.findByLabelText("Refresh apps", { selector: "button" });
+  await waitFor(() => expect(refresh).toBeEnabled());
 }
 async function openApp(name = "App first") {
-  fireEvent.click(screen.getByRole("button", { name: `Open workspace for ${name}` }));
-  await screen.findByRole("navigation", { name: "Main navigation" });
-  await waitFor(() => expect(screen.getByRole("button", { name: "Refresh data" })).toBeEnabled());
+  fireEvent.click(screen.getByLabelText(`Open workspace for ${name}`, { selector: "button" }));
+  await screen.findByLabelText("Main navigation", { selector: "nav" });
+  const refresh = await screen.findByLabelText("Refresh data", { selector: "button" });
+  await waitFor(() => expect(refresh).toBeEnabled());
 }
 function navigate(name: string) {
-  fireEvent.click(within(screen.getByRole("navigation", { name: "Main navigation" })).getByRole("button", { name }));
+  fireEvent.click(within(screen.getByLabelText("Main navigation", { selector: "nav" })).getByLabelText(name, { selector: "button" }));
 }
 
 describe("customer-owned application workspace", () => {
@@ -98,38 +100,45 @@ describe("customer-owned application workspace", () => {
   });
   it("confirms unsaved edits before switching and resets app-local draft, simulator and AI state", async () => {
     const fetchMock = backend(); const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
-    render(<Dashboard />); await login(); await openApp(); navigate("Menu Studio");
-    fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Unsaved first-app text" } });
-    fireEvent.change(screen.getByLabelText("Draft title"), { target: { value: "First draft" } });
-    fireEvent.click(screen.getByRole("button", { name: "Simulator" }));
-    fireEvent.click(screen.getByRole("button", { name: "Start preview" }));
-    fireEvent.keyDown(document.body, { key: "Escape", code: "Escape" });
-    navigate("AI Assistant");
-    fireEvent.change(screen.getByLabelText("Natural-language instructions"), { target: { value: "First app instruction" } });
-    fireEvent.click(screen.getByRole("button", { name: "Generate proposal" }));
-    await screen.findByRole("button", { name: "Apply proposal locally" });
-    fireEvent.change(screen.getByLabelText("Switch app"), { target: { value: "second" } });
-    expect(confirm).toHaveBeenCalled(); expect(screen.getByLabelText("Switch app")).toHaveValue("first");
-    expect(screen.getByRole("button", { name: "Apply proposal locally" })).toBeInTheDocument();
-    confirm.mockReturnValue(true);
-    fireEvent.change(screen.getByLabelText("Switch app"), { target: { value: "second" } });
-    await waitFor(() => expect(screen.getByLabelText("Selected app workspace")).toHaveTextContent("App second"));
-    await waitFor(() => expect(screen.getByRole("button", { name: "Refresh data" })).toBeEnabled());
-    expect(screen.getByText(/Paused app · New real sessions are disabled/)).toBeInTheDocument();
-    navigate("Menu Studio");
-    expect(screen.getByLabelText("Title")).toHaveValue("Exact entry for second  \n");
-    expect(screen.getByLabelText("Draft title")).toHaveValue("");
-    expect(screen.queryByRole("dialog", { name: "Simulator" })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Simulator" }));
-    expect(screen.getByText("Ready to test")).toBeInTheDocument();
-    fireEvent.keyDown(document.body, { key: "Escape", code: "Escape" });
-    navigate("AI Assistant");
-    expect(screen.getByLabelText("Natural-language instructions")).toHaveValue("");
-    expect(screen.queryByRole("button", { name: "Apply proposal locally" })).not.toBeInTheDocument();
-    const scoped = fetchMock.mock.calls.filter(([, init]) => (init.headers as Record<string, string>)["X-USSD-Application-ID"] === "second");
-    expect(scoped.map(([url]) => url)).toEqual(expect.arrayContaining(["/backend/admin/api/menu", "/backend/admin/api/overview", "/backend/admin/api/outbox"]));
-    fireEvent.click(screen.getByRole("button", { name: "Back to My apps" }));
-    await screen.findByRole("heading", { name: /^My apps/ }); confirm.mockRestore();
+    try {
+      render(<Dashboard />); await login(); await openApp(); navigate("Menu Studio");
+      fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Unsaved first-app text" } });
+      fireEvent.change(screen.getByLabelText("Draft title"), { target: { value: "First draft" } });
+      fireEvent.click(screen.getByLabelText("Simulator", { selector: "button" }));
+      const simulator = within(screen.getByRole("dialog", { name: "Simulator" }));
+      fireEvent.click(simulator.getByLabelText("Start preview", { selector: "button" }));
+      fireEvent.keyDown(document.body, { key: "Escape", code: "Escape" });
+      navigate("AI Assistant");
+      fireEvent.change(screen.getByLabelText("Natural-language instructions"), { target: { value: "First app instruction" } });
+      fireEvent.click(screen.getByLabelText("Generate proposal", { selector: "button" }));
+      const proposal = await screen.findByLabelText("Apply proposal locally", { selector: "button" });
+      const appSelector = screen.getByLabelText("Switch app");
+      fireEvent.change(appSelector, { target: { value: "second" } });
+      expect(confirm).toHaveBeenCalled(); expect(appSelector).toHaveValue("first");
+      expect(proposal).toBeInTheDocument();
+      confirm.mockReturnValue(true);
+      fireEvent.change(appSelector, { target: { value: "second" } });
+      await waitFor(() => expect(screen.getByLabelText("Selected app workspace")).toHaveTextContent("App second"));
+      const refresh = await screen.findByLabelText("Refresh data", { selector: "button" });
+      await waitFor(() => expect(refresh).toBeEnabled());
+      expect(screen.getByText(/Paused app · New real sessions are disabled/)).toBeInTheDocument();
+      navigate("Menu Studio");
+      expect(screen.getByLabelText("Title")).toHaveValue("Exact entry for second  \n");
+      expect(screen.getByLabelText("Draft title")).toHaveValue("");
+      expect(screen.queryByRole("dialog", { name: "Simulator" })).not.toBeInTheDocument();
+      fireEvent.click(screen.getByLabelText("Simulator", { selector: "button" }));
+      expect(within(screen.getByRole("dialog", { name: "Simulator" })).getByText("Ready to test")).toBeInTheDocument();
+      fireEvent.keyDown(document.body, { key: "Escape", code: "Escape" });
+      navigate("AI Assistant");
+      expect(screen.getByLabelText("Natural-language instructions")).toHaveValue("");
+      expect(screen.queryByLabelText("Apply proposal locally", { selector: "button" })).not.toBeInTheDocument();
+      const scoped = fetchMock.mock.calls.filter(([, init]) => (init.headers as Record<string, string>)["X-USSD-Application-ID"] === "second");
+      expect(scoped.map(([url]) => url)).toEqual(expect.arrayContaining(["/backend/admin/api/menu", "/backend/admin/api/overview", "/backend/admin/api/outbox"]));
+      fireEvent.click(screen.getByLabelText("Back to My apps", { selector: "button" }));
+      await screen.findByRole("heading", { name: /^My apps/ });
+    } finally {
+      confirm.mockRestore();
+    }
   });
   it("creates an independent draft by cloning only a selected own app", async () => {
     const fetchMock = backend(); render(<Dashboard />); await login();

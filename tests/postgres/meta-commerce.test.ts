@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { installManagedConnectionReads } from "../control/managed-connection-schema.js";
 import type { Pool } from "pg";
 import {
   afterAll,
@@ -123,6 +124,7 @@ describe("owned Meta commerce ingress, outbox and customer reads", () => {
       "apps/api/migrations/billing/0003_runtime_usage.sql",
     ])
       await pool.query(readFileSync(file, "utf8"));
+    await installManagedConnectionReads(pool);
     await provisionMetaWebhookSchema(
       pool,
       key,

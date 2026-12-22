@@ -103,8 +103,8 @@ browser or a local backend to make testing easier.
 
 ### Initiating and observing a DEV case
 
-In an existing, authorized Sandbox workspace, open **Applications & Actions >
-API actions > Payments**. The **Test a payment** card is shown directly, without
+In an existing, authorized Sandbox workspace, open **Connections >
+Channels & testing > Payments**. The **Test a payment** card is shown directly, without
 a phone frame, launch toggle or preparation step. This is the
 dedicated real-request test app, **not** Menu Studio's mock-only workflow simulator.
 It reuses the authenticated, app-scoped UAT payment service, approvals, confirmation,

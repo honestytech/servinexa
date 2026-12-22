@@ -349,7 +349,7 @@ export default function CanvasStepEditor({
             {!Object.keys(definition.capability_refs).length && (
               <p className="muted small">
                 {t(
-                  "Configure an API in Applications & Actions to use an API action.",
+                  "Configure an API in Connections to use an API action.",
                 )}
               </p>
             )}
@@ -783,7 +783,7 @@ export default function CanvasStepEditor({
               <>
                 <p className="muted small">
                   {t(
-                    "Select an API configured in Applications & Actions, then map its inputs and outputs on this node. Connecting sends no API request.",
+                    "Select an API configured in Connections, then map its inputs and outputs on this node. Connecting sends no API request.",
                   )}
                 </p>
                 <Label>

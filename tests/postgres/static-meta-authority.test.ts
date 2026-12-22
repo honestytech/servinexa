@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { installManagedConnectionReads } from "../control/managed-connection-schema.js";
 import { Pool } from "pg";
 import {
   afterAll,
@@ -112,6 +113,7 @@ describe("static Meta scoped authority without managed routing", () => {
       "apps/api/migrations/providers/0001_onboarding.sql",
     ])
       await pool.query(readFileSync(path, "utf8"));
+    await installManagedConnectionReads(pool);
     await provisionMetaWebhookSchema(
       pool,
       key,
