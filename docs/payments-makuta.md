@@ -456,6 +456,10 @@ UAT simulations, callback payload/retry behavior, and unknown-write support proc
 The local checks are synthetic and do not establish provider or production
 acceptance.
 
+The [17-case M-Pesa/Visa DEV qualification mapping](payments-makuta-dev-qualification.md)
+separates local Servinexa coverage from the operator/issuer evidence required by
+MAKUTA's supplied workbook, including its unchanged N/A annotations.
+
 Protocol reference: the provider-owned
 [MAKUTA Payment Gateway workspace](https://www.postman.com/wolftech-online/makuta-payment-gateway-en/overview)
 and its [transaction collection](https://www.postman.com/collections/44730378-eeb78f03-3f8c-4548-8fd4-e7f0e21b1973).
