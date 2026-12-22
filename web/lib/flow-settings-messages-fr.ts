@@ -248,6 +248,8 @@ export const flowSettingsFrench: Record<string, string> = {
   "Response example": "Exemple de réponse",
   "JSON example": "Exemple JSON",
   "Use example": "Utiliser l’exemple",
+  "Use or clear the JSON example before continuing.":
+    "Utilisez ou effacez l’exemple JSON avant de continuer.",
   Clear: "Effacer",
   "The example must match the imported contract.":
     "L’exemple doit correspondre au contrat importé.",

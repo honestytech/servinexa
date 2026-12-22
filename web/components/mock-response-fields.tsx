@@ -99,6 +99,9 @@ export default function MockResponseFields({
   );
   const [generations, setGenerations] = useState<Record<string, number>>({});
   const [examples, setExamples] = useState<Record<string, string>>({});
+  const [pendingExamples, setPendingExamples] = useState<
+    Record<string, boolean>
+  >({});
   const [exampleErrors, setExampleErrors] = useState<Record<string, boolean>>(
     {},
   );
@@ -117,6 +120,7 @@ export default function MockResponseFields({
   };
   let valid =
     !Object.values(invalidFields).some(Boolean) &&
+    !Object.values(pendingExamples).some(Boolean) &&
     !Object.values(exampleErrors).some(Boolean);
   try {
     const parsed = parseJson(value);
@@ -189,12 +193,16 @@ export default function MockResponseFields({
                   rows={3}
                   maxLength={32768}
                   value={examples[key] ?? ""}
-                  onChange={(event) =>
+                  onChange={(event) => {
                     setExamples((current) => ({
                       ...current,
                       [key]: event.target.value,
-                    }))
-                  }
+                    }));
+                    setPendingExamples((current) => ({
+                      ...current,
+                      [key]: event.target.value.length > 0,
+                    }));
+                  }}
                 />
               </Label>
               <Button
@@ -207,6 +215,10 @@ export default function MockResponseFields({
                       canonicalJson({ ...responses, [key]: response }, false),
                     );
                     setExampleErrors((current) => ({
+                      ...current,
+                      [key]: false,
+                    }));
+                    setPendingExamples((current) => ({
                       ...current,
                       [key]: false,
                     }));
@@ -235,11 +247,20 @@ export default function MockResponseFields({
                 type="button"
                 onClick={() => {
                   setExamples((current) => ({ ...current, [key]: "" }));
+                  setPendingExamples((current) => ({
+                    ...current,
+                    [key]: false,
+                  }));
                   setExampleErrors((current) => ({ ...current, [key]: false }));
                 }}
               >
                 {t("Clear")}
               </Button>
+              {pendingExamples[key] && !exampleErrors[key] && (
+                <p className="muted small">
+                  {t("Use or clear the JSON example before continuing.")}
+                </p>
+              )}
               {exampleErrors[key] && (
                 <MessageBar role="alert">
                   {t("The example must match the imported contract.")}

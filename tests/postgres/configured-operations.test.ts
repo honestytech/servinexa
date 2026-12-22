@@ -110,7 +110,7 @@ it("durably saves tenant connection revisions with atomic conflicts, encrypted c
         integration_revision: app.id + ".approved1", capability_digest: digest(capability),
         connector: parseConnector({ name: "Approved", base_url: "https://example.com", auth_type: "none" }),
         transport: { method: "GET", path: "/previous" },
-        egress: { origin: "https://example.com", addresses: ["93.184.216.34"] },
+        egress: { origin: "https://example.com:443/", addresses: ["93.184.216.34"] },
         success_contract: "The owned provider returns the reviewed rental contract",
         query_parameters: change.configuration.query_parameters,
         output_parameters: change.configuration.output_parameters,

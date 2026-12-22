@@ -480,7 +480,10 @@ export class ManagedConnections {
           throw new ControlRejected(409, "MANAGED_CONNECTION_CONFLICT");
         if (change.registered_revision !== (registration?.revision ?? null))
           throw new ControlRejected(409, "MANAGED_CONNECTION_BASE_CHANGED");
-        if (records.length >= 64 || workspace.integrations.length >= 1024)
+        const managedRecords = workspace.integrations.filter(
+          (record) => record.mode === "managed",
+        );
+        if (records.length >= 64 || managedRecords.length >= 1024)
           throw new ControlRejected(429, "MANAGED_CONNECTION_HISTORY_LIMIT");
         const configuration = validateManagedConnection(
           capability,
@@ -489,9 +492,7 @@ export class ManagedConnections {
           registration?.header_policy,
           registration?.xml_root,
         );
-        const storedCredentials = workspace.integrations.filter(
-          (record) => record.mode === "managed",
-        ).flatMap((record) =>
+        const storedCredentials = managedRecords.flatMap((record) =>
           Object.entries(managedConnectionDocument(record).credentials).flatMap(
             ([slot, credential]) =>
               credential && "sealed" in credential

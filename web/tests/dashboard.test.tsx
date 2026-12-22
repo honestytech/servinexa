@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { render } from "./render";
 import { describe, expect, it, vi } from "vitest";
 import Dashboard from "../components/dashboard";
@@ -16,14 +16,32 @@ import type { Identity, MenuConfig } from "../lib/menu";
 import { useState } from "react";
 import LanguageSwitcher from "../components/language-switcher";
 import { readFileSync } from "node:fs";
-import { canonicalJson, digest, parseCapability, parseJson, type ExperienceDocument, type ManagedConnectionView } from "@servinexa/contracts";
+import { canonicalJson, digest, parseCapability, parseJson, type ConnectIntegration, type ExperienceDocument, type ManagedConnectionView } from "@servinexa/contracts";
 import { ControlWorkspace } from "../lib/control-workspace";
 
 vi.mock("../components/menu-graph", () => ({
   default: ({ menu }: { menu: MenuConfig }) => <div aria-label="Test graph fixture">{Object.keys(menu.nodes).join(", ")}</div>,
 }));
 vi.mock("../components/experience-canvas", () => ({
-  default: () => <div aria-label="Test experience graph fixture" />,
+  default: ({ document, onChange, onUndo, onRedo, canUndo, canRedo }: {
+    document: ExperienceDocument; onChange: (value: ExperienceDocument) => void;
+    onUndo: () => void; onRedo: () => void; canUndo: boolean; canRedo: boolean;
+  }) => {
+    const node = Object.keys(document.canvas.names)[0] ?? "entry";
+    const position = document.canvas.positions[node] ?? { x: 0, y: 0 };
+    return <div aria-label="Test experience graph fixture">
+      <output aria-label="Fixture canvas position">{position.x}</output>
+      <button onClick={() => onChange({
+        ...document, canvas: {
+          ...document.canvas, positions: { ...document.canvas.positions, [node]: { ...position, x: position.x + 10 } },
+        },
+      })} onKeyDown={event => {
+        if (event.ctrlKey && event.key === "z") event.shiftKey ? onRedo() : onUndo();
+      }}>Move fixture canvas</button>
+      <button disabled={!canUndo} onClick={onUndo}>Fixture undo</button>
+      <button disabled={!canRedo} onClick={onRedo}>Fixture redo</button>
+    </div>;
+  },
 }));
 
 function mockBackend(identity: Partial<Identity> = {}, overrides: Record<string, { status?: number; data: unknown }> = {}) {
@@ -100,7 +118,7 @@ function managedWorkspace() {
   };
   vi.spyOn(workspace.control, "managedConnection").mockResolvedValue(view);
   const save = vi.spyOn(workspace.control, "saveManagedConnection").mockResolvedValue(view);
-  return { fetchMock, scoped, save, view, workspace };
+  return { fetchMock, scoped, save, view, workspace, capability };
 }
 function replacementAction(kind: "load" | "restore" | "reload") {
   navigate(kind === "reload" ? "Menu Studio" : "Versions / Audit");
@@ -109,6 +127,88 @@ function replacementAction(kind: "load" | "restore" | "reload") {
 }
 
 describe("authenticated dashboard workflows", () => {
+  it.each([
+    ["undo", "connection"], ["redo", "connection"],
+    ["undo", "mock"], ["redo", "mock"],
+    ["undo", "saving"], ["redo", "saving"],
+  ] as const)("blocks canvas %s controls and shortcuts while %s changes need protection", async (direction, kind) => {
+    const test = managedWorkspace();
+    vi.spyOn(test.workspace.control, "templates").mockResolvedValue({ items: [] });
+    const saved: ConnectIntegration = {
+      id: "b".repeat(32), name: "Synthetic mock", revision: 1, mode: "mock",
+      capability: canonicalJson(test.capability),
+      response: '{"items":[],"next_cursor":"","cleared_code":""}',
+      configuration: "{}", approved: false, execution_enabled: false,
+    };
+    vi.spyOn(test.workspace.control, "latestMockResponse").mockResolvedValue(saved);
+    let finish!: (value: ConnectIntegration) => void;
+    const configure = vi.spyOn(test.workspace.control, "configureMock")
+      .mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+    try {
+      render(<Dashboard />);
+      await signIn();
+      navigate("Menu Studio");
+      const position = () => screen.getByLabelText("Fixture canvas position").textContent;
+      const initial = position();
+      fireEvent.click(screen.getByText("Move fixture canvas"));
+      if (direction === "redo")
+        fireEvent.click(screen.getByLabelText("Undo canvas change", { selector: "button" }));
+      const protectedPosition = position();
+      const controlName = direction === "undo" ? "Undo canvas change" : "Redo canvas change";
+      expect(screen.getByLabelText(controlName, { selector: "button" })).toBeEnabled();
+      navigate("Connections");
+      await screen.findByDisplayValue("Synthetic API");
+      let field: HTMLElement;
+      if (kind === "connection") {
+        field = screen.getByLabelText("Request path");
+        fireEvent.change(field, { target: { value: "/protected-history" } });
+      } else {
+        fireEvent.click(screen.getByLabelText("Technical details for Action ID: Rent tenant leases"));
+        fireEvent.click(screen.getByLabelText("Mock response settings", { selector: "button" }));
+        field = screen.getByLabelText("Mock output rent.tenant.leases: next_cursor");
+        await waitFor(() => expect(field).toBeEnabled());
+        fireEvent.click(screen.getByText("Mock response", { exact: true }));
+        if (kind === "mock")
+          fireEvent.change(field, { target: { value: "protected-history-cursor" } });
+        else {
+          expect(screen.getByLabelText("Discard mock changes", { selector: "button" })).toBeDisabled();
+          const saveMock = screen.getByLabelText("Save mock response", { selector: "button" });
+          await waitFor(() => expect(saveMock).toBeEnabled());
+          fireEvent.click(saveMock);
+          expect(configure).toHaveBeenCalledOnce();
+        }
+      }
+      navigate("Menu Studio");
+      expect(screen.getByLabelText("Undo canvas change", { selector: "button" })).toBeDisabled();
+      expect(screen.getByLabelText("Redo canvas change", { selector: "button" })).toBeDisabled();
+      expect(screen.getByText("Fixture undo")).toBeDisabled();
+      expect(screen.getByText("Fixture redo")).toBeDisabled();
+      fireEvent.keyDown(screen.getByText("Move fixture canvas"), {
+        key: "z", ctrlKey: true, shiftKey: direction === "redo",
+      });
+      expect(position()).toBe(protectedPosition);
+      navigate("Connections");
+      expect(field).toBeVisible();
+      expect(field).toHaveValue(kind === "connection" ? "/protected-history"
+        : kind === "mock" ? "protected-history-cursor" : "");
+      if (kind !== "connection") {
+        if (kind === "saving") {
+          expect(field).toBeDisabled();
+          await act(async () => finish(saved));
+        } else
+          fireEvent.click(screen.getByLabelText("Discard mock changes", { selector: "button" }));
+        navigate("Menu Studio");
+        const history = screen.getByLabelText(controlName, { selector: "button" });
+        expect(history).toBeEnabled();
+        fireEvent.click(history);
+        expect(position()).toBe(direction === "undo" ? initial : String(Number(initial) + 10));
+      }
+      expect(test.save).not.toHaveBeenCalled();
+      expect(mutations(test.fetchMock)).toHaveLength(0);
+    } finally {
+      test.scoped.mockRestore();
+    }
+  });
   it.each(["load", "restore", "reload"] as const)("protects unsaved managed mocks before %s and resets them only after confirmed document replacement", async kind => {
     const test = managedWorkspace();
     vi.spyOn(test.workspace.control, "templates").mockResolvedValue({ items: [] });

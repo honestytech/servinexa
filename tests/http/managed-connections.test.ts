@@ -221,6 +221,62 @@ function setup(options: LocalPlatformOptions = {}) {
   return { app, control, workspace, key, request, actor };
 }
 
+it.each(["mock", "http"] as const)(
+  "does not count %s history toward the managed connection revision limit",
+  async (mode) => {
+    const s = setup();
+    s.workspace.integrations = Array.from({length: 2005}, (_, index) => ({
+      id: (index + 1).toString(16).padStart(32, "0"),
+      name: "Retained response",
+      mode,
+      revision: index + 1,
+      capability: canonicalJson(capability),
+      response: '{"state":"available"}',
+      configuration: "{}",
+      approved: false,
+      execution_enabled: false,
+    }));
+    const saved = await s.request("PUT", settings());
+    expect(saved.statusCode, saved.body).toBe(201);
+    expect(saved.json()).toMatchObject({state: "pending_activation"});
+    expect(saved.json().history).toHaveLength(1);
+    expect(s.workspace.integrations.filter((record) => record.mode === mode)).toHaveLength(2005);
+  },
+);
+
+it.each(["contract", "application"] as const)(
+  "preserves the managed revision limit per %s independently of unrelated integrations",
+  async (scope) => {
+    const s = setup();
+    const change = settings();
+    change.configuration.auth_type = "none";
+    delete change.credentials;
+    expect((await s.request("PUT", change)).statusCode).toBe(201);
+    const original = s.workspace.integrations[0]!;
+    const document = managedConnectionDocument(original);
+    const limit = scope === "contract" ? 64 : 1024;
+    s.workspace.integrations = Array.from({length: limit}, (_, index) => {
+      const contract = scope === "contract" ? capability : parseCapability({
+        ...capability, id: "fixture.history." + Math.floor(index / 64),
+      });
+      return {
+        ...original, id: (index + 1).toString(16).padStart(32, "0"),
+        revision: index % 64 + 1,
+        capability: canonicalJson(contract),
+        configuration: canonicalJson({...document, capability_digest: digest(contract)}),
+      };
+    });
+    change.expected_revision = scope === "contract" ? 64 : 0;
+    const rejected = await s.request("PUT", change);
+    expect(rejected.statusCode, rejected.body).toBe(429);
+    expect(rejected.json()).toEqual({error: "MANAGED_CONNECTION_HISTORY_LIMIT"});
+    s.workspace.integrations.pop();
+    if (scope === "contract") change.expected_revision--;
+    const accepted = await s.request("PUT", change);
+    expect(accepted.statusCode, accepted.body).toBe(201);
+  },
+);
+
 it("creates immutable tenant revisions, retains write-only credentials, and redacts every collection response", async () => {
   const s = setup();
   const fetch = vi
@@ -759,7 +815,10 @@ it("rejects another pending action's current and historical same-app credentials
   expect((await request(candidate)).statusCode).toBe(201);
 });
 
-it("installs only an explicitly approved immutable revision and retains protected execution boundaries", async () => {
+it.each([
+  "https://example.com", "https://example.com/",
+  "https://example.com:443/", "https://EXAMPLE.com:443",
+])("installs only an explicitly approved immutable revision for %s and retains protected execution boundaries", async (origin) => {
   const s = setup();
   const saved = (
     await s.request("PUT", settings())
@@ -775,7 +834,7 @@ it("installs only an explicitly approved immutable revision and retains protecte
       base_url: "https://example.com",
       auth_type: "none",
     }),
-    egress: { origin: "https://example.com", addresses: ["93.184.216.34"] },
+    egress: { origin, addresses: ["93.184.216.34"] },
     transport: { method: "POST", path: "/original", read_only: true },
     success_contract: "Owned fixture returns a bounded state",
   };
@@ -846,18 +905,20 @@ it("installs only an explicitly approved immutable revision and retains protecte
     ),
   ).toThrow();
   expect(binding.transport!.path).toBe("/original");
-  configuration.connections[0]!.bindings = [
-    {
-      ...binding,
-      egress: {
-        origin: "https://different.example",
-        addresses: ["93.184.216.34"],
+  for (const otherOrigin of ["https://different.example", "https://example.com:444"]) {
+    configuration.connections[0]!.bindings = [
+      {
+        ...binding,
+        egress: {
+          origin: otherOrigin,
+          addresses: ["93.184.216.34"],
+        },
       },
-    },
-  ];
-  await expect(
-    approvedManagedHttpOperations(s.control, configuration),
-  ).rejects.toThrow("MANAGED_CONNECTION_APPROVAL_INVALID");
+    ];
+    await expect(
+      approvedManagedHttpOperations(s.control, configuration),
+    ).rejects.toThrow("MANAGED_CONNECTION_APPROVAL_INVALID");
+  }
   configuration.connections[0]!.bindings = [binding];
   const short = settings();
   short.expected_revision = saved.revision;

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { RotateCcw, Settings } from "lucide-react";
 import {
   canonicalJson,
@@ -73,9 +73,18 @@ export default function RuntimePhone({
   const mockDirtyRef = useRef(mockDirty);
   mockDirtyRef.current = mockDirty;
   const capabilities = mockCapabilities ?? document.capabilities;
-  const definitionId = (
-    variant === "settings" ? parseExperienceDraft : parseExperience
-  )(parseJson(document.definition)).id;
+  const definitionId = useMemo(
+    () =>
+      (variant === "settings" ? parseExperienceDraft : parseExperience)(
+        parseJson(document.definition),
+      ).id,
+    [document.definition, variant],
+  );
+  const hasMockCapabilities = useMemo(() => {
+    if (variant === "phone") return false;
+    const items = parseJson(capabilities);
+    return Array.isArray(items) && items.length > 0;
+  }, [capabilities, variant]);
   useEffect(() => onDirtyChange?.(mockDirty), [mockDirty, onDirtyChange]);
   useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
   useEffect(
@@ -507,97 +516,90 @@ export default function RuntimePhone({
           {t("Reset simulator")}
         </Button>
       )}
-      {variant !== "phone" &&
-        Object.keys(
-          (variant === "settings" ? parseExperienceDraft : parseExperience)(
-            parseJson(document.definition),
-          ).capability_refs,
-        ).length > 0 && (
-          <details
-            onChangeCapture={() => {
-              if (editable && !mockLoading && !mockLoadFailed && !mockSaving)
-                setMockDirty(true);
+      {variant !== "phone" && hasMockCapabilities && (
+        <details
+          onChangeCapture={() => {
+            if (editable && !mockLoading && !mockLoadFailed && !mockSaving)
+              setMockDirty(true);
+          }}
+        >
+          <summary>
+            {t(variant === "settings" ? "Mock response" : "Mock capabilities")}
+          </summary>
+          <MockResponseFields
+            key={`${appId}:${capabilities}:${mockEpoch}`}
+            randomizable={allowRandomMocks}
+            capabilities={mockCapabilities ?? document.capabilities}
+            value={mock}
+            editable={
+              editable &&
+              !busy &&
+              !mockSaving &&
+              !mockLoading &&
+              !mockLoadFailed
+            }
+            onChange={changeMock}
+            onValidity={setMockValid}
+          />
+          {variant !== "settings" && (
+            <details className="canvas-options-section">
+              <summary>{t("Advanced mock JSON")}</summary>
+              <Label>
+                {t("Mock responses by capability")}
+                <Textarea
+                  aria-label={t("Mock responses by capability")}
+                  value={mock}
+                  disabled={
+                    !editable ||
+                    busy ||
+                    mockSaving ||
+                    mockLoading ||
+                    mockLoadFailed
+                  }
+                  onChange={(event) => changeMock(event.target.value)}
+                />
+              </Label>
+            </details>
+          )}
+          <Button
+            icon={<Settings />}
+            disabled={
+              !editable ||
+              busy ||
+              mockSaving ||
+              !mockValid ||
+              mockLoading ||
+              mockLoadFailed
+            }
+            onClick={() => void saveMocks()}
+          >
+            {t(
+              variant === "settings"
+                ? "Save mock response"
+                : "Configure mock capabilities",
+            )}
+          </Button>
+          <Button
+            type="button"
+            disabled={
+              !editable ||
+              busy ||
+              mockSaving ||
+              mockLoading ||
+              mockLoadFailed ||
+              !mockDirty
+            }
+            onClick={() => {
+              setMock(savedMock);
+              setMockEpoch((value) => value + 1);
+              setMockDirty(false);
+              setError("");
             }}
           >
-            <summary>
-              {t(
-                variant === "settings" ? "Mock response" : "Mock capabilities",
-              )}
-            </summary>
-            <MockResponseFields
-              key={`${appId}:${capabilities}:${mockEpoch}`}
-              randomizable={allowRandomMocks}
-              capabilities={mockCapabilities ?? document.capabilities}
-              value={mock}
-              editable={
-                editable &&
-                !busy &&
-                !mockSaving &&
-                !mockLoading &&
-                !mockLoadFailed
-              }
-              onChange={changeMock}
-              onValidity={setMockValid}
-            />
-            {variant !== "settings" && (
-              <details className="canvas-options-section">
-                <summary>{t("Advanced mock JSON")}</summary>
-                <Label>
-                  {t("Mock responses by capability")}
-                  <Textarea
-                    aria-label={t("Mock responses by capability")}
-                    value={mock}
-                    disabled={
-                      !editable ||
-                      busy ||
-                      mockSaving ||
-                      mockLoading ||
-                      mockLoadFailed
-                    }
-                    onChange={(event) => changeMock(event.target.value)}
-                  />
-                </Label>
-              </details>
-            )}
-            <Button
-              icon={<Settings />}
-              disabled={
-                !editable ||
-                busy ||
-                mockSaving ||
-                !mockValid ||
-                mockLoading ||
-                mockLoadFailed
-              }
-              onClick={() => void saveMocks()}
-            >
-              {t(
-                variant === "settings"
-                  ? "Save mock response"
-                  : "Configure mock capabilities",
-              )}
-            </Button>
-            <Button
-              type="button"
-              disabled={
-                !editable ||
-                busy ||
-                mockSaving ||
-                mockLoading ||
-                mockLoadFailed ||
-                !mockDirty
-              }
-              onClick={() => {
-                setMock(savedMock);
-                setMockEpoch((value) => value + 1);
-                setMockDirty(false);
-                setError("");
-              }}
-            >
-              {t("Discard mock changes")}
-            </Button>
-          </details>
-        )}
+            {t("Discard mock changes")}
+          </Button>
+        </details>
+      )}
     </section>
   );
 }

@@ -143,7 +143,11 @@ export async function approvedManagedHttpOperations(
       existing!.xml_root ?? "",
     );
     // Pins, approval, proofs, context injection and result contracts stay operator-owned.
-    if (new URL(settings.base_url).origin !== existing!.egress.origin) fail();
+    if (
+      new URL(settings.base_url).origin !==
+      new URL(existing!.egress.origin).origin
+    )
+      fail();
     const credentialReference = async (slot: "secret" | "username") => {
       const credential = document.credentials[slot];
       if (!credential) return fail();

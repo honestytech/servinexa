@@ -33,7 +33,9 @@ capability `digest` query parameter; writes carry `capability_digest`,
 `environment`, `expected_revision` and the last observed `registered_revision`.
 Concurrent/stale saves fail rather than overwriting another revision. Contracts,
 authored IDs, drafts and publications are not rewritten. History retains up to
-64 revisions per contract; the UI receives the ten most recent revision records.
+64 revisions per contract and 1024 managed revisions per application; unrelated
+mock/HTTP history does not consume these limits. The UI receives the ten most
+recent revision records.
 
 Before installing this API version, the operator must separately approve and run
 `pnpm --filter @servinexa/api migrate:scoped-production` in the
@@ -184,7 +186,9 @@ contracts, a new connection/binding revision, independently approved destination
 origin/public IPv4 pins and the existing permission/admission/expiry/proof/result
 policies. An inherited environment-backed credential reference must be explicitly
 bound in the new approved revision. Tenant settings cannot replace these approval
-fields. Startup resolves only the named immutable revision, validates the complete
+fields. Both origins use URL-normalized comparisons, accepting a trailing slash
+or explicit default port without changing approved pins, scheme, host or port.
+Startup resolves only the named immutable revision, validates the complete
 binding through the established HTTP executor and refuses invalid approvals;
 there is no automatic latest-revision activation. Startup does not call providers.
 An approval for an archived or offboarded application disables only that operation

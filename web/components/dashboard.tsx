@@ -853,7 +853,8 @@ export default function Dashboard({
     setNotice("");
   }
   function travelHistory(direction: "undo" | "redo") {
-    if (!editable || busy || hasJsonErrors) return;
+    if (!editable || busy || hasJsonErrors || apiRequestDirty || apiActivity)
+      return;
     const snapshot =
       direction === "undo" ? editHistory.undo() : editHistory.redo();
     if (!snapshot) return;
@@ -2373,6 +2374,8 @@ export default function Dashboard({
                             !editable ||
                             !!busy ||
                             hasJsonErrors ||
+                            apiRequestDirty ||
+                            apiActivity ||
                             !editHistory.canUndo
                           }
                           onClick={() => travelHistory("undo")}
@@ -2389,6 +2392,8 @@ export default function Dashboard({
                             !editable ||
                             !!busy ||
                             hasJsonErrors ||
+                            apiRequestDirty ||
+                            apiActivity ||
                             !editHistory.canRedo
                           }
                           onClick={() => travelHistory("redo")}
@@ -2461,12 +2466,16 @@ export default function Dashboard({
                           editable &&
                           !busy &&
                           !hasJsonErrors &&
+                          !apiRequestDirty &&
+                          !apiActivity &&
                           editHistory.canUndo
                         }
                         canRedo={
                           editable &&
                           !busy &&
                           !hasJsonErrors &&
+                          !apiRequestDirty &&
+                          !apiActivity &&
                           editHistory.canRedo
                         }
                         onEditingChange={setCanvasEditing}
