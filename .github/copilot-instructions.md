@@ -5,6 +5,32 @@ Start with `docs/README.md`, `ARCHITECTURE.md` and `DESIGN.md`.
 `docs/deployment.md` describes the accepted Linux installation; phase/approval
 documents record historical scope, not today's deployment status.
 
+## Contribution scope
+
+Only GitHub user `cmbuyamba` is exempt from the UI-only contribution policy.
+All other contributors, administrators and bots are limited to presentation-only
+CSS and static raster images. Preserve functionality, accessibility, permissions,
+network behavior and the approved brand assets.
+
+The enforced allowlist is `web/app/styles/**/*.css`, `web/app/globals.css`,
+`web/app/studio/studio.css`, `web/public/servinexa-widget.css`,
+`admin-web/{app,components}/**/*.module.css`, and raster images
+(`png`, `jpg`, `jpeg`, `webp`, `gif`, `avif`) under `web/public/images/`.
+Files must be regular, non-executable files; renames must stay inside the
+allowlist. Other contributors may not change JSX/TSX, JavaScript/TypeScript,
+SVG masters, APIs, business logic, authentication, payments, schemas, data,
+dependencies, tests, configuration, CI, policy or deployment. Frontend directories
+are not automatically presentation-only: components contain behavior and policy.
+The owner must author any broader change separately.
+
+Out-of-scope PRs targeting `main` are automatically closed. An unverifiable scope
+fails closed. Allowed UI PRs still require normal CI and `cmbuyamba` approval.
+The guard runs trusted `main` code and inspects GitHub metadata without checking
+out or executing contributor code. Branch protection must require
+`UI-only contribution scope`, enforce administrator checks, prohibit force pushes
+and deletion, and restrict updates to `cmbuyamba`. The owner's PR-review exception
+does not exempt anyone else from the scope check.
+
 ## Task and model coordination
 
 - For substantial delegated implementation/debugging, use `gpt-6.1-sol`.
