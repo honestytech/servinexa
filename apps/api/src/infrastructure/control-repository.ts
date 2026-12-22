@@ -371,7 +371,9 @@ export class PostgresControlRepository implements ControlRepository {
           workspace.audit.sort(
             (a, b) => b.created_at - a.created_at || b.id.localeCompare(a.id),
           );
-          workspace.integrations.sort((a, b) => b.revision - a.revision);
+          workspace.integrations.sort(
+            (a, b) => b.revision - a.revision || b.id.localeCompare(a.id),
+          );
           const usageBefore = {
             bytes: counter ? workspaceBytes(workspace) : 0,
             drafts: workspace.drafts.filter((draft) => draft.status === "draft")

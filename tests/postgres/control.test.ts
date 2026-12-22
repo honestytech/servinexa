@@ -19,6 +19,7 @@ import { poolFor } from "./support.js";
 import { PostgresControlRepository } from "../../apps/api/src/infrastructure/control-repository.js";
 import { createApp } from "../../apps/api/src/app.js";
 import { mockContractMetadata } from "../../apps/api/src/infrastructure/mock-response-read-schema.js";
+import { exactMockResponses } from "../../apps/api/src/application/channel-execution.js";
 
 describe("authorized canonical control plane on actual PostgreSQL", () => {
   let s: Awaited<ReturnType<typeof controlSystem>>;
@@ -85,6 +86,42 @@ describe("authorized canonical control plane on actual PostgreSQL", () => {
       ).toBe(201);
     }
   };
+  it("uses the same descending revision and ID order for displayed and executed mock responses", async () => {
+    const app = await application();
+    await configure(app);
+    const actor = await s.identity.verify(CONTROL_TOKENS.admin);
+    const [original] = await s.repository.workspace(actor.tenant_id!, app,
+      (workspace) => workspace.integrations);
+    const capability = parseCapability(parseJson(original!.capability));
+    const records: ConnectIntegration[] = [
+      {...original!, id: "d".repeat(31) + "2", revision: original!.revision + 1,
+        response: '{"status":"unknown"}'},
+      {...original!, id: "d".repeat(31) + "1", revision: original!.revision + 1,
+        response: '{"status":"available"}'},
+    ];
+    await s.repository.workspace(actor.tenant_id!, app, (workspace) => {
+      workspace.integrations.unshift(...records);
+    });
+    const displayed = await request(`/connect/apps/${app}/mock-responses/${digest(capability)}`, "viewer");
+    expect(displayed.statusCode, displayed.body).toBe(200);
+    expect(displayed.json()).toEqual(records[0]);
+    const expectedResponses = {
+      [capability.id + ":" + capability.contract_version]: records[0]!.response,
+    };
+    const workspace = await s.repository.workspace(actor.tenant_id!, app, (value) => ({
+      ids: value.integrations.map((integration) => integration.id),
+      responses: exactMockResponses(value, document().capabilities),
+    }));
+    expect(workspace).toEqual({
+      ids: [...records.map((record) => record.id), original!.id],
+      responses: expectedResponses,
+    });
+    const simulation = await request(`/studio/apps/${app}/simulations`, "editor", document());
+    expect(simulation.statusCode, simulation.body).toBe(201);
+    expect(await s.repository.workspace(actor.tenant_id!, app, (value) =>
+      value.simulations.find((record) => record.id === simulation.json().id)?.responses,
+    )).toEqual(expectedResponses);
+  });
   it("looks up exact latest mock contracts beyond 2000 newer records without workspace loads or edit locks", async () => {
     const app = await application(), other = await application();
     const cap = parseCapability({

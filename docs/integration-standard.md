@@ -78,6 +78,8 @@ tenant/application and read-role boundary as integration collections. The indexe
 projection orders by revision descending, then integration ID descending; it
 does not page through unrelated mocks, load a workspace, take its edit lock or
 impose a history-scan quota. Response JSON remains the original string.
+Workspace integration ordering uses the same revision/ID tie-breaker, so mock
+editors, channel execution and simulator preparation select the same response.
 Migration `0013` safely backfills existing mock identities in bounded batches
 before its independent immutable marker commits, without SQL JSONB casts of
 authored content. Upgraded integration writes maintain that projection in their

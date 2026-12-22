@@ -63,6 +63,8 @@ specification updates until the same recorded test is inspected.
    using a built-in template only when no matching saved response exists.
    Failed reads block editing and saving until retried. An indexed lookup uses
    the app and exact contract digest, without scanning unrelated mock history.
+   Multi-action views use at most four concurrent lookups; cancellation or a
+   failed lookup stops further queued reads without returning partial results.
    HTTP mock settings load only after explicit **Send**; a clean panel can be
    hidden and reopened without reloading. Closing is blocked while mock edits
    or a mock save are pending, keeping Save and Discard reachable.
