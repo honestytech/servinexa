@@ -5,6 +5,7 @@ import {
   enforceUiScope,
   type GitTreeEntry,
   isUiPath,
+  ownerContext,
   scopeViolations,
 } from "../../scripts/ui-contribution-policy.ts";
 
@@ -34,6 +35,11 @@ function fixture(
     commits?: { sha: string; parents: { sha: string }[] }[];
     totalCommits?: number;
     commitTrees?: Record<string, GitTreeEntry[]>;
+    attestations?: {
+      context: string;
+      state: string;
+      creator: { id: number };
+    }[];
   } = {},
 ) {
   const mutations: { path: string; method: string; body: unknown }[] = [];
@@ -49,6 +55,8 @@ function fixture(
       return {} as T;
     }
     reads.push(path);
+    if (path.includes("/commits/") && path.includes("/statuses?"))
+      return (options.attestations ?? []) as T;
     if (path.includes("/branches-where-head"))
       return (
         options.ownerControlled
@@ -351,34 +359,71 @@ describe("UI-only contribution policy", () => {
     );
   });
 
-  it("refreshes all open main PRs after a base push without repeating feedback", async () => {
-    const other = "e".repeat(40);
-    const { request: api, mutations } = fixture({ filename: "package.json" });
-    const request = async <T>(
-      path: string,
-      method = "GET",
-      body?: unknown,
-    ): Promise<T> => {
-      if (path.includes("/pulls?"))
-        return [{ number: 123 }, { number: 124 }] as T;
-      if (path.endsWith("/pulls/124"))
-        return { ...pr, head: { sha: other } } as T;
-      if (path.includes(`/commits/${other}/branches-where-head`))
-        return [{ protected: true, commit: { sha: other } }] as T;
-      return api<T>(path, method, body);
-    };
-    expect(await auditOpenUiPrs(request)).toBe(false);
-    expect(
-      mutations.find(
-        (call) =>
-          call.path.endsWith(`/statuses/${other}`) &&
-          (call.body as { state: string }).state === "success",
-      ),
-    ).toBeDefined();
-    expect(mutations.some((call) => call.path.endsWith("/comments"))).toBe(
+  it.each([false, true])(
+    "refreshes later PRs after a rejection/API error without repeating feedback (%s)",
+    async (apiError) => {
+      const other = "e".repeat(40);
+      const { request: api, mutations } = fixture({ filename: "package.json" });
+      const request = async <T>(
+        path: string,
+        method = "GET",
+        body?: unknown,
+      ): Promise<T> => {
+        if (path.includes("/pulls?"))
+          return [{ number: 123 }, { number: 124 }] as T;
+        if (apiError && path.endsWith("/pulls/123"))
+          throw new Error("PR unavailable");
+        if (path.endsWith("/pulls/124"))
+          return { ...pr, head: { sha: other } } as T;
+        if (path.includes(`/commits/${other}/branches-where-head`))
+          return [{ protected: true, commit: { sha: other } }] as T;
+        return api<T>(path, method, body);
+      };
+      expect(await auditOpenUiPrs(request)).toBe(false);
+      expect(
+        mutations.find(
+          (call) =>
+            call.path.endsWith(`/statuses/${other}`) &&
+            (call.body as { state: string; context: string }).state ===
+              "success" &&
+            (call.body as { context: string }).context ===
+              "UI-only contribution scope",
+        ),
+      ).toBeDefined();
+      expect(mutations.some((call) => call.path.endsWith("/comments"))).toBe(
+        false,
+      );
+    },
+  );
+
+  it("retains verified owner publication after its branch moves or is deleted", async () => {
+    const { request, mutations, reads } = fixture({
+      filename: "apps/api/src/app.ts",
+      attestations: [
+        { context: ownerContext, state: "success", creator: { id: 41898282 } },
+      ],
+    });
+    expect(await enforceUiScope(123, request)).toBe(true);
+    expect(reads.some((path) => path.includes("/branches-where-head"))).toBe(
       false,
     );
+    expect(mutations.at(-1)?.body).toMatchObject({ state: "success" });
   });
+
+  it.each([
+    { context: ownerContext, state: "success", creator: { id: 123 } },
+    { context: ownerContext, state: "failure", creator: { id: 41898282 } },
+    { context: "unrelated", state: "success", creator: { id: 41898282 } },
+  ])(
+    "does not accept an invalid or forged owner attestation: %j",
+    async (attestation) => {
+      const { request } = fixture({
+        filename: "apps/api/src/app.ts",
+        attestations: [attestation],
+      });
+      expect(await enforceUiScope(123, request)).toBe(false);
+    },
+  );
 
   it.each([
     [css, true],

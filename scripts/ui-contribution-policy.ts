@@ -2,7 +2,9 @@ import { pathToFileURL } from "node:url";
 
 export const policyOwner = "cmbuyamba";
 export const policyContext = "UI-only contribution scope";
+export const ownerContext = "Servinexa owner-controlled content";
 const repository = "honestytech/servinexa";
+const actionsBotId = 41898282;
 
 interface PullRequest {
   number: number;
@@ -120,6 +122,32 @@ function snapshot(pr: PullRequest): string {
   return JSON.stringify([pr.head.sha, pr.base.sha, pr.base.ref]);
 }
 
+async function hasOwnerAttestation(
+  prefix: string,
+  sha: string,
+  request: Request,
+): Promise<boolean> {
+  for (let page = 1; ; page++) {
+    const statuses = await request<
+      {
+        context: string;
+        state: string;
+        creator: { id: number } | null;
+      }[]
+    >(`${prefix}/commits/${sha}/statuses?per_page=100&page=${page}`);
+    if (
+      statuses.some(
+        (status) =>
+          status.context === ownerContext &&
+          status.state === "success" &&
+          status.creator?.id === actionsBotId,
+      )
+    )
+      return true;
+    if (statuses.length < 100) return false;
+  }
+}
+
 export async function enforceUiScope(
   number: number,
   request: Request,
@@ -141,12 +169,26 @@ export async function enforceUiScope(
     request(statusPath, "POST", { state, context, description });
   await status("pending", "Checking the owner exception and UI-only scope");
   try {
-    const originHeads = await request<
-      { protected: boolean; commit: { sha: string } }[]
-    >(`${prefix}/commits/${pr.head.sha}/branches-where-head?per_page=100`);
-    const ownerControlled = originHeads.some(
-      (branch) => branch.protected && branch.commit.sha === pr.head.sha,
+    let ownerControlled = await hasOwnerAttestation(
+      prefix,
+      pr.head.sha,
+      request,
     );
+    if (!ownerControlled) {
+      const originHeads = await request<
+        { protected: boolean; commit: { sha: string } }[]
+      >(`${prefix}/commits/${pr.head.sha}/branches-where-head?per_page=100`);
+      ownerControlled = originHeads.some(
+        (branch) => branch.protected && branch.commit.sha === pr.head.sha,
+      );
+      if (ownerControlled)
+        await request(statusPath, "POST", {
+          state: "success",
+          context: ownerContext,
+          description:
+            "Verified publication to an owner-only protected origin branch",
+        });
+    }
     let violations: string[] = [];
     if (!ownerControlled) {
       const comparePath = `${prefix}/compare/${pr.base.sha}...${pr.head.sha}?per_page=100&page=`;
@@ -242,7 +284,7 @@ export async function enforceUiScope(
     await status(
       "success",
       ownerControlled
-        ? "Content is controlled by an owner-only protected origin branch"
+        ? "Content has verified owner-controlled publication provenance"
         : "UI paths only; owner review must verify no backend or infrastructure changes",
     );
     return true;
@@ -261,8 +303,16 @@ export async function auditOpenUiPrs(request: Request): Promise<boolean> {
     const prs = await request<{ number: number }[]>(
       `repos/${repository}/pulls?state=open&base=main&per_page=100&page=${page}`,
     );
-    for (const pr of prs)
-      passed = (await enforceUiScope(pr.number, request, false)) && passed;
+    for (const pr of prs) {
+      try {
+        passed = (await enforceUiScope(pr.number, request, false)) && passed;
+      } catch (error) {
+        passed = false;
+        console.error(
+          `PR ${pr.number}: ${error instanceof Error ? error.message : "Scope could not be verified"}`,
+        );
+      }
+    }
     if (prs.length < 100) return passed;
   }
 }

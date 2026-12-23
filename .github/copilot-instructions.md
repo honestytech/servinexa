@@ -7,9 +7,12 @@ documents record historical scope, not today's deployment status.
 
 ## Contribution scope
 
-Only content at the head of a protected origin branch is exempt from the UI-only
-contribution policy: native rules allow only GitHub user `cmbuyamba` to create or
-update those branches. PR authors and workflow event actors do not grant an
+Owner-controlled publication is verified at a protected origin branch head:
+native rules allow only GitHub user `cmbuyamba` to create or update those branches.
+The trusted workflow records an Actions-issued attestation for that SHA. This
+content approval persists when the branch moves or is deleted; every new SHA
+needs its own proof or UI-only history validation. Attestations from other
+publishers are not accepted. PR authors and workflow event actors do not grant an
 exception. Identical commit SHAs receive identical scope decisions against the
 same base; copying owner-controlled content does not authorize edits.
 Non-main audits use separate base-SHA status contexts, never the required main
