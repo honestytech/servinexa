@@ -133,7 +133,18 @@ function fixture(
 ) {
   const calls: Call[] = [];
   const transport: Pick<PinnedTransport, "request"> = {
-    async request(policy, request, limit, signal) {
+    async request(
+      policy,
+      request,
+      limit,
+      signal,
+      _policy,
+      _statuses,
+      _response,
+      _dispatch,
+      authorizeDispatch,
+    ) {
+      await authorizeDispatch?.();
       calls.push({ policy, request, limit, signal });
       return calls.length % 2
         ? reply({ access_token: "synthetic-token", token_type: "Bearer" })
@@ -150,6 +161,29 @@ function fixture(
 }
 
 describe("native MAKUTA adapter", () => {
+  it.each(["verify", "lookupReference"] as const)(
+    "fences %s after connection setup when callback takeover supersedes its authorization",
+    async (operation) => {
+      const { provider, transport, calls } = fixture();
+      const request = transport.request.bind(transport);
+      let active = true;
+      vi.spyOn(transport, "request").mockImplementation(async (...args) => {
+        if (args[1].method === "GET") active = false;
+        return request(...args);
+      });
+      const authorize = vi.fn(async () => {
+        if (!active) throw new Error("Synthetic callback takeover");
+      });
+      await expect(
+        operation === "verify"
+          ? provider.verify(providerId, input, reference, authorize)
+          : provider.lookupReference(providerId, authorize),
+      ).rejects.toThrow();
+      expect(authorize).toHaveBeenCalledTimes(2);
+      expect(calls.map((call) => call.request.method)).toEqual(["POST"]);
+      expect(calls[0]!.request.url).toContain("/oauth2/token");
+    },
+  );
   it.each([
     "",
     "Rent payment",
@@ -392,6 +426,42 @@ describe("native MAKUTA adapter", () => {
     });
     expect(diagnostics.at(-1)?.code).toBe("PAYMENT_RESPONSE_REJECTED");
     expect(JSON.stringify(diagnostics)).not.toContain("never-expose");
+  });
+  it("retains bounded financial response fields before validation without retaining messages, checkout tokens or card data", async () => {
+    const { provider } = fixture(
+      reply(
+        response({
+          feeMode: "ADD",
+          pan: "do-not-retain-card-data",
+          access_token: "do-not-retain-token",
+        }),
+      ),
+    );
+    const retain = vi.fn();
+    await expect(
+      provider.create(
+        provider.prepare(input, reference),
+        input,
+        reference,
+        undefined,
+        undefined,
+        retain,
+      ),
+    ).rejects.toThrow("Payment provider outcome unknown");
+    expect(retain).toHaveBeenCalledExactlyOnceWith({
+      id: providerId,
+      thirdPartyReference: reference,
+      feeMode: "ADD",
+      currency: "USD",
+      amount: "9999999999999999.99",
+      totalFee: "0.01",
+      amountDebited: "9999999999999999.99",
+      amountCredited: "9999999999999999.98",
+      status: "TS",
+    });
+    expect(JSON.stringify(retain.mock.calls)).not.toMatch(
+      /never-expose|do-not-retain|checkout/,
+    );
   });
   it("preserves HTTP evidence when response JSON cannot be parsed", async () => {
     const output = reply({});
@@ -1346,7 +1416,7 @@ describe("native orphan callback reference lookup", () => {
       expect(await provider.lookupReference(providerId, authorize)).toBe(
         serverReference,
       );
-      expect(authorize).toHaveBeenCalledOnce();
+      expect(authorize).toHaveBeenCalledTimes(2);
       expect(calls).toHaveLength(2);
       expect(Buffer.from(calls[0]!.request.body).toString()).toBe(
         "grant_type=client_credentials&scope=dev%2Ftxn",

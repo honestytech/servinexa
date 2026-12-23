@@ -121,7 +121,11 @@ describe("owned durable payment journal", () => {
     await pool.query(
       readFileSync("apps/api/migrations/0001_control_plane.sql", "utf8"),
     );
-    await provisionPaymentSchema(pool, key, "payments-additive-uat-v2");
+    await provisionPaymentSchema(
+      pool,
+      key,
+      "payments-callback-contract-uat-v3",
+    );
     for (const [application, tenant] of [
       [app, "owned"],
       ["c".repeat(32), "other"],
@@ -273,6 +277,7 @@ describe("owned durable payment journal", () => {
       transport,
     );
     route.provider = provider;
+    route.callback_driven = true;
     route.view = {
       ...route.view,
       operators: configured.operators,
@@ -295,6 +300,8 @@ describe("owned durable payment journal", () => {
       {
         payments: service,
         paymentCallbacks: {
+          complete: (result, source) =>
+            store.callback(result.txnId, [route], undefined, source, result),
           record: async (id, reference) => {
             await store.callback(id, [route], reference);
           },
@@ -366,7 +373,7 @@ describe("owned durable payment journal", () => {
       state: "paid",
     },
   ] as const)(
-    "$testCase: native hosted checkout and callback require independent financial verification",
+    "$testCase: native hosted checkout completes from the documented unsigned callback",
     async ({ testCase, authenticationStatus, status, state }) => {
       const fixture = nativeWorkbook("DRC_VISA_CNP");
       const authentication = {
@@ -402,9 +409,19 @@ describe("owned durable payment journal", () => {
         expect(returned.body).not.toContain("synthetic-do-not-retain-cavv");
         expect(fixture.requests).toHaveLength(2);
         if (testCase === "Visa 2.10a") {
-          fixture.respond({ status: "TP" });
-          now += 5;
-          expect(await worker().runOnce()).toBe(true);
+          await fixture.http.inject({
+            method: "POST",
+            url: MAKUTA_UAT_CALLBACK_PATH,
+            payload: {
+              scope: "ctob",
+              status: "TP",
+              txnId: payment.provider_transaction_id,
+              message: "Pending",
+              callbackReference: "operator-pending-reference",
+            },
+          });
+          now += 301;
+          expect(await worker().runOnce()).toBe(false);
           expect(
             (await service.page(developer(), app, connection)).items[0],
           ).toMatchObject({ state: "pending", checkout_url: fixture.checkout });
@@ -415,15 +432,18 @@ describe("owned durable payment journal", () => {
           url: MAKUTA_UAT_CALLBACK_PATH,
           payload: {
             txnId: payment.provider_transaction_id,
+            scope: "ctob",
             ...authentication,
-            status: "TS",
+            status,
+            message: "Synthetic operator result",
+            callbackReference: "operator-reference",
           },
         });
         expect(callback.statusCode).toBe(200);
         expect(
           (await service.page(developer(), app, connection)).items[0]!.state,
-        ).toBe("pending");
-        expect(await worker().runOnce()).toBe(true);
+        ).toBe(state);
+        expect(await worker().runOnce()).toBe(false);
         const verified = (
           await fixture.http.inject({
             url: fixture.path,
@@ -438,7 +458,7 @@ describe("owned durable payment journal", () => {
           amount_minor: "1250",
         });
         expect(fixture.requests.filter((r) => r.method === "GET")).toHaveLength(
-          testCase === "Visa 2.10a" ? 2 : 1,
+          0,
         );
         expect(
           fixture.requests.filter((r) => r.url.endsWith("/ctob")),
@@ -486,7 +506,7 @@ describe("owned durable payment journal", () => {
         expect(created.statusCode).toBe(200);
         fixture.respond(null);
         if (stage === "verify") {
-          now += 5;
+          now += 301;
           expect(await worker().runOnce()).toBe(true);
         }
         store = new PostgresPayments(pool, key, () => now, revalidate);
@@ -510,12 +530,23 @@ describe("owned durable payment journal", () => {
             await fixture.http.inject({
               method: "POST",
               url: MAKUTA_UAT_CALLBACK_PATH,
-              payload: { txnId: "synthetic-workbook-transaction" },
+              payload: {
+                txnId: "synthetic-workbook-transaction",
+                scope: "ctob",
+                status: "TF",
+                message: "Failed",
+                callbackReference: "operator-reference",
+              },
             })
           ).statusCode,
         ).toBe(200);
-        if (stage === "create") expect(await worker().runOnce()).toBe(true);
-        expect(await worker().runOnce()).toBe(true);
+        expect(await worker().runOnce()).toBe(false);
+        if (stage === "create")
+          await service.verify(developer(), app, connection, payment.id, {
+            request_id: id(),
+            confirmProviderCalls: true,
+            provider_transaction_id: "synthetic-workbook-transaction",
+          });
         expect(
           (await service.page(developer(), app, connection)).items[0],
         ).toMatchObject({
@@ -531,7 +562,7 @@ describe("owned durable payment journal", () => {
       }
     },
   );
-  it("MPE-001/MPE-012/MPE-013: native decimal collection becomes paid only after callback-triggered verification", async () => {
+  it("MPE-001/MPE-012/MPE-013: native decimal collection becomes paid directly from its documented callback", async () => {
     const fixture = nativeWorkbook("DRC_MPESA");
     try {
       const created = await fixture.http.inject({
@@ -552,11 +583,20 @@ describe("owned durable payment journal", () => {
           await fixture.http.inject({
             method: "POST",
             url: MAKUTA_UAT_CALLBACK_PATH,
-            payload: { txnId: payment.provider_transaction_id },
+            payload: {
+              txnId: payment.provider_transaction_id,
+              scope: "ctob",
+              status: "TS",
+              message: "Success",
+              callbackReference: "operator-reference",
+            },
           })
         ).statusCode,
       ).toBe(200);
-      expect(await worker().runOnce()).toBe(true);
+      expect(await worker().runOnce()).toBe(false);
+      expect(fixture.requests.filter((r) => r.method === "GET")).toHaveLength(
+        0,
+      );
       expect(
         (await service.page(developer(), app, connection)).items[0],
       ).toMatchObject({ id: payment.id, state: "paid", amount_minor: "1250" });
@@ -578,7 +618,7 @@ describe("owned durable payment journal", () => {
     expect(provider.create).not.toHaveBeenCalled();
     expect((await service.page(developer(), app, connection)).total).toBe(0);
   });
-  it("MPE-003: independently verifies an operator rejection relayed by MAKUTA without retaining the raw reason", async () => {
+  it("MPE-003: retains a relayed rejection encrypted without a provider lookup or public disclosure", async () => {
     const fixture = nativeWorkbook("DRC_MPESA");
     try {
       const created = await fixture.http.inject({
@@ -591,7 +631,9 @@ describe("owned durable payment journal", () => {
       const payment = created.json<PaymentView>();
       fixture.respond({
         status: "TF",
+        scope: "ctob",
         message: "Incorrect PIN",
+        callbackReference: "operator-rejection",
         url: null,
       });
       const callback = await fixture.http.inject({
@@ -601,13 +643,15 @@ describe("owned durable payment journal", () => {
           txnId: payment.provider_transaction_id,
           status: "TF",
           message: "Incorrect PIN",
+          scope: "ctob",
+          callbackReference: "operator-rejection",
         },
       });
       expect(callback.statusCode).toBe(200);
       expect(
         (await service.page(developer(), app, connection)).items[0]!.state,
-      ).toBe("pending");
-      expect(await worker().runOnce()).toBe(true);
+      ).toBe("failed");
+      expect(await worker().runOnce()).toBe(false);
       expect(
         (await service.page(developer(), app, connection)).items[0]!.state,
       ).toBe("failed");
@@ -620,7 +664,14 @@ describe("owned durable payment journal", () => {
         ["payments.v1", "owned", app, connection, payment.id],
         row.payload,
       );
-      expect(JSON.stringify(record)).not.toContain("Incorrect PIN");
+      expect(record.callback_result?.message).toBe("Incorrect PIN");
+      expect(row.payload.includes(Buffer.from("Incorrect PIN"))).toBe(false);
+      expect(
+        JSON.stringify(await service.page(developer(), app, connection)),
+      ).not.toContain("Incorrect PIN");
+      expect(fixture.requests.filter((r) => r.method === "GET")).toHaveLength(
+        0,
+      );
       expect(
         fixture.requests.filter((r) => r.url.endsWith("/ctob")),
       ).toHaveLength(1);
@@ -1981,60 +2032,38 @@ describe("owned durable payment journal", () => {
     });
     expect(provider.create).toHaveBeenCalledTimes(1);
   });
-  it.each(["automatic", "callback"] as const)(
-    "uses a nonlocking due probe for %s work and rechecks leases inside the transaction",
-    async (kind) => {
-      await service.create(developer(), app, connection, input());
-      if (kind === "callback") {
-        provider.lookupReference = vi.fn(async () => id());
-        await store.callback("synthetic-orphan", [route]);
-        await pool.query(
-          "UPDATE servinexa_payment_callback_jobs SET next_attempt_at=$1",
-          [now + 5],
-        );
-      }
-      const connect = vi.fn(pool.connect.bind(pool));
-      const probed = new PostgresPayments(
-        {
-          query: async (text: string, values: unknown[]) => {
-            const result = await pool.query(text, values);
-            if (result.rows.length) {
-              // Another worker wins after the advisory probe, before BEGIN.
-              await pool.query(
-                kind === "automatic"
-                  ? "UPDATE servinexa_payments SET check_claim=$1,check_until=$2"
-                  : "UPDATE servinexa_payment_callback_jobs SET lease=$1,lease_until=$2",
-                [id(), now + 30],
-              );
-            }
-            return result;
-          },
-          connect,
-        } as unknown as Pool,
-        key,
-        () => now,
-        revalidate,
-      );
-      const claim = () =>
-        kind === "automatic"
-          ? probed.claimAutomatic(route)
-          : probed.claimCallbackLookup(route);
-      expect(await claim()).toBeNull();
-      expect(connect).not.toHaveBeenCalled();
-      now += 5;
-      expect(await claim()).toBeNull();
-      expect(connect).toHaveBeenCalledTimes(1);
-      expect(
-        (
-          await pool.query(
-            kind === "automatic"
-              ? "SELECT * FROM servinexa_payment_auto_budgets"
-              : "SELECT * FROM servinexa_payment_callback_budgets",
-          )
-        ).rows,
-      ).toHaveLength(0);
-    },
-  );
+  it("uses a nonlocking due probe for automatic work and rechecks leases inside the transaction", async () => {
+    await service.create(developer(), app, connection, input());
+    const connect = vi.fn(pool.connect.bind(pool));
+    const probed = new PostgresPayments(
+      {
+        query: async (text: string, values: unknown[]) => {
+          const result = await pool.query(text, values);
+          if (result.rows.length) {
+            // Another worker wins after the advisory probe, before BEGIN.
+            await pool.query(
+              "UPDATE servinexa_payments SET check_claim=$1,check_until=$2",
+              [id(), now + 30],
+            );
+          }
+          return result;
+        },
+        connect,
+      } as unknown as Pool,
+      key,
+      () => now,
+      revalidate,
+    );
+    const claim = () => probed.claimAutomatic(route);
+    expect(await claim()).toBeNull();
+    expect(connect).not.toHaveBeenCalled();
+    now += 5;
+    expect(await claim()).toBeNull();
+    expect(connect).toHaveBeenCalledTimes(1);
+    expect(
+      (await pool.query("SELECT * FROM servinexa_payment_auto_budgets")).rows,
+    ).toHaveLength(0);
+  });
   it.each([
     ["removed", false],
     ["changed", false],
@@ -2069,18 +2098,19 @@ describe("owned durable payment journal", () => {
           lookupReference: replacementLookup,
         },
       };
-      await expect(
-        store.callback(
-          transaction,
-          change === "removed" ? [] : [replacement],
-          byReference ? payment.id : undefined,
-        ),
-      ).rejects.toMatchObject({ status: 503, code: "PAYMENT_CALLBACK_BUSY" });
+      const admission = store.callback(
+        transaction,
+        change === "removed" ? [] : [replacement],
+        byReference ? payment.id : undefined,
+      );
+      if (change === "removed")
+        await expect(admission).rejects.toMatchObject({ status: 503 });
+      else await expect(admission).resolves.toBeUndefined();
       expect((await snapshot()).rows).toEqual(before);
       expect(
         (await pool.query("SELECT * FROM servinexa_payment_callback_jobs"))
           .rows,
-      ).toHaveLength(0);
+      ).toHaveLength(change === "removed" ? 0 : 1);
       expect(replacementLookup).not.toHaveBeenCalled();
       await store.callback(
         transaction,
@@ -2158,7 +2188,7 @@ describe("owned durable payment journal", () => {
     const payment = await service.create(developer(), app, connection, input());
     await expect(
       store.callback("synthetic-unlinked", [route]),
-    ).rejects.toMatchObject({ status: 503 });
+    ).resolves.toBeUndefined();
     await store.callback("synthetic-wrong-reference", [route], id());
     expect(await worker().runOnce()).toBe(false);
     expect(
@@ -2365,98 +2395,6 @@ describe("owned durable payment journal", () => {
         .rows[0].day_count,
     ).toBe(1);
   });
-  it("discovers an orphan callback reference through authenticated GET and then verifies recorded money automatically", async () => {
-    vi.mocked(provider.create).mockRejectedValueOnce(
-      new Error("synthetic lost create"),
-    );
-    const payment = await service.create(developer(), app, connection, input());
-    provider.lookupReference = vi.fn(async (_transaction, authorize) => {
-      await authorize();
-      return payment.provider_reference;
-    });
-    await store.callback("synthetic-orphan", [route]);
-    await store.callback("synthetic-orphan", [route]);
-    expect(provider.lookupReference).not.toHaveBeenCalled();
-    expect(
-      (
-        await pool.query(
-          "SELECT count(*)::integer n FROM servinexa_payment_callback_jobs",
-        )
-      ).rows[0].n,
-    ).toBe(1);
-    expect(await worker().runOnce()).toBe(true);
-    expect(provider.lookupReference).toHaveBeenCalledTimes(1);
-    expect(provider.verify).not.toHaveBeenCalled();
-    expect(
-      (await service.page(developer(), app, connection)).items[0]?.state,
-    ).toBe("unknown");
-    expect(await worker().runOnce()).toBe(true);
-    expect(
-      (await service.page(developer(), app, connection)).items[0],
-    ).toMatchObject({
-      state: "paid",
-      provider_transaction_id: "synthetic-orphan",
-      callback_received: true,
-    });
-    expect(provider.create).toHaveBeenCalledTimes(1);
-    expect(provider.verify).toHaveBeenCalledTimes(1);
-  });
-  it("recovers orphan lookup leases after restart and never accepts a superseded result", async () => {
-    vi.mocked(provider.create).mockRejectedValueOnce(
-      new Error("synthetic lost create"),
-    );
-    const payment = await service.create(developer(), app, connection, input());
-    provider.lookupReference = vi.fn(async (_transaction, authorize) => {
-      await authorize();
-      return payment.provider_reference;
-    });
-    await store.callback("synthetic-orphan", [route]);
-    const stale = await store.claimCallbackLookup(route);
-    expect(stale).not.toBeNull();
-    expect(await worker().runOnce()).toBe(false);
-    now += 31;
-    expect(await worker().runOnce()).toBe(true);
-    await store.finishCallbackLookup(stale!, id(), [route]);
-    expect(await worker().runOnce()).toBe(true);
-    expect(
-      (await service.page(developer(), app, connection)).items[0]?.state,
-    ).toBe("paid");
-    expect(provider.lookupReference).toHaveBeenCalledTimes(1);
-  });
-  it("durably backs off orphan read failures and leaves unowned references unassociated", async () => {
-    vi.mocked(provider.create).mockRejectedValueOnce(
-      new Error("synthetic lost create"),
-    );
-    const payment = await service.create(developer(), app, connection, input());
-    provider.lookupReference = vi.fn(async () => {
-      throw new Error("synthetic lookup timeout");
-    });
-    await store.callback("synthetic-orphan", [route]);
-    expect(await worker().runOnce()).toBe(true);
-    const job = (
-      await pool.query(
-        "SELECT payload,next_attempt_at FROM servinexa_payment_callback_jobs",
-      )
-    ).rows[0];
-    expect(
-      (job.payload as Buffer).includes(Buffer.from("synthetic-orphan")),
-    ).toBe(false);
-    expect(Number(job.next_attempt_at)).toBeGreaterThan(now);
-    expect(await worker().runOnce()).toBe(false);
-    now = Number(job.next_attempt_at);
-    vi.mocked(provider.lookupReference).mockResolvedValue(id());
-    expect(await worker().runOnce()).toBe(true);
-    expect(await worker().runOnce()).toBe(false);
-    expect(
-      (await service.page(developer(), app, connection)).items[0],
-    ).toMatchObject({
-      id: payment.id,
-      state: "unknown",
-      provider_transaction_id: null,
-    });
-    expect(provider.verify).not.toHaveBeenCalled();
-    expect(provider.create).toHaveBeenCalledTimes(1);
-  });
   it("bounds a failing callback generation and automatically resumes on a fresh provider hint", async () => {
     const payment = await service.create(developer(), app, connection, input());
     await store.callback(payment.provider_transaction_id!, [route]);
@@ -2520,103 +2458,6 @@ describe("owned durable payment journal", () => {
     ).toEqual([]);
     expect(provider.create).toHaveBeenCalledTimes(26);
     expect(provider.verify).not.toHaveBeenCalled();
-  });
-  it("finishes exhausted orphan jobs and reactivates them only on a fresh callback", async () => {
-    vi.mocked(provider.create).mockRejectedValueOnce(
-      new Error("synthetic lost create"),
-    );
-    const payment = await service.create(developer(), app, connection, input());
-    provider.lookupReference = vi.fn(async () => {
-      throw new Error("synthetic purged transaction");
-    });
-    await store.callback("synthetic-orphan", [route]);
-    await pool.query("UPDATE servinexa_payment_callback_jobs SET attempts=9");
-    expect(await worker().runOnce()).toBe(true);
-    expect(
-      (
-        await pool.query(
-          "SELECT failed,completed_at FROM servinexa_payment_callback_jobs",
-        )
-      ).rows[0],
-    ).toEqual({ failed: true, completed_at: now });
-    expect(await worker().runOnce()).toBe(false);
-    await store.callback("synthetic-orphan", [route]);
-    vi.mocked(provider.lookupReference).mockResolvedValue(
-      payment.provider_reference,
-    );
-    expect(await worker().runOnce()).toBe(true);
-    expect(await worker().runOnce()).toBe(true);
-    expect(
-      (await service.page(developer(), app, connection)).items[0]?.state,
-    ).toBe("paid");
-    expect(provider.create).toHaveBeenCalledTimes(1);
-  });
-  it("prioritizes fresh orphan hints over repeatedly failing lookups", async () => {
-    vi.mocked(provider.create).mockRejectedValueOnce(
-      new Error("synthetic lost create"),
-    );
-    const payment = await service.create(developer(), app, connection, input());
-    provider.lookupReference = vi.fn(async (_transaction, authorize) => {
-      await authorize();
-      return payment.provider_reference;
-    });
-    await store.callback("synthetic-old-orphan", [route]);
-    await pool.query("UPDATE servinexa_payment_callback_jobs SET attempts=9");
-    await store.callback("synthetic-fresh-orphan", [route]);
-    expect(await worker().runOnce()).toBe(true);
-    expect(provider.lookupReference).toHaveBeenCalledExactlyOnceWith(
-      "synthetic-fresh-orphan",
-      expect.any(Function),
-    );
-  });
-  it("retains a fresh callback arriving during the last failing orphan lookup", async () => {
-    vi.mocked(provider.create).mockRejectedValueOnce(
-      new Error("synthetic lost create"),
-    );
-    const payment = await service.create(developer(), app, connection, input());
-    provider.lookupReference = vi.fn(async () => payment.provider_reference);
-    await store.callback("synthetic-orphan", [route]);
-    await pool.query("UPDATE servinexa_payment_callback_jobs SET attempts=9");
-    const claim = (await store.claimCallbackLookup(route))!;
-    await store.callback("synthetic-orphan", [route]);
-    await store.finishCallbackLookup(claim, null, [route]);
-    expect(
-      (
-        await pool.query(
-          "SELECT completed_at,attempts FROM servinexa_payment_callback_jobs",
-        )
-      ).rows[0],
-    ).toEqual({ completed_at: null, attempts: 0 });
-    expect(await worker().runOnce()).toBe(true);
-    expect(await worker().runOnce()).toBe(true);
-    expect(
-      (await service.page(developer(), app, connection)).items[0]?.state,
-    ).toBe("paid");
-  });
-  it("uses a durably discovered reference to reactivate unknown verification on a later callback", async () => {
-    vi.mocked(provider.create).mockRejectedValueOnce(
-      new Error("synthetic lost create"),
-    );
-    const payment = await service.create(developer(), app, connection, input());
-    provider.lookupReference = vi.fn(async () => payment.provider_reference);
-    await store.callback("synthetic-orphan", [route]);
-    expect(await worker().runOnce()).toBe(true);
-    await pool.query("UPDATE servinexa_payments SET auto_failures=9");
-    vi.mocked(provider.verify).mockRejectedValueOnce(
-      new Error("synthetic status outage"),
-    );
-    expect(await worker().runOnce()).toBe(true);
-    expect(
-      (await pool.query("SELECT auto_check_at FROM servinexa_payments")).rows[0]
-        .auto_check_at,
-    ).toBeNull();
-    await store.callback("synthetic-orphan", [route]);
-    expect(await worker().runOnce()).toBe(true);
-    expect(
-      (await service.page(developer(), app, connection)).items[0]?.state,
-    ).toBe("paid");
-    expect(provider.lookupReference).toHaveBeenCalledTimes(1);
-    expect(provider.create).toHaveBeenCalledTimes(1);
   });
   it("bounds callback-triggered reads per identified payment without draining another payment's verification capacity", async () => {
     const payment = await service.create(developer(), app, connection, input());
@@ -2830,44 +2671,12 @@ describe("owned durable payment journal", () => {
       ).resolves.toBeUndefined();
     },
   );
-  it("never restores fresh-read capacity for duplicate generations during a failed lookup", async () => {
-    provider.lookupReference = vi.fn(async () => id());
-    await store.callback("synthetic-duplicate", [route]);
-    let freshBudget: string | undefined;
-    for (let count = 0; count < 4; count++) {
-      const claim = (await store.claimCallbackLookup(route))!;
-      expect(claim).not.toBeNull();
-      if (count === 0)
-        freshBudget = (
-          await pool.query(
-            "SELECT binding FROM servinexa_payment_callback_budgets WHERE binding<>$1",
-            [provider.binding],
-          )
-        ).rows[0].binding;
-      await store.callback(
-        "synthetic-duplicate",
-        [route],
-        undefined,
-        "8.8.8.8",
-      );
-      await store.finishCallbackLookup(claim, null, [route]);
-      now += 61;
-    }
-    expect(
-      (
-        await pool.query(
-          "SELECT day_count FROM servinexa_payment_callback_budgets WHERE binding=$1",
-          [freshBudget],
-        )
-      ).rows[0].day_count,
-    ).toBe(1);
-  });
   it("expires overdue claimed work before reserving any provider read budget, even without another callback", async () => {
     provider.lookupReference = vi.fn(async () => id());
     await store.callback("synthetic-expired", [route]);
     await pool.query(
       "UPDATE servinexa_payment_callback_jobs SET received_at=$1",
-      [now - 86401],
+      [now - 604801],
     );
     expect(await worker().runOnce()).toBe(false);
     expect(provider.lookupReference).not.toHaveBeenCalled();
@@ -2891,7 +2700,7 @@ describe("owned durable payment journal", () => {
     await store.callback("synthetic-concurrent-lease", [route]);
     await pool.query(
       "UPDATE servinexa_payment_callback_jobs SET received_at=$1",
-      [now - 86401],
+      [now - 604801],
     );
     const locker = await pool.connect();
     let admission: Promise<void> | undefined;
@@ -3015,7 +2824,7 @@ describe("owned durable payment journal", () => {
     expect(provider.lookupReference).not.toHaveBeenCalled();
     expect(provider.create).toHaveBeenCalledOnce();
   });
-  it("bounds anonymous source admissions without consuming another source's lost-create recovery capacity", async () => {
+  it("bounds anonymous admissions while retaining another source's unmatched callback without lookups", async () => {
     vi.mocked(provider.create).mockRejectedValueOnce(
       new Error("synthetic lost create"),
     );
@@ -3057,48 +2866,26 @@ describe("owned durable payment journal", () => {
     }
     expect(
       (await service.page(developer(), app, connection)).items[0]?.state,
-    ).toBe("paid");
+    ).toBe("unknown");
+    expect(provider.lookupReference).not.toHaveBeenCalled();
+    expect(provider.verify).not.toHaveBeenCalled();
     expect(provider.create).toHaveBeenCalledOnce();
-  });
-  it("reserves fresh discovery reads after unrelated retries have exhausted their daily share", async () => {
-    vi.mocked(provider.create).mockRejectedValueOnce(
-      new Error("synthetic lost create"),
-    );
-    const payment = await service.create(developer(), app, connection, input());
-    provider.lookupReference = vi.fn(async (_transaction, authorize) => {
-      await authorize();
-      return payment.provider_reference;
-    });
-    await store.callback("synthetic-retry", [route]);
-    await pool.query("UPDATE servinexa_payment_callback_jobs SET attempts=1");
-    const retry = (await store.claimCallbackLookup(route))!;
-    await store.finishCallbackLookup(retry, null, [route]);
-    await pool.query(
-      "UPDATE servinexa_payment_callback_budgets SET day_count=20 WHERE binding<>$1",
-      [provider.binding],
-    );
-    now += 61;
-    await store.callback("synthetic-legitimate", [route], undefined, "1.1.1.1");
-    expect(await worker().runOnce()).toBe(true);
-    expect(provider.lookupReference).toHaveBeenCalledExactlyOnceWith(
-      "synthetic-legitimate",
-      expect.any(Function),
-    );
-    expect(await worker().runOnce()).toBe(true);
-    expect(
-      (await service.page(developer(), app, connection)).items[0]?.state,
-    ).toBe("paid");
   });
   it("expires a full legacy orphan inbox before admitting fresh anonymous work without losing live leases", async () => {
     provider.lookupReference = vi.fn(async () => id());
     await store.callback("synthetic-legacy", [route]);
-    const leased = (await store.claimCallbackLookup(route))!;
+    const lease = id();
     await pool.query(`INSERT INTO servinexa_payment_callback_jobs(binding,id_hash,payload,received_at,next_attempt_at)
       SELECT binding,md5('synthetic-expiry-'||n::text),payload,received_at,next_attempt_at
       FROM servinexa_payment_callback_jobs CROSS JOIN generate_series(1,999) n`);
     await pool.query(
       "UPDATE servinexa_payment_callback_jobs SET received_at=$1",
-      [now - 86401],
+      [now - 604801],
+    );
+    await pool.query(
+      `UPDATE servinexa_payment_callback_jobs SET lease=$1,lease_until=$2
+      WHERE id_hash=(SELECT min(id_hash) FROM servinexa_payment_callback_jobs)`,
+      [lease, now + 30],
     );
     await store.callback("synthetic-fresh", [route], undefined, "1.1.1.1");
     expect(
@@ -3108,7 +2895,14 @@ describe("owned durable payment journal", () => {
         )
       ).rows[0].n,
     ).toBe(2);
-    await expect(store.assertCallbackLookup(leased)).resolves.toBeUndefined();
+    expect(
+      (
+        await pool.query(
+          "SELECT completed_at FROM servinexa_payment_callback_jobs WHERE lease=$1",
+          [lease],
+        )
+      ).rows[0].completed_at,
+    ).toBeNull();
   });
   it("acknowledges existing durable jobs at capacity but rejects new orphan work", async () => {
     provider.lookupReference = vi.fn(async () => {
@@ -3197,8 +2991,16 @@ describe("owned durable payment journal", () => {
           await query("SELECT id,payload FROM servinexa_payments ORDER BY id")
         ).rows;
         await query("UPDATE servinexa_payments SET check_count=100");
-        await provisionPaymentSchema(isolated, key, "payments-additive-uat-v2");
-        await provisionPaymentSchema(isolated, key, "payments-additive-uat-v2");
+        await provisionPaymentSchema(
+          isolated,
+          key,
+          "payments-callback-contract-uat-v3",
+        );
+        await provisionPaymentSchema(
+          isolated,
+          key,
+          "payments-callback-contract-uat-v3",
+        );
         await verifyPaymentSchema(isolated, key);
         expect(
           (
@@ -3262,7 +3064,11 @@ describe("owned durable payment journal", () => {
           "UPDATE servinexa_payments SET auto_check_at=NULL,auto_poll_count=24,auto_failures=10 WHERE id=$1",
           [payment.id],
         );
-        await provisionPaymentSchema(isolated, key, "payments-additive-uat-v2");
+        await provisionPaymentSchema(
+          isolated,
+          key,
+          "payments-callback-contract-uat-v3",
+        );
         expect(
           (
             await query(
@@ -3278,6 +3084,85 @@ describe("owned durable payment journal", () => {
       }
     },
   );
+  it("requires the additive callback extension and preserves v2 ciphertext, metadata and schedules without replay", async () => {
+    const payment = await service.create(developer(), app, connection, input());
+    await store.callback("synthetic-retained-orphan", [route]);
+    const base = (await pool.query("SELECT current_schema() name")).rows[0]
+      .name;
+    const schema = "callback_upgrade_" + id();
+    const client = await pool.connect();
+    const query = client.query.bind(client);
+    const isolated = {
+      query,
+      connect: async () => ({ query, release() {} }),
+    } as unknown as Pool;
+    try {
+      await query(`CREATE SCHEMA "${schema}"`);
+      await query(`SET search_path="${schema}"`);
+      for (const migration of [
+        "0001_payments.sql",
+        "0002_automatic_verification.sql",
+      ])
+        await query(
+          readFileSync("apps/api/migrations/payments/" + migration, "utf8"),
+        );
+      for (const table of [
+        "servinexa_payments_metadata",
+        "servinexa_payment_automation_metadata",
+        "servinexa_payments",
+        "servinexa_payment_callback_jobs",
+      ])
+        await query(`INSERT INTO ${table} SELECT * FROM "${base}".${table}`);
+      const before = (
+        await query("SELECT id,payload,auto_check_at FROM servinexa_payments")
+      ).rows;
+      const callbacks = (
+        await query(
+          "SELECT id_hash,payload FROM servinexa_payment_callback_jobs",
+        )
+      ).rows;
+      const metadata = (
+        await query("SELECT * FROM servinexa_payments_metadata")
+      ).rows;
+      await expect(verifyPaymentSchema(isolated, key)).rejects.toMatchObject({
+        code: "PAYMENT_SCHEMA_NOT_APPROVED",
+      });
+      await expect(
+        provisionPaymentSchema(isolated, key, "payments-additive-uat-v2"),
+      ).rejects.toThrow();
+      await provisionPaymentSchema(
+        isolated,
+        key,
+        "payments-callback-contract-uat-v3",
+      );
+      await provisionPaymentSchema(
+        isolated,
+        key,
+        "payments-callback-contract-uat-v3",
+      );
+      await verifyPaymentSchema(isolated, key);
+      expect(
+        (await query("SELECT id,payload,auto_check_at FROM servinexa_payments"))
+          .rows,
+      ).toEqual(before);
+      expect(
+        (
+          await query(
+            "SELECT id_hash,payload FROM servinexa_payment_callback_jobs",
+          )
+        ).rows,
+      ).toEqual(callbacks);
+      expect(
+        (await query("SELECT * FROM servinexa_payments_metadata")).rows,
+      ).toEqual(metadata);
+      expect(before[0].id).toBe(payment.id);
+      expect(provider.verify).not.toHaveBeenCalled();
+    } finally {
+      await query("RESET search_path");
+      await query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
+      client.release();
+    }
+  });
   it("scopes stable keyset pagination and keeps the original schema/key identity", async () => {
     for (let n = 0; n < 27; n++) {
       now += 60;
@@ -3308,7 +3193,11 @@ describe("owned durable payment journal", () => {
       verifyPaymentSchema(pool, randomBytes(32)),
     ).rejects.toMatchObject({ code: "PAYMENT_SCHEMA_NOT_APPROVED" });
     await expect(
-      provisionPaymentSchema(pool, randomBytes(32), "payments-additive-uat-v2"),
+      provisionPaymentSchema(
+        pool,
+        randomBytes(32),
+        "payments-callback-contract-uat-v3",
+      ),
     ).rejects.toThrow();
   });
 });

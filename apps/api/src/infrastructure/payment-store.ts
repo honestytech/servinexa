@@ -18,17 +18,19 @@ import type {
   PaymentStore,
   RegisteredPaymentRoute,
 } from "../application/payment-service.js";
-import type {
-  AutomaticCallbackClaim,
-  AutomaticPaymentClaim,
-} from "../application/payment-automation.js";
+import type { AutomaticPaymentClaim } from "../application/payment-automation.js";
 import {
   paymentId,
   paymentProviderDiagnostics,
+  paymentResponse,
+  type MakutaCallback,
+  type PaymentResponse,
   type PaymentProviderDiagnostic,
   type ProviderPayment,
 } from "../application/payments.js";
 import { PaymentProtection } from "./payment-protection.js";
+import { activePaymentApplication } from "./payment-application-authority.js";
+import { paymentBusinessIdentity } from "./payment-business-identity.js";
 
 interface PaymentRow extends QueryResultRow {
   tenant_id: string;
@@ -62,6 +64,11 @@ export class PostgresPayments implements PaymentStore {
     private readonly revalidate: (
       actor: ControlIdentity,
       client: PoolClient,
+    ) => Promise<void>,
+    private readonly completed?: (
+      client: PoolClient,
+      scope: PaymentContext,
+      record: PaymentRecord,
     ) => Promise<void>,
   ) {
     this.protection = new PaymentProtection(key);
@@ -314,18 +321,57 @@ export class PostgresPayments implements PaymentStore {
             throw new ControlRejected(409, "PAYMENT_REQUEST_CONFLICT");
           return { replay: true, record: this.record(scope, previous) };
         }
+        const identity = paymentBusinessIdentity(
+          this.protection,
+          scope.route.tenant_id,
+          scope.application_id,
+          input.business_reference,
+        );
+        const identityEnabled =
+          identity !== null &&
+          Boolean(
+            (
+              await client.query(
+                "SELECT to_regclass('servinexa_payment_business_identities') marker",
+              )
+            ).rows[0].marker,
+          );
+        if (identity !== null && scope.route.receipt && !identityEnabled)
+          throw new ControlRejected(503, "PAYMENT_SCHEMA_NOT_APPROVED");
         const businessHash = this.protection.hash([
           "business",
           ...this.keys(scope),
           input.business_reference,
         ]);
-        const existing = (
+        let existing = (
           await client.query<PaymentRow>(
             `SELECT * FROM servinexa_payments
         WHERE tenant_id=$1 AND application_id=$2 AND business_hash=$3 FOR UPDATE`,
             [...this.keys(scope), businessHash],
           )
         ).rows[0];
+        if (identityEnabled) {
+          const owner = (
+            await client.query<{ payment_id: string }>(
+              `SELECT payment_id FROM servinexa_payment_business_identities
+            WHERE tenant_id=$1 AND application_id=$2 AND identity_hash=$3`,
+              [...this.keys(scope), identity],
+            )
+          ).rows[0];
+          if (owner && existing && owner.payment_id !== existing.id)
+            throw new ControlRejected(409, "PAYMENT_REFERENCE_EXISTS");
+          if (owner && !existing) {
+            existing = (
+              await client.query<PaymentRow>(
+                `SELECT * FROM servinexa_payments
+              WHERE tenant_id=$1 AND application_id=$2 AND id=$3 FOR UPDATE`,
+                [...this.keys(scope), owner.payment_id],
+              )
+            ).rows[0];
+            if (!existing)
+              throw new ControlRejected(503, "PAYMENT_RECORD_INVALID");
+          }
+        }
         if (input.retry_of !== undefined) {
           if (
             !existing ||
@@ -338,9 +384,18 @@ export class PostgresPayments implements PaymentStore {
           )
             throw new ControlRejected(409, "PAYMENT_RETRY_UNAVAILABLE");
           const prior = this.record(scope, existing);
+          const sameIdentity = (reference: string) =>
+            identityEnabled
+              ? paymentBusinessIdentity(
+                  this.protection,
+                  scope.route.tenant_id,
+                  scope.application_id,
+                  reference,
+                ) === identity
+              : reference === input.business_reference;
           if (
-            prior.input.business_reference !== input.business_reference ||
-            prior.view.business_reference !== input.business_reference ||
+            !sameIdentity(prior.input.business_reference) ||
+            !sameIdentity(prior.view.business_reference) ||
             prior.view.provider_transaction_id !== null
           )
             throw new ControlRejected(409, "PAYMENT_RETRY_UNAVAILABLE");
@@ -371,8 +426,19 @@ export class PostgresPayments implements PaymentStore {
             "payment.create.retry_requested",
           );
         }
+        const ownerReceipt = scope.route.receipt
+          ? structuredClone(scope.route.receipt)
+          : undefined;
+        if (ownerReceipt && scope.route.receiptBinding) {
+          try {
+            ownerReceipt.destination = scope.route.receiptBinding();
+          } catch {
+            throw new ControlRejected(503, "PAYMENT_NOT_DISPATCHED");
+          }
+        }
         const record: PaymentRecord = {
           input,
+          ...(ownerReceipt ? { owner_receipt: ownerReceipt } : {}),
           view: {
             id,
             request_id: input.request_id,
@@ -416,6 +482,16 @@ export class PostgresPayments implements PaymentStore {
               : null,
           ],
         );
+        if (identityEnabled) {
+          const reserved = await client.query(
+            `INSERT INTO servinexa_payment_business_identities VALUES($1,$2,$3,$4)
+            ON CONFLICT(tenant_id,application_id,identity_hash) DO UPDATE SET payment_id=excluded.payment_id
+            WHERE servinexa_payment_business_identities.payment_id=$5 RETURNING payment_id`,
+            [...this.keys(scope), identity, id, existing?.id ?? null],
+          );
+          if (!reserved.rowCount)
+            throw new ControlRejected(409, "PAYMENT_REFERENCE_EXISTS");
+        }
         await this.audit(client, scope, id, "payment.create.fenced");
         return { replay: false, record };
       },
@@ -466,10 +542,12 @@ export class PostgresPayments implements PaymentStore {
     id: string,
     result: ProviderPayment | "unknown" | "not_sent",
     diagnostics?: readonly PaymentProviderDiagnostic[],
+    response?: PaymentResponse,
   ) {
     return this.transaction(async (client) => {
       const row = await this.row(client, scope, id),
         record = this.record(scope, row);
+      if (response) record.creation_response = paymentResponse(response);
       const observed = paymentProviderDiagnostics(diagnostics);
       if (observed.length) {
         record.provider_diagnostics = {
@@ -488,7 +566,7 @@ export class PostgresPayments implements PaymentStore {
           record.view.checkout_url = result.checkout_url;
           await this.save(client, scope, record);
           await this.audit(client, scope, id, "payment.create.pending");
-        } else if (observed.length) {
+        } else if (observed.length || response) {
           await this.save(client, scope, record);
         }
         return record.view;
@@ -507,7 +585,7 @@ export class PostgresPayments implements PaymentStore {
           (record.view.state === "unknown" &&
             scope.route.view.mode === "merchant_api" &&
             scope.route.provider.findByReference)
-            ? this.clock() + 5
+            ? this.clock() + (scope.route.callback_driven ? 300 : 5)
             : (record.automation?.poll_at ?? null),
       };
       await this.save(client, scope, record);
@@ -518,7 +596,10 @@ export class PostgresPayments implements PaymentStore {
           ...this.keys(scope),
           id,
           record.view.state === "pending"
-            ? Math.min(row.auto_check_at ?? Infinity, this.clock() + 5)
+            ? Math.min(
+                row.auto_check_at ?? Infinity,
+                this.clock() + (scope.route.callback_driven ? 300 : 5),
+              )
             : record.view.state === "unknown"
               ? scope.route.view.mode === "merchant_api" &&
                 scope.route.provider.findByReference
@@ -533,6 +614,10 @@ export class PostgresPayments implements PaymentStore {
         id,
         "payment.create." + record.view.state,
       );
+      if (typeof result !== "string" && scope.route.callback_driven) {
+        await this.applyCachedCallback(client, scope, result.id);
+        return this.record(scope, await this.row(client, scope, id)).view;
+      }
       return record.view;
     });
   }
@@ -591,7 +676,10 @@ export class PostgresPayments implements PaymentStore {
             failed: previous.state === "failed",
           };
         }
-        if (record.view.state === "paid")
+        if (
+          record.view.state === "paid" &&
+          record.completion_source !== "unsigned_callback"
+        )
           return { replay: true, record, provider_id: providerId };
         if (row.check_claim && (row.check_until ?? 0) > this.clock())
           throw new ControlRejected(409, "PAYMENT_VERIFICATION_IN_PROGRESS");
@@ -647,12 +735,66 @@ export class PostgresPayments implements PaymentStore {
         record = this.record(scope, row);
       if (row.check_claim !== request)
         throw new ControlRejected(503, "PAYMENT_VERIFICATION_UNAVAILABLE");
+      if (scope.route.callback_driven)
+        await client.query(
+          "SELECT pg_advisory_xact_lock(hashtextextended($1,770622))",
+          [scope.route.provider.binding],
+        );
       const observedDiagnostics = paymentProviderDiagnostics(diagnostics);
       if (diagnostics !== undefined) {
         record.provider_diagnostics = {
           ...record.provider_diagnostics,
           verification: observedDiagnostics,
         };
+      }
+      const retained =
+        scope.route.callback_driven && record.view.provider_transaction_id
+          ? await this.retainedCallback(
+              client,
+              scope.route,
+              record.view.provider_transaction_id,
+            )
+          : undefined;
+      const awaitingTerminal =
+        ["pending", "unknown"].includes(record.view.state) &&
+        retained?.callback &&
+        retained.callback.status !== "TP";
+      if (
+        (generation !== undefined &&
+          (record.automation?.callback_driven || retained)) ||
+        awaitingTerminal
+      ) {
+        record.automation = {
+          ...record.automation,
+          callback_driven: true,
+          poll_at: null,
+        };
+        await this.save(client, scope, record);
+        await client.query(
+          `UPDATE servinexa_payments SET check_claim=NULL,check_until=NULL,auto_check_at=$4
+          WHERE tenant_id=$1 AND application_id=$2 AND id=$3`,
+          [
+            ...this.keys(scope),
+            id,
+            (awaitingTerminal ||
+              this.replayableCallback(scope.route, record)) &&
+            ["pending", "unknown"].includes(record.view.state)
+              ? this.clock()
+              : null,
+          ],
+        );
+        if (generation === undefined)
+          await client.query(
+            "UPDATE servinexa_payment_checks SET state='complete' WHERE tenant_id=$1 AND application_id=$2 AND request_id=$3",
+            [...this.keys(scope), request],
+          );
+        if (record.view.provider_transaction_id)
+          await this.applyCachedCallback(
+            client,
+            scope,
+            record.view.provider_transaction_id,
+          );
+        return this.record(scope, await this.row(client, scope, id)).view;
       }
       const previousState = record.view.state;
       if (result) {
@@ -662,7 +804,17 @@ export class PostgresPayments implements PaymentStore {
         )
           throw new ControlRejected(409, "PAYMENT_TRANSACTION_CONFLICT");
         record.view.provider_transaction_id = result.id;
-        record.view.checked_at = this.clock();
+        if (
+          !["paid", "failed"].includes(record.view.state) ||
+          result.state === record.view.state ||
+          (record.view.state === "failed" && result.state === "paid")
+        )
+          record.view.checked_at = this.clock();
+        if (
+          record.callback_result &&
+          record.callback_result.txnId !== result.id
+        )
+          delete record.callback_result;
         if (record.view.state !== "paid") {
           if (record.view.state !== "failed" || result.state !== "pending")
             record.view.state = result.state;
@@ -670,6 +822,21 @@ export class PostgresPayments implements PaymentStore {
             record.view.state === "pending"
               ? (result.checkout_url ?? record.view.checkout_url)
               : null;
+        }
+        if (
+          scope.route.callback_driven &&
+          record.view.state === "pending" &&
+          result.state === "pending" &&
+          record.callback_result?.txnId === result.id &&
+          (await this.automaticAuthority(client, scope))
+        ) {
+          record.view.state =
+            record.callback_result.status === "TS"
+              ? "paid"
+              : record.callback_result.status === "TF"
+                ? "failed"
+                : record.view.state;
+          if (record.view.state !== "pending") record.view.checkout_url = null;
         }
       }
       const failures = result ? 0 : Math.min(row.auto_failures + 1, 10);
@@ -681,6 +848,7 @@ export class PostgresPayments implements PaymentStore {
           : row.auto_observed_generation;
       const outstandingCallback =
         BigInt(row.callback_generation) > BigInt(observed);
+      const replayCallback = this.replayableCallback(scope.route, record);
       const recoveringMerchant =
         scope.route.view.mode === "merchant_api" &&
         (failures >= 10 || row.auto_poll_count >= 24);
@@ -694,12 +862,29 @@ export class PostgresPayments implements PaymentStore {
       record.automation = {
         ...record.automation,
         poll_at:
+          !record.automation?.callback_driven &&
           ["pending", "unknown"].includes(record.view.state) &&
           (recoveringMerchant || (failures < 10 && row.auto_poll_count < 24))
             ? this.clock() + delay
             : null,
       };
+      const completed =
+        result !== null &&
+        previousState !== record.view.state &&
+        ["paid", "failed"].includes(record.view.state);
+      if (completed) {
+        record.completion_source =
+          result.state === "pending"
+            ? "unsigned_callback"
+            : "provider_verification";
+        record.view.result_source = record.completion_source;
+      }
+      if (result && result.state === record.view.state) {
+        record.completion_source = "provider_verification";
+        record.view.result_source = "provider_verification";
+      }
       await this.save(client, scope, record);
+      if (completed) await this.completed?.(client, scope, record);
       await client.query(
         `UPDATE servinexa_payments SET check_claim=NULL,check_until=NULL,auto_check_at=$4,
         auto_observed_generation=$5,auto_failures=$6
@@ -708,13 +893,16 @@ export class PostgresPayments implements PaymentStore {
           ...this.keys(scope),
           id,
           ["pending", "unknown"].includes(record.view.state) &&
-          (recoveringMerchant ||
-            (failures < 10 &&
-              (outstandingCallback || row.auto_poll_count < 24)))
+          (replayCallback ||
+            (!record.automation?.callback_driven &&
+              (recoveringMerchant ||
+                (failures < 10 &&
+                  (outstandingCallback || row.auto_poll_count < 24)))))
             ? this.clock() +
+              (replayCallback ||
               (!recoveringMerchant &&
-              generation !== undefined &&
-              generation !== row.callback_generation
+                generation !== undefined &&
+                generation !== row.callback_generation)
                 ? 0
                 : delay)
             : null,
@@ -736,13 +924,111 @@ export class PostgresPayments implements PaymentStore {
           scope,
           id,
           result
-            ? "payment.verify." + record.view.state
+            ? ["paid", "failed"].includes(previousState) &&
+              record.view.state === previousState &&
+              result.state !== previousState
+              ? "payment.verify.conflict"
+              : (completed && record.completion_source === "unsigned_callback"
+                  ? "payment.callback."
+                  : "payment.verify.") + record.view.state
             : "payment.verify.unavailable",
         );
       if (!result && failures >= 10 && row.auto_failures < 10)
         await this.audit(client, scope, id, "payment.verify.automatic_paused");
+      if (result && scope.route.callback_driven) {
+        await this.applyCachedCallback(client, scope, result.id);
+        return this.record(scope, await this.row(client, scope, id)).view;
+      }
       return record.view;
     });
+  }
+  private async applyCachedCallback(
+    client: PoolClient,
+    scope: PaymentContext,
+    providerId: string,
+  ) {
+    await client.query("SAVEPOINT cached_callback_apply");
+    try {
+      await this.applyCachedCallbackResult(client, scope, providerId);
+      await client.query("RELEASE SAVEPOINT cached_callback_apply");
+    } catch {
+      await client.query("ROLLBACK TO SAVEPOINT cached_callback_apply");
+      await client.query("RELEASE SAVEPOINT cached_callback_apply");
+    }
+  }
+  private async applyCachedCallbackResult(
+    client: PoolClient,
+    scope: PaymentContext,
+    providerId: string,
+  ) {
+    const binding = scope.route.provider.binding;
+    const locked = await client.query(
+      "SELECT pg_try_advisory_xact_lock(hashtextextended($1,770622)) AS locked",
+      [binding],
+    );
+    if (!locked.rows[0].locked) return;
+    const hash = this.protection.hash(["callback.lookup", binding, providerId]);
+    const job = (
+      await client.query(
+        `SELECT payload FROM servinexa_payment_callback_jobs
+      WHERE binding=$1 AND id_hash=$2 AND received_at>=$3 FOR UPDATE SKIP LOCKED`,
+        [binding, hash, this.clock() - 604800],
+      )
+    ).rows[0];
+    if (!job) return;
+    const cached = this.protection.open<{
+      provider_id: string;
+      callback?: MakutaCallback;
+    }>(this.callbackAad(binding, hash), job.payload);
+    if (cached.provider_id === providerId)
+      await this.recordCallback(
+        client,
+        providerId,
+        [scope.route],
+        undefined,
+        undefined,
+        cached.callback,
+      );
+  }
+  private async hasRetainedCallback(
+    client: PoolClient,
+    route: RegisteredPaymentRoute,
+    providerId: string,
+  ) {
+    return Boolean(await this.retainedCallback(client, route, providerId));
+  }
+  private async retainedCallback(
+    client: PoolClient,
+    route: RegisteredPaymentRoute,
+    providerId: string,
+  ) {
+    if (!route.callback_driven) return undefined;
+    const binding = route.provider.binding;
+    const hash = this.protection.hash(["callback.lookup", binding, providerId]);
+    const job = (
+      await client.query(
+        "SELECT payload FROM servinexa_payment_callback_jobs WHERE binding=$1 AND id_hash=$2 AND received_at>=$3",
+        [binding, hash, this.clock() - 604800],
+      )
+    ).rows[0];
+    return job
+      ? this.protection.open<{ callback?: MakutaCallback }>(
+          this.callbackAad(binding, hash),
+          job.payload,
+        )
+      : undefined;
+  }
+  private replayableCallback(
+    route: RegisteredPaymentRoute,
+    record: PaymentRecord,
+  ) {
+    const result = record.callback_result;
+    return route.callback_driven &&
+      result &&
+      result.txnId === record.view.provider_transaction_id &&
+      result.status !== "TP"
+      ? result
+      : undefined;
   }
   private async automaticAuthority(client: PoolClient, scope: PaymentContext) {
     const now = this.clock();
@@ -752,19 +1038,7 @@ export class PostgresPayments implements PaymentStore {
       now >= scope.route.view.expires_at
     )
       return false;
-    const application = (
-      await client.query(
-        "SELECT document FROM studio_applications WHERE tenant_id=$1 AND id=$2 FOR SHARE",
-        this.keys(scope),
-      )
-    ).rows[0];
-    if (!application) return false;
-    const document = JSON.parse(application.document) as StudioApplication;
-    return (
-      applicationEnvironment(document) === "sandbox" &&
-      document.status !== "archived" &&
-      availabilityOf(document).state === "active"
-    );
+    return activePaymentApplication(client, ...this.keys(scope));
   }
   private async reserveReadBudget(
     client: PoolClient,
@@ -836,7 +1110,55 @@ export class PostgresPayments implements PaymentStore {
       if (!row) return null;
       const record = this.record(scope, row);
       const providerId =
-        record.view.provider_transaction_id ?? record.automation?.candidate_id;
+        record.view.provider_transaction_id ??
+        (route.callback_driven ? undefined : record.automation?.candidate_id);
+      const callback = this.replayableCallback(route, record);
+      if (callback) {
+        await client.query("SAVEPOINT terminal_callback_replay");
+        try {
+          await this.recordCallback(
+            client,
+            callback.txnId,
+            [route],
+            row.id,
+            undefined,
+            callback,
+          );
+          await client.query("RELEASE SAVEPOINT terminal_callback_replay");
+        } catch {
+          await client.query("ROLLBACK TO SAVEPOINT terminal_callback_replay");
+          await client.query("RELEASE SAVEPOINT terminal_callback_replay");
+          await client.query(
+            "UPDATE servinexa_payments SET auto_check_at=$4 WHERE tenant_id=$1 AND application_id=$2 AND id=$3",
+            [...this.keys(scope), row.id, this.clock() + 60],
+          );
+        }
+        return null;
+      }
+      if (
+        providerId &&
+        (await this.hasRetainedCallback(client, route, providerId))
+      ) {
+        record.automation = {
+          ...record.automation,
+          callback_driven: true,
+          poll_at: null,
+        };
+        await this.save(client, scope, record);
+        await client.query(
+          "UPDATE servinexa_payments SET auto_check_at=NULL WHERE tenant_id=$1 AND application_id=$2 AND id=$3",
+          [...this.keys(scope), row.id],
+        );
+        await this.applyCachedCallback(client, scope, providerId);
+        return null;
+      }
+      if (record.automation?.callback_driven) {
+        await client.query(
+          "UPDATE servinexa_payments SET auto_check_at=NULL WHERE tenant_id=$1 AND application_id=$2 AND id=$3",
+          [...this.keys(scope), row.id],
+        );
+        return null;
+      }
       const outstandingCallback =
         BigInt(row.callback_generation) > BigInt(row.auto_observed_generation);
       const recoveryProbe =
@@ -971,7 +1293,14 @@ export class PostgresPayments implements PaymentStore {
       const row = await this.row(client, claim.scope, claim.record.view.id);
       if (
         row.check_claim !== claim.request_id ||
-        (row.check_until ?? 0) <= this.clock()
+        (row.check_until ?? 0) <= this.clock() ||
+        this.record(claim.scope, row).automation?.callback_driven ||
+        (claim.provider_id !== null &&
+          (await this.hasRetainedCallback(
+            client,
+            claim.scope.route,
+            claim.provider_id,
+          )))
       )
         throw new ControlRejected(409, "PAYMENT_OPERATION_SUPERSEDED");
     });
@@ -995,10 +1324,77 @@ export class PostgresPayments implements PaymentStore {
     routes: readonly RegisteredPaymentRoute[] = [],
     reference?: string,
     source?: string,
+    result?: MakutaCallback,
   ) {
-    await this.transaction((client) =>
-      this.recordCallback(client, providerId, routes, reference, source),
-    );
+    if (result) {
+      if (result.txnId !== providerId)
+        throw new ControlRejected(422, "PAYMENT_CALLBACK_INVALID");
+      const needsProcessing = await this.transaction(async (client) => {
+        const hash = this.protection.hash([
+          "provider",
+          "makuta.uat",
+          providerId,
+        ]);
+        const rows = (
+          await client.query<PaymentRow>(
+            `SELECT tenant_id,application_id,connection_id,binding FROM servinexa_payments
+          WHERE provider_namespace='makuta.uat' AND provider_id_hash=$1 LIMIT 2`,
+            [hash],
+          )
+        ).rows;
+        const row = rows.length === 1 ? rows[0] : undefined;
+        const known =
+          row &&
+          routes.find(
+            (entry) =>
+              entry.tenant_id === row.tenant_id &&
+              entry.application_id === row.application_id &&
+              entry.view.id === row.connection_id &&
+              entry.binding === row.binding &&
+              entry.view.mode === "servinexa_makuta",
+          );
+        const admission =
+          known ??
+          routes.find((entry) => entry.view.mode === "servinexa_makuta");
+        if (!admission) throw new ControlRejected(503, "PAYMENT_CALLBACK_BUSY");
+        const retained = await this.retainCallback(
+          client,
+          admission,
+          providerId,
+          source,
+          result,
+          false,
+          Boolean(known),
+        );
+        return retained.added || !retained.completed;
+      });
+      if (!needsProcessing) return;
+      try {
+        await this.transaction((client) =>
+          this.recordCallback(
+            client,
+            providerId,
+            routes,
+            undefined,
+            undefined,
+            result,
+          ),
+        );
+      } catch {
+        // The committed inbox retries local processing; acceptance never repeats a provider call.
+      }
+      return;
+    }
+    await this.transaction(async (client) => {
+      await this.recordCallback(
+        client,
+        providerId,
+        routes,
+        reference,
+        source,
+        result,
+      );
+    });
   }
   private async recordCallback(
     client: PoolClient,
@@ -1006,6 +1402,7 @@ export class PostgresPayments implements PaymentStore {
     routes: readonly RegisteredPaymentRoute[],
     reference?: string,
     source?: string,
+    result?: MakutaCallback,
   ) {
     const hash = this.protection.hash(["provider", "makuta.uat", providerId]);
     const rows = (
@@ -1013,27 +1410,20 @@ export class PostgresPayments implements PaymentStore {
         `SELECT * FROM servinexa_payments WHERE provider_namespace='makuta.uat'
         AND (provider_id_hash=$1 OR (id=$2 AND provider_id_hash IS NULL AND state='unknown'))
         LIMIT 2 FOR UPDATE`,
-        [hash, reference ?? null],
+        [
+          hash,
+          result || routes.some((entry) => entry.callback_driven)
+            ? null
+            : (reference ?? null),
+        ],
       )
     ).rows;
     if (rows.length !== 1) {
-      if (!rows.length && reference === undefined) {
-        const route = routes.find(
-          (entry) =>
-            entry.view.mode === "servinexa_makuta" &&
-            entry.provider.lookupReference,
-        );
-        if (!route) throw new ControlRejected(503, "PAYMENT_CALLBACK_BUSY");
-        await this.enqueueCallbackLookup(
-          client,
-          route,
-          providerId,
-          routes,
-          source,
-        );
-      }
-      if (!routes.some((entry) => entry.view.mode === "servinexa_makuta"))
-        throw new ControlRejected(503, "PAYMENT_CALLBACK_BUSY");
+      const admission = routes.find(
+        (entry) => entry.view.mode === "servinexa_makuta",
+      );
+      if (!admission) throw new ControlRejected(503, "PAYMENT_CALLBACK_BUSY");
+      await this.retainCallback(client, admission, providerId, source, result);
       return;
     }
     const row = rows[0]!;
@@ -1045,15 +1435,111 @@ export class PostgresPayments implements PaymentStore {
         entry.view.mode === "servinexa_makuta" &&
         entry.binding === row.binding,
     );
-    if (!route) throw new ControlRejected(503, "PAYMENT_CALLBACK_BUSY");
-    if (reference !== undefined && reference !== row.id) return;
+    if (!route) {
+      const admission = routes.find(
+        (entry) => entry.view.mode === "servinexa_makuta",
+      );
+      if (!admission) throw new ControlRejected(503, "PAYMENT_CALLBACK_BUSY");
+      await this.retainCallback(client, admission, providerId, source, result);
+      return;
+    }
+    if (
+      !result &&
+      !route.callback_driven &&
+      reference !== undefined &&
+      reference !== row.id
+    )
+      return;
     const scope = { route, application_id: route.application_id };
+    const active = await this.automaticAuthority(client, scope);
     const record = this.record(scope, row);
     if (
       record.view.provider_transaction_id &&
       record.view.provider_transaction_id !== providerId
     )
       return;
+    if (route.callback_driven) {
+      if (result && result.txnId !== providerId)
+        throw new ControlRejected(422, "PAYMENT_CALLBACK_INVALID");
+      const retained = await this.retainCallback(
+        client,
+        route,
+        providerId,
+        source,
+        result,
+        true,
+      );
+      if (
+        retained.callback &&
+        (!record.callback_result || record.callback_result.status === "TP")
+      )
+        record.callback_result = retained.callback;
+      const accepted = record.callback_result;
+      const terminal = ["paid", "failed"].includes(record.view.state);
+      const conflict =
+        !record.callback_conflict &&
+        (retained.conflicting ||
+          (terminal &&
+            result &&
+            result.status !== "TP" &&
+            (result.status === "TS" ? "paid" : "failed") !==
+              record.view.state));
+      if (conflict) record.callback_conflict = true;
+      const completes =
+        !terminal &&
+        active &&
+        accepted &&
+        accepted.txnId === record.view.provider_transaction_id &&
+        accepted.status !== "TP";
+      if (completes) {
+        record.view.state = accepted.status === "TS" ? "paid" : "failed";
+        record.view.checked_at = this.clock();
+        record.view.checkout_url = null;
+        record.completion_source = "unsigned_callback";
+        record.view.result_source = "unsigned_callback";
+      }
+      record.automation = {
+        ...record.automation,
+        callback_driven: true,
+        poll_at: null,
+      };
+      record.view.callback_received = true;
+      await this.save(client, scope, record);
+      await client.query(
+        `UPDATE servinexa_payments SET callback_received=true,auto_check_at=$4,
+        check_claim=CASE WHEN $5 THEN NULL ELSE check_claim END,
+        check_until=CASE WHEN $5 THEN NULL ELSE check_until END
+        WHERE tenant_id=$1 AND application_id=$2 AND id=$3`,
+        [
+          ...this.keys(scope),
+          row.id,
+          this.replayableCallback(route, record) &&
+          ["pending", "unknown"].includes(record.view.state)
+            ? this.clock()
+            : null,
+          Boolean(completes),
+        ],
+      );
+      if (completes) {
+        if (row.check_claim)
+          await client.query(
+            "UPDATE servinexa_payment_checks SET state='complete' WHERE tenant_id=$1 AND application_id=$2 AND request_id=$3",
+            [...this.keys(scope), row.check_claim],
+          );
+        await this.completed?.(client, scope, record);
+        await this.audit(
+          client,
+          scope,
+          row.id,
+          "payment.callback." + record.view.state,
+        );
+      } else if (!row.callback_received) {
+        await this.audit(client, scope, row.id, "payment.callback.received");
+      }
+      if (conflict)
+        await this.audit(client, scope, row.id, "payment.callback.conflict");
+      return;
+    }
     const pending = ["pending", "unknown"].includes(record.view.state);
     const resumesRecovery =
       pending &&
@@ -1078,8 +1564,9 @@ export class PostgresPayments implements PaymentStore {
           )
         ).rows[0]
       : undefined;
-    const callbackAt =
-      Number(used?.day) === day && Number(used?.day_count) >= 20
+    const callbackAt = this.replayableCallback(route, record)
+      ? now
+      : Number(used?.day) === day && Number(used?.day_count) >= 20
         ? (day + 1) * 86400
         : Number(used?.minute) === minute && Number(used?.minute_count) >= 2
           ? (minute + 1) * 60
@@ -1110,12 +1597,14 @@ export class PostgresPayments implements PaymentStore {
   private callbackAad(binding: string, hash: string) {
     return ["payments.callback.v2", binding, hash];
   }
-  private async enqueueCallbackLookup(
+  private async retainCallback(
     client: PoolClient,
     route: RegisteredPaymentRoute,
     providerId: string,
-    routes: readonly RegisteredPaymentRoute[],
     source?: string,
+    result?: MakutaCallback,
+    matched = false,
+    known = matched,
   ) {
     const binding = route.provider.binding,
       now = this.clock();
@@ -1130,12 +1619,12 @@ export class PostgresPayments implements PaymentStore {
       (SELECT id_hash FROM servinexa_payment_callback_jobs WHERE binding=$1 AND completed_at IS NULL
       AND received_at<$3 AND (lease IS NULL OR lease_until<=$2) LIMIT 1000 FOR UPDATE SKIP LOCKED)
       AND completed_at IS NULL AND received_at<$3 AND (lease IS NULL OR lease_until<=$2)`,
-      [binding, now, now - 86400],
+      [binding, now, now - 604800],
     );
     await client.query(
       `DELETE FROM servinexa_payment_callback_jobs WHERE (binding,id_hash) IN
       (SELECT binding,id_hash FROM servinexa_payment_callback_jobs WHERE binding=$1 AND completed_at<$2 LIMIT 100)`,
-      [binding, now - 86400],
+      [binding, now - 604800],
     );
     const previous = (
       await client.query(
@@ -1143,30 +1632,34 @@ export class PostgresPayments implements PaymentStore {
         [binding, hash],
       )
     ).rows[0];
-    if (previous && !previous.failed) {
-      if (previous.completed_at !== null) {
-        const cached = this.protection.open<{ reference?: string }>(
-          this.callbackAad(binding, hash),
-          previous.payload,
-        );
-        if (paymentId(cached.reference))
-          await this.recordCallback(
-            client,
-            providerId,
-            routes,
-            cached.reference,
-          );
-      } else {
-        await client.query(
-          "UPDATE servinexa_payment_callback_jobs SET generation=generation+1,next_attempt_at=least(next_attempt_at,$3) WHERE binding=$1 AND id_hash=$2",
-          [binding, hash, now],
-        );
-      }
-      return;
-    }
-    if (source !== undefined) {
+    const cached = previous
+      ? this.protection.open<{
+          provider_id: string;
+          callback?: MakutaCallback;
+          events?: MakutaCallback[];
+        }>(this.callbackAad(binding, hash), previous.payload)
+      : { provider_id: providerId };
+    const events = cached.events ?? (cached.callback ? [cached.callback] : []);
+    const added =
+      result !== undefined &&
+      !events.some((event) => canonicalJson(event) === canonicalJson(result));
+    if (
+      added &&
+      (events.length >= 12 ||
+        (result.status === "TP" &&
+          events.filter((event) => event.status === "TP").length >= 10))
+    )
+      throw new ControlRejected(429, "PAYMENT_CALLBACK_LIMIT");
+    if (source !== undefined && (!previous || added)) {
       // Bound anonymous admissions separately from verified payment recovery and provider reads.
-      const admission = this.protection.hash(["callback.admission", binding]);
+      const admission = this.protection.hash(
+        known
+          ? [
+              "callback.known.admission",
+              this.protection.hash(["provider", "makuta.uat", providerId]),
+            ]
+          : ["callback.admission", binding],
+      );
       const peer = this.protection.hash([
         "callback.source",
         binding,
@@ -1174,7 +1667,7 @@ export class PostgresPayments implements PaymentStore {
       ]);
       if (
         (await this.reserveReadBudget(client, admission, 8, 80)) ||
-        (await this.reserveReadBudget(client, peer, 2, 10))
+        (!known && (await this.reserveReadBudget(client, peer, 2, 10)))
       )
         throw new ControlRejected(429, "PAYMENT_CALLBACK_LIMIT");
       await client.query(
@@ -1184,6 +1677,8 @@ export class PostgresPayments implements PaymentStore {
       );
     }
     if (
+      (!previous || (added && previous.completed_at != null)) &&
+      !known &&
       Number(
         (
           await client.query(
@@ -1194,163 +1689,105 @@ export class PostgresPayments implements PaymentStore {
       ) >= (source === undefined ? 1000 : 100)
     )
       throw new ControlRejected(503, "PAYMENT_CALLBACK_BUSY");
+    if (added) events.push(result);
+    if (
+      result &&
+      added &&
+      (!cached.callback ||
+        cached.callback.status === "TP" ||
+        Number(previous?.received_at) < now - 604800)
+    )
+      cached.callback = result;
+    const payload = { ...cached, events };
+    if (Buffer.byteLength(JSON.stringify(payload)) > 32768)
+      throw new ControlRejected(429, "PAYMENT_CALLBACK_LIMIT");
+    const applicable =
+      !previous || added || Number(previous.received_at) >= now - 604800;
+    const completed = matched && applicable;
     await client.query(
-      `INSERT INTO servinexa_payment_callback_jobs(binding,id_hash,payload,received_at,next_attempt_at)
-      VALUES($1,$2,$3,$4,$4) ON CONFLICT(binding,id_hash) DO UPDATE SET
-      completed_at=NULL,failed=false,attempts=0,next_attempt_at=EXCLUDED.next_attempt_at,
-      received_at=EXCLUDED.received_at,payload=EXCLUDED.payload,
-      generation=servinexa_payment_callback_jobs.generation+1
-      WHERE servinexa_payment_callback_jobs.failed`,
+      `INSERT INTO servinexa_payment_callback_jobs
+      (binding,id_hash,payload,received_at,next_attempt_at,completed_at)
+      VALUES($1,$2,$3,$4,$4,$5) ON CONFLICT(binding,id_hash) DO UPDATE SET
+      payload=EXCLUDED.payload,completed_at=EXCLUDED.completed_at,
+      failed=CASE WHEN $6 OR $7 THEN false ELSE servinexa_payment_callback_jobs.failed END,
+      received_at=CASE WHEN $6 AND servinexa_payment_callback_jobs.received_at<$4-604800
+        THEN $4 ELSE servinexa_payment_callback_jobs.received_at END,
+      next_attempt_at=CASE WHEN $6 THEN EXCLUDED.next_attempt_at
+        ELSE servinexa_payment_callback_jobs.next_attempt_at END,
+      generation=servinexa_payment_callback_jobs.generation+CASE WHEN $6 THEN 1 ELSE 0 END`,
       [
         binding,
         hash,
-        this.protection.seal(this.callbackAad(binding, hash), {
-          provider_id: providerId,
-        }),
+        this.protection.seal(this.callbackAad(binding, hash), payload),
         now,
+        completed ? now : added ? null : (previous?.completed_at ?? null),
+        added,
+        completed,
       ],
     );
+    return {
+      callback: applicable ? cached.callback : undefined,
+      added,
+      completed: completed || previous?.completed_at != null,
+      conflicting:
+        applicable &&
+        cached.callback &&
+        cached.callback.status !== "TP" &&
+        events.some(
+          (event) =>
+            event.status !== "TP" && event.status !== cached.callback!.status,
+        ),
+    };
   }
-  async claimCallbackLookup(
+  async reconcileCallbacks(
     route: RegisteredPaymentRoute,
-  ): Promise<AutomaticCallbackClaim | null> {
-    if (
-      route.view.mode !== "servinexa_makuta" ||
-      !route.provider.lookupReference
-    )
-      return null;
-    const binding = route.provider.binding;
-    const due = await this.pool.query(
-      `SELECT 1 FROM servinexa_payment_callback_jobs WHERE binding=$1 AND completed_at IS NULL
-      AND next_attempt_at<=$2 AND (lease IS NULL OR lease_until<=$2) LIMIT 1`,
-      [binding, this.clock()],
-    );
-    if (!due.rows.length) return null;
-    return this.transaction(async (client) => {
-      const now = this.clock();
-      if (now < route.approved_at || now >= route.view.expires_at) return null;
-      const job = (
-        await client.query(
-          `SELECT * FROM servinexa_payment_callback_jobs WHERE binding=$1 AND completed_at IS NULL
-        AND next_attempt_at<=$2 AND (lease IS NULL OR lease_until<=$2)
-        ORDER BY attempts,next_attempt_at,id_hash LIMIT 1 FOR UPDATE SKIP LOCKED`,
-          [binding, now],
-        )
-      ).rows[0];
-      if (!job) return null;
-      if (Number(job.received_at) < now - 86400) {
-        await client.query(
-          "UPDATE servinexa_payment_callback_jobs SET completed_at=$3,failed=true,lease=NULL,lease_until=NULL WHERE binding=$1 AND id_hash=$2",
-          [binding, job.id_hash, now],
-        );
-        return null;
-      }
-      const input = this.protection.open<{
-        provider_id: string;
-        read_attempted?: boolean;
-      }>(this.callbackAad(binding, job.id_hash), job.payload);
-      const fresh = input.read_attempted !== true && Number(job.attempts) === 0;
-      const lane = this.protection.hash([
-        "callback.read",
-        binding,
-        fresh ? "fresh" : "retry",
-      ]);
-      const limitedUntil =
-        (await this.reserveReadBudget(
-          client,
-          lane,
-          fresh ? 8 : 2,
-          fresh ? 80 : 20,
-        )) ?? (await this.reserveReadBudget(client, binding, 10, 100));
-      if (limitedUntil) {
-        await client.query(
-          "UPDATE servinexa_payment_callback_jobs SET next_attempt_at=$3 WHERE binding=$1 AND id_hash=$2",
-          [binding, job.id_hash, limitedUntil],
-        );
-        return null;
-      }
-      const request = identifier();
-      await client.query(
-        `UPDATE servinexa_payment_callback_jobs SET lease=$3,lease_until=$4,
-        next_attempt_at=$4,attempts=least(attempts+1,10),payload=$5 WHERE binding=$1 AND id_hash=$2`,
-        [
-          binding,
-          job.id_hash,
-          request,
-          now + 30,
-          this.protection.seal(this.callbackAad(binding, job.id_hash), {
-            ...input,
-            read_attempted: true,
-          }),
-        ],
-      );
-      return {
-        route,
-        id_hash: job.id_hash as string,
-        provider_id: input.provider_id,
-        request_id: request,
-        generation: String(job.generation),
-      };
-    });
-  }
-  async assertCallbackLookup(claim: AutomaticCallbackClaim) {
-    await this.transaction(async (client) => {
-      const now = this.clock();
-      if (now < claim.route.approved_at || now >= claim.route.view.expires_at)
-        throw new ControlRejected(403, "PAYMENT_ROUTE_EXPIRED");
-      const job = (
-        await client.query(
-          "SELECT lease,lease_until FROM servinexa_payment_callback_jobs WHERE binding=$1 AND id_hash=$2",
-          [claim.route.provider.binding, claim.id_hash],
-        )
-      ).rows[0];
-      if (
-        !job ||
-        job.lease !== claim.request_id ||
-        Number(job.lease_until) <= now
-      )
-        throw new ControlRejected(409, "PAYMENT_OPERATION_SUPERSEDED");
-    });
-  }
-  async finishCallbackLookup(
-    claim: AutomaticCallbackClaim,
-    reference: string | null,
     routes: readonly RegisteredPaymentRoute[],
-  ) {
+  ): Promise<void> {
+    if (route.view.mode !== "servinexa_makuta") return;
+    const binding = route.provider.binding;
+    const job = (
+      await this.pool.query(
+        `SELECT id_hash,payload,generation,received_at FROM servinexa_payment_callback_jobs
+      WHERE binding=$1 AND completed_at IS NULL AND next_attempt_at<=$2
+      AND (lease IS NULL OR lease_until<=$2)
+      ORDER BY next_attempt_at,id_hash LIMIT 1`,
+        [binding, this.clock()],
+      )
+    ).rows[0];
+    if (!job) return;
     await this.transaction(async (client) => {
-      const binding = claim.route.provider.binding;
-      const job = (
+      if (Number(job.received_at) < this.clock() - 604800) {
         await client.query(
-          "SELECT * FROM servinexa_payment_callback_jobs WHERE binding=$1 AND id_hash=$2 FOR UPDATE",
-          [binding, claim.id_hash],
-        )
-      ).rows[0];
-      if (!job || job.lease !== claim.request_id) return;
-      const valid = paymentId(reference);
-      const newer = String(job.generation) !== claim.generation;
-      const exhausted = !valid && Number(job.attempts) >= 10 && !newer;
-      if (valid)
-        await this.recordCallback(client, claim.provider_id, routes, reference);
+          `UPDATE servinexa_payment_callback_jobs SET completed_at=$3,failed=true
+          WHERE binding=$1 AND id_hash=$2 AND completed_at IS NULL
+          AND generation=$4 AND (lease IS NULL OR lease_until<=$3)`,
+          [binding, job.id_hash, this.clock(), job.generation],
+        );
+        return;
+      }
+      await client.query("SAVEPOINT callback_reconcile");
+      try {
+        const cached = this.protection.open<{
+          provider_id: string;
+          callback?: MakutaCallback;
+        }>(this.callbackAad(binding, job.id_hash), job.payload);
+        await this.recordCallback(
+          client,
+          cached.provider_id,
+          routes,
+          undefined,
+          undefined,
+          cached.callback,
+        );
+        await client.query("RELEASE SAVEPOINT callback_reconcile");
+      } catch {
+        await client.query("ROLLBACK TO SAVEPOINT callback_reconcile");
+        await client.query("RELEASE SAVEPOINT callback_reconcile");
+      }
       await client.query(
-        `UPDATE servinexa_payment_callback_jobs SET lease=NULL,lease_until=NULL,completed_at=$3,
-        next_attempt_at=$4,failed=$5,payload=$6,attempts=$7 WHERE binding=$1 AND id_hash=$2`,
-        [
-          binding,
-          claim.id_hash,
-          valid || exhausted ? this.clock() : null,
-          newer
-            ? this.clock()
-            : this.clock() +
-              Math.min(3600, 15 * 2 ** Math.min(Number(job.attempts), 8)),
-          exhausted,
-          valid
-            ? this.protection.seal(this.callbackAad(binding, claim.id_hash), {
-                provider_id: claim.provider_id,
-                reference,
-              })
-            : job.payload,
-          newer && !valid ? 0 : Number(job.attempts),
-        ],
+        `UPDATE servinexa_payment_callback_jobs SET next_attempt_at=$3
+        WHERE binding=$1 AND id_hash=$2 AND completed_at IS NULL AND generation=$4`,
+        [binding, job.id_hash, this.clock() + 60, job.generation],
       );
     });
   }

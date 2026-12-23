@@ -1,6 +1,33 @@
 export const MAKUTA_UAT_CALLBACK_PATH = "/api/v1/webhooks/payments/makuta/uat";
 export const MAKUTA_UAT_RETURN_PATH = "/payments/makuta/uat/return";
 
+export interface PaymentReceipt {
+  charge_id: string;
+  provider: string;
+  account_reference: string;
+  provider_payment_id: string;
+  currency: string;
+  amount_minor: string;
+}
+
+export interface PaymentReceiptAcknowledgment extends PaymentReceipt {
+  id: string;
+  status: "applied" | "needs_review";
+  applied_amount_minor: string;
+  review_reason: string | null;
+  recorded_at: string;
+  recorded_by: string;
+}
+
+export function isPaymentReceiptReference(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$(?![\s\S])/i.test(
+      value,
+    )
+  );
+}
+
 export type PaymentFeeMode = "DEDUCT" | "ADD";
 export interface PaymentAmount {
   amount_minor: string;
@@ -50,6 +77,7 @@ export function isPaymentPhoneNumber(value: unknown): value is string {
 export type PaymentState =
   "unknown" | "not_sent" | "pending" | "paid" | "failed";
 export interface PaymentView extends PaymentAmount {
+  result_source?: "unsigned_callback" | "provider_verification";
   id: string;
   request_id?: string;
   mode: "servinexa_makuta" | "merchant_api";
@@ -66,6 +94,7 @@ export interface PaymentView extends PaymentAmount {
   callback_received: boolean;
 }
 export interface PaymentConnectionView {
+  receipt_reference_required?: true;
   id: string;
   name: string;
   environment: "uat";

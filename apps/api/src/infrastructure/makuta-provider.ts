@@ -45,6 +45,10 @@ import {
 } from "./http-egress.js";
 import type { PreparedRequest } from "../application/connectors.js";
 import { parsePaymentResponse, safePaymentUrl } from "./payment-wire.js";
+import {
+  paymentResponse,
+  type PaymentResponse,
+} from "../application/payments.js";
 
 const ENDPOINTS = {
   dedicated_uat: {
@@ -289,6 +293,7 @@ export class MakutaProvider implements PaymentProvider {
     onDispatch?: () => void,
     observe?: PaymentProviderObserver,
     stage: PaymentProviderDiagnostic["stage"] = "oauth",
+    authorizeDispatch?: () => Promise<void>,
   ): Promise<Record<string, unknown>> {
     assertPrivateTransport();
     this.#current();
@@ -319,6 +324,14 @@ export class MakutaProvider implements PaymentProvider {
           (metadata) => {
             received = metadata;
           },
+          undefined,
+          authorizeDispatch
+            ? async () => {
+                this.#current();
+                signal.throwIfAborted();
+                await authorizeDispatch();
+              }
+            : undefined,
         ),
       ]);
     } catch (error) {
@@ -520,6 +533,7 @@ export class MakutaProvider implements PaymentProvider {
     reference: string,
     authorize?: () => Promise<void>,
     observe?: PaymentProviderObserver,
+    retainResponse?: (response: PaymentResponse) => void,
   ): Promise<ProviderPayment> {
     const controller = new AbortController();
     const timeout = setTimeout(
@@ -564,6 +578,11 @@ export class MakutaProvider implements PaymentProvider {
         observe,
         "create",
       );
+      try {
+        retainResponse?.(paymentResponse(response));
+      } catch {
+        // Retention failure cannot authorize another financial dispatch.
+      }
       try {
         return this.#response(response, input, reference, true);
       } catch {
@@ -658,6 +677,7 @@ export class MakutaProvider implements PaymentProvider {
       undefined,
       observe,
       "verify",
+      authorize,
     );
   }
 }

@@ -1,10 +1,12 @@
-import type {
-  ControlIdentity,
-  CreatePayment,
-  PaymentConnectionView,
-  PaymentPage,
-  PaymentStatus,
-  PaymentView,
+import {
+  isPaymentReceiptReference,
+  type PaymentReceipt,
+  type ControlIdentity,
+  type CreatePayment,
+  type PaymentConnectionView,
+  type PaymentPage,
+  type PaymentStatus,
+  type PaymentView,
 } from "@servinexa/contracts";
 import { ControlRejected, requireRole } from "./control-policy.js";
 import {
@@ -16,9 +18,16 @@ import {
   type PreparedPayment,
   type PaymentProvider,
   type ProviderPayment,
+  type MakutaCallback,
+  type PaymentResponse,
 } from "./payments.js";
 
 export interface RegisteredPaymentRoute {
+  receiptBinding?: () => string;
+  receipt?: Pick<PaymentReceipt, "provider" | "account_reference"> & {
+    destination: string;
+  };
+  callback_driven?: boolean;
   tenant_id: string;
   application_id: string;
   approved_at: number;
@@ -34,9 +43,18 @@ export interface PaymentScope extends PaymentContext {
   actor: ControlIdentity;
 }
 export interface PaymentRecord {
+  owner_receipt?: NonNullable<RegisteredPaymentRoute["receipt"]>;
   input: CreatePayment;
   view: PaymentView;
-  automation?: { candidate_id?: string; poll_at?: number | null };
+  automation?: {
+    candidate_id?: string;
+    poll_at?: number | null;
+    callback_driven?: boolean;
+  };
+  creation_response?: PaymentResponse;
+  callback_result?: MakutaCallback;
+  callback_conflict?: boolean;
+  completion_source?: "unsigned_callback" | "provider_verification";
   provider_diagnostics?: {
     creation?: PaymentProviderDiagnostic[];
     verification?: PaymentProviderDiagnostic[];
@@ -64,6 +82,7 @@ export interface PaymentStore {
     id: string,
     result: ProviderPayment | "unknown" | "not_sent",
     diagnostics?: readonly PaymentProviderDiagnostic[],
+    response?: PaymentResponse,
   ): Promise<PaymentView>;
   claimCheck(
     scope: PaymentScope,
@@ -147,6 +166,12 @@ export class PaymentService {
     let prepared!: PreparedPayment;
     const claimed = await this.store.claim(scope, input, (reference) => {
       if (
+        scope.route.receipt &&
+        (!isPaymentReceiptReference(input.business_reference) ||
+          !/^[1-9][0-9]{0,17}$(?![\s\S])/.test(input.amount_minor))
+      )
+        throw new ControlRejected(422, "PAYMENT_INPUT_INVALID");
+      if (
         (input.fee_mode ?? "DEDUCT") !== (scope.route.view.fee_mode ?? "DEDUCT")
       )
         throw new ControlRejected(422, "PAYMENT_FEE_POLICY_CHANGED");
@@ -169,6 +194,7 @@ export class PaymentService {
     if (claimed.replay) return claimed.record.view;
     const record = claimed.record;
     const diagnostics: PaymentProviderDiagnostic[] = [];
+    let response: PaymentResponse | undefined;
     let result: ProviderPayment | "unknown" | "not_sent";
     try {
       result = await scope.route.provider.create(
@@ -179,6 +205,9 @@ export class PaymentService {
         (diagnostic) => {
           if (diagnostics.length < 8) diagnostics.push(diagnostic);
         },
+        (value) => {
+          response = value;
+        },
       );
     } catch (error) {
       result = error instanceof PaymentNotDispatched ? "not_sent" : "unknown";
@@ -188,6 +217,7 @@ export class PaymentService {
       record.view.id,
       result,
       diagnostics,
+      response,
     );
     await this.store.authorize(actor, app);
     return view;

@@ -654,12 +654,13 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig, e
     let cycle: Promise<unknown> | undefined;
     app.addHook("onReady", async () => {
       await verifyPaymentSchema(pool, config.executionKey);
+      await payments.verifyReceipts?.();
       timer = setInterval(() => {
         if (cycle) return;
         cycle = payments.worker
           .runOnce()
           .catch(() =>
-            console.error("Payment verification worker failed; durable work retained"),
+            console.error("Payment worker failed; durable work retained"),
           )
           .finally(() => {
             cycle = undefined;

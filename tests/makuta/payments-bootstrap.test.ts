@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { Pool } from "pg";
+import type { Pool, PoolClient } from "pg";
 import { digest, MAKUTA_UAT_CALLBACK_PATH } from "@servinexa/contracts";
 import { createApp } from "../../apps/api/src/app.js";
 import type {
@@ -7,10 +7,20 @@ import type {
   CreatePayment,
   PaymentView,
 } from "@servinexa/contracts";
-import type { MakutaConfiguration } from "../../apps/api/src/config/makuta.js";
+import {
+  makutaConfiguration,
+  type MakutaConfiguration,
+} from "../../apps/api/src/config/makuta.js";
 import { createPayments } from "../../apps/api/src/bootstrap/payments.js";
+import * as paymentReceipts from "../../apps/api/src/infrastructure/payment-receipts.js";
+import type {
+  PaymentContext,
+  PaymentRecord,
+  RegisteredPaymentRoute,
+} from "../../apps/api/src/application/payment-service.js";
 
 const doubles = vi.hoisted(() => ({
+  construct: vi.fn(),
   store: {
     authorize: vi.fn(),
     assertDispatch: vi.fn(),
@@ -26,7 +36,8 @@ const doubles = vi.hoisted(() => ({
 }));
 vi.mock("../../apps/api/src/infrastructure/payment-store.js", () => ({
   PostgresPayments: class {
-    constructor() {
+    constructor(...args: unknown[]) {
+      doubles.construct(...args);
       return doubles.store;
     }
   },
@@ -125,6 +136,157 @@ function configuration(
 }
 
 describe("native payment approval-window composition", () => {
+  it("keeps the durable completion hook when all recipient configurations are paused", async () => {
+    const readiness = vi
+      .fn()
+      .mockResolvedValue({ rows: [{ installed: false }] });
+    const composed = createPayments(
+      { query: readiness } as unknown as Pool,
+      configuration(100, 100),
+      new Uint8Array(32).fill(1),
+      () => 150,
+      async () => {},
+    );
+    await composed.callbacks!.complete!(
+      { scope: "ctob", txnId: "synthetic-provider-id", status: "TS" },
+      "1.1.1.1",
+    );
+    const route = doubles.store.callback.mock
+      .calls[0]![1][0] as RegisteredPaymentRoute;
+    const scope = { route, application_id: application };
+    const record: PaymentRecord = {
+      input,
+      view: { ...view, state: "paid" },
+      owner_receipt: {
+        provider: "makuta",
+        account_reference: "synthetic-merchant",
+        destination: "original-recipient-digest",
+      },
+    };
+    const completed = doubles.construct.mock.calls[0]![4] as (
+      client: PoolClient,
+      context: PaymentContext,
+      payment: PaymentRecord,
+    ) => Promise<void>;
+    const enqueue = vi
+      .spyOn(paymentReceipts.PostgresPaymentReceipts.prototype, "enqueue")
+      .mockResolvedValueOnce(undefined);
+    try {
+      const client = {} as PoolClient;
+      await completed(client, scope, record);
+      expect(enqueue).toHaveBeenCalledExactlyOnceWith(client, scope, record);
+      await composed.verifyReceipts();
+      expect(readiness).toHaveBeenCalledOnce();
+      expect(readiness.mock.calls[0]![0]).toContain("to_regclass");
+    } finally {
+      enqueue.mockRestore();
+    }
+  });
+  it("wires the documented final callback into the shared scoped journal", async () => {
+    const composed = createPayments(
+      {} as Pool,
+      configuration(100, 100),
+      new Uint8Array(32).fill(1),
+      () => 150,
+      async () => {},
+    );
+    const result = {
+      scope: "ctob" as const,
+      txnId: "synthetic-provider-id",
+      status: "TS" as const,
+    };
+    await composed.callbacks!.complete!(result, "1.1.1.1");
+    expect(doubles.store.callback).toHaveBeenCalledExactlyOnceWith(
+      result.txnId,
+      [
+        expect.objectContaining({
+          tenant_id: actor.tenant_id,
+          application_id: application,
+          callback_driven: true,
+        }),
+      ],
+      undefined,
+      "1.1.1.1",
+      result,
+    );
+  });
+  it("exposes the receiver-issued charge requirement without exposing protected receipt configuration", async () => {
+    const config = configuration(100, 100);
+    config.connections[0]!.receipt = {
+      endpoint: "https://owner.example/api/v1/payments",
+      addresses: ["8.8.8.8"],
+      bearer_secret_file: "/protected/owner-receipt-secret",
+      credential_revision: "owner-v1",
+      provider: "makuta",
+      account_reference: "synthetic-merchant",
+    };
+    const binding = vi
+      .spyOn(paymentReceipts, "paymentReceiptBinding")
+      .mockReturnValue("f".repeat(64));
+    try {
+      const { service } = createPayments(
+        {} as Pool,
+        config,
+        new Uint8Array(32).fill(1),
+        () => 150,
+        async () => {},
+      );
+      const status = await service.status(actor, application);
+      expect(status.connections[0]).toHaveProperty(
+        "receipt_reference_required",
+        true,
+      );
+      expect(JSON.stringify(status)).not.toMatch(
+        /owner-receipt-secret|synthetic-merchant|owner\.example|bearer_secret_file/,
+      );
+    } finally {
+      binding.mockRestore();
+    }
+  });
+  it("accepts protected owner delivery configuration but rejects unapproved transport shapes", () => {
+    const config = configuration(100, 100);
+    const destination = {
+      endpoint: "https://owner.example/api/v1/payments",
+      addresses: ["8.8.8.8"],
+      bearer_secret_file: "/protected/owner-receipt-secret",
+      credential_revision: "owner-v1",
+      provider: "makuta",
+      account_reference: "synthetic-merchant",
+    };
+    config.connections[0]!.receipt = destination;
+    expect(makutaConfiguration(config).connections[0]!.receipt).toEqual(
+      destination,
+    );
+    for (const change of [
+      { endpoint: "http://owner.example/payment-events" },
+      { endpoint: "https://user:password@owner.example/payment-events" },
+      { endpoint: "https://owner.example/payment-events?token=forbidden" },
+      { bearer_secret_file: "relative-secret" },
+      { bearer_secret_file: config.makuta_account!.client_secret_file },
+      { bearer_secret_file: config.makuta_account!.private_key_file },
+      { addresses: ["127.0.0.1"] },
+      { provider: "bad provider" },
+      { account_reference: "invalid/account" },
+      { extra: "unsupported" },
+    ]) {
+      config.connections[0]!.receipt = { ...destination, ...change };
+      expect(() => makutaConfiguration(config)).toThrow();
+    }
+    config.connections[0]!.receipt = destination;
+    config.connections.push({
+      ...config.connections[0]!,
+      id: "c".repeat(32),
+      mode: "merchant_api",
+      endpoint: "https://merchant.example/payments",
+      addresses: ["8.8.8.8"],
+      bearer_secret_file: "/synthetic/other-provider-secret",
+    });
+    config.connections[0]!.receipt = {
+      ...destination,
+      bearer_secret_file: "/synthetic/other-provider-secret",
+    };
+    expect(() => makutaConfiguration(config)).toThrow();
+  });
   beforeEach(() => {
     vi.resetAllMocks();
     doubles.store.page.mockResolvedValue({
