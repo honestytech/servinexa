@@ -480,15 +480,15 @@ describe("shared API connectors", () => {
     );
   });
 
-  it("groups the eleven rental callers behind one connector without merging their seven typed contracts", async () => {
+  it("groups the twelve opted-in rental callers behind one connector without merging their eight typed contracts", async () => {
     const { document, definition, nodes } = rental();
     const before = structuredClone(document);
     const connectors = canvasApiConnectors(document, nodes);
     expect(connectors).toHaveLength(1);
     const connector = connectors[0]!;
     expect(connector.name).toBe("rent.tenant");
-    expect(connector.calls).toHaveLength(11);
-    expect(new Set(connector.calls.map((call) => call.operation)).size).toBe(7);
+    expect(connector.calls).toHaveLength(12);
+    expect(new Set(connector.calls.map((call) => call.operation)).size).toBe(8);
     const members = new Map(
       connector.calls.map((call) => [call.id, connector.id]),
     );
