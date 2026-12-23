@@ -64,6 +64,8 @@ const forbiddenMembers = new Set([
   "Function",
   "__non_webpack_require__",
   "defaultView",
+  "getOwnPropertyDescriptor",
+  "getOwnPropertyDescriptors",
 ]);
 
 function isRunnerInternal(name: string): boolean {

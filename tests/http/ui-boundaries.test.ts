@@ -223,6 +223,28 @@ describe("frontend/backend isolation", () => {
     },
   );
 
+  it.each(["getOwnPropertyDescriptor", "getOwnPropertyDescriptors"])(
+    "rejects descriptor API member access and aliases in both profiles: %s",
+    (method) => {
+      const sources = [
+        `Object.${method}(Object.getPrototypeOf(() => {}), "constructor").value("return process.env")();`,
+        `const object = Object; const descriptor = object.${method};`,
+        `const descriptor = Object["${method}"];`,
+        `const key = "getOwnProperty" + "${method.slice("getOwnProperty".length)}"; const descriptor = Object[key];`,
+        `const { ${method}: descriptor } = Object;`,
+        `const { ["${method}"]: descriptor } = Object;`,
+        `const { ${method} } = Object;`,
+        `let descriptor; ({ ${method}: descriptor } = Object);`,
+        `let ${method}; ({ ${method} = fallback } = Object);`,
+        `let descriptor; for ({ ${method}: descriptor } of objects) {}`,
+      ];
+      for (const source of sources) {
+        expect(check(source).length, source).toBeGreaterThan(0);
+        expect(checkTest(source).length, source).toBeGreaterThan(0);
+      }
+    },
+  );
+
   it.each([
     "const w = document.defaultView; const secret = w.process.env.DATABASE_URL;",
     "const doc = document; const w = doc.defaultView; const secret = w.process.env.DATABASE_URL;",

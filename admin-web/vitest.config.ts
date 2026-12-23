@@ -5,6 +5,7 @@ export default defineConfig({
   resolve: { dedupe: ["react", "react-dom"] },
   test: {
     environment: "jsdom",
+    environmentOptions: { jsdom: { runScripts: "outside-only" } },
     include: ["tests/**/*.test.{ts,tsx}"],
     setupFiles: ["./tests/setup.ts"],
     passWithNoTests: true,
