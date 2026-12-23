@@ -7,7 +7,10 @@ import type {
   CreatePayment,
   PaymentView,
 } from "@servinexa/contracts";
-import type { MakutaConfiguration } from "../../apps/api/src/config/makuta.js";
+import {
+  makutaConfiguration,
+  type MakutaConfiguration,
+} from "../../apps/api/src/config/makuta.js";
 import { createPayments } from "../../apps/api/src/bootstrap/payments.js";
 
 const doubles = vi.hoisted(() => ({
@@ -125,6 +128,58 @@ function configuration(
 }
 
 describe("native payment approval-window composition", () => {
+  it("wires the documented final callback into the shared scoped journal", async () => {
+    const composed = createPayments(
+      {} as Pool,
+      configuration(100, 100),
+      new Uint8Array(32).fill(1),
+      () => 150,
+      async () => {},
+    );
+    const result = {
+      scope: "ctob" as const,
+      txnId: "synthetic-provider-id",
+      status: "TS" as const,
+    };
+    await composed.callbacks!.complete!(result, "1.1.1.1");
+    expect(doubles.store.callback).toHaveBeenCalledExactlyOnceWith(
+      result.txnId,
+      [
+        expect.objectContaining({
+          tenant_id: actor.tenant_id,
+          application_id: application,
+          callback_driven: true,
+        }),
+      ],
+      undefined,
+      "1.1.1.1",
+      result,
+    );
+  });
+  it("accepts protected owner delivery configuration but rejects unapproved transport shapes", () => {
+    const config = configuration(100, 100);
+    const destination = {
+      endpoint: "https://owner.example/payment-events",
+      addresses: ["8.8.8.8"],
+      bearer_secret_file: "/protected/owner-receipt-secret",
+      credential_revision: "owner-v1",
+    };
+    config.connections[0]!.receipt = destination;
+    expect(makutaConfiguration(config).connections[0]!.receipt).toEqual(
+      destination,
+    );
+    for (const change of [
+      { endpoint: "http://owner.example/payment-events" },
+      { endpoint: "https://user:password@owner.example/payment-events" },
+      { endpoint: "https://owner.example/payment-events?token=forbidden" },
+      { bearer_secret_file: "relative-secret" },
+      { addresses: ["127.0.0.1"] },
+      { extra: "unsupported" },
+    ]) {
+      config.connections[0]!.receipt = { ...destination, ...change };
+      expect(() => makutaConfiguration(config)).toThrow();
+    }
+  });
   beforeEach(() => {
     vi.resetAllMocks();
     doubles.store.page.mockResolvedValue({

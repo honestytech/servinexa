@@ -2,6 +2,7 @@ import { Pool } from "pg";
 import { productionConfig, productionKeyDigest } from "../config/production.js";
 import { verifyDeploymentSchema } from "./schema.js";
 import { provisionPaymentSchema } from "../infrastructure/payment-schema.js";
+import { provisionPaymentReceiptSchema } from "../infrastructure/payment-receipt-schema.js";
 
 let pool: Pool | undefined;
 try {
@@ -26,6 +27,21 @@ try {
     config.executionKey,
     "payments-additive-uat-v2",
   );
+  if (
+    config.makuta.connections.some((connection) => connection.receipt) ||
+    process.env.SERVINEXA_MAKUTA_RECEIPTS_SCHEMA_APPROVED !== undefined
+  ) {
+    if (
+      process.env.SERVINEXA_MAKUTA_RECEIPTS_SCHEMA_APPROVED !==
+      config.deployment
+    )
+      throw new Error("Explicit owner receipt schema approval required");
+    await provisionPaymentReceiptSchema(
+      pool,
+      config.executionKey,
+      "payments-receipts-additive-uat-v1",
+    );
+  }
   console.log(JSON.stringify({ event: "servinexa.payments_schema_verified" }));
 } catch {
   console.error(

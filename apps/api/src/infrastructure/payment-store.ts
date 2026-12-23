@@ -25,10 +25,14 @@ import type {
 import {
   paymentId,
   paymentProviderDiagnostics,
+  paymentResponse,
+  type MakutaCallback,
+  type PaymentResponse,
   type PaymentProviderDiagnostic,
   type ProviderPayment,
 } from "../application/payments.js";
 import { PaymentProtection } from "./payment-protection.js";
+import { activePaymentApplication } from "./payment-application-authority.js";
 
 interface PaymentRow extends QueryResultRow {
   tenant_id: string;
@@ -62,6 +66,11 @@ export class PostgresPayments implements PaymentStore {
     private readonly revalidate: (
       actor: ControlIdentity,
       client: PoolClient,
+    ) => Promise<void>,
+    private readonly completed?: (
+      client: PoolClient,
+      scope: PaymentContext,
+      record: PaymentRecord,
     ) => Promise<void>,
   ) {
     this.protection = new PaymentProtection(key);
@@ -466,10 +475,12 @@ export class PostgresPayments implements PaymentStore {
     id: string,
     result: ProviderPayment | "unknown" | "not_sent",
     diagnostics?: readonly PaymentProviderDiagnostic[],
+    response?: PaymentResponse,
   ) {
     return this.transaction(async (client) => {
       const row = await this.row(client, scope, id),
         record = this.record(scope, row);
+      if (response) record.creation_response = paymentResponse(response);
       const observed = paymentProviderDiagnostics(diagnostics);
       if (observed.length) {
         record.provider_diagnostics = {
@@ -488,7 +499,7 @@ export class PostgresPayments implements PaymentStore {
           record.view.checkout_url = result.checkout_url;
           await this.save(client, scope, record);
           await this.audit(client, scope, id, "payment.create.pending");
-        } else if (observed.length) {
+        } else if (observed.length || response) {
           await this.save(client, scope, record);
         }
         return record.view;
@@ -507,7 +518,7 @@ export class PostgresPayments implements PaymentStore {
           (record.view.state === "unknown" &&
             scope.route.view.mode === "merchant_api" &&
             scope.route.provider.findByReference)
-            ? this.clock() + 5
+            ? this.clock() + (scope.route.callback_driven ? 300 : 5)
             : (record.automation?.poll_at ?? null),
       };
       await this.save(client, scope, record);
@@ -518,7 +529,10 @@ export class PostgresPayments implements PaymentStore {
           ...this.keys(scope),
           id,
           record.view.state === "pending"
-            ? Math.min(row.auto_check_at ?? Infinity, this.clock() + 5)
+            ? Math.min(
+                row.auto_check_at ?? Infinity,
+                this.clock() + (scope.route.callback_driven ? 300 : 5),
+              )
             : record.view.state === "unknown"
               ? scope.route.view.mode === "merchant_api" &&
                 scope.route.provider.findByReference
@@ -533,6 +547,41 @@ export class PostgresPayments implements PaymentStore {
         id,
         "payment.create." + record.view.state,
       );
+      if (typeof result !== "string" && scope.route.callback_driven) {
+        const binding = scope.route.provider.binding;
+        const hash = this.protection.hash([
+          "callback.lookup",
+          binding,
+          result.id,
+        ]);
+        const job = (
+          await client.query(
+            "SELECT payload FROM servinexa_payment_callback_jobs WHERE binding=$1 AND id_hash=$2 FOR UPDATE",
+            [binding, hash],
+          )
+        ).rows[0];
+        if (job) {
+          const cached = this.protection.open<{ callback?: MakutaCallback }>(
+            this.callbackAad(binding, hash),
+            job.payload,
+          );
+          if (cached.callback) {
+            await this.recordCallback(
+              client,
+              result.id,
+              [scope.route],
+              id,
+              undefined,
+              cached.callback,
+            );
+            await client.query(
+              "UPDATE servinexa_payment_callback_jobs SET completed_at=$3,failed=false,lease=NULL,lease_until=NULL WHERE binding=$1 AND id_hash=$2",
+              [binding, hash, this.clock()],
+            );
+            return this.record(scope, await this.row(client, scope, id)).view;
+          }
+        }
+      }
       return record.view;
     });
   }
@@ -671,6 +720,20 @@ export class PostgresPayments implements PaymentStore {
               ? (result.checkout_url ?? record.view.checkout_url)
               : null;
         }
+        if (
+          scope.route.callback_driven &&
+          record.view.state === "pending" &&
+          result.state === "pending" &&
+          record.callback_result?.txnId === result.id
+        ) {
+          record.view.state =
+            record.callback_result.status === "TS"
+              ? "paid"
+              : record.callback_result.status === "TF"
+                ? "failed"
+                : record.view.state;
+          if (record.view.state !== "pending") record.view.checkout_url = null;
+        }
       }
       const failures = result ? 0 : Math.min(row.auto_failures + 1, 10);
       const observed =
@@ -699,7 +762,17 @@ export class PostgresPayments implements PaymentStore {
             ? this.clock() + delay
             : null,
       };
+      const completed =
+        result !== null &&
+        previousState !== record.view.state &&
+        ["paid", "failed"].includes(record.view.state);
+      if (completed)
+        record.completion_source =
+          result.state === "pending"
+            ? "unsigned_callback"
+            : "provider_verification";
       await this.save(client, scope, record);
+      if (completed) await this.completed?.(client, scope, record);
       await client.query(
         `UPDATE servinexa_payments SET check_claim=NULL,check_until=NULL,auto_check_at=$4,
         auto_observed_generation=$5,auto_failures=$6
@@ -752,19 +825,7 @@ export class PostgresPayments implements PaymentStore {
       now >= scope.route.view.expires_at
     )
       return false;
-    const application = (
-      await client.query(
-        "SELECT document FROM studio_applications WHERE tenant_id=$1 AND id=$2 FOR SHARE",
-        this.keys(scope),
-      )
-    ).rows[0];
-    if (!application) return false;
-    const document = JSON.parse(application.document) as StudioApplication;
-    return (
-      applicationEnvironment(document) === "sandbox" &&
-      document.status !== "archived" &&
-      availabilityOf(document).state === "active"
-    );
+    return activePaymentApplication(client, ...this.keys(scope));
   }
   private async reserveReadBudget(
     client: PoolClient,
@@ -837,6 +898,23 @@ export class PostgresPayments implements PaymentStore {
       const record = this.record(scope, row);
       const providerId =
         record.view.provider_transaction_id ?? record.automation?.candidate_id;
+      if (
+        route.callback_driven &&
+        providerId &&
+        providerId === record.view.provider_transaction_id &&
+        record.callback_result &&
+        record.callback_result.status !== "TP"
+      ) {
+        await this.recordCallback(
+          client,
+          providerId,
+          [route],
+          row.id,
+          undefined,
+          record.callback_result,
+        );
+        return null;
+      }
       const outstandingCallback =
         BigInt(row.callback_generation) > BigInt(row.auto_observed_generation);
       const recoveryProbe =
@@ -995,9 +1073,18 @@ export class PostgresPayments implements PaymentStore {
     routes: readonly RegisteredPaymentRoute[] = [],
     reference?: string,
     source?: string,
+    result?: MakutaCallback,
   ) {
     await this.transaction((client) =>
-      this.recordCallback(client, providerId, routes, reference, source),
+      this.recordCallback(
+        client,
+        providerId,
+        routes,
+        reference,
+        source,
+        result,
+        true,
+      ),
     );
   }
   private async recordCallback(
@@ -1006,6 +1093,8 @@ export class PostgresPayments implements PaymentStore {
     routes: readonly RegisteredPaymentRoute[],
     reference?: string,
     source?: string,
+    result?: MakutaCallback,
+    requireAuthority = false,
   ) {
     const hash = this.protection.hash(["provider", "makuta.uat", providerId]);
     const rows = (
@@ -1030,6 +1119,7 @@ export class PostgresPayments implements PaymentStore {
           providerId,
           routes,
           source,
+          result,
         );
       }
       if (!routes.some((entry) => entry.view.mode === "servinexa_makuta"))
@@ -1048,12 +1138,80 @@ export class PostgresPayments implements PaymentStore {
     if (!route) throw new ControlRejected(503, "PAYMENT_CALLBACK_BUSY");
     if (reference !== undefined && reference !== row.id) return;
     const scope = { route, application_id: route.application_id };
+    const active = await this.automaticAuthority(client, scope);
+    if (!active && requireAuthority)
+      throw new ControlRejected(503, "PAYMENT_CALLBACK_BUSY");
     const record = this.record(scope, row);
     if (
       record.view.provider_transaction_id &&
       record.view.provider_transaction_id !== providerId
     )
       return;
+    if (result && route.callback_driven) {
+      if (
+        result.status === "TP" &&
+        record.callback_result?.status === "TP" &&
+        row.callback_received
+      )
+        return;
+      if (!record.callback_result || record.callback_result.status === "TP")
+        record.callback_result = result;
+      if (active && record.view.provider_transaction_id === providerId) {
+        record.view.callback_received = true;
+        if (["paid", "failed"].includes(record.view.state)) {
+          await this.save(client, scope, record);
+          await client.query(
+            "UPDATE servinexa_payments SET callback_received=true WHERE tenant_id=$1 AND application_id=$2 AND id=$3",
+            [...this.keys(scope), row.id],
+          );
+          return;
+        }
+        if (!["paid", "failed"].includes(record.view.state)) {
+          const accepted = record.callback_result;
+          record.view.state =
+            accepted.status === "TS"
+              ? "paid"
+              : accepted.status === "TF"
+                ? "failed"
+                : "pending";
+          record.view.checked_at = this.clock();
+          record.view.callback_received = true;
+          if (record.view.state !== "pending") {
+            record.view.checkout_url = null;
+            record.completion_source = "unsigned_callback";
+          }
+          await this.save(client, scope, record);
+          await client.query(
+            `UPDATE servinexa_payments SET callback_received=true,
+            auto_check_at=$4,check_claim=NULL,check_until=NULL
+            WHERE tenant_id=$1 AND application_id=$2 AND id=$3`,
+            [
+              ...this.keys(scope),
+              row.id,
+              record.view.state === "pending" ? this.clock() + 300 : null,
+            ],
+          );
+          if (row.check_claim)
+            await client.query(
+              "UPDATE servinexa_payment_checks SET state=$4 WHERE tenant_id=$1 AND application_id=$2 AND request_id=$3",
+              [
+                ...this.keys(scope),
+                row.check_claim,
+                record.view.state === "pending" ? "failed" : "complete",
+              ],
+            );
+          if (record.view.state !== "pending")
+            await this.completed?.(client, scope, record);
+          await this.audit(
+            client,
+            scope,
+            row.id,
+            "payment.callback." + record.view.state,
+          );
+        }
+        return;
+      }
+    }
     const pending = ["pending", "unknown"].includes(record.view.state);
     const resumesRecovery =
       pending &&
@@ -1116,6 +1274,7 @@ export class PostgresPayments implements PaymentStore {
     providerId: string,
     routes: readonly RegisteredPaymentRoute[],
     source?: string,
+    result?: MakutaCallback,
   ) {
     const binding = route.provider.binding,
       now = this.clock();
@@ -1145,18 +1304,36 @@ export class PostgresPayments implements PaymentStore {
     ).rows[0];
     if (previous && !previous.failed) {
       if (previous.completed_at !== null) {
-        const cached = this.protection.open<{ reference?: string }>(
-          this.callbackAad(binding, hash),
-          previous.payload,
-        );
+        const cached = this.protection.open<{
+          reference?: string;
+          callback?: MakutaCallback;
+        }>(this.callbackAad(binding, hash), previous.payload);
         if (paymentId(cached.reference))
           await this.recordCallback(
             client,
             providerId,
             routes,
             cached.reference,
+            undefined,
+            result ?? cached.callback,
+            source !== undefined,
           );
       } else {
+        const cached = this.protection.open<{
+          provider_id: string;
+          callback?: MakutaCallback;
+        }>(this.callbackAad(binding, hash), previous.payload);
+        if (result && (!cached.callback || cached.callback.status === "TP")) {
+          cached.callback = result;
+          await client.query(
+            "UPDATE servinexa_payment_callback_jobs SET payload=$3 WHERE binding=$1 AND id_hash=$2",
+            [
+              binding,
+              hash,
+              this.protection.seal(this.callbackAad(binding, hash), cached),
+            ],
+          );
+        }
         await client.query(
           "UPDATE servinexa_payment_callback_jobs SET generation=generation+1,next_attempt_at=least(next_attempt_at,$3) WHERE binding=$1 AND id_hash=$2",
           [binding, hash, now],
@@ -1206,6 +1383,7 @@ export class PostgresPayments implements PaymentStore {
         hash,
         this.protection.seal(this.callbackAad(binding, hash), {
           provider_id: providerId,
+          ...(result ? { callback: result } : {}),
         }),
         now,
       ],
@@ -1329,8 +1507,19 @@ export class PostgresPayments implements PaymentStore {
       const valid = paymentId(reference);
       const newer = String(job.generation) !== claim.generation;
       const exhausted = !valid && Number(job.attempts) >= 10 && !newer;
+      const cached = this.protection.open<{ callback?: MakutaCallback }>(
+        this.callbackAad(binding, claim.id_hash),
+        job.payload,
+      );
       if (valid)
-        await this.recordCallback(client, claim.provider_id, routes, reference);
+        await this.recordCallback(
+          client,
+          claim.provider_id,
+          routes,
+          reference,
+          undefined,
+          cached.callback,
+        );
       await client.query(
         `UPDATE servinexa_payment_callback_jobs SET lease=NULL,lease_until=NULL,completed_at=$3,
         next_attempt_at=$4,failed=$5,payload=$6,attempts=$7 WHERE binding=$1 AND id_hash=$2`,
@@ -1347,6 +1536,7 @@ export class PostgresPayments implements PaymentStore {
             ? this.protection.seal(this.callbackAad(binding, claim.id_hash), {
                 provider_id: claim.provider_id,
                 reference,
+                ...(cached.callback ? { callback: cached.callback } : {}),
               })
             : job.payload,
           newer && !valid ? 0 : Number(job.attempts),

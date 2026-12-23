@@ -45,6 +45,10 @@ import {
 } from "./http-egress.js";
 import type { PreparedRequest } from "../application/connectors.js";
 import { parsePaymentResponse, safePaymentUrl } from "./payment-wire.js";
+import {
+  paymentResponse,
+  type PaymentResponse,
+} from "../application/payments.js";
 
 const ENDPOINTS = {
   dedicated_uat: {
@@ -520,6 +524,7 @@ export class MakutaProvider implements PaymentProvider {
     reference: string,
     authorize?: () => Promise<void>,
     observe?: PaymentProviderObserver,
+    retainResponse?: (response: PaymentResponse) => void,
   ): Promise<ProviderPayment> {
     const controller = new AbortController();
     const timeout = setTimeout(
@@ -564,6 +569,11 @@ export class MakutaProvider implements PaymentProvider {
         observe,
         "create",
       );
+      try {
+        retainResponse?.(paymentResponse(response));
+      } catch {
+        // Retention failure cannot authorize another financial dispatch.
+      }
       try {
         return this.#response(response, input, reference, true);
       } catch {

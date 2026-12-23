@@ -23,10 +23,12 @@ money movement, callback reachability or provider acceptance.
 - Visa card entry belongs on approved provider-hosted checkout. The issuer/ACS
   owns any 3DS challenge. Servinexa does not implement a challenge form or collect
   PAN, CVV, OTP or authentication cryptograms.
-- A create response, browser return, `authenticationStatus`, `eciRaw`, CAVV or
-  callback claim cannot mark a payment paid. The worker independently reads MAKUTA
-  and checks the original reference, transaction, currency, exact amounts and fees.
-  Only the documented financial status establishes the payment state.
+- A create response, browser return, `authenticationStatus`, `eciRaw` or CAVV
+  alone cannot mark a payment paid. Native UAT now consumes MAKUTA's existing
+  `ctob` result callback for a matched, validated transaction. This is an explicit
+  unsigned-callback UAT exception, not authenticated financial evidence.
+  Authenticated recovery reads still check the original reference, transaction,
+  currency, exact amounts and fees. See the [current payment lifecycle](payments-makuta.md).
 - The workbook does not define the transaction API envelope for 3DS results or
   operator rejection reasons. Its expected authentication fields are provider-side
   acceptance evidence, not permission to invent API fields or status mappings.
@@ -34,6 +36,12 @@ money movement, callback reachability or provider acceptance.
   or retained payment data.
 
 ## Coverage references
+
+The original workbook journeys below exercise the independently verified recovery
+path, not the newer direct-callback composition. The additional
+[`payment-callback-completion.test.ts`](../tests/postgres/payment-callback-completion.test.ts)
+suite covers direct unsigned UAT completion, early callbacks, terminal conflicts,
+owner delivery and uncertain-write recovery. No provider case is thereby qualified.
 
 | Reference        | Automated coverage                                                                                                                                                                                                                                           |
 | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -134,10 +142,11 @@ It does not register a new tenant application or approve a connection automatica
 5. Watch **History** below the form. Empty history is collapsed; recorded results
    open automatically. **Unverified callback hint received** is
    separate from the payment result and does not establish its sender. Actual
-   MAKUTA delivery needs provider-side delivery evidence. Arrival alone cannot
-   turn pending into paid/failed: the worker independently verifies MAKUTA's
-   actual result. No raw callback body, PIN, CAVV or invented rejection reason is
-   displayed.
+   MAKUTA delivery needs provider-side delivery evidence. Under the explicit
+   native unsigned-UAT policy, a complete matched result can turn pending into
+   paid/failed; incomplete or unmatched hints require recovery. The badge does
+   not authenticate the sender. No raw callback body, PIN, CAVV or invented
+   rejection reason is displayed.
 
 The visible payment page refreshes recorded history every ten seconds under the
 existing twelve-cycle limit. It also watches for late callback hints on terminal

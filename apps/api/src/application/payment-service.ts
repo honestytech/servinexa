@@ -16,9 +16,12 @@ import {
   type PreparedPayment,
   type PaymentProvider,
   type ProviderPayment,
+  type MakutaCallback,
+  type PaymentResponse,
 } from "./payments.js";
 
 export interface RegisteredPaymentRoute {
+  callback_driven?: boolean;
   tenant_id: string;
   application_id: string;
   approved_at: number;
@@ -37,6 +40,9 @@ export interface PaymentRecord {
   input: CreatePayment;
   view: PaymentView;
   automation?: { candidate_id?: string; poll_at?: number | null };
+  creation_response?: PaymentResponse;
+  callback_result?: MakutaCallback;
+  completion_source?: "unsigned_callback" | "provider_verification";
   provider_diagnostics?: {
     creation?: PaymentProviderDiagnostic[];
     verification?: PaymentProviderDiagnostic[];
@@ -64,6 +70,7 @@ export interface PaymentStore {
     id: string,
     result: ProviderPayment | "unknown" | "not_sent",
     diagnostics?: readonly PaymentProviderDiagnostic[],
+    response?: PaymentResponse,
   ): Promise<PaymentView>;
   claimCheck(
     scope: PaymentScope,
@@ -169,6 +176,7 @@ export class PaymentService {
     if (claimed.replay) return claimed.record.view;
     const record = claimed.record;
     const diagnostics: PaymentProviderDiagnostic[] = [];
+    let response: PaymentResponse | undefined;
     let result: ProviderPayment | "unknown" | "not_sent";
     try {
       result = await scope.route.provider.create(
@@ -179,6 +187,9 @@ export class PaymentService {
         (diagnostic) => {
           if (diagnostics.length < 8) diagnostics.push(diagnostic);
         },
+        (value) => {
+          response = value;
+        },
       );
     } catch (error) {
       result = error instanceof PaymentNotDispatched ? "not_sent" : "unknown";
@@ -188,6 +199,7 @@ export class PaymentService {
       record.view.id,
       result,
       diagnostics,
+      response,
     );
     await this.store.authorize(actor, app);
     return view;

@@ -13,6 +13,8 @@ import { MerchantPaymentProvider } from "../infrastructure/merchant-payment-prov
 import { PostgresPayments } from "../infrastructure/payment-store.js";
 import type { PaymentCallbacks } from "../http/payments.js";
 import { PaymentAutomation } from "../application/payment-automation.js";
+import { PostgresPaymentReceipts } from "../infrastructure/payment-receipts.js";
+import { verifyPaymentReceiptSchema } from "../infrastructure/payment-receipt-schema.js";
 
 export function createPayments(
   pool: Pool,
@@ -21,7 +23,6 @@ export function createPayments(
   clock: () => number,
   revalidate: (actor: ControlIdentity, client: PoolClient) => Promise<void>,
 ) {
-  const store = new PostgresPayments(pool, key, clock, revalidate);
   const routes: RegisteredPaymentRoute[] = configuration.connections.map(
     (connection) => {
       const provider =
@@ -29,6 +30,7 @@ export function createPayments(
           ? new MakutaProvider(configuration.makuta_account!, connection, clock)
           : new MerchantPaymentProvider(connection, clock);
       return {
+        callback_driven: connection.mode === "servinexa_makuta",
         tenant_id: connection.tenant_id,
         application_id: connection.application_id,
         approved_at: Math.max(
@@ -71,8 +73,29 @@ export function createPayments(
       };
     },
   );
+  const destinations = configuration.connections.flatMap((connection, index) =>
+    connection.receipt
+      ? [{ route: routes[index]!, destination: connection.receipt }]
+      : [],
+  );
+  const receipts = destinations.length
+    ? new PostgresPaymentReceipts(pool, key, clock, destinations)
+    : undefined;
+  const store = new PostgresPayments(
+    pool,
+    key,
+    clock,
+    revalidate,
+    receipts
+      ? (client, scope, record) => receipts.enqueue(client, scope, record)
+      : undefined,
+  );
+  const verification = new PaymentAutomation(store, routes, clock);
+  let receiptTurn = false;
   const callbacks: PaymentCallbacks | undefined = configuration.makuta_account
     ? {
+        complete: (result, source) =>
+          store.callback(result.txnId, routes, undefined, source, result),
         proxy_addresses: [...(configuration.callback_proxy_addresses ?? [])],
         ...(configuration.callback_ip_filtering === true
           ? {
@@ -91,6 +114,16 @@ export function createPayments(
   return {
     service: new PaymentService(store, routes, clock),
     callbacks,
-    worker: new PaymentAutomation(store, routes, clock),
+    verifyReceipts: receipts
+      ? () => verifyPaymentReceiptSchema(pool, key)
+      : undefined,
+    worker: {
+      async runOnce() {
+        receiptTurn = !receiptTurn;
+        if (receipts && receiptTurn && (await receipts.runOnce())) return true;
+        if (await verification.runOnce()) return true;
+        return receipts && !receiptTurn ? receipts.runOnce() : false;
+      },
+    },
   };
 }

@@ -393,6 +393,42 @@ describe("native MAKUTA adapter", () => {
     expect(diagnostics.at(-1)?.code).toBe("PAYMENT_RESPONSE_REJECTED");
     expect(JSON.stringify(diagnostics)).not.toContain("never-expose");
   });
+  it("retains bounded financial response fields before validation without retaining messages, checkout tokens or card data", async () => {
+    const { provider } = fixture(
+      reply(
+        response({
+          feeMode: "ADD",
+          pan: "do-not-retain-card-data",
+          access_token: "do-not-retain-token",
+        }),
+      ),
+    );
+    const retain = vi.fn();
+    await expect(
+      provider.create(
+        provider.prepare(input, reference),
+        input,
+        reference,
+        undefined,
+        undefined,
+        retain,
+      ),
+    ).rejects.toThrow("Payment provider outcome unknown");
+    expect(retain).toHaveBeenCalledExactlyOnceWith({
+      id: providerId,
+      thirdPartyReference: reference,
+      feeMode: "ADD",
+      currency: "USD",
+      amount: "9999999999999999.99",
+      totalFee: "0.01",
+      amountDebited: "9999999999999999.99",
+      amountCredited: "9999999999999999.98",
+      status: "TS",
+    });
+    expect(JSON.stringify(retain.mock.calls)).not.toMatch(
+      /never-expose|do-not-retain|checkout/,
+    );
+  });
   it("preserves HTTP evidence when response JSON cannot be parsed", async () => {
     const output = reply({});
     output.payload = Buffer.from("{invalid-json");

@@ -129,6 +129,54 @@ export function paymentFeesBalance(
 export interface PreparedPayment {
   body: Buffer;
 }
+export interface MakutaCallback {
+  txnId: string;
+  scope: "ctob";
+  status: "TS" | "TF" | "TP";
+  callbackReference?: string;
+}
+export type PaymentResponse = Partial<
+  Record<
+    | "id"
+    | "thirdPartyReference"
+    | "feeMode"
+    | "currency"
+    | "amount"
+    | "totalFee"
+    | "amountDebited"
+    | "amountCredited"
+    | "status",
+    string
+  >
+>;
+export function paymentResponse(
+  source: Record<string, unknown>,
+): PaymentResponse {
+  const result: PaymentResponse = {};
+  for (const field of ["id", "thirdPartyReference"] as const)
+    if (paymentOpaque(source[field])) result[field] = source[field];
+  if (typeof source.currency === "string" && /^[A-Z]{3}$/.test(source.currency))
+    result.currency = source.currency;
+  if (source.feeMode === "ADD" || source.feeMode === "DEDUCT")
+    result.feeMode = source.feeMode;
+  if (["TS", "TF", "TP"].includes(String(source.status)))
+    result.status = String(source.status);
+  for (const field of [
+    "amount",
+    "totalFee",
+    "amountDebited",
+    "amountCredited",
+  ] as const)
+    if (
+      typeof source[field] === "string" &&
+      /^(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]{1,2})?$/.test(
+        source[field],
+      ) &&
+      source[field].length <= 80
+    )
+      result[field] = source[field];
+  return result;
+}
 export interface PaymentProviderDiagnostic {
   stage: "oauth" | "create" | "verify";
   code:
@@ -212,6 +260,7 @@ export interface PaymentProvider {
     reference: string,
     authorize: () => Promise<void>,
     observe?: PaymentProviderObserver,
+    retainResponse?: (response: PaymentResponse) => void,
   ): Promise<ProviderPayment>;
   verify(
     id: string,
