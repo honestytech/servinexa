@@ -481,6 +481,11 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig, e
             candidate.application_id===application && candidate.provider_connection_id===connection);
           if(!item || !metaWorkflow)throw new ControlRejected(403,"META_STOCK_DISABLED");
           return metaWorkflow.inventoryOperation(item,work,validate);
+        }}, {run: async ([tenant,application,connection],work,validate)=>{
+          const item=config.metaWorkflow?.connections.find(candidate=>candidate.tenant_id===tenant &&
+            candidate.application_id===application && candidate.provider_connection_id===connection);
+          if(!item || !metaWorkflow)throw new ControlRejected(403,"META_SETTINGS_DISABLED");
+          return metaWorkflow.settingsOperation(item,work,validate);
         }}),
     } : {}),
     ...(activation ? {scopedProduction: activation.grants, productionMarket: activation.markets} : {}),

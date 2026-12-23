@@ -1566,6 +1566,10 @@ describe("owned PostgreSQL workspace market and managed Production integration",
       expect((await request(url, "admin")).json()).toEqual({
         configured: false, has_requests: false, catalog_id: null,
         accepts_order_requests: false, checkout_configured: false, availability_configured: false,
+        settings_configured: false, settings_write_configured: false,
+        settings_context: {phone_number_id: item.account.phoneNumberId, provider_revision: item.account.revision},
+        settings_history: {items: [], total: 0},
+        settings_observations: {items: [], total: 0},
       });
       expect((await system.app.inject({url: "/control/api" + url})).statusCode).toBe(401);
       expect((await request(url.replace(item.target.application_id, "0".repeat(32)), "admin")).statusCode).toBe(404);

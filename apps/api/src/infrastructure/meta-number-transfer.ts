@@ -15,6 +15,7 @@ import { advisoryLockId } from "./postgres-journal.js";
 import { verifyMetaWebhookSchema } from "./meta-webhook-ingress.js";
 import {
   verifyCommerceCheckoutSchema, verifyMetaCommerceSchema, verifyMetaStockSchema, verifyMetaWorkflowSchema,
+  verifyMetaSettingsSchema, verifyMetaSettingsCommandsSchema,
 } from "./meta-workflow-schema.js";
 
 export interface MetaNumberTransferManifest {
@@ -359,7 +360,12 @@ export class PostgresMetaNumberTransfers {
       to_regclass('servinexa_commerce_checkouts') checkouts,
       to_regclass('servinexa_commerce_operations') operations,
       to_regclass('servinexa_meta_stock_heads') stock,
-      to_regclass('servinexa_meta_stock_operations') stock_operations`)).rows[0];
+      to_regclass('servinexa_meta_stock_operations') stock_operations,
+      to_regclass('servinexa_meta_settings_metadata') settings_metadata,
+      to_regclass('servinexa_meta_settings_heads') settings_heads,
+      to_regclass('servinexa_meta_settings_operations') settings_operations,
+      to_regclass('servinexa_meta_settings_commands_metadata') settings_commands_metadata,
+      to_regclass('servinexa_meta_settings_commands') settings_commands`)).rows[0];
     try {
       if (optional.commerce) await verifyMetaCommerceSchema(client);
       if (optional.checkouts || optional.operations) {
@@ -372,6 +378,14 @@ export class PostgresMetaNumberTransfers {
           return fail("META_NUMBER_TRANSFER_OPTIONAL_STATE_UNSUPPORTED");
         await verifyMetaStockSchema(client);
       }
+      if (optional.settings_metadata || optional.settings_heads || optional.settings_operations ||
+        optional.settings_commands_metadata || optional.settings_commands) {
+        if (!optional.settings_metadata || !optional.settings_heads || !optional.settings_operations ||
+          !optional.settings_commands_metadata || !optional.settings_commands)
+          return fail("META_NUMBER_TRANSFER_OPTIONAL_STATE_UNSUPPORTED");
+        await verifyMetaSettingsSchema(client);
+        await verifyMetaSettingsCommandsSchema(client);
+      }
     } catch { return fail("META_NUMBER_TRANSFER_OPTIONAL_STATE_UNSUPPORTED"); }
     const values = [m.source.tenantId, m.source.applicationId, m.source.connectionId,
       m.destination.applicationId, m.destination.connectionId];
@@ -379,16 +393,20 @@ export class PostgresMetaNumberTransfers {
     for (const table of [
       ...(optional.operations ? ["servinexa_commerce_operations"] : []),
       ...(optional.stock_operations ? ["servinexa_meta_stock_operations"] : []),
+      ...(optional.settings_operations ? ["servinexa_meta_settings_operations"] : []),
     ]) {
       if ((await client.query(`SELECT 1 FROM ${table} WHERE ${scoped} AND state='unknown' LIMIT 1`, values)).rows.length)
         fail("META_NUMBER_TRANSFER_UNRESOLVED_WORK");
     }
-    // v1 cannot migrate checkout reservations or stock authority; retain all such history in place and refuse.
+    // v1 cannot migrate retained commerce/settings authority; retain that history in place and refuse.
     for (const table of [
       ...(optional.commerce ? ["servinexa_meta_commerce_requests"] : []),
       ...(optional.checkouts ? ["servinexa_commerce_checkouts"] : []),
       ...(optional.stock ? ["servinexa_meta_stock_heads"] : []),
       ...(optional.stock_operations ? ["servinexa_meta_stock_operations"] : []),
+      ...(optional.settings_heads ? ["servinexa_meta_settings_heads"] : []),
+      ...(optional.settings_operations ? ["servinexa_meta_settings_operations"] : []),
+      ...(optional.settings_commands ? ["servinexa_meta_settings_commands"] : []),
     ]) {
       if ((await client.query(`SELECT 1 FROM ${table} WHERE ${scoped} LIMIT 1`, values)).rows.length)
         fail("META_NUMBER_TRANSFER_OPTIONAL_STATE_UNSUPPORTED");
@@ -448,12 +466,14 @@ export class PostgresMetaNumberTransfers {
         ])).rows[0].held) fail("META_NUMBER_TRANSFER_WORKER_BUSY");
       }
       // Real effect admission holds this shared tenant lock and provider/app SHARE locks through dispatch.
-      // Stock reservations precede that guard, so also serialize their existing scoped reservation lock.
+      // Reservations precede that guard, so serialize stock and settings reservation locks too.
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,770622))",
         [`scoped.production:${m.source.tenantId}`]);
       for (const account of [m.source, m.destination].sort((a, b) =>
         a.applicationId.localeCompare(b.applicationId) || a.connectionId.localeCompare(b.connectionId))) {
         await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,770630))",
+          [canonicalJson(scope(account))]);
+        await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,770631))",
           [canonicalJson(scope(account))]);
       }
       const rows = (await client.query<{ provider: ProviderConnection; application: string }>(

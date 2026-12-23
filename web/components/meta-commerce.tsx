@@ -11,6 +11,8 @@ import { useLocale } from "../lib/i18n";
 import { Button, MessageBar } from "./ui";
 import TechnicalDetails from "./technical-details";
 import CommerceCheckout from "./commerce-checkout";
+import MetaCommerceSettingsPanel from "./meta-commerce-settings";
+import MetaCommerceSettingsHistory from "./meta-commerce-settings-history";
 import {
   MetaAvailability,
   newestMetaStockUpdate,
@@ -143,7 +145,14 @@ export default function MetaCommerce({
       </section>
     ) : null;
   }
-  if (!status.configured && !status.has_requests) return null;
+  if (
+    !status.configured &&
+    !status.has_requests &&
+    !status.settings &&
+    !status.settings_history?.total &&
+    !status.settings_observations?.total
+  )
+    return null;
   return (
     <section aria-label={t("WhatsApp catalog and requests")}>
       <h3>{t("WhatsApp catalog and requests")}</h3>
@@ -165,6 +174,28 @@ export default function MetaCommerce({
             "Commerce information could not be loaded. Check access and connection readiness.",
           )}
         </MessageBar>
+      )}
+      {(status.settings_configured || status.settings) && (
+        <MetaCommerceSettingsPanel
+          key={root}
+          client={client}
+          root={root}
+          initial={status.settings}
+          context={status.settings_context}
+          editable={editable}
+          readable={status.settings_configured === true}
+          writable={status.settings_write_configured === true}
+          onStatus={setStatus}
+        />
+      )}
+      {(status.settings_history || status.settings_observations) && (
+        <MetaCommerceSettingsHistory
+          key={root + "/settings/history"}
+          client={client}
+          root={root}
+          initial={status.settings_history}
+          observations={status.settings_observations}
+        />
       )}
       <Button
         type="button"

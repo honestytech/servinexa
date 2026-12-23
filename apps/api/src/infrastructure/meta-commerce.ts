@@ -8,12 +8,17 @@ import type {
   CommerceCheckoutView,
   ProviderConnection,
   StudioApplication,
+  MetaCommerceSettingsContext,
+  MetaCommerceSettingsHistoryPage,
+  MetaCommerceSettingsObservationHistoryPage,
 } from "@servinexa/contracts";
 import { applicationEnvironment, canonicalJson } from "@servinexa/contracts";
 import { ControlRejected, requireRole } from "../application/control-policy.js";
 import type { MetaWorkflowConfiguration, MetaWorkflowConnection } from "../config/meta-workflow.js";
 import { MetaProtection } from "./meta-graph.js";
-import { verifyMetaCommerceSchema } from "./meta-workflow-schema.js";
+import { verifyMetaCommerceSchema, verifyMetaSettingsSchema, verifyMetaSettingsCommandsSchema } from "./meta-workflow-schema.js";
+import { MetaCommerceSettingsStore, type MetaCommerceSettingsAuthority } from "./meta-commerce-settings.js";
+import { settingsConfirmation } from "../application/meta-commerce-settings.js";
 import {
   CommerceCheckouts,
   type CommerceCheckoutAuthority,
@@ -26,6 +31,7 @@ export class MetaCommerce {
   private readonly configuration: MetaWorkflowConfiguration;
   private readonly checkouts: CommerceCheckouts;
   private readonly stock: MetaStock;
+  private readonly settingsStore: MetaCommerceSettingsStore;
   constructor(
     private readonly pool: Pool,
     configuration: MetaWorkflowConfiguration,
@@ -44,11 +50,13 @@ export class MetaCommerce {
     ) => Promise<MetaCommerceCatalogPage>,
     private readonly checkoutAuthority?: CommerceCheckoutAuthority,
     private readonly stockAuthority?: MetaStockAuthority,
+    private readonly settingsAuthority?: MetaCommerceSettingsAuthority,
   ) {
     this.protection = new MetaProtection(key);
     this.configuration = structuredClone(configuration);
     this.checkouts = new CommerceCheckouts(pool, key, clock);
     this.stock = new MetaStock(pool, key, clock);
+    this.settingsStore = new MetaCommerceSettingsStore(pool, key, clock);
   }
   private async scoped<T>(
     actor: ControlIdentity,
@@ -154,12 +162,34 @@ export class MetaCommerce {
       application,
       connection,
       async (_client, tenant) => {
-        const commerce = this.configuration.connections.find(
+        const configured = this.configuration.connections.find(
           (item) =>
             item.tenant_id === tenant &&
             item.application_id === application &&
             item.provider_connection_id === connection,
-        )?.commerce;
+        );
+        const commerce = configured?.commerce;
+        const settingsInstalled = !!(await _client.query(
+          "SELECT to_regclass('servinexa_meta_settings_metadata') marker",
+        )).rows[0].marker;
+        const saved = settingsInstalled ? (await _client.query<{ phone: string; revision: string }>(
+          `SELECT document#>>'{assets,phone_number_id}' phone,document->>'revision' revision FROM servinexa_provider_connections
+           WHERE tenant_id=$1 AND application_id=$2 AND id=$3`, [tenant, application, connection],
+        )).rows[0] : undefined;
+        const context: MetaCommerceSettingsContext | undefined = saved && /^[1-9][0-9]{0,31}$(?![\s\S])/.test(saved.phone) &&
+          /^[1-9][0-9]{0,15}$(?![\s\S])/.test(saved.revision) && Number.isSafeInteger(Number(saved.revision))
+          ? { phone_number_id: saved.phone, provider_revision: Number(saved.revision) } : undefined;
+        const settings = context
+          ? this.settingsStore.present(await this.settingsStore.local(_client,
+            [tenant, application, connection, context.phone_number_id]), context)
+          : undefined;
+        const commandsInstalled = settingsInstalled && !!(await _client.query(
+          "SELECT to_regclass('servinexa_meta_settings_commands_metadata') marker",
+        )).rows[0].marker;
+        const settingsHistory = settingsInstalled
+          ? await this.settingsStore.history(_client, [tenant, application, connection]) : undefined;
+        const settingsObservations = settingsInstalled
+          ? await this.settingsStore.observations(_client, [tenant, application, connection], { order: "desc" }) : undefined;
         const installed = (
           await _client.query(
             "SELECT to_regclass('servinexa_meta_commerce_requests') installed",
@@ -181,9 +211,57 @@ export class MetaCommerce {
           checkout_configured: !!commerce?.checkout && !!this.checkoutAuthority,
           availability_configured:
             !!commerce?.manage_availability && !!this.stockAuthority,
+          settings_configured: !!commerce && !!this.settingsAuthority && !!commandsInstalled,
+          settings_write_configured: !!commerce?.manage_settings && !!this.settingsAuthority && !!commandsInstalled,
+          ...(settings ? { settings } : {}),
+          ...(context ? { settings_context: context } : {}),
+          ...(settingsHistory ? { settings_history: settingsHistory } : {}),
+          ...(settingsObservations ? { settings_observations: settingsObservations } : {}),
         };
       },
     );
+  }
+  async settings(
+    actor: ControlIdentity,
+    application: string,
+    connection: string,
+    input: unknown,
+    read = false,
+  ) {
+    const tenant = requireRole(actor, true, true);
+    settingsConfirmation(input, !read);
+    const configured = this.configuration.connections.find(item => item.tenant_id === tenant &&
+      item.application_id === application && item.provider_connection_id === connection);
+    await this.scoped(actor, application, connection, async client => {
+      const installed = (await client.query(`SELECT to_regclass('servinexa_meta_settings_metadata') marker,
+        to_regclass('servinexa_meta_settings_commands_metadata') commands`)).rows[0];
+      if (!installed.marker || !installed.commands)
+        throw new ControlRejected(503, "META_SETTINGS_DISABLED");
+      await verifyMetaSettingsSchema(client);
+      await verifyMetaSettingsCommandsSchema(client);
+      if (configured) await this.stockReservation(actor, client, configured);
+    });
+    if (!this.settingsAuthority || !configured?.commerce || (!read && !configured.commerce.manage_settings))
+      throw new ControlRejected(503, "META_SETTINGS_DISABLED");
+    return this.settingsAuthority.run([tenant, application, connection], (phone, port) => {
+      if (phone !== configured.phone_number_id) throw new ControlRejected(403, "PROVIDER_RUNTIME_SCOPE_DENIED");
+      const scope = [tenant, application, connection, phone] as const;
+      const authorize = (client: PoolClient) => this.stockReservation(actor, client, configured);
+      const context = { phone_number_id: phone, provider_revision: configured.provider_revision };
+      return read
+        ? this.settingsStore.read(scope, port, authorize, context)
+        : this.settingsStore.update(scope, actor.actor_id, input, port, authorize, context);
+    }, this.providerValidation(actor, application, connection, configured.provider_revision));
+  }
+  settingsHistory(actor: ControlIdentity, application: string, connection: string,
+    query: Record<string, unknown> = {}): Promise<MetaCommerceSettingsHistoryPage> {
+    return this.scoped(actor, application, connection, client =>
+      this.settingsStore.history(client, [requireRole(actor), application, connection], query));
+  }
+  settingsObservations(actor: ControlIdentity, application: string, connection: string,
+    query: Record<string, unknown> = {}): Promise<MetaCommerceSettingsObservationHistoryPage> {
+    return this.scoped(actor, application, connection, client =>
+      this.settingsStore.observations(client, [requireRole(actor), application, connection], query));
   }
   async catalog(
     actor: ControlIdentity,

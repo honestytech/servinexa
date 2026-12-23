@@ -21,6 +21,7 @@ export interface MetaCommerceConfiguration {
   accept_order_requests: boolean;
   checkout?: CommerceGatewayConfiguration;
   manage_availability?: boolean;
+  manage_settings?: boolean;
 }
 export interface MetaCartRequest {
   catalog_id: string;
@@ -75,9 +76,10 @@ export function metaCommerceConfiguration(
   source: unknown,
 ): MetaCommerceConfiguration {
   const value = object(source);
-  exact(value, ["catalog_id", "presentations", "accept_order_requests"], ["checkout","manage_availability"]);
+  exact(value, ["catalog_id", "presentations", "accept_order_requests"], ["checkout","manage_availability","manage_settings"]);
   if (value.checkout !== undefined) commerceGatewayConfiguration(value.checkout);
   if(value.manage_availability!==undefined && typeof value.manage_availability!=="boolean")fail();
+  if(value.manage_settings!==undefined && typeof value.manage_settings!=="boolean")fail();
   if (
     typeof value.catalog_id !== "string" ||
     !/^[1-9][0-9]{0,31}$(?![\s\S])/.test(value.catalog_id) ||
