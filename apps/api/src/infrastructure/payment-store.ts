@@ -1175,16 +1175,37 @@ export class PostgresPayments implements PaymentStore {
     source?: string,
     result?: MakutaCallback,
   ) {
-    await this.transaction((client) =>
-      this.recordCallback(
+    await this.transaction(async (client) => {
+      if (source !== undefined && result) {
+        const hash = this.protection.hash([
+          "provider",
+          "makuta.uat",
+          providerId,
+        ]);
+        const known = await client.query(
+          "SELECT 1 FROM servinexa_payments WHERE provider_namespace='makuta.uat' AND provider_id_hash=$1 LIMIT 1",
+          [hash],
+        );
+        if (
+          known.rows.length &&
+          (await this.reserveReadBudget(
+            client,
+            this.protection.hash(["callback.known.admission", hash]),
+            8,
+            80,
+          ))
+        )
+          throw new ControlRejected(429, "PAYMENT_CALLBACK_LIMIT");
+      }
+      await this.recordCallback(
         client,
         providerId,
         routes,
         reference,
         source,
         result,
-      ),
-    );
+      );
+    });
   }
   private async recordCallback(
     client: PoolClient,

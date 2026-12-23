@@ -120,8 +120,10 @@ including this common receipt information:
 `id` is the receiver's UUID. `status` is `applied` or `needs_review`;
 `applied_amount_minor` is a canonical nonnegative integer string, at most
 18 digits. `review_reason` is null or a bounded reason code up to 128 characters.
-`recorded_at` is an ISO timestamp and `recorded_by` is a nonblank identifier up
-to 128 characters. Extra service-owned response fields are permitted, including
+`recorded_at` is an extended ISO date-time with seconds, an explicit `Z` or
+`+/-HH:mm` offset, and an optional 1-9 digit fractional second. Locale/date-only
+strings and invalid calendar dates are rejected. `recorded_by` is a nonblank
+identifier up to 128 characters. Extra service-owned response fields are permitted, including
 rent-service's `landlord_id`, `receipt_id`, and payment/reversal details.
 Servinexa does not retain or expose the raw response.
 

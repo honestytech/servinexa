@@ -457,6 +457,14 @@ describe("callback-driven UAT payment completion and owner receipts", () => {
     { id: "invalid-record-id" },
     { status: "success" },
     { applied_amount_minor: 100005 },
+    ...[
+      "12/23/2026",
+      "1",
+      "2026-12-23",
+      "2026-02-30T00:00:00Z",
+      "2026-12-23T24:00:00Z",
+      "2026-12-23T00:00:00Z\n",
+    ].map((recorded_at) => ({ recorded_at })),
   ])(
     "rejects a mismatched or malformed receipt acknowledgment %j",
     async (change) => {
@@ -481,6 +489,31 @@ describe("callback-driven UAT payment completion and owner receipts", () => {
       ).toBe("uncertain");
     },
   );
+  it.each([
+    "2026-12-23T00:00:00Z",
+    "2026-12-23T01:00:00.123456+01:00",
+    "2024-02-29T23:59:59-06:00",
+  ])("accepts an explicit ISO recording timestamp %s", async (recorded_at) => {
+    await service.create(actor, application, connection, input());
+    await complete(callback("TS"));
+    outbound.mockImplementationOnce(async (_policy, outgoing) => ({
+      status: 200,
+      headers: { "content-type": "application/json" },
+      payload: Buffer.from(
+        JSON.stringify({
+          ...acknowledgment(
+            JSON.parse(Buffer.from(outgoing.body).toString()) as PaymentReceipt,
+          ),
+          recorded_at,
+        }),
+      ),
+    }));
+    await receipts.runOnce();
+    expect(
+      (await pool.query("SELECT state FROM servinexa_payment_receipts")).rows[0]
+        .state,
+    ).toBe("delivered");
+  });
   it("acknowledges an owner review receipt without claiming that the owner applied the payment", async () => {
     await service.create(actor, application, connection, input());
     await complete(callback("TS"));
@@ -1246,6 +1279,107 @@ describe("callback-driven UAT payment completion and owner receipts", () => {
       ).rows[0].n,
     ).toBe("1");
   });
+  it.each([0, 2])(
+    "preserves the current legacy not-sent retry slot with %s retired attempts during provisioning",
+    async (retired) => {
+      const owner = route.receipt!;
+      delete route.receipt;
+      await pool.query(
+        "DROP TABLE servinexa_payment_business_identities; DROP TABLE servinexa_payment_identity_metadata",
+      );
+      try {
+        const request = {
+          ...input(),
+          business_reference: "12345678-9AbC-4dEf-8aBC-123456789aBc",
+        };
+        vi.mocked(provider.create).mockRejectedValue(
+          new PaymentNotDispatched(),
+        );
+        const first = await service.create(
+          actor,
+          application,
+          connection,
+          request,
+        );
+        let current = first;
+        for (let attempt = 0; attempt < retired; attempt++) {
+          now += 61;
+          current = await service.create(actor, application, connection, {
+            ...request,
+            request_id: id(),
+            retry_of: current.id,
+          });
+        }
+        expect(current.retry_eligible).toBe(true);
+        const history = (
+          await pool.query(
+            "SELECT id,business_hash,payload FROM servinexa_payments ORDER BY id",
+          )
+        ).rows;
+        await provisionPaymentReceiptSchema(
+          pool,
+          key,
+          "payments-receipts-additive-uat-v1",
+        );
+        expect(
+          (
+            await pool.query(
+              "SELECT id,business_hash,payload FROM servinexa_payments ORDER BY id",
+            )
+          ).rows,
+        ).toEqual(history);
+        expect(
+          (
+            await pool.query(
+              "SELECT payment_id FROM servinexa_payment_business_identities",
+            )
+          ).rows,
+        ).toEqual([{ payment_id: current.id }]);
+        route.receipt = owner;
+        if (retired)
+          await expect(
+            service.create(actor, application, connection, {
+              ...request,
+              request_id: id(),
+              retry_of: first.id,
+            }),
+          ).rejects.toMatchObject({ code: "PAYMENT_RETRY_UNAVAILABLE" });
+        vi.mocked(provider.create).mockImplementationOnce(
+          async (_prepared, _input, _reference, authorize) => {
+            await authorize();
+            return {
+              id: "synthetic-provider-id",
+              state: "pending",
+              checkout_url: null,
+            };
+          },
+        );
+        now += 61;
+        const retried = await service.create(actor, application, connection, {
+          ...request,
+          request_id: id(),
+          retry_of: current.id,
+          business_reference: request.business_reference.toLowerCase(),
+        });
+        expect(retried.state).toBe("pending");
+        expect(provider.create).toHaveBeenCalledTimes(retired + 2);
+        await complete(callback("TS"));
+        expect(
+          (
+            await pool.query(
+              "SELECT count(*) n FROM servinexa_payment_receipts",
+            )
+          ).rows[0].n,
+        ).toBe("1");
+      } finally {
+        await provisionPaymentReceiptSchema(
+          pool,
+          key,
+          "payments-receipts-additive-uat-v1",
+        );
+      }
+    },
+  );
   it("indexes existing authored UUID fences during explicit provisioning without rewriting history or queuing receipts", async () => {
     const owner = route.receipt!;
     delete route.receipt;
@@ -1507,6 +1641,60 @@ describe("callback-driven UAT payment completion and owner receipts", () => {
       ).toMatchObject({ callback_received: true, state: "pending" });
     },
   );
+  it("bounds known-result admissions without blocking cached replay or another transaction", async () => {
+    await service.create(actor, application, connection, input());
+    const document = {
+      id: application,
+      tenant_id: "owned",
+      environment: "sandbox",
+      status: "active",
+    };
+    await pool.query("UPDATE studio_applications SET document=$1", [
+      JSON.stringify({ ...document, status: "archived" }),
+    ]);
+    const burst = await Promise.allSettled(
+      Array.from({ length: 9 }, () => complete(callback("TS"))),
+    );
+    expect(
+      burst.filter((result) => result.status === "fulfilled"),
+    ).toHaveLength(8);
+    expect(
+      burst.filter((result) => result.status === "rejected"),
+    ).toMatchObject([
+      { reason: { status: 429, code: "PAYMENT_CALLBACK_LIMIT" } },
+    ]);
+    expect(
+      (await pool.query("SELECT state FROM servinexa_payments")).rows[0].state,
+    ).toBe("pending");
+    expect(
+      (await pool.query("SELECT count(*) n FROM servinexa_payment_receipts"))
+        .rows[0].n,
+    ).toBe("0");
+    await pool.query("UPDATE studio_applications SET document=$1", [
+      JSON.stringify(document),
+    ]);
+    await new PaymentAutomation(store, [route], () => now).runOnce();
+    expect((await page()).state).toBe("paid");
+    vi.mocked(provider.create).mockImplementationOnce(
+      async (_prepared, _input, _reference, authorize) => {
+        await authorize();
+        return {
+          id: "synthetic-other-id",
+          state: "pending",
+          checkout_url: null,
+        };
+      },
+    );
+    await service.create(actor, application, connection, input());
+    await complete({ ...callback("TS"), txnId: "synthetic-other-id" });
+    expect(
+      (await pool.query("SELECT count(*) n FROM servinexa_payment_receipts"))
+        .rows[0].n,
+    ).toBe("2");
+    expect(provider.verify).not.toHaveBeenCalled();
+    expect(provider.lookupReference).not.toHaveBeenCalled();
+    expect(outbound).not.toHaveBeenCalled();
+  });
   it.each(
     (["archived", "paused", "expired", "not-yet-active"] as const).flatMap(
       (inactive) =>

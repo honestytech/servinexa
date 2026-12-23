@@ -122,6 +122,7 @@ async function backfillBusinessIdentities(
         record.view.business_reference !== record.input.business_reference
       )
         throw new Error("Valid original payment record required");
+      // Retried attempts have moved hashes; their replacement owns the current slot.
       if (
         row.business_hash !==
         protection.hash([

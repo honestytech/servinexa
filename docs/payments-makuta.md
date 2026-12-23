@@ -306,6 +306,10 @@ need not retry the callback or change its system.
 Replaying a terminal callback for an established transaction does not consume or
 wait on provider-read budgets, failure limits or polling limits. Unassociated
 transaction hints still require bounded authenticated financial verification.
+External complete-result callbacks for an already-known transaction have a
+separate atomic quota of eight per minute and eighty per day per transaction,
+checked before taking the payment lock. This does not consume anonymous
+discovery capacity or limit internal replay of an already-retained callback.
 A confirmed explicit verification may independently verify an unsigned paid
 outcome without resending creation or queuing another receipt. A matching paid
 read upgrades provenance; a conflicting pending/failed read preserves the paid

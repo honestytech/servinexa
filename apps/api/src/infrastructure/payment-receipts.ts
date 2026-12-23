@@ -59,6 +59,22 @@ interface ReceiptDelivery {
   result_source: "unsigned_callback" | "provider_verification";
 }
 
+function receiptTimestamp(value: unknown) {
+  if (
+    typeof value !== "string" ||
+    value.length > 64 ||
+    !/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$(?![\s\S])/.test(
+      value,
+    ) ||
+    !Number.isFinite(Date.parse(value))
+  )
+    return false;
+  return (
+    new Date(value.slice(0, 10)).toISOString().slice(0, 10) ===
+    value.slice(0, 10)
+  );
+}
+
 function acknowledges(
   receipt: PaymentReceipt,
   response: Record<string, unknown>,
@@ -72,9 +88,7 @@ function acknowledges(
     (response.review_reason === null ||
       (typeof response.review_reason === "string" &&
         response.review_reason.length <= 128)) &&
-    typeof response.recorded_at === "string" &&
-    response.recorded_at.length <= 64 &&
-    Number.isFinite(Date.parse(response.recorded_at)) &&
+    receiptTimestamp(response.recorded_at) &&
     paymentText(response.recorded_by) &&
     response.recorded_by.trim().length > 0
   );
