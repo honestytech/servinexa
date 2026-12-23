@@ -196,6 +196,24 @@ describe("frontend/backend isolation", () => {
     );
 
   it.each([
+    "../app/api/private",
+    "../app/server/private",
+    "../app/nested/api/deep/private",
+    "../app/nested/server/deep/private",
+    "../components/api/private",
+    "../components/server/private",
+    "../components/nested/api/deep/private",
+    "../components/nested/server/deep/private",
+  ])(
+    "rejects protected app/component directories in both profiles: %s",
+    (specifier) => {
+      const source = `import { internal } from "${specifier}";`;
+      expect(check(source).length).toBeGreaterThan(0);
+      expect(checkTest(source).length).toBeGreaterThan(0);
+    },
+  );
+
+  it.each([
     'const key = "constructor"; const run = (() => {})[key];',
     'const run = (() => {})["con" + "structor"];',
     'const prefix = "con"; const key = prefix + "structor"; const alias = key; const run = (() => {})[alias];',

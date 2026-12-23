@@ -375,7 +375,7 @@ export function uiBoundaryViolations(
           "public",
           ...(profile === "test" ? ["tests"] : []),
         ].includes(parts[1] ?? "") ||
-        (parts[1] === "app" &&
+        (["app", "components"].includes(parts[1] ?? "") &&
           parts.slice(2).some((part) => part === "api" || part === "server")) ||
         /\.server(?:\.[cm]?[jt]sx?)?$/.test(target)
       ) {
