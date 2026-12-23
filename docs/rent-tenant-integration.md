@@ -15,8 +15,11 @@ the seven normalized, service-owned POST bindings from explicitly approved
 tenant/application, client, landlord, issuer, origin/IP, credential-reference and
 approval pins. Its explicit `verified_phone` profile rejects old signing fields.
 There is **no outgoing Ed25519 proof, JWT or new signing key** in this profile.
-Only the referenced existing tenant-only `tenants:access` bearer is used over
-the approved pinned HTTPS origin. Never substitute an aggregate/payment token.
+Only the referenced existing dedicated landlord-scoped `tenants:access` bearer
+is used over the approved pinned HTTPS origin. Its landlord and `tenant_issuer`
+must match the exact protected connection approval. An all-landlord bearer is
+not approved for these Servinexa profiles, even if a provider supports that mode.
+Never substitute an aggregate/payment token.
 
 ### Optional landlord support
 
@@ -139,8 +142,10 @@ activation gating. The normalized, service-owned contract endpoints are:
 | `rent.tenant.support` (opt-in) | `POST /operations/support`     | 1.1      |
 
 Every execution `operation_version` is **1.0**, including the 1.1 read contracts.
-The shared executor supports all seven contracts, including enrollment. There
-is no runtime import from a rent-service checkout and no new rental engine.
+The shared executor supports the seven baseline contracts, including enrollment,
+plus the optional support contract only when explicitly approved and enabled
+(eight contracts in that profile). There is no runtime import from a rent-service
+checkout and no new rental engine.
 The raw DTOs do not satisfy every Studio output: navigation labels, exact money
 display, invalid-invitation results and receipt descriptions need provider-owned
 normalization. Do not claim that generic field mapping implements those rules.

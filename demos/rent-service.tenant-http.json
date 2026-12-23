@@ -1,9 +1,9 @@
 {
   "manifest_version": "1.1",
   "status": "locally_implemented_not_deployed_or_live_accepted",
-  "configuration": "RENT_TENANT_ADMISSION_CONFIG_FILE with origin and an existing tenant-only client allowlist; endpoints disabled when absent. Each gateway defaults to its credential's landlord; explicit landlord_scope=all serves current and future landlords through invitation redemption and verified-identity links. Set operations_enabled=false inside the retained config to withdraw endpoints while retaining bound-client transport/context/confirmation enforcement. Legacy signing-key configurations must be explicitly replaced, not silently downgraded.",
+  "configuration": "RENT_TENANT_ADMISSION_CONFIG_FILE with origin and an existing dedicated landlord-scoped tenant-only client allowlist; endpoints disabled when absent. This Servinexa profile requires the credential's landlord to match the approved connection landlord_reference. All-landlord credentials are not supported or approved by this manifest. Set operations_enabled=false inside the retained config to withdraw endpoints while retaining bound-client transport/context/confirmation enforcement. Legacy signing-key configurations must be explicitly replaced, not silently downgraded.",
   "headers": {
-    "Authorization": "Bearer <existing allowlisted tenants:access credential>",
+    "Authorization": "Bearer <existing approved landlord-scoped tenants:access credential>",
     "Content-Type": "application/json",
     "X-Rent-Tenant-Subject": "<canonical E.164 phone, including +country-code, verified by the authenticated gateway's channel/session; never menu input>",
     "X-Rent-Tenant-Confirmation": "<enrollment only: confirmed or cancelled, derived by the trusted gateway from the verified user-confirmation event>",
@@ -508,10 +508,10 @@
   "admission": {
     "mode": "trusted_gateway_bearer",
     "transport": "HTTPS at the configured origin; forwarded protocol/host trusted only from the single explicitly configured proxy IP. Plain HTTP is allowed only for a configured loopback origin with a loopback socket peer.",
-    "credential": "Existing allowlisted client with only tenants:access. Issuer comes from the credential; landlord scope defaults to that credential. Explicit server-side landlord_scope=all permits invitation redemption across landlords and reads only through the verified subject's active links. Never accept scope, landlord or issuer from request inputs. No separate signing/public keys, JWT or body signature.",
+    "credential": "Existing approved dedicated landlord-scoped client with only tenants:access. Landlord and tenant_issuer come from the credential and must match the exact protected connection approval. Do not use an all-landlord bearer with this profile. Never accept scope, landlord or issuer from request inputs. No separate signing/public keys, JWT or body signature.",
     "identity_boundary": "Only the approved verified-admission boundary may hold/use this credential and construct verified-phone/confirmation headers. Strip untrusted incoming identity headers and never accept phones, issuers or confirmations from simulator/workflow inputs. Rent-service trusts this authenticated gateway assertion; it does not independently verify phone control.",
     "phone_identity": "Use canonical E.164 as X-Rent-Tenant-Subject; reject local formats/spaces rather than guessing a country. Rent-service hashes it within the existing landlord/tenant_issuer scope. Phone format/contact-record matches do not authorize access: a separately approved invitation must establish the link. Existing opaque-subject links are not rewritten or automatically merged. Number changes/reassignment require explicit revocation and separately approved re-enrollment.",
-    "compromise": "Possession of this bearer credential authorizes subject assertions within its configured landlord/issuer scope, including all landlords when explicitly enabled. It must not be exposed to browsers, arbitrary workflow execution, public proxying, or generic caller-controlled dispatch.",
+    "compromise": "Possession of this bearer credential authorizes subject assertions within its approved single-landlord/issuer scope. It must not be exposed to browsers, arbitrary workflow execution, public proxying, or generic caller-controlled dispatch.",
     "bound_client_raw_routes": "The same transport and verified-phone checks apply to raw tenant routes for allowlisted clients; raw enrollment also requires X-Rent-Tenant-Confirmation=confirmed. Legacy unbound raw clients retain existing opaque-subject behavior.",
     "retries": "No request-level signature expiry or anti-replay claim. Ledger authorization/revocation is checked on every request. Enrollment is atomically deduplicated, never automatically retried after an uncertain result."
   },
