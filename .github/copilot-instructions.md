@@ -38,6 +38,9 @@ including edits later reverted. This prevents a previously passing head from
 becoming a protected-file revert when `main` advances. Rebase/squash designer
 branches if updating them would otherwise bring backend changes into their merge
 diffs. The guard refreshes open main PRs after main advances.
+Inspection uses a bounded, shared tree cache and at most 200 uncached tree reads
+per PR; squash long or complex UI histories if they exceed that budget.
+Scope decisions use completed check runs, not append-only commit statuses.
 
 Allowed component files may contain existing effects, permission checks or API
 calls. The automated path check does not prove that edits inside them are

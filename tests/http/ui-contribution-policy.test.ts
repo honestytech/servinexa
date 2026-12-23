@@ -45,6 +45,7 @@ function fixture(
   const mutations: { path: string; method: string; body: unknown }[] = [];
   const reads: string[] = [];
   let prReads = 0;
+  let checkId = 0;
   const request = async <T>(
     path: string,
     method = "GET",
@@ -52,7 +53,7 @@ function fixture(
   ): Promise<T> => {
     if (method !== "GET") {
       mutations.push({ path, method, body });
-      return {} as T;
+      return (path.endsWith("/check-runs") ? { id: ++checkId } : {}) as T;
     }
     reads.push(path);
     if (path.includes("/commits/") && path.includes("/statuses?"))
@@ -203,7 +204,9 @@ describe("UI-only contribution policy", () => {
         ownerControlled,
       });
       expect(await enforceUiScope(123, request)).toBe(allowed);
-      expect(mutations.some((call) => call.method === "PATCH")).toBe(false);
+      expect(mutations.some((call) => call.path.includes("/pulls/"))).toBe(
+        false,
+      );
       if (!allowed)
         expect(
           mutations.find((call) => call.path.endsWith("/comments"))?.body,
@@ -211,11 +214,11 @@ describe("UI-only contribution policy", () => {
           body: expect.stringContaining(`Commit \`${head}\``),
         });
       expect(
-        mutations.filter((call) => call.path.includes("/statuses/")).at(-1)
+        mutations.filter((call) => call.path.includes("/check-runs/")).at(-1)
           ?.body,
       ).toMatchObject({
-        state: allowed ? "success" : "failure",
-        context: "UI-only contribution scope",
+        conclusion: allowed ? "success" : "failure",
+        name: "UI-only contribution scope",
       });
     },
   );
@@ -226,7 +229,7 @@ describe("UI-only contribution policy", () => {
       changedHead: true,
     });
     expect(await enforceUiScope(123, request)).toBe(false);
-    expect(mutations.some((call) => call.method === "PATCH")).toBe(false);
+    expect(mutations.some((call) => call.path.includes("/pulls/"))).toBe(false);
   });
 
   it.each(["base", "head"] as const)(
@@ -234,8 +237,10 @@ describe("UI-only contribution policy", () => {
     async (incomplete) => {
       const { request, mutations } = fixture({ truncated: incomplete });
       await expect(enforceUiScope(123, request)).rejects.toThrow("Incomplete");
-      expect(mutations.some((call) => call.method === "PATCH")).toBe(false);
-      expect(mutations.at(-1)?.body).toMatchObject({ state: "failure" });
+      expect(mutations.some((call) => call.path.includes("/pulls/"))).toBe(
+        false,
+      );
+      expect(mutations.at(-1)?.body).toMatchObject({ conclusion: "failure" });
     },
   );
 
@@ -260,8 +265,10 @@ describe("UI-only contribution policy", () => {
         filename: "apps/api/src/app.ts",
       });
       expect(await enforceUiScope(123, request)).toBe(false);
-      expect(mutations.some((call) => call.method === "PATCH")).toBe(false);
-      expect(mutations.at(-2)?.body).toMatchObject({ state: "failure" });
+      expect(mutations.some((call) => call.path.includes("/pulls/"))).toBe(
+        false,
+      );
+      expect(mutations.at(-2)?.body).toMatchObject({ conclusion: "failure" });
     },
   );
 
@@ -274,7 +281,9 @@ describe("UI-only contribution policy", () => {
         filename: "apps/api/src/app.ts",
       });
       expect(await enforceUiScope(123, request)).toBe(true);
-      expect(mutations.some((call) => call.method === "PATCH")).toBe(false);
+      expect(mutations.some((call) => call.path.includes("/pulls/"))).toBe(
+        false,
+      );
       results.push(mutations.at(-1)?.body);
     }
     expect(results[0]).toEqual(results[1]);
@@ -359,11 +368,52 @@ describe("UI-only contribution policy", () => {
     );
   });
 
-  it.each([false, true])(
+  it("bounds tree memory and fails closed before excessive history inspection", async () => {
+    const commits = Array.from({ length: 201 }, (_, index) => ({
+      sha: index === 200 ? head : (index + 1).toString(16).padStart(40, "0"),
+      parents: [
+        {
+          sha: index === 0 ? pr.base.sha : index.toString(16).padStart(40, "0"),
+        },
+      ],
+    }));
+    const { request, mutations, reads } = fixture({ commits });
+    const cache = new Map<string, Promise<GitTreeEntry[]>>();
+    await expect(enforceUiScope(123, request, true, cache)).rejects.toThrow(
+      "Inspection budget exceeded",
+    );
+    expect(cache.size).toBeLessThanOrEqual(16);
+    expect(reads.filter((path) => path.includes("/git/trees/"))).toHaveLength(
+      200,
+    );
+    expect(mutations.at(-1)?.body).toMatchObject({ conclusion: "failure" });
+  });
+
+  it("uses separately completed check runs instead of exhausting append-only statuses", async () => {
+    const { request, mutations } = fixture({
+      attestations: [
+        { context: ownerContext, state: "success", creator: { id: 41898282 } },
+      ],
+    });
+    expect(await enforceUiScope(123, request)).toBe(true);
+    expect(await enforceUiScope(123, request)).toBe(true);
+    for (const id of [1, 2])
+      expect(
+        mutations.find((call) => call.path.endsWith(`/check-runs/${id}`))?.body,
+      ).toMatchObject({ status: "completed", conclusion: "success" });
+    expect(mutations.some((call) => call.path.includes("/statuses/"))).toBe(
+      false,
+    );
+  });
+
+  it.each([undefined, "metadata", "tree"] as const)(
     "refreshes later PRs after a rejection/API error without repeating feedback (%s)",
     async (apiError) => {
       const other = "e".repeat(40);
-      const { request: api, mutations } = fixture({ filename: "package.json" });
+      const { request: api, mutations } = fixture({
+        filename: "package.json",
+        ...(apiError === "tree" ? { truncated: "head" as const } : {}),
+      });
       const request = async <T>(
         path: string,
         method = "GET",
@@ -371,7 +421,7 @@ describe("UI-only contribution policy", () => {
       ): Promise<T> => {
         if (path.includes("/pulls?"))
           return [{ number: 123 }, { number: 124 }] as T;
-        if (apiError && path.endsWith("/pulls/123"))
+        if (apiError === "metadata" && path.endsWith("/pulls/123"))
           throw new Error("PR unavailable");
         if (path.endsWith("/pulls/124"))
           return { ...pr, head: { sha: other } } as T;
@@ -383,13 +433,11 @@ describe("UI-only contribution policy", () => {
       expect(
         mutations.find(
           (call) =>
-            call.path.endsWith(`/statuses/${other}`) &&
-            (call.body as { state: string; context: string }).state ===
-              "success" &&
-            (call.body as { context: string }).context ===
-              "UI-only contribution scope",
+            call.path.endsWith("/check-runs") &&
+            (call.body as { head_sha: string }).head_sha === other,
         ),
       ).toBeDefined();
+      expect(mutations.at(-1)?.body).toMatchObject({ conclusion: "success" });
       expect(mutations.some((call) => call.path.endsWith("/comments"))).toBe(
         false,
       );
@@ -407,7 +455,7 @@ describe("UI-only contribution policy", () => {
     expect(reads.some((path) => path.includes("/branches-where-head"))).toBe(
       false,
     );
-    expect(mutations.at(-1)?.body).toMatchObject({ state: "success" });
+    expect(mutations.at(-1)?.body).toMatchObject({ conclusion: "success" });
   });
 
   it.each([
@@ -433,13 +481,15 @@ describe("UI-only contribution policy", () => {
     async (filename, allowed) => {
       const { request, mutations } = fixture({ filename, baseRef: "preview" });
       expect(await enforceUiScope(123, request)).toBe(allowed);
-      expect(mutations.some((call) => call.method === "PATCH")).toBe(false);
+      expect(mutations.some((call) => call.path.includes("/pulls/"))).toBe(
+        false,
+      );
       expect(
-        mutations.filter((call) => call.path.includes("/statuses/")).at(-1)
+        mutations.filter((call) => call.path.includes("/check-runs/")).at(-1)
           ?.body,
       ).toMatchObject({
-        context: `UI-only contribution scope (base ${pr.base.sha})`,
-        state: allowed ? "success" : "failure",
+        name: `UI-only contribution scope (base ${pr.base.sha})`,
+        conclusion: allowed ? "success" : "failure",
       });
     },
   );

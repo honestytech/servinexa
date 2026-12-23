@@ -35,6 +35,7 @@ interface ComparedCommit {
 }
 
 type Request = <T>(path: string, method?: string, body?: unknown) => Promise<T>;
+type TreeCache = Map<string, Promise<GitTreeEntry[]>>;
 
 export function changedTreeFiles(
   base: GitTreeEntry[],
@@ -152,6 +153,7 @@ export async function enforceUiScope(
   number: number,
   request: Request,
   postFeedback = true,
+  trees: TreeCache = new Map(),
 ): Promise<boolean> {
   if (!Number.isSafeInteger(number) || number < 1)
     throw new Error("Invalid PR number");
@@ -165,9 +167,20 @@ export async function enforceUiScope(
       ? policyContext
       : `${policyContext} (base ${pr.base.sha})`;
   const statusPath = `${prefix}/statuses/${pr.head.sha}`;
+  const check = await request<{ id: number }>(`${prefix}/check-runs`, "POST", {
+    name: context,
+    head_sha: pr.head.sha,
+    status: "in_progress",
+  });
+  if (!Number.isSafeInteger(check.id) || check.id < 1)
+    throw new Error("Invalid scope check");
   const status = (state: string, description: string) =>
-    request(statusPath, "POST", { state, context, description });
-  await status("pending", "Checking the owner exception and UI-only scope");
+    request(`${prefix}/check-runs/${check.id}`, "PATCH", {
+      name: context,
+      status: "completed",
+      conclusion: state,
+      output: { title: description, summary: description },
+    });
   try {
     let ownerControlled = await hasOwnerAttestation(
       prefix,
@@ -199,17 +212,25 @@ export async function enforceUiScope(
       }>(`${comparePath}1`);
       const base = comparison.merge_base_commit.sha;
       if (!/^[a-f0-9]{40}$/.test(base)) throw new Error("Invalid merge base");
-      const trees = new Map<string, Promise<GitTreeEntry[]>>();
+      let treeRequests = 0;
       const readTree = (sha: string): Promise<GitTreeEntry[]> => {
         if (!/^[a-f0-9]{40}$/.test(sha)) throw new Error("Invalid commit");
         let tree = trees.get(sha);
         if (!tree) {
+          if (++treeRequests > 200)
+            throw new Error(
+              "Inspection budget exceeded; squash UI branch history",
+            );
           tree = request<{ truncated: boolean; tree: GitTreeEntry[] }>(
             `${prefix}/git/trees/${sha}?recursive=1`,
           ).then((result) => {
             if (result.truncated) throw new Error("Incomplete Git tree");
             return result.tree;
           });
+          trees.set(sha, tree);
+          if (trees.size > 16) trees.delete(trees.keys().next().value!);
+        } else {
+          trees.delete(sha);
           trees.set(sha, tree);
         }
         return tree;
@@ -226,6 +247,10 @@ export async function enforceUiScope(
         const total = comparison.total_commits;
         if (!Number.isSafeInteger(total) || total < 0)
           throw new Error("Incomplete commit history");
+        if (total > 1000)
+          throw new Error(
+            "Inspection budget exceeded; squash UI branch history",
+          );
         const commits = new Map<string, ComparedCommit>();
         const addCommits = (batch: ComparedCommit[]) => {
           if (!batch.length || batch.length > 100)
@@ -299,13 +324,15 @@ export async function enforceUiScope(
 
 export async function auditOpenUiPrs(request: Request): Promise<boolean> {
   let passed = true;
+  const trees: TreeCache = new Map();
   for (let page = 1; ; page++) {
     const prs = await request<{ number: number }[]>(
       `repos/${repository}/pulls?state=open&base=main&per_page=100&page=${page}`,
     );
     for (const pr of prs) {
       try {
-        passed = (await enforceUiScope(pr.number, request, false)) && passed;
+        passed =
+          (await enforceUiScope(pr.number, request, false, trees)) && passed;
       } catch (error) {
         passed = false;
         console.error(
