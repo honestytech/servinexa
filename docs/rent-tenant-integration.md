@@ -31,6 +31,13 @@ Installing a new demo or capability catalog does not amend an existing approval,
 publication or channel configuration. Obtain a new approved binding revision
 before enabling the support-bearing workflow.
 
+The original bundle is retained as `demos/rent-service.baseline.studio.json`.
+Private local seeding and acceptance select it for omitted/false support
+approval and raw-API compatibility; only explicitly opted-in normalized handoffs
+load the support-bearing bundle. Saved drafts are not silently upgraded.
+Contact presentation handles all seven nonempty phone/email/WhatsApp
+combinations independently and omits labels for unpublished channels.
+
 Support is `POST /api/v1/tenant/operations/support`, operation version `1.0`,
 contract version `1.1`, semantic read/R0 without confirmation. Its only input is
 `lease_id` (string, maximum 64 characters). The exact output is

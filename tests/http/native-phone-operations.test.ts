@@ -687,18 +687,34 @@ it.each([
 });
 
 it.each([
-  { field: "phone", omitted: "email", empty: /email\s*:/i },
-  { field: "email", omitted: "phone", empty: /phone\s*:|whatsapp\s*:/i },
-])("renders only the landlord's published $field contact", async ({ field, omitted, empty }) => {
+  [true, false, false],
+  [false, true, false],
+  [false, false, true],
+  [true, true, false],
+  [true, false, true],
+  [false, true, true],
+  [true, true, true],
+] as const)("renders independently published phone=%s email=%s WhatsApp=%s contacts", async (phone, email, whatsapp) => {
   const server = await serverFixture();
-  server.state.supportResponse[omitted] = "";
-  if (omitted === "phone") server.state.supportResponse.whatsapp_url = "";
+  const published = { phone, email, whatsapp_url: whatsapp };
+  for (const [field, available] of Object.entries(published)) {
+    if (!available) server.state.supportResponse[field] = "";
+  }
   const f = harness(server, "support", false, true, "ussd", { fullFlow: true });
   const { view } = await openLandlordSupport(f);
-  expect(view.outcome.interaction.message).toContain(
-    server.state.supportResponse[field],
-  );
-  expect(view.outcome.interaction.message).not.toMatch(empty);
+  for (const [field, label] of [
+    ["phone", "Phone:"],
+    ["email", "Email:"],
+    ["whatsapp_url", "WhatsApp:"],
+  ]) {
+    const value = server.state.supportResponse[field!];
+    if (value) {
+      expect(view.outcome.interaction.message).toContain(value);
+      expect(view.outcome.interaction.message).toContain(label);
+    } else {
+      expect(view.outcome.interaction.message).not.toContain(label);
+    }
+  }
 });
 
 it.each(["ussd", "whatsapp"] as const)("requires verified %s identity for sensitive operations without phone headers", async channel => {

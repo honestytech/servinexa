@@ -1,15 +1,16 @@
 import { createHash, randomBytes } from "node:crypto";
-import { readFileSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import type {
-  ExperienceDocument,
   OperationRunRequest,
   OperationRunView,
 } from "@servinexa/contracts";
 import {
   readProtectedRentJson,
   readProtectedRentText,
+  rentTenantConfiguration,
 } from "../apps/api/dist/integrations/rent-tenant/configuration.js";
+import { loadRentTenantDemo } from "./rent-tenant-demo.ts";
 
 const directory = process.env.SERVINEXA_RENT_LOCAL_DIRECTORY ?? "";
 let phase = "private operator handoff";
@@ -85,9 +86,17 @@ async function main() {
     primary === unlinked
   )
     return fail();
-  const document = JSON.parse(
-    readFileSync("demos/rent-service.studio.json", "utf8"),
-  ) as ExperienceDocument;
+  const configuration = rentTenantConfiguration(
+    readProtectedRentJson(join(directory, "connection.json")),
+    Date.now() / 1000,
+  );
+  const connection = configuration.connections.find(
+    (item) =>
+      item.application_id === info.application_id &&
+      item.tenant_id === admission.tenant_id,
+  );
+  if (!connection) return fail();
+  const document = loadRentTenantDemo(connection);
   const app = info.application_id as string;
   const reads = new Set([
     "rent.tenant.leases",

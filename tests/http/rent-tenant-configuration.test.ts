@@ -14,6 +14,10 @@ import {
   rentTenantConfiguration,
 } from "../../apps/api/src/integrations/rent-tenant/configuration.js";
 import { VerifiedOperationAdmissions } from "../../apps/api/src/integrations/rent-tenant/verified-admission.js";
+import { TransitionEngine } from "@servinexa/runtime";
+import { parseExperience, parseJson } from "@servinexa/contracts";
+import { rentTenantCapabilities } from "../../apps/api/src/integrations/rent-tenant/contracts.js";
+import { loadRentTenantDemo } from "../../scripts/rent-tenant-demo.ts";
 
 const app = "a".repeat(32);
 const configuration = () => ({
@@ -51,6 +55,29 @@ const scope = {
   conversation_id: "operations.fixture",
 };
 afterEach(() => vi.unstubAllEnvs());
+
+test.each([
+  { connection: {}, support: false },
+  { connection: { support_enabled: false }, support: false },
+  {
+    connection: { support_enabled: true, contract_mode: "native_http" as const },
+    support: true,
+  },
+  {
+    connection: { support_enabled: true, contract_mode: "legacy_raw_api" as const },
+    support: false,
+  },
+])("loads an executable demo for the approved profile (%j)", ({ connection, support }) => {
+  const document = loadRentTenantDemo(connection);
+  const definition = parseExperience(parseJson(document.definition));
+  const engine = new TransitionEngine(definition, {
+    capabilities: rentTenantCapabilities({ support_enabled: support }),
+    result_key: new Uint8Array(32),
+  });
+  const opened = engine.initialize({ execution_id: "synthetic-demo-profile" });
+  expect(opened.status).toBe("waiting");
+  expect(definition.capability_refs["rent.tenant.support"] !== undefined).toBe(support);
+});
 
 test("support requires an explicit boolean opt-in and normalized provider bindings", () => {
   const source = configuration();

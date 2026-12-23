@@ -9,6 +9,7 @@ import { createLegacyRentTenantOperationRuns } from "../../apps/api/dist/integra
 import { PostgresInvocationJournal } from "../../apps/api/dist/infrastructure/postgres-journal.js";
 import { TrustedExecutionService } from "../../apps/api/dist/application/execution.js";
 import { HttpCapabilityExecutor } from "../../apps/api/dist/infrastructure/http-capabilities.js";
+import { loadRentTenantDemo } from "../../scripts/rent-tenant-demo.ts";
 
 describe.skipIf(!process.env.SERVINEXA_RENT_SERVICE_FIXTURE)(
   "non-retained invitation lifecycle",
@@ -243,6 +244,7 @@ describe.skipIf(!process.env.SERVINEXA_RENT_SERVICE_FIXTURE)(
       const f = await setup();
       const configuration = structuredClone(f.configuration);
       configuration.connections[0]!.contract_mode = "legacy_raw_api";
+      configuration.connections[0]!.support_enabled = false;
       const operations = createLegacyRentTenantOperationRuns({
         control: f.s.control,
         configuration,
@@ -251,7 +253,7 @@ describe.skipIf(!process.env.SERVINEXA_RENT_SERVICE_FIXTURE)(
         clock: () => f.clock.now,
         allowLocalFixture: true,
       });
-      const document = structuredClone(f.document);
+      const document = loadRentTenantDemo(configuration.connections[0]!);
       const definition = JSON.parse(document.definition);
       definition.variables.invite_code.sensitivity = "public";
       document.definition = JSON.stringify(definition);

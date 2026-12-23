@@ -33,6 +33,7 @@ import { pathToFileURL } from "node:url";
 import { Pool } from "pg";
 import { API_PATHS, canonicalApiPath } from "@servinexa/contracts";
 import { studioProxy } from "../tests/control/proxy.ts";
+import { loadRentTenantDemo } from "./rent-tenant-demo.ts";
 
 interface LoginKeys {
   username: string;
@@ -712,9 +713,23 @@ export async function runLocalRentTenant(
         (workspace) => workspace.drafts.length > 0,
       );
       if (!alreadySaved) {
-        const document = JSON.parse(
-          readFileSync("demos/rent-service.studio.json", "utf8"),
+        const { readProtectedRentJson, rentTenantConfiguration } =
+          await import("../apps/api/dist/integrations/rent-tenant/configuration.js");
+        const configurationFile = path.join(directory, "connection.json");
+        const configuration = existsSync(configurationFile)
+          ? rentTenantConfiguration(
+              readProtectedRentJson(configurationFile),
+              epochClock(),
+            )
+          : undefined;
+        const connection = configuration?.connections.find(
+          (item) =>
+            item.application_id === applicationId &&
+            item.tenant_id === actor.tenant_id,
         );
+        if (configuration && !connection)
+          throw new Error("Local rental demo requires an approved application scope");
+        const document = loadRentTenantDemo(connection);
         await control.saveDraft(actor, applicationId, {
           ...document,
           title: "Rent tenant · local draft",

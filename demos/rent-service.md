@@ -5,6 +5,12 @@ backend menu registration or an installed application. Its definition and
 capabilities are serialized JSON strings, with empty canvas metadata for layout
 in Studio. It contains no credentials or real rental records.
 
+`rent-service.baseline.studio.json` retains the original seven-operation
+document. The private local runner and acceptance script select this baseline
+unless the protected normalized connection explicitly enables support. Raw-API
+legacy handoffs always use the baseline. Existing saved drafts are never
+automatically replaced when a handoff or demo changes.
+
 The screens, messages, choices and navigation belong in Studio. Load this
 document into an authorized Sandbox application's saved draft through the
 existing Studio control plane, using that application's current base version.

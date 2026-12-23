@@ -2088,6 +2088,9 @@ test("canvas keeps the basic flow connected and shared failures use incoming lin
   const failureCount = Object.values(definition.nodes).filter(
     (node) => node.type === "action",
   ).length;
+  const sharedFailureCount = Object.values(definition.nodes).filter(
+    (node) => node.type === "action" && node.failure === "unavailable",
+  ).length;
   const draft = await page.request.post(
     `${controlApiRoot}/studio/apps/${app.id}/drafts`,
     {
@@ -2110,7 +2113,7 @@ test("canvas keeps the basic flow connected and shared failures use incoming lin
     canvas.locator(".react-flow__node:not(.react-flow__node-apiConnector)"),
   ).toHaveCount(Object.keys(definition.nodes).length);
   await expect(canvas.locator(".shared-api-connector")).toHaveCount(1);
-  await expect(canvas.locator(".shared-api-call")).toHaveCount(11);
+  await expect(canvas.locator(".shared-api-call")).toHaveCount(12);
   const forwardEdges = canvas.locator(".canonical-forward-edge");
   const forwardIds = await forwardEdges.evaluateAll((items) =>
     items.map((item) => item.getAttribute("data-id")).sort(),
@@ -2226,12 +2229,12 @@ test("canvas keeps the basic flow connected and shared failures use incoming lin
     name: "Incoming steps",
     exact: true,
   });
-  await expect(incoming.getByRole("listitem")).toHaveCount(failureCount + 1);
+  await expect(incoming.getByRole("listitem")).toHaveCount(sharedFailureCount + 1);
   await expect(
     incoming.locator(".canvas-incoming-route.is-failure"),
-  ).toHaveCount(failureCount);
+  ).toHaveCount(sharedFailureCount);
   await expect(incoming.locator(".canvas-incoming-count")).toHaveText(
-    String(failureCount + 1),
+    String(sharedFailureCount + 1),
   );
   const incomingLayout = await incoming.evaluate((panel) => {
     const list = panel.querySelector(".canvas-incoming-list")!;
@@ -2648,7 +2651,7 @@ test("outgoing steps card navigates real routes without changing the menu", asyn
 
   await select("Rental options");
   await outgoingButton.click();
-  await expect(outgoing.getByRole("listitem")).toHaveCount(6);
+  await expect(outgoing.getByRole("listitem")).toHaveCount(7);
   await outgoing
     .getByRole("button", { name: "To Goodbye: Exit", exact: true })
     .press("Enter");
@@ -2747,8 +2750,8 @@ test("shared API connector preserves caller mappings, routes and saved layout", 
   });
   const connector = canvas.locator(".react-flow__node-apiConnector");
   await expect(connector).toHaveCount(1);
-  await expect(connector).toContainText("7 actions · 11 calls");
-  await expect(canvas.locator(".shared-api-call")).toHaveCount(11);
+  await expect(connector).toContainText("8 actions · 12 calls");
+  await expect(canvas.locator(".shared-api-call")).toHaveCount(12);
   const geometryIsMeasured = () =>
     canvas.evaluate((element) => {
       const frame = element
@@ -3102,8 +3105,18 @@ test("shared API connector preserves caller mappings, routes and saved layout", 
     .locator(".canonical-forward-edge")
     .evaluateAll((edges) => edges.map((edge) => edge.getAttribute("data-id")));
   for (const id of basicIds) expect(arrangedIds).toContain(id);
+  const moreTools = page.getByRole("button", {
+    name: "More canvas tools",
+    exact: true,
+  });
+  if (
+    (await moreTools.isVisible()) &&
+    (await moreTools.getAttribute("aria-expanded")) === "true"
+  )
+    await moreTools.click();
   const header = connector.locator("header strong");
   await header.scrollIntoViewIfNeeded();
+  await header.hover();
   const box = (await header.boundingBox())!;
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await page.mouse.down();
