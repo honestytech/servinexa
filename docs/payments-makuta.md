@@ -32,7 +32,7 @@ use an alphanumeric scenario identifier. Merchant API reason rules are unchanged
 
 No subscription, AI credit, inventory reservation or invoice balance is changed
 by these UAT payment records. An optional, separately configured owner endpoint
-can receive a durable completion event. The independent service owns its business
+can receive a durable successful-payment callback. The independent service owns its business
 receipt and balance changes; no stock reservation or business receipt is fabricated.
 
 ## Credentials and activation
@@ -327,10 +327,12 @@ An operator can add an optional `receipt` object to an approved connection:
 ```json
 {
   "receipt": {
-    "endpoint": "https://owner.example/payment-events",
+    "endpoint": "https://owner.example/api/v1/payments",
     "addresses": ["8.8.8.8"],
-    "bearer_secret_file": "/protected/owner/payment-events.secret",
-    "credential_revision": "owner-v1"
+    "bearer_secret_file": "/protected/owner/payment-receipt.secret",
+    "credential_revision": "owner-v1",
+    "provider": "makuta",
+    "account_reference": "example-merchant"
   }
 }
 ```
@@ -348,29 +350,28 @@ the existing `migrate:payments` command with both
 creates this optional schema. Original payment migrations, keys and records remain
 unchanged. No migration or live endpoint is enabled by this guide.
 
-Paid/failed completion and its encrypted owner event commit atomically.
-`PaymentCompletionEvent` has `schema_version: 1`, a stable `event_id`, type
-`payment.completed`, `environment: "uat"`, tenant/app scope, epoch `occurred_at`,
-`result_source` (`unsigned_callback` or `provider_verification`) and payment facts:
-IDs/references, terminal state, exact integer-string `amount_minor`, currency and
-minor-unit exponent. Unknown/pending payments have no completion event. Phone,
-email, reason, callback message and raw provider payload are excluded.
+Paid completion and its encrypted owner callback intent commit atomically.
+Every recipient follows the [standard payment receipt callback](payment-receipt-callback.md),
+adopted from rent-service's existing API. POST sends exactly `charge_id`, `provider`,
+`account_reference`, `provider_payment_id`, `currency` and `amount_minor`.
+The caller supplies the receiver's charge UUID as `business_reference`; provider
+and merchant account come from protected configuration, frozen at initiation.
+Only paid payments generate receipts; pending, unknown and failed outcomes stay
+in Servinexa rather than being sent as successful payments.
 
-The owner implements POST at its configured endpoint and GET at
-`<endpoint>/<event_id>`. Servinexa sends `Idempotency-Key` and
-`X-Servinexa-Payload-Digest`. The owner must atomically retain the immutable event
-and supplied digest before returning HTTP 200/201 JSON:
-`{"event_id":"<received ID>","payload_digest":"<received digest>"}`.
-Duplicate identical events return the same acknowledgment; changed facts under
-one event ID must conflict. GET returns that same acknowledgment for recovery.
-The digest is correlation/integrity metadata, not callback authentication.
+The receiver returns HTTP 200 with its recorded payment, echoing the six fields
+and including its receipt ID, `applied`/`needs_review` status and recording metadata.
+GET `<endpoint>/lookup` uses `provider`, `account_reference` and
+`provider_payment_id` query parameters and returns the same record.
+No new event envelope or digest acknowledgment is required. Existing rent-service
+payment endpoints are compatible; deployment still requires an explicitly
+configured scoped recipient credential and trusted charge/merchant association.
 
 The bounded worker sends outside the payment transaction. A lost/malformed
 acknowledgment or interrupted write switches to GET-only reconciliation, including
 after restart. Even a missing lookup never automatically repeats an uncertain
 POST or provider payment. Delivery remains independently pending/uncertain until
-the owner confirms it. This generic event is not itself a rental ledger receipt:
-rent-service or its service-owned endpoint validates its own charge/merchant
+the owner confirms it. The receiver validates its own charge/merchant
 mapping, records the payment and owns the final business receipt and balance.
 No rent-service deployment or automatic menu publication is performed.
 

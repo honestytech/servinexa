@@ -24,6 +24,8 @@ export interface PaymentReceiptDestination {
   addresses: string[];
   bearer_secret_file: string;
   credential_revision: string;
+  provider: string;
+  account_reference: string;
 }
 export interface PaymentConnectionBase {
   receipt?: PaymentReceiptDestination;
@@ -324,7 +326,11 @@ export function makutaConfiguration(source: unknown): MakutaConfiguration {
       if (
         !receipt ||
         Object.keys(receipt).sort().join(",") !==
-          "addresses,bearer_secret_file,credential_revision,endpoint" ||
+          "account_reference,addresses,bearer_secret_file,credential_revision,endpoint,provider" ||
+        typeof receipt.provider !== "string" ||
+        !/^[a-z0-9_-]{1,64}$(?![\s\S])/.test(receipt.provider) ||
+        typeof receipt.account_reference !== "string" ||
+        !/^[A-Za-z0-9_-]{1,128}$(?![\s\S])/.test(receipt.account_reference) ||
         !paymentOpaque(receipt.credential_revision) ||
         typeof receipt.bearer_secret_file !== "string" ||
         !isAbsolute(receipt.bearer_secret_file) ||

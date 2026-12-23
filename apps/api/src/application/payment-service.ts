@@ -1,10 +1,12 @@
-import type {
-  ControlIdentity,
-  CreatePayment,
-  PaymentConnectionView,
-  PaymentPage,
-  PaymentStatus,
-  PaymentView,
+import {
+  isPaymentReceiptReference,
+  type PaymentReceipt,
+  type ControlIdentity,
+  type CreatePayment,
+  type PaymentConnectionView,
+  type PaymentPage,
+  type PaymentStatus,
+  type PaymentView,
 } from "@servinexa/contracts";
 import { ControlRejected, requireRole } from "./control-policy.js";
 import {
@@ -21,6 +23,9 @@ import {
 } from "./payments.js";
 
 export interface RegisteredPaymentRoute {
+  receipt?: Pick<PaymentReceipt, "provider" | "account_reference"> & {
+    destination: string;
+  };
   callback_driven?: boolean;
   tenant_id: string;
   application_id: string;
@@ -37,6 +42,7 @@ export interface PaymentScope extends PaymentContext {
   actor: ControlIdentity;
 }
 export interface PaymentRecord {
+  owner_receipt?: NonNullable<RegisteredPaymentRoute["receipt"]>;
   input: CreatePayment;
   view: PaymentView;
   automation?: { candidate_id?: string; poll_at?: number | null };
@@ -153,6 +159,12 @@ export class PaymentService {
       input = paymentInput(source);
     let prepared!: PreparedPayment;
     const claimed = await this.store.claim(scope, input, (reference) => {
+      if (
+        scope.route.receipt &&
+        (!isPaymentReceiptReference(input.business_reference) ||
+          !/^[1-9][0-9]{0,17}$(?![\s\S])/.test(input.amount_minor))
+      )
+        throw new ControlRejected(422, "PAYMENT_INPUT_INVALID");
       if (
         (input.fee_mode ?? "DEDUCT") !== (scope.route.view.fee_mode ?? "DEDUCT")
       )

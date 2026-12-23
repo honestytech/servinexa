@@ -30,6 +30,15 @@ export function createPayments(
           ? new MakutaProvider(configuration.makuta_account!, connection, clock)
           : new MerchantPaymentProvider(connection, clock);
       return {
+        ...(connection.receipt
+          ? {
+              receipt: {
+                destination: digest(connection.receipt),
+                provider: connection.receipt.provider,
+                account_reference: connection.receipt.account_reference,
+              },
+            }
+          : {}),
         callback_driven: connection.mode === "servinexa_makuta",
         tenant_id: connection.tenant_id,
         application_id: connection.application_id,
@@ -78,17 +87,14 @@ export function createPayments(
       ? [{ route: routes[index]!, destination: connection.receipt }]
       : [],
   );
-  const receipts = destinations.length
-    ? new PostgresPaymentReceipts(pool, key, clock, destinations)
-    : undefined;
+  const receipts = new PostgresPaymentReceipts(pool, key, clock, destinations);
+  const deliveryEnabled = destinations.length > 0;
   const store = new PostgresPayments(
     pool,
     key,
     clock,
     revalidate,
-    receipts
-      ? (client, scope, record) => receipts.enqueue(client, scope, record)
-      : undefined,
+    (client, scope, record) => receipts.enqueue(client, scope, record),
   );
   const verification = new PaymentAutomation(store, routes, clock);
   let receiptTurn = false;
@@ -114,15 +120,16 @@ export function createPayments(
   return {
     service: new PaymentService(store, routes, clock),
     callbacks,
-    verifyReceipts: receipts
+    verifyReceipts: deliveryEnabled
       ? () => verifyPaymentReceiptSchema(pool, key)
       : undefined,
     worker: {
       async runOnce() {
         receiptTurn = !receiptTurn;
-        if (receipts && receiptTurn && (await receipts.runOnce())) return true;
+        if (deliveryEnabled && receiptTurn && (await receipts.runOnce()))
+          return true;
         if (await verification.runOnce()) return true;
-        return receipts && !receiptTurn ? receipts.runOnce() : false;
+        return deliveryEnabled && !receiptTurn ? receipts.runOnce() : false;
       },
     },
   };

@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import {
   afterAll,
@@ -15,7 +15,8 @@ import {
   MAKUTA_UAT_CALLBACK_PATH,
   type ControlIdentity,
   type CreatePayment,
-  type PaymentCompletionEvent,
+  type PaymentReceipt,
+  type PaymentReceiptAcknowledgment,
 } from "@servinexa/contracts";
 import { createApp } from "../../apps/api/src/app.js";
 import type { ControlPlane } from "../../apps/api/src/application/control-plane.js";
@@ -53,7 +54,7 @@ const actor: ControlIdentity = {
 };
 const input = (): CreatePayment => ({
   request_id: id(),
-  business_reference: id(),
+  business_reference: randomUUID(),
   operator: "DRC_MPESA",
   account_number: "243800000001",
   reason: "SyntheticMenuPayment",
@@ -63,11 +64,25 @@ const input = (): CreatePayment => ({
   confirmProviderCalls: true,
 });
 const destination = {
-  endpoint: "https://owner.example/payments/events",
+  endpoint: "https://owner.example/api/v1/payments",
   addresses: ["8.8.8.8"],
   bearer_secret_file: "/owned/receipt-secret",
   credential_revision: "v1",
+  provider: "makuta",
+  account_reference: "synthetic-merchant",
 };
+const acknowledgment = (
+  receipt: PaymentReceipt,
+): PaymentReceiptAcknowledgment & { landlord_id: string } => ({
+  ...receipt,
+  id: randomUUID(),
+  status: "applied",
+  applied_amount_minor: receipt.amount_minor,
+  review_reason: null,
+  recorded_at: "2026-12-23T00:00:00.000Z",
+  recorded_by: "synthetic-service",
+  landlord_id: "synthetic-owner",
+});
 describe("callback-driven UAT payment completion and owner receipts", () => {
   let pool: Pool,
     cluster: OwnedRetentionCluster,
@@ -172,6 +187,11 @@ describe("callback-driven UAT payment completion and owner receipts", () => {
       }),
     };
     route = {
+      receipt: {
+        destination: digest(destination),
+        provider: destination.provider,
+        account_reference: destination.account_reference,
+      },
       tenant_id: "owned",
       application_id: application,
       approved_at: 900,
@@ -199,7 +219,7 @@ describe("callback-driven UAT payment completion and owner receipts", () => {
     service = new PaymentService(store, [route], () => now);
   });
   it.each(["TS", "TF"] as const)(
-    "completes %s from any IP without authentication, then delivers one scoped owner event",
+    "completes %s from any IP without authentication and sends receipts only for success",
     async (status) => {
       const request = input();
       const pending = await service.create(
@@ -256,43 +276,39 @@ describe("callback-driven UAT payment completion and owner receipts", () => {
               "SELECT count(*) n FROM servinexa_payment_receipts",
             )
           ).rows[0].n,
-        ).toBe("1");
+        ).toBe(status === "TS" ? "1" : "0");
         expect(await worker.runOnce()).toBe(false);
         outbound.mockImplementation(async (_policy, outgoing) => {
-          const event = JSON.parse(
+          const receipt = JSON.parse(
             Buffer.from(outgoing.body).toString(),
-          ) as PaymentCompletionEvent;
-          expect(event).toMatchObject({
-            environment: "uat",
-            tenant_id: "owned",
-            application_id: application,
-            result_source: "unsigned_callback",
-            payment: {
-              id: pending.id,
-              business_reference: request.business_reference,
-              amount_minor: request.amount_minor,
-            },
+          ) as PaymentReceipt;
+          expect(receipt).toEqual({
+            charge_id: request.business_reference,
+            provider: destination.provider,
+            account_reference: destination.account_reference,
+            provider_payment_id: "synthetic-provider-id",
+            currency: request.currency,
+            amount_minor: request.amount_minor,
           });
-          expect(JSON.stringify(event)).not.toMatch(
+          expect(JSON.stringify(receipt)).not.toMatch(
             /do-not-forward|attacker|243800000001|SyntheticMenuPayment/,
           );
           expect(outgoing.headers.authorization).toBe(
             "Bearer synthetic-owner-only-secret",
           );
+          expect(outgoing.headers["x-servinexa-result-source"]).toBe(
+            "unsigned_callback",
+          );
+          expect(outgoing.headers["x-servinexa-environment"]).toBe("uat");
           return {
             status: 200,
             headers: { "content-type": "application/json" },
-            payload: Buffer.from(
-              JSON.stringify({
-                event_id: event.event_id,
-                payload_digest: digest(event),
-              }),
-            ),
+            payload: Buffer.from(JSON.stringify(acknowledgment(receipt))),
           };
         });
-        expect(await receipts.runOnce()).toBe(true);
+        expect(await receipts.runOnce()).toBe(status === "TS");
         expect(await delivery().runOnce()).toBe(false);
-        expect(outbound).toHaveBeenCalledOnce();
+        expect(outbound).toHaveBeenCalledTimes(status === "TS" ? 1 : 0);
         expect(provider.verify).not.toHaveBeenCalled();
         expect(provider.lookupReference).not.toHaveBeenCalled();
         expect(provider.create).toHaveBeenCalledOnce();
@@ -321,6 +337,155 @@ describe("callback-driven UAT payment completion and owner receipts", () => {
       (await pool.query("SELECT count(*) n FROM servinexa_payment_receipts"))
         .rows[0].n,
     ).toBe("1");
+  });
+  it("rejects a nonstandard charge reference before dispatch on a receipt-enabled route", async () => {
+    await expect(
+      service.create(actor, application, connection, {
+        ...input(),
+        business_reference: "not-an-owner-issued-uuid",
+      }),
+    ).rejects.toMatchObject({ code: "PAYMENT_INPUT_INVALID" });
+    expect(provider.create).not.toHaveBeenCalled();
+    expect(
+      (await pool.query("SELECT count(*) n FROM servinexa_payments")).rows[0].n,
+    ).toBe("0");
+  });
+  it("does not backfill a pending payment when owner callbacks are enabled after creation", async () => {
+    const approved = route.receipt!;
+    delete route.receipt;
+    await service.create(actor, application, connection, input());
+    route.receipt = approved;
+    await complete(callback("TS"));
+    expect((await page()).state).toBe("paid");
+    expect(await receipts.runOnce()).toBe(false);
+    expect(outbound).not.toHaveBeenCalled();
+  });
+  it("keeps the original recipient and merchant binding if configuration changes during payment processing", async () => {
+    const request = input();
+    await service.create(actor, application, connection, request);
+    const changedDestination = {
+      ...destination,
+      account_reference: "different-merchant",
+    };
+    route.receipt = {
+      destination: digest(changedDestination),
+      provider: changedDestination.provider,
+      account_reference: changedDestination.account_reference,
+    };
+    await complete(callback("TS"));
+    const changedWorker = new PostgresPaymentReceipts(
+      pool,
+      key,
+      () => now,
+      [{ route, destination: changedDestination }],
+      { request: outbound },
+      () => "synthetic-secret",
+    );
+    expect(await changedWorker.runOnce()).toBe(false);
+    outbound.mockImplementationOnce(async (_policy, outgoing) => {
+      const receipt = JSON.parse(
+        Buffer.from(outgoing.body).toString(),
+      ) as PaymentReceipt;
+      expect(receipt.charge_id).toBe(request.business_reference);
+      expect(receipt.account_reference).toBe(destination.account_reference);
+      return {
+        status: 200,
+        headers: { "content-type": "application/json" },
+        payload: Buffer.from(JSON.stringify(acknowledgment(receipt))),
+      };
+    });
+    expect(await receipts.runOnce()).toBe(true);
+    expect(outbound).toHaveBeenCalledOnce();
+  });
+  it("durably queues a frozen receipt while all recipients are removed and delivers when the original configuration returns", async () => {
+    await service.create(actor, application, connection, input());
+    const paused = new PostgresPaymentReceipts(pool, key, () => now, []);
+    store = new PostgresPayments(
+      pool,
+      key,
+      () => now,
+      async () => {},
+      (client, scope, record) => paused.enqueue(client, scope, record),
+    );
+    await complete(callback("TS"));
+    expect(await paused.runOnce()).toBe(false);
+    expect(
+      (await pool.query("SELECT state FROM servinexa_payment_receipts")).rows[0]
+        .state,
+    ).toBe("pending");
+    outbound.mockImplementationOnce(async (_policy, outgoing) => ({
+      status: 200,
+      headers: { "content-type": "application/json" },
+      payload: Buffer.from(
+        JSON.stringify(
+          acknowledgment(
+            JSON.parse(Buffer.from(outgoing.body).toString()) as PaymentReceipt,
+          ),
+        ),
+      ),
+    }));
+    expect(await receipts.runOnce()).toBe(true);
+    expect(
+      (await pool.query("SELECT state FROM servinexa_payment_receipts")).rows[0]
+        .state,
+    ).toBe("delivered");
+  });
+  it.each([
+    { charge_id: "00000000-0000-4000-8000-000000000001" },
+    { provider: "different-provider" },
+    { account_reference: "different-merchant" },
+    { provider_payment_id: "different-transaction" },
+    { currency: "USD" },
+    { amount_minor: "100006" },
+    { id: "invalid-record-id" },
+    { status: "success" },
+    { applied_amount_minor: 100005 },
+  ])(
+    "rejects a mismatched or malformed receipt acknowledgment %j",
+    async (change) => {
+      await service.create(actor, application, connection, input());
+      await complete(callback("TS"));
+      outbound.mockImplementationOnce(async (_policy, outgoing) => {
+        const receipt = JSON.parse(
+          Buffer.from(outgoing.body).toString(),
+        ) as PaymentReceipt;
+        return {
+          status: 200,
+          headers: { "content-type": "application/json" },
+          payload: Buffer.from(
+            JSON.stringify({ ...acknowledgment(receipt), ...change }),
+          ),
+        };
+      });
+      await receipts.runOnce();
+      expect(
+        (await pool.query("SELECT state FROM servinexa_payment_receipts"))
+          .rows[0].state,
+      ).toBe("uncertain");
+    },
+  );
+  it("acknowledges an owner review receipt without claiming that the owner applied the payment", async () => {
+    await service.create(actor, application, connection, input());
+    await complete(callback("TS"));
+    outbound.mockImplementationOnce(async (_policy, outgoing) => ({
+      status: 200,
+      headers: { "content-type": "application/json" },
+      payload: Buffer.from(
+        JSON.stringify({
+          ...acknowledgment(
+            JSON.parse(Buffer.from(outgoing.body).toString()) as PaymentReceipt,
+          ),
+          status: "needs_review",
+          applied_amount_minor: "0",
+          review_reason: "currency_mismatch",
+        }),
+      ),
+    }));
+    await receipts.runOnce();
+    expect(
+      (await pool.query("SELECT state FROM servinexa_payment_receipts")).rows[0]
+        .state,
+    ).toBe("delivered");
   });
   it("preserves the create response and defers an early callback when application authority changes during creation", async () => {
     vi.mocked(provider.create).mockImplementationOnce(
@@ -439,9 +604,9 @@ describe("callback-driven UAT payment completion and owner receipts", () => {
     await worker.runOnce();
     expect((await page()).state).toBe("paid");
     outbound.mockImplementationOnce(async (_policy, outgoing) => {
-      expect(
-        JSON.parse(Buffer.from(outgoing.body).toString()).result_source,
-      ).toBe("provider_verification");
+      expect(outgoing.headers["x-servinexa-result-source"]).toBe(
+        "provider_verification",
+      );
       throw new Error("Synthetic unavailable owner");
     });
     expect(await receipts.runOnce()).toBe(true);
@@ -467,7 +632,7 @@ describe("callback-driven UAT payment completion and owner receipts", () => {
   it("reconciles an uncertain owner POST after restart using GET only", async () => {
     await service.create(actor, application, connection, input());
     await complete(callback("TS"));
-    let received: PaymentCompletionEvent;
+    let received: PaymentReceipt;
     outbound.mockImplementationOnce(async (_policy, outgoing) => {
       received = JSON.parse(Buffer.from(outgoing.body).toString());
       throw new Error(
@@ -478,16 +643,19 @@ describe("callback-driven UAT payment completion and owner receipts", () => {
     now += 20;
     outbound.mockImplementationOnce(async (_policy, outgoing) => {
       expect(outgoing.method).toBe("GET");
-      expect(outgoing.url).toBe(destination.endpoint + "/" + received.event_id);
+      const lookup = new URL(outgoing.url);
+      expect(lookup.origin + lookup.pathname).toBe(
+        destination.endpoint + "/lookup",
+      );
+      expect(Object.fromEntries(lookup.searchParams)).toEqual({
+        provider: received.provider,
+        account_reference: received.account_reference,
+        provider_payment_id: received.provider_payment_id,
+      });
       return {
         status: 200,
         headers: { "content-type": "application/json" },
-        payload: Buffer.from(
-          JSON.stringify({
-            event_id: received.event_id,
-            payload_digest: digest(received),
-          }),
-        ),
+        payload: Buffer.from(JSON.stringify(acknowledgment(received))),
       };
     });
     expect(await delivery().runOnce()).toBe(true);

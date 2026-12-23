@@ -382,6 +382,9 @@ export class PostgresPayments implements PaymentStore {
         }
         const record: PaymentRecord = {
           input,
+          ...(scope.route.receipt
+            ? { owner_receipt: structuredClone(scope.route.receipt) }
+            : {}),
           view: {
             id,
             request_id: input.request_id,

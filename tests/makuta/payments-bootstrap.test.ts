@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { Pool } from "pg";
+import type { Pool, PoolClient } from "pg";
 import { digest, MAKUTA_UAT_CALLBACK_PATH } from "@servinexa/contracts";
 import { createApp } from "../../apps/api/src/app.js";
 import type {
@@ -12,8 +12,15 @@ import {
   type MakutaConfiguration,
 } from "../../apps/api/src/config/makuta.js";
 import { createPayments } from "../../apps/api/src/bootstrap/payments.js";
+import { PostgresPaymentReceipts } from "../../apps/api/src/infrastructure/payment-receipts.js";
+import type {
+  PaymentContext,
+  PaymentRecord,
+  RegisteredPaymentRoute,
+} from "../../apps/api/src/application/payment-service.js";
 
 const doubles = vi.hoisted(() => ({
+  construct: vi.fn(),
   store: {
     authorize: vi.fn(),
     assertDispatch: vi.fn(),
@@ -29,7 +36,8 @@ const doubles = vi.hoisted(() => ({
 }));
 vi.mock("../../apps/api/src/infrastructure/payment-store.js", () => ({
   PostgresPayments: class {
-    constructor() {
+    constructor(...args: unknown[]) {
+      doubles.construct(...args);
       return doubles.store;
     }
   },
@@ -128,6 +136,47 @@ function configuration(
 }
 
 describe("native payment approval-window composition", () => {
+  it("keeps the durable completion hook when all recipient configurations are paused", async () => {
+    const composed = createPayments(
+      {} as Pool,
+      configuration(100, 100),
+      new Uint8Array(32).fill(1),
+      () => 150,
+      async () => {},
+    );
+    await composed.callbacks!.complete!(
+      { scope: "ctob", txnId: "synthetic-provider-id", status: "TS" },
+      "1.1.1.1",
+    );
+    const route = doubles.store.callback.mock
+      .calls[0]![1][0] as RegisteredPaymentRoute;
+    const scope = { route, application_id: application };
+    const record: PaymentRecord = {
+      input,
+      view: { ...view, state: "paid" },
+      owner_receipt: {
+        provider: "makuta",
+        account_reference: "synthetic-merchant",
+        destination: "original-recipient-digest",
+      },
+    };
+    const completed = doubles.construct.mock.calls[0]![4] as (
+      client: PoolClient,
+      context: PaymentContext,
+      payment: PaymentRecord,
+    ) => Promise<void>;
+    const enqueue = vi
+      .spyOn(PostgresPaymentReceipts.prototype, "enqueue")
+      .mockResolvedValueOnce(undefined);
+    try {
+      const client = {} as PoolClient;
+      await completed(client, scope, record);
+      expect(enqueue).toHaveBeenCalledExactlyOnceWith(client, scope, record);
+      expect(composed.verifyReceipts).toBeUndefined();
+    } finally {
+      enqueue.mockRestore();
+    }
+  });
   it("wires the documented final callback into the shared scoped journal", async () => {
     const composed = createPayments(
       {} as Pool,
@@ -159,10 +208,12 @@ describe("native payment approval-window composition", () => {
   it("accepts protected owner delivery configuration but rejects unapproved transport shapes", () => {
     const config = configuration(100, 100);
     const destination = {
-      endpoint: "https://owner.example/payment-events",
+      endpoint: "https://owner.example/api/v1/payments",
       addresses: ["8.8.8.8"],
       bearer_secret_file: "/protected/owner-receipt-secret",
       credential_revision: "owner-v1",
+      provider: "makuta",
+      account_reference: "synthetic-merchant",
     };
     config.connections[0]!.receipt = destination;
     expect(makutaConfiguration(config).connections[0]!.receipt).toEqual(
@@ -174,6 +225,8 @@ describe("native payment approval-window composition", () => {
       { endpoint: "https://owner.example/payment-events?token=forbidden" },
       { bearer_secret_file: "relative-secret" },
       { addresses: ["127.0.0.1"] },
+      { provider: "bad provider" },
+      { account_reference: "invalid/account" },
       { extra: "unsupported" },
     ]) {
       config.connections[0]!.receipt = { ...destination, ...change };

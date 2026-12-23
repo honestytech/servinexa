@@ -2,7 +2,9 @@ import { randomBytes } from "node:crypto";
 import {
   canonicalJson,
   digest,
-  type PaymentCompletionEvent,
+  isPaymentReceiptReference,
+  parseJson,
+  type PaymentReceipt,
 } from "@servinexa/contracts";
 import type { Pool, PoolClient } from "pg";
 import type {
@@ -15,13 +17,37 @@ import { protectedPaymentFile } from "../config/makuta.js";
 import { EgressPolicy, PinnedTransport } from "./http-egress.js";
 import { PaymentProtection } from "./payment-protection.js";
 import { activePaymentApplication } from "./payment-application-authority.js";
-import { parsePaymentResponse } from "./payment-wire.js";
+import { paymentOpaque } from "../application/payments.js";
 
 export interface PaymentReceiptRoute {
   route: RegisteredPaymentRoute;
   destination: PaymentReceiptDestination;
 }
 const identifier = () => randomBytes(16).toString("hex");
+interface ReceiptDelivery {
+  receipt: PaymentReceipt;
+  result_source: "unsigned_callback" | "provider_verification";
+}
+
+function acknowledges(
+  receipt: PaymentReceipt,
+  response: Record<string, unknown>,
+) {
+  return (
+    Object.entries(receipt).every(([key, value]) => response[key] === value) &&
+    isPaymentReceiptReference(response.id) &&
+    (response.status === "applied" || response.status === "needs_review") &&
+    typeof response.applied_amount_minor === "string" &&
+    /^(0|[1-9][0-9]{0,17})$(?![\s\S])/.test(response.applied_amount_minor) &&
+    (response.review_reason === null ||
+      (typeof response.review_reason === "string" &&
+        response.review_reason.length <= 128)) &&
+    typeof response.recorded_at === "string" &&
+    response.recorded_at.length <= 64 &&
+    Number.isFinite(Date.parse(response.recorded_at)) &&
+    paymentOpaque(response.recorded_by)
+  );
+}
 
 export class PostgresPaymentReceipts {
   private readonly protection: PaymentProtection;
@@ -39,16 +65,21 @@ export class PostgresPaymentReceipts {
     this.protection = new PaymentProtection(key);
   }
 
-  private scope(tenant: string, app: string, connection: string) {
-    return this.routes.find(
-      ({ route }) =>
-        route.tenant_id === tenant &&
-        route.application_id === app &&
-        route.view.id === connection,
-    );
-  }
-  private aad(event: string) {
-    return ["payments.receipt.v1", event];
+  private aad(
+    event: string,
+    tenant: string,
+    application: string,
+    connection: string,
+    payment: string,
+  ) {
+    return [
+      "payments.receipt.v1",
+      event,
+      tenant,
+      application,
+      connection,
+      payment,
+    ];
   }
 
   async enqueue(
@@ -56,37 +87,21 @@ export class PostgresPaymentReceipts {
     scope: PaymentContext,
     record: PaymentRecord,
   ) {
-    const target = this.scope(
-      scope.route.tenant_id,
-      scope.application_id,
-      record.view.connection_id,
-    );
+    const destination = record.owner_receipt;
     const state = record.view.state;
-    if (!target || (state !== "paid" && state !== "failed")) return;
-    if (
-      !record.view.provider_transaction_id ||
-      target.route.binding !== scope.route.binding
-    )
+    if (!destination || state !== "paid") return;
+    if (!record.view.provider_transaction_id)
       throw new Error("Confirmed scoped payment required for owner receipt");
-    const event: PaymentCompletionEvent = {
-      schema_version: 1,
-      event_id: identifier(),
-      type: "payment.completed",
-      environment: "uat",
-      tenant_id: scope.route.tenant_id,
-      application_id: scope.application_id,
-      occurred_at: this.clock(),
+    const event = identifier();
+    const payload: ReceiptDelivery = {
       result_source: record.completion_source ?? "provider_verification",
-      payment: {
-        id: record.view.id,
-        connection_id: record.view.connection_id,
-        business_reference: record.view.business_reference,
-        provider_reference: record.view.provider_reference,
-        provider_transaction_id: record.view.provider_transaction_id,
-        state,
+      receipt: {
+        charge_id: record.view.business_reference,
+        provider: destination.provider,
+        account_reference: destination.account_reference,
+        provider_payment_id: record.view.provider_transaction_id,
         amount_minor: record.view.amount_minor,
         currency: record.view.currency,
-        minor_unit_exponent: record.view.minor_unit_exponent,
       },
     };
     await client.query(
@@ -95,15 +110,24 @@ export class PostgresPaymentReceipts {
       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
       ON CONFLICT(tenant_id,application_id,payment_id,payment_state) DO NOTHING`,
       [
-        event.event_id,
-        event.tenant_id,
-        event.application_id,
-        event.payment.connection_id,
-        event.payment.id,
+        event,
+        scope.route.tenant_id,
+        scope.application_id,
+        record.view.connection_id,
+        record.view.id,
         state,
         scope.route.binding,
-        digest(target.destination),
-        this.protection.seal(this.aad(event.event_id), event),
+        destination.destination,
+        this.protection.seal(
+          this.aad(
+            event,
+            scope.route.tenant_id,
+            scope.application_id,
+            record.view.connection_id,
+            record.view.id,
+          ),
+          payload,
+        ),
         this.clock(),
       ],
     );
@@ -168,8 +192,14 @@ export class PostgresPaymentReceipts {
     }
     if (!claimed) return false;
     const { row, target, lease } = claimed;
-    const event = this.protection.open<PaymentCompletionEvent>(
-      this.aad(row.event_id),
+    const event = this.protection.open<ReceiptDelivery>(
+      this.aad(
+        row.event_id,
+        row.tenant_id,
+        row.application_id,
+        row.connection_id,
+        row.payment_id,
+      ),
       row.payload,
     );
     let state: "pending" | "uncertain" | "delivered" =
@@ -183,6 +213,15 @@ export class PostgresPaymentReceipts {
         throw new Error("Scoped receipt credential required");
       const endpoint = new URL(target.destination.endpoint);
       const post = row.state === "pending";
+      if (!post) {
+        endpoint.pathname += "/lookup";
+        for (const key of [
+          "provider",
+          "account_reference",
+          "provider_payment_id",
+        ] as const)
+          endpoint.searchParams.set(key, event.receipt[key]);
+      }
       attempted = true;
       const reply = await this.transport.request(
         new EgressPolicy({
@@ -190,39 +229,42 @@ export class PostgresPaymentReceipts {
           addresses: target.destination.addresses,
         }),
         {
-          url: post
-            ? endpoint.href
-            : endpoint.href + "/" + encodeURIComponent(event.event_id),
+          url: endpoint.href,
           method: post ? "POST" : "GET",
           headers: {
             authorization: "Bearer " + secret,
             accept: "application/json",
+            "x-servinexa-environment": "uat",
+            "x-servinexa-result-source": event.result_source,
             ...(post
               ? {
                   "content-type": "application/json",
-                  "idempotency-key": event.event_id,
-                  "x-servinexa-payload-digest": digest(event),
+                  "idempotency-key": row.event_id,
                 }
               : {}),
           },
-          body: post ? Buffer.from(canonicalJson(event)) : Buffer.alloc(0),
+          body: post
+            ? Buffer.from(canonicalJson(event.receipt))
+            : Buffer.alloc(0),
         },
         8192,
         AbortSignal.timeout(5000),
         undefined,
-        [200, 201],
+        [200],
       );
       if (
-        [200, 201].includes(reply.status) &&
+        reply.status === 200 &&
         reply.headers["content-type"]?.split(";")[0]?.trim().toLowerCase() ===
           "application/json"
       ) {
-        const ack = parsePaymentResponse(
+        const ack = parseJson(
           new TextDecoder("utf-8", { fatal: true }).decode(reply.payload),
         );
         if (
-          ack.event_id === event.event_id &&
-          ack.payload_digest === digest(event)
+          ack &&
+          typeof ack === "object" &&
+          !Array.isArray(ack) &&
+          acknowledges(event.receipt, ack as Record<string, unknown>)
         )
           state = "delivered";
       }
@@ -235,7 +277,7 @@ export class PostgresPaymentReceipts {
       `UPDATE servinexa_payment_receipts SET state=$3,lease=NULL,lease_until=NULL,
       next_attempt_at=$4,delivered_at=$5 WHERE event_id=$1 AND lease=$2`,
       [
-        event.event_id,
+        row.event_id,
         lease,
         state,
         this.clock() +

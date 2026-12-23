@@ -1,26 +1,31 @@
 export const MAKUTA_UAT_CALLBACK_PATH = "/api/v1/webhooks/payments/makuta/uat";
 export const MAKUTA_UAT_RETURN_PATH = "/payments/makuta/uat/return";
 
-export interface PaymentCompletionEvent {
-  schema_version: 1;
-  event_id: string;
-  type: "payment.completed";
-  environment: "uat";
-  tenant_id: string;
-  application_id: string;
-  occurred_at: number;
-  result_source: "unsigned_callback" | "provider_verification";
-  payment: {
-    id: string;
-    connection_id: string;
-    business_reference: string;
-    provider_reference: string;
-    provider_transaction_id: string;
-    state: "paid" | "failed";
-    amount_minor: string;
-    currency: string;
-    minor_unit_exponent: number;
-  };
+export interface PaymentReceipt {
+  charge_id: string;
+  provider: string;
+  account_reference: string;
+  provider_payment_id: string;
+  currency: string;
+  amount_minor: string;
+}
+
+export interface PaymentReceiptAcknowledgment extends PaymentReceipt {
+  id: string;
+  status: "applied" | "needs_review";
+  applied_amount_minor: string;
+  review_reason: string | null;
+  recorded_at: string;
+  recorded_by: string;
+}
+
+export function isPaymentReceiptReference(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$(?![\s\S])/i.test(
+      value,
+    )
+  );
 }
 
 export type PaymentFeeMode = "DEDUCT" | "ADD";
