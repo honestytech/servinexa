@@ -176,6 +176,11 @@ describe("scoped serving availability", () => {
         "Vérification du paiement UAT : échec",
       ],
       [
+        "payment.verify.conflict",
+        "UAT verification disagrees with the recorded payment",
+        "La vérification UAT diffère du paiement enregistré",
+      ],
+      [
         "payment.verify.unavailable",
         "UAT payment verification unavailable — outcome unconfirmed",
         "Vérification du paiement UAT indisponible — résultat non confirmé",

@@ -130,6 +130,8 @@ export const frenchMessages: Record<string, string> = {
   "UAT payment verification: pending":
     "Vérification du paiement UAT : en attente",
   "UAT payment verification: failed": "Vérification du paiement UAT : échec",
+  "UAT verification disagrees with the recorded payment":
+    "La vérification UAT diffère du paiement enregistré",
   "UAT payment verification unavailable — outcome unconfirmed":
     "Vérification du paiement UAT indisponible — résultat non confirmé",
   "Continue with email": "Continuer avec une adresse e-mail",

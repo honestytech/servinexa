@@ -51,6 +51,9 @@ Connection discovery exposes `receipt_reference_required: true` for these
 routes. Studio's normal and MAKUTA DEV forms require the existing receiver-issued
 charge UUID, including when a scenario is selected. Studio never invents charge
 identifiers, and changing a scenario preserves the supplied reference.
+Equivalent upper/lowercase charge UUID spellings share one business fence;
+receipts use the canonical lowercase UUID while payment history retains the
+authored spelling.
 
 `provider` matches `[a-z0-9_-]{1,64}` and `account_reference` matches
 `[A-Za-z0-9_-]{1,128}`. Both come from protected connection configuration, not
@@ -68,6 +71,8 @@ rather than silently changing their authority. New payments fingerprint the
 current credential at acceptance, not a stale startup copy. Planned rotations
 must bump `credential_revision` and restart the API; retain the old binding's
 reconciliation plan rather than redirecting its outstanding receipts.
+Recipient object key order is canonicalized for the binding, so formatting-only
+configuration changes do not pause delivery or lookup recovery.
 Enabling delivery later never backfills earlier pending/terminal
 payments. Changing a destination, credential revision or merchant binding cannot
 redirect an existing delivery; it waits for its original configuration.

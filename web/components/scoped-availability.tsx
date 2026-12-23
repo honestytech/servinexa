@@ -132,6 +132,8 @@ const auditActionLabels: Record<string, string> = {
   "payment.verify.paid": "UAT payment verification: paid (test only)",
   "payment.verify.pending": "UAT payment verification: pending",
   "payment.verify.failed": "UAT payment verification: failed",
+  "payment.verify.conflict":
+    "UAT verification disagrees with the recorded payment",
   "payment.verify.unavailable":
     "UAT payment verification unavailable — outcome unconfirmed",
   "application.promoted": "Application promoted to production draft",

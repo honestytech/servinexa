@@ -928,6 +928,162 @@ describe("callback-driven UAT payment completion and owner receipts", () => {
       "GET",
     ]);
   });
+  it.each([true, false])(
+    "fences equivalent charge UUID spellings while preserving authored history: uppercase first %s",
+    async (uppercaseFirst) => {
+      const charge = "12345678-9abc-4def-8abc-123456789abc";
+      const request = {
+        ...input(),
+        business_reference: uppercaseFirst ? charge.toUpperCase() : charge,
+      };
+      const pending = await service.create(
+        actor,
+        application,
+        connection,
+        request,
+      );
+      expect(pending.business_reference).toBe(request.business_reference);
+      await expect(
+        service.create(actor, application, connection, {
+          ...request,
+          request_id: id(),
+          business_reference: uppercaseFirst ? charge : charge.toUpperCase(),
+        }),
+      ).rejects.toMatchObject({ code: "PAYMENT_REFERENCE_EXISTS" });
+      expect(provider.create).toHaveBeenCalledOnce();
+      await complete(callback("TS"));
+      outbound.mockImplementationOnce(async (_policy, outgoing) => {
+        const receipt = JSON.parse(
+          Buffer.from(outgoing.body).toString(),
+        ) as PaymentReceipt;
+        expect(receipt.charge_id).toBe(charge);
+        return {
+          status: 200,
+          headers: { "content-type": "application/json" },
+          payload: Buffer.from(JSON.stringify(acknowledgment(receipt))),
+        };
+      });
+      await receipts.runOnce();
+      expect(
+        (await pool.query("SELECT state FROM servinexa_payment_receipts"))
+          .rows[0].state,
+      ).toBe("delivered");
+    },
+  );
+  it.each(["pending", "uncertain"])(
+    "continues %s receipts after recipient configuration key reordering",
+    async (state) => {
+      await service.create(actor, application, connection, input());
+      await complete(callback("TS"));
+      let receipt: PaymentReceipt;
+      if (state === "uncertain") {
+        outbound.mockImplementationOnce(async (_policy, outgoing) => {
+          receipt = JSON.parse(
+            Buffer.from(outgoing.body).toString(),
+          ) as PaymentReceipt;
+          throw new Error("Synthetic lost acknowledgment");
+        });
+        await receipts.runOnce();
+        now += 20;
+      }
+      const reordered = Object.fromEntries(
+        Object.entries(destination).reverse(),
+      ) as typeof destination;
+      const restarted = new PostgresPaymentReceipts(
+        pool,
+        key,
+        () => now,
+        [{ route, destination: reordered }],
+        transport,
+        secret,
+      );
+      outbound.mockImplementationOnce(async (_policy, outgoing) => ({
+        status: 200,
+        headers: { "content-type": "application/json" },
+        payload: Buffer.from(
+          JSON.stringify(
+            acknowledgment(
+              state === "pending"
+                ? (JSON.parse(
+                    Buffer.from(outgoing.body).toString(),
+                  ) as PaymentReceipt)
+                : receipt!,
+            ),
+          ),
+        ),
+      }));
+      expect(await restarted.runOnce()).toBe(true);
+      expect(outbound.mock.calls.map((call) => call[1].method)).toEqual(
+        state === "pending" ? ["POST"] : ["POST", "GET"],
+      );
+      expect(
+        (await pool.query("SELECT state FROM servinexa_payment_receipts"))
+          .rows[0].state,
+      ).toBe("delivered");
+    },
+  );
+  it.each(["paid", "pending", "failed"] as const)(
+    "independently checks unsigned paid results without regression or duplicate receipts: provider %s",
+    async (state) => {
+      const pending = await service.create(
+        actor,
+        application,
+        connection,
+        input(),
+      );
+      await complete(callback("TS"));
+      const callbackTime = (await page()).checked_at;
+      now += 10;
+      vi.mocked(provider.verify).mockImplementationOnce(
+        async (_id, _input, _reference, authorize) => {
+          await authorize();
+          return { id: "synthetic-provider-id", state, checkout_url: null };
+        },
+      );
+      const request = { request_id: id(), confirmProviderCalls: true };
+      const verified = await service.verify(
+        actor,
+        application,
+        connection,
+        pending.id,
+        request,
+      );
+      expect(verified).toMatchObject({
+        state: "paid",
+        result_source:
+          state === "paid" ? "provider_verification" : "unsigned_callback",
+        checked_at: state === "paid" ? now : callbackTime,
+      });
+      expect(
+        await service.verify(
+          actor,
+          application,
+          connection,
+          pending.id,
+          request,
+        ),
+      ).toEqual(verified);
+      if (state === "paid")
+        expect(
+          await service.verify(actor, application, connection, pending.id, {
+            request_id: id(),
+            confirmProviderCalls: true,
+          }),
+        ).toEqual(verified);
+      expect(provider.verify).toHaveBeenCalledOnce();
+      expect(provider.create).toHaveBeenCalledOnce();
+      expect(
+        (await pool.query("SELECT count(*) n FROM servinexa_payment_receipts"))
+          .rows[0].n,
+      ).toBe("1");
+      const actions = (
+        await pool.query("SELECT document FROM studio_audit")
+      ).rows.map((row) => JSON.parse(row.document).action);
+      expect(actions).toContain(
+        state === "paid" ? "payment.verify.paid" : "payment.verify.conflict",
+      );
+    },
+  );
   it("retains safe creation response fields even when financial validation rejects the response", async () => {
     vi.mocked(provider.create).mockImplementationOnce(
       async (_p, _i, reference, authorize, _observe, retain) => {

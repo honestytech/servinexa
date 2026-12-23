@@ -299,6 +299,11 @@ Unsigned callback outcomes expose their provenance separately from authenticated
 provider verification; Studio labels their timestamp as callback receipt rather
 than independent verification. Pending callbacks preserve any in-flight status
 read and can resume bounded recovery after polling pauses.
+A confirmed explicit verification may independently verify an unsigned paid
+outcome without resending creation or queuing another receipt. A matching paid
+read upgrades provenance; a conflicting pending/failed read preserves the paid
+outcome, original callback timestamp and unsigned provenance, and records
+`payment.verify.conflict` for reconciliation.
 If the create response was lost, a matching callback `thirdPartyReference`
 associates the candidate without marking it paid. If the callback contains only
 `txnId`, a bounded encrypted inbox first retrieves the server-generated

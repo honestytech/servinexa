@@ -326,7 +326,9 @@ export class PostgresPayments implements PaymentStore {
         const businessHash = this.protection.hash([
           "business",
           ...this.keys(scope),
-          input.business_reference,
+          scope.route.receipt
+            ? input.business_reference.toLowerCase()
+            : input.business_reference,
         ]);
         const existing = (
           await client.query<PaymentRow>(
@@ -651,7 +653,10 @@ export class PostgresPayments implements PaymentStore {
             failed: previous.state === "failed",
           };
         }
-        if (record.view.state === "paid")
+        if (
+          record.view.state === "paid" &&
+          record.completion_source !== "unsigned_callback"
+        )
           return { replay: true, record, provider_id: providerId };
         if (row.check_claim && (row.check_until ?? 0) > this.clock())
           throw new ControlRejected(409, "PAYMENT_VERIFICATION_IN_PROGRESS");
@@ -722,7 +727,8 @@ export class PostgresPayments implements PaymentStore {
         )
           throw new ControlRejected(409, "PAYMENT_TRANSACTION_CONFLICT");
         record.view.provider_transaction_id = result.id;
-        record.view.checked_at = this.clock();
+        if (record.view.state !== "paid" || result.state === "paid")
+          record.view.checked_at = this.clock();
         if (
           record.callback_result &&
           record.callback_result.txnId !== result.id
@@ -832,9 +838,11 @@ export class PostgresPayments implements PaymentStore {
           scope,
           id,
           result
-            ? (completed && record.completion_source === "unsigned_callback"
-                ? "payment.callback."
-                : "payment.verify.") + record.view.state
+            ? previousState === "paid" && result.state !== "paid"
+              ? "payment.verify.conflict"
+              : (completed && record.completion_source === "unsigned_callback"
+                  ? "payment.callback."
+                  : "payment.verify.") + record.view.state
             : "payment.verify.unavailable",
         );
       if (!result && failures >= 10 && row.auto_failures < 10)

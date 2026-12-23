@@ -37,10 +37,21 @@ export function paymentReceiptBinding(
   destination: PaymentReceiptDestination,
   resolveSecret = protectedPaymentFile,
 ) {
-  return new PaymentProtection(key).hash([
-    "payments.receipt.destination.v1",
+  return destinationBinding(
+    new PaymentProtection(key),
     destination,
     receiptCredential(destination, resolveSecret),
+  );
+}
+function destinationBinding(
+  protection: PaymentProtection,
+  destination: PaymentReceiptDestination,
+  secret: string,
+) {
+  return protection.hash([
+    "payments.receipt.destination.v1",
+    canonicalJson(destination),
+    secret,
   ]);
 }
 interface ReceiptDelivery {
@@ -121,7 +132,7 @@ export class PostgresPaymentReceipts {
     const payload: ReceiptDelivery = {
       result_source: record.completion_source ?? "provider_verification",
       receipt: {
-        charge_id: record.view.business_reference,
+        charge_id: record.view.business_reference.toLowerCase(),
         provider: destination.provider,
         account_reference: destination.account_reference,
         provider_payment_id: record.view.provider_transaction_id,
@@ -185,11 +196,11 @@ export class PostgresPaymentReceipts {
         } catch {
           continue;
         }
-        const destinationBinding = this.protection.hash([
-          "payments.receipt.destination.v1",
+        const destinationFingerprint = destinationBinding(
+          this.protection,
           target.destination,
           secret,
-        ]);
+        );
         const { rows } = await client.query(
           `SELECT * FROM servinexa_payment_receipts
           WHERE tenant_id=$1 AND application_id=$2 AND connection_id=$3 AND authority=$4 AND destination=$5
@@ -200,7 +211,7 @@ export class PostgresPaymentReceipts {
             route.application_id,
             route.view.id,
             route.binding,
-            destinationBinding,
+            destinationFingerprint,
             this.clock(),
           ],
         );
