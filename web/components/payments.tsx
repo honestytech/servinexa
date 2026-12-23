@@ -230,6 +230,7 @@ type Draft = {
   operator: string;
   phone: string;
   reason: string;
+  reasonValidated?: boolean;
   email: string;
   testCase?: string;
   frozen?: CreatePayment;
@@ -938,13 +939,8 @@ function PaymentSession({
                     error.message === "PAYMENT_RETRY_UNAVAILABLE"
                   ? "retry_unavailable"
                   : error.status === 422 &&
-                      [
-                        "PAYMENT_INPUT_INVALID",
-                        "PAYMENT_REASON_INVALID",
-                      ].includes(error.message)
-                    ? error.message === "PAYMENT_REASON_INVALID"
-                      ? "invalid_reason"
-                      : "input_invalid"
+                      error.message === "PAYMENT_INPUT_INVALID"
+                    ? "input_invalid"
                     : error.status === 429 &&
                         error.message === "PAYMENT_TEST_LIMIT"
                       ? "test_limit"
@@ -1203,6 +1199,10 @@ function PaymentSession({
   const emailRequired =
     connection?.mode === "servinexa_makuta" &&
     draft?.operator === "DRC_VISA_CNP";
+  const reasonInvalid =
+    connection?.mode === "servinexa_makuta" &&
+    draft?.reasonValidated === true &&
+    !isMakutaPaymentReason(draft.reason);
   const emailField = draft && connection && (
     <div className={styles.field}>
       <Label htmlFor={`${id}-email`} required={emailRequired}>
@@ -1457,8 +1457,13 @@ function PaymentSession({
                       event.target instanceof HTMLInputElement &&
                       event.target.id === `${id}-reason` &&
                       connection.mode === "servinexa_makuta"
-                    )
+                    ) {
+                      setDraft(
+                        (previous) =>
+                          previous && { ...previous, reasonValidated: true },
+                      );
                       setNotice("invalid_reason");
+                    }
                   }}
                   onSubmit={(event) => {
                     event.preventDefault();
@@ -1496,6 +1501,7 @@ function PaymentSession({
                       connection.mode === "servinexa_makuta" &&
                       !isMakutaPaymentReason(draft.reason)
                     ) {
+                      setDraft({ ...draft, reasonValidated: true });
                       setNotice("invalid_reason");
                       return;
                     }
@@ -1703,16 +1709,26 @@ function PaymentSession({
                               ? "[A-Za-z0-9]{1,160}"
                               : undefined
                           }
-                          aria-invalid={notice === "invalid_reason"}
+                          aria-invalid={reasonInvalid}
                           aria-describedby={
                             connection.mode === "servinexa_makuta"
                               ? `${id}-reason-help`
                               : undefined
                           }
                           value={draft.reason}
-                          onChange={(event) =>
-                            setDraft({ ...draft, reason: event.target.value })
-                          }
+                          onChange={(event) => {
+                            const reason = event.target.value;
+                            setDraft({
+                              ...draft,
+                              reason,
+                              reasonValidated: true,
+                            });
+                            if (
+                              notice === "invalid_reason" &&
+                              isMakutaPaymentReason(reason)
+                            )
+                              setNotice(undefined);
+                          }}
                         />
                         {connection.mode === "servinexa_makuta" && (
                           <p id={`${id}-reason-help`} className={styles.muted}>

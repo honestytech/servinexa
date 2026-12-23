@@ -128,10 +128,31 @@ describe("customer UAT payments", () => {
       expect(posts(request)).toHaveLength(0);
     }
     fireEvent.change(reason, { target: { value: "RentPayment2026" } });
+    expect(reason).toHaveAttribute("aria-invalid", "false");
     review();
     confirm();
     await waitFor(() => expect(posts(request)).toHaveLength(1));
     expect(posts(request)[0]![1]).toHaveProperty("reason", "RentPayment2026");
+  });
+
+  it("keeps reason validity independent of an email validation error and clears it on correction", async () => {
+    const { client, request } = fixture();
+    render(<Payments client={client} appId="test-app" admin active />);
+    await add("1.23");
+    const reason = screen.getByLabelText("Payment reason");
+    const email = screen.getByLabelText(
+      "Test email (required for card checkout)",
+    );
+    fireEvent.change(reason, { target: { value: "Rent payment!" } });
+    fireEvent.change(email, { target: { value: "invalid" } });
+    fireEvent.invalid(reason);
+    fireEvent.invalid(email);
+    expect(email).toHaveAttribute("aria-invalid", "true");
+    expect(reason).toHaveAttribute("aria-invalid", "true");
+    fireEvent.change(reason, { target: { value: "RentPayment2026" } });
+    expect(reason).toHaveAttribute("aria-invalid", "false");
+    expect(email).toHaveAttribute("aria-invalid", "true");
+    expect(posts(request)).toHaveLength(0);
   });
 
   it("preserves merchant API reasons containing spaces and punctuation", async () => {
@@ -3096,7 +3117,6 @@ describe("customer UAT payments", () => {
 
   it.each([
     [422, "PAYMENT_INPUT_INVALID", /Correct the test inputs/],
-    [422, "PAYMENT_REASON_INVALID", /MAKUTA payment reasons must contain only/],
     [429, "PAYMENT_TEST_LIMIT", /retained-payment cap does not reset/],
     [403, "PAYMENT_ROUTE_EXPIRED", /ask the workspace operator to renew/],
     [403, "PAYMENT_ROUTE_NOT_ACTIVE", /not active yet/],

@@ -166,7 +166,7 @@ describe("native MAKUTA adapter", () => {
       expect(() => provider.prepare({ ...input, reason }, reference)).toThrow(
         expect.objectContaining({
           status: 422,
-          code: "PAYMENT_REASON_INVALID",
+          code: "PAYMENT_INPUT_INVALID",
         }),
       );
       expect(calls).toHaveLength(0);

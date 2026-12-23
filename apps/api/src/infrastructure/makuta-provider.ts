@@ -195,7 +195,7 @@ export class MakutaProvider implements PaymentProvider {
 
   prepare(input: CreatePayment, reference: string): PreparedPayment {
     if (!isMakutaPaymentReason(input?.reason))
-      throw new ControlRejected(422, "PAYMENT_REASON_INVALID");
+      throw new ControlRejected(422, "PAYMENT_INPUT_INVALID");
     if (input?.operator === "DRC_VISA_CNP" && !input.email)
       throw new ControlRejected(422, "PAYMENT_INPUT_INVALID");
     try {
