@@ -181,16 +181,18 @@ describe("frontend/backend isolation", () => {
       root + "/web/tests/designer.test.tsx",
       source,
       root,
+      dependencies,
+      "test",
       new Set([
-        ...dependencies,
         "vitest",
         "@testing-library/react",
         "@testing-library/dom",
         "@testing-library/jest-dom",
         "typescript",
         "jsdom",
+        "@playwright/test",
+        "@axe-core/playwright",
       ]),
-      "test",
     );
 
   it.each([
@@ -333,6 +335,9 @@ describe("frontend/backend isolation", () => {
   it.each([
     'import { createVitest } from "vitest/node";',
     'import { defineConfig } from "vitest/config";',
+    'import { chromium } from "@playwright/test";',
+    'import AxeBuilder from "@axe-core/playwright";',
+    'import { render } from "@testing-library/react/dist/index.js";',
     'import { JSDOM } from "jsdom";',
     'import ts from "typescript";',
     'import ts from "typescript/lib/typescript.js";',
@@ -344,7 +349,9 @@ describe("frontend/backend isolation", () => {
     (source) => {
       expect(checkTest(source)).toEqual(
         expect.arrayContaining([
-          expect.stringContaining("Server module is forbidden in UI:"),
+          expect.stringMatching(
+            /Server module is forbidden|Use declared frontend dependencies/,
+          ),
         ]),
       );
     },
@@ -359,6 +366,7 @@ describe("frontend/backend isolation", () => {
       import "@testing-library/jest-dom/vitest";
       import type { SourceFile } from "typescript";
       type WindowType = import("jsdom").DOMWindow;
+      import type { Browser } from "@playwright/test";
     `),
     ).toEqual([]);
   });
@@ -421,35 +429,67 @@ describe("frontend/backend isolation", () => {
         vi.mock("../components/step", () => ({ default: () => <span>Step</span> }));
       `,
         root,
-        new Set([
-          ...Object.keys(manifest.dependencies),
-          ...Object.keys(manifest.devDependencies),
-        ]),
+        new Set(Object.keys(manifest.dependencies)),
         "test",
+        new Set(Object.keys(manifest.devDependencies)),
       ),
     ).toEqual([]);
   });
 
-  it("allows explicit testing dependencies, local fixtures and read-only helpers only in tests", () => {
+  it("allows public testing APIs, approved fixtures and bounded helpers only in tests", () => {
     const source = `
       import { it } from "vitest";
       import { render } from "@testing-library/react";
-      import { readFileSync as read, readdirSync } from "node:fs";
-      import { readFileSync } from "fs";
-      import path from "node:path";
+      import { readPublicUiFixture } from "../../tests/fixtures/ui-source";
       import { randomBytes } from "node:crypto";
       import { fixture } from "./fixtures";
       import { sharedFixture } from "../../tests/fixtures/openapi";
       import Step from "../components/step";
       vi.spyOn(globalThis, "setTimeout");
       vi.spyOn(globalThis, "clearTimeout");
+      vi.spyOn(window, "confirm");
+      window.localStorage.getItem("language");
     `;
     expect(checkTest(source)).toEqual([]);
     expect(check(source).length).toBeGreaterThan(0);
     expect(
       check('import { fixture } from "../tests/fixtures";').length,
     ).toBeGreaterThan(0);
+    expect(
+      check(
+        'import { readPublicUiFixture } from "../../tests/fixtures/ui-source";',
+      ).length,
+    ).toBeGreaterThan(0);
   });
+
+  it.each([
+    'import { readFileSync } from "node:fs"; readFileSync("/proc/self/environ", "utf8");',
+    'import { readFileSync } from "fs"; readFileSync("../.env", "utf8");',
+    'import { readdirSync } from "node:fs";',
+    'import { readFile } from "node:fs/promises";',
+  ])(
+    "rejects direct filesystem capabilities in editable tests: %s",
+    (source) => {
+      expect(checkTest(source).length).toBeGreaterThan(0);
+    },
+  );
+
+  it.each(["window", "self", "top", "parent"])(
+    "rejects Node-global access and escapes through the test browser alias %s",
+    (name) => {
+      for (const source of [
+        `const secret = ${name}.process.env.DATABASE_URL;`,
+        `const alias = ${name}; alias.process.env.DATABASE_URL;`,
+        `const alias = { browser: ${name} };`,
+        `const { process: backend } = ${name};`,
+        `const secret = globalThis.${name}.process.env.DATABASE_URL;`,
+        `const secret = ${name}.window.process.env.DATABASE_URL;`,
+        `const secret = ${name}["self"].process.env.DATABASE_URL;`,
+        `vi.spyOn(${name}, "process");`,
+      ])
+        expect(checkTest(source).length, source).toBeGreaterThan(0);
+    },
+  );
 
   it.each([
     'import { api } from "../../apps/api/src/app";',
@@ -500,7 +540,7 @@ describe("frontend/backend isolation", () => {
       `${root}/web/tests/designer.test.tsx`,
       `
       import { it } from "vitest";
-      import { readFileSync } from "node:fs";
+      import { readPublicUiFixture } from "../../tests/fixtures/ui-source";
       import Step from "../components/step";
     `,
     );

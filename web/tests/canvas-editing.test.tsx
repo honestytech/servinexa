@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readPublicUiFixture as readFileSync } from "../../tests/fixtures/ui-source";
 import { fireEvent, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {

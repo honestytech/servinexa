@@ -11,15 +11,23 @@ const publicContracts = new Set([
 const frontendRoots = ["web", "admin-web"];
 const sourceDirectories = ["app", "components", "lib"];
 type BoundaryProfile = "runtime" | "test";
-const testHelpers = new Map([
-  ["fs", new Set(["readFileSync", "readdirSync"])],
-  ["crypto", new Set(["randomBytes"])],
-]);
+const testHelpers = new Map([["crypto", new Set(["randomBytes"])]]);
 const testFixtures = new Set([
   "tests/fixtures/openapi",
   "tests/fixtures/channel-context",
   "tests/fixtures/commerce-checkout",
+  "tests/fixtures/ui-source",
 ]);
+const publicTestModules = new Set([
+  "vitest",
+  "@testing-library/react",
+  "@testing-library/react/pure",
+  "@testing-library/dom",
+  "@testing-library/jest-dom",
+  "@testing-library/jest-dom/vitest",
+  "@testing-library/jest-dom/matchers",
+]);
+const testBrowserGlobals = ["window", "self", "top", "parent"];
 const vitestModuleMethods = new Set([
   "importActual",
   "importMock",
@@ -28,7 +36,6 @@ const vitestModuleMethods = new Set([
   "unmock",
   "doUnmock",
 ]);
-const nodeToolingPackages = new Set(["typescript", "jsdom"]);
 const serverModules = new Set([
   "server-only",
   "next/server",
@@ -141,6 +148,7 @@ export function uiBoundaryViolations(
   repositoryRoot: string,
   dependencies: ReadonlySet<string>,
   profile: BoundaryProfile = "runtime",
+  developmentDependencies: ReadonlySet<string> = new Set(),
 ): string[] {
   const problems: string[] = [];
   const file = ts.createSourceFile(
@@ -228,7 +236,6 @@ export function uiBoundaryViolations(
     }
     if (profile === "test" && isBuiltin(specifier)) {
       const builtin = specifier.replace(/^node:/, "");
-      if (builtin === "path") return;
       const helpers = testHelpers.get(builtin);
       const clause = ts.isImportDeclaration(node)
         ? node.importClause
@@ -251,7 +258,8 @@ export function uiBoundaryViolations(
       serverModules.has(specifier) ||
       (!isTypeOnlyImport(node) &&
         (specifier.startsWith("vitest/") ||
-          nodeToolingPackages.has(specifier.split("/")[0]!))) ||
+          (specifier.startsWith("@testing-library/") &&
+            !publicTestModules.has(specifier)))) ||
       (specifier === "next" && !isTypeOnlyImport(node)) ||
       (specifier.startsWith("next/") &&
         !browserNextModules.has(specifier.replace(/\.js$/, ""))) ||
@@ -300,7 +308,12 @@ export function uiBoundaryViolations(
     if (
       (specifier.startsWith("@servinexa/") &&
         !publicContracts.has(specifier)) ||
-      !dependencies.has(packageName)
+      !(
+        dependencies.has(packageName) ||
+        (profile === "test" &&
+          developmentDependencies.has(packageName) &&
+          (isTypeOnlyImport(node) || publicTestModules.has(specifier)))
+      )
     ) {
       report(
         node,
@@ -459,11 +472,22 @@ export function uiBoundaryViolations(
       if (
         ts.isIdentifier(receiver) &&
         !isLocalValue(receiver) &&
-        ["globalThis", "global", "window", "self"].includes(receiver.text) &&
+        [
+          "globalThis",
+          "global",
+          "window",
+          "self",
+          ...(profile === "test" ? testBrowserGlobals : []),
+        ].includes(receiver.text) &&
         (!name ||
-          ["process", "module", "Reflect", "globalThis", "global"].includes(
-            name,
-          ))
+          [
+            "process",
+            "module",
+            "Reflect",
+            "globalThis",
+            "global",
+            ...(profile === "test" ? testBrowserGlobals : []),
+          ].includes(name))
       )
         report(node, "Reflective backend/global access is forbidden in UI");
     }
@@ -497,10 +521,17 @@ export function uiBoundaryViolations(
             node,
             "Private backend environment/configuration is forbidden in UI",
           );
-      } else if (["globalThis", "global"].includes(node.text) && !local) {
-        const testTimerSpy =
+      } else if (
+        [
+          "globalThis",
+          "global",
+          ...(profile === "test" ? testBrowserGlobals : []),
+        ].includes(node.text) &&
+        !local
+      ) {
+        const testGlobalSpy =
           profile === "test" &&
-          node.text === "globalThis" &&
+          ["globalThis", ...testBrowserGlobals].includes(node.text) &&
           ts.isCallExpression(parent) &&
           parent.arguments[0] === reference &&
           ts.isPropertyAccessExpression(parent.expression) &&
@@ -514,9 +545,10 @@ export function uiBoundaryViolations(
             "clearTimeout",
             "setInterval",
             "clearInterval",
+            ...(testBrowserGlobals.includes(node.text) ? ["confirm"] : []),
           ].includes(parent.arguments[1].text);
         if (
-          !testTimerSpy &&
+          !testGlobalSpy &&
           !(
             (ts.isPropertyAccessExpression(parent) ||
               ts.isElementAccessExpression(parent)) &&
@@ -577,7 +609,6 @@ export function verifyUiBoundaries(repositoryRoot: string): string[] {
         )
       : [];
     const testDependencies = new Set([
-      ...dependencies,
       ...Object.keys(manifest.devDependencies ?? {}),
     ]);
     return [
@@ -594,8 +625,9 @@ export function verifyUiBoundaries(repositoryRoot: string): string[] {
           filename,
           readFileSync(filename, "utf8"),
           repositoryRoot,
-          testDependencies,
+          dependencies,
           "test",
+          testDependencies,
         ),
       ),
     ];
