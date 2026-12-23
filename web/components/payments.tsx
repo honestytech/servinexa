@@ -4,6 +4,7 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { makeStyles, mergeClasses, tokens } from "@fluentui/react-components";
 import { ApiError, type ControlClient } from "@servinexa/api-client";
 import {
+  isMakutaPaymentReason,
   isPaymentPhoneNumber,
   type CreatePayment,
   type PaymentAmount,
@@ -229,6 +230,7 @@ type Draft = {
   operator: string;
   phone: string;
   reason: string;
+  reasonValidated?: boolean;
   email: string;
   testCase?: string;
   frozen?: CreatePayment;
@@ -349,6 +351,7 @@ function PaymentSession({
     | "copy_failed"
     | "reference_exists"
     | "input_invalid"
+    | "invalid_reason"
     | "fee_policy_changed"
     | "test_limit"
     | "route_expired"
@@ -1100,6 +1103,10 @@ function PaymentSession({
       "Enter a valid approved test phone number. Ambiguous card-like numbers, PANs, card numbers and PINs are not allowed.",
       "Saisissez un téléphone de test approuvé valide. Les numéros ambigus ressemblant à une carte, les PAN, les numéros de carte et les codes PIN sont interdits.",
     ),
+    invalid_reason: text(
+      "MAKUTA payment reasons must contain only letters A-Z, a-z and digits 0-9, with no spaces or special characters (1-160 characters).",
+      "Les motifs de paiement MAKUTA doivent contenir uniquement les lettres A-Z, a-z et les chiffres 0-9, sans espaces ni caractères spéciaux (1 à 160 caractères).",
+    ),
     reference_exists: text(
       "This business reference already belongs to a payment. This new request was not sent. Inspect history; edit the reference only for a genuinely different payment, or cancel.",
       "Cette référence métier appartient déjà à un paiement. Cette nouvelle demande n’a pas été envoyée. Consultez l’historique ; modifiez la référence uniquement pour un paiement réellement différent, ou annulez.",
@@ -1192,6 +1199,10 @@ function PaymentSession({
   const emailRequired =
     connection?.mode === "servinexa_makuta" &&
     draft?.operator === "DRC_VISA_CNP";
+  const reasonInvalid =
+    connection?.mode === "servinexa_makuta" &&
+    draft?.reasonValidated === true &&
+    !isMakutaPaymentReason(draft.reason);
   const emailField = draft && connection && (
     <div className={styles.field}>
       <Label htmlFor={`${id}-email`} required={emailRequired}>
@@ -1361,7 +1372,7 @@ function PaymentSession({
                           requestId,
                           testCase: chosen[0],
                           reference: `MAKUTA-${chosen[0]}-${requestId}`,
-                          reason: `MAKUTA DEV ${chosen[0]}: ${chosen[1]}`,
+                          reason: `MAKUTADEV${chosen[0].replace(/[^A-Za-z0-9]/g, "")}`,
                           amount: draft?.amount ?? "",
                           phone: draft?.phone ?? "",
                           email: draft?.email ?? "",
@@ -1442,6 +1453,17 @@ function PaymentSession({
                       event.target.id === `${id}-email`
                     )
                       setNotice("invalid_email");
+                    if (
+                      event.target instanceof HTMLInputElement &&
+                      event.target.id === `${id}-reason` &&
+                      connection.mode === "servinexa_makuta"
+                    ) {
+                      setDraft(
+                        (previous) =>
+                          previous && { ...previous, reasonValidated: true },
+                      );
+                      setNotice("invalid_reason");
+                    }
                   }}
                   onSubmit={(event) => {
                     event.preventDefault();
@@ -1473,6 +1495,14 @@ function PaymentSession({
                     }
                     if (!isPaymentPhoneNumber(draft.phone)) {
                       setNotice("invalid_phone");
+                      return;
+                    }
+                    if (
+                      connection.mode === "servinexa_makuta" &&
+                      !isMakutaPaymentReason(draft.reason)
+                    ) {
+                      setDraft({ ...draft, reasonValidated: true });
+                      setNotice("invalid_reason");
                       return;
                     }
                     setNotice(undefined);
@@ -1674,11 +1704,40 @@ function PaymentSession({
                           id={`${id}-reason`}
                           required
                           maxLength={160}
-                          value={draft.reason}
-                          onChange={(event) =>
-                            setDraft({ ...draft, reason: event.target.value })
+                          pattern={
+                            connection.mode === "servinexa_makuta"
+                              ? "[A-Za-z0-9]{1,160}"
+                              : undefined
                           }
+                          aria-invalid={reasonInvalid}
+                          aria-describedby={
+                            connection.mode === "servinexa_makuta"
+                              ? `${id}-reason-help`
+                              : undefined
+                          }
+                          value={draft.reason}
+                          onChange={(event) => {
+                            const reason = event.target.value;
+                            setDraft({
+                              ...draft,
+                              reason,
+                              reasonValidated: true,
+                            });
+                            if (
+                              notice === "invalid_reason" &&
+                              isMakutaPaymentReason(reason)
+                            )
+                              setNotice(undefined);
+                          }}
                         />
+                        {connection.mode === "servinexa_makuta" && (
+                          <p id={`${id}-reason-help`} className={styles.muted}>
+                            {text(
+                              "Use 1-160 ASCII letters or digits only, without spaces or punctuation.",
+                              "Utilisez uniquement 1 à 160 lettres ASCII ou chiffres, sans espaces ni ponctuation.",
+                            )}
+                          </p>
+                        )}
                       </>
                     )}
                     {(!draft.testCase || emailRequired) && emailField}
