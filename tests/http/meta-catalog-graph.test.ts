@@ -81,16 +81,17 @@ describe("confirmed phone commerce settings transport", () => {
       rejected("META_CATALOG_PROVIDER_REJECTED"));
     expect(request).toHaveBeenCalledOnce();
   });
-  it("posts exactly the two boolean parameters with the approved bounded pinned transport", async () => {
+  it("posts exactly the two boolean query parameters with the approved bounded pinned transport", async () => {
     const { client, request } = fixture([reply({ success: true })]);
     expect(await client.updateCommerceSettings(wabaId, phone, settings, token)).toBe("accepted");
     expect(request).toHaveBeenCalledOnce();
     const [policy, prepared, limit, signal,, statuses] = request.mock.calls[0]!;
     expect(policy.local_fixture).toBe(false);
-    expect(prepared.url).toBe(`https://graph.facebook.com/v27.0/${phone}/whatsapp_commerce_settings`);
+    const url = new URL(prepared.url);
+    expect(url.origin + url.pathname).toBe(`https://graph.facebook.com/v27.0/${phone}/whatsapp_commerce_settings`);
+    expect(Object.fromEntries(url.searchParams)).toEqual({ is_cart_enabled: "true", is_catalog_visible: "false" });
     expect(prepared.method).toBe("POST");
-    expect(prepared.headers["content-type"]).toBe("application/x-www-form-urlencoded");
-    expect(prepared.body.toString()).toBe("is_cart_enabled=true&is_catalog_visible=false");
+    expect(prepared.body.byteLength).toBe(0);
     expect(prepared.headers.authorization).toBe(`Bearer ${token}`);
     expect(limit).toBe(32768);
     expect(signal).toBeInstanceOf(AbortSignal);
@@ -99,10 +100,12 @@ describe("confirmed phone commerce settings transport", () => {
   it.each([{ is_cart_enabled: false }, { is_catalog_visible: true }])("posts only the selected settings patch: %j", async patch => {
     const { client, request } = fixture([reply({ success: true })]);
     expect(await client.updateCommerceSettings(wabaId, phone, patch, token)).toBe("accepted");
-    const params = new URLSearchParams(request.mock.calls[0]![1].body.toString());
+    const prepared = request.mock.calls[0]![1];
+    const params = new URL(prepared.url).searchParams;
     expect(Object.fromEntries(params)).toEqual(Object.fromEntries(
       Object.entries(patch).map(([key, value]) => [key, String(value)])));
     expect(params.size).toBe(1);
+    expect(prepared.body.byteLength).toBe(0);
   });
   it("rejects duplicate JSON keys, invalid encoding and unbounded settings read responses", async () => {
     for (const response of [

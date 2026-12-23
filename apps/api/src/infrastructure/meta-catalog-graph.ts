@@ -460,18 +460,18 @@ export class MetaCatalogGraphClient {
     } catch { return "not_sent"; }
     const signal = AbortSignal.timeout(8000);
     try {
+      const params = new URLSearchParams(Object.fromEntries(
+        Object.entries(input).map(([key, value]) => [key, String(value)]),
+      ));
       const reply = await this.transport.request(
         this.policy,
         {
-          url: `${this.policy.origin}/${this.config.graphVersion}/${phone}/whatsapp_commerce_settings`,
+          url: `${this.policy.origin}/${this.config.graphVersion}/${phone}/whatsapp_commerce_settings?${params}`,
           method: "POST",
           headers: {
             authorization: `Bearer ${token}`, accept: "application/json",
-            "content-type": "application/x-www-form-urlencoded",
           },
-          body: Buffer.from(new URLSearchParams(Object.fromEntries(
-            Object.entries(input).map(([key, value]) => [key, String(value)]),
-          )).toString()),
+          body: Buffer.alloc(0),
         }, 32768, signal, undefined, [200, 400, 401, 403],
       );
       if (reply.status === 401 || reply.status === 403) return "not_sent";
