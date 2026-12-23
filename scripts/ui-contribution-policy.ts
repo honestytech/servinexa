@@ -7,9 +7,7 @@ const repository = "honestytech/servinexa";
 interface PullRequest {
   number: number;
   state: string;
-  user: { login: string };
-  changed_files: number;
-  head: { sha: string; repo: { full_name: string } | null };
+  head: { sha: string };
   base: { sha: string; ref: string };
 }
 
@@ -72,7 +70,7 @@ export function isUiPath(path: string): boolean {
     /^(?:web|admin-web)\/app\/(?:.*\/)?(?:api|server)(?:\/|$)/.test(path) ||
     /\.server\.[^/]+$/.test(path) ||
     (/^(?:web|admin-web)\/app\//.test(path) &&
-      /\/(?:route|middleware|instrumentation|opengraph-image|twitter-image|icon|apple-icon|sitemap|robots|manifest)\.[jt]sx?$/.test(
+      /\/(?:route|middleware|instrumentation|(?:opengraph-image|twitter-image|icon|apple-icon)\d?|sitemap|robots|manifest)\.[jt]sx?$/.test(
         path,
       ))
   ) {
@@ -170,21 +168,14 @@ export async function enforceUiScope(
     if (violations.length) {
       await status("failure", "Rejected: changes exceed UI-only scope");
       const current = await request<PullRequest>(prPath);
-      if (
-        current.state === "open" &&
-        pr.head.repo?.full_name !== repository &&
-        snapshot(current) === snapshot(pr)
-      ) {
+      if (current.state === "open" && snapshot(current) === snapshot(pr)) {
         const paths = violations
           .slice(0, 20)
           .map((path) => `    ${JSON.stringify(path)}`)
           .join("\n");
         await request(`${prefix}/issues/${number}/comments`, "POST", {
-          body: `This PR is rejected by the UI-only contribution policy.\n\nOnly @${policyOwner} is exempt. Other contributors may change Studio/Admin UI components, pages, styles, UI component tests and approved static images. Backend, infrastructure, auth/data libraries, contracts, payments, dependencies, CI and deployment are owner-only. Symlinks and executable files are not allowed.\n\nOut-of-scope changes:\n\n${paths}\n\nSubmit a new UI-only PR. The owner must author any backend or infrastructure changes separately.`,
+          body: `Commit \`${pr.head.sha}\` against base \`${pr.base.sha}\` is rejected by the UI-only contribution policy. Its failing scope status blocks merging into main.\n\nOnly @${policyOwner} is exempt through verified protected-origin content. Other contributors may change Studio/Admin UI components, pages, styles, UI component tests and approved static images. Backend, infrastructure, auth/data libraries, contracts, payments, dependencies, CI and deployment are owner-only. Symlinks and executable files are not allowed.\n\nOut-of-scope changes:\n\n${paths}\n\nPush UI-only corrections to this PR. Owner-controlled backend or infrastructure changes must be submitted separately from protected origin branches.`,
         });
-        const latest = await request<PullRequest>(prPath);
-        if (latest.state === "open" && snapshot(latest) === snapshot(pr))
-          await request(prPath, "PATCH", { state: "closed" });
       }
       return false;
     }

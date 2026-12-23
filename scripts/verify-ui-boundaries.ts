@@ -16,6 +16,48 @@ const serverModules = new Set([
   "next/headers",
   "next/cache",
 ]);
+const browserNextModules = new Set([
+  "next/link",
+  "next/image",
+  "next/legacy/image",
+  "next/navigation",
+  "next/router",
+  "next/compat/router",
+  "next/head",
+  "next/script",
+  "next/dynamic",
+  "next/error",
+  "next/font/google",
+  "next/font/local",
+  "next/web-vitals",
+]);
+
+function isTypeOnlyImport(node: ts.Node): boolean {
+  if (ts.isImportTypeNode(node)) return true;
+  if (ts.isImportDeclaration(node)) {
+    const clause = node.importClause;
+    if (clause?.isTypeOnly) return true;
+    const bindings = clause?.namedBindings;
+    return (
+      !!clause &&
+      !clause.name &&
+      !!bindings &&
+      ts.isNamedImports(bindings) &&
+      bindings.elements.length > 0 &&
+      bindings.elements.every((item) => item.isTypeOnly)
+    );
+  }
+  if (ts.isExportDeclaration(node)) {
+    if (node.isTypeOnly) return true;
+    return (
+      !!node.exportClause &&
+      ts.isNamedExports(node.exportClause) &&
+      node.exportClause.elements.length > 0 &&
+      node.exportClause.elements.every((item) => item.isTypeOnly)
+    );
+  }
+  return ts.isImportEqualsDeclaration(node) && node.isTypeOnly;
+}
 
 function unwrap(expression: ts.Expression): ts.Expression {
   while (
@@ -92,9 +134,9 @@ export function uiBoundaryViolations(
     if (
       isBuiltin(specifier) ||
       serverModules.has(specifier) ||
-      /^next\/(?:dist\/server|server|headers|cache)(?:[/.]|$)/.test(
-        specifier,
-      ) ||
+      (specifier === "next" && !isTypeOnlyImport(node)) ||
+      (specifier.startsWith("next/") &&
+        !browserNextModules.has(specifier.replace(/\.js$/, ""))) ||
       (!specifier.startsWith(".") &&
         specifier
           .split("/")
@@ -202,7 +244,10 @@ export function uiBoundaryViolations(
       if (
         ts.isIdentifier(receiver) &&
         ["globalThis", "global", "window", "self"].includes(receiver.text) &&
-        (!name || ["process", "module", "Reflect"].includes(name))
+        (!name ||
+          ["process", "module", "Reflect", "globalThis", "global"].includes(
+            name,
+          ))
       )
         report(node, "Reflective backend/global access is forbidden in UI");
     }

@@ -56,9 +56,11 @@ and private environment access throughout UI source. Designer PRs cannot modify
 the checker, API client, contracts or frontend auth/data libraries to bypass this
 separation. Server authorization remains mandatory regardless of UI state.
 
-Out-of-scope fork PRs are automatically closed; origin PRs are
-never automatically closed if provenance cannot be verified. An unverifiable scope
-fails closed. Allowed UI PRs still require normal CI and `cmbuyamba` approval.
+Out-of-scope PRs receive a failing required scope status and commit-specific
+feedback. They remain open for UI-only corrections: GitHub's close API cannot
+atomically require the inspected head, so automatic closure could reject a
+corrected PR. An unverifiable scope fails closed. Allowed UI PRs still require
+normal CI and `cmbuyamba` approval.
 The guard runs trusted `main` code and compares immutable merge-base/head Git
 trees through the base repository without checking out or executing contributor
 code. Branch protection must require

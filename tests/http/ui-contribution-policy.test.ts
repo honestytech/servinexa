@@ -23,7 +23,7 @@ function fixture(
   options: {
     filename?: string;
     author?: string;
-    headRepository?: string;
+    headRepository?: string | null;
     ownerControlled?: boolean;
     changedHead?: boolean;
     truncated?: "base" | "head";
@@ -73,7 +73,10 @@ function fixture(
       base: { ...pr.base, ref: options.baseRef ?? "main" },
       head: {
         sha: options.changedHead && prReads > 1 ? "d".repeat(40) : head,
-        repo: { full_name: options.headRepository ?? "designer/private-fork" },
+        repo:
+          options.headRepository === null
+            ? null
+            : { full_name: options.headRepository ?? "designer/private-fork" },
       },
     } as T;
   };
@@ -106,6 +109,9 @@ describe("UI-only contribution policy", () => {
       "web/app/hooks/route.tsx",
       "web/app/(api)/x/route.jsx",
       "admin-web/app/opengraph-image.tsx",
+      "web/app/opengraph-image1.tsx",
+      "admin-web/app/icon2.tsx",
+      "web/app/apple-icon3.tsx",
       "web/app/private/sitemap.tsx",
       "apps/api/src/app.ts",
       "packages/runtime/src/index.ts",
@@ -174,13 +180,13 @@ describe("UI-only contribution policy", () => {
         ownerControlled,
       });
       expect(await enforceUiScope(123, request)).toBe(allowed);
-      expect(
-        mutations.some(
-          (call) =>
-            call.method === "PATCH" &&
-            JSON.stringify(call.body) === '{"state":"closed"}',
-        ),
-      ).toBe(!allowed);
+      expect(mutations.some((call) => call.method === "PATCH")).toBe(false);
+      if (!allowed)
+        expect(
+          mutations.find((call) => call.path.endsWith("/comments"))?.body,
+        ).toMatchObject({
+          body: expect.stringContaining(`Commit \`${head}\``),
+        });
       expect(
         mutations.filter((call) => call.path.includes("/statuses/")).at(-1)
           ?.body,
@@ -222,7 +228,7 @@ describe("UI-only contribution policy", () => {
     ).toBe(true);
   });
 
-  it.each(["honestytech/servinexa", "cmbuyamba/servinexa"])(
+  it.each(["honestytech/servinexa", "cmbuyamba/servinexa", null])(
     "does not trust owner-author metadata without protected-origin provenance (%s)",
     async (headRepository) => {
       const { request, mutations } = fixture({
@@ -231,9 +237,8 @@ describe("UI-only contribution policy", () => {
         filename: "apps/api/src/app.ts",
       });
       expect(await enforceUiScope(123, request)).toBe(false);
-      expect(mutations.some((call) => call.method === "PATCH")).toBe(
-        headRepository !== "honestytech/servinexa",
-      );
+      expect(mutations.some((call) => call.method === "PATCH")).toBe(false);
+      expect(mutations.at(-2)?.body).toMatchObject({ state: "failure" });
     },
   );
 
@@ -281,7 +286,7 @@ describe("UI-only contribution policy", () => {
     async (filename, allowed) => {
       const { request, mutations } = fixture({ filename, baseRef: "preview" });
       expect(await enforceUiScope(123, request)).toBe(allowed);
-      expect(mutations.some((call) => call.method === "PATCH")).toBe(!allowed);
+      expect(mutations.some((call) => call.method === "PATCH")).toBe(false);
       expect(
         mutations.filter((call) => call.path.includes("/statuses/")).at(-1)
           ?.body,

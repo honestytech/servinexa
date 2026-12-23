@@ -17,6 +17,11 @@ describe("frontend/backend isolation", () => {
     expect(
       check(`
       import React from "react";
+      import Link from "next/link";
+      import type { Metadata } from "next";
+      import { type Viewport } from "next";
+      export type { MetadataRoute } from "next";
+      type NextMetadata = import("next").Metadata;
       import { api } from "@servinexa/api-client";
       import type { Contract } from "@servinexa/contracts";
       import { presentation } from "../lib/presentation";
@@ -47,6 +52,13 @@ describe("frontend/backend isolation", () => {
     'import fs from "fs";',
     'import { cookies } from "next/headers";',
     'import { cookies } from "next/dist/server/headers";',
+    'import { cookies } from "next/dist/api/headers";',
+    'import { cookies } from "next/dist/api/headers.js";',
+    'import { cookies } from "next/experimental/testing/server";',
+    'import next from "next";',
+    'import next, { type Metadata } from "next";',
+    'import {} from "next";',
+    'import("next");',
     'import { action } from "../app/api/handler";',
     'import { action } from "./action.server.tsx";',
     'import { action } from "./action.server";',
@@ -69,6 +81,8 @@ describe("frontend/backend isolation", () => {
     'const key = globalThis["process"].env.DATABASE_URL;',
     "const g = globalThis; const key = g.process.env.DATABASE_URL;",
     "const key = (globalThis).process.env.DATABASE_URL;",
+    "const key = globalThis.globalThis.process.env.DATABASE_URL;",
+    'const key = globalThis["global"].process.env.DATABASE_URL;',
     'const key = Reflect.get(globalThis, "process").env.DATABASE_URL;',
     "const { process: backend } = globalThis;",
     "const leaked = {process};",
