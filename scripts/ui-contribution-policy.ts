@@ -154,12 +154,14 @@ export async function enforceUiScope(
   request: Request,
   postFeedback = true,
   trees: TreeCache = new Map(),
+  listedPr?: PullRequest,
 ): Promise<boolean> {
   if (!Number.isSafeInteger(number) || number < 1)
     throw new Error("Invalid PR number");
   const prefix = `repos/${repository}`;
   const prPath = `${prefix}/pulls/${number}`;
-  const pr = await request<PullRequest>(prPath);
+  const pr = listedPr ?? (await request<PullRequest>(prPath));
+  if (pr.number !== number) throw new Error("Invalid PR snapshot");
   if (!/^[a-f0-9]{40}$/.test(pr.head.sha)) throw new Error("Invalid PR head");
   if (!/^[a-f0-9]{40}$/.test(pr.base.sha)) throw new Error("Invalid PR base");
   const context =
@@ -326,13 +328,14 @@ export async function auditOpenUiPrs(request: Request): Promise<boolean> {
   let passed = true;
   const trees: TreeCache = new Map();
   for (let page = 1; ; page++) {
-    const prs = await request<{ number: number }[]>(
+    const prs = await request<PullRequest[]>(
       `repos/${repository}/pulls?state=open&base=main&per_page=100&page=${page}`,
     );
     for (const pr of prs) {
       try {
         passed =
-          (await enforceUiScope(pr.number, request, false, trees)) && passed;
+          (await enforceUiScope(pr.number, request, false, trees, pr)) &&
+          passed;
       } catch (error) {
         passed = false;
         console.error(

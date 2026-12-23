@@ -12,7 +12,11 @@ native rules allow only GitHub user `cmbuyamba` to create or update those branch
 The trusted workflow records an Actions-issued attestation for that SHA. This
 content approval persists when the branch moves or is deleted; every new SHA
 needs its own proof or UI-only history validation. Attestations from other
-publishers are not accepted. PR authors and workflow event actors do not grant an
+publishers are not accepted. An older SHA without an observed attestation must
+be republished to an origin branch to establish proof; unobserved historical
+pushes do not grant an exception. Publishing contractor content to origin
+approves that content, so do not mirror unreviewed contractor commits there.
+PR authors and workflow event actors do not grant an
 exception. Identical commit SHAs receive identical scope decisions against the
 same base; copying owner-controlled content does not authorize edits.
 Non-main audits use separate base-SHA status contexts, never the required main

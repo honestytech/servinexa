@@ -406,13 +406,13 @@ describe("UI-only contribution policy", () => {
     );
   });
 
-  it.each([undefined, "metadata", "tree"] as const)(
+  it.each([false, true])(
     "refreshes later PRs after a rejection/API error without repeating feedback (%s)",
     async (apiError) => {
       const other = "e".repeat(40);
       const { request: api, mutations } = fixture({
         filename: "package.json",
-        ...(apiError === "tree" ? { truncated: "head" as const } : {}),
+        ...(apiError ? { truncated: "head" as const } : {}),
       });
       const request = async <T>(
         path: string,
@@ -420,11 +420,8 @@ describe("UI-only contribution policy", () => {
         body?: unknown,
       ): Promise<T> => {
         if (path.includes("/pulls?"))
-          return [{ number: 123 }, { number: 124 }] as T;
-        if (apiError === "metadata" && path.endsWith("/pulls/123"))
-          throw new Error("PR unavailable");
-        if (path.endsWith("/pulls/124"))
-          return { ...pr, head: { sha: other } } as T;
+          return [pr, { ...pr, number: 124, head: { sha: other } }] as T;
+        if (path.includes("/pulls/")) throw new Error("PR unavailable");
         if (path.includes(`/commits/${other}/branches-where-head`))
           return [{ protected: true, commit: { sha: other } }] as T;
         return api<T>(path, method, body);
