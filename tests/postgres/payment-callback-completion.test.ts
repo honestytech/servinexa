@@ -1162,6 +1162,103 @@ describe("callback-driven UAT payment completion and owner receipts", () => {
     expect(provider.verify).toHaveBeenCalledOnce();
     expect(provider.lookupReference).not.toHaveBeenCalled();
   });
+  it.each([
+    { source: "1.1.1.1", limit: 100 },
+    { source: undefined, limit: 1000 },
+  ])(
+    "enforces the $limit pending-job capacity when reopening expired unmatched evidence",
+    async ({ source, limit }) => {
+      const expired = callback("TF");
+      const admit = (result: MakutaCallback) =>
+        store.callback(result.txnId, [route], undefined, source, result);
+      await admit(expired);
+      now += 604801;
+      route.view.expires_at = now + 3600;
+      await store.reconcileCallbacks(route, [route]);
+      const original = (
+        await pool.query("SELECT * FROM servinexa_payment_callback_jobs")
+      ).rows[0];
+      const protection = new PaymentProtection(key);
+      const pending = Array.from({ length: limit }, (_, index) => {
+        const result = {
+          ...callback("TP"),
+          txnId: "synthetic-capacity-" + index,
+        };
+        const hash = protection.hash([
+          "callback.lookup",
+          provider.binding,
+          result.txnId,
+        ]);
+        return {
+          hash,
+          payload: protection
+            .seal(["payments.callback.v2", provider.binding, hash], {
+              provider_id: result.txnId,
+              callback: result,
+              events: [result],
+            })
+            .toString("hex"),
+        };
+      });
+      await pool.query(
+        `INSERT INTO servinexa_payment_callback_jobs
+        (binding,id_hash,payload,received_at,next_attempt_at)
+        SELECT $1,p.hash,decode(p.payload,'hex'),$3::double precision,$3::double precision+3600
+        FROM jsonb_to_recordset($2::jsonb) AS p(hash text,payload text)`,
+        [provider.binding, JSON.stringify(pending), now],
+      );
+      const fresh = {
+        ...callback("TS"),
+        message: "New active matching window",
+      };
+      await expect(admit(fresh)).rejects.toMatchObject({
+        status: 503,
+        code: "PAYMENT_CALLBACK_BUSY",
+      });
+      const retained = (
+        await pool.query(
+          "SELECT * FROM servinexa_payment_callback_jobs WHERE id_hash=$1",
+          [original.id_hash],
+        )
+      ).rows[0];
+      expect(retained.payload).toEqual(original.payload);
+      expect(retained.received_at).toBe(original.received_at);
+      expect(retained.failed).toBe(true);
+      await expect(admit(expired)).resolves.toBeUndefined();
+      await expect(
+        admit({
+          ...callback("TP"),
+          txnId: "synthetic-capacity-0",
+          message: "Active-slot pending update",
+        }),
+      ).resolves.toBeUndefined();
+      expect(
+        Number(
+          (
+            await pool.query(
+              "SELECT count(*) n FROM servinexa_payment_callback_jobs WHERE completed_at IS NULL",
+            )
+          ).rows[0].n,
+        ),
+      ).toBe(limit);
+      await pool.query(
+        "UPDATE servinexa_payment_callback_jobs SET completed_at=$2 WHERE id_hash=$1",
+        [pending[0]!.hash, now],
+      );
+      await admit(fresh);
+      expect(
+        Number(
+          (
+            await pool.query(
+              "SELECT count(*) n FROM servinexa_payment_callback_jobs WHERE completed_at IS NULL",
+            )
+          ).rows[0].n,
+        ),
+      ).toBe(limit);
+      expect(provider.verify).not.toHaveBeenCalled();
+      expect(provider.lookupReference).not.toHaveBeenCalled();
+    },
+  );
   it("bounds distinct retained variants while reserving capacity for a terminal outcome", async () => {
     await service.create(actor, application, connection, input());
     for (let variant = 0; variant < 10; variant++) {

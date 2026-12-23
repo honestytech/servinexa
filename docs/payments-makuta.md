@@ -348,6 +348,9 @@ the previous window has expired; exact duplicates do not extend it. Earlier
 evidence remains encrypted within the same bounded history, but does not choose
 the active window's result, even if replayed after a fresh pending result, or
 reverse an already-final payment.
+Reopening an unmatched completed entry consumes a pending inbox slot and must
+pass the same capacity check as a new entry. Existing pending-slot updates and
+exact duplicates do not consume additional slots.
 Cached completion failures roll back only the outcome/receipt savepoint, preserving
 validated creation/association facts. Worker failures retain a bounded retry delay
 so one failing inbox entry cannot starve unrelated payment work.

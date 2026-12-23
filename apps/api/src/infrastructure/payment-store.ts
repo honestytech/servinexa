@@ -1677,7 +1677,7 @@ export class PostgresPayments implements PaymentStore {
       );
     }
     if (
-      !previous &&
+      (!previous || (added && previous.completed_at != null)) &&
       !known &&
       Number(
         (
