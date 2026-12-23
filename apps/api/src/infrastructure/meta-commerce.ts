@@ -189,7 +189,7 @@ export class MetaCommerce {
         const settingsHistory = settingsInstalled
           ? await this.settingsStore.history(_client, [tenant, application, connection]) : undefined;
         const settingsObservations = settingsInstalled
-          ? await this.settingsStore.observations(_client, [tenant, application, connection]) : undefined;
+          ? await this.settingsStore.observations(_client, [tenant, application, connection], { order: "desc" }) : undefined;
         const installed = (
           await _client.query(
             "SELECT to_regclass('servinexa_meta_commerce_requests') installed",

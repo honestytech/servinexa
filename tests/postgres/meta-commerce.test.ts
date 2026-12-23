@@ -971,6 +971,29 @@ describe("owned Meta commerce ingress, outbox and customer reads", () => {
     expect(f.port.read).toHaveBeenCalledTimes(2);
     expect(f.port.update).not.toHaveBeenCalled();
   });
+  it("keeps embedded observation order aligned with descending Studio pagination across more than ten phones", async () => {
+    const f = settingsFixture(), phones: string[] = [];
+    for (let index = 0; index < 11; index++) {
+      item.phone_number_id = String(100000000 + index);
+      item.provider_revision++;
+      phones.push(item.phone_number_id);
+      await pool.query(`UPDATE servinexa_provider_connections SET document=jsonb_set(
+        jsonb_set(document,'{assets,phone_number_id}',to_jsonb($4::text)),'{revision}',to_jsonb($5::integer))
+        WHERE tenant_id=$1 AND application_id=$2 AND id=$3`,
+      [item.tenant_id, item.application_id, item.provider_connection_id, item.phone_number_id, item.provider_revision]);
+      f.restart();
+      await f.read();
+    }
+    const embedded = (await f.local()).settings_observations!;
+    const next = await f.observations({ limit: "10", offset: "10", sort: "phone_number_id", order: "desc" });
+    const displayed = [...embedded.items.slice(0, 10), ...next.items].map(row => row.phone_number_id);
+    expect(embedded.total).toBe(11);
+    expect(next.total).toBe(11);
+    expect(displayed).toEqual([...phones].sort().reverse());
+    expect(new Set(displayed).size).toBe(11);
+    expect(f.port.read).toHaveBeenCalledTimes(11);
+    expect(f.port.update).not.toHaveBeenCalled();
+  });
   it("reports unrecorded legacy observation context and read revision as unknown rather than inventing them", async () => {
     const f = settingsFixture(), scope = [item.tenant_id, item.application_id, item.provider_connection_id, item.phone_number_id];
     await pool.query(`INSERT INTO servinexa_meta_settings_heads
