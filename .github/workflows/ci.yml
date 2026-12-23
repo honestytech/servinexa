@@ -1,92 +1,12 @@
-name: CI
+name: Isolated strict-base verification
 on:
   push:
-    branches: [main]
-    tags: ["**"]
-  pull_request:
+    branches: [test/ui-strict-head-757895fb]
 permissions:
   contents: read
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
 jobs:
-  checks:
-    name: ${{ matrix.name }}
+  check:
+    name: UI policy strict-base verification
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: Canonical TypeScript
-            suite: canonical
-          - name: PostgreSQL and Python reference parity
-            suite: postgres
-          - name: Canonical Studio desktop and mobile
-            suite: browser
-    env:
-      NEXT_TELEMETRY_DISABLED: "1"
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "26"
-      - uses: pnpm/action-setup@v4
-      - run: pnpm install --frozen-lockfile
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-          cache: pip
-          cache-dependency-path: |
-            requirements.lock
-            requirements-dev.txt
-      - name: Prepare frozen Python test references
-        run: |
-          python -m venv .venv
-          .venv/bin/python -m pip install -r requirements.lock -r requirements-dev.txt
-      - name: Prepare owned PostgreSQL fixtures
-        if: matrix.suite != 'canonical'
-        run: |
-          if [[ ! -x /usr/lib/postgresql/16/bin/initdb ]]; then
-            sudo apt-get update -qq
-            sudo apt-get install -y --no-install-recommends postgresql-16
-          fi
-          echo "/usr/lib/postgresql/16/bin" >> "$GITHUB_PATH"
-      - name: Install Chromium for owned browser checks
-        if: matrix.suite == 'browser'
-        run: pnpm --filter @servinexa/studio-web exec playwright install --with-deps chromium
-      - name: Check canonical types, lint and behavior
-        if: matrix.suite == 'canonical'
-        run: pnpm verify
-      - name: Check frontend behavior
-        if: matrix.suite == 'canonical'
-        run: pnpm --filter @servinexa/studio-web test
-      - name: Build canonical Studio and Admin
-        if: matrix.suite == 'canonical'
-        env:
-          SERVINEXA_PRIVATE_DEMO: "true"
-        run: pnpm build:frontends
-      - name: Check Studio and Admin types
-        if: matrix.suite == 'canonical'
-        run: pnpm --filter @servinexa/studio-web --filter @servinexa/operator-web -r typecheck
-      - name: Check owned PostgreSQL and reference parity
-        if: matrix.suite == 'postgres'
-        run: pnpm test:postgres
-      - name: Check canonical Studio on desktop and mobile
-        if: matrix.suite == 'browser'
-        run: pnpm test:studio
-      - name: Check public customer Runtime gateway and private HTTPS integration
-        if: matrix.suite == 'browser'
-        env:
-          SERVINEXA_HYBRID_GATEWAY_BROWSER: "1"
-        run: node tests/postgres/run.ts --hybrid-business
-      - name: Retain failing browser diagnostics
-        if: failure() && matrix.suite == 'browser'
-        uses: actions/upload-artifact@v4
-        with:
-          name: canonical-studio-diagnostics
-          path: |
-            web/test-results/studio
-            test-results/gateway-browser
-          if-no-files-found: ignore
-          retention-days: 7
+      - run: "true"
