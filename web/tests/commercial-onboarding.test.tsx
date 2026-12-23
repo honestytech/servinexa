@@ -16,7 +16,6 @@ import BillingSettlementSetup from "../../admin-web/components/billing-settlemen
 
 vi.mock("@servinexa/api-client", async (original) => ({
   ...(await original<typeof import("@servinexa/api-client")>()),
-  ...(await import("../../packages/api-client/src/commercial-onboarding")),
 }));
 
 describe("operator financial evidence workflows", () => {
