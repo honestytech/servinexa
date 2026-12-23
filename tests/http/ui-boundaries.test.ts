@@ -475,7 +475,7 @@ describe("frontend/backend isolation", () => {
   );
 
   it.each(["window", "self", "top", "parent"])(
-    "rejects Node-global access and escapes through the test browser alias %s",
+    "rejects Node-global access and escapes through browser alias %s in both profiles",
     (name) => {
       for (const source of [
         `const secret = ${name}.process.env.DATABASE_URL;`,
@@ -486,10 +486,58 @@ describe("frontend/backend isolation", () => {
         `const secret = ${name}.window.process.env.DATABASE_URL;`,
         `const secret = ${name}["self"].process.env.DATABASE_URL;`,
         `vi.spyOn(${name}, "process");`,
-      ])
+      ]) {
+        expect(check(source).length, source).toBeGreaterThan(0);
         expect(checkTest(source).length, source).toBeGreaterThan(0);
+      }
     },
   );
+
+  it("allows browser guards and static DOM access without granting runtime test-spy allowances", () => {
+    const source = `
+      if (typeof window !== "undefined") window.localStorage.getItem("language");
+      window.dispatchEvent(new Event("resize"));
+      const fromSelf = event.source === window;
+      const fromParent = event.source !== parent;
+    `;
+    expect(check(source)).toEqual([]);
+    expect(checkTest(source)).toEqual([]);
+    const spy = 'vi.spyOn(window, "confirm");';
+    expect(checkTest(spy)).toEqual([]);
+    expect(check(spy).length).toBeGreaterThan(0);
+  });
+
+  it.each([
+    "const secret = this.process.env.DATABASE_URL;",
+    'const secret = this["process"].env.DATABASE_URL;',
+    "const w = this; const secret = w.process.env.DATABASE_URL;",
+    "(() => this.process.env.DATABASE_URL)();",
+    "(function () { return this.process.env.DATABASE_URL; })();",
+    "class Step { render() { return function () { return this.process.env.DATABASE_URL; }; } }",
+  ])(
+    "rejects unbound this globals in classic runtime/widget code and tests: %s",
+    (source) => {
+      expect(check(source).length).toBeGreaterThan(0);
+      expect(checkTest(source).length).toBeGreaterThan(0);
+      expect(
+        uiBoundaryViolations(
+          root + "/web/public/servinexa-widget.js",
+          source,
+          root,
+          dependencies,
+        ).length,
+      ).toBeGreaterThan(0);
+    },
+  );
+
+  it("preserves bound instance/method this values", () => {
+    const source = `
+      class Step { label = "ready"; render() { return (() => this.label)(); } }
+      const view = { label: "ready", render() { return this.label; } };
+    `;
+    expect(check(source)).toEqual([]);
+    expect(checkTest(source)).toEqual([]);
+  });
 
   it.each([
     'import { api } from "../../apps/api/src/app";',
@@ -558,11 +606,16 @@ describe("frontend/backend isolation", () => {
       `${root}/web/components/step.tsx`,
       'import { it } from "vitest"; import { readFileSync } from "node:fs";',
     );
+    fixtures.set(
+      `${root}/web/public/servinexa-widget.js`,
+      "const w = window; const secret = w.process.env.DATABASE_URL;",
+    );
     const problems = verifyUiBoundaries(root);
     expect(problems).toEqual(
       expect.arrayContaining([
         expect.stringContaining("web/tests/designer.test.tsx:1:"),
         expect.stringContaining("admin-web/tests/nested/designer.test.tsx:1:"),
+        expect.stringContaining("web/public/servinexa-widget.js:1:"),
         expect.stringContaining(
           "web/components/step.tsx:1: Use declared frontend dependencies",
         ),

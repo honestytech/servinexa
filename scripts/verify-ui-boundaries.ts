@@ -27,7 +27,7 @@ const publicTestModules = new Set([
   "@testing-library/jest-dom/vitest",
   "@testing-library/jest-dom/matchers",
 ]);
-const testBrowserGlobals = ["window", "self", "top", "parent"];
+const browserGlobals = ["window", "self", "top", "parent"];
 const vitestModuleMethods = new Set([
   "importActual",
   "importMock",
@@ -379,7 +379,31 @@ export function uiBoundaryViolations(
     }
     return undefined;
   };
+  const hasBoundThis = (node: ts.Node): boolean => {
+    for (let ancestor = node.parent; ancestor; ancestor = ancestor.parent) {
+      if (
+        ts.isFunctionDeclaration(ancestor) ||
+        ts.isFunctionExpression(ancestor) ||
+        ts.isComputedPropertyName(ancestor)
+      )
+        return false;
+      if (
+        ts.isMethodDeclaration(ancestor) ||
+        ts.isConstructorDeclaration(ancestor) ||
+        ts.isGetAccessorDeclaration(ancestor) ||
+        ts.isSetAccessorDeclaration(ancestor) ||
+        ts.isPropertyDeclaration(ancestor)
+      )
+        return true;
+    }
+    return false;
+  };
   const visit = (node: ts.Node) => {
+    if (node.kind === ts.SyntaxKind.ThisKeyword && !hasBoundThis(node))
+      report(
+        node,
+        "Unbound this aliases and reflective global access are forbidden in UI",
+      );
     if (
       (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) &&
       node.moduleSpecifier
@@ -472,13 +496,7 @@ export function uiBoundaryViolations(
       if (
         ts.isIdentifier(receiver) &&
         !isLocalValue(receiver) &&
-        [
-          "globalThis",
-          "global",
-          "window",
-          "self",
-          ...(profile === "test" ? testBrowserGlobals : []),
-        ].includes(receiver.text) &&
+        ["globalThis", "global", ...browserGlobals].includes(receiver.text) &&
         (!name ||
           [
             "process",
@@ -486,7 +504,7 @@ export function uiBoundaryViolations(
             "Reflect",
             "globalThis",
             "global",
-            ...(profile === "test" ? testBrowserGlobals : []),
+            ...browserGlobals,
           ].includes(name))
       )
         report(node, "Reflective backend/global access is forbidden in UI");
@@ -522,16 +540,12 @@ export function uiBoundaryViolations(
             "Private backend environment/configuration is forbidden in UI",
           );
       } else if (
-        [
-          "globalThis",
-          "global",
-          ...(profile === "test" ? testBrowserGlobals : []),
-        ].includes(node.text) &&
+        ["globalThis", "global", ...browserGlobals].includes(node.text) &&
         !local
       ) {
         const testGlobalSpy =
           profile === "test" &&
-          ["globalThis", ...testBrowserGlobals].includes(node.text) &&
+          ["globalThis", ...browserGlobals].includes(node.text) &&
           ts.isCallExpression(parent) &&
           parent.arguments[0] === reference &&
           ts.isPropertyAccessExpression(parent.expression) &&
@@ -545,10 +559,18 @@ export function uiBoundaryViolations(
             "clearTimeout",
             "setInterval",
             "clearInterval",
-            ...(testBrowserGlobals.includes(node.text) ? ["confirm"] : []),
+            ...(browserGlobals.includes(node.text) ? ["confirm"] : []),
           ].includes(parent.arguments[1].text);
         if (
           !testGlobalSpy &&
+          !ts.isTypeOfExpression(parent) &&
+          !(
+            ts.isBinaryExpression(parent) &&
+            [
+              ts.SyntaxKind.EqualsEqualsEqualsToken,
+              ts.SyntaxKind.ExclamationEqualsEqualsToken,
+            ].includes(parent.operatorToken.kind)
+          ) &&
           !(
             (ts.isPropertyAccessExpression(parent) ||
               ts.isElementAccessExpression(parent)) &&
