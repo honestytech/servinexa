@@ -63,6 +63,7 @@ const forbiddenMembers = new Set([
   "eval",
   "Function",
   "__non_webpack_require__",
+  "defaultView",
 ]);
 
 function isRunnerInternal(name: string): boolean {
@@ -137,6 +138,14 @@ function isName(node: ts.Identifier): boolean {
   );
 }
 
+function isTypeOnlyReference(node: ts.Node): boolean {
+  for (let ancestor = node.parent; ancestor; ancestor = ancestor.parent) {
+    if (ts.isTypeQueryNode(ancestor) || ts.isTypeReferenceNode(ancestor))
+      return true;
+  }
+  return false;
+}
+
 export function uiBoundaryViolations(
   filename: string,
   source: string,
@@ -153,6 +162,8 @@ export function uiBoundaryViolations(
     true,
     filename.endsWith("x") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
   );
+  const classicScript =
+    /\.(?:c?js)$/.test(filename) && !ts.isExternalModule(file);
   const options: ts.CompilerOptions = {
     noLib: true,
     noResolve: true,
@@ -460,9 +471,16 @@ export function uiBoundaryViolations(
         return false;
       if (
         ts.isMethodDeclaration(ancestor) ||
-        ts.isConstructorDeclaration(ancestor) ||
         ts.isGetAccessorDeclaration(ancestor) ||
-        ts.isSetAccessorDeclaration(ancestor) ||
+        ts.isSetAccessorDeclaration(ancestor)
+      )
+        return (
+          !classicScript ||
+          ts.isClassDeclaration(ancestor.parent) ||
+          ts.isClassExpression(ancestor.parent)
+        );
+      if (
+        ts.isConstructorDeclaration(ancestor) ||
         ts.isPropertyDeclaration(ancestor)
       )
         return true;
@@ -514,7 +532,7 @@ export function uiBoundaryViolations(
     ) {
       const reference = outerExpression(node);
       const parent = reference.parent;
-      const kind = vitestKind(node);
+      const kind = isTypeOnlyReference(node) ? undefined : vitestKind(node);
       const importMeta =
         ts.isMetaProperty(node) &&
         node.keywordToken === ts.SyntaxKind.ImportKeyword;
@@ -579,7 +597,9 @@ export function uiBoundaryViolations(
     }
     if (
       (ts.isBindingElement(node) && ts.isObjectBindingPattern(node.parent)) ||
-      (ts.isPropertyAssignment(node) && isAssignmentPattern(node.parent))
+      ((ts.isPropertyAssignment(node) ||
+        ts.isShorthandPropertyAssignment(node)) &&
+        isAssignmentPattern(node.parent))
     ) {
       const key = ts.isBindingElement(node)
         ? (node.propertyName ?? node.name)

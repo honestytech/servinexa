@@ -209,8 +209,30 @@ describe("frontend/backend isolation", () => {
     'const key = "constructor"; let run; ({ [key]: run } = () => {});',
     'const key = "constructor"; let run; ({ value: { [key]: run } } = object);',
     'const key = "constructor"; let run; for ({ [key]: run } of rows) {}',
+    "let constructor; ({ constructor } = () => {});",
+    "let constructor; ({ constructor = fallback } = () => {});",
+    "let constructor; ({ nested: { constructor } } = object);",
+    "let constructor; for ({ constructor } of rows) {}",
+    "let constructor; for ({ constructor = fallback } of rows) {}",
+    "let constructor; for ({ constructor } in rows) {}",
   ])(
     "rejects statically known forbidden computed members and binding keys: %s",
+    (source) => {
+      expect(check(source).length).toBeGreaterThan(0);
+      expect(checkTest(source).length).toBeGreaterThan(0);
+    },
+  );
+
+  it.each([
+    "const w = document.defaultView; const secret = w.process.env.DATABASE_URL;",
+    "const doc = document; const w = doc.defaultView; const secret = w.process.env.DATABASE_URL;",
+    'const key = "default" + "View"; const w = document[key];',
+    "const { defaultView: w } = document;",
+    "let defaultView; ({ defaultView } = document);",
+    "let defaultView; ({ defaultView = fallback } = document);",
+    "let defaultView; for ({ defaultView } of documents) {}",
+  ])(
+    "rejects the document defaultView global bridge and aliases in both profiles: %s",
     (source) => {
       expect(check(source).length).toBeGreaterThan(0);
       expect(checkTest(source).length).toBeGreaterThan(0);
@@ -382,6 +404,34 @@ describe("frontend/backend isolation", () => {
   ])("preserves safe Vitest/profile use: %s", (source) => {
     expect(checkTest(source)).toEqual([]);
   });
+
+  it.each([
+    'import { vi } from "vitest"; const clientFor = (request: ReturnType<typeof vi.fn>) => ({ request });',
+    'import { vi as tools } from "vitest"; type Factory = typeof tools.fn;',
+    'import * as testing from "vitest"; type Factory = typeof testing.vi.fn;',
+    'import { vi } from "vitest"; type Api = typeof vi; type LoaderType = typeof vi.importActual;',
+  ])(
+    "allows erased Vitest type references without treating them as object aliases: %s",
+    (source) => {
+      expect(checkTest(source)).toEqual([]);
+    },
+  );
+
+  it.each([
+    "const tools: typeof vi = vi;",
+    "const load: typeof vi.importActual = vi.importActual;",
+    "const tools = vi as typeof vi;",
+    "const mock: typeof vi.fn = vi[method];",
+    'class Step extends vi.importActual("../../apps/api/src/app") {}',
+    "class Step extends (vi.importActual as any) {}",
+    'type Internal = typeof import("../../apps/api/src/app");',
+    'type Factory = typeof vi.fn<typeof import("../../apps/api/src/app")>;',
+  ])(
+    "retains runtime Vitest guards and backend import checks around types: %s",
+    (source) => {
+      expect(checkTest(source).length).toBeGreaterThan(0);
+    },
+  );
 
   it.each([
     'import { vi as tools } from "vitest"; tools.importActual("../../apps/api/src/app");',
@@ -618,6 +668,49 @@ describe("frontend/backend isolation", () => {
     `;
     expect(check(source)).toEqual([]);
     expect(checkTest(source)).toEqual([]);
+  });
+
+  it.each([
+    "const object = { run() { return this.process.env.DATABASE_URL; } }; const run = object.run; run();",
+    "const object = { run() { return this.process.env.DATABASE_URL; } }; object.run.call(null);",
+    "const object = { run() { return this.process.env.DATABASE_URL; } }; object.run.apply(null, []);",
+    'const object = { get secret() { return this.process.env.DATABASE_URL; } }; Object.getOwnPropertyDescriptor(object, "secret").get.call(null);',
+    'const object = { set secret(value) { leak = this.process.env.DATABASE_URL; } }; Object.getOwnPropertyDescriptor(object, "secret").set.call(null, "value");',
+  ])(
+    "rejects classic-script object method/accessor this even when called with null: %s",
+    (source) => {
+      for (const profile of ["runtime", "test"] as const)
+        expect(
+          uiBoundaryViolations(
+            root + "/web/public/servinexa-widget.js",
+            source,
+            root,
+            dependencies,
+            profile,
+          ).length,
+        ).toBeGreaterThan(0);
+    },
+  );
+
+  it("allows only class-bound this values in classic scripts", () => {
+    const source = `
+      class View {
+        label = "ready";
+        render() { return this.label; }
+        get name() { return this.label; }
+        set name(value) { this.label = value; }
+      }
+    `;
+    for (const profile of ["runtime", "test"] as const)
+      expect(
+        uiBoundaryViolations(
+          root + "/web/public/servinexa-widget.js",
+          source,
+          root,
+          dependencies,
+          profile,
+        ),
+      ).toEqual([]);
   });
 
   it.each([
