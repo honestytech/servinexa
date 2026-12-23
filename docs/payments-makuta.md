@@ -321,7 +321,11 @@ callback. Once a callback is matched, its payment leaves automatic polling,
 including paused/fallback recovery; duplicates never restart polling.
 Already-claimed automatic reads are fenced before dispatch. A previously
 dispatched automatic read cannot overwrite callback-driven handling or schedule
-another read. Independently confirmed manual verification remains separate.
+another read. The connected-socket gate rechecks automatic authorization after
+TCP/TLS setup. Inbox admission and verification outcome commits serialize on the
+same account lock, preventing an accepted callback from slipping between the
+eligibility check and an older result's commit.
+Independently confirmed manual verification remains separate.
 Known complete callbacks are also retained, encrypted and acknowledged while the
 application is inactive or its approval window is closed. Completion and owner
 receipt creation wait until the same scoped authority is active again; MAKUTA
@@ -336,6 +340,14 @@ twelve distinct complete payloads, including at most ten pending variants to
 reserve terminal capacity. A first terminal result wins; conflicting terminal
 and late pending payloads remain retained without reversing it. New conflicting
 terminal evidence produces a coarse audit event without message/reference contents.
+Expired unmatched evidence cannot supersede independent reconciliation.
+A newly admitted distinct callback starts a fresh seven-day matching window when
+the previous window has expired; exact duplicates do not extend it. Earlier
+evidence remains encrypted within the same bounded history, but does not choose
+the active window's result or reverse an already-final payment.
+Cached completion failures roll back only the outcome/receipt savepoint, preserving
+validated creation/association facts. Worker failures retain a bounded retry delay
+so one failing inbox entry cannot starve unrelated payment work.
 A confirmed explicit verification may independently verify an unsigned paid
 outcome without resending creation or queuing another receipt. A matching paid
 read upgrades provenance; a conflicting pending/failed read preserves the paid

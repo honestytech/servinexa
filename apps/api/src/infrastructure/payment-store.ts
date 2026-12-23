@@ -735,6 +735,11 @@ export class PostgresPayments implements PaymentStore {
         record = this.record(scope, row);
       if (row.check_claim !== request)
         throw new ControlRejected(503, "PAYMENT_VERIFICATION_UNAVAILABLE");
+      if (scope.route.callback_driven)
+        await client.query(
+          "SELECT pg_advisory_xact_lock(hashtextextended($1,770622))",
+          [scope.route.provider.binding],
+        );
       const observedDiagnostics = paymentProviderDiagnostics(diagnostics);
       if (diagnostics !== undefined) {
         record.provider_diagnostics = {
@@ -799,7 +804,11 @@ export class PostgresPayments implements PaymentStore {
         )
           throw new ControlRejected(409, "PAYMENT_TRANSACTION_CONFLICT");
         record.view.provider_transaction_id = result.id;
-        if (record.view.state !== "paid" || result.state === "paid")
+        if (
+          !["paid", "failed"].includes(record.view.state) ||
+          result.state === record.view.state ||
+          (record.view.state === "failed" && result.state === "paid")
+        )
           record.view.checked_at = this.clock();
         if (
           record.callback_result &&
@@ -915,7 +924,9 @@ export class PostgresPayments implements PaymentStore {
           scope,
           id,
           result
-            ? previousState === "paid" && result.state !== "paid"
+            ? ["paid", "failed"].includes(previousState) &&
+              record.view.state === previousState &&
+              result.state !== previousState
               ? "payment.verify.conflict"
               : (completed && record.completion_source === "unsigned_callback"
                   ? "payment.callback."
@@ -932,6 +943,20 @@ export class PostgresPayments implements PaymentStore {
     });
   }
   private async applyCachedCallback(
+    client: PoolClient,
+    scope: PaymentContext,
+    providerId: string,
+  ) {
+    await client.query("SAVEPOINT cached_callback_apply");
+    try {
+      await this.applyCachedCallbackResult(client, scope, providerId);
+      await client.query("RELEASE SAVEPOINT cached_callback_apply");
+    } catch {
+      await client.query("ROLLBACK TO SAVEPOINT cached_callback_apply");
+      await client.query("RELEASE SAVEPOINT cached_callback_apply");
+    }
+  }
+  private async applyCachedCallbackResult(
     client: PoolClient,
     scope: PaymentContext,
     providerId: string,
@@ -982,8 +1007,8 @@ export class PostgresPayments implements PaymentStore {
     const hash = this.protection.hash(["callback.lookup", binding, providerId]);
     const job = (
       await client.query(
-        "SELECT payload FROM servinexa_payment_callback_jobs WHERE binding=$1 AND id_hash=$2",
-        [binding, hash],
+        "SELECT payload FROM servinexa_payment_callback_jobs WHERE binding=$1 AND id_hash=$2 AND received_at>=$3",
+        [binding, hash, this.clock() - 604800],
       )
     ).rows[0];
     return job
@@ -1654,7 +1679,12 @@ export class PostgresPayments implements PaymentStore {
     )
       throw new ControlRejected(503, "PAYMENT_CALLBACK_BUSY");
     if (added) events.push(result);
-    if (result && (!cached.callback || cached.callback.status === "TP"))
+    if (
+      result &&
+      (!cached.callback ||
+        cached.callback.status === "TP" ||
+        (added && Number(previous?.received_at) < now - 604800))
+    )
       cached.callback = result;
     const payload = { ...cached, events };
     if (Buffer.byteLength(JSON.stringify(payload)) > 32768)
@@ -1663,7 +1693,10 @@ export class PostgresPayments implements PaymentStore {
       `INSERT INTO servinexa_payment_callback_jobs
       (binding,id_hash,payload,received_at,next_attempt_at,completed_at)
       VALUES($1,$2,$3,$4,$4,$5) ON CONFLICT(binding,id_hash) DO UPDATE SET
-      payload=EXCLUDED.payload,completed_at=EXCLUDED.completed_at,failed=false,
+      payload=EXCLUDED.payload,completed_at=EXCLUDED.completed_at,
+      failed=CASE WHEN $6 OR $7 THEN false ELSE servinexa_payment_callback_jobs.failed END,
+      received_at=CASE WHEN $6 AND servinexa_payment_callback_jobs.received_at<$4-604800
+        THEN $4 ELSE servinexa_payment_callback_jobs.received_at END,
       next_attempt_at=CASE WHEN $6 THEN EXCLUDED.next_attempt_at
         ELSE servinexa_payment_callback_jobs.next_attempt_at END,
       generation=servinexa_payment_callback_jobs.generation+CASE WHEN $6 THEN 1 ELSE 0 END`,
@@ -1674,6 +1707,7 @@ export class PostgresPayments implements PaymentStore {
         now,
         matched ? now : added ? null : (previous?.completed_at ?? null),
         added,
+        matched,
       ],
     );
     return {
@@ -1705,10 +1739,6 @@ export class PostgresPayments implements PaymentStore {
       )
     ).rows[0];
     if (!job) return;
-    const cached = this.protection.open<{
-      provider_id: string;
-      callback?: MakutaCallback;
-    }>(this.callbackAad(binding, job.id_hash), job.payload);
     await this.transaction(async (client) => {
       if (Number(job.received_at) < this.clock() - 604800) {
         await client.query(
@@ -1719,7 +1749,12 @@ export class PostgresPayments implements PaymentStore {
         );
         return;
       }
-      if (Number(job.received_at) >= this.clock() - 604800)
+      await client.query("SAVEPOINT callback_reconcile");
+      try {
+        const cached = this.protection.open<{
+          provider_id: string;
+          callback?: MakutaCallback;
+        }>(this.callbackAad(binding, job.id_hash), job.payload);
         await this.recordCallback(
           client,
           cached.provider_id,
@@ -1728,6 +1763,11 @@ export class PostgresPayments implements PaymentStore {
           undefined,
           cached.callback,
         );
+        await client.query("RELEASE SAVEPOINT callback_reconcile");
+      } catch {
+        await client.query("ROLLBACK TO SAVEPOINT callback_reconcile");
+        await client.query("RELEASE SAVEPOINT callback_reconcile");
+      }
       await client.query(
         `UPDATE servinexa_payment_callback_jobs SET next_attempt_at=$3
         WHERE binding=$1 AND id_hash=$2 AND completed_at IS NULL AND generation=$4`,

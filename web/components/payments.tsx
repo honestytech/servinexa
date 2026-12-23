@@ -2331,12 +2331,12 @@ function PaymentRecord({
                 )
               : payment.callback_received
                 ? text(
-                    "Unverified callback hint received. This flag does not establish its sender; MAKUTA delivery requires provider-side evidence. The payment result is established by independent provider verification.",
-                    "Signal de notification non vérifié reçu. Cet indicateur ne prouve pas son origine ; la livraison par MAKUTA nécessite une preuve côté prestataire. Le résultat du paiement est établi par une vérification indépendante auprès du prestataire.",
+                    "Unverified callback hint received. This flag does not establish its sender or independently verify the payment result; MAKUTA delivery requires provider-side evidence.",
+                    "Signal de notification non vérifié reçu. Cet indicateur ne prouve pas son origine et ne vérifie pas indépendamment le résultat du paiement ; la livraison par MAKUTA nécessite une preuve côté prestataire.",
                   )
                 : text(
-                    "No callback hint recorded yet. This does not override the independently verified payment status.",
-                    "Aucun signal de notification enregistré pour le moment. Cela ne modifie pas le statut du paiement vérifié indépendamment.",
+                    "No callback hint recorded yet. Callback receipt and payment-result verification are separate.",
+                    "Aucun signal de notification enregistré pour le moment. La réception d’une notification et la vérification du résultat du paiement sont distinctes.",
                   )}
         </p>
       )}

@@ -293,6 +293,7 @@ export class MakutaProvider implements PaymentProvider {
     onDispatch?: () => void,
     observe?: PaymentProviderObserver,
     stage: PaymentProviderDiagnostic["stage"] = "oauth",
+    authorizeDispatch?: () => Promise<void>,
   ): Promise<Record<string, unknown>> {
     assertPrivateTransport();
     this.#current();
@@ -323,6 +324,14 @@ export class MakutaProvider implements PaymentProvider {
           (metadata) => {
             received = metadata;
           },
+          undefined,
+          authorizeDispatch
+            ? async () => {
+                this.#current();
+                signal.throwIfAborted();
+                await authorizeDispatch();
+              }
+            : undefined,
         ),
       ]);
     } catch (error) {
@@ -668,6 +677,7 @@ export class MakutaProvider implements PaymentProvider {
       undefined,
       observe,
       "verify",
+      authorize,
     );
   }
 }

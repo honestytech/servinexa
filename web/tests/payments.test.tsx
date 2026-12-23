@@ -114,6 +114,47 @@ function deferred<T>() {
 }
 
 describe("customer UAT payments", () => {
+  it("does not describe a pending callback as an independently verified result in either language", async () => {
+    const { client } = fixture({
+      page: {
+        items: [
+          {
+            ...payment,
+            state: "pending",
+            callback_received: true,
+            checked_at: null,
+          },
+        ],
+        total: 1,
+        next_cursor: null,
+      },
+    });
+    render(
+      <>
+        <LanguageSwitcher />
+        <Payments client={client} appId="test-app" admin active />
+      </>,
+    );
+    const status = await screen.findByRole("status", {
+      name: "MAKUTA callback status",
+    });
+    expect(status).toHaveTextContent(
+      "does not establish its sender or independently verify the payment result",
+    );
+    expect(status).not.toHaveTextContent(
+      "result is established by independent provider verification",
+    );
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Français — Passer l’interface en français",
+      }),
+    );
+    expect(
+      screen.getByRole("status", { name: "Statut de la notification MAKUTA" }),
+    ).toHaveTextContent(
+      "ne vérifie pas indépendamment le résultat du paiement",
+    );
+  });
   it.each(
     (
       [undefined, "provider_verification", "unsigned_callback"] as const
@@ -162,8 +203,8 @@ describe("customer UAT payments", () => {
         unsigned
           ? "Payment result recorded from an unsigned callback. It has not been independently verified with the provider"
           : callback_received
-            ? "The payment result is established by independent provider verification."
-            : "This does not override the independently verified payment status.",
+            ? "This flag does not establish its sender or independently verify the payment result"
+            : "Callback receipt and payment-result verification are separate.",
       );
       expect(
         record.getByText(
@@ -197,8 +238,8 @@ describe("customer UAT payments", () => {
         unsigned
           ? "Résultat du paiement enregistré à partir d’une notification non signée. Il n’a pas été vérifié indépendamment auprès du prestataire"
           : callback_received
-            ? "Le résultat du paiement est établi par une vérification indépendante auprès du prestataire."
-            : "Cela ne modifie pas le statut du paiement vérifié indépendamment.",
+            ? "Cet indicateur ne prouve pas son origine et ne vérifie pas indépendamment le résultat du paiement"
+            : "La réception d’une notification et la vérification du résultat du paiement sont distinctes.",
       );
       expect(
         record.getByText(

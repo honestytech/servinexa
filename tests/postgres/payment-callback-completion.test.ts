@@ -650,6 +650,333 @@ describe("callback-driven UAT payment completion and owner receipts", () => {
     expect(provider.verify).not.toHaveBeenCalled();
     expect(provider.lookupReference).not.toHaveBeenCalled();
   });
+  it("serializes callback admission with the verification outcome commit", async () => {
+    await service.create(actor, application, connection, input());
+    now += 301;
+    const claim = await store.claimAutomatic(route);
+    const blocker = await pool.connect();
+    let finishing: Promise<unknown> | undefined;
+    let receiving: Promise<unknown> | undefined;
+    try {
+      await blocker.query("SELECT pg_advisory_lock(770623,12345)");
+      await blocker.query(`CREATE FUNCTION delay_payment_failure() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN IF NEW.state='failed' THEN PERFORM pg_advisory_xact_lock(770623,12345); END IF; RETURN NEW; END $$`);
+      await blocker.query(
+        "CREATE TRIGGER delay_payment_failure BEFORE UPDATE ON servinexa_payments FOR EACH ROW EXECUTE FUNCTION delay_payment_failure()",
+      );
+      finishing = store.finishAutomatic(claim!, {
+        id: "synthetic-provider-id",
+        state: "failed",
+        checkout_url: null,
+      });
+      await vi.waitFor(async () => {
+        expect(
+          (
+            await blocker.query(
+              "SELECT count(*) n FROM pg_locks WHERE locktype='advisory' AND classid=770623 AND objid=12345 AND NOT granted",
+            )
+          ).rows[0].n,
+        ).toBe("1");
+      });
+      receiving = complete(callback("TS"));
+      await vi.waitFor(async () => {
+        expect(
+          Number(
+            (
+              await blocker.query(
+                "SELECT count(*) n FROM pg_locks WHERE locktype='advisory' AND NOT granted",
+              )
+            ).rows[0].n,
+          ),
+        ).toBe(2);
+      });
+      expect(
+        (
+          await blocker.query(
+            "SELECT count(*) n FROM servinexa_payment_callback_jobs",
+          )
+        ).rows[0].n,
+      ).toBe("0");
+      await blocker.query("SELECT pg_advisory_unlock(770623,12345)");
+      await finishing;
+      await receiving;
+      expect((await page()).state).toBe("failed");
+      expect(provider.verify).not.toHaveBeenCalled();
+      expect(provider.lookupReference).not.toHaveBeenCalled();
+    } finally {
+      await blocker.query("SELECT pg_advisory_unlock(770623,12345)");
+      await Promise.allSettled([finishing, receiving]);
+      await blocker.query(
+        "DROP TRIGGER IF EXISTS delay_payment_failure ON servinexa_payments; DROP FUNCTION IF EXISTS delay_payment_failure()",
+      );
+      blocker.release();
+    }
+  });
+  it.each(["creation", "verification"] as const)(
+    "preserves validated %s association when cached completion cannot enqueue its receipt",
+    async (operation) => {
+      const failing = new PostgresPayments(
+        pool,
+        key,
+        () => now,
+        async () => {},
+        async () => {
+          throw new Error("Synthetic outbox unavailable");
+        },
+      );
+      const scope = { actor, application_id: application, route };
+      let payment;
+      if (operation === "creation") {
+        vi.mocked(provider.create).mockImplementationOnce(
+          async (_p, _i, reference, authorize, _observe, retain) => {
+            await authorize();
+            retain?.({
+              id: "synthetic-provider-id",
+              thirdPartyReference: reference,
+              amount: "1000.05",
+            });
+            await failing.callback(
+              "synthetic-provider-id",
+              [route],
+              undefined,
+              "1.1.1.1",
+              callback("TS"),
+            );
+            return {
+              id: "synthetic-provider-id",
+              state: "pending",
+              checkout_url: null,
+            };
+          },
+        );
+        payment = await new PaymentService(failing, [route], () => now).create(
+          actor,
+          application,
+          connection,
+          input(),
+        );
+      } else {
+        vi.mocked(provider.create).mockRejectedValueOnce(
+          new Error("Synthetic lost create response"),
+        );
+        payment = await service.create(actor, application, connection, input());
+        await complete(callback("TS"));
+        const request = id();
+        await failing.claimCheck(
+          scope,
+          payment.id,
+          request,
+          "synthetic-provider-id",
+        );
+        payment = await failing.finishCheck(scope, payment.id, request, {
+          id: "synthetic-provider-id",
+          state: "pending",
+          checkout_url: null,
+        });
+      }
+      expect(payment).toMatchObject({
+        state: "pending",
+        provider_transaction_id: "synthetic-provider-id",
+      });
+      if (operation === "creation") {
+        const row = (await pool.query("SELECT payload FROM servinexa_payments"))
+          .rows[0];
+        expect(
+          new PaymentProtection(key).open<PaymentRecord>(
+            ["payments.v1", "owned", application, connection, payment.id],
+            row.payload,
+          ).creation_response,
+        ).toMatchObject({ id: "synthetic-provider-id", amount: "1000.05" });
+      }
+      expect(
+        (await pool.query("SELECT count(*) n FROM servinexa_payment_receipts"))
+          .rows[0].n,
+      ).toBe("0");
+      await new PaymentAutomation(store, [route], () => now).runOnce();
+      expect((await page()).state).toBe("paid");
+      expect(
+        (await pool.query("SELECT count(*) n FROM servinexa_payment_receipts"))
+          .rows[0].n,
+      ).toBe("1");
+      expect(provider.verify).not.toHaveBeenCalled();
+      expect(provider.lookupReference).not.toHaveBeenCalled();
+    },
+  );
+  it("does not let expired unmatched terminal evidence block independently confirmed reconciliation", async () => {
+    vi.mocked(provider.create).mockRejectedValueOnce(
+      new Error("Synthetic lost create response"),
+    );
+    const payment = await service.create(
+      actor,
+      application,
+      connection,
+      input(),
+    );
+    await complete(callback("TF"));
+    now += 604801;
+    route.view.expires_at = now + 3600;
+    const scope = {
+      actor: { ...actor, session_expires_at: now + 3600 },
+      application_id: application,
+      route,
+    };
+    for (const state of ["pending", "paid"] as const) {
+      const request = id();
+      await store.claimCheck(
+        scope,
+        payment.id,
+        request,
+        "synthetic-provider-id",
+      );
+      expect(
+        await store.finishCheck(scope, payment.id, request, {
+          id: "synthetic-provider-id",
+          state,
+          checkout_url: null,
+        }),
+      ).toMatchObject({
+        state,
+        provider_transaction_id: "synthetic-provider-id",
+      });
+    }
+    expect((await store.page(scope)).items[0]).toMatchObject({
+      state: "paid",
+      result_source: "provider_verification",
+    });
+    expect(provider.verify).not.toHaveBeenCalled();
+    expect(provider.lookupReference).not.toHaveBeenCalled();
+  });
+  it("gives a new distinct callback a fresh retention window without refreshing an expired exact duplicate", async () => {
+    const expired = callback("TF");
+    await complete(expired);
+    const initial = (
+      await pool.query(
+        "SELECT received_at FROM servinexa_payment_callback_jobs",
+      )
+    ).rows[0].received_at;
+    now += 604801;
+    route.view.expires_at = now + 3600;
+    await store.reconcileCallbacks(route, [route]);
+    await complete(expired);
+    expect(
+      (await pool.query("SELECT failed FROM servinexa_payment_callback_jobs"))
+        .rows[0].failed,
+    ).toBe(true);
+    expect(
+      (
+        await pool.query(
+          "SELECT received_at FROM servinexa_payment_callback_jobs",
+        )
+      ).rows[0].received_at,
+    ).toBe(initial);
+    const fresh = { ...callback("TS"), message: "Fresh successful result" };
+    await complete(fresh);
+    const job = (
+      await pool.query("SELECT * FROM servinexa_payment_callback_jobs")
+    ).rows[0];
+    expect(Number(job.received_at)).toBe(now);
+    expect(job.failed).toBe(false);
+    expect(
+      new PaymentProtection(key).open(
+        ["payments.callback.v2", provider.binding, job.id_hash],
+        job.payload,
+      ),
+    ).toMatchObject({ callback: fresh, events: [expired, fresh] });
+    const payment = await service.create(
+      { ...actor, session_expires_at: now + 3600 },
+      application,
+      connection,
+      input(),
+    );
+    expect(payment).toMatchObject({
+      state: "paid",
+      result_source: "unsigned_callback",
+    });
+    expect(provider.verify).not.toHaveBeenCalled();
+    expect(provider.lookupReference).not.toHaveBeenCalled();
+  });
+  it("commits a failing inbox entry's retry delay and allows unrelated scheduled payments to progress", async () => {
+    await service.create(actor, application, connection, input());
+    const failing = new PostgresPayments(
+      pool,
+      key,
+      () => now,
+      async () => {},
+      async () => {
+        throw new Error("Synthetic outbox unavailable");
+      },
+    );
+    await failing.callback(
+      "synthetic-provider-id",
+      [route],
+      undefined,
+      "1.1.1.1",
+      callback("TS"),
+    );
+    vi.mocked(provider.create).mockResolvedValueOnce({
+      id: "unrelated-provider-id",
+      state: "pending",
+      checkout_url: null,
+    });
+    await service.create(actor, application, connection, input());
+    now += 301;
+    vi.mocked(provider.verify).mockResolvedValue({
+      id: "unrelated-provider-id",
+      state: "pending",
+      checkout_url: null,
+    });
+    const worker = new PaymentAutomation(failing, [route], () => now);
+    await expect(worker.runOnce()).resolves.toBeTypeOf("boolean");
+    expect(
+      Number(
+        (
+          await pool.query(
+            "SELECT next_attempt_at FROM servinexa_payment_callback_jobs",
+          )
+        ).rows[0].next_attempt_at,
+      ),
+    ).toBe(now + 60);
+    await worker.runOnce();
+    expect(provider.verify).toHaveBeenCalledOnce();
+    expect(vi.mocked(provider.verify).mock.calls[0]![0]).toBe(
+      "unrelated-provider-id",
+    );
+    expect(provider.lookupReference).not.toHaveBeenCalled();
+  });
+  it("preserves an unsigned failure's callback timestamp and audits a disagreeing pending read as a conflict", async () => {
+    const payment = await service.create(
+      actor,
+      application,
+      connection,
+      input(),
+    );
+    await complete(callback("TF"));
+    const recorded = (await page()).checked_at;
+    now += 60;
+    vi.mocked(provider.verify).mockResolvedValueOnce({
+      id: "synthetic-provider-id",
+      state: "pending",
+      checkout_url: null,
+    });
+    expect(
+      await service.verify(actor, application, connection, payment.id, {
+        request_id: id(),
+        confirmProviderCalls: true,
+      }),
+    ).toMatchObject({
+      state: "failed",
+      result_source: "unsigned_callback",
+      checked_at: recorded,
+    });
+    const actions = (
+      await pool.query("SELECT document FROM studio_audit")
+    ).rows.map((row) => JSON.parse(row.document).action);
+    expect(actions).toContain("payment.verify.conflict");
+    expect(actions).not.toContain("payment.verify.failed");
+    expect(await receipts.runOnce()).toBe(false);
+    expect(provider.verify).toHaveBeenCalledOnce();
+    expect(provider.lookupReference).not.toHaveBeenCalled();
+  });
   it("bounds distinct retained variants while reserving capacity for a terminal outcome", async () => {
     await service.create(actor, application, connection, input());
     for (let variant = 0; variant < 10; variant++) {

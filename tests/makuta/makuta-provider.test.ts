@@ -133,7 +133,18 @@ function fixture(
 ) {
   const calls: Call[] = [];
   const transport: Pick<PinnedTransport, "request"> = {
-    async request(policy, request, limit, signal) {
+    async request(
+      policy,
+      request,
+      limit,
+      signal,
+      _policy,
+      _statuses,
+      _response,
+      _dispatch,
+      authorizeDispatch,
+    ) {
+      await authorizeDispatch?.();
       calls.push({ policy, request, limit, signal });
       return calls.length % 2
         ? reply({ access_token: "synthetic-token", token_type: "Bearer" })
@@ -150,6 +161,29 @@ function fixture(
 }
 
 describe("native MAKUTA adapter", () => {
+  it.each(["verify", "lookupReference"] as const)(
+    "fences %s after connection setup when callback takeover supersedes its authorization",
+    async (operation) => {
+      const { provider, transport, calls } = fixture();
+      const request = transport.request.bind(transport);
+      let active = true;
+      vi.spyOn(transport, "request").mockImplementation(async (...args) => {
+        if (args[1].method === "GET") active = false;
+        return request(...args);
+      });
+      const authorize = vi.fn(async () => {
+        if (!active) throw new Error("Synthetic callback takeover");
+      });
+      await expect(
+        operation === "verify"
+          ? provider.verify(providerId, input, reference, authorize)
+          : provider.lookupReference(providerId, authorize),
+      ).rejects.toThrow();
+      expect(authorize).toHaveBeenCalledTimes(2);
+      expect(calls.map((call) => call.request.method)).toEqual(["POST"]);
+      expect(calls[0]!.request.url).toContain("/oauth2/token");
+    },
+  );
   it.each([
     "",
     "Rent payment",
@@ -1382,7 +1416,7 @@ describe("native orphan callback reference lookup", () => {
       expect(await provider.lookupReference(providerId, authorize)).toBe(
         serverReference,
       );
-      expect(authorize).toHaveBeenCalledOnce();
+      expect(authorize).toHaveBeenCalledTimes(2);
       expect(calls).toHaveLength(2);
       expect(Buffer.from(calls[0]!.request.body).toString()).toBe(
         "grant_type=client_credentials&scope=dev%2Ftxn",
