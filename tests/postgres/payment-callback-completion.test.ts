@@ -25,9 +25,10 @@ import {
   type RegisteredPaymentRoute,
 } from "../../apps/api/src/application/payment-service.js";
 import { PaymentAutomation } from "../../apps/api/src/application/payment-automation.js";
-import type {
-  MakutaCallback,
-  PaymentProvider,
+import {
+  PaymentNotDispatched,
+  type MakutaCallback,
+  type PaymentProvider,
 } from "../../apps/api/src/application/payments.js";
 import { PostgresPayments } from "../../apps/api/src/infrastructure/payment-store.js";
 import { PaymentProtection } from "../../apps/api/src/infrastructure/payment-protection.js";
@@ -1082,6 +1083,60 @@ describe("callback-driven UAT payment completion and owner receipts", () => {
       expect(actions).toContain(
         state === "paid" ? "payment.verify.paid" : "payment.verify.conflict",
       );
+    },
+  );
+  it.each([true, false])(
+    "permits a case-equivalent charge retry only when non-dispatch is proven: %s",
+    async (notSent) => {
+      const sent = vi.fn();
+      const charge = "12345678-9abc-4def-8abc-123456789abc";
+      const request = { ...input(), business_reference: charge.toUpperCase() };
+      vi.mocked(provider.create).mockImplementationOnce(
+        async (_prepared, _input, _reference, authorize) => {
+          if (notSent) throw new PaymentNotDispatched();
+          await authorize();
+          sent();
+          throw new Error("Synthetic unknown provider outcome");
+        },
+      );
+      const original = await service.create(
+        actor,
+        application,
+        connection,
+        request,
+      );
+      const retry = {
+        ...request,
+        request_id: id(),
+        business_reference: charge,
+        retry_of: original.id,
+      };
+      if (notSent) {
+        vi.mocked(provider.create).mockImplementationOnce(
+          async (_prepared, _input, _reference, authorize) => {
+            await authorize();
+            sent();
+            return {
+              id: "synthetic-provider-id",
+              state: "pending",
+              checkout_url: null,
+            };
+          },
+        );
+        expect(
+          await service.create(actor, application, connection, retry),
+        ).toMatchObject({ state: "pending", business_reference: charge });
+      } else {
+        await expect(
+          service.create(actor, application, connection, retry),
+        ).rejects.toMatchObject({ code: "PAYMENT_RETRY_UNAVAILABLE" });
+      }
+      expect(sent).toHaveBeenCalledOnce();
+      expect(
+        (await service.page(actor, application, connection)).items.find(
+          (item) => item.id === original.id,
+        )?.business_reference,
+      ).toBe(request.business_reference);
     },
   );
   it("retains safe creation response fields even when financial validation rejects the response", async () => {

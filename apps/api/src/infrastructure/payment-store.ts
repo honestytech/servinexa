@@ -323,12 +323,12 @@ export class PostgresPayments implements PaymentStore {
             throw new ControlRejected(409, "PAYMENT_REQUEST_CONFLICT");
           return { replay: true, record: this.record(scope, previous) };
         }
+        const businessIdentity = (reference: string) =>
+          scope.route.receipt ? reference.toLowerCase() : reference;
         const businessHash = this.protection.hash([
           "business",
           ...this.keys(scope),
-          scope.route.receipt
-            ? input.business_reference.toLowerCase()
-            : input.business_reference,
+          businessIdentity(input.business_reference),
         ]);
         const existing = (
           await client.query<PaymentRow>(
@@ -350,8 +350,10 @@ export class PostgresPayments implements PaymentStore {
             throw new ControlRejected(409, "PAYMENT_RETRY_UNAVAILABLE");
           const prior = this.record(scope, existing);
           if (
-            prior.input.business_reference !== input.business_reference ||
-            prior.view.business_reference !== input.business_reference ||
+            businessIdentity(prior.input.business_reference) !==
+              businessIdentity(input.business_reference) ||
+            businessIdentity(prior.view.business_reference) !==
+              businessIdentity(input.business_reference) ||
             prior.view.provider_transaction_id !== null
           )
             throw new ControlRejected(409, "PAYMENT_RETRY_UNAVAILABLE");
