@@ -1,4 +1,28 @@
 export const providerFrench: Record<string, string> = {
+  "This unresolved write blocks further changes; a read cannot resolve it.":
+    "Cette écriture non résolue bloque les modifications suivantes ; une lecture ne peut pas la résoudre.",
+  "Saved phone observations": "Observations des numéros sauvegardées",
+  "Business phone": "Numéro professionnel",
+  "Meta last checked": "Dernière vérification Meta",
+  "Observation revision": "Révision de l’observation",
+  "Saved observation": "Observation sauvegardée",
+  "A fresh Meta read is required before changes.":
+    "Une nouvelle lecture auprès de Meta est nécessaire avant toute modification.",
+  "Settings change history": "Historique des modifications des paramètres",
+  "Saved records only. Viewing history does not call Meta or authorize changes to an earlier phone.":
+    "Enregistrements sauvegardés uniquement. Consulter l’historique n’appelle pas Meta et n’autorise aucune modification sur un ancien numéro.",
+  "Requested cart": "Panier demandé",
+  "Requested catalog visibility": "Visibilité du catalogue demandée",
+  "Requested values unavailable for this older operation.":
+    "Les valeurs demandées ne sont pas disponibles pour cette ancienne opération.",
+  Unchanged: "Inchangé",
+  "Accepted by Meta": "Accepté par Meta",
+  "Not executed": "Non exécuté",
+  "Outcome unknown": "Résultat inconnu",
+  "Business phone number ID": "Identifiant du numéro professionnel",
+  "Actor ID": "Identifiant de l’auteur",
+  "Provider revision": "Révision de la connexion",
+  "Settings revision": "Révision des paramètres",
   "WhatsApp shopping settings": "Paramètres d’achat WhatsApp",
   "Read WhatsApp settings": "Lire les paramètres WhatsApp",
   "Reload settings status": "Recharger l’état des paramètres",

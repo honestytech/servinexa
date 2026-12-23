@@ -36,6 +36,15 @@ const stockMigration = () => readFileSync(
 const settingsMigration = () => readFileSync(
   new URL("../../migrations/meta-workflow/0006_commerce_settings.sql", import.meta.url), "utf8",
 );
+const settingsCommandsMigration = () => readFileSync(
+  new URL("../../migrations/meta-workflow/0007_commerce_settings_commands.sql", import.meta.url), "utf8",
+);
+export async function verifyMetaSettingsCommandsSchema(pool: Pick<Pool, "query">) {
+  const rows = (await pool.query("SELECT digest FROM servinexa_meta_settings_commands_metadata WHERE singleton=true")).rows;
+  if (rows.length !== 1 || rows[0].digest !== createHash("sha256").update(settingsCommandsMigration()).digest("hex"))
+    throw new ControlRejected(503, "META_SETTINGS_SCHEMA_NOT_APPROVED");
+  await pool.query("SELECT operation_id,payload FROM servinexa_meta_settings_commands LIMIT 0");
+}
 export async function verifyMetaSettingsSchema(pool: Pick<Pool, "query">) {
   const rows = (await pool.query("SELECT digest FROM servinexa_meta_settings_metadata WHERE singleton=true")).rows;
   if (rows.length !== 1 || rows[0].digest !== createHash("sha256").update(settingsMigration()).digest("hex"))
@@ -75,7 +84,10 @@ export async function verifyConfiguredMetaWorkflowSchemas(
   if (connections.some((item) => item.commerce)) await verifyMetaCommerceSchema(pool);
   if (connections.some((item) => item.commerce?.checkout)) await verifyCommerceCheckoutSchema(pool);
   if (connections.some((item) => item.commerce?.manage_availability)) await verifyMetaStockSchema(pool);
-  if (connections.some((item) => item.commerce?.manage_settings)) await verifyMetaSettingsSchema(pool);
+  if (connections.some((item) => item.commerce?.manage_settings)) {
+    await verifyMetaSettingsSchema(pool);
+    await verifyMetaSettingsCommandsSchema(pool);
+  }
 }
 export async function verifyMetaWorkflowInputAuthority(pool: Pick<Pool, "query">) {
   const tables = (await pool.query(
@@ -197,6 +209,14 @@ export async function provisionMetaWorkflowSchema(
       ]);
     }
     await verifyMetaSettingsSchema(client);
+    if (!(await client.query("SELECT to_regclass('servinexa_meta_settings_commands_metadata') marker")).rows[0].marker) {
+      const sql = settingsCommandsMigration();
+      await client.query(sql);
+      await client.query("INSERT INTO servinexa_meta_settings_commands_metadata VALUES(true,$1)", [
+        createHash("sha256").update(sql).digest("hex"),
+      ]);
+    }
+    await verifyMetaSettingsCommandsSchema(client);
     await client.query("COMMIT");
   } catch (error) {
     await client.query("ROLLBACK");

@@ -60,8 +60,10 @@ it("keeps commerce routes behind trusted authentication and validates scope, cur
   const checkout = vi.fn(async () => ({revision:1,snapshot:null,operation:{id:"owned",command:"checkout.create",state:"unknown"}}));
   const availability=vi.fn(async()=>({state:"accepted"})),sellerStockCheck=vi.fn(async()=>({checked_at:1000}));
   const settings = vi.fn(async () => ({ revision: 1 }));
+  const settingsHistory = vi.fn(async () => ({ items: [], total: 0 }));
+  const settingsObservations = vi.fn(async () => ({ items: [], total: 0 }));
   const app = createApp(control, {
-    metaCommerce: { status, requests, catalog, checkout, availability,sellerStockCheck, settings } as unknown as MetaCommerce,
+    metaCommerce: { status, requests, catalog, checkout, availability,sellerStockCheck, settings, settingsHistory, settingsObservations } as unknown as MetaCommerce,
   });
   const application = "a".repeat(32),
     connection = "b".repeat(32);
@@ -137,6 +139,16 @@ it("keeps commerce routes behind trusted authentication and validates scope, cur
         payload: { padding: "x".repeat(5000) } })).statusCode).toBe(413);
     }
     expect(settings).toHaveBeenCalledTimes(2);
+    expect((await app.inject({ url: url + "/settings/history" })).statusCode).toBe(401);
+    expect(settingsHistory).not.toHaveBeenCalled();
+    expect((await app.inject({ url: url + "/settings/history?limit=10&offset=0&sort=created_at&order=asc", headers })).statusCode).toBe(200);
+    expect(settingsHistory).toHaveBeenCalledWith(identity, application, connection,
+      { limit: "10", offset: "0", sort: "created_at", order: "asc" });
+    expect((await app.inject({ url: url + "/settings/observations" })).statusCode).toBe(401);
+    expect(settingsObservations).not.toHaveBeenCalled();
+    expect((await app.inject({ url: url + "/settings/observations?limit=10&offset=0&sort=phone_number_id&order=asc", headers })).statusCode).toBe(200);
+    expect(settingsObservations).toHaveBeenCalledWith(identity, application, connection,
+      { limit: "10", offset: "0", sort: "phone_number_id", order: "asc" });
   } finally {
     await app.close();
   }

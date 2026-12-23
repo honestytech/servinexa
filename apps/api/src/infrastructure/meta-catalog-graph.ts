@@ -3,9 +3,9 @@ import {
   EgressPolicy,
   PinnedTransport,
 } from "./http-egress.js";
-import type { MetaStockUpdateInput, MetaCommerceSettings } from "@servinexa/contracts";
+import type { MetaStockUpdateInput, MetaCommerceSettings, MetaCommerceSettingsPatch } from "@servinexa/contracts";
 import { parseJson } from "@servinexa/contracts";
-import { settingsValues } from "../application/meta-commerce-settings.js";
+import { settingsValues, settingsPatch } from "../application/meta-commerce-settings.js";
 import {
   metaAvailability,
   stockInput,
@@ -451,11 +451,11 @@ export class MetaCatalogGraphClient {
   }
 
   async updateCommerceSettings(
-    waba: string, phone: string, input: MetaCommerceSettings, token: string,
+    waba: string, phone: string, input: MetaCommerceSettingsPatch, token: string,
   ): Promise<"accepted" | "not_sent" | "unknown"> {
     try {
       this.authorize(waba, phone, token);
-      if (!settingsValues(input)) return "not_sent";
+      if (!settingsPatch(input)) return "not_sent";
       assertPrivateTransport();
     } catch { return "not_sent"; }
     const signal = AbortSignal.timeout(8000);
@@ -469,10 +469,9 @@ export class MetaCatalogGraphClient {
             authorization: `Bearer ${token}`, accept: "application/json",
             "content-type": "application/x-www-form-urlencoded",
           },
-          body: Buffer.from(new URLSearchParams({
-            is_cart_enabled: String(input.is_cart_enabled),
-            is_catalog_visible: String(input.is_catalog_visible),
-          }).toString()),
+          body: Buffer.from(new URLSearchParams(Object.fromEntries(
+            Object.entries(input).map(([key, value]) => [key, String(value)]),
+          )).toString()),
         }, 32768, signal, undefined, [200, 400, 401, 403],
       );
       if (reply.status === 401 || reply.status === 403) return "not_sent";

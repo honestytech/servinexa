@@ -96,6 +96,14 @@ describe("confirmed phone commerce settings transport", () => {
     expect(signal).toBeInstanceOf(AbortSignal);
     expect(statuses).toEqual([200, 400, 401, 403]);
   });
+  it.each([{ is_cart_enabled: false }, { is_catalog_visible: true }])("posts only the selected settings patch: %j", async patch => {
+    const { client, request } = fixture([reply({ success: true })]);
+    expect(await client.updateCommerceSettings(wabaId, phone, patch, token)).toBe("accepted");
+    const params = new URLSearchParams(request.mock.calls[0]![1].body.toString());
+    expect(Object.fromEntries(params)).toEqual(Object.fromEntries(
+      Object.entries(patch).map(([key, value]) => [key, String(value)])));
+    expect(params.size).toBe(1);
+  });
   it("rejects duplicate JSON keys, invalid encoding and unbounded settings read responses", async () => {
     for (const response of [
       { ...reply({}), payload: Buffer.from('{"data":[{"id":"987654","is_cart_enabled":true,"is_cart_enabled":false,"is_catalog_visible":true}]}') },
@@ -176,6 +184,7 @@ describe("confirmed phone commerce settings transport", () => {
       rejected("META_CATALOG_REQUEST_REJECTED"));
     expect(await client.updateCommerceSettings(wabaId, phone,
       { ...settings, is_cart_enabled: "false" } as unknown as typeof settings, token)).toBe("not_sent");
+    expect(await client.updateCommerceSettings(wabaId, phone, {} as typeof settings, token)).toBe("not_sent");
     expect(request).not.toHaveBeenCalled();
   });
 });

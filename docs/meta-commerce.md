@@ -86,30 +86,74 @@ external requirements; enabling this feature grants neither.
 - `GET …/providers/:id/commerce` remains local-only. Its optional
   `settings_configured` and `settings_write_configured` flags describe configured
   capability, not provider health or production approval. Optional `settings`
-  contains the latest durable revision, observed booleans/time, `read_required`
-  and latest update's operation ID, desired booleans and
+  contains the latest durable per-phone revision, observation `context`
+  (`phone_number_id`, `provider_revision`), observed booleans/time, `read_required`
+  and latest update's operation ID, selected boolean patch and
   `accepted` / `not_sent` / `unknown` state. Read-only roles can inspect this view,
-  including after protected mappings are removed.
+  including after protected mappings are removed. Separate `settings_context`
+  identifies the current saved provider phone/revision; it stays stable across
+  settings reads/writes and changes on phone/configuration changes. An old
+  observation is never relabeled with new authority: stale observations are
+  hidden and require a fresh current-context read before writing.
 - `POST …/commerce/settings/read` accepts exactly
   `{"confirmProviderCalls":true}` and returns that durable view. It reads
   `/<PHONE_ID>/whatsapp_commerce_settings` and requires exactly one `data` item,
   both booleans and a settings-object ID. That ID need not equal the phone ID.
 - `POST …/commerce/settings` accepts exactly `request_id` (32 lowercase hex),
-  `expected_revision`, both `is_cart_enabled` and `is_catalog_visible` booleans,
-  and `confirmProviderCalls:true`. It returns the durable view. Only the two
-  boolean parameters are posted to Meta. Only Meta's `{"success":true}` without
+  `expected_revision`, `context:{"phone_number_id":"…","provider_revision":1}`,
+  `confirmProviderCalls:true`, and a nonempty partial patch consisting of
+  `is_cart_enabled` and/or `is_catalog_visible` booleans. It returns the durable
+  view. Only selected boolean parameters are posted to Meta; toggling the cart
+  never submits a cached catalog-visibility value, or conversely. Both context
+  fields must match the current server-resolved phone/configuration and the
+  confirmed observation. Equal per-phone revision numbers cannot transfer an
+  old confirmation to a different phone or refreshed provider configuration.
+  Only Meta's `{"success":true}` without
   an error is acceptance; acceptance does not prove propagation to all clients.
   This is not provider compare-and-swap: independent administrator changes
   between the read and update can still race.
+- Local-only `GET …/commerce/settings/history` lists immutable operation commands
+  across all retained phones in this tenant/app/connection. It accepts
+  `limit=10|25|50|100` (default 25), `offset` (0 through 1,000,000; default 0),
+  `sort=created_at`, and `order=asc|desc` (default descending). It returns
+  `{items,total}` with stable operation-ID tie ordering and a consistent-snapshot
+  total, including offsets beyond the last row. Root status embeds its first
+  page separately as `settings_history`. Each entry has `operation_id`,
+  `phone_number_id`, `provider_revision`, `command`, `actor_id`, `created_at`
+  and `state`. `command` is the full original settings input, including only
+  selected booleans and its original context/revision. Legacy operations without
+  recorded commands honestly return `command:null,provider_revision:null`.
+  Historical phones and commands grant no provider authority; this endpoint is
+  readable by existing read-only roles and never contacts Meta.
+- Local-only `GET …/commerce/settings/observations` separately lists retained
+  latest per-phone observation heads, including phones that were only read and
+  never updated. Root status embeds its first page as `settings_observations`.
+  This also returns `{items,total}` and supports the same bounded limits/offsets,
+  with `sort=phone_number_id` and `order=asc|desc` (default ascending). Phone-ID
+  ordering uses the scoped primary-key index; it does not decrypt every retained
+  head merely to sort timestamps. Each entry contains `phone_number_id`,
+  nullable originally observed `provider_revision`, latest head `revision`,
+  nullable `observed_revision`, `observed`, `observed_at`, plus `read_required`
+  and latest `update` (or null). New reads record their exact observation
+  revision separately from later write/settlement head revisions. Legacy
+  unrecorded provider/read revisions are null, never inferred from current
+  configuration. This is retained latest-head inspection, not an immutable log
+  of every past read. Old-phone values remain visible without relabeling,
+  without provider calls and without authorizing old-phone operations.
 
 Writes require an additional protected `"manage_settings": true` inside the
 connection's `commerce` object. Omission or `false` leaves writes disabled while
 allowing confirmed reads. Existing commerce mappings need no change. Neither
 this opt-in nor a confirmed operation enables production or managed onboarding.
 
-The additive `0006_commerce_settings.sql` migration is installed by the existing
-explicitly approved Meta workflow provisioner. Original migrations and metadata
-digests remain unchanged. Without the new schema, settings controls stay
+The additive `0006_commerce_settings.sql` and
+`0007_commerce_settings_commands.sql` migrations are installed by the existing
+explicitly approved Meta workflow provisioner. The committed `0006` SQL bytes,
+all original migrations and metadata digests remain unchanged. The new migration
+adds an immutable encrypted per-operation command table, bounded to 32 KiB per
+record, with separate immutable migration metadata. Commands are committed
+atomically with their one-use operation; older commands are not invented or
+backfilled from a latest-status head. Without the new schema, settings controls stay
 unconfigured; provisioning/deployment still requires its own current approval.
 
 Every write first commits an encrypted latest-status head and audited one-use
@@ -132,6 +176,14 @@ the desired values. There is no automatic retry or user-facing force-unlock.
 After a failed response, reload local commerce status before enabling further
 actions; do not infer failure to dispatch from an HTTP error. An uncertain
 provider write needs separately authorized investigation, not resubmission.
+
+Number-transfer admission serializes both source and destination settings
+reservation locks before inspecting optional settings state. It verifies both
+settings schema digests, rejects unknown operations as unresolved work and
+refuses other retained settings heads/operations/commands as unsupported by
+the current transfer implementation. It never silently migrates, discards or
+unlocks a retained settings fence. Historical rows remain scoped to their
+original connection and readable without granting old-phone provider authority.
 
 Meta reference:
 [Set commerce settings](https://developers.facebook.com/documentation/business-messaging/whatsapp/catalogs/set-commerce-settings/).

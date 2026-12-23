@@ -23,6 +23,9 @@ export interface MetaCommerceStatus {
   settings_configured?: boolean;
   settings_write_configured?: boolean;
   settings?: MetaCommerceSettingsView;
+  settings_context?: MetaCommerceSettingsContext;
+  settings_history?: MetaCommerceSettingsHistoryPage;
+  settings_observations?: MetaCommerceSettingsObservationHistoryPage;
   availability_configured?: boolean;
   checkout_configured?: boolean;
   configured: boolean;
@@ -34,20 +37,58 @@ export interface MetaCommerceSettings {
   is_cart_enabled: boolean;
   is_catalog_visible: boolean;
 }
+export interface MetaCommerceSettingsContext {
+  phone_number_id: string;
+  provider_revision: number;
+}
+export type MetaCommerceSettingsPatch =
+  | { is_cart_enabled: boolean; is_catalog_visible?: boolean }
+  | { is_cart_enabled?: boolean; is_catalog_visible: boolean };
+export type MetaCommerceSettingsUpdate = MetaCommerceSettingsPatch & {
+  operation_id: string;
+  state: "accepted" | "not_sent" | "unknown";
+};
 export interface MetaCommerceSettingsView {
+  context: MetaCommerceSettingsContext;
   revision: number;
   read_required?: boolean;
   observed?: MetaCommerceSettings;
   observed_at?: number;
-  update?: MetaCommerceSettings & {
-    operation_id: string;
-    state: "accepted" | "not_sent" | "unknown";
-  };
+  observed_revision?: number;
+  update?: MetaCommerceSettingsUpdate;
 }
-export interface MetaCommerceSettingsInput extends MetaCommerceSettings {
+export type MetaCommerceSettingsInput = MetaCommerceSettingsPatch & {
+  context: MetaCommerceSettingsContext;
   request_id: string;
   expected_revision: number;
   confirmProviderCalls: true;
+};
+export interface MetaCommerceSettingsHistoryEntry {
+  operation_id: string;
+  phone_number_id: string;
+  provider_revision: number | null;
+  command: MetaCommerceSettingsInput | null;
+  actor_id: string;
+  created_at: number;
+  state: MetaCommerceSettingsUpdate["state"];
+}
+export interface MetaCommerceSettingsHistoryPage {
+  items: MetaCommerceSettingsHistoryEntry[];
+  total: number;
+}
+export interface MetaCommerceSettingsObservationHistoryEntry {
+  phone_number_id: string;
+  provider_revision: number | null;
+  revision: number;
+  observed_revision: number | null;
+  observed: MetaCommerceSettings | null;
+  observed_at: number | null;
+  read_required: boolean;
+  update: MetaCommerceSettingsUpdate | null;
+}
+export interface MetaCommerceSettingsObservationHistoryPage {
+  items: MetaCommerceSettingsObservationHistoryEntry[];
+  total: number;
 }
 export interface MetaCommerceCatalogPage {
   products: {

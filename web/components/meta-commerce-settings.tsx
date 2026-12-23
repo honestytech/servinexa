@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ControlClient } from "@servinexa/api-client";
 import type {
   MetaCommerceSettings,
+  MetaCommerceSettingsContext,
   MetaCommerceSettingsView,
   MetaCommerceStatus,
 } from "@servinexa/contracts";
@@ -12,10 +13,13 @@ import { Badge, Button, MessageBar } from "./ui";
 import TechnicalDetails from "./technical-details";
 
 function newest(
-  current: MetaCommerceSettingsView,
+  current?: MetaCommerceSettingsView,
   incoming?: MetaCommerceSettingsView,
-): MetaCommerceSettingsView {
-  if (!incoming || current.revision > incoming.revision) return current;
+): MetaCommerceSettingsView | undefined {
+  if (!incoming) return current;
+  if (!current || !sameContext(current.context, incoming.context))
+    return incoming;
+  if (current.revision > incoming.revision) return current;
   if (incoming.revision > current.revision) return incoming;
   if (
     current.update?.state === "unknown" &&
@@ -25,10 +29,21 @@ function newest(
   return incoming;
 }
 
+function sameContext(
+  left?: MetaCommerceSettingsContext,
+  right?: MetaCommerceSettingsContext,
+) {
+  return (
+    left?.phone_number_id === right?.phone_number_id &&
+    left?.provider_revision === right?.provider_revision
+  );
+}
+
 export default function MetaCommerceSettingsPanel({
   client,
   root,
   initial,
+  context,
   editable,
   readable,
   writable,
@@ -37,15 +52,14 @@ export default function MetaCommerceSettingsPanel({
   client: ControlClient;
   root: string;
   initial?: MetaCommerceSettingsView;
+  context?: MetaCommerceSettingsContext;
   editable: boolean;
   readable: boolean;
   writable: boolean;
   onStatus?: (status: MetaCommerceStatus) => void;
 }) {
   const { t, date } = useLocale();
-  const [view, setView] = useState<MetaCommerceSettingsView>(
-    initial ?? { revision: 0 },
-  );
+  const [view, setView] = useState(initial);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<"read" | "write">();
   const [statusError, setStatusError] = useState(false);
@@ -54,9 +68,11 @@ export default function MetaCommerceSettingsPanel({
   const failedRevision = useRef<number | undefined>(undefined);
   const latest = useRef(view);
   latest.current = view;
+  const suppliedContext = context ?? initial?.context;
+  const authority = suppliedContext ?? view?.context;
   useLayoutEffect(() => {
     generation.current++;
-    setView(initial ?? { revision: 0 });
+    setView(initial);
     setBusy(false);
     setError(undefined);
     setStatusError(false);
@@ -65,7 +81,12 @@ export default function MetaCommerceSettingsPanel({
     return () => {
       generation.current++;
     };
-  }, [client, root]);
+  }, [
+    client,
+    root,
+    suppliedContext?.phone_number_id,
+    suppliedContext?.provider_revision,
+  ]);
   useEffect(() => {
     setView((current) => newest(current, initial));
   }, [initial]);
@@ -82,15 +103,15 @@ export default function MetaCommerceSettingsPanel({
       (!writable ||
         error ||
         statusError ||
-        !currentView.observed ||
+        !currentView?.observed ||
+        !sameContext(currentView.context, authority) ||
         currentView.read_required ||
         currentView.update?.state === "unknown")
     )
       return;
     const target = change
       ? {
-          ...currentView.observed!,
-          [change]: !currentView.observed![change],
+          [change]: !currentView!.observed![change],
         }
       : undefined;
     const label = target
@@ -123,11 +144,13 @@ export default function MetaCommerceSettingsPanel({
       if (action === "status") {
         const status = await client.request<MetaCommerceStatus>(root);
         if (scope !== generation.current) return;
-        const incoming = status.settings ?? { revision: 0 };
+        const incoming = status.settings;
         setView((current) => newest(current, incoming));
         if (
           failedRevision.current !== undefined &&
-          incoming.revision > failedRevision.current
+          incoming &&
+          (incoming.revision > failedRevision.current ||
+            !sameContext(currentView?.context, incoming.context))
         )
           failedRevision.current = undefined;
         setError((current) =>
@@ -143,22 +166,25 @@ export default function MetaCommerceSettingsPanel({
           target
             ? {
                 ...target,
+                context: currentView!.context,
                 request_id: crypto.randomUUID().replaceAll("-", ""),
-                expected_revision: currentView.revision,
+                expected_revision: currentView!.revision,
                 confirmProviderCalls: true,
               }
             : { confirmProviderCalls: true },
         );
         if (scope !== generation.current) return;
+        if (!sameContext(currentView?.context, result.context))
+          failedRevision.current = undefined;
         setView((current) => newest(current, result));
         setStatusError(false);
-        setError((current) =>
-          !target && failedRevision.current !== undefined ? current : undefined,
+        setError(
+          !target && failedRevision.current !== undefined ? "write" : undefined,
         );
       }
     } catch {
       if (scope === generation.current) {
-        if (target) failedRevision.current = currentView.revision;
+        if (target) failedRevision.current = currentView!.revision;
         if (action === "status") setStatusError(true);
         else setError(target ? "write" : "read");
       }
@@ -170,7 +196,10 @@ export default function MetaCommerceSettingsPanel({
     }
   }
 
-  const unknown = view.update?.state === "unknown";
+  const unknown = view?.update?.state === "unknown";
+  const observation = sameContext(view?.context, authority)
+    ? view?.observed
+    : undefined;
   const blocked =
     busy ||
     !editable ||
@@ -178,13 +207,14 @@ export default function MetaCommerceSettingsPanel({
     !writable ||
     !!error ||
     statusError ||
-    !view.observed ||
-    !!view.read_required ||
+    !view?.observed ||
+    !sameContext(view?.context, authority) ||
+    !!view?.read_required ||
     unknown;
   return (
     <section aria-label={t("WhatsApp shopping settings")}>
       <h4>{t("WhatsApp shopping settings")}</h4>
-      {!view.observed ? (
+      {!observation ? (
         <p>{t("Not checked with Meta.")}</p>
       ) : (
         <>
@@ -193,7 +223,7 @@ export default function MetaCommerceSettingsPanel({
               <dt>{t("Shopping cart")}</dt>
               <dd>
                 <Badge>
-                  {t(view.observed.is_cart_enabled ? "Enabled" : "Disabled")}
+                  {t(observation.is_cart_enabled ? "Enabled" : "Disabled")}
                 </Badge>{" "}
                 <Button
                   type="button"
@@ -201,7 +231,7 @@ export default function MetaCommerceSettingsPanel({
                   onClick={() => void run("read", "is_cart_enabled")}
                 >
                   {t(
-                    view.observed.is_cart_enabled
+                    observation.is_cart_enabled
                       ? "Disable cart in WhatsApp"
                       : "Enable cart in WhatsApp",
                   )}
@@ -212,7 +242,7 @@ export default function MetaCommerceSettingsPanel({
               <dt>{t("Catalog visibility")}</dt>
               <dd>
                 <Badge>
-                  {t(view.observed.is_catalog_visible ? "Visible" : "Hidden")}
+                  {t(observation.is_catalog_visible ? "Visible" : "Hidden")}
                 </Badge>{" "}
                 <Button
                   type="button"
@@ -220,7 +250,7 @@ export default function MetaCommerceSettingsPanel({
                   onClick={() => void run("read", "is_catalog_visible")}
                 >
                   {t(
-                    view.observed.is_catalog_visible
+                    observation.is_catalog_visible
                       ? "Hide catalog in WhatsApp"
                       : "Show catalog in WhatsApp",
                   )}
@@ -228,19 +258,19 @@ export default function MetaCommerceSettingsPanel({
               </dd>
             </div>
           </dl>
-          {view.observed_at !== undefined && (
+          {view?.observed_at !== undefined && (
             <p>{t("Meta last checked: {0}", { 0: date(view.observed_at) })}</p>
           )}
         </>
       )}
-      {view.update?.state === "accepted" && view.read_required && (
+      {view?.update?.state === "accepted" && view.read_required && (
         <MessageBar intent="info">
           {t(
             "Meta accepted the settings update. Read the settings to verify their current values.",
           )}
         </MessageBar>
       )}
-      {view.update?.state === "not_sent" && view.read_required && (
+      {view?.update?.state === "not_sent" && view.read_required && (
         <MessageBar intent="warning">
           {t(
             "The settings update was not executed. Read the current settings before another change.",
@@ -287,7 +317,7 @@ export default function MetaCommerceSettingsPanel({
           )}
         </p>
       )}
-      {view.update && (
+      {view?.update && (
         <TechnicalDetails
           id={view.update.operation_id}
           label={t("Operation ID")}

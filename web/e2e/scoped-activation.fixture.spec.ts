@@ -464,7 +464,10 @@ test("Meta commerce requires confirmed catalog reads and exposes scoped requests
     unknownSettingsWrite = false;
   let cartEnabled = false,
     catalogVisible = true;
-  let settings: MetaCommerceSettingsView = { revision: 0 };
+  let settings: MetaCommerceSettingsView = {
+    revision: 0,
+    context: { phone_number_id: "789", provider_revision: 1 },
+  };
   const commerceCalls: string[] = [];
   let checkout: CommerceCheckoutView | undefined;
   let stockUpdate: MetaStockUpdate | undefined,
@@ -558,7 +561,43 @@ test("Meta commerce requires confirmed catalog reads and exposes scoped requests
         availability_configured: true,
         settings_configured: true,
         settings_write_configured: true,
+        settings_context: settings.context,
         settings,
+        settings_history: {
+          items: [
+            {
+              operation_id: "9".repeat(32),
+              phone_number_id: "987654321",
+              provider_revision: 1,
+              actor_id: "owned-developer",
+              created_at: 1700000000,
+              state: "accepted",
+              command: {
+                context: { phone_number_id: "987654321", provider_revision: 1 },
+                request_id: "9".repeat(32),
+                expected_revision: 1,
+                is_cart_enabled: true,
+                confirmProviderCalls: true,
+              },
+            },
+          ],
+          total: 1,
+        },
+        settings_observations: {
+          items: [
+            {
+              phone_number_id: "987654321",
+              provider_revision: 1,
+              revision: 1,
+              observed_revision: 1,
+              observed: { is_cart_enabled: true, is_catalog_visible: false },
+              observed_at: 1700000000,
+              read_required: false,
+              update: null,
+            },
+          ],
+          total: 1,
+        },
       };
     else if (path.endsWith("/commerce/settings/read")) {
       expect(route.request().method()).toBe("POST");
@@ -581,10 +620,16 @@ test("Meta commerce requires confirmed catalog reads and exposes scoped requests
       const input = route.request().postDataJSON();
       expect(input.confirmProviderCalls).toBe(true);
       expect(input.expected_revision).toBe(settings.revision);
+      expect(input.context).toEqual(settings.context);
       expect(input.request_id).toMatch(/^[a-f0-9]{32}$/);
+      expect(
+        ["is_cart_enabled", "is_catalog_visible"].filter((key) => key in input),
+      ).toHaveLength(1);
       settingsWrites++;
-      cartEnabled = input.is_cart_enabled;
-      catalogVisible = input.is_catalog_visible;
+      if (typeof input.is_cart_enabled === "boolean")
+        cartEnabled = input.is_cart_enabled;
+      if (typeof input.is_catalog_visible === "boolean")
+        catalogVisible = input.is_catalog_visible;
       settings = {
         ...settings,
         revision: settings.revision + 2,
@@ -909,6 +954,18 @@ test("Meta commerce requires confirmed catalog reads and exposes scoped requests
   ).toBeDisabled();
   expect(settingsWrites).toBe(2);
   expect(settingsReads).toBe(3);
+  await panel
+    .locator("summary")
+    .filter({ hasText: /^Settings change history$/ })
+    .click();
+  await panel
+    .locator("summary")
+    .filter({ hasText: /^Saved phone observations$/ })
+    .click();
+  await expect(panel.getByText("Unchanged", { exact: true })).toBeVisible();
+  await expect(
+    panel.getByText("Saved observation", { exact: true }),
+  ).toBeVisible();
   if (info.project.name === "mobile") {
     await page
       .getByRole("button", {
@@ -933,6 +990,9 @@ test("Meta commerce requires confirmed catalog reads and exposes scoped requests
     ).toBeDisabled();
     await expect(
       frenchSettings.getByText(/aucune reprise automatique n’est disponible/),
+    ).toBeVisible();
+    await expect(
+      page.getByText("Observation sauvegardée", { exact: true }),
     ).toBeVisible();
     await expect(page.getByText("Synthetic shopper note")).toBeVisible();
     await expect(
