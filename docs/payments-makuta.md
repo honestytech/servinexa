@@ -295,6 +295,10 @@ status recovery. Complete callbacks for an established transaction instead updat
 the native UAT payment directly. A callback arriving before the creation reply is
 retained in the bounded encrypted inbox and consumed when that reply establishes
 the matching transaction ID, without a discovery GET.
+Unsigned callback outcomes expose their provenance separately from authenticated
+provider verification; Studio labels their timestamp as callback receipt rather
+than independent verification. Pending callbacks preserve any in-flight status
+read and can resume bounded recovery after polling pauses.
 If the create response was lost, a matching callback `thirdPartyReference`
 associates the candidate without marking it paid. If the callback contains only
 `txnId`, a bounded encrypted inbox first retrieves the server-generated

@@ -2217,6 +2217,7 @@ function PaymentRecord({
   const { language, date } = useLocale();
   const fr = language === "fr";
   const text = (en: string, french: string) => (fr ? french : en);
+  const unsignedCallbackResult = payment.result_source === "unsigned_callback";
   const state = {
     unknown: text(
       "Unknown — awaiting automatic confirmation",
@@ -2260,15 +2261,20 @@ function PaymentRecord({
                 "Not sent: no callback is expected for this attempt.",
                 "Non envoyé : aucune notification n’est attendue pour cette tentative.",
               )
-            : payment.callback_received
+            : unsignedCallbackResult
               ? text(
-                  "Unverified callback hint received. This flag does not establish its sender; MAKUTA delivery requires provider-side evidence. The payment result is established by independent provider verification.",
-                  "Signal de notification non vérifié reçu. Cet indicateur ne prouve pas son origine ; la livraison par MAKUTA nécessite une preuve côté prestataire. Le résultat du paiement est établi par une vérification indépendante auprès du prestataire.",
+                  "Payment result recorded from an unsigned callback. It has not been independently verified with the provider; the callback does not establish its sender or prove MAKUTA delivery.",
+                  "Résultat du paiement enregistré à partir d’une notification non signée. Il n’a pas été vérifié indépendamment auprès du prestataire ; la notification ne prouve ni son origine ni sa livraison par MAKUTA.",
                 )
-              : text(
-                  "No callback hint recorded yet. This does not override the independently verified payment status.",
-                  "Aucun signal de notification enregistré pour le moment. Cela ne modifie pas le statut du paiement vérifié indépendamment.",
-                )}
+              : payment.callback_received
+                ? text(
+                    "Unverified callback hint received. This flag does not establish its sender; MAKUTA delivery requires provider-side evidence. The payment result is established by independent provider verification.",
+                    "Signal de notification non vérifié reçu. Cet indicateur ne prouve pas son origine ; la livraison par MAKUTA nécessite une preuve côté prestataire. Le résultat du paiement est établi par une vérification indépendante auprès du prestataire.",
+                  )
+                : text(
+                    "No callback hint recorded yet. This does not override the independently verified payment status.",
+                    "Aucun signal de notification enregistré pour le moment. Cela ne modifie pas le statut du paiement vérifié indépendamment.",
+                  )}
         </p>
       )}
       <p>
@@ -2281,7 +2287,12 @@ function PaymentRecord({
       <p className={styles.muted}>
         {text("Created: ", "Créé le : ")}
         {date(payment.created_at)} ·{" "}
-        {text("Last verified: ", "Dernière vérification : ")}
+        {unsignedCallbackResult
+          ? text(
+              "Callback result received: ",
+              "Résultat de notification reçu le : ",
+            )
+          : text("Last verified: ", "Dernière vérification : ")}
         {date(payment.checked_at)}
       </p>
       {(payment.state === "unknown" || payment.state === "pending") && (

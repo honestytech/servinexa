@@ -56,7 +56,14 @@ string of at most 128 characters. `currency` is a three-letter uppercase code.
 that currency's minor units. No floating-point money conversion is performed.
 
 The payment's recipient/merchant binding is frozen when the request is first
-accepted. Enabling delivery later never backfills earlier pending/terminal
+accepted, including a protected fingerprint of the actual bearer credential.
+Receipt credentials cannot reuse any configured native/merchant provider
+credential file. Rotating a recipient secret in place pauses old deliveries
+rather than silently changing their authority. New payments fingerprint the
+current credential at acceptance, not a stale startup copy. Planned rotations
+must bump `credential_revision` and restart the API; retain the old binding's
+reconciliation plan rather than redirecting its outstanding receipts.
+Enabling delivery later never backfills earlier pending/terminal
 payments. Changing a destination, credential revision or merchant binding cannot
 redirect an existing delivery; it waits for its original configuration.
 
@@ -123,10 +130,14 @@ wallet, reason or raw MAKUTA message is forwarded.
 
 Only a fresh pending intent may POST. A timeout, malformed/mismatched response or
 interrupted sender lease switches permanently to authenticated GET lookup.
+Transport failures proven to precede request creation keep an intent pending,
+so fixing local configuration/instrumentation can permit its first POST.
 Even HTTP 404 during recovery does not trigger automatic POST redispatch.
 Missing or conflicting records stay uncertain for operator reconciliation.
 An acknowledgment must match every original request field; a valid
 `needs_review` record is delivered but must not be described as applied.
+Destinations receive round-robin capacity so one recipient's retry backlog cannot
+starve another application.
 
 The optional additive receipt schema and protected destination require separate
 provisioning/configuration and deployment approval. See

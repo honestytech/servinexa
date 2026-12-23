@@ -11,7 +11,11 @@ import { paymentId, paymentOpaque } from "../application/payments.js";
 import type { MakutaCallback } from "../application/payments.js";
 
 export interface PaymentCallbacks {
-  complete?: (result: MakutaCallback, source: string) => Promise<void>;
+  complete?: (
+    result: MakutaCallback,
+    source: string,
+    reference?: string,
+  ) => Promise<void>;
   proxy_addresses?: readonly string[];
   ip_filter?: {
     addresses: readonly string[];
@@ -181,7 +185,8 @@ export function registerPaymentPublicRoutes(
     ) {
       if (
         callbacks.complete &&
-        (body.status !== undefined || body.scope !== undefined)
+        body.status !== undefined &&
+        body.scope !== undefined
       ) {
         if (
           body.scope !== "ctob" ||
@@ -201,6 +206,9 @@ export function registerPaymentPublicRoutes(
               : { callbackReference: body.callbackReference as string }),
           },
           source,
+          paymentId(body.thirdPartyReference)
+            ? body.thirdPartyReference
+            : undefined,
         );
       } else {
         await callbacks.record(

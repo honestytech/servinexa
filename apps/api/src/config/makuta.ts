@@ -256,6 +256,15 @@ export function makutaConfiguration(source: unknown): MakutaConfiguration {
     });
   }
   const ids = new Set<string>();
+  const providerCredentials = new Set(
+    account ? [account.client_secret_file, account.private_key_file] : [],
+  );
+  for (const connection of config.connections)
+    if (
+      connection?.mode === "merchant_api" &&
+      typeof connection.bearer_secret_file === "string"
+    )
+      providerCredentials.add(connection.bearer_secret_file);
   const keys = [
     "id",
     "name",
@@ -334,6 +343,7 @@ export function makutaConfiguration(source: unknown): MakutaConfiguration {
         !paymentOpaque(receipt.credential_revision) ||
         typeof receipt.bearer_secret_file !== "string" ||
         !isAbsolute(receipt.bearer_secret_file) ||
+        providerCredentials.has(receipt.bearer_secret_file) ||
         typeof receipt.endpoint !== "string" ||
         receipt.endpoint.length > 2048
       )

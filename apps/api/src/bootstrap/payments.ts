@@ -13,7 +13,10 @@ import { MerchantPaymentProvider } from "../infrastructure/merchant-payment-prov
 import { PostgresPayments } from "../infrastructure/payment-store.js";
 import type { PaymentCallbacks } from "../http/payments.js";
 import { PaymentAutomation } from "../application/payment-automation.js";
-import { PostgresPaymentReceipts } from "../infrastructure/payment-receipts.js";
+import {
+  paymentReceiptBinding,
+  PostgresPaymentReceipts,
+} from "../infrastructure/payment-receipts.js";
 import { verifyPaymentReceiptSchema } from "../infrastructure/payment-receipt-schema.js";
 
 export function createPayments(
@@ -32,8 +35,10 @@ export function createPayments(
       return {
         ...(connection.receipt
           ? {
+              receiptBinding: () =>
+                paymentReceiptBinding(key, connection.receipt!),
               receipt: {
-                destination: digest(connection.receipt),
+                destination: paymentReceiptBinding(key, connection.receipt),
                 provider: connection.receipt.provider,
                 account_reference: connection.receipt.account_reference,
               },
@@ -100,8 +105,8 @@ export function createPayments(
   let receiptTurn = false;
   const callbacks: PaymentCallbacks | undefined = configuration.makuta_account
     ? {
-        complete: (result, source) =>
-          store.callback(result.txnId, routes, undefined, source, result),
+        complete: (result, source, reference) =>
+          store.callback(result.txnId, routes, reference, source, result),
         proxy_addresses: [...(configuration.callback_proxy_addresses ?? [])],
         ...(configuration.callback_ip_filtering === true
           ? {

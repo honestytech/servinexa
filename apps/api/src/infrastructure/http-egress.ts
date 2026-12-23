@@ -367,6 +367,7 @@ export class PinnedTransport {
     fixtureCertificate?: string,
     bodyStatuses: readonly number[] = [200, 201, 203, 204, 205, 206],
     onResponse?: (metadata: HttpResponseMetadata) => void,
+    onDispatch?: () => void,
   ): Promise<HttpReply> {
     assertPrivateTransport();
     policy.approve(prepared.url);
@@ -525,6 +526,11 @@ export class PinnedTransport {
         request.once("error", () =>
           rejectResponse(rejected("ApplicationCallFailed")),
         );
+        try {
+          onDispatch?.();
+        } catch {
+          // Observation cannot change a transport outcome.
+        }
         request.end(prepared.body);
       });
     } finally {

@@ -380,11 +380,19 @@ export class PostgresPayments implements PaymentStore {
             "payment.create.retry_requested",
           );
         }
+        const ownerReceipt = scope.route.receipt
+          ? structuredClone(scope.route.receipt)
+          : undefined;
+        if (ownerReceipt && scope.route.receiptBinding) {
+          try {
+            ownerReceipt.destination = scope.route.receiptBinding();
+          } catch {
+            throw new ControlRejected(503, "PAYMENT_NOT_DISPATCHED");
+          }
+        }
         const record: PaymentRecord = {
           input,
-          ...(scope.route.receipt
-            ? { owner_receipt: structuredClone(scope.route.receipt) }
-            : {}),
+          ...(ownerReceipt ? { owner_receipt: ownerReceipt } : {}),
           view: {
             id,
             request_id: input.request_id,
@@ -559,7 +567,7 @@ export class PostgresPayments implements PaymentStore {
         ]);
         const job = (
           await client.query(
-            "SELECT payload FROM servinexa_payment_callback_jobs WHERE binding=$1 AND id_hash=$2 FOR UPDATE",
+            "SELECT payload FROM servinexa_payment_callback_jobs WHERE binding=$1 AND id_hash=$2 FOR UPDATE SKIP LOCKED",
             [binding, hash],
           )
         ).rows[0];
@@ -715,6 +723,11 @@ export class PostgresPayments implements PaymentStore {
           throw new ControlRejected(409, "PAYMENT_TRANSACTION_CONFLICT");
         record.view.provider_transaction_id = result.id;
         record.view.checked_at = this.clock();
+        if (
+          record.callback_result &&
+          record.callback_result.txnId !== result.id
+        )
+          delete record.callback_result;
         if (record.view.state !== "paid") {
           if (record.view.state !== "failed" || result.state !== "pending")
             record.view.state = result.state;
@@ -727,7 +740,8 @@ export class PostgresPayments implements PaymentStore {
           scope.route.callback_driven &&
           record.view.state === "pending" &&
           result.state === "pending" &&
-          record.callback_result?.txnId === result.id
+          record.callback_result?.txnId === result.id &&
+          (await this.automaticAuthority(client, scope))
         ) {
           record.view.state =
             record.callback_result.status === "TS"
@@ -769,11 +783,17 @@ export class PostgresPayments implements PaymentStore {
         result !== null &&
         previousState !== record.view.state &&
         ["paid", "failed"].includes(record.view.state);
-      if (completed)
+      if (completed) {
         record.completion_source =
           result.state === "pending"
             ? "unsigned_callback"
             : "provider_verification";
+        record.view.result_source = record.completion_source;
+      }
+      if (result && result.state === record.view.state) {
+        record.completion_source = "provider_verification";
+        record.view.result_source = "provider_verification";
+      }
       await this.save(client, scope, record);
       if (completed) await this.completed?.(client, scope, record);
       await client.query(
@@ -906,6 +926,7 @@ export class PostgresPayments implements PaymentStore {
         providerId &&
         providerId === record.view.provider_transaction_id &&
         record.callback_result &&
+        record.callback_result.txnId === providerId &&
         record.callback_result.status !== "TP"
       ) {
         await this.recordCallback(
@@ -1142,7 +1163,7 @@ export class PostgresPayments implements PaymentStore {
     if (reference !== undefined && reference !== row.id) return;
     const scope = { route, application_id: route.application_id };
     const active = await this.automaticAuthority(client, scope);
-    if (!active && requireAuthority)
+    if (!active && requireAuthority && result)
       throw new ControlRejected(503, "PAYMENT_CALLBACK_BUSY");
     const record = this.record(scope, row);
     if (
@@ -1151,13 +1172,20 @@ export class PostgresPayments implements PaymentStore {
     )
       return;
     if (result && route.callback_driven) {
+      if (result.txnId !== providerId) return;
       if (
         result.status === "TP" &&
         record.callback_result?.status === "TP" &&
-        row.callback_received
+        record.callback_result.txnId === providerId &&
+        row.callback_received &&
+        (row.auto_check_at !== null || row.check_claim !== null)
       )
         return;
-      if (!record.callback_result || record.callback_result.status === "TP")
+      if (
+        !record.callback_result ||
+        record.callback_result.txnId !== providerId ||
+        record.callback_result.status === "TP"
+      )
         record.callback_result = result;
       if (active && record.view.provider_transaction_id === providerId) {
         record.view.callback_received = true;
@@ -1169,7 +1197,7 @@ export class PostgresPayments implements PaymentStore {
           );
           return;
         }
-        if (!["paid", "failed"].includes(record.view.state)) {
+        if (record.callback_result.status !== "TP") {
           const accepted = record.callback_result;
           record.view.state =
             accepted.status === "TS"
@@ -1182,6 +1210,7 @@ export class PostgresPayments implements PaymentStore {
           if (record.view.state !== "pending") {
             record.view.checkout_url = null;
             record.completion_source = "unsigned_callback";
+            record.view.result_source = "unsigned_callback";
           }
           await this.save(client, scope, record);
           await client.query(
@@ -1211,8 +1240,23 @@ export class PostgresPayments implements PaymentStore {
             row.id,
             "payment.callback." + record.view.state,
           );
+          return;
         }
-        return;
+        if (row.auto_check_at !== null || row.check_claim !== null) {
+          await this.save(client, scope, record);
+          await client.query(
+            "UPDATE servinexa_payments SET callback_received=true WHERE tenant_id=$1 AND application_id=$2 AND id=$3",
+            [...this.keys(scope), row.id],
+          );
+          if (!row.callback_received)
+            await this.audit(
+              client,
+              scope,
+              row.id,
+              "payment.callback.received",
+            );
+          return;
+        }
       }
     }
     const pending = ["pending", "unknown"].includes(record.view.state);

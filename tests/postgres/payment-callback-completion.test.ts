@@ -1,5 +1,6 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { channel } from "node:diagnostics_channel";
 import {
   afterAll,
   beforeAll,
@@ -11,7 +12,6 @@ import {
 } from "vitest";
 import type { Pool } from "pg";
 import {
-  digest,
   MAKUTA_UAT_CALLBACK_PATH,
   type ControlIdentity,
   type CreatePayment,
@@ -31,7 +31,11 @@ import type {
 } from "../../apps/api/src/application/payments.js";
 import { PostgresPayments } from "../../apps/api/src/infrastructure/payment-store.js";
 import { PaymentProtection } from "../../apps/api/src/infrastructure/payment-protection.js";
-import { PostgresPaymentReceipts } from "../../apps/api/src/infrastructure/payment-receipts.js";
+import {
+  paymentReceiptBinding,
+  PostgresPaymentReceipts,
+} from "../../apps/api/src/infrastructure/payment-receipts.js";
+import type { PinnedTransport } from "../../apps/api/src/infrastructure/http-egress.js";
 import { provisionPaymentSchema } from "../../apps/api/src/infrastructure/payment-schema.js";
 import { provisionPaymentReceiptSchema } from "../../apps/api/src/infrastructure/payment-receipt-schema.js";
 import {
@@ -92,6 +96,13 @@ describe("callback-driven UAT payment completion and owner receipts", () => {
     service: PaymentService,
     receipts: PostgresPaymentReceipts;
   const outbound = vi.fn();
+  const secret = () => "synthetic-owner-only-secret";
+  const transport: Pick<PinnedTransport, "request"> = {
+    request(...args) {
+      args[7]?.();
+      return outbound(...args);
+    },
+  };
   const callback = (status: MakutaCallback["status"]): MakutaCallback => ({
     txnId: "synthetic-provider-id",
     scope: "ctob",
@@ -104,8 +115,8 @@ describe("callback-driven UAT payment completion and owner receipts", () => {
       key,
       () => now,
       [{ route, destination }],
-      { request: outbound },
-      () => "synthetic-owner-only-secret",
+      transport,
+      secret,
     );
   const complete = (result: MakutaCallback) =>
     store.callback(result.txnId, [route], undefined, "1.1.1.1", result);
@@ -188,7 +199,7 @@ describe("callback-driven UAT payment completion and owner receipts", () => {
     };
     route = {
       receipt: {
-        destination: digest(destination),
+        destination: paymentReceiptBinding(key, destination, secret),
         provider: destination.provider,
         account_reference: destination.account_reference,
       },
@@ -368,7 +379,7 @@ describe("callback-driven UAT payment completion and owner receipts", () => {
       account_reference: "different-merchant",
     };
     route.receipt = {
-      destination: digest(changedDestination),
+      destination: paymentReceiptBinding(key, changedDestination, secret),
       provider: changedDestination.provider,
       account_reference: changedDestination.account_reference,
     };
@@ -819,6 +830,459 @@ describe("callback-driven UAT payment completion and owner receipts", () => {
       (await pool.query("SELECT count(*) n FROM servinexa_payment_receipts"))
         .rows[0].n,
     ).toBe("0");
+  });
+  it("retains a pending callback without superseding an in-flight authenticated verification", async () => {
+    const pending = await service.create(
+      actor,
+      application,
+      connection,
+      input(),
+    );
+    vi.mocked(provider.verify).mockImplementationOnce(
+      async (_id, _input, _reference, authorize) => {
+        await authorize();
+        await complete(callback("TP"));
+        return {
+          id: "synthetic-provider-id",
+          state: "paid",
+          checkout_url: null,
+        };
+      },
+    );
+    expect(
+      await service.verify(actor, application, connection, pending.id, {
+        request_id: id(),
+        confirmProviderCalls: true,
+      }),
+    ).toMatchObject({ state: "paid", result_source: "provider_verification" });
+  });
+  it("restarts bounded recovery when a repeated pending callback arrives after polling paused", async () => {
+    await service.create(actor, application, connection, input());
+    await complete(callback("TP"));
+    await pool.query(
+      "UPDATE servinexa_payments SET auto_check_at=NULL,auto_failures=10,auto_poll_count=24",
+    );
+    now += 301;
+    await complete(callback("TP"));
+    vi.mocked(provider.verify).mockResolvedValueOnce({
+      id: "synthetic-provider-id",
+      state: "paid",
+      checkout_url: null,
+    });
+    expect(
+      await new PaymentAutomation(store, [route], () => now).runOnce(),
+    ).toBe(true);
+    expect((await page()).state).toBe("paid");
+  });
+  it.each(["archived", "expired"])(
+    "durably retains legacy hints while authority is %s",
+    async (inactive) => {
+      await service.create(actor, application, connection, input());
+      if (inactive === "archived")
+        await pool.query("UPDATE studio_applications SET document=$1", [
+          JSON.stringify({
+            id: application,
+            tenant_id: "owned",
+            environment: "sandbox",
+            status: "archived",
+          }),
+        ]);
+      else now = route.view.expires_at;
+      await store.callback(
+        "synthetic-provider-id",
+        [route],
+        undefined,
+        "1.1.1.1",
+      );
+      expect(
+        (
+          await pool.query(
+            "SELECT callback_received,state FROM servinexa_payments",
+          )
+        ).rows[0],
+      ).toMatchObject({ callback_received: true, state: "pending" });
+    },
+  );
+  it("defers a cached terminal callback if authority changes during a recovery read", async () => {
+    vi.mocked(provider.create).mockRejectedValueOnce(
+      new Error("Synthetic lost create response"),
+    );
+    const pending = await service.create(
+      actor,
+      application,
+      connection,
+      input(),
+    );
+    await store.callback(
+      "synthetic-provider-id",
+      [route],
+      pending.provider_reference,
+      "1.1.1.1",
+      callback("TS"),
+    );
+    vi.mocked(provider.verify).mockImplementationOnce(
+      async (_id, _input, _reference, authorize) => {
+        await authorize();
+        await pool.query("UPDATE studio_applications SET document=$1", [
+          JSON.stringify({
+            id: application,
+            tenant_id: "owned",
+            environment: "sandbox",
+            status: "archived",
+          }),
+        ]);
+        return {
+          id: "synthetic-provider-id",
+          state: "pending",
+          checkout_url: null,
+        };
+      },
+    );
+    await new PaymentAutomation(store, [route], () => now).runOnce();
+    expect(
+      (await pool.query("SELECT state FROM servinexa_payments")).rows[0].state,
+    ).toBe("pending");
+    expect(
+      (await pool.query("SELECT count(*) n FROM servinexa_payment_receipts"))
+        .rows[0].n,
+    ).toBe("0");
+    await pool.query("UPDATE studio_applications SET document=$1", [
+      JSON.stringify({
+        id: application,
+        tenant_id: "owned",
+        environment: "sandbox",
+        status: "active",
+      }),
+    ]);
+    now += 301;
+    await new PaymentAutomation(store, [route], () => now).runOnce();
+    expect((await page()).state).toBe("paid");
+    expect(provider.verify).toHaveBeenCalledOnce();
+  });
+  it("never applies a retained candidate's result to a different validated transaction", async () => {
+    vi.mocked(provider.create).mockRejectedValueOnce(
+      new Error("Synthetic lost create response"),
+    );
+    const pending = await service.create(
+      actor,
+      application,
+      connection,
+      input(),
+    );
+    await store.callback(
+      "synthetic-provider-id",
+      [route],
+      pending.provider_reference,
+      "1.1.1.1",
+      callback("TS"),
+    );
+    vi.mocked(provider.verify).mockResolvedValue({
+      id: "different-provider-id",
+      state: "pending",
+      checkout_url: null,
+    });
+    expect(
+      await service.verify(actor, application, connection, pending.id, {
+        request_id: id(),
+        confirmProviderCalls: true,
+        provider_transaction_id: "different-provider-id",
+      }),
+    ).toMatchObject({
+      state: "pending",
+      provider_transaction_id: "different-provider-id",
+    });
+    now += 301;
+    await new PaymentAutomation(store, [route], () => now).runOnce();
+    expect((await page()).state).toBe("pending");
+    expect(provider.verify).toHaveBeenCalledTimes(2);
+    expect(
+      (await pool.query("SELECT count(*) n FROM servinexa_payment_receipts"))
+        .rows[0].n,
+    ).toBe("0");
+    await complete({ ...callback("TF"), txnId: "different-provider-id" });
+    expect((await page()).state).toBe("failed");
+  });
+  it("replaces a cached result when a different unverified transaction is associated", async () => {
+    vi.mocked(provider.create).mockRejectedValueOnce(
+      new Error("Synthetic lost create response"),
+    );
+    const pending = await service.create(
+      actor,
+      application,
+      connection,
+      input(),
+    );
+    await store.callback(
+      "synthetic-provider-id",
+      [route],
+      pending.provider_reference,
+      "1.1.1.1",
+      callback("TS"),
+    );
+    await store.callback(
+      "different-provider-id",
+      [route],
+      pending.provider_reference,
+      "1.1.1.1",
+      { ...callback("TF"), txnId: "different-provider-id" },
+    );
+    vi.mocked(provider.verify).mockResolvedValueOnce({
+      id: "different-provider-id",
+      state: "pending",
+      checkout_url: null,
+    });
+    await new PaymentAutomation(store, [route], () => now).runOnce();
+    expect((await page()).state).toBe("failed");
+    expect(
+      (await pool.query("SELECT count(*) n FROM servinexa_payment_receipts"))
+        .rows[0].n,
+    ).toBe("0");
+  });
+  it("preserves the create response when a lookup worker already holds the early inbox row", async () => {
+    const locked = await pool.connect();
+    try {
+      vi.mocked(provider.create).mockImplementationOnce(
+        async (_prepared, _input, _reference, authorize) => {
+          await authorize();
+          await complete(callback("TS"));
+          await locked.query("BEGIN");
+          await locked.query(
+            "SELECT * FROM servinexa_payment_callback_jobs FOR UPDATE",
+          );
+          return {
+            id: "synthetic-provider-id",
+            state: "pending",
+            checkout_url: null,
+          };
+        },
+      );
+      const pending = await service.create(
+        actor,
+        application,
+        connection,
+        input(),
+      );
+      expect(pending).toMatchObject({
+        state: "pending",
+        provider_transaction_id: "synthetic-provider-id",
+      });
+      await locked.query("COMMIT");
+      vi.mocked(provider.lookupReference!).mockResolvedValueOnce(
+        pending.provider_reference,
+      );
+      await new PaymentAutomation(store, [route], () => now).runOnce();
+      expect((await page()).state).toBe("paid");
+      expect(provider.verify).not.toHaveBeenCalled();
+    } finally {
+      await locked.query("ROLLBACK");
+      locked.release();
+    }
+  });
+  it("pauses frozen receipts when their actual bearer credential changes in place", async () => {
+    await service.create(actor, application, connection, input());
+    await complete(callback("TS"));
+    let credential = "different-owner-secret";
+    const worker = new PostgresPaymentReceipts(
+      pool,
+      key,
+      () => now,
+      [{ route, destination }],
+      transport,
+      () => credential,
+    );
+    expect(await worker.runOnce()).toBe(false);
+    expect(outbound).not.toHaveBeenCalled();
+    credential = secret();
+    outbound.mockImplementationOnce(async (_policy, outgoing) => ({
+      status: 200,
+      headers: { "content-type": "application/json" },
+      payload: Buffer.from(
+        JSON.stringify(
+          acknowledgment(
+            JSON.parse(Buffer.from(outgoing.body).toString()) as PaymentReceipt,
+          ),
+        ),
+      ),
+    }));
+    expect(await worker.runOnce()).toBe(true);
+    expect(outbound.mock.calls[0]![1].headers.authorization).toBe(
+      "Bearer " + secret(),
+    );
+  });
+  it("keeps a proven pre-dispatch failure pending so a repaired sender can POST once", async () => {
+    await service.create(actor, application, connection, input());
+    await complete(callback("TS"));
+    const worker = new PostgresPaymentReceipts(
+      pool,
+      key,
+      () => now,
+      [{ route, destination }],
+      undefined,
+      secret,
+    );
+    const instrument = channel("http.client.request.created");
+    const subscriber = () => {};
+    instrument.subscribe(subscriber);
+    try {
+      expect(await worker.runOnce()).toBe(true);
+    } finally {
+      instrument.unsubscribe(subscriber);
+    }
+    expect(
+      (await pool.query("SELECT state FROM servinexa_payment_receipts")).rows[0]
+        .state,
+    ).toBe("pending");
+    now += 20;
+    outbound.mockImplementationOnce(async (_policy, outgoing) => ({
+      status: 200,
+      headers: { "content-type": "application/json" },
+      payload: Buffer.from(
+        JSON.stringify(
+          acknowledgment(
+            JSON.parse(Buffer.from(outgoing.body).toString()) as PaymentReceipt,
+          ),
+        ),
+      ),
+    }));
+    expect(await receipts.runOnce()).toBe(true);
+    expect(outbound.mock.calls.map((call) => call[1].method)).toEqual(["POST"]);
+  });
+  it("gives a later destination capacity even when an earlier recipient has overdue retries", async () => {
+    const laterDestination = {
+      ...destination,
+      endpoint: "https://later.example/api/v1/payments",
+    };
+    const later: RegisteredPaymentRoute = {
+      ...route,
+      binding: "f".repeat(64),
+      view: { ...route.view, id: "c".repeat(32) },
+      receipt: {
+        provider: destination.provider,
+        account_reference: destination.account_reference,
+        destination: paymentReceiptBinding(key, laterDestination, secret),
+      },
+    };
+    const both = new PaymentService(store, [route, later], () => now);
+    await both.create(actor, application, connection, input());
+    await complete(callback("TS"));
+    vi.mocked(provider.create).mockResolvedValueOnce({
+      id: "different-provider-id",
+      state: "pending",
+      checkout_url: null,
+    });
+    await both.create(actor, application, later.view.id, input());
+    await store.callback(
+      "different-provider-id",
+      [route, later],
+      undefined,
+      "1.1.1.1",
+      { ...callback("TS"), txnId: "different-provider-id" },
+    );
+    outbound.mockImplementation(async (_policy, outgoing) => {
+      if (new URL(outgoing.url).hostname === "owner.example")
+        throw new Error("Synthetic unreachable first owner");
+      return {
+        status: 200,
+        headers: { "content-type": "application/json" },
+        payload: Buffer.from(
+          JSON.stringify(
+            acknowledgment(
+              JSON.parse(
+                Buffer.from(outgoing.body).toString(),
+              ) as PaymentReceipt,
+            ),
+          ),
+        ),
+      };
+    });
+    const worker = new PostgresPaymentReceipts(
+      pool,
+      key,
+      () => now,
+      [
+        { route, destination },
+        { route: later, destination: laterDestination },
+      ],
+      transport,
+      secret,
+    );
+    await worker.runOnce();
+    await pool.query(
+      "UPDATE servinexa_payment_receipts SET next_attempt_at=$1 WHERE connection_id=$2",
+      [now, connection],
+    );
+    await worker.runOnce();
+    expect(
+      outbound.mock.calls.map((call) => new URL(call[1].url).hostname),
+    ).toEqual(["owner.example", "later.example"]);
+  });
+  it("sends no stale failure receipt when authenticated verification later establishes payment", async () => {
+    const pending = await service.create(
+      actor,
+      application,
+      connection,
+      input(),
+    );
+    await complete(callback("TF"));
+    expect(await receipts.runOnce()).toBe(false);
+    vi.mocked(provider.verify).mockResolvedValueOnce({
+      id: "synthetic-provider-id",
+      state: "paid",
+      checkout_url: null,
+    });
+    await service.verify(actor, application, connection, pending.id, {
+      request_id: id(),
+      confirmProviderCalls: true,
+    });
+    expect(
+      (await pool.query("SELECT payment_state FROM servinexa_payment_receipts"))
+        .rows,
+    ).toEqual([{ payment_state: "paid" }]);
+  });
+  it("binds new payments to the actual receipt credential at acceptance without releasing old intents", async () => {
+    let credential = secret();
+    route.receiptBinding = () =>
+      paymentReceiptBinding(key, destination, () => credential);
+    await service.create(actor, application, connection, input());
+    await complete(callback("TS"));
+    credential = "rotated-owner-secret";
+    vi.mocked(provider.create).mockResolvedValueOnce({
+      id: "different-provider-id",
+      state: "pending",
+      checkout_url: null,
+    });
+    const request = input();
+    await service.create(actor, application, connection, request);
+    await complete({ ...callback("TS"), txnId: "different-provider-id" });
+    const worker = new PostgresPaymentReceipts(
+      pool,
+      key,
+      () => now,
+      [{ route, destination }],
+      transport,
+      () => credential,
+    );
+    outbound.mockImplementationOnce(async (_policy, outgoing) => {
+      const receipt = JSON.parse(
+        Buffer.from(outgoing.body).toString(),
+      ) as PaymentReceipt;
+      expect(receipt.charge_id).toBe(request.business_reference);
+      expect(outgoing.headers.authorization).toBe("Bearer " + credential);
+      return {
+        status: 200,
+        headers: { "content-type": "application/json" },
+        payload: Buffer.from(JSON.stringify(acknowledgment(receipt))),
+      };
+    });
+    expect(await worker.runOnce()).toBe(true);
+    expect(await worker.runOnce()).toBe(false);
+    expect(
+      (
+        await pool.query(
+          "SELECT state FROM servinexa_payment_receipts ORDER BY state",
+        )
+      ).rows,
+    ).toEqual([{ state: "delivered" }, { state: "pending" }]);
   });
   it("retains an orphan callback result across authenticated reference discovery and scoped recovery", async () => {
     vi.mocked(provider.create).mockRejectedValueOnce(

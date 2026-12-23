@@ -224,6 +224,8 @@ describe("native payment approval-window composition", () => {
       { endpoint: "https://user:password@owner.example/payment-events" },
       { endpoint: "https://owner.example/payment-events?token=forbidden" },
       { bearer_secret_file: "relative-secret" },
+      { bearer_secret_file: config.makuta_account!.client_secret_file },
+      { bearer_secret_file: config.makuta_account!.private_key_file },
       { addresses: ["127.0.0.1"] },
       { provider: "bad provider" },
       { account_reference: "invalid/account" },
@@ -232,6 +234,20 @@ describe("native payment approval-window composition", () => {
       config.connections[0]!.receipt = { ...destination, ...change };
       expect(() => makutaConfiguration(config)).toThrow();
     }
+    config.connections[0]!.receipt = destination;
+    config.connections.push({
+      ...config.connections[0]!,
+      id: "c".repeat(32),
+      mode: "merchant_api",
+      endpoint: "https://merchant.example/payments",
+      addresses: ["8.8.8.8"],
+      bearer_secret_file: "/synthetic/other-provider-secret",
+    });
+    config.connections[0]!.receipt = {
+      ...destination,
+      bearer_secret_file: "/synthetic/other-provider-secret",
+    };
+    expect(() => makutaConfiguration(config)).toThrow();
   });
   beforeEach(() => {
     vi.resetAllMocks();

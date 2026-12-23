@@ -114,6 +114,112 @@ function deferred<T>() {
 }
 
 describe("customer UAT payments", () => {
+  it.each(
+    (
+      [undefined, "provider_verification", "unsigned_callback"] as const
+    ).flatMap((result_source) =>
+      ([true, false] as const).map((callback_received) => ({
+        result_source,
+        callback_received,
+      })),
+    ),
+  )(
+    "distinguishes $result_source results with callback receipt $callback_received in English and French",
+    async ({ result_source, callback_received }) => {
+      const { client, request } = fixture({
+        page: {
+          items: [
+            {
+              ...payment,
+              state: callback_received ? "paid" : "failed",
+              callback_received,
+              checked_at: 1_700_000_010,
+              ...(result_source ? { result_source } : {}),
+            },
+          ],
+          total: 1,
+          next_cursor: null,
+        },
+      });
+      render(
+        <>
+          <LanguageSwitcher />
+          <Payments client={client} appId="test-app" admin active />
+        </>,
+      );
+      const record = within(
+        await screen.findByRole("article", {
+          name: `UAT payment ${payment.business_reference}`,
+        }),
+      );
+      const unsigned = result_source === "unsigned_callback";
+      expect(
+        record.getByText(callback_received ? "Paid (UAT only)" : "Failed"),
+      ).toBeVisible();
+      expect(
+        record.getByRole("status", { name: "MAKUTA callback status" }),
+      ).toHaveTextContent(
+        unsigned
+          ? "Payment result recorded from an unsigned callback. It has not been independently verified with the provider"
+          : callback_received
+            ? "The payment result is established by independent provider verification."
+            : "This does not override the independently verified payment status.",
+      );
+      expect(
+        record.getByText(
+          unsigned ? /Callback result received:/ : /Last verified:/,
+        ),
+      ).toBeVisible();
+      if (unsigned) {
+        expect(record.queryByText(/Last verified:/)).toBeNull();
+        expect(
+          record.queryByText(
+            /established by independent provider verification/,
+          ),
+        ).toBeNull();
+        expect(
+          record.queryByText(/the independently verified payment status/),
+        ).toBeNull();
+      }
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: "Français — Passer l’interface en français",
+        }),
+      );
+      expect(
+        record.getByText(callback_received ? "Payé (UAT uniquement)" : "Échec"),
+      ).toBeVisible();
+      expect(
+        record.getByRole("status", {
+          name: "Statut de la notification MAKUTA",
+        }),
+      ).toHaveTextContent(
+        unsigned
+          ? "Résultat du paiement enregistré à partir d’une notification non signée. Il n’a pas été vérifié indépendamment auprès du prestataire"
+          : callback_received
+            ? "Le résultat du paiement est établi par une vérification indépendante auprès du prestataire."
+            : "Cela ne modifie pas le statut du paiement vérifié indépendamment.",
+      );
+      expect(
+        record.getByText(
+          unsigned
+            ? /Résultat de notification reçu le :/
+            : /Dernière vérification :/,
+        ),
+      ).toBeVisible();
+      if (unsigned) {
+        expect(record.queryByText(/Dernière vérification :/)).toBeNull();
+        expect(
+          record.queryByText(/établi par une vérification indépendante/),
+        ).toBeNull();
+        expect(
+          record.queryByText(/le statut du paiement vérifié indépendamment/),
+        ).toBeNull();
+      }
+      expect(posts(request)).toHaveLength(0);
+    },
+  );
+
   it("rejects special characters in native reasons without changing authored text or making a call", async () => {
     const { client, request } = fixture();
     render(<Payments client={client} appId="test-app" admin active />);

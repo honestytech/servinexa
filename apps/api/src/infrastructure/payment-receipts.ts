@@ -1,7 +1,6 @@
 import { randomBytes } from "node:crypto";
 import {
   canonicalJson,
-  digest,
   isPaymentReceiptReference,
   parseJson,
   type PaymentReceipt,
@@ -24,6 +23,26 @@ export interface PaymentReceiptRoute {
   destination: PaymentReceiptDestination;
 }
 const identifier = () => randomBytes(16).toString("hex");
+function receiptCredential(
+  destination: PaymentReceiptDestination,
+  resolveSecret: typeof protectedPaymentFile,
+) {
+  const secret = resolveSecret(destination.bearer_secret_file).trim();
+  if (!/^[A-Za-z0-9._~+/-]{1,4096}=*$(?![\s\S])/.test(secret))
+    throw new Error("Scoped receipt credential required");
+  return secret;
+}
+export function paymentReceiptBinding(
+  key: Uint8Array,
+  destination: PaymentReceiptDestination,
+  resolveSecret = protectedPaymentFile,
+) {
+  return new PaymentProtection(key).hash([
+    "payments.receipt.destination.v1",
+    destination,
+    receiptCredential(destination, resolveSecret),
+  ]);
+}
 interface ReceiptDelivery {
   receipt: PaymentReceipt;
   result_source: "unsigned_callback" | "provider_verification";
@@ -51,6 +70,7 @@ function acknowledges(
 
 export class PostgresPaymentReceipts {
   private readonly protection: PaymentProtection;
+  private cursor = 0;
   constructor(
     private readonly pool: Pool,
     key: Uint8Array,
@@ -71,6 +91,8 @@ export class PostgresPaymentReceipts {
     application: string,
     connection: string,
     payment: string,
+    authority: string,
+    destination: string,
   ) {
     return [
       "payments.receipt.v1",
@@ -79,6 +101,8 @@ export class PostgresPaymentReceipts {
       application,
       connection,
       payment,
+      authority,
+      destination,
     ];
   }
 
@@ -125,6 +149,8 @@ export class PostgresPaymentReceipts {
             scope.application_id,
             record.view.connection_id,
             record.view.id,
+            scope.route.binding,
+            destination.destination,
           ),
           payload,
         ),
@@ -141,7 +167,9 @@ export class PostgresPaymentReceipts {
       await client.query(
         "SET LOCAL lock_timeout='3s'; SET LOCAL statement_timeout='5s'",
       );
-      for (const target of this.routes) {
+      for (let visited = 0; visited < this.routes.length; visited++) {
+        const target = this.routes[this.cursor++ % this.routes.length]!;
+        this.cursor %= this.routes.length;
         const { route } = target;
         const now = this.clock();
         if (
@@ -150,6 +178,17 @@ export class PostgresPaymentReceipts {
           now >= route.view.expires_at
         )
           continue;
+        let secret: string;
+        try {
+          secret = receiptCredential(target.destination, this.resolveSecret);
+        } catch {
+          continue;
+        }
+        const destinationBinding = this.protection.hash([
+          "payments.receipt.destination.v1",
+          target.destination,
+          secret,
+        ]);
         const { rows } = await client.query(
           `SELECT * FROM servinexa_payment_receipts
           WHERE tenant_id=$1 AND application_id=$2 AND connection_id=$3 AND authority=$4 AND destination=$5
@@ -160,7 +199,7 @@ export class PostgresPaymentReceipts {
             route.application_id,
             route.view.id,
             route.binding,
-            digest(target.destination),
+            destinationBinding,
             this.clock(),
           ],
         );
@@ -180,7 +219,7 @@ export class PostgresPaymentReceipts {
           lease_until=$3,attempts=least(attempts+1,100000) WHERE event_id=$1`,
           [row.event_id, lease, this.clock() + 30],
         );
-        claimed = { row, target, lease };
+        claimed = { row, target, lease, secret };
         break;
       }
       await client.query("COMMIT");
@@ -191,7 +230,7 @@ export class PostgresPaymentReceipts {
       client.release();
     }
     if (!claimed) return false;
-    const { row, target, lease } = claimed;
+    const { row, target, lease, secret } = claimed;
     const event = this.protection.open<ReceiptDelivery>(
       this.aad(
         row.event_id,
@@ -199,6 +238,8 @@ export class PostgresPaymentReceipts {
         row.application_id,
         row.connection_id,
         row.payment_id,
+        row.authority,
+        row.destination,
       ),
       row.payload,
     );
@@ -206,11 +247,6 @@ export class PostgresPaymentReceipts {
       row.state === "pending" ? "pending" : "uncertain";
     let attempted = false;
     try {
-      const secret = this.resolveSecret(
-        target.destination.bearer_secret_file,
-      ).trim();
-      if (!/^[A-Za-z0-9._~+/-]{1,4096}=*$(?![\s\S])/.test(secret))
-        throw new Error("Scoped receipt credential required");
       const endpoint = new URL(target.destination.endpoint);
       const post = row.state === "pending";
       if (!post) {
@@ -222,7 +258,6 @@ export class PostgresPaymentReceipts {
         ] as const)
           endpoint.searchParams.set(key, event.receipt[key]);
       }
-      attempted = true;
       const reply = await this.transport.request(
         new EgressPolicy({
           origin: endpoint.origin,
@@ -251,6 +286,10 @@ export class PostgresPaymentReceipts {
         AbortSignal.timeout(5000),
         undefined,
         [200],
+        undefined,
+        () => {
+          attempted = true;
+        },
       );
       if (
         reply.status === 200 &&

@@ -23,6 +23,7 @@ import {
 } from "./payments.js";
 
 export interface RegisteredPaymentRoute {
+  receiptBinding?: () => string;
   receipt?: Pick<PaymentReceipt, "provider" | "account_reference"> & {
     destination: string;
   };

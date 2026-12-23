@@ -77,6 +77,7 @@ export function isPaymentPhoneNumber(value: unknown): value is string {
 export type PaymentState =
   "unknown" | "not_sent" | "pending" | "paid" | "failed";
 export interface PaymentView extends PaymentAmount {
+  result_source?: "unsigned_callback" | "provider_verification";
   id: string;
   request_id?: string;
   mode: "servinexa_makuta" | "merchant_api";

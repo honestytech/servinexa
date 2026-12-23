@@ -43,6 +43,7 @@ it.each([
     const origin = "http://127.0.0.1:" + (server.address() as AddressInfo).port;
     try {
       const received: HttpResponseMetadata[] = [];
+      let dispatched = false;
       const error = await new PinnedTransport()
         .request(
           new EgressPolicy({
@@ -65,9 +66,13 @@ it.each([
             if (kind === "encoded")
               throw new Error("synthetic observer failure");
           },
+          () => {
+            dispatched = true;
+          },
         )
         .catch((cause: unknown) => cause);
       expect(error).toBeInstanceOf(HttpResponseRejected);
+      expect(dispatched).toBe(true);
       expect((error as HttpResponseRejected).response).toEqual({
         status: 200,
         headers: { "x-request-id": correlation },
