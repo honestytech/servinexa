@@ -108,8 +108,8 @@ export function createPayments(
   let receiptTurn = false;
   const callbacks: PaymentCallbacks | undefined = configuration.makuta_account
     ? {
-        complete: (result, source, reference) =>
-          store.callback(result.txnId, routes, reference, source, result),
+        complete: (result, source) =>
+          store.callback(result.txnId, routes, undefined, source, result),
         proxy_addresses: [...(configuration.callback_proxy_addresses ?? [])],
         ...(configuration.callback_ip_filtering === true
           ? {

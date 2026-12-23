@@ -64,10 +64,10 @@ describe("authenticated UAT payment HTTP composition", () => {
             scope: "ctob",
             status: "TS",
             txnId: "synthetic-txn",
+            message: "do-not-forward",
             callbackReference: "synthetic-callback",
           },
           remoteAddress,
-          undefined,
         );
       }
       for (const change of [
@@ -75,6 +75,10 @@ describe("authenticated UAT payment HTTP composition", () => {
         { status: "unknown" },
         { scope: "btoc" },
         { callbackReference: {} },
+        { callbackReference: null },
+        { callbackReference: "x".repeat(257) },
+        { message: {} },
+        { message: "x".repeat(1025) },
       ])
         expect(
           (
@@ -95,7 +99,7 @@ describe("authenticated UAT payment HTTP composition", () => {
       await app.close();
     }
   });
-  it("retains incomplete callbacks as hints and forwards references with complete results", async () => {
+  it("retains incomplete hints without treating a merchant reference as callback identity", async () => {
     const complete = vi.fn(async () => {});
     const record = vi.fn(async () => {});
     const app = createApp(control, {
@@ -138,7 +142,6 @@ describe("authenticated UAT payment HTTP composition", () => {
       expect(complete).toHaveBeenCalledExactlyOnceWith(
         { txnId: "synthetic-txn", scope: "ctob", status: "TS" },
         "8.8.8.8",
-        paymentId,
       );
     } finally {
       await app.close();

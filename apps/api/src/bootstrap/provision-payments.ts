@@ -9,7 +9,8 @@ try {
   const config = productionConfig(process.env);
   if (
     !config.makuta ||
-    process.env.SERVINEXA_MAKUTA_SCHEMA_APPROVED !== config.deployment
+    process.env.SERVINEXA_MAKUTA_SCHEMA_APPROVED !== config.deployment ||
+    process.env.SERVINEXA_MAKUTA_CALLBACK_SCHEMA_APPROVED !== config.deployment
   )
     throw new Error("Explicit payments UAT schema approval required");
   pool = new Pool({
@@ -25,7 +26,7 @@ try {
   await provisionPaymentSchema(
     pool,
     config.executionKey,
-    "payments-additive-uat-v2",
+    "payments-callback-contract-uat-v3",
   );
   if (
     config.makuta.connections.some((connection) => connection.receipt) ||

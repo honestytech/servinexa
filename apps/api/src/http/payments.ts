@@ -11,11 +11,7 @@ import { paymentId, paymentOpaque } from "../application/payments.js";
 import type { MakutaCallback } from "../application/payments.js";
 
 export interface PaymentCallbacks {
-  complete?: (
-    result: MakutaCallback,
-    source: string,
-    reference?: string,
-  ) => Promise<void>;
+  complete?: (result: MakutaCallback, source: string) => Promise<void>;
   proxy_addresses?: readonly string[];
   ip_filter?: {
     addresses: readonly string[];
@@ -142,8 +138,8 @@ export function registerPaymentPublicRoutes(
     const french = /^fr\b/i.test(request.headers["accept-language"] ?? "");
     const title = french ? "Paiement en cours" : "Payment processing";
     const message = french
-      ? "Ce retour du navigateur ne confirme pas le paiement. Le résultat est vérifié automatiquement auprès du prestataire. Revenez dans votre conversation pour consulter le statut."
-      : "This browser return does not confirm payment. The result is checked automatically with the payment provider. Return to your conversation for the status.";
+      ? "Ce retour du navigateur ne confirme pas le paiement. Le résultat est transmis par le prestataire. Revenez dans votre conversation pour consulter le statut."
+      : "This browser return does not confirm payment. The payment provider sends the result. Return to your conversation for the status.";
     return reply
       .type("text/html; charset=utf-8")
       .header("Cache-Control", "no-store")
@@ -192,8 +188,15 @@ export function registerPaymentPublicRoutes(
           body.scope !== "ctob" ||
           typeof body.status !== "string" ||
           !["TS", "TF", "TP"].includes(String(body.status)) ||
-          (body.callbackReference !== undefined &&
-            !paymentOpaque(body.callbackReference))
+          (["message", "callbackReference"] as const).some((field) => {
+            const value = body[field];
+            return (
+              value !== undefined &&
+              (typeof value !== "string" ||
+                !value.isWellFormed() ||
+                Buffer.byteLength(value) > (field === "message" ? 1024 : 256))
+            );
+          })
         )
           throw new ControlRejected(422, "PAYMENT_CALLBACK_INVALID");
         await callbacks.complete(
@@ -201,14 +204,14 @@ export function registerPaymentPublicRoutes(
             txnId: body.txnId,
             scope: "ctob",
             status: body.status as MakutaCallback["status"],
+            ...(body.message === undefined
+              ? {}
+              : { message: body.message as string }),
             ...(body.callbackReference === undefined
               ? {}
               : { callbackReference: body.callbackReference as string }),
           },
           source,
-          paymentId(body.thirdPartyReference)
-            ? body.thirdPartyReference
-            : undefined,
         );
       } else {
         await callbacks.record(

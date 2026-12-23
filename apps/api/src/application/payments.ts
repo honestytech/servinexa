@@ -133,6 +133,7 @@ export interface MakutaCallback {
   txnId: string;
   scope: "ctob";
   status: "TS" | "TF" | "TP";
+  message?: string;
   callbackReference?: string;
 }
 export type PaymentResponse = Partial<

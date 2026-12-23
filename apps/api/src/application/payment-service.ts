@@ -46,9 +46,14 @@ export interface PaymentRecord {
   owner_receipt?: NonNullable<RegisteredPaymentRoute["receipt"]>;
   input: CreatePayment;
   view: PaymentView;
-  automation?: { candidate_id?: string; poll_at?: number | null };
+  automation?: {
+    candidate_id?: string;
+    poll_at?: number | null;
+    callback_driven?: boolean;
+  };
   creation_response?: PaymentResponse;
   callback_result?: MakutaCallback;
+  callback_conflict?: boolean;
   completion_source?: "unsigned_callback" | "provider_verification";
   provider_diagnostics?: {
     creation?: PaymentProviderDiagnostic[];

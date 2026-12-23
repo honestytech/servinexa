@@ -28,6 +28,16 @@ const automationMigration = () =>
   );
 const automationDigest = () =>
   createHash("sha256").update(automationMigration()).digest("hex");
+const callbackMigration = () =>
+  readFileSync(
+    new URL(
+      "../../migrations/payments/0005_callback_retention.sql",
+      import.meta.url,
+    ),
+    "utf8",
+  );
+const callbackDigest = () =>
+  createHash("sha256").update(callbackMigration()).digest("hex");
 async function backfillLegacyMerchantRecovery(
   client: Pick<Pool, "query">,
   key: Uint8Array,
@@ -98,6 +108,22 @@ export async function verifyPaymentSchema(
   );
   if (marker.rows.length !== 1 || marker.rows[0].digest !== automationDigest())
     throw new ControlRejected(503, "PAYMENT_SCHEMA_NOT_APPROVED");
+  if (
+    !(
+      await pool.query(
+        "SELECT to_regclass('servinexa_payment_callback_retention_metadata') marker",
+      )
+    ).rows[0].marker
+  )
+    throw new ControlRejected(503, "PAYMENT_SCHEMA_NOT_APPROVED");
+  const callback = await pool.query(
+    "SELECT digest FROM servinexa_payment_callback_retention_metadata WHERE singleton=true",
+  );
+  if (
+    callback.rows.length !== 1 ||
+    callback.rows[0].digest !== callbackDigest()
+  )
+    throw new ControlRejected(503, "PAYMENT_SCHEMA_NOT_APPROVED");
   await pool.query(`SELECT p.payload,p.request_id,p.request_digest,p.business_hash,p.binding,p.provider_namespace,
     p.provider_id_hash,p.state,p.created_at,p.callback_received,p.check_count,p.check_claim,p.check_until,p.auto_check_at,p.callback_generation,
     p.auto_observed_generation,p.auto_poll_count,p.auto_failures
@@ -123,7 +149,7 @@ export async function provisionPaymentSchema(
   key: Uint8Array,
   approval: string,
 ) {
-  if (approval !== "payments-additive-uat-v2" || key.length !== 32)
+  if (approval !== "payments-callback-contract-uat-v3" || key.length !== 32)
     throw new Error("Explicit additive UAT payments schema approval required");
   const client = await pool.connect();
   try {
@@ -162,6 +188,19 @@ export async function provisionPaymentSchema(
       await client.query(
         "INSERT INTO servinexa_payment_automation_metadata VALUES(true,$1)",
         [automationDigest()],
+      );
+    }
+    if (
+      !(
+        await client.query(
+          "SELECT to_regclass('servinexa_payment_callback_retention_metadata') marker",
+        )
+      ).rows[0].marker
+    ) {
+      await client.query(callbackMigration());
+      await client.query(
+        "INSERT INTO servinexa_payment_callback_retention_metadata VALUES(true,$1)",
+        [callbackDigest()],
       );
     }
     await verifyPaymentSchema(client, key);
