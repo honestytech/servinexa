@@ -3,7 +3,6 @@ import { pathToFileURL } from "node:url";
 export const policyOwner = "cmbuyamba";
 export const policyContext = "UI-only contribution scope";
 const repository = "honestytech/servinexa";
-const maximumFiles = 3000;
 
 interface PullRequest {
   number: number;
@@ -26,7 +25,44 @@ interface TreeEntry {
   type: string;
 }
 
+export interface GitTreeEntry extends TreeEntry {
+  sha: string;
+}
+
 type Request = <T>(path: string, method?: string, body?: unknown) => Promise<T>;
+
+export function changedTreeFiles(
+  base: GitTreeEntry[],
+  head: GitTreeEntry[],
+): ChangedFile[] {
+  const files = (entries: GitTreeEntry[]) =>
+    new Map(
+      entries
+        .filter((entry) => entry.type !== "tree")
+        .map((entry) => {
+          if (!/^[a-f0-9]{40}$/.test(entry.sha))
+            throw new Error("Incomplete tree object");
+          return [entry.path, entry] as const;
+        }),
+    );
+  const before = files(base);
+  const after = files(head);
+  return [...new Set([...before.keys(), ...after.keys()])]
+    .sort()
+    .flatMap((filename) => {
+      const old = before.get(filename);
+      const next = after.get(filename);
+      if (
+        old?.sha === next?.sha &&
+        old?.mode === next?.mode &&
+        old?.type === next?.type
+      )
+        return [];
+      return [
+        { filename, status: !next ? "removed" : !old ? "added" : "modified" },
+      ];
+    });
+}
 
 export function isUiPath(path: string): boolean {
   if (path.split("/").some((part) => !part || part === "." || part === "..")) {
@@ -78,19 +114,12 @@ export function scopeViolations(
 }
 
 function snapshot(pr: PullRequest): string {
-  return JSON.stringify([
-    pr.state,
-    pr.user.login,
-    pr.head.sha,
-    pr.base.sha,
-    pr.base.ref,
-  ]);
+  return JSON.stringify([pr.head.sha, pr.base.sha, pr.base.ref]);
 }
 
 export async function enforceUiScope(
   number: number,
   request: Request,
-  actor: string,
 ): Promise<boolean> {
   if (!Number.isSafeInteger(number) || number < 1)
     throw new Error("Invalid PR number");
@@ -99,51 +128,49 @@ export async function enforceUiScope(
   const pr = await request<PullRequest>(prPath);
   if (pr.base.ref !== "main") return true;
   if (!/^[a-f0-9]{40}$/.test(pr.head.sha)) throw new Error("Invalid PR head");
-  const ownerExempt =
-    pr.user.login.toLowerCase() === policyOwner &&
-    actor.toLowerCase() === policyOwner &&
-    pr.head.repo?.full_name === repository;
   const statusPath = `${prefix}/statuses/${pr.head.sha}`;
   const status = (state: string, description: string) =>
     request(statusPath, "POST", { state, context: policyContext, description });
   await status("pending", "Checking the owner exception and UI-only scope");
   try {
+    const originHeads = await request<
+      { protected: boolean; commit: { sha: string } }[]
+    >(`${prefix}/commits/${pr.head.sha}/branches-where-head?per_page=100`);
+    const ownerControlled = originHeads.some(
+      (branch) => branch.protected && branch.commit.sha === pr.head.sha,
+    );
     let violations: string[] = [];
-    if (!ownerExempt) {
-      if (pr.changed_files > maximumFiles) {
-        violations = ["PR exceeds GitHub's 3000-file inspection limit"];
-      } else {
-        const files: ChangedFile[] = [];
-        for (let page = 1; files.length < pr.changed_files; page++) {
-          const batch = await request<ChangedFile[]>(
-            `${prPath}/files?per_page=100&page=${page}`,
-          );
-          if (!batch.length || batch.length > 100)
-            throw new Error("Incomplete PR file list");
-          files.push(...batch);
-        }
-        if (files.length !== pr.changed_files)
-          throw new Error("Incomplete PR file list");
-        const headRepository = pr.head.repo?.full_name;
-        if (
-          !headRepository ||
-          !/^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(headRepository)
-        ) {
-          throw new Error("PR head repository is unavailable");
-        }
-        const tree = await request<{ truncated: boolean; tree: TreeEntry[] }>(
-          `repos/${headRepository}/git/trees/${pr.head.sha}?recursive=1`,
-        );
-        if (tree.truncated) throw new Error("Incomplete head tree");
-        violations = scopeViolations(files, tree.tree);
-      }
+    if (!ownerControlled) {
+      const comparison = await request<{ merge_base_commit: { sha: string } }>(
+        `${prefix}/compare/${pr.base.sha}...${pr.head.sha}`,
+      );
+      const base = comparison.merge_base_commit.sha;
+      if (!/^[a-f0-9]{40}$/.test(base)) throw new Error("Invalid merge base");
+      const readTree = async (sha: string) => {
+        const result = await request<{
+          truncated: boolean;
+          tree: GitTreeEntry[];
+        }>(`${prefix}/git/trees/${sha}?recursive=1`);
+        if (result.truncated) throw new Error("Incomplete Git tree");
+        return result.tree;
+      };
+      const [baseTree, headTree] = await Promise.all([
+        readTree(base),
+        readTree(pr.head.sha),
+      ]);
+      violations = scopeViolations(
+        changedTreeFiles(baseTree, headTree),
+        headTree,
+      );
     }
-    const current = await request<PullRequest>(prPath);
-    if (snapshot(current) !== snapshot(pr))
-      throw new Error("PR changed during scope review");
     if (violations.length) {
       await status("failure", "Rejected: changes exceed UI-only scope");
-      if (pr.state === "open") {
+      const current = await request<PullRequest>(prPath);
+      if (
+        current.state === "open" &&
+        pr.head.repo?.full_name !== repository &&
+        snapshot(current) === snapshot(pr)
+      ) {
         const paths = violations
           .slice(0, 20)
           .map((path) => `    ${JSON.stringify(path)}`)
@@ -152,16 +179,15 @@ export async function enforceUiScope(
           body: `This PR is rejected by the UI-only contribution policy.\n\nOnly @${policyOwner} is exempt. Other contributors may change Studio/Admin UI components, pages, styles, UI component tests and approved static images. Backend, infrastructure, auth/data libraries, contracts, payments, dependencies, CI and deployment are owner-only. Symlinks and executable files are not allowed.\n\nOut-of-scope changes:\n\n${paths}\n\nSubmit a new UI-only PR. The owner must author any backend or infrastructure changes separately.`,
         });
         const latest = await request<PullRequest>(prPath);
-        if (snapshot(latest) !== snapshot(pr))
-          throw new Error("PR changed before rejection");
-        await request(prPath, "PATCH", { state: "closed" });
+        if (latest.state === "open" && snapshot(latest) === snapshot(pr))
+          await request(prPath, "PATCH", { state: "closed" });
       }
       return false;
     }
     await status(
       "success",
-      ownerExempt
-        ? "Repository owner is exempt from the UI-only scope restriction"
+      ownerControlled
+        ? "Content is controlled by an owner-only protected origin branch"
         : "UI paths only; owner review must verify no backend or infrastructure changes",
     );
     return true;
@@ -200,13 +226,7 @@ async function main(): Promise<void> {
       throw new Error(`GitHub policy request failed: HTTP ${response.status}`);
     return (await response.json()) as T;
   };
-  const actor = process.env.GITHUB_ACTOR;
-  if (!actor) throw new Error("Authenticated GitHub actor is required");
-  const passed = await enforceUiScope(
-    Number(process.env.PR_NUMBER),
-    request,
-    actor,
-  );
+  const passed = await enforceUiScope(Number(process.env.PR_NUMBER), request);
   if (!passed) process.exitCode = 1;
 }
 

@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  changedTreeFiles,
   enforceUiScope,
+  type GitTreeEntry,
   isUiPath,
   scopeViolations,
 } from "../../scripts/ui-contribution-policy.ts";
@@ -15,7 +17,66 @@ const pr = {
   base: { sha: "b".repeat(40), ref: "main" },
 };
 const css = "web/app/styles/features/login.css";
-const tree = [{ path: css, mode: "100644", type: "blob" }];
+const tree = [{ path: css, mode: "100644", type: "blob", sha: "c".repeat(40) }];
+
+function fixture(
+  options: {
+    filename?: string;
+    author?: string;
+    headRepository?: string;
+    ownerControlled?: boolean;
+    changedHead?: boolean;
+    truncated?: "base" | "head";
+    baseTree?: GitTreeEntry[];
+    headTree?: GitTreeEntry[];
+  } = {},
+) {
+  const mutations: { path: string; method: string; body: unknown }[] = [];
+  const reads: string[] = [];
+  let prReads = 0;
+  const request = async <T>(
+    path: string,
+    method = "GET",
+    body?: unknown,
+  ): Promise<T> => {
+    if (method !== "GET") {
+      mutations.push({ path, method, body });
+      return {} as T;
+    }
+    reads.push(path);
+    if (path.includes("/branches-where-head"))
+      return (
+        options.ownerControlled
+          ? [{ protected: true, commit: { sha: head } }]
+          : []
+      ) as T;
+    if (path.includes("/compare/"))
+      return { merge_base_commit: { sha: pr.base.sha } } as T;
+    if (path.includes("/git/trees/")) {
+      expect(path).toMatch(/^repos\/honestytech\/servinexa\/git\/trees\//);
+      const base = path.includes(pr.base.sha);
+      return {
+        truncated: options.truncated === (base ? "base" : "head"),
+        tree: base
+          ? (options.baseTree ?? [])
+          : (options.headTree ?? [
+              { ...tree[0]!, path: options.filename ?? css },
+            ]),
+      } as T;
+    }
+    expect(path).toBe("repos/honestytech/servinexa/pulls/123");
+    prReads++;
+    return {
+      ...pr,
+      user: { login: options.author ?? "designer" },
+      head: {
+        sha: options.changedHead && prReads > 1 ? "d".repeat(40) : head,
+        repo: { full_name: options.headRepository ?? "designer/private-fork" },
+      },
+    } as T;
+  };
+  return { request, mutations, reads };
+}
 
 describe("UI-only contribution policy", () => {
   it("allows all UI components and pages, not backend or infrastructure paths", () => {
@@ -94,168 +155,127 @@ describe("UI-only contribution policy", () => {
   });
 
   it.each([
-    ["designer", css, true],
-    ["designer", "web/components/dashboard.tsx", true],
-    ["designer", "admin-web/components/credit-management.tsx", true],
-    ["designer", "apps/api/src/app.ts", false],
-    ["another-admin", "package.json", false],
-    ["dependabot[bot]", "pnpm-lock.yaml", false],
-    ["cmbuyamba", "apps/api/src/app.ts", true],
-  ])("enforces %s scope for %s", async (author, filename, allowed) => {
-    const mutations: { path: string; method: string; body: unknown }[] = [];
-    const current = {
-      ...pr,
-      user: { login: author },
-      head: {
-        ...pr.head,
-        repo: {
-          full_name:
-            author === "cmbuyamba"
-              ? "honestytech/servinexa"
-              : "designer/servinexa",
-        },
-      },
-    };
-    const request = async <T>(
-      path: string,
-      method = "GET",
-      body?: unknown,
-    ): Promise<T> => {
-      if (method !== "GET") {
-        mutations.push({ path, method, body });
-        return {} as T;
-      }
-      if (path.includes("/files?per_page=100"))
-        return [{ filename, status: "modified" }] as T;
-      if (path.includes("/git/trees/"))
-        return {
-          truncated: false,
-          tree: [{ path: filename, mode: "100644", type: "blob" }],
-        } as T;
-      return current as T;
-    };
-    expect(await enforceUiScope(123, request, author)).toBe(allowed);
-    expect(
-      mutations.some(
-        (call) =>
-          call.method === "PATCH" &&
-          JSON.stringify(call.body) === '{"state":"closed"}',
-      ),
-    ).toBe(!allowed);
-    expect(
-      mutations.filter((call) => call.path.includes("/statuses/")).at(-1)?.body,
-    ).toMatchObject({
-      state: allowed ? "success" : "failure",
-      context: "UI-only contribution scope",
-    });
-  });
+    ["designer", css, true, false],
+    ["designer", "web/components/dashboard.tsx", true, false],
+    ["designer", "admin-web/components/credit-management.tsx", true, false],
+    ["designer", "apps/api/src/app.ts", false, false],
+    ["another-admin", "package.json", false, false],
+    ["dependabot[bot]", "pnpm-lock.yaml", false, false],
+    ["cmbuyamba", "apps/api/src/app.ts", true, true],
+    ["designer", "apps/api/src/app.ts", true, true],
+  ])(
+    "enforces %s scope for %s",
+    async (author, filename, allowed, ownerControlled) => {
+      const { request, mutations } = fixture({
+        author,
+        filename,
+        ownerControlled,
+      });
+      expect(await enforceUiScope(123, request)).toBe(allowed);
+      expect(
+        mutations.some(
+          (call) =>
+            call.method === "PATCH" &&
+            JSON.stringify(call.body) === '{"state":"closed"}',
+        ),
+      ).toBe(!allowed);
+      expect(
+        mutations.filter((call) => call.path.includes("/statuses/")).at(-1)
+          ?.body,
+      ).toMatchObject({
+        state: allowed ? "success" : "failure",
+        context: "UI-only contribution scope",
+      });
+    },
+  );
 
   it("does not close a PR when its head changes during review", async () => {
-    let reads = 0;
-    const closed: unknown[] = [];
-    const request = async <T>(
-      path: string,
-      method = "GET",
-      body?: unknown,
-    ): Promise<T> => {
-      if (method === "PATCH") closed.push(body);
-      if (method !== "GET") return {} as T;
-      if (path.includes("/files?per_page=100"))
-        return [{ filename: "package.json", status: "modified" }] as T;
-      if (path.includes("/git/trees/")) return { truncated: false, tree } as T;
-      reads++;
-      return (
-        reads === 1 ? pr : { ...pr, head: { ...pr.head, sha: "c".repeat(40) } }
-      ) as T;
-    };
-    await expect(enforceUiScope(123, request, "designer")).rejects.toThrow(
-      "PR changed",
-    );
-    expect(closed).toEqual([]);
+    const { request, mutations } = fixture({
+      filename: "package.json",
+      changedHead: true,
+    });
+    expect(await enforceUiScope(123, request)).toBe(false);
+    expect(mutations.some((call) => call.method === "PATCH")).toBe(false);
   });
 
-  it.each(["files", "tree"])(
-    "fails closed on an incomplete %s response",
+  it.each(["base", "head"] as const)(
+    "fails closed on an incomplete %s tree",
     async (incomplete) => {
-      const mutations: string[] = [];
-      const request = async <T>(path: string, method = "GET"): Promise<T> => {
-        if (method !== "GET") {
-          mutations.push(method);
-          return {} as T;
-        }
-        if (path.includes("/files?per_page=100"))
-          return (
-            incomplete === "files"
-              ? []
-              : [{ filename: css, status: "modified" }]
-          ) as T;
-        if (path.includes("/git/trees/")) return { truncated: true, tree } as T;
-        return pr as T;
-      };
-      await expect(enforceUiScope(123, request, "designer")).rejects.toThrow(
-        "Incomplete",
-      );
-      expect(mutations).not.toContain("PATCH");
+      const { request, mutations } = fixture({ truncated: incomplete });
+      await expect(enforceUiScope(123, request)).rejects.toThrow("Incomplete");
+      expect(mutations.some((call) => call.method === "PATCH")).toBe(false);
+      expect(mutations.at(-1)?.body).toMatchObject({ state: "failure" });
     },
   );
 
-  it("reviews component redesigns spanning multiple file-list pages", async () => {
-    const files = Array.from({ length: 101 }, (_, index) => ({
-      filename: `web/components/ui-${index}.tsx`,
-      status: "modified",
+  it("reviews immutable trees beyond the PR file-list limit without accessing the fork", async () => {
+    const headTree = Array.from({ length: 3101 }, (_, index) => ({
+      ...tree[0]!,
+      path: `web/components/ui-${index}.tsx`,
     }));
-    const request = async <T>(path: string, method = "GET"): Promise<T> => {
-      if (method !== "GET") return {} as T;
-      if (path.includes("/files?per_page=100&page=1"))
-        return files.slice(0, 100) as T;
-      if (path.includes("/files?per_page=100&page=2"))
-        return files.slice(100) as T;
-      if (path.includes("/git/trees/"))
-        return {
-          truncated: false,
-          tree: files.map((file) => ({
-            path: file.filename,
-            mode: "100644",
-            type: "blob",
-          })),
-        } as T;
-      return { ...pr, changed_files: files.length } as T;
-    };
-    expect(await enforceUiScope(123, request, "designer")).toBe(true);
+    const { request, reads } = fixture({ headTree });
+    expect(await enforceUiScope(123, request)).toBe(true);
+    expect(
+      reads.every((path) => path.startsWith("repos/honestytech/servinexa/")),
+    ).toBe(true);
   });
 
-  it.each([
-    ["designer", "honestytech/servinexa"],
-    ["cmbuyamba", "cmbuyamba/servinexa"],
-  ])(
-    "does not exempt an unprotected owner PR update (%s, %s)",
-    async (actor, headRepository) => {
-      const mutations: string[] = [];
-      const request = async <T>(path: string, method = "GET"): Promise<T> => {
-        if (method !== "GET") {
-          mutations.push(method);
-          return {} as T;
-        }
-        if (path.includes("/files?"))
-          return [{ filename: "apps/api/src/app.ts", status: "modified" }] as T;
-        if (path.includes("/git/trees/"))
-          return { truncated: false, tree } as T;
-        return {
-          ...pr,
-          user: { login: "cmbuyamba" },
-          head: { ...pr.head, repo: { full_name: headRepository } },
-        } as T;
-      };
-      expect(await enforceUiScope(123, request, actor)).toBe(false);
-      expect(mutations).toContain("PATCH");
+  it.each(["honestytech/servinexa", "cmbuyamba/servinexa"])(
+    "does not trust owner-author metadata without protected-origin provenance (%s)",
+    async (headRepository) => {
+      const { request, mutations } = fixture({
+        author: "cmbuyamba",
+        headRepository,
+        filename: "apps/api/src/app.ts",
+      });
+      expect(await enforceUiScope(123, request)).toBe(false);
+      expect(mutations.some((call) => call.method === "PATCH")).toBe(
+        headRepository !== "honestytech/servinexa",
+      );
     },
   );
+
+  it("publishes the same owner-controlled SHA result regardless of PR author or metadata event actor", async () => {
+    const results = [];
+    for (const author of ["cmbuyamba", "designer"]) {
+      const { request, mutations } = fixture({
+        author,
+        ownerControlled: true,
+        filename: "apps/api/src/app.ts",
+      });
+      expect(await enforceUiScope(123, request)).toBe(true);
+      expect(mutations.some((call) => call.method === "PATCH")).toBe(false);
+      results.push(mutations.at(-1)?.body);
+    }
+    expect(results[0]).toEqual(results[1]);
+  });
+
+  it("detects immutable content/mode changes and renames without trusting PR file metadata", () => {
+    const before = [
+      { ...tree[0]!, path: "scripts/deploy.ts" },
+      { ...tree[0]!, path: css },
+      { ...tree[0]!, path: "web/components/unchanged.tsx" },
+    ];
+    const after = [
+      { ...tree[0]!, path: css, mode: "120000" },
+      { ...tree[0]!, path: "web/components/unchanged.tsx" },
+      { ...tree[0]!, path: "web/components/copied.tsx" },
+      { ...tree[0]!, path: "web", type: "tree" },
+    ];
+    const files = changedTreeFiles(before, after);
+    expect(files.map((file) => file.filename)).toEqual([
+      "scripts/deploy.ts",
+      css,
+      "web/components/copied.tsx",
+    ]);
+    expect(scopeViolations(files, after)).toEqual(["scripts/deploy.ts", css]);
+  });
 
   it("does not mutate a manually audited PR targeting another branch", async () => {
     const request = async <T>(_path: string, method = "GET"): Promise<T> => {
       expect(method).toBe("GET");
       return { ...pr, base: { ...pr.base, ref: "preview" } } as T;
     };
-    expect(await enforceUiScope(123, request, "designer")).toBe(true);
+    expect(await enforceUiScope(123, request)).toBe(true);
   });
 });

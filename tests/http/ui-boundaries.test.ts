@@ -24,6 +24,14 @@ describe("frontend/backend isolation", () => {
       import "./designer.module.css";
       const mode = process.env.NODE_ENV;
       const origin = process.env.NEXT_PUBLIC_API_BASE;
+      const wrapped = ((process).env).NEXT_PUBLIC_API_BASE;
+      const fetcher = globalThis.fetch;
+      const row = { process: "pending", globalThis: "label", Function: "label" };
+      interface Row { process: string }
+      declare global { interface Window { process: string } }
+      const label = row.process;
+      const Step = ({ process: value }: Row) => <span>{value}</span>;
+      const status = <Step process={row.process} />;
       export const Designer = () => <button>Save</button>;
     `),
     ).toEqual([]);
@@ -41,9 +49,14 @@ describe("frontend/backend isolation", () => {
     'import { cookies } from "next/dist/server/headers";',
     'import { action } from "../app/api/handler";',
     'import { action } from "./action.server.tsx";',
+    'import { action } from "./action.server";',
     'import("node:fs");',
     'const fs = require("node:fs");',
     'const fs = require.resolve("node:fs");',
+    'const fs = (require)("node:fs");',
+    'const fs = module["require"]("node:fs");',
+    'const load = require; load("node:fs");',
+    'const load = (require as any); load("node:fs");',
     'type Internal = import("../../apps/api/src/app").Internal;',
     "import(target);",
     '"use server";',
@@ -54,9 +67,17 @@ describe("frontend/backend isolation", () => {
     'const key = process["env"].DATABASE_URL;',
     "const key = globalThis.process.env.DATABASE_URL;",
     'const key = globalThis["process"].env.DATABASE_URL;',
+    "const g = globalThis; const key = g.process.env.DATABASE_URL;",
+    "const key = (globalThis).process.env.DATABASE_URL;",
+    'const key = Reflect.get(globalThis, "process").env.DATABASE_URL;',
+    "const { process: backend } = globalThis;",
+    "const leaked = {process};",
     'eval("require")("fs");',
     'new Function("return process.env")();',
     "const loader = Function;",
+    'globalThis["Function"]("return process.env")();',
+    '(() => {}).constructor("return process.env")();',
+    'const execute = (eval); execute("process.env");',
     'module.require("fs");',
     '__non_webpack_require__("fs");',
   ])("rejects backend/infra coupling: %s", (source) => {

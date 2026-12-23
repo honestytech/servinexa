@@ -7,8 +7,11 @@ documents record historical scope, not today's deployment status.
 
 ## Contribution scope
 
-Only PRs authored and updated by GitHub user `cmbuyamba`, from protected origin
-branches, are exempt from the UI-only contribution policy.
+Only content at the head of a protected origin branch is exempt from the UI-only
+contribution policy: native rules allow only GitHub user `cmbuyamba` to create or
+update those branches. PR authors and workflow event actors do not grant an
+exception. Identical commit SHAs receive identical scope decisions even when
+copied into another PR; copying owner-controlled content does not authorize edits.
 All other contributors, administrators and bots may change all Studio and Admin
 UI components, pages, styling and UI interactions, but never backend or
 infrastructure. Preserve business rules, API contracts, authorization, payment
@@ -29,8 +32,8 @@ Allowed component files may contain existing effects, permission checks or API
 calls. The automated path check does not prove that edits inside them are
 UI-only. Required owner review must reject changes to business/auth/payment
 logic, network contracts or server behavior, including moving such changes into
-a component to evade the path guard. Never treat a green scope check as semantic
-approval.
+a component to evade the path guard. These architecture checks are not a
+JavaScript sandbox. Never treat a green scope check as semantic approval.
 
 Designers contribute from forks with read/triage access, never write, maintain or
 admin access to this repository. All origin branches must restrict pushes and
@@ -51,10 +54,12 @@ and private environment access throughout UI source. Designer PRs cannot modify
 the checker, API client, contracts or frontend auth/data libraries to bypass this
 separation. Server authorization remains mandatory regardless of UI state.
 
-Out-of-scope PRs targeting `main` are automatically closed. An unverifiable scope
+Out-of-scope fork PRs targeting `main` are automatically closed; origin PRs are
+never automatically closed if provenance cannot be verified. An unverifiable scope
 fails closed. Allowed UI PRs still require normal CI and `cmbuyamba` approval.
-The guard runs trusted `main` code and inspects GitHub metadata without checking
-out or executing contributor code. Branch protection must require
+The guard runs trusted `main` code and compares immutable merge-base/head Git
+trees through the base repository without checking out or executing contributor
+code. Branch protection must require
 `UI-only contribution scope`, enforce administrator checks, prohibit force pushes
 and deletion, and restrict updates to `cmbuyamba`. The owner's PR-review exception
 does not exempt anyone else from the scope check.

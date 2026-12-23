@@ -17,6 +17,56 @@ const serverModules = new Set([
   "next/cache",
 ]);
 
+function unwrap(expression: ts.Expression): ts.Expression {
+  while (
+    ts.isParenthesizedExpression(expression) ||
+    ts.isAsExpression(expression) ||
+    ts.isTypeAssertionExpression(expression) ||
+    ts.isNonNullExpression(expression) ||
+    ts.isSatisfiesExpression(expression)
+  )
+    expression = expression.expression;
+  return expression;
+}
+
+function outerExpression(expression: ts.Expression): ts.Expression {
+  while (
+    ts.isExpression(expression.parent) &&
+    unwrap(expression.parent) === unwrap(expression)
+  )
+    expression = expression.parent;
+  return expression;
+}
+
+function memberName(node: ts.Node): string | undefined {
+  if (ts.isPropertyAccessExpression(node)) return node.name.text;
+  if (ts.isElementAccessExpression(node) && node.argumentExpression) {
+    const key = unwrap(node.argumentExpression);
+    if (ts.isStringLiteralLike(key)) return key.text;
+  }
+  return undefined;
+}
+
+function isName(node: ts.Identifier): boolean {
+  const parent = node.parent;
+  return (
+    (ts.isPropertyAccessExpression(parent) && parent.name === node) ||
+    ((ts.isPropertyAssignment(parent) ||
+      ts.isPropertySignature(parent) ||
+      ts.isPropertyDeclaration(parent) ||
+      ts.isMethodDeclaration(parent) ||
+      ts.isMethodSignature(parent) ||
+      ts.isGetAccessorDeclaration(parent) ||
+      ts.isSetAccessorDeclaration(parent) ||
+      ts.isModuleDeclaration(parent) ||
+      ts.isJsxAttribute(parent) ||
+      ts.isEnumMember(parent)) &&
+      parent.name === node) ||
+    ts.isJsxNamespacedName(parent) ||
+    (ts.isBindingElement(parent) && parent.propertyName === node)
+  );
+}
+
 export function uiBoundaryViolations(
   filename: string,
   source: string,
@@ -65,7 +115,7 @@ export function uiBoundaryViolations(
         ![...sourceDirectories, "public"].includes(parts[1] ?? "") ||
         (parts[1] === "app" &&
           parts.slice(2).some((part) => part === "api" || part === "server")) ||
-        /\.server\.[cm]?[jt]sx?$/.test(target)
+        /\.server(?:\.[cm]?[jt]sx?)?$/.test(target)
       ) {
         report(
           node,
@@ -98,14 +148,6 @@ export function uiBoundaryViolations(
       checkModule(node, argument.text);
     }
   };
-  const memberName = (node: ts.Node): string | undefined =>
-    ts.isPropertyAccessExpression(node)
-      ? node.name.text
-      : ts.isElementAccessExpression(node) &&
-          node.argumentExpression &&
-          ts.isStringLiteralLike(node.argumentExpression)
-        ? node.argumentExpression.text
-        : undefined;
   const visit = (node: ts.Node) => {
     if (
       (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) &&
@@ -124,14 +166,7 @@ export function uiBoundaryViolations(
       );
     } else if (
       ts.isCallExpression(node) &&
-      (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
-        (ts.isIdentifier(node.expression) &&
-          node.expression.text === "require") ||
-        (ts.isPropertyAccessExpression(node.expression) &&
-          ts.isIdentifier(node.expression.expression) &&
-          (node.expression.expression.text === "require" ||
-            (node.expression.expression.text === "module" &&
-              node.expression.name.text === "require"))))
+      node.expression.kind === ts.SyntaxKind.ImportKeyword
     ) {
       checkArgument(node, node.arguments[0]);
     } else if (
@@ -143,51 +178,76 @@ export function uiBoundaryViolations(
         node,
         "Server actions belong in the backend, never in designer-editable UI",
       );
-    } else if (ts.isIdentifier(node) && node.text === "process") {
-      const parent = node.parent;
-      const propertyName =
-        ts.isPropertyAccessExpression(parent) && parent.name === node;
-      const publicEnvironment =
-        (ts.isPropertyAccessExpression(parent) ||
-          ts.isElementAccessExpression(parent)) &&
-        parent.expression === node &&
-        memberName(parent) === "env"
-          ? memberName(parent.parent)
-          : undefined;
+    }
+    if (
+      ts.isPropertyAccessExpression(node) ||
+      ts.isElementAccessExpression(node)
+    ) {
+      const name = memberName(node);
+      const receiver = unwrap(node.expression);
       if (
-        (!propertyName &&
-          (!publicEnvironment ||
-            (publicEnvironment !== "NODE_ENV" &&
-              !publicEnvironment.startsWith("NEXT_PUBLIC_")))) ||
-        (propertyName &&
-          ts.isIdentifier(parent.expression) &&
-          ["globalThis", "global", "window", "self"].includes(
-            parent.expression.text,
-          ))
+        name &&
+        [
+          "constructor",
+          "require",
+          "eval",
+          "Function",
+          "__non_webpack_require__",
+        ].includes(name)
+      )
+        report(
+          node,
+          "Escaped module loading or dynamic code execution is forbidden in UI",
+        );
+      if (
+        ts.isIdentifier(receiver) &&
+        ["globalThis", "global", "window", "self"].includes(receiver.text) &&
+        (!name || ["process", "module", "Reflect"].includes(name))
+      )
+        report(node, "Reflective backend/global access is forbidden in UI");
+    }
+    if (ts.isIdentifier(node) && !isName(node)) {
+      const reference = outerExpression(node);
+      const parent = reference.parent;
+      if (node.text === "process") {
+        const environment =
+          memberName(parent) === "env"
+            ? outerExpression(parent as ts.Expression).parent
+            : undefined;
+        const name = environment && memberName(environment);
+        if (!name || (name !== "NODE_ENV" && !name.startsWith("NEXT_PUBLIC_")))
+          report(
+            node,
+            "Private backend environment/configuration is forbidden in UI",
+          );
+      } else if (["globalThis", "global"].includes(node.text)) {
+        if (
+          !(
+            ts.isPropertyAccessExpression(parent) ||
+            ts.isElementAccessExpression(parent)
+          ) ||
+          unwrap(parent.expression) !== unwrap(node) ||
+          !memberName(parent)
+        )
+          report(
+            node,
+            "Global object aliases and reflective access are forbidden in UI",
+          );
+      } else if (
+        [
+          "require",
+          "module",
+          "__non_webpack_require__",
+          "eval",
+          "Reflect",
+        ].includes(node.text) ||
+        (node.text === "Function" && !ts.isTypeReferenceNode(parent))
       ) {
         report(
           node,
-          "Private backend environment/configuration is forbidden in UI",
+          "Escaped module loading or dynamic code execution is forbidden in UI",
         );
       }
-    } else if (
-      ts.isElementAccessExpression(node) &&
-      ts.isIdentifier(node.expression) &&
-      ["globalThis", "global", "window", "self"].includes(
-        node.expression.text,
-      ) &&
-      memberName(node) === "process"
-    ) {
-      report(node, "Global backend process access is forbidden in UI");
-    } else if (
-      ts.isIdentifier(node) &&
-      (["eval", "__non_webpack_require__"].includes(node.text) ||
-        (node.text === "Function" && !ts.isTypeReferenceNode(node.parent)))
-    ) {
-      report(
-        node,
-        "Dynamic code execution is forbidden across the UI boundary",
-      );
     }
     ts.forEachChild(node, visit);
   };
