@@ -1,7 +1,10 @@
 import type { Edge, Node } from "@xyflow/react";
 import type { ExperienceDefinition } from "@servinexa/contracts";
 import { stepRoutes } from "./canvas-editing";
-import { orderExperienceNodes } from "./canvas-layout";
+import {
+  orderExperienceNodes,
+  separateOverlappingNodes,
+} from "./canvas-layout";
 
 export async function arrangeExperienceNodes(
   definition: Pick<ExperienceDefinition, "entry" | "nodes">,
@@ -105,7 +108,12 @@ export async function arrangeExperienceNodes(
     positions[node.id] = { x: right + 192, y: errorY };
     errorY += (node.measured?.height || node.height || 192) + 72;
   }
-  return positions;
+  // Match the clearance applied when a saved layout is reopened.
+  return Object.fromEntries(
+    separateOverlappingNodes(
+      ordered.map((node) => ({ ...node, position: positions[node.id]! })),
+    ).map(({ id, position }) => [id, position]),
+  );
 }
 
 export function canvasReturnLanes(
