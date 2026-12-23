@@ -36,6 +36,46 @@ const vitestModuleMethods = new Set([
   "unmock",
   "doUnmock",
 ]);
+const vitestApiMethods = new Set([
+  "useFakeTimers",
+  "useRealTimers",
+  "runOnlyPendingTimers",
+  "runAllTimers",
+  "runAllTicks",
+  "advanceTimersByTime",
+  "advanceTimersToNextTimer",
+  "advanceTimersToNextFrame",
+  "setSystemTime",
+  "clearAllTimers",
+  "setTimerTickMode",
+  "clearAllMocks",
+  "resetAllMocks",
+  "restoreAllMocks",
+  "stubGlobal",
+  "stubEnv",
+  "unstubAllGlobals",
+  "unstubAllEnvs",
+  "resetModules",
+]);
+const vitestAsyncApiMethods = new Set([
+  "runOnlyPendingTimersAsync",
+  "runAllTimersAsync",
+  "advanceTimersByTimeAsync",
+  "advanceTimersToNextTimerAsync",
+]);
+const vitestHooks = new Set([
+  "beforeEach",
+  "afterEach",
+  "beforeAll",
+  "afterAll",
+]);
+type VitestKind =
+  | "namespace"
+  | "api"
+  | "loader"
+  | "apiMethod"
+  | "asyncApiMethod"
+  | "apiPromise";
 const serverModules = new Set([
   "server-only",
   "next/server",
@@ -301,9 +341,18 @@ export function uiBoundaryViolations(
   profile: BoundaryProfile = "runtime",
   developmentDependencies: ReadonlySet<string> = new Set(),
 ): string[] {
+  repositoryRoot = path.resolve(repositoryRoot);
   if (filename.endsWith(".css"))
     return cssBoundaryViolations(filename, source, repositoryRoot, profile);
   const problems: string[] = [];
+  const directive =
+    profile === "test" && /@(?:vitest|jest)-environment/.exec(source);
+  if (directive) {
+    const line = source.slice(0, directive.index).split("\n").length;
+    problems.push(
+      `${path.relative(repositoryRoot, filename)}:${line}: Test environment directives are forbidden in editable UI tests`,
+    );
+  }
   const file = ts.createSourceFile(
     filename,
     source,
@@ -597,11 +646,19 @@ export function uiBoundaryViolations(
     }
     checkModule(node, target);
   };
-  const vitestKind = (
-    expression: ts.Expression,
-  ): "namespace" | "api" | "loader" | undefined => {
+  const vitestKind = (expression: ts.Expression): VitestKind | undefined => {
     const value = unwrap(expression);
-    if (ts.isIdentifier(value)) {
+    if (ts.isAwaitExpression(value)) {
+      const kind = vitestKind(value.expression);
+      return kind === "apiPromise" || kind === "api" ? "api" : undefined;
+    } else if (ts.isCallExpression(value)) {
+      const kind = vitestKind(value.expression);
+      return kind === "apiMethod"
+        ? "api"
+        : kind === "asyncApiMethod"
+          ? "apiPromise"
+          : undefined;
+    } else if (ts.isIdentifier(value)) {
       const symbol = ts.isShorthandPropertyAssignment(value.parent)
         ? checker.getShorthandAssignmentValueSymbol(value.parent)
         : ts.isExportSpecifier(value.parent)
@@ -642,8 +699,103 @@ export function uiBoundaryViolations(
         vitestModuleMethods.has(name)
       )
         return "loader";
+      if (receiver === "api" && name) {
+        if (vitestApiMethods.has(name)) return "apiMethod";
+        if (vitestAsyncApiMethods.has(name)) return "asyncApiMethod";
+      }
     }
     return undefined;
+  };
+  const isHookCallback = (reference: ts.Expression): boolean => {
+    const parent = reference.parent;
+    if (!ts.isCallExpression(parent) || parent.arguments[0] !== reference)
+      return false;
+    const callee = unwrap(parent.expression);
+    if (
+      (ts.isPropertyAccessExpression(callee) ||
+        ts.isElementAccessExpression(callee)) &&
+      vitestKind(callee.expression) === "namespace"
+    )
+      return vitestHooks.has(memberName(callee) ?? "");
+    if (!ts.isIdentifier(callee)) return false;
+    const symbol = checker.getSymbolAtLocation(callee);
+    if (!symbol) return vitestHooks.has(callee.text);
+    return (
+      symbol.declarations?.some((declaration) => {
+        if (!ts.isImportSpecifier(declaration)) return false;
+        const statement = declaration.parent.parent.parent;
+        return (
+          ts.isImportDeclaration(statement) &&
+          ts.isStringLiteralLike(statement.moduleSpecifier) &&
+          statement.moduleSpecifier.text === "vitest" &&
+          vitestHooks.has((declaration.propertyName ?? declaration.name).text)
+        );
+      }) ?? false
+    );
+  };
+  const isDiscardedActCallback = (reference: ts.Expression): boolean => {
+    const call = reference.parent;
+    if (!ts.isCallExpression(call) || call.arguments[0] !== reference)
+      return false;
+    const result = outerExpression(call);
+    const consumer = ts.isAwaitExpression(result.parent)
+      ? outerExpression(result.parent).parent
+      : result.parent;
+    if (!ts.isExpressionStatement(consumer) && !ts.isVoidExpression(consumer))
+      return false;
+    const callee = unwrap(call.expression);
+    const receiver =
+      ts.isPropertyAccessExpression(callee) ||
+      ts.isElementAccessExpression(callee)
+        ? unwrap(callee.expression)
+        : callee;
+    if (!ts.isIdentifier(receiver)) return false;
+    const symbol = checker.getSymbolAtLocation(receiver);
+    return (
+      symbol?.declarations?.some((declaration) => {
+        let statement: ts.Node = declaration;
+        while (statement.parent && !ts.isImportDeclaration(statement))
+          statement = statement.parent;
+        if (
+          !ts.isImportDeclaration(statement) ||
+          !ts.isStringLiteralLike(statement.moduleSpecifier) ||
+          ![
+            "react",
+            "@testing-library/react",
+            "@testing-library/react/pure",
+          ].includes(statement.moduleSpecifier.text)
+        )
+          return false;
+        return callee === receiver
+          ? ts.isImportSpecifier(declaration) &&
+              (declaration.propertyName ?? declaration.name).text === "act"
+          : memberName(callee) === "act" &&
+              (ts.isNamespaceImport(declaration) ||
+                (ts.isImportClause(declaration) &&
+                  statement.moduleSpecifier.text === "react"));
+      }) ?? false
+    );
+  };
+  const isDiscardedApiResult = (reference: ts.Expression): boolean => {
+    const parent = reference.parent;
+    if (ts.isExpressionStatement(parent) || ts.isVoidExpression(parent))
+      return true;
+    if (ts.isArrowFunction(parent) && parent.body === reference)
+      return (
+        isHookCallback(outerExpression(parent)) ||
+        isDiscardedActCallback(outerExpression(parent))
+      );
+    if (ts.isReturnStatement(parent)) {
+      for (let ancestor = parent.parent; ancestor; ancestor = ancestor.parent) {
+        if (ts.isArrowFunction(ancestor) || ts.isFunctionExpression(ancestor))
+          return (
+            isHookCallback(outerExpression(ancestor)) ||
+            isDiscardedActCallback(outerExpression(ancestor))
+          );
+        if (ts.isFunctionDeclaration(ancestor)) return false;
+      }
+    }
+    return false;
   };
   const hasBoundThis = (node: ts.Node): boolean => {
     for (let ancestor = node.parent; ancestor; ancestor = ancestor.parent) {
@@ -720,7 +872,22 @@ export function uiBoundaryViolations(
       const importMeta =
         ts.isMetaProperty(node) &&
         node.keywordToken === ts.SyntaxKind.ImportKeyword;
-      if (kind === "loader") {
+      if (kind === "apiMethod" || kind === "asyncApiMethod") {
+        if (
+          !(ts.isCallExpression(parent) && parent.expression === reference) &&
+          !isHookCallback(reference)
+        )
+          report(
+            node,
+            "Vitest API-returning method aliases are forbidden in UI",
+          );
+      } else if (kind === "apiPromise") {
+        if (!ts.isAwaitExpression(parent) && !isDiscardedApiResult(reference))
+          report(
+            node,
+            "Vitest API-returning promise aliases are forbidden in UI",
+          );
+      } else if (kind === "loader") {
         if (ts.isCallExpression(parent) && parent.expression === reference) {
           const argument = parent.arguments[0];
           checkArgument(
@@ -736,6 +903,12 @@ export function uiBoundaryViolations(
         }
       } else if (
         (kind || importMeta) &&
+        !(
+          kind === "api" &&
+          (ts.isCallExpression(unwrap(node)) ||
+            ts.isAwaitExpression(unwrap(node))) &&
+          (isDiscardedApiResult(reference) || ts.isAwaitExpression(parent))
+        ) &&
         !(
           (ts.isPropertyAccessExpression(parent) ||
             ts.isElementAccessExpression(parent)) &&
@@ -890,6 +1063,7 @@ function sourceFiles(directory: string): string[] {
 }
 
 export function verifyUiBoundaries(repositoryRoot: string): string[] {
+  repositoryRoot = path.resolve(repositoryRoot);
   return frontendRoots.flatMap((frontend) => {
     const root = path.join(repositoryRoot, frontend);
     const manifest = JSON.parse(

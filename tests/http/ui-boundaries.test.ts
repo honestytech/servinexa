@@ -195,6 +195,145 @@ describe("frontend/backend isolation", () => {
       ]),
     );
 
+  // Vitest scans string literals too, so construct these markers at runtime.
+  const environmentMarker = (runner: string) => `@${runner}-environment`;
+  it.each([
+    `/** ${environmentMarker("vitest")} node */`,
+    `// ${environmentMarker("jest")} node`,
+    `/** ${environmentMarker("vitest")}-options {"environment":"node"} */`,
+    `/** ${environmentMarker("jest")}-options {"environment":"node"} */`,
+    `const note = "${environmentMarker("vitest")} node";`,
+    `const note = \`${environmentMarker("jest")} node\`;`,
+  ])("rejects raw test environment directives anywhere: %s", (source) => {
+    expect(checkTest(source)).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining("Test environment directives are forbidden"),
+      ]),
+    );
+  });
+
+  it.each(["", "/", "///"])(
+    "normalizes repository roots before checking absolute CSS dependencies: %s",
+    (suffix) => {
+      for (const profile of ["runtime", "test"] as const) {
+        expect(
+          uiBoundaryViolations(
+            `${root}/web/app/theme.css`,
+            '@import "/repository/ops/deployment.css";',
+            root + suffix,
+            dependencies,
+            profile,
+          ),
+        ).toEqual(
+          expect.arrayContaining([
+            expect.stringContaining(
+              "CSS dependencies require a known public browser asset path",
+            ),
+          ]),
+        );
+      }
+    },
+  );
+
+  it.each([
+    "useFakeTimers()",
+    "useRealTimers()",
+    "runOnlyPendingTimers()",
+    "runAllTimers()",
+    "runAllTicks()",
+    "advanceTimersByTime(1)",
+    "advanceTimersToNextTimer()",
+    "advanceTimersToNextFrame()",
+    "setSystemTime(0)",
+    "clearAllTimers()",
+    'setTimerTickMode("manual")',
+    "clearAllMocks()",
+    "resetAllMocks()",
+    "restoreAllMocks()",
+    'stubGlobal("fixture", 1)',
+    'stubEnv("FIXTURE", "value")',
+    "unstubAllGlobals()",
+    "unstubAllEnvs()",
+    "resetModules()",
+  ])(
+    "tracks Vitest API-returning calls without exposing aliases: %s",
+    (call) => {
+      for (const source of [
+        `vi.${call}.importActual("node:fs");`,
+        `vi.${call}["importMock"]("../../apps/api/src/app");`,
+        `const tools = vi.${call}; tools.importActual("node:fs");`,
+        `const load = vi.${call}.importActual; load("node:fs");`,
+        `const method = vi.${call.split("(")[0]}; method().importActual("node:fs");`,
+        `function tools() { return vi.${call}; } tools().importActual("node:fs");`,
+      ]) {
+        expect(check(source).length, source).toBeGreaterThan(0);
+        expect(checkTest(source).length, source).toBeGreaterThan(0);
+      }
+      expect(checkTest(`vi.${call};`)).toEqual([]);
+      expect(
+        checkTest(`vi.${call}.importActual("@servinexa/contracts");`),
+      ).toEqual([]);
+    },
+  );
+
+  it.each([
+    "runOnlyPendingTimersAsync()",
+    "runAllTimersAsync()",
+    "advanceTimersByTimeAsync(1)",
+    "advanceTimersToNextTimerAsync()",
+  ])("tracks API values resolved by asynchronous Vitest calls: %s", (call) => {
+    for (const source of [
+      `(await vi.${call}).importActual("node:fs");`,
+      `const tools = await vi.${call}; tools.importActual("node:fs");`,
+      `const pending = vi.${call}; (await pending).importActual("node:fs");`,
+      `vi.${call}.then(tools => tools.importActual("node:fs"));`,
+    ]) {
+      expect(check(source).length, source).toBeGreaterThan(0);
+      expect(checkTest(source).length, source).toBeGreaterThan(0);
+    }
+    expect(checkTest(`await vi.${call};`)).toEqual([]);
+    expect(
+      checkTest(`(await vi.${call}).importActual("@servinexa/contracts");`),
+    ).toEqual([]);
+  });
+
+  it.each([
+    'import { vi as tools } from "vitest"; tools.resetModules().importActual("node:fs");',
+    'import * as testing from "vitest"; testing.vi.clearAllMocks().importActual("node:fs");',
+    'const key = "reset" + "Modules"; vi[key]().importActual("node:fs");',
+    'const load = vi.resetModules().clearAllMocks().importActual; load("node:fs");',
+    "function afterEach(callback: any) { return callback(); } const tools = afterEach(() => vi.resetModules());",
+    'import { act } from "@testing-library/react"; const tools = await act(() => vi.resetModules());',
+    'import { act } from "react"; (await act(() => vi.resetModules())).importActual("node:fs");',
+    'function act(callback: any) { return callback(); } act(() => vi.resetModules()).importActual("node:fs");',
+  ])(
+    "retains loader and alias guards through API-returning chains: %s",
+    (source) => {
+      expect(checkTest(source).length).toBeGreaterThan(0);
+    },
+  );
+
+  it.each([
+    "vi.fn().mockResolvedValue({ items: [] });",
+    "const request = vi.fn().mockImplementation(() => ({ ok: true }));",
+    "vi.clearAllMocks().resetAllMocks().restoreAllMocks();",
+    'import { afterEach, vi } from "vitest"; afterEach(() => vi.restoreAllMocks());',
+    'import { afterEach as cleanup, vi } from "vitest"; cleanup(vi.restoreAllMocks);',
+    'import * as testing from "vitest"; testing.afterEach(() => testing.vi.unstubAllEnvs());',
+    'import { afterEach, vi } from "vitest"; afterEach(() => { return vi.restoreAllMocks(); });',
+    'import { afterEach, vi } from "vitest"; afterEach(async () => await vi.runAllTimersAsync());',
+    'import { act } from "@testing-library/react"; act(() => vi.advanceTimersByTime(1));',
+    'import { act } from "@testing-library/react"; await act(async () => vi.advanceTimersByTime(1));',
+    'import { act as flush } from "react"; await flush(async () => { return vi.runAllTimersAsync(); });',
+    'import React from "react"; React.act(() => vi.advanceTimersByTime(1));',
+    'import * as testing from "@testing-library/react"; await testing.act(() => vi.advanceTimersByTime(1));',
+  ])(
+    "preserves mock chains and discarded lifecycle cleanup results: %s",
+    (source) => {
+      expect(checkTest(source)).toEqual([]);
+    },
+  );
+
   it.each(["?", "#"])(
     "rejects module suffixes before path normalization or allowlisting: %s",
     (suffix) => {
@@ -991,6 +1130,7 @@ describe("frontend/backend isolation", () => {
       );
     }
     const problems = verifyUiBoundaries(root);
+    expect(verifyUiBoundaries(root + "/")).toEqual(problems);
     expect(problems).toEqual(
       expect.arrayContaining([
         expect.stringContaining("web/tests/designer.test.tsx:1:"),
