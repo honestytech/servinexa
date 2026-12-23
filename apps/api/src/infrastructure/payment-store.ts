@@ -1689,6 +1689,9 @@ export class PostgresPayments implements PaymentStore {
     const payload = { ...cached, events };
     if (Buffer.byteLength(JSON.stringify(payload)) > 32768)
       throw new ControlRejected(429, "PAYMENT_CALLBACK_LIMIT");
+    const applicable =
+      !previous || added || Number(previous.received_at) >= now - 604800;
+    const completed = matched && applicable;
     await client.query(
       `INSERT INTO servinexa_payment_callback_jobs
       (binding,id_hash,payload,received_at,next_attempt_at,completed_at)
@@ -1705,16 +1708,17 @@ export class PostgresPayments implements PaymentStore {
         hash,
         this.protection.seal(this.callbackAad(binding, hash), payload),
         now,
-        matched ? now : added ? null : (previous?.completed_at ?? null),
+        completed ? now : added ? null : (previous?.completed_at ?? null),
         added,
-        matched,
+        completed,
       ],
     );
     return {
-      callback: cached.callback,
+      callback: applicable ? cached.callback : undefined,
       added,
-      completed: matched || previous?.completed_at != null,
+      completed: completed || previous?.completed_at != null,
       conflicting:
+        applicable &&
         cached.callback &&
         cached.callback.status !== "TP" &&
         events.some(

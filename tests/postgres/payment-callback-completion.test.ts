@@ -846,6 +846,70 @@ describe("callback-driven UAT payment completion and owner receipts", () => {
     expect(provider.verify).not.toHaveBeenCalled();
     expect(provider.lookupReference).not.toHaveBeenCalled();
   });
+  it.each(["TS", "TF"] as const)(
+    "does not resurrect expired unmatched %s evidence from a legacy hint after explicit association",
+    async (status) => {
+      vi.mocked(provider.create).mockRejectedValueOnce(
+        new Error("Synthetic lost create response"),
+      );
+      const payment = await service.create(
+        actor,
+        application,
+        connection,
+        input(),
+      );
+      const expired = callback(status);
+      await complete(expired);
+      const received = now;
+      now += 604801;
+      route.view.expires_at = now + 3600;
+      const scope = {
+        actor: { ...actor, session_expires_at: now + 3600 },
+        application_id: application,
+        route,
+      };
+      const request = id();
+      await store.claimCheck(scope, payment.id, request, expired.txnId);
+      await store.finishCheck(scope, payment.id, request, {
+        id: expired.txnId,
+        state: "pending",
+        checkout_url: null,
+      });
+      await store.callback(expired.txnId, [route], undefined, "1.1.1.1");
+      await new PaymentAutomation(store, [route], () => now).runOnce();
+      expect((await store.page(scope)).items[0]).toMatchObject({
+        state: "pending",
+        provider_transaction_id: expired.txnId,
+        callback_received: true,
+        result_source: "provider_verification",
+      });
+      const row = (await pool.query("SELECT payload FROM servinexa_payments"))
+        .rows[0];
+      expect(
+        new PaymentProtection(key).open<PaymentRecord>(
+          ["payments.v1", "owned", application, connection, payment.id],
+          row.payload,
+        ).callback_result,
+      ).toBeUndefined();
+      const job = (
+        await pool.query("SELECT * FROM servinexa_payment_callback_jobs")
+      ).rows[0];
+      expect(Number(job.received_at)).toBe(received);
+      expect(job.failed).toBe(true);
+      expect(
+        new PaymentProtection(key).open(
+          ["payments.callback.v2", provider.binding, job.id_hash],
+          job.payload,
+        ),
+      ).toMatchObject({ callback: expired, events: [expired] });
+      expect(
+        (await pool.query("SELECT count(*) n FROM servinexa_payment_receipts"))
+          .rows[0].n,
+      ).toBe("0");
+      expect(provider.verify).not.toHaveBeenCalled();
+      expect(provider.lookupReference).not.toHaveBeenCalled();
+    },
+  );
   it("gives a new distinct callback a fresh retention window without refreshing an expired exact duplicate", async () => {
     const expired = callback("TF");
     await complete(expired);

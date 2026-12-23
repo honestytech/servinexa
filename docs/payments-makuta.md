@@ -341,6 +341,8 @@ reserve terminal capacity. A first terminal result wins; conflicting terminal
 and late pending payloads remain retained without reversing it. New conflicting
 terminal evidence produces a coarse audit event without message/reference contents.
 Expired unmatched evidence cannot supersede independent reconciliation.
+Legacy transaction-ID-only hints cannot reactivate it after a transaction is
+explicitly associated; the old encrypted history remains non-applicable.
 A newly admitted distinct callback starts a fresh seven-day matching window when
 the previous window has expired; exact duplicates do not extend it. Earlier
 evidence remains encrypted within the same bounded history, but does not choose
