@@ -15,7 +15,7 @@ import { fixtureMenu, integrationFixture } from "./fixtures";
 import type { Identity, MenuConfig } from "../lib/menu";
 import { useState } from "react";
 import LanguageSwitcher from "../components/language-switcher";
-import { readFileSync } from "node:fs";
+import { readPublicUiFixture as readFileSync } from "../../tests/fixtures/ui-source";
 import { canonicalJson, digest, parseCapability, parseJson, type ConnectIntegration, type ExperienceDocument, type ManagedConnectionView } from "@servinexa/contracts";
 import { ControlWorkspace } from "../lib/control-workspace";
 
