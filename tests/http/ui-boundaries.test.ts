@@ -195,6 +195,44 @@ describe("frontend/backend isolation", () => {
       ]),
     );
 
+  it.each(["?", "#"])(
+    "rejects module suffixes before path normalization or allowlisting: %s",
+    (suffix) => {
+      for (const specifier of [
+        `../../apps/api/src/app.ts${suffix}ignored/../../../../web/tests/example.tsx`,
+        `../components/step${suffix}raw`,
+        `@servinexa/contracts${suffix}raw`,
+        `../../tests/fixtures/openapi${suffix}raw`,
+      ]) {
+        for (const source of [
+          `import { internal } from "${specifier}";`,
+          `import type { Internal } from "${specifier}";`,
+          `export * from "${specifier}";`,
+          `type Internal = import("${specifier}").Internal;`,
+          `import("${specifier}");`,
+          ...[
+            "importActual",
+            "importMock",
+            "mock",
+            "doMock",
+            "unmock",
+            "doUnmock",
+          ].map((method) => `vi.${method}("${specifier}");`),
+        ]) {
+          for (const violations of [check(source), checkTest(source)]) {
+            expect(violations, source).toEqual(
+              expect.arrayContaining([
+                expect.stringContaining(
+                  "Module specifier query/hash suffixes are forbidden in UI",
+                ),
+              ]),
+            );
+          }
+        }
+      }
+    },
+  );
+
   it.each([
     "../app/api/private",
     "../app/server/private",
@@ -486,7 +524,7 @@ describe("frontend/backend isolation", () => {
     'const name = "logo"; new URL(`../public/${name}.webp`, import.meta.url);',
     'const key = "u" + "rl"; new URL("./icon.svg", import.meta[key]);',
     'new URL("./icon.svg", ((import.meta.url)));',
-    'new URL("/logo.svg", "https://public.example");',
+    'new URL("/logo.svg?v=2#logo", "https://public.example");',
   ])(
     "allows checked frontend browser assets in both profiles: %s",
     (source) => {
@@ -540,7 +578,7 @@ describe("frontend/backend isolation", () => {
     '@font-face { src: url("../public/fonts/interface.woff2"); }',
     'body { background: url("data:image/svg+xml,%3Csvg%3E%3C/svg%3E"); }',
     "body { background: url(data:image/png;base64,AAAA); }",
-    'body { background: url("https://cdn.example/logo.svg"); }',
+    'body { background: url("https://cdn.example/logo.svg?v=2#logo"); }',
     "body { filter: url(#shadow); }",
     '/* @import "../../ops/private.css"; */ body::after { content: "url(../../ops/private.css)"; }',
   ])(

@@ -454,6 +454,10 @@ export function uiBoundaryViolations(
     );
   };
   const checkModule = (node: ts.Node, specifier: string) => {
+    if (/[?#]/.test(specifier)) {
+      report(node, "Module specifier query/hash suffixes are forbidden in UI");
+      return;
+    }
     if (
       specifier === "vitest" &&
       !ts.isImportDeclaration(node) &&
