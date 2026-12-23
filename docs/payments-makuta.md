@@ -590,6 +590,41 @@ State is `pending`, `paid` or `failed`; checkout URL may be `null`. Only indepen
 GET verification can establish paid. No unapproved URLs, redirects, cookies or
 provider response bodies are followed/forwarded.
 
+## Creation response evidence
+
+Open a recorded payment's **Payment technical details > Creation response
+evidence** to inspect the retained HTTP diagnostics and exact decimal financial
+comparisons. **Copy creation evidence** exports the same redacted, app-scoped
+evidence without calling MAKUTA, changing a payment or retrying creation.
+Read-only workspace members with payment-history access can inspect and copy it.
+If clipboard access fails, a labeled, read-only JSON field is focused and
+selected for manual copying. Success/failure feedback refers to evidence, not IDs.
+
+The view shows the requested amount/currency/fee policy, the retained returned
+amount, currency, fee policy, fee, debit and credit, and explicit validation issue
+codes. A returned transaction ID is labeled as not proving a validated
+association; displaying it never associates or completes a transaction. Numeric
+strings remain exact, including precision and exponent notation. No fee rate,
+missing value or final payment outcome is invented.
+
+New validation failures retain bounded issue codes with the original encrypted
+creation diagnostics. Older records can reconstruct comparisons from their
+existing encrypted, allowlisted financial fields without a schema migration.
+The UI and export distinguish **recorded validation reasons** from
+**reconstructed comparisons**; the latter are not original server-log events.
+Records without a retained financial response show that limitation instead.
+
+Only a bounded financial comparison and coarse network events are exposed.
+Provider bodies, callback messages, checkout tokens, credentials, account
+numbers, PIN/card data and private provider error text remain excluded. Monetary
+values stay out of ordinary diagnostic logs. HTTP 200, a validation rejection,
+or an absence of evidence never establishes the final payment result.
+Known account-number echoes in returned IDs and monetary fields are withheld
+on every history read, including historical records and exact decimal/exponent
+representations. `redacted_fields` identifies those fields; null redacted values
+are labeled as withheld rather than not retained. Validation still uses the
+original encrypted retained values, which are neither rewritten nor substituted.
+
 ## HTTP and callbacks
 
 Customer routes are below `/control/api/payments/apps/:appId`:

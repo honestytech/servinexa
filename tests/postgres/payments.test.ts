@@ -37,6 +37,7 @@ import {
 import {
   PaymentNotDispatched,
   type PaymentProvider,
+  type PaymentProviderDiagnostic,
   type ProviderPayment,
 } from "../../apps/api/src/application/payments.js";
 import { PostgresPayments } from "../../apps/api/src/infrastructure/payment-store.js";
@@ -734,6 +735,121 @@ describe("owned durable payment journal", () => {
       JSON.stringify(await restarted.page(developer(), app, connection)),
     ).not.toContain("provider_diagnostics");
   });
+  it.each(
+    (["recorded", "reconstructed"] as const).flatMap((validation_basis) =>
+      [false, true].map((redacted) => ({ validation_basis, redacted })),
+    ),
+  )(
+    "serves $validation_basis encrypted creation evidence (sensitive echo redacted=$redacted) after restart without provider calls or payment mutation",
+    async ({ validation_basis, redacted }) => {
+      const request = { ...input(), amount_minor: "100005" };
+      const account = request.account_number.replace(/^\+/, "");
+      vi.mocked(provider.create).mockImplementationOnce(
+        async (_prepared, _input, reference, authorize, observe, retain) => {
+          await authorize();
+          observe?.({
+            stage: "create",
+            code: "HTTP_RESPONSE_RECEIVED",
+            observed_at: now,
+            http_status: 200,
+          });
+          retain?.({
+            id: redacted ? `txn-${account}` : "synthetic-unvalidated-id",
+            thirdPartyReference: reference,
+            currency: "CDF",
+            feeMode: "DEDUCT",
+            amount: redacted ? account : "1000.00",
+            totalFee: redacted ? `${account}.00` : "5.00",
+            amountDebited: redacted ? account : "1000.00",
+            amountCredited: redacted ? `${account}e0` : "995.00",
+          });
+          const rejected: PaymentProviderDiagnostic = {
+            stage: "create",
+            code: "PAYMENT_RESPONSE_REJECTED",
+            observed_at: now + 0.001,
+            http_status: null,
+          };
+          if (validation_basis === "recorded")
+            rejected.validation_issues = [
+              "AMOUNT_MISMATCH",
+              "FEE_TOTAL_MISMATCH",
+            ];
+          observe?.(rejected);
+          throw new Error("Synthetic financial mismatch");
+        },
+      );
+      const payment = await service.create(
+        developer(),
+        app,
+        connection,
+        request,
+      );
+      expect(payment.state).toBe("unknown");
+      const snapshot = async () =>
+        (
+          await pool.query(
+            "SELECT payload,state,provider_id_hash,auto_check_at FROM servinexa_payments WHERE id=$1",
+            [payment.id],
+          )
+        ).rows[0];
+      const before = await snapshot();
+      expect(before.payload.includes(Buffer.from("1000.00"))).toBe(false);
+      expect(before.provider_id_hash).toBeNull();
+      const restarted = new PaymentService(
+        new PostgresPayments(pool, key, () => now, revalidate),
+        [route],
+        () => now,
+      );
+      const history = await restarted.page(
+        { ...developer(), role: "viewer" },
+        app,
+        connection,
+      );
+      expect(history.items[0]).toMatchObject({
+        state: "unknown",
+        provider_transaction_id: null,
+        creation_evidence: {
+          validation_basis,
+          validation_issues: ["AMOUNT_MISMATCH", "FEE_TOTAL_MISMATCH"],
+          comparison: {
+            requested_amount: "1000.05",
+            returned_amount: redacted ? null : "1000.00",
+            returned_fee: redacted ? null : "5.00",
+            returned_debit: redacted ? null : "1000.00",
+            returned_credit: redacted ? null : "995.00",
+            returned_transaction_id: redacted
+              ? null
+              : "synthetic-unvalidated-id",
+          },
+        },
+      });
+      expect(JSON.stringify(history)).not.toMatch(
+        /account_number|provider_diagnostics|creation_response|access_token/,
+      );
+      if (redacted) {
+        expect(JSON.stringify(history)).not.toContain(account);
+        expect(
+          history.items[0]!.creation_evidence!.comparison!.redacted_fields,
+        ).toEqual([
+          "returned_amount",
+          "returned_fee",
+          "returned_debit",
+          "returned_credit",
+          "returned_transaction_id",
+        ]);
+      }
+      expect(() =>
+        restarted.page({ ...developer(), tenant_id: "other" }, app, connection),
+      ).toThrow("NOT_FOUND");
+      expect(
+        await restarted.create(developer(), app, connection, request),
+      ).toEqual(payment);
+      expect(await worker().runOnce()).toBe(false);
+      expect(await snapshot()).toEqual(before);
+      expect(provider.create).toHaveBeenCalledOnce();
+      expect(provider.verify).not.toHaveBeenCalled();
+    },
+  );
   it.each(["manual", "automatic"] as const)(
     "retains creation and failed %s verification diagnostics without changing payment recovery",
     async (mode) => {

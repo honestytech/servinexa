@@ -31,6 +31,7 @@ import {
 import { PaymentProtection } from "./payment-protection.js";
 import { activePaymentApplication } from "./payment-application-authority.js";
 import { paymentBusinessIdentity } from "./payment-business-identity.js";
+import { paymentCreationEvidence } from "../application/payment-creation-evidence.js";
 
 interface PaymentRow extends QueryResultRow {
   tenant_id: string;
@@ -263,9 +264,14 @@ export class PostgresPayments implements PaymentStore {
             ],
           )
         ).rows;
-        const items = rows
-            .slice(0, 25)
-            .map((row) => this.record(scope, row).view),
+        const items = rows.slice(0, 25).map((row) => {
+            const record = this.record(scope, row);
+            const evidence = paymentCreationEvidence(record);
+            return {
+              ...record.view,
+              ...(evidence ? { creation_evidence: evidence } : {}),
+            };
+          }),
           last = items.at(-1);
         const count = (
           await client.query(

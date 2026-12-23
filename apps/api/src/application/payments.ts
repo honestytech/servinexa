@@ -1,9 +1,12 @@
 import {
+  PAYMENT_RESPONSE_ISSUES,
   isPaymentPhoneNumber,
   type CreatePayment,
   type PaymentAmount,
   type PaymentFeeMode,
   type PaymentState,
+  type PaymentDiagnosticCode,
+  type PaymentResponseIssue,
 } from "@servinexa/contracts";
 import { ControlRejected } from "./control-policy.js";
 
@@ -160,8 +163,11 @@ export function paymentResponse(
     result.currency = source.currency;
   if (source.feeMode === "ADD" || source.feeMode === "DEDUCT")
     result.feeMode = source.feeMode;
-  if (["TS", "TF", "TP"].includes(String(source.status)))
-    result.status = String(source.status);
+  if (
+    typeof source.status === "string" &&
+    ["TS", "TF", "TP"].includes(source.status)
+  )
+    result.status = source.status;
   for (const field of [
     "amount",
     "totalFee",
@@ -180,18 +186,11 @@ export function paymentResponse(
 }
 export interface PaymentProviderDiagnostic {
   stage: "oauth" | "create" | "verify";
-  code:
-    | "REQUEST_ATTEMPTED"
-    | "HTTP_RESPONSE_RECEIVED"
-    | "TRANSPORT_FAILED"
-    | "TIMEOUT"
-    | "HTTP_STATUS_REJECTED"
-    | "RESPONSE_FORMAT_REJECTED"
-    | "OAUTH_RESPONSE_REJECTED"
-    | "PAYMENT_RESPONSE_REJECTED";
+  code: PaymentDiagnosticCode;
   observed_at: number;
   http_status: number | null;
   correlation_id?: string;
+  validation_issues?: PaymentResponseIssue[];
 }
 export type PaymentProviderObserver = (
   diagnostic: PaymentProviderDiagnostic,
@@ -229,6 +228,18 @@ export function paymentProviderDiagnostics(
         code: item.code,
         observed_at: item.observed_at,
         http_status: item.http_status,
+        ...(item.code === "PAYMENT_RESPONSE_REJECTED" &&
+        Array.isArray(item.validation_issues)
+          ? {
+              validation_issues: [
+                ...new Set(
+                  item.validation_issues
+                    .slice(0, PAYMENT_RESPONSE_ISSUES.length)
+                    .filter((issue) => PAYMENT_RESPONSE_ISSUES.includes(issue)),
+                ),
+              ],
+            }
+          : {}),
         ...(typeof item.correlation_id === "string" &&
         /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$(?![\s\S])/i.test(
           item.correlation_id,
