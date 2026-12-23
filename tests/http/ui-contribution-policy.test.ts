@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  auditOpenUiPrs,
   changedTreeFiles,
   enforceUiScope,
   type GitTreeEntry,
@@ -30,6 +31,9 @@ function fixture(
     baseTree?: GitTreeEntry[];
     headTree?: GitTreeEntry[];
     baseRef?: string;
+    commits?: { sha: string; parents: { sha: string }[] }[];
+    totalCommits?: number;
+    commitTrees?: Record<string, GitTreeEntry[]>;
   } = {},
 ) {
   const mutations: { path: string; method: string; body: unknown }[] = [];
@@ -51,16 +55,27 @@ function fixture(
           ? [{ protected: true, commit: { sha: head } }]
           : []
       ) as T;
-    if (path.includes("/compare/"))
-      return { merge_base_commit: { sha: pr.base.sha } } as T;
+    if (path.includes("/compare/")) {
+      const commits = options.commits ?? [
+        { sha: head, parents: [{ sha: pr.base.sha }] },
+      ];
+      const page = Number(path.match(/page=(\d+)$/)?.[1] ?? 1);
+      return {
+        merge_base_commit: { sha: pr.base.sha },
+        total_commits: options.totalCommits ?? commits.length,
+        commits: commits.slice((page - 1) * 100, page * 100),
+      } as T;
+    }
     if (path.includes("/git/trees/")) {
       expect(path).toMatch(/^repos\/honestytech\/servinexa\/git\/trees\//);
       const base = path.includes(pr.base.sha);
+      const sha = path.split("/git/trees/")[1]!.split("?")[0]!;
       return {
         truncated: options.truncated === (base ? "base" : "head"),
         tree: base
           ? (options.baseTree ?? [])
-          : (options.headTree ?? [
+          : (options.commitTrees?.[sha] ??
+            options.headTree ?? [
               { ...tree[0]!, path: options.filename ?? css },
             ]),
       } as T;
@@ -276,6 +291,93 @@ describe("UI-only contribution policy", () => {
       "web/components/copied.tsx",
     ]);
     expect(scopeViolations(files, after)).toEqual(["scripts/deploy.ts", css]);
+  });
+
+  it("rejects protected changes later reverted instead of caching a pass before main advances", async () => {
+    const intermediate = "e".repeat(40);
+    const protectedFile = { ...tree[0]!, path: "apps/api/src/app.ts" };
+    const { request } = fixture({
+      baseTree: [protectedFile],
+      headTree: [protectedFile, ...tree],
+      commits: [
+        { sha: intermediate, parents: [{ sha: pr.base.sha }] },
+        { sha: head, parents: [{ sha: intermediate }] },
+      ],
+      commitTrees: {
+        [intermediate]: [{ ...protectedFile, sha: "d".repeat(40) }],
+      },
+    });
+    expect(await enforceUiScope(123, request)).toBe(false);
+  });
+
+  it("checks every merge parent, not only the first-parent or final diff", async () => {
+    const otherParent = "e".repeat(40);
+    const protectedFile = { ...tree[0]!, path: "apps/api/src/app.ts" };
+    const { request } = fixture({
+      baseTree: [protectedFile],
+      headTree: [protectedFile, ...tree],
+      commits: [
+        { sha: head, parents: [{ sha: pr.base.sha }, { sha: otherParent }] },
+      ],
+      commitTrees: {
+        [otherParent]: [{ ...protectedFile, sha: "d".repeat(40) }],
+      },
+    });
+    expect(await enforceUiScope(123, request)).toBe(false);
+  });
+
+  it("allows UI-only history across paginated immutable commit lists", async () => {
+    const commits = Array.from({ length: 101 }, (_, index) => ({
+      sha: index === 100 ? head : (index + 1).toString(16).padStart(40, "0"),
+      parents: [
+        {
+          sha: index === 0 ? pr.base.sha : index.toString(16).padStart(40, "0"),
+        },
+      ],
+    }));
+    const { request, reads } = fixture({ commits });
+    expect(await enforceUiScope(123, request)).toBe(true);
+    expect(
+      reads.some(
+        (path) => path.includes("/compare/") && path.endsWith("page=2"),
+      ),
+    ).toBe(true);
+  });
+
+  it("fails closed when commit history is incomplete", async () => {
+    const { request } = fixture({ totalCommits: 2 });
+    await expect(enforceUiScope(123, request)).rejects.toThrow(
+      "Incomplete commit history",
+    );
+  });
+
+  it("refreshes all open main PRs after a base push without repeating feedback", async () => {
+    const other = "e".repeat(40);
+    const { request: api, mutations } = fixture({ filename: "package.json" });
+    const request = async <T>(
+      path: string,
+      method = "GET",
+      body?: unknown,
+    ): Promise<T> => {
+      if (path.includes("/pulls?"))
+        return [{ number: 123 }, { number: 124 }] as T;
+      if (path.endsWith("/pulls/124"))
+        return { ...pr, head: { sha: other } } as T;
+      if (path.includes(`/commits/${other}/branches-where-head`))
+        return [{ protected: true, commit: { sha: other } }] as T;
+      return api<T>(path, method, body);
+    };
+    expect(await auditOpenUiPrs(request)).toBe(false);
+    expect(
+      mutations.find(
+        (call) =>
+          call.path.endsWith(`/statuses/${other}`) &&
+          (call.body as { state: string }).state === "success",
+      ),
+    ).toBeDefined();
+    expect(mutations.some((call) => call.path.endsWith("/comments"))).toBe(
+      false,
+    );
   });
 
   it.each([

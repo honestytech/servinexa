@@ -27,6 +27,11 @@ export interface GitTreeEntry extends TreeEntry {
   sha: string;
 }
 
+interface ComparedCommit {
+  sha: string;
+  parents: { sha: string }[];
+}
+
 type Request = <T>(path: string, method?: string, body?: unknown) => Promise<T>;
 
 export function changedTreeFiles(
@@ -118,6 +123,7 @@ function snapshot(pr: PullRequest): string {
 export async function enforceUiScope(
   number: number,
   request: Request,
+  postFeedback = true,
 ): Promise<boolean> {
   if (!Number.isSafeInteger(number) || number < 1)
     throw new Error("Invalid PR number");
@@ -143,18 +149,28 @@ export async function enforceUiScope(
     );
     let violations: string[] = [];
     if (!ownerControlled) {
-      const comparison = await request<{ merge_base_commit: { sha: string } }>(
-        `${prefix}/compare/${pr.base.sha}...${pr.head.sha}`,
-      );
+      const comparePath = `${prefix}/compare/${pr.base.sha}...${pr.head.sha}?per_page=100&page=`;
+      const comparison = await request<{
+        merge_base_commit: { sha: string };
+        total_commits: number;
+        commits: ComparedCommit[];
+      }>(`${comparePath}1`);
       const base = comparison.merge_base_commit.sha;
       if (!/^[a-f0-9]{40}$/.test(base)) throw new Error("Invalid merge base");
-      const readTree = async (sha: string) => {
-        const result = await request<{
-          truncated: boolean;
-          tree: GitTreeEntry[];
-        }>(`${prefix}/git/trees/${sha}?recursive=1`);
-        if (result.truncated) throw new Error("Incomplete Git tree");
-        return result.tree;
+      const trees = new Map<string, Promise<GitTreeEntry[]>>();
+      const readTree = (sha: string): Promise<GitTreeEntry[]> => {
+        if (!/^[a-f0-9]{40}$/.test(sha)) throw new Error("Invalid commit");
+        let tree = trees.get(sha);
+        if (!tree) {
+          tree = request<{ truncated: boolean; tree: GitTreeEntry[] }>(
+            `${prefix}/git/trees/${sha}?recursive=1`,
+          ).then((result) => {
+            if (result.truncated) throw new Error("Incomplete Git tree");
+            return result.tree;
+          });
+          trees.set(sha, tree);
+        }
+        return tree;
       };
       const [baseTree, headTree] = await Promise.all([
         readTree(base),
@@ -164,17 +180,61 @@ export async function enforceUiScope(
         changedTreeFiles(baseTree, headTree),
         headTree,
       );
+      if (!violations.length) {
+        const total = comparison.total_commits;
+        if (!Number.isSafeInteger(total) || total < 0)
+          throw new Error("Incomplete commit history");
+        const commits = new Map<string, ComparedCommit>();
+        const addCommits = (batch: ComparedCommit[]) => {
+          if (!batch.length || batch.length > 100)
+            throw new Error("Incomplete commit history");
+          for (const commit of batch) {
+            if (!/^[a-f0-9]{40}$/.test(commit.sha) || commits.has(commit.sha))
+              throw new Error("Incomplete commit history");
+            commits.set(commit.sha, commit);
+          }
+        };
+        if (total) addCommits(comparison.commits);
+        for (let page = 2; commits.size < total; page++) {
+          const batch = await request<{ commits: ComparedCommit[] }>(
+            `${comparePath}${page}`,
+          );
+          addCommits(batch.commits);
+        }
+        if (
+          commits.size !== total ||
+          (total > 0 && !commits.has(pr.head.sha)) ||
+          (total === 0 && (comparison.commits.length || base !== pr.head.sha))
+        )
+          throw new Error("Incomplete commit history");
+        for (const commit of commits.values()) {
+          if (!commit.parents.length)
+            throw new Error("Unverifiable commit ancestry");
+          const currentTree = await readTree(commit.sha);
+          for (const parent of commit.parents) {
+            const parentTree = await readTree(parent.sha);
+            violations = scopeViolations(
+              changedTreeFiles(parentTree, currentTree),
+              currentTree,
+            );
+            if (violations.length) break;
+          }
+          if (violations.length) break;
+        }
+      }
     }
     if (violations.length) {
       await status("failure", "Rejected: changes exceed UI-only scope");
-      const current = await request<PullRequest>(prPath);
-      if (current.state === "open" && snapshot(current) === snapshot(pr)) {
+      const current = postFeedback
+        ? await request<PullRequest>(prPath)
+        : undefined;
+      if (current?.state === "open" && snapshot(current) === snapshot(pr)) {
         const paths = violations
           .slice(0, 20)
           .map((path) => `    ${JSON.stringify(path)}`)
           .join("\n");
         await request(`${prefix}/issues/${number}/comments`, "POST", {
-          body: `Commit \`${pr.head.sha}\` against base \`${pr.base.sha}\` is rejected by the UI-only contribution policy. Its failing scope status blocks merging into main.\n\nOnly @${policyOwner} is exempt through verified protected-origin content. Other contributors may change Studio/Admin UI components, pages, styles, UI component tests and approved static images. Backend, infrastructure, auth/data libraries, contracts, payments, dependencies, CI and deployment are owner-only. Symlinks and executable files are not allowed.\n\nOut-of-scope changes:\n\n${paths}\n\nPush UI-only corrections to this PR. Owner-controlled backend or infrastructure changes must be submitted separately from protected origin branches.`,
+          body: `Commit \`${pr.head.sha}\` against base \`${pr.base.sha}\` is rejected by the UI-only contribution policy. Its failing scope status blocks merging into main.\n\nOnly @${policyOwner} is exempt through verified protected-origin content. Other contributors may change Studio/Admin UI components, pages, styles, UI component tests and approved static images. Every introduced commit must be UI-only against every parent, not just the final diff. Backend, infrastructure, auth/data libraries, contracts, payments, dependencies, CI and deployment are owner-only. Symlinks and executable files are not allowed.\n\nOut-of-scope changes:\n\n${paths}\n\nRemove protected edits from the branch history, using rebase/squash if needed. Owner-controlled backend or infrastructure changes must be submitted separately from protected origin branches.`,
         });
       }
       return false;
@@ -192,6 +252,18 @@ export async function enforceUiScope(
       "Scope could not be verified; merging remains blocked",
     );
     throw error;
+  }
+}
+
+export async function auditOpenUiPrs(request: Request): Promise<boolean> {
+  let passed = true;
+  for (let page = 1; ; page++) {
+    const prs = await request<{ number: number }[]>(
+      `repos/${repository}/pulls?state=open&base=main&per_page=100&page=${page}`,
+    );
+    for (const pr of prs)
+      passed = (await enforceUiScope(pr.number, request, false)) && passed;
+    if (prs.length < 100) return passed;
   }
 }
 
@@ -221,7 +293,9 @@ async function main(): Promise<void> {
       throw new Error(`GitHub policy request failed: HTTP ${response.status}`);
     return (await response.json()) as T;
   };
-  const passed = await enforceUiScope(Number(process.env.PR_NUMBER), request);
+  const passed = process.env.PR_NUMBER
+    ? await enforceUiScope(Number(process.env.PR_NUMBER), request)
+    : await auditOpenUiPrs(request);
   if (!passed) process.exitCode = 1;
 }
 

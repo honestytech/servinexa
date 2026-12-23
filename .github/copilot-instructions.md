@@ -30,6 +30,12 @@ infra, auth/data libraries, contracts, provider integrations, payments, migratio
 dependencies, configuration, CI, policy and deployment are owner-only. The owner
 must author any backend or infrastructure change separately.
 
+Every introduced commit must stay within the UI allowlist against every parent,
+including edits later reverted. This prevents a previously passing head from
+becoming a protected-file revert when `main` advances. Rebase/squash designer
+branches if updating them would otherwise bring backend changes into their merge
+diffs. The guard refreshes open main PRs after main advances.
+
 Allowed component files may contain existing effects, permission checks or API
 calls. The automated path check does not prove that edits inside them are
 UI-only. Required owner review must reject changes to business/auth/payment

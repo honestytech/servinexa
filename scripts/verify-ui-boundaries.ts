@@ -31,6 +31,13 @@ const browserNextModules = new Set([
   "next/font/local",
   "next/web-vitals",
 ]);
+const forbiddenMembers = new Set([
+  "constructor",
+  "require",
+  "eval",
+  "Function",
+  "__non_webpack_require__",
+]);
 
 function isTypeOnlyImport(node: ts.Node): boolean {
   if (ts.isImportTypeNode(node)) return true;
@@ -140,7 +147,7 @@ export function uiBoundaryViolations(
       (!specifier.startsWith(".") &&
         specifier
           .split("/")
-          .some((part) => part === ".." || part === "node_modules"))
+          .some((part) => ["", ".", "..", "node_modules"].includes(part)))
     ) {
       report(node, `Server module is forbidden in UI: ${specifier}`);
       return;
@@ -227,16 +234,7 @@ export function uiBoundaryViolations(
     ) {
       const name = memberName(node);
       const receiver = unwrap(node.expression);
-      if (
-        name &&
-        [
-          "constructor",
-          "require",
-          "eval",
-          "Function",
-          "__non_webpack_require__",
-        ].includes(name)
-      )
+      if (name && forbiddenMembers.has(name))
         report(
           node,
           "Escaped module loading or dynamic code execution is forbidden in UI",
@@ -250,6 +248,21 @@ export function uiBoundaryViolations(
           ))
       )
         report(node, "Reflective backend/global access is forbidden in UI");
+    }
+    if (ts.isBindingElement(node) && ts.isObjectBindingPattern(node.parent)) {
+      const key = node.propertyName ?? node.name;
+      const literal = ts.isComputedPropertyName(key)
+        ? unwrap(key.expression)
+        : key;
+      const name =
+        ts.isIdentifier(literal) || ts.isStringLiteralLike(literal)
+          ? literal.text
+          : undefined;
+      if (name && forbiddenMembers.has(name))
+        report(
+          node,
+          "Escaped module loading or dynamic code execution is forbidden in UI",
+        );
     }
     if (ts.isIdentifier(node) && !isName(node)) {
       const reference = outerExpression(node);
