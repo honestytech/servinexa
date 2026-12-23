@@ -101,6 +101,12 @@ export type PaymentDiagnosticCode =
   | "RESPONSE_FORMAT_REJECTED"
   | "OAUTH_RESPONSE_REJECTED"
   | "PAYMENT_RESPONSE_REJECTED";
+export type PaymentCreationEvidenceField =
+  | "returned_amount"
+  | "returned_fee"
+  | "returned_debit"
+  | "returned_credit"
+  | "returned_transaction_id";
 export interface PaymentCreationEvidence {
   events: {
     stage: "oauth" | "create";
@@ -121,6 +127,7 @@ export interface PaymentCreationEvidence {
     returned_debit: string | null;
     returned_credit: string | null;
     returned_transaction_id: string | null;
+    redacted_fields?: PaymentCreationEvidenceField[];
     reference_matches: boolean;
   } | null;
 }

@@ -1,6 +1,7 @@
 import type {
   PaymentAmount,
   PaymentCreationEvidence,
+  PaymentCreationEvidenceField,
   PaymentFeeMode,
   PaymentResponseIssue,
 } from "@servinexa/contracts";
@@ -68,11 +69,23 @@ export function paymentResponseIssues(
     issues.push("FEE_TOTAL_MISMATCH");
   if (
     (response.status !== undefined &&
-      !["TS", "TF", "TP"].includes(String(response.status))) ||
+      (typeof response.status !== "string" ||
+        !["TS", "TF", "TP"].includes(response.status))) ||
     (!creation && response.status === undefined)
   )
     issues.push("STATUS_INVALID");
   return issues;
+}
+
+function sensitiveEcho(value: string | null, account: string): boolean {
+  if (value === null) return false;
+  const digits = account.replace(/^\+/, "");
+  if (value.replace(/[^0-9]/g, "").includes(digits)) return true;
+  try {
+    return paymentMinor(value, 0, 19) === digits;
+  } catch {
+    return false;
+  }
 }
 
 export function paymentCreationEvidence(
@@ -91,6 +104,41 @@ export function paymentCreationEvidence(
       event.code === "PAYMENT_RESPONSE_REJECTED" &&
       (event.validation_issues?.length ?? 0) > 0,
   );
+  const comparison: PaymentCreationEvidence["comparison"] = response
+    ? {
+        requested_amount: paymentDecimal(record.input),
+        requested_currency: record.input.currency,
+        requested_fee_mode: record.input.fee_mode ?? "DEDUCT",
+        returned_amount: response.amount ?? null,
+        returned_currency: response.currency ?? null,
+        returned_fee_mode:
+          response.feeMode === "ADD" || response.feeMode === "DEDUCT"
+            ? response.feeMode
+            : null,
+        returned_fee: response.totalFee ?? null,
+        returned_debit: response.amountDebited ?? null,
+        returned_credit: response.amountCredited ?? null,
+        returned_transaction_id: response.id ?? null,
+        reference_matches:
+          response.thirdPartyReference === record.view.provider_reference,
+      }
+    : null;
+  if (comparison) {
+    const fields: PaymentCreationEvidenceField[] = [
+      "returned_amount",
+      "returned_fee",
+      "returned_debit",
+      "returned_credit",
+      "returned_transaction_id",
+    ];
+    const redacted = fields.filter((field) =>
+      sensitiveEcho(comparison[field], record.input.account_number),
+    );
+    if (redacted.length) {
+      for (const field of redacted) comparison[field] = null;
+      comparison.redacted_fields = redacted;
+    }
+  }
   return {
     events: diagnostics.map((event) => ({
       stage: event.stage as "oauth" | "create",
@@ -110,24 +158,6 @@ export function paymentCreationEvidence(
             true,
           )
         : []),
-    comparison: response
-      ? {
-          requested_amount: paymentDecimal(record.input),
-          requested_currency: record.input.currency,
-          requested_fee_mode: record.input.fee_mode ?? "DEDUCT",
-          returned_amount: response.amount ?? null,
-          returned_currency: response.currency ?? null,
-          returned_fee_mode:
-            response.feeMode === "ADD" || response.feeMode === "DEDUCT"
-              ? response.feeMode
-              : null,
-          returned_fee: response.totalFee ?? null,
-          returned_debit: response.amountDebited ?? null,
-          returned_credit: response.amountCredited ?? null,
-          returned_transaction_id: response.id ?? null,
-          reference_matches:
-            response.thirdPartyReference === record.view.provider_reference,
-        }
-      : null,
+    comparison,
   };
 }

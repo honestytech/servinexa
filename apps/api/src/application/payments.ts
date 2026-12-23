@@ -163,8 +163,11 @@ export function paymentResponse(
     result.currency = source.currency;
   if (source.feeMode === "ADD" || source.feeMode === "DEDUCT")
     result.feeMode = source.feeMode;
-  if (["TS", "TF", "TP"].includes(String(source.status)))
-    result.status = String(source.status);
+  if (
+    typeof source.status === "string" &&
+    ["TS", "TF", "TP"].includes(source.status)
+  )
+    result.status = source.status;
   for (const field of [
     "amount",
     "totalFee",

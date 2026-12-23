@@ -275,6 +275,16 @@ async function authorApiDraft(page: Page, value: string) {
 test("read-only creation evidence exposes exact financial differences accessibly in English and French without provider execution", async ({
   page,
 }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      value: {
+        writeText: async () => {
+          throw new Error("synthetic clipboard denial");
+        },
+      },
+      configurable: true,
+    });
+  });
   const { panel, writes } = await open(page, "viewer", "sandbox", {
     creation_evidence: {
       events: [
@@ -294,11 +304,12 @@ test("read-only creation evidence exposes exact financial differences accessibly
         returned_amount: "1000.00",
         returned_currency: "CDF",
         returned_fee_mode: "DEDUCT",
-        returned_fee: "5.00",
+        returned_fee: null,
         returned_debit: "1000.00",
         returned_credit: "995.00",
         returned_transaction_id: "synthetic-unvalidated-id",
         reference_matches: true,
+        redacted_fields: ["returned_fee"],
       },
     },
   });
@@ -314,6 +325,23 @@ test("read-only creation evidence exposes exact financial differences accessibly
       name: "Copy creation evidence · Synthetic-UAT-Order",
     }),
   ).toBeEnabled();
+  await evidence
+    .getByRole("button", {
+      name: "Copy creation evidence · Synthetic-UAT-Order",
+    })
+    .click();
+  const fallback = evidence.getByRole("textbox", {
+    name: "Creation evidence JSON · Synthetic-UAT-Order",
+  });
+  await expect(fallback).toBeFocused();
+  await expect(fallback).toHaveAttribute("readonly", "");
+  expect(
+    JSON.parse(await fallback.inputValue()).creation_evidence.comparison
+      .redacted_fields,
+  ).toEqual(["returned_fee"]);
+  await expect(
+    evidence.getByText("Withheld (sensitive echo)", { exact: true }),
+  ).toBeVisible();
   await audit(page, panel);
   expect(
     await page.evaluate(
@@ -330,7 +358,20 @@ test("read-only creation evidence exposes exact financial differences accessibly
     "Le montant renvoyé diffère du montant demandé.",
   );
   await expect(french.getByText("1000.05", { exact: true })).toBeVisible();
+  await expect(
+    french.getByRole("textbox", {
+      name: "Preuves de création JSON · Synthetic-UAT-Order",
+    }),
+  ).toBeVisible();
+  await expect(
+    french.getByText("Masqué (donnée sensible répétée)", { exact: true }),
+  ).toBeVisible();
   await audit(page, panel);
+  expect(
+    await page.evaluate(
+      () => window.document.documentElement.scrollWidth <= innerWidth + 1,
+    ),
+  ).toBe(true);
   expect(writes.filter((path) => path.startsWith("/payments/"))).toEqual([]);
 });
 

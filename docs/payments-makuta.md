@@ -597,6 +597,8 @@ evidence** to inspect the retained HTTP diagnostics and exact decimal financial
 comparisons. **Copy creation evidence** exports the same redacted, app-scoped
 evidence without calling MAKUTA, changing a payment or retrying creation.
 Read-only workspace members with payment-history access can inspect and copy it.
+If clipboard access fails, a labeled, read-only JSON field is focused and
+selected for manual copying. Success/failure feedback refers to evidence, not IDs.
 
 The view shows the requested amount/currency/fee policy, the retained returned
 amount, currency, fee policy, fee, debit and credit, and explicit validation issue
@@ -617,6 +619,11 @@ Provider bodies, callback messages, checkout tokens, credentials, account
 numbers, PIN/card data and private provider error text remain excluded. Monetary
 values stay out of ordinary diagnostic logs. HTTP 200, a validation rejection,
 or an absence of evidence never establishes the final payment result.
+Known account-number echoes in returned IDs and monetary fields are withheld
+on every history read, including historical records and exact decimal/exponent
+representations. `redacted_fields` identifies those fields; null redacted values
+are labeled as withheld rather than not retained. Validation still uses the
+original encrypted retained values, which are neither rewritten nor substituted.
 
 ## HTTP and callbacks
 

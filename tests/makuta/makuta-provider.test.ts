@@ -430,6 +430,44 @@ describe("native MAKUTA adapter", () => {
     ]);
     expect(JSON.stringify(diagnostics)).not.toContain("never-expose");
   });
+  it("retains financial evidence and a specific reason when a valid JSON status object shadows conversion methods", async () => {
+    const { provider, calls } = fixture(
+      reply(
+        response({
+          status: { toString: null, valueOf: null },
+        }),
+      ),
+    );
+    const diagnostics: PaymentProviderDiagnostic[] = [];
+    const retain = vi.fn();
+    await expect(
+      provider.create(
+        provider.prepare(input, reference),
+        input,
+        reference,
+        undefined,
+        (event) => diagnostics.push(event),
+        retain,
+      ),
+    ).rejects.toThrow("Payment provider outcome unknown");
+    expect(diagnostics.at(-1)).toMatchObject({
+      code: "PAYMENT_RESPONSE_REJECTED",
+      validation_issues: ["STATUS_INVALID"],
+    });
+    expect(retain).toHaveBeenCalledOnce();
+    expect(retain.mock.calls[0]![0]).toMatchObject({
+      id: providerId,
+      amount: "9999999999999999.99",
+      totalFee: "0.01",
+      amountDebited: "9999999999999999.99",
+      amountCredited: "9999999999999999.98",
+    });
+    expect(retain.mock.calls[0]![0]).not.toHaveProperty("status");
+    expect(JSON.stringify(diagnostics)).not.toMatch(
+      /999999|never-expose|toString|valueOf/,
+    );
+    expect(calls.map((call) => call.request.method)).toEqual(["POST", "POST"]);
+  });
   it("records the actual failed financial checks without putting monetary values or provider payloads in diagnostics", async () => {
     const payment = { ...input, amount_minor: "100005", currency: "CDF" };
     const { provider, calls } = fixture(

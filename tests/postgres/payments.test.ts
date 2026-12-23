@@ -735,10 +735,15 @@ describe("owned durable payment journal", () => {
       JSON.stringify(await restarted.page(developer(), app, connection)),
     ).not.toContain("provider_diagnostics");
   });
-  it.each(["recorded", "reconstructed"] as const)(
-    "serves %s encrypted creation evidence after restart to scoped read-only history without provider calls or payment mutation",
-    async (validation_basis) => {
+  it.each(
+    (["recorded", "reconstructed"] as const).flatMap((validation_basis) =>
+      [false, true].map((redacted) => ({ validation_basis, redacted })),
+    ),
+  )(
+    "serves $validation_basis encrypted creation evidence (sensitive echo redacted=$redacted) after restart without provider calls or payment mutation",
+    async ({ validation_basis, redacted }) => {
       const request = { ...input(), amount_minor: "100005" };
+      const account = request.account_number.replace(/^\+/, "");
       vi.mocked(provider.create).mockImplementationOnce(
         async (_prepared, _input, reference, authorize, observe, retain) => {
           await authorize();
@@ -749,14 +754,14 @@ describe("owned durable payment journal", () => {
             http_status: 200,
           });
           retain?.({
-            id: "synthetic-unvalidated-id",
+            id: redacted ? `txn-${account}` : "synthetic-unvalidated-id",
             thirdPartyReference: reference,
             currency: "CDF",
             feeMode: "DEDUCT",
-            amount: "1000.00",
-            totalFee: "5.00",
-            amountDebited: "1000.00",
-            amountCredited: "995.00",
+            amount: redacted ? account : "1000.00",
+            totalFee: redacted ? `${account}.00` : "5.00",
+            amountDebited: redacted ? account : "1000.00",
+            amountCredited: redacted ? `${account}e0` : "995.00",
           });
           const rejected: PaymentProviderDiagnostic = {
             stage: "create",
@@ -808,17 +813,31 @@ describe("owned durable payment journal", () => {
           validation_issues: ["AMOUNT_MISMATCH", "FEE_TOTAL_MISMATCH"],
           comparison: {
             requested_amount: "1000.05",
-            returned_amount: "1000.00",
-            returned_fee: "5.00",
-            returned_debit: "1000.00",
-            returned_credit: "995.00",
-            returned_transaction_id: "synthetic-unvalidated-id",
+            returned_amount: redacted ? null : "1000.00",
+            returned_fee: redacted ? null : "5.00",
+            returned_debit: redacted ? null : "1000.00",
+            returned_credit: redacted ? null : "995.00",
+            returned_transaction_id: redacted
+              ? null
+              : "synthetic-unvalidated-id",
           },
         },
       });
       expect(JSON.stringify(history)).not.toMatch(
         /account_number|provider_diagnostics|creation_response|access_token/,
       );
+      if (redacted) {
+        expect(JSON.stringify(history)).not.toContain(account);
+        expect(
+          history.items[0]!.creation_evidence!.comparison!.redacted_fields,
+        ).toEqual([
+          "returned_amount",
+          "returned_fee",
+          "returned_debit",
+          "returned_credit",
+          "returned_transaction_id",
+        ]);
+      }
       expect(() =>
         restarted.page({ ...developer(), tenant_id: "other" }, app, connection),
       ).toThrow("NOT_FOUND");

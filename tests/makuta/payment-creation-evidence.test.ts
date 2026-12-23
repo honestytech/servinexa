@@ -4,7 +4,10 @@ import {
   paymentResponseIssues,
 } from "../../apps/api/src/application/payment-creation-evidence.js";
 import type { PaymentRecord } from "../../apps/api/src/application/payment-service.js";
-import { paymentProviderDiagnostics } from "../../apps/api/src/application/payments.js";
+import {
+  paymentProviderDiagnostics,
+  paymentResponse,
+} from "../../apps/api/src/application/payments.js";
 
 function record(): PaymentRecord {
   return {
@@ -61,6 +64,88 @@ function record(): PaymentRecord {
 }
 
 describe("bounded payment creation evidence", () => {
+  it.each(["recorded", "reconstructed"] as const)(
+    "redacts sensitive echoes from %s evidence, including formatted IDs and exact scientific-notation values, without modifying retained fields",
+    (validation_basis) => {
+      const original = record();
+      original.input.account_number = "+243800000000";
+      Object.assign(original.creation_response!, {
+        id: "txn-243.800.000.000",
+        amount: "2.438e11",
+        totalFee: "243800000000.00",
+        amountDebited: "243800000000",
+        amountCredited: "2438000000000e-1",
+      });
+      if (validation_basis === "recorded")
+        original.provider_diagnostics!.creation!.push({
+          stage: "create",
+          code: "PAYMENT_RESPONSE_REJECTED",
+          observed_at: 1700000001.126,
+          http_status: null,
+          validation_issues: ["AMOUNT_MISMATCH", "FEE_TOTAL_MISMATCH"],
+        });
+      const before = structuredClone(original);
+      const evidence = paymentCreationEvidence(original)!;
+      expect(evidence.validation_basis).toBe(validation_basis);
+      expect(evidence.validation_issues).toEqual([
+        "AMOUNT_MISMATCH",
+        "FEE_TOTAL_MISMATCH",
+      ]);
+      expect(evidence.comparison).toMatchObject({
+        requested_amount: "1000.05",
+        returned_amount: null,
+        returned_fee: null,
+        returned_debit: null,
+        returned_credit: null,
+        returned_transaction_id: null,
+        redacted_fields: [
+          "returned_amount",
+          "returned_fee",
+          "returned_debit",
+          "returned_credit",
+          "returned_transaction_id",
+        ],
+      });
+      expect(JSON.stringify(evidence)).not.toMatch(
+        /243800000000|2\.438e11|txn-243\.800\.000\.000/,
+      );
+      expect(original).toEqual(before);
+    },
+  );
+  it.each([
+    { status: null },
+    { status: ["TS"] },
+    { status: { toString: null, valueOf: null } },
+  ])(
+    "rejects a non-string status without coercion while retaining otherwise valid financial fields: $status",
+    ({ status }) => {
+      const original = record();
+      const source = {
+        ...original.creation_response,
+        amount: "1000.05",
+        amountDebited: "1000.05",
+        amountCredited: "995.05",
+        status,
+      };
+      expect(
+        paymentResponseIssues(
+          source,
+          original.input,
+          "synthetic-reference",
+          "DEDUCT",
+          true,
+        ),
+      ).toEqual(["STATUS_INVALID"]);
+      const retained = paymentResponse(source);
+      expect(retained).toMatchObject({
+        amount: "1000.05",
+        totalFee: "5.00",
+        amountDebited: "1000.05",
+        amountCredited: "995.05",
+      });
+      expect(retained).not.toHaveProperty("status");
+    },
+  );
   it("reconstructs exact financial comparisons for older records without pretending they were recorded rejection reasons", () => {
     const original = record();
     const before = structuredClone(original);

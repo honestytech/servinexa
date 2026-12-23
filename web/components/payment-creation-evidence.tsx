@@ -1,9 +1,13 @@
 "use client";
 
-import { useId } from "react";
+import { useId, useState } from "react";
 import { makeStyles, tokens } from "@fluentui/react-components";
-import type { PaymentResponseIssue, PaymentView } from "@servinexa/contracts";
-import { Button } from "./ui";
+import type {
+  PaymentCreationEvidenceField,
+  PaymentResponseIssue,
+  PaymentView,
+} from "@servinexa/contracts";
+import { Button, Textarea } from "./ui";
 import { useLocale } from "../lib/i18n";
 
 const useStyles = makeStyles({
@@ -17,6 +21,14 @@ const useStyles = makeStyles({
     "& dd": { marginInlineStart: 0, marginBottom: tokens.spacingVerticalS },
     "& code": { whiteSpace: "normal", overflowWrap: "anywhere" },
   },
+  json: {
+    minWidth: 0,
+    width: "100%",
+    "& textarea": {
+      fontFamily: tokens.fontFamilyMonospace,
+      overflowWrap: "anywhere",
+    },
+  },
 });
 
 export default function PaymentCreationEvidence({
@@ -28,6 +40,10 @@ export default function PaymentCreationEvidence({
 }) {
   const styles = useStyles();
   const id = useId();
+  const [copyResult, setCopyResult] = useState<{
+    json: string;
+    status: "copied" | "failed";
+  } | null>(null);
   const { language, date } = useLocale();
   const text = (en: string, fr: string) => (language === "fr" ? fr : en);
   const evidence = payment.creation_evidence;
@@ -88,6 +104,32 @@ export default function PaymentCreationEvidence({
   };
   const comparison = evidence.comparison;
   const missing = text("Not retained", "Non conservé");
+  const returned = (
+    field: PaymentCreationEvidenceField,
+    value: string | null,
+  ) =>
+    comparison?.redacted_fields?.includes(field)
+      ? text("Withheld (sensitive echo)", "Masqué (donnée sensible répétée)")
+      : value;
+  const json = JSON.stringify(
+    {
+      payment_id: payment.id,
+      business_reference: payment.business_reference,
+      creation_evidence: evidence,
+    },
+    null,
+    2,
+  );
+  const copyStatus = copyResult?.json === json ? copyResult.status : null;
+  async function copyEvidence() {
+    setCopyResult(null);
+    try {
+      await navigator.clipboard.writeText(json);
+      setCopyResult({ json, status: "copied" });
+    } catch {
+      setCopyResult({ json, status: "failed" });
+    }
+  }
   const rows = comparison
     ? [
         [
@@ -110,7 +152,7 @@ export default function PaymentCreationEvidence({
             "Returned amount (exact decimal)",
             "Montant renvoyé (décimal exact)",
           ),
-          comparison.returned_amount,
+          returned("returned_amount", comparison.returned_amount),
         ],
         [
           text("Returned currency", "Devise renvoyée"),
@@ -120,9 +162,18 @@ export default function PaymentCreationEvidence({
           text("Returned fee mode", "Mode de frais renvoyé"),
           comparison.returned_fee_mode,
         ],
-        [text("Returned fee", "Frais renvoyés"), comparison.returned_fee],
-        [text("Returned debit", "Débit renvoyé"), comparison.returned_debit],
-        [text("Returned credit", "Crédit renvoyé"), comparison.returned_credit],
+        [
+          text("Returned fee", "Frais renvoyés"),
+          returned("returned_fee", comparison.returned_fee),
+        ],
+        [
+          text("Returned debit", "Débit renvoyé"),
+          returned("returned_debit", comparison.returned_debit),
+        ],
+        [
+          text("Returned credit", "Crédit renvoyé"),
+          returned("returned_credit", comparison.returned_credit),
+        ],
         [
           text(
             "Returned reference matches request",
@@ -195,6 +246,14 @@ export default function PaymentCreationEvidence({
       )}
       {comparison ? (
         <>
+          {!!comparison.redacted_fields?.length && (
+            <p>
+              {text(
+                "Some returned fields are withheld because they repeat a known sensitive value. Validation comparisons still use the retained values.",
+                "Certains champs renvoyés sont masqués car ils répètent une donnée sensible connue. Les comparaisons de validation utilisent toujours les valeurs conservées.",
+              )}
+            </p>
+          )}
           {!evidence.validation_issues.length && (
             <p>
               {text(
@@ -224,22 +283,34 @@ export default function PaymentCreationEvidence({
                   "DEDUCT : débit attendu = montant demandé ; crédit attendu + frais = montant demandé.",
                 )}
           </p>
-          {comparison.returned_transaction_id && (
+          {(comparison.returned_transaction_id ||
+            comparison.redacted_fields?.includes(
+              "returned_transaction_id",
+            )) && (
             <div>
               <p>
                 {text(
                   "Returned transaction ID (not proof of a validated association): ",
                   "Identifiant de transaction renvoyé (ne prouve pas une association validée) : ",
                 )}
-                <code>{comparison.returned_transaction_id}</code>
+                <code>
+                  {returned(
+                    "returned_transaction_id",
+                    comparison.returned_transaction_id,
+                  )}
+                </code>
               </p>
-              <Button
-                type="button"
-                onClick={() => void onCopy(comparison.returned_transaction_id!)}
-                aria-label={`${text("Copy ID", "Copier l’identifiant")} · ${text("Returned transaction ID", "Identifiant de transaction renvoyé")} · ${payment.business_reference}`}
-              >
-                {text("Copy ID", "Copier l’identifiant")}
-              </Button>
+              {comparison.returned_transaction_id && (
+                <Button
+                  type="button"
+                  onClick={() =>
+                    void onCopy(comparison.returned_transaction_id!)
+                  }
+                  aria-label={`${text("Copy ID", "Copier l’identifiant")} · ${text("Returned transaction ID", "Identifiant de transaction renvoyé")} · ${payment.business_reference}`}
+                >
+                  {text("Copy ID", "Copier l’identifiant")}
+                </Button>
+              )}
             </div>
           )}
         </>
@@ -254,22 +325,38 @@ export default function PaymentCreationEvidence({
       <Button
         type="button"
         aria-label={`${text("Copy creation evidence", "Copier les preuves de création")} · ${payment.business_reference}`}
-        onClick={() =>
-          void onCopy(
-            JSON.stringify(
-              {
-                payment_id: payment.id,
-                business_reference: payment.business_reference,
-                creation_evidence: evidence,
-              },
-              null,
-              2,
-            ),
-          )
-        }
+        onClick={() => void copyEvidence()}
       >
         {text("Copy creation evidence", "Copier les preuves de création")}
       </Button>
+      {copyStatus && (
+        <p id={`${id}-copy-feedback`} role="status">
+          {copyStatus === "copied"
+            ? text("Creation evidence copied.", "Preuves de création copiées.")
+            : text(
+                "Could not copy creation evidence. Select and copy the JSON below.",
+                "Impossible de copier les preuves de création. Sélectionnez et copiez le JSON ci-dessous.",
+              )}
+        </p>
+      )}
+      {copyStatus === "failed" && (
+        <>
+          <label htmlFor={`${id}-json`}>
+            {text("Creation evidence JSON", "Preuves de création JSON")}
+          </label>
+          <Textarea
+            id={`${id}-json`}
+            className={styles.json}
+            aria-label={`${text("Creation evidence JSON", "Preuves de création JSON")} · ${payment.business_reference}`}
+            aria-describedby={`${id}-copy-feedback`}
+            value={json}
+            readOnly
+            rows={10}
+            autoFocus
+            onFocus={(event) => event.currentTarget.select()}
+          />
+        </>
+      )}
     </section>
   );
 }
