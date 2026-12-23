@@ -19,8 +19,8 @@ approves that content, so do not mirror unreviewed contractor commits there.
 PR authors and workflow event actors do not grant an
 exception. Identical commit SHAs receive identical scope decisions against the
 same base; copying owner-controlled content does not authorize edits.
-Non-main audits use separate base-SHA status contexts, never the required main
-context, so a different comparison base cannot supply a passing main status.
+Only main-based audits may publish the canonical scope approval; a different
+comparison base cannot authorize merging into main.
 All other contributors, administrators and bots may change all Studio and Admin
 UI components, pages, styling and UI interactions, but never backend or
 infrastructure. Preserve business rules, API contracts, authorization, payment
@@ -44,7 +44,13 @@ branches if updating them would otherwise bring backend changes into their merge
 diffs. The guard refreshes open main PRs after main advances.
 Inspection uses a bounded, shared tree cache and at most 200 uncached tree reads
 per PR; squash long or complex UI histories if they exceed that budget.
-Scope decisions use completed check runs, not append-only commit statuses.
+Scope approval is a head-SHA-bound, policy-only GitHub deployment record in
+`ui-contribution-scope`, not an application release. Main requires this approval
+through a ruleset with no bypass actors. The environment permits workflow
+deployments only from `main`, never pull-request merge refs. Fork job names
+cannot forge this gate, and it does not rely on API-created Actions check suites
+or repeatedly appended scope statuses. Approval records must not automatically
+inactivate approvals for other PR heads.
 
 Allowed component files may contain existing effects, permission checks or API
 calls. The automated path check does not prove that edits inside them are
@@ -57,8 +63,12 @@ Designers contribute from forks with read/triage access, never write, maintain o
 admin access to this repository. All origin branches must restrict pushes and
 branch creation to `cmbuyamba`. Tags must also restrict creation, updates and
 deletion to that individual user, so a writer cannot forge an Actions status
-through a tagged workflow. Required status sources must be pinned to GitHub
-Actions, not arbitrary status publishers. Do not exempt administrator roles,
+through a tagged workflow. Required CI sources must be pinned to GitHub
+Actions, not arbitrary status publishers. Keep strict CI and the scope approval
+in the no-bypass main ruleset. Only the trusted metadata guard may receive
+`deployments: write`; it must never execute contributor code. Do not grant
+designers repository write access, which would allow direct deployment API
+writes. Do not exempt administrator roles,
 teams or apps. Normal contributors cannot approve their own work or update the
 policy. Repository/organization administrators can still administratively change
 GitHub enforcement settings; do not grant designers administrative access.
@@ -72,8 +82,8 @@ and private environment access throughout UI source. Designer PRs cannot modify
 the checker, API client, contracts or frontend auth/data libraries to bypass this
 separation. Server authorization remains mandatory regardless of UI state.
 
-Out-of-scope PRs receive a failing required scope status and commit-specific
-feedback. They remain open for UI-only corrections: GitHub's close API cannot
+Out-of-scope PRs fail the policy workflow, receive no required scope approval,
+and get commit-specific feedback. They remain open for UI-only corrections: GitHub's close API cannot
 atomically require the inspected head, so automatic closure could reject a
 corrected PR. An unverifiable scope fails closed. Allowed UI PRs still require
 normal CI and `cmbuyamba` approval.

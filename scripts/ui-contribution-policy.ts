@@ -1,7 +1,7 @@
 import { pathToFileURL } from "node:url";
 
 export const policyOwner = "cmbuyamba";
-export const policyContext = "UI-only contribution scope";
+export const approvalEnvironment = "ui-contribution-scope";
 export const ownerContext = "Servinexa owner-controlled content";
 const repository = "honestytech/servinexa";
 const actionsBotId = 41898282;
@@ -164,164 +164,161 @@ export async function enforceUiScope(
   if (pr.number !== number) throw new Error("Invalid PR snapshot");
   if (!/^[a-f0-9]{40}$/.test(pr.head.sha)) throw new Error("Invalid PR head");
   if (!/^[a-f0-9]{40}$/.test(pr.base.sha)) throw new Error("Invalid PR base");
-  const context =
-    pr.base.ref === "main"
-      ? policyContext
-      : `${policyContext} (base ${pr.base.sha})`;
   const statusPath = `${prefix}/statuses/${pr.head.sha}`;
-  const check = await request<{ id: number }>(`${prefix}/check-runs`, "POST", {
-    name: context,
-    head_sha: pr.head.sha,
-    status: "in_progress",
-  });
-  if (!Number.isSafeInteger(check.id) || check.id < 1)
-    throw new Error("Invalid scope check");
-  const status = (state: string, description: string) =>
-    request(`${prefix}/check-runs/${check.id}`, "PATCH", {
-      name: context,
-      status: "completed",
-      conclusion: state,
-      output: { title: description, summary: description },
+  const approve = async () => {
+    if (pr.base.ref !== "main") return;
+    const deployment = await request<{
+      id: number;
+      sha: string;
+      environment: string;
+    }>(`${prefix}/deployments`, "POST", {
+      ref: pr.head.sha,
+      task: "ui-scope-approval",
+      auto_merge: false,
+      required_contexts: [],
+      environment: approvalEnvironment,
+      description: "UI scope approval only; no application release",
+      production_environment: false,
+      transient_environment: true,
+      payload: { base_sha: pr.base.sha },
     });
-  try {
-    let ownerControlled = await hasOwnerAttestation(
-      prefix,
-      pr.head.sha,
-      request,
+    if (
+      !Number.isSafeInteger(deployment.id) ||
+      deployment.id < 1 ||
+      deployment.sha !== pr.head.sha ||
+      deployment.environment !== approvalEnvironment
+    )
+      throw new Error("Invalid scope approval");
+    await request(`${prefix}/deployments/${deployment.id}/statuses`, "POST", {
+      state: "success",
+      auto_inactive: false,
+      description: "Verified UI-only history or owner-controlled publication",
+    });
+  };
+  let ownerControlled = await hasOwnerAttestation(prefix, pr.head.sha, request);
+  if (!ownerControlled) {
+    const originHeads = await request<
+      { protected: boolean; commit: { sha: string } }[]
+    >(`${prefix}/commits/${pr.head.sha}/branches-where-head?per_page=100`);
+    ownerControlled = originHeads.some(
+      (branch) => branch.protected && branch.commit.sha === pr.head.sha,
     );
-    if (!ownerControlled) {
-      const originHeads = await request<
-        { protected: boolean; commit: { sha: string } }[]
-      >(`${prefix}/commits/${pr.head.sha}/branches-where-head?per_page=100`);
-      ownerControlled = originHeads.some(
-        (branch) => branch.protected && branch.commit.sha === pr.head.sha,
-      );
-      if (ownerControlled)
-        await request(statusPath, "POST", {
-          state: "success",
-          context: ownerContext,
-          description:
-            "Verified publication to an owner-only protected origin branch",
-        });
-    }
-    let violations: string[] = [];
-    if (!ownerControlled) {
-      const comparePath = `${prefix}/compare/${pr.base.sha}...${pr.head.sha}?per_page=100&page=`;
-      const comparison = await request<{
-        merge_base_commit: { sha: string };
-        total_commits: number;
-        commits: ComparedCommit[];
-      }>(`${comparePath}1`);
-      const base = comparison.merge_base_commit.sha;
-      if (!/^[a-f0-9]{40}$/.test(base)) throw new Error("Invalid merge base");
-      let treeRequests = 0;
-      const readTree = (sha: string): Promise<GitTreeEntry[]> => {
-        if (!/^[a-f0-9]{40}$/.test(sha)) throw new Error("Invalid commit");
-        let tree = trees.get(sha);
-        if (!tree) {
-          if (++treeRequests > 200)
-            throw new Error(
-              "Inspection budget exceeded; squash UI branch history",
-            );
-          tree = request<{ truncated: boolean; tree: GitTreeEntry[] }>(
-            `${prefix}/git/trees/${sha}?recursive=1`,
-          ).then((result) => {
-            if (result.truncated) throw new Error("Incomplete Git tree");
-            return result.tree;
-          });
-          trees.set(sha, tree);
-          if (trees.size > 16) trees.delete(trees.keys().next().value!);
-        } else {
-          trees.delete(sha);
-          trees.set(sha, tree);
-        }
-        return tree;
-      };
-      const [baseTree, headTree] = await Promise.all([
-        readTree(base),
-        readTree(pr.head.sha),
-      ]);
-      violations = scopeViolations(
-        changedTreeFiles(baseTree, headTree),
-        headTree,
-      );
-      if (!violations.length) {
-        const total = comparison.total_commits;
-        if (!Number.isSafeInteger(total) || total < 0)
-          throw new Error("Incomplete commit history");
-        if (total > 1000)
+    if (ownerControlled)
+      await request(statusPath, "POST", {
+        state: "success",
+        context: ownerContext,
+        description:
+          "Verified publication to an owner-only protected origin branch",
+      });
+  }
+  let violations: string[] = [];
+  if (!ownerControlled) {
+    const comparePath = `${prefix}/compare/${pr.base.sha}...${pr.head.sha}?per_page=100&page=`;
+    const comparison = await request<{
+      merge_base_commit: { sha: string };
+      total_commits: number;
+      commits: ComparedCommit[];
+    }>(`${comparePath}1`);
+    const base = comparison.merge_base_commit.sha;
+    if (!/^[a-f0-9]{40}$/.test(base)) throw new Error("Invalid merge base");
+    let treeRequests = 0;
+    const readTree = (sha: string): Promise<GitTreeEntry[]> => {
+      if (!/^[a-f0-9]{40}$/.test(sha)) throw new Error("Invalid commit");
+      let tree = trees.get(sha);
+      if (!tree) {
+        if (++treeRequests > 200)
           throw new Error(
             "Inspection budget exceeded; squash UI branch history",
           );
-        const commits = new Map<string, ComparedCommit>();
-        const addCommits = (batch: ComparedCommit[]) => {
-          if (!batch.length || batch.length > 100)
-            throw new Error("Incomplete commit history");
-          for (const commit of batch) {
-            if (!/^[a-f0-9]{40}$/.test(commit.sha) || commits.has(commit.sha))
-              throw new Error("Incomplete commit history");
-            commits.set(commit.sha, commit);
-          }
-        };
-        if (total) addCommits(comparison.commits);
-        for (let page = 2; commits.size < total; page++) {
-          const batch = await request<{ commits: ComparedCommit[] }>(
-            `${comparePath}${page}`,
-          );
-          addCommits(batch.commits);
-        }
-        if (
-          commits.size !== total ||
-          (total > 0 && !commits.has(pr.head.sha)) ||
-          (total === 0 && (comparison.commits.length || base !== pr.head.sha))
+        tree = request<{ truncated: boolean; tree: GitTreeEntry[] }>(
+          `${prefix}/git/trees/${sha}?recursive=1`,
         )
+          .then((result) => {
+            if (result.truncated) throw new Error("Incomplete Git tree");
+            return result.tree;
+          })
+          .catch((error: unknown) => {
+            if (trees.get(sha) === tree) trees.delete(sha);
+            throw error;
+          });
+        trees.set(sha, tree);
+        if (trees.size > 16) trees.delete(trees.keys().next().value!);
+      } else {
+        trees.delete(sha);
+        trees.set(sha, tree);
+      }
+      return tree;
+    };
+    const [baseTree, headTree] = await Promise.all([
+      readTree(base),
+      readTree(pr.head.sha),
+    ]);
+    violations = scopeViolations(
+      changedTreeFiles(baseTree, headTree),
+      headTree,
+    );
+    if (!violations.length) {
+      const total = comparison.total_commits;
+      if (!Number.isSafeInteger(total) || total < 0)
+        throw new Error("Incomplete commit history");
+      if (total > 1000)
+        throw new Error("Inspection budget exceeded; squash UI branch history");
+      const commits = new Map<string, ComparedCommit>();
+      const addCommits = (batch: ComparedCommit[]) => {
+        if (!batch.length || batch.length > 100)
           throw new Error("Incomplete commit history");
-        for (const commit of commits.values()) {
-          if (!commit.parents.length)
-            throw new Error("Unverifiable commit ancestry");
-          const currentTree = await readTree(commit.sha);
-          for (const parent of commit.parents) {
-            const parentTree = await readTree(parent.sha);
-            violations = scopeViolations(
-              changedTreeFiles(parentTree, currentTree),
-              currentTree,
-            );
-            if (violations.length) break;
-          }
+        for (const commit of batch) {
+          if (!/^[a-f0-9]{40}$/.test(commit.sha) || commits.has(commit.sha))
+            throw new Error("Incomplete commit history");
+          commits.set(commit.sha, commit);
+        }
+      };
+      if (total) addCommits(comparison.commits);
+      for (let page = 2; commits.size < total; page++) {
+        const batch = await request<{ commits: ComparedCommit[] }>(
+          `${comparePath}${page}`,
+        );
+        addCommits(batch.commits);
+      }
+      if (
+        commits.size !== total ||
+        (total > 0 && !commits.has(pr.head.sha)) ||
+        (total === 0 && (comparison.commits.length || base !== pr.head.sha))
+      )
+        throw new Error("Incomplete commit history");
+      for (const commit of commits.values()) {
+        if (!commit.parents.length)
+          throw new Error("Unverifiable commit ancestry");
+        const currentTree = await readTree(commit.sha);
+        for (const parent of commit.parents) {
+          const parentTree = await readTree(parent.sha);
+          violations = scopeViolations(
+            changedTreeFiles(parentTree, currentTree),
+            currentTree,
+          );
           if (violations.length) break;
         }
+        if (violations.length) break;
       }
     }
-    if (violations.length) {
-      await status("failure", "Rejected: changes exceed UI-only scope");
-      const current = postFeedback
-        ? await request<PullRequest>(prPath)
-        : undefined;
-      if (current?.state === "open" && snapshot(current) === snapshot(pr)) {
-        const paths = violations
-          .slice(0, 20)
-          .map((path) => `    ${JSON.stringify(path)}`)
-          .join("\n");
-        await request(`${prefix}/issues/${number}/comments`, "POST", {
-          body: `Commit \`${pr.head.sha}\` against base \`${pr.base.sha}\` is rejected by the UI-only contribution policy. Its failing scope status blocks merging into main.\n\nOnly @${policyOwner} is exempt through verified protected-origin content. Other contributors may change Studio/Admin UI components, pages, styles, UI component tests and approved static images. Every introduced commit must be UI-only against every parent, not just the final diff. Backend, infrastructure, auth/data libraries, contracts, payments, dependencies, CI and deployment are owner-only. Symlinks and executable files are not allowed.\n\nOut-of-scope changes:\n\n${paths}\n\nRemove protected edits from the branch history, using rebase/squash if needed. Owner-controlled backend or infrastructure changes must be submitted separately from protected origin branches.`,
-        });
-      }
-      return false;
-    }
-    await status(
-      "success",
-      ownerControlled
-        ? "Content has verified owner-controlled publication provenance"
-        : "UI paths only; owner review must verify no backend or infrastructure changes",
-    );
-    return true;
-  } catch (error) {
-    await status(
-      "failure",
-      "Scope could not be verified; merging remains blocked",
-    );
-    throw error;
   }
+  if (violations.length) {
+    const current = postFeedback
+      ? await request<PullRequest>(prPath)
+      : undefined;
+    if (current?.state === "open" && snapshot(current) === snapshot(pr)) {
+      const paths = violations
+        .slice(0, 20)
+        .map((path) => `    ${JSON.stringify(path)}`)
+        .join("\n");
+      await request(`${prefix}/issues/${number}/comments`, "POST", {
+        body: `Commit \`${pr.head.sha}\` against base \`${pr.base.sha}\` is rejected by the UI-only contribution policy. It lacks the required scope approval and cannot merge into main.\n\nOnly @${policyOwner} is exempt through verified protected-origin content. Other contributors may change Studio/Admin UI components, pages, styles, UI component tests and approved static images. Every introduced commit must be UI-only against every parent, not just the final diff. Backend, infrastructure, auth/data libraries, contracts, payments, dependencies, CI and deployment are owner-only. Symlinks and executable files are not allowed.\n\nOut-of-scope changes:\n\n${paths}\n\nRemove protected edits from the branch history, using rebase/squash if needed. Owner-controlled backend or infrastructure changes must be submitted separately from protected origin branches.`,
+      });
+    }
+    return false;
+  }
+  await approve();
+  return true;
 }
 
 export async function auditOpenUiPrs(request: Request): Promise<boolean> {

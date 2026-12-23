@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { isBuiltin } from "node:module";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -10,6 +10,16 @@ const publicContracts = new Set([
 ]);
 const frontendRoots = ["web", "admin-web"];
 const sourceDirectories = ["app", "components", "lib"];
+type BoundaryProfile = "runtime" | "test";
+const testHelpers = new Map([
+  ["fs", new Set(["readFileSync", "readdirSync"])],
+  ["crypto", new Set(["randomBytes"])],
+]);
+const testFixtures = new Set([
+  "tests/fixtures/openapi",
+  "tests/fixtures/channel-context",
+  "tests/fixtures/commerce-checkout",
+]);
 const serverModules = new Set([
   "server-only",
   "next/server",
@@ -121,6 +131,7 @@ export function uiBoundaryViolations(
   source: string,
   repositoryRoot: string,
   dependencies: ReadonlySet<string>,
+  profile: BoundaryProfile = "runtime",
 ): string[] {
   const problems: string[] = [];
   const file = ts.createSourceFile(
@@ -130,6 +141,45 @@ export function uiBoundaryViolations(
     true,
     filename.endsWith("x") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
   );
+  const options: ts.CompilerOptions = {
+    noLib: true,
+    noResolve: true,
+    types: [],
+    allowJs: true,
+  };
+  const host = ts.createCompilerHost(options);
+  host.getSourceFile = (name) => (name === filename ? file : undefined);
+  const checker = ts.createProgram([filename], options, host).getTypeChecker();
+  const isLocalProcess = (node: ts.Identifier): boolean => {
+    const symbol = ts.isShorthandPropertyAssignment(node.parent)
+      ? checker.getShorthandAssignmentValueSymbol(node.parent)
+      : checker.getSymbolAtLocation(node);
+    if (!symbol) return false;
+    return (symbol.declarations ?? []).some((declaration) => {
+      for (
+        let ancestor: ts.Node | undefined = declaration;
+        ancestor;
+        ancestor = ancestor.parent
+      ) {
+        if (
+          ts.canHaveModifiers(ancestor) &&
+          ts
+            .getModifiers(ancestor)
+            ?.some((modifier) => modifier.kind === ts.SyntaxKind.DeclareKeyword)
+        )
+          return false;
+      }
+      if (symbol.flags & ts.SymbolFlags.Value) return true;
+      if (ts.isImportSpecifier(declaration))
+        return !declaration.isTypeOnly && !declaration.parent.parent.isTypeOnly;
+      if (ts.isImportClause(declaration)) return !declaration.isTypeOnly;
+      if (ts.isNamespaceImport(declaration))
+        return !declaration.parent.isTypeOnly;
+      return (
+        ts.isImportEqualsDeclaration(declaration) && !declaration.isTypeOnly
+      );
+    });
+  };
   const report = (node: ts.Node, reason: string) => {
     const line =
       file.getLineAndCharacterOfPosition(node.getStart(file)).line + 1;
@@ -138,6 +188,26 @@ export function uiBoundaryViolations(
     );
   };
   const checkModule = (node: ts.Node, specifier: string) => {
+    if (profile === "test" && isBuiltin(specifier)) {
+      const builtin = specifier.replace(/^node:/, "");
+      if (builtin === "path") return;
+      const helpers = testHelpers.get(builtin);
+      const clause = ts.isImportDeclaration(node)
+        ? node.importClause
+        : undefined;
+      const bindings = clause?.namedBindings;
+      if (
+        helpers &&
+        !clause?.name &&
+        bindings &&
+        ts.isNamedImports(bindings) &&
+        bindings.elements.length > 0 &&
+        bindings.elements.every((item) =>
+          helpers.has((item.propertyName ?? item.name).text),
+        )
+      )
+        return;
+    }
     if (
       isBuiltin(specifier) ||
       serverModules.has(specifier) ||
@@ -159,9 +229,19 @@ export function uiBoundaryViolations(
       );
       const parts = target.split(path.sep);
       if (
+        profile === "test" &&
+        !specifier.includes("\\") &&
+        testFixtures.has(parts.join("/").replace(/\.[jt]s$/, ""))
+      )
+        return;
+      if (
         specifier.includes("\\") ||
         !frontendRoots.includes(parts[0] ?? "") ||
-        ![...sourceDirectories, "public"].includes(parts[1] ?? "") ||
+        ![
+          ...sourceDirectories,
+          "public",
+          ...(profile === "test" ? ["tests"] : []),
+        ].includes(parts[1] ?? "") ||
         (parts[1] === "app" &&
           parts.slice(2).some((part) => part === "api" || part === "server")) ||
         /\.server(?:\.[cm]?[jt]sx?)?$/.test(target)
@@ -267,7 +347,7 @@ export function uiBoundaryViolations(
     if (ts.isIdentifier(node) && !isName(node)) {
       const reference = outerExpression(node);
       const parent = reference.parent;
-      if (node.text === "process") {
+      if (node.text === "process" && !isLocalProcess(node)) {
         const environment =
           memberName(parent) === "env"
             ? outerExpression(parent as ts.Expression).parent
@@ -279,13 +359,31 @@ export function uiBoundaryViolations(
             "Private backend environment/configuration is forbidden in UI",
           );
       } else if (["globalThis", "global"].includes(node.text)) {
+        const testTimerSpy =
+          profile === "test" &&
+          node.text === "globalThis" &&
+          ts.isCallExpression(parent) &&
+          parent.arguments[0] === reference &&
+          ts.isPropertyAccessExpression(parent.expression) &&
+          ts.isIdentifier(parent.expression.expression) &&
+          parent.expression.expression.text === "vi" &&
+          parent.expression.name.text === "spyOn" &&
+          parent.arguments[1] &&
+          ts.isStringLiteralLike(parent.arguments[1]) &&
+          [
+            "setTimeout",
+            "clearTimeout",
+            "setInterval",
+            "clearInterval",
+          ].includes(parent.arguments[1].text);
         if (
+          !testTimerSpy &&
           !(
-            ts.isPropertyAccessExpression(parent) ||
-            ts.isElementAccessExpression(parent)
-          ) ||
-          unwrap(parent.expression) !== unwrap(node) ||
-          !memberName(parent)
+            (ts.isPropertyAccessExpression(parent) ||
+              ts.isElementAccessExpression(parent)) &&
+            unwrap(parent.expression) === unwrap(node) &&
+            memberName(parent)
+          )
         )
           report(
             node,
@@ -328,6 +426,7 @@ export function verifyUiBoundaries(repositoryRoot: string): string[] {
       readFileSync(path.join(root, "package.json"), "utf8"),
     ) as {
       dependencies: Record<string, string>;
+      devDependencies?: Record<string, string>;
     };
     const dependencies = new Set(Object.keys(manifest.dependencies));
     const files = sourceDirectories.flatMap((directory) =>
@@ -335,14 +434,35 @@ export function verifyUiBoundaries(repositoryRoot: string): string[] {
     );
     if (frontend === "web")
       files.push(path.join(root, "public/servinexa-widget.js"));
-    return files.flatMap((filename) =>
-      uiBoundaryViolations(
-        filename,
-        readFileSync(filename, "utf8"),
-        repositoryRoot,
-        dependencies,
+    const testsRoot = path.join(root, "tests");
+    const testFiles = existsSync(testsRoot)
+      ? sourceFiles(testsRoot).filter((filename) =>
+          filename.endsWith(".test.tsx"),
+        )
+      : [];
+    const testDependencies = new Set([
+      ...dependencies,
+      ...Object.keys(manifest.devDependencies ?? {}),
+    ]);
+    return [
+      ...files.flatMap((filename) =>
+        uiBoundaryViolations(
+          filename,
+          readFileSync(filename, "utf8"),
+          repositoryRoot,
+          dependencies,
+        ),
       ),
-    );
+      ...testFiles.flatMap((filename) =>
+        uiBoundaryViolations(
+          filename,
+          readFileSync(filename, "utf8"),
+          repositoryRoot,
+          testDependencies,
+          "test",
+        ),
+      ),
+    ];
   });
 }
 

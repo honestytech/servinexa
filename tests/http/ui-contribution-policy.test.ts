@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   auditOpenUiPrs,
+  approvalEnvironment,
   changedTreeFiles,
   enforceUiScope,
   type GitTreeEntry,
@@ -40,12 +41,13 @@ function fixture(
       state: string;
       creator: { id: number };
     }[];
+    approvalSha?: string;
   } = {},
 ) {
   const mutations: { path: string; method: string; body: unknown }[] = [];
   const reads: string[] = [];
   let prReads = 0;
-  let checkId = 0;
+  let approvalId = 0;
   const request = async <T>(
     path: string,
     method = "GET",
@@ -53,7 +55,16 @@ function fixture(
   ): Promise<T> => {
     if (method !== "GET") {
       mutations.push({ path, method, body });
-      return (path.endsWith("/check-runs") ? { id: ++checkId } : {}) as T;
+      const approval = body as { ref: string; environment: string };
+      return (
+        path.endsWith("/deployments")
+          ? {
+              id: ++approvalId,
+              sha: options.approvalSha ?? approval.ref,
+              environment: approval.environment,
+            }
+          : {}
+      ) as T;
     }
     reads.push(path);
     if (path.includes("/commits/") && path.includes("/statuses?"))
@@ -213,13 +224,23 @@ describe("UI-only contribution policy", () => {
         ).toMatchObject({
           body: expect.stringContaining(`Commit \`${head}\``),
         });
-      expect(
-        mutations.filter((call) => call.path.includes("/check-runs/")).at(-1)
-          ?.body,
-      ).toMatchObject({
-        conclusion: allowed ? "success" : "failure",
-        name: "UI-only contribution scope",
-      });
+      const approval = mutations.find((call) =>
+        call.path.endsWith("/deployments"),
+      );
+      if (allowed) {
+        expect(approval?.body).toMatchObject({
+          ref: head,
+          environment: approvalEnvironment,
+          task: "ui-scope-approval",
+          auto_merge: false,
+          required_contexts: [],
+          production_environment: false,
+        });
+        expect(mutations.at(-1)?.body).toMatchObject({
+          state: "success",
+          auto_inactive: false,
+        });
+      } else expect(approval).toBeUndefined();
     },
   );
 
@@ -240,7 +261,9 @@ describe("UI-only contribution policy", () => {
       expect(mutations.some((call) => call.path.includes("/pulls/"))).toBe(
         false,
       );
-      expect(mutations.at(-1)?.body).toMatchObject({ conclusion: "failure" });
+      expect(mutations.some((call) => call.path.includes("/deployments"))).toBe(
+        false,
+      );
     },
   );
 
@@ -268,7 +291,9 @@ describe("UI-only contribution policy", () => {
       expect(mutations.some((call) => call.path.includes("/pulls/"))).toBe(
         false,
       );
-      expect(mutations.at(-2)?.body).toMatchObject({ conclusion: "failure" });
+      expect(mutations.some((call) => call.path.includes("/deployments"))).toBe(
+        false,
+      );
     },
   );
 
@@ -386,10 +411,12 @@ describe("UI-only contribution policy", () => {
     expect(reads.filter((path) => path.includes("/git/trees/"))).toHaveLength(
       200,
     );
-    expect(mutations.at(-1)?.body).toMatchObject({ conclusion: "failure" });
+    expect(mutations.some((call) => call.path.includes("/deployments"))).toBe(
+      false,
+    );
   });
 
-  it("uses separately completed check runs instead of exhausting append-only statuses", async () => {
+  it("uses independent approval records without capped statuses or ambiguous Actions check suites", async () => {
     const { request, mutations } = fixture({
       attestations: [
         { context: ownerContext, state: "success", creator: { id: 41898282 } },
@@ -399,11 +426,47 @@ describe("UI-only contribution policy", () => {
     expect(await enforceUiScope(123, request)).toBe(true);
     for (const id of [1, 2])
       expect(
-        mutations.find((call) => call.path.endsWith(`/check-runs/${id}`))?.body,
-      ).toMatchObject({ status: "completed", conclusion: "success" });
+        mutations.find((call) =>
+          call.path.endsWith(`/deployments/${id}/statuses`),
+        )?.body,
+      ).toMatchObject({ state: "success", auto_inactive: false });
     expect(mutations.some((call) => call.path.includes("/statuses/"))).toBe(
       false,
     );
+    expect(mutations.some((call) => call.path.includes("/check-runs"))).toBe(
+      false,
+    );
+  });
+
+  it("does not approve a mismatched deployment head", async () => {
+    const { request, mutations } = fixture({ approvalSha: "f".repeat(40) });
+    await expect(enforceUiScope(123, request)).rejects.toThrow(
+      "Invalid scope approval",
+    );
+    expect(
+      mutations.some((call) => /\/deployments\/\d+\/statuses$/.test(call.path)),
+    ).toBe(false);
+  });
+
+  it("retries a rejected shared tree for the next PR instead of poisoning the batch cache", async () => {
+    const { request: api, mutations } = fixture();
+    let baseReads = 0;
+    const request = async <T>(
+      path: string,
+      method = "GET",
+      body?: unknown,
+    ): Promise<T> => {
+      if (path.includes("/pulls?")) return [pr, { ...pr, number: 124 }] as T;
+      if (path.includes(`/git/trees/${pr.base.sha}`) && ++baseReads === 1)
+        throw new Error("Temporary tree API outage");
+      return api<T>(path, method, body);
+    };
+    expect(await auditOpenUiPrs(request)).toBe(false);
+    expect(baseReads).toBe(2);
+    expect(mutations.at(-1)?.body).toMatchObject({
+      state: "success",
+      auto_inactive: false,
+    });
   });
 
   it.each([false, true])(
@@ -430,11 +493,11 @@ describe("UI-only contribution policy", () => {
       expect(
         mutations.find(
           (call) =>
-            call.path.endsWith("/check-runs") &&
-            (call.body as { head_sha: string }).head_sha === other,
+            call.path.endsWith("/deployments") &&
+            (call.body as { ref: string }).ref === other,
         ),
       ).toBeDefined();
-      expect(mutations.at(-1)?.body).toMatchObject({ conclusion: "success" });
+      expect(mutations.at(-1)?.body).toMatchObject({ state: "success" });
       expect(mutations.some((call) => call.path.endsWith("/comments"))).toBe(
         false,
       );
@@ -452,7 +515,7 @@ describe("UI-only contribution policy", () => {
     expect(reads.some((path) => path.includes("/branches-where-head"))).toBe(
       false,
     );
-    expect(mutations.at(-1)?.body).toMatchObject({ conclusion: "success" });
+    expect(mutations.at(-1)?.body).toMatchObject({ state: "success" });
   });
 
   it.each([
@@ -474,20 +537,16 @@ describe("UI-only contribution policy", () => {
     [css, true],
     ["apps/api/src/app.ts", false],
   ])(
-    "audits non-main PRs without overwriting the required main status (%s)",
+    "audits non-main PRs without granting a main approval (%s)",
     async (filename, allowed) => {
       const { request, mutations } = fixture({ filename, baseRef: "preview" });
       expect(await enforceUiScope(123, request)).toBe(allowed);
       expect(mutations.some((call) => call.path.includes("/pulls/"))).toBe(
         false,
       );
-      expect(
-        mutations.filter((call) => call.path.includes("/check-runs/")).at(-1)
-          ?.body,
-      ).toMatchObject({
-        name: `UI-only contribution scope (base ${pr.base.sha})`,
-        conclusion: allowed ? "success" : "failure",
-      });
+      expect(mutations.some((call) => call.path.includes("/deployments"))).toBe(
+        false,
+      );
     },
   );
 });
