@@ -7,7 +7,8 @@ documents record historical scope, not today's deployment status.
 
 ## Contribution scope
 
-Only GitHub user `cmbuyamba` is exempt from the UI-only contribution policy.
+Only PRs authored and updated by GitHub user `cmbuyamba`, from protected origin
+branches, are exempt from the UI-only contribution policy.
 All other contributors, administrators and bots may change all Studio and Admin
 UI components, pages, styling and UI interactions, but never backend or
 infrastructure. Preserve business rules, API contracts, authorization, payment
@@ -17,7 +18,8 @@ The enforced allowlist is `.tsx`, `.jsx` and `.css` under
 `{web,admin-web}/{app,components}/`, UI component `.test.tsx` files under
 `{web,admin-web}/tests/`, `web/public/servinexa-widget.{css,js}`, and raster images
 (`png`, `jpg`, `jpeg`, `webp`, `gif`, `avif`) under `web/public/images/`.
-API/server directories and `.server.tsx` modules are excluded. Files must be
+API/server directories, Next server entrypoints and `.server.*` modules are
+excluded. Files must be
 regular, non-executable files; renames must stay inside the allowlist. Backend,
 infra, auth/data libraries, contracts, provider integrations, payments, migrations,
 dependencies, configuration, CI, policy and deployment are owner-only. The owner
@@ -29,6 +31,16 @@ UI-only. Required owner review must reject changes to business/auth/payment
 logic, network contracts or server behavior, including moving such changes into
 a component to evade the path guard. Never treat a green scope check as semantic
 approval.
+
+Designers contribute from forks with read/triage access, never write, maintain or
+admin access to this repository. All origin branches must restrict pushes and
+branch creation to `cmbuyamba`. Tags must also restrict creation, updates and
+deletion to that individual user, so a writer cannot forge an Actions status
+through a tagged workflow. Required status sources must be pinned to GitHub
+Actions, not arbitrary status publishers. Do not exempt administrator roles,
+teams or apps. Normal contributors cannot approve their own work or update the
+policy. Repository/organization administrators can still administratively change
+GitHub enforcement settings; do not grant designers administrative access.
 
 Frontend rendering lives in `web/` and `admin-web/`; authoritative backend
 behavior stays in `apps/api/` and protected packages. Frontends use only the public

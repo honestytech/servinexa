@@ -39,7 +39,17 @@ export function uiBoundaryViolations(
     );
   };
   const checkModule = (node: ts.Node, specifier: string) => {
-    if (isBuiltin(specifier) || serverModules.has(specifier)) {
+    if (
+      isBuiltin(specifier) ||
+      serverModules.has(specifier) ||
+      /^next\/(?:dist\/server|server|headers|cache)(?:[/.]|$)/.test(
+        specifier,
+      ) ||
+      (!specifier.startsWith(".") &&
+        specifier
+          .split("/")
+          .some((part) => part === ".." || part === "node_modules"))
+    ) {
       report(node, `Server module is forbidden in UI: ${specifier}`);
       return;
     }
@@ -88,6 +98,14 @@ export function uiBoundaryViolations(
       checkModule(node, argument.text);
     }
   };
+  const memberName = (node: ts.Node): string | undefined =>
+    ts.isPropertyAccessExpression(node)
+      ? node.name.text
+      : ts.isElementAccessExpression(node) &&
+          node.argumentExpression &&
+          ts.isStringLiteralLike(node.argumentExpression)
+        ? node.argumentExpression.text
+        : undefined;
   const visit = (node: ts.Node) => {
     if (
       (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) &&
@@ -111,7 +129,9 @@ export function uiBoundaryViolations(
           node.expression.text === "require") ||
         (ts.isPropertyAccessExpression(node.expression) &&
           ts.isIdentifier(node.expression.expression) &&
-          node.expression.expression.text === "require"))
+          (node.expression.expression.text === "require" ||
+            (node.expression.expression.text === "module" &&
+              node.expression.name.text === "require"))))
     ) {
       checkArgument(node, node.arguments[0]);
     } else if (
@@ -123,26 +143,51 @@ export function uiBoundaryViolations(
         node,
         "Server actions belong in the backend, never in designer-editable UI",
       );
-    } else if (
-      ts.isPropertyAccessExpression(node) &&
-      ts.isIdentifier(node.expression) &&
-      node.expression.text === "process" &&
-      node.name.text === "env"
-    ) {
+    } else if (ts.isIdentifier(node) && node.text === "process") {
       const parent = node.parent;
-      const key = ts.isPropertyAccessExpression(parent)
-        ? parent.name.text
-        : ts.isElementAccessExpression(parent) &&
-            parent.argumentExpression &&
-            ts.isStringLiteralLike(parent.argumentExpression)
-          ? parent.argumentExpression.text
+      const propertyName =
+        ts.isPropertyAccessExpression(parent) && parent.name === node;
+      const publicEnvironment =
+        (ts.isPropertyAccessExpression(parent) ||
+          ts.isElementAccessExpression(parent)) &&
+        parent.expression === node &&
+        memberName(parent) === "env"
+          ? memberName(parent.parent)
           : undefined;
-      if (!key || (key !== "NODE_ENV" && !key.startsWith("NEXT_PUBLIC_"))) {
+      if (
+        (!propertyName &&
+          (!publicEnvironment ||
+            (publicEnvironment !== "NODE_ENV" &&
+              !publicEnvironment.startsWith("NEXT_PUBLIC_")))) ||
+        (propertyName &&
+          ts.isIdentifier(parent.expression) &&
+          ["globalThis", "global", "window", "self"].includes(
+            parent.expression.text,
+          ))
+      ) {
         report(
           node,
           "Private backend environment/configuration is forbidden in UI",
         );
       }
+    } else if (
+      ts.isElementAccessExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      ["globalThis", "global", "window", "self"].includes(
+        node.expression.text,
+      ) &&
+      memberName(node) === "process"
+    ) {
+      report(node, "Global backend process access is forbidden in UI");
+    } else if (
+      ts.isIdentifier(node) &&
+      (["eval", "__non_webpack_require__"].includes(node.text) ||
+        (node.text === "Function" && !ts.isTypeReferenceNode(node.parent)))
+    ) {
+      report(
+        node,
+        "Dynamic code execution is forbidden across the UI boundary",
+      );
     }
     ts.forEachChild(node, visit);
   };

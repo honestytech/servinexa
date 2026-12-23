@@ -39,6 +39,11 @@ describe("UI-only contribution policy", () => {
       "web/app/api/hidden.tsx",
       "admin-web/app/server/invoke.tsx",
       "web/components/session.server.tsx",
+      "web/components/session.server.jsx",
+      "web/app/hooks/route.tsx",
+      "web/app/(api)/x/route.jsx",
+      "admin-web/app/opengraph-image.tsx",
+      "web/app/private/sitemap.tsx",
       "apps/api/src/app.ts",
       "packages/runtime/src/index.ts",
       "package.json",
@@ -98,7 +103,19 @@ describe("UI-only contribution policy", () => {
     ["cmbuyamba", "apps/api/src/app.ts", true],
   ])("enforces %s scope for %s", async (author, filename, allowed) => {
     const mutations: { path: string; method: string; body: unknown }[] = [];
-    const current = { ...pr, user: { login: author } };
+    const current = {
+      ...pr,
+      user: { login: author },
+      head: {
+        ...pr.head,
+        repo: {
+          full_name:
+            author === "cmbuyamba"
+              ? "honestytech/servinexa"
+              : "designer/servinexa",
+        },
+      },
+    };
     const request = async <T>(
       path: string,
       method = "GET",
@@ -117,7 +134,7 @@ describe("UI-only contribution policy", () => {
         } as T;
       return current as T;
     };
-    expect(await enforceUiScope(123, request)).toBe(allowed);
+    expect(await enforceUiScope(123, request, author)).toBe(allowed);
     expect(
       mutations.some(
         (call) =>
@@ -151,7 +168,9 @@ describe("UI-only contribution policy", () => {
         reads === 1 ? pr : { ...pr, head: { ...pr.head, sha: "c".repeat(40) } }
       ) as T;
     };
-    await expect(enforceUiScope(123, request)).rejects.toThrow("PR changed");
+    await expect(enforceUiScope(123, request, "designer")).rejects.toThrow(
+      "PR changed",
+    );
     expect(closed).toEqual([]);
   });
 
@@ -173,7 +192,9 @@ describe("UI-only contribution policy", () => {
         if (path.includes("/git/trees/")) return { truncated: true, tree } as T;
         return pr as T;
       };
-      await expect(enforceUiScope(123, request)).rejects.toThrow("Incomplete");
+      await expect(enforceUiScope(123, request, "designer")).rejects.toThrow(
+        "Incomplete",
+      );
       expect(mutations).not.toContain("PATCH");
     },
   );
@@ -200,6 +221,41 @@ describe("UI-only contribution policy", () => {
         } as T;
       return { ...pr, changed_files: files.length } as T;
     };
-    expect(await enforceUiScope(123, request)).toBe(true);
+    expect(await enforceUiScope(123, request, "designer")).toBe(true);
+  });
+
+  it.each([
+    ["designer", "honestytech/servinexa"],
+    ["cmbuyamba", "cmbuyamba/servinexa"],
+  ])(
+    "does not exempt an unprotected owner PR update (%s, %s)",
+    async (actor, headRepository) => {
+      const mutations: string[] = [];
+      const request = async <T>(path: string, method = "GET"): Promise<T> => {
+        if (method !== "GET") {
+          mutations.push(method);
+          return {} as T;
+        }
+        if (path.includes("/files?"))
+          return [{ filename: "apps/api/src/app.ts", status: "modified" }] as T;
+        if (path.includes("/git/trees/"))
+          return { truncated: false, tree } as T;
+        return {
+          ...pr,
+          user: { login: "cmbuyamba" },
+          head: { ...pr.head, repo: { full_name: headRepository } },
+        } as T;
+      };
+      expect(await enforceUiScope(123, request, actor)).toBe(false);
+      expect(mutations).toContain("PATCH");
+    },
+  );
+
+  it("does not mutate a manually audited PR targeting another branch", async () => {
+    const request = async <T>(_path: string, method = "GET"): Promise<T> => {
+      expect(method).toBe("GET");
+      return { ...pr, base: { ...pr.base, ref: "preview" } } as T;
+    };
+    expect(await enforceUiScope(123, request, "designer")).toBe(true);
   });
 });

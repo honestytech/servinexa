@@ -34,7 +34,11 @@ export function isUiPath(path: string): boolean {
   }
   if (
     /^(?:web|admin-web)\/app\/(?:.*\/)?(?:api|server)(?:\/|$)/.test(path) ||
-    path.endsWith(".server.tsx")
+    /\.server\.[^/]+$/.test(path) ||
+    (/^(?:web|admin-web)\/app\//.test(path) &&
+      /\/(?:route|middleware|instrumentation|opengraph-image|twitter-image|icon|apple-icon|sitemap|robots|manifest)\.[jt]sx?$/.test(
+        path,
+      ))
   ) {
     return false;
   }
@@ -86,20 +90,26 @@ function snapshot(pr: PullRequest): string {
 export async function enforceUiScope(
   number: number,
   request: Request,
+  actor: string,
 ): Promise<boolean> {
   if (!Number.isSafeInteger(number) || number < 1)
     throw new Error("Invalid PR number");
   const prefix = `repos/${repository}`;
   const prPath = `${prefix}/pulls/${number}`;
   const pr = await request<PullRequest>(prPath);
+  if (pr.base.ref !== "main") return true;
   if (!/^[a-f0-9]{40}$/.test(pr.head.sha)) throw new Error("Invalid PR head");
+  const ownerExempt =
+    pr.user.login.toLowerCase() === policyOwner &&
+    actor.toLowerCase() === policyOwner &&
+    pr.head.repo?.full_name === repository;
   const statusPath = `${prefix}/statuses/${pr.head.sha}`;
   const status = (state: string, description: string) =>
     request(statusPath, "POST", { state, context: policyContext, description });
   await status("pending", "Checking the owner exception and UI-only scope");
   try {
     let violations: string[] = [];
-    if (pr.user.login.toLowerCase() !== policyOwner) {
+    if (!ownerExempt) {
       if (pr.changed_files > maximumFiles) {
         violations = ["PR exceeds GitHub's 3000-file inspection limit"];
       } else {
@@ -150,7 +160,7 @@ export async function enforceUiScope(
     }
     await status(
       "success",
-      pr.user.login.toLowerCase() === policyOwner
+      ownerExempt
         ? "Repository owner is exempt from the UI-only scope restriction"
         : "UI paths only; owner review must verify no backend or infrastructure changes",
     );
@@ -190,7 +200,13 @@ async function main(): Promise<void> {
       throw new Error(`GitHub policy request failed: HTTP ${response.status}`);
     return (await response.json()) as T;
   };
-  const passed = await enforceUiScope(Number(process.env.PR_NUMBER), request);
+  const actor = process.env.GITHUB_ACTOR;
+  if (!actor) throw new Error("Authenticated GitHub actor is required");
+  const passed = await enforceUiScope(
+    Number(process.env.PR_NUMBER),
+    request,
+    actor,
+  );
   if (!passed) process.exitCode = 1;
 }
 

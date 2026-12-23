@@ -38,6 +38,7 @@ describe("frontend/backend isolation", () => {
     'import fs from "node:fs";',
     'import fs from "fs";',
     'import { cookies } from "next/headers";',
+    'import { cookies } from "next/dist/server/headers";',
     'import { action } from "../app/api/handler";',
     'import { action } from "./action.server.tsx";',
     'import("node:fs");',
@@ -50,6 +51,14 @@ describe("frontend/backend isolation", () => {
     "const key = process.env.DATABASE_URL;",
     'const key = process.env["DATABASE_URL"];',
     "const environment = process.env;",
+    'const key = process["env"].DATABASE_URL;',
+    "const key = globalThis.process.env.DATABASE_URL;",
+    'const key = globalThis["process"].env.DATABASE_URL;',
+    'eval("require")("fs");',
+    'new Function("return process.env")();',
+    "const loader = Function;",
+    'module.require("fs");',
+    '__non_webpack_require__("fs");',
   ])("rejects backend/infra coupling: %s", (source) => {
     expect(check(source).length).toBeGreaterThan(0);
   });
