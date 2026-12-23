@@ -1546,6 +1546,19 @@ describe("callback-driven UAT payment completion and owner receipts", () => {
         ]);
       if (inactive === "expired") now = route.view.expires_at;
       if (inactive === "not-yet-active") route.approved_at = now + 100;
+      await pool.query(
+        "INSERT INTO servinexa_payment_callback_budgets VALUES($1,$2,2,$3,20)",
+        [
+          new PaymentProtection(key).hash([
+            "callback.identified",
+            "owned",
+            application,
+            payment.id,
+          ]),
+          Math.floor(now / 60),
+          Math.floor(now / 86400),
+        ],
+      );
       const http = createApp(
         { options: { validationKey: key } } as unknown as ControlPlane,
         {
@@ -1622,73 +1635,196 @@ describe("callback-driven UAT payment completion and owner receipts", () => {
       expect(outbound).not.toHaveBeenCalled();
     },
   );
-  it("retains a terminal callback during an in-flight read across application suspension", async () => {
+  it.each(["TS", "TF"] as const)(
+    "replays retained %s after the tenth failing read across suspension",
+    async (status) => {
+      const pending = await service.create(
+        actor,
+        application,
+        connection,
+        input(),
+      );
+      await pool.query(
+        "UPDATE servinexa_payments SET auto_failures=9,auto_poll_count=23,auto_check_at=$2 WHERE id=$1",
+        [pending.id, now],
+      );
+      vi.mocked(provider.verify).mockImplementationOnce(
+        async (_id, _input, _reference, authorize) => {
+          await authorize();
+          await pool.query("UPDATE studio_applications SET document=$1", [
+            JSON.stringify({
+              id: application,
+              tenant_id: "owned",
+              environment: "sandbox",
+              status: "archived",
+            }),
+          ]);
+          const lease = (
+            await pool.query(
+              "SELECT check_claim,check_until FROM servinexa_payments WHERE id=$1",
+              [pending.id],
+            )
+          ).rows[0];
+          expect(lease.check_claim).toEqual(expect.any(String));
+          await complete(callback(status));
+          expect(
+            (
+              await pool.query(
+                "SELECT check_claim,check_until FROM servinexa_payments WHERE id=$1",
+                [pending.id],
+              )
+            ).rows[0],
+          ).toEqual(lease);
+          throw new Error("Synthetic tenth unavailable read");
+        },
+      );
+      const worker = new PaymentAutomation(store, [route], () => now);
+      expect(await worker.runOnce()).toBe(true);
+      expect(
+        (
+          await pool.query(
+            "SELECT state,auto_failures,auto_poll_count,auto_check_at FROM servinexa_payments WHERE id=$1",
+            [pending.id],
+          )
+        ).rows[0],
+      ).toEqual({
+        state: "pending",
+        auto_failures: 10,
+        auto_poll_count: 24,
+        auto_check_at: now,
+      });
+      expect(await worker.runOnce()).toBe(false);
+      expect(
+        (await pool.query("SELECT count(*) n FROM servinexa_payment_receipts"))
+          .rows[0].n,
+      ).toBe("0");
+      await pool.query("UPDATE studio_applications SET document=$1", [
+        JSON.stringify({
+          id: application,
+          tenant_id: "owned",
+          environment: "sandbox",
+          status: "active",
+        }),
+      ]);
+      await worker.runOnce();
+      expect((await page()).state).toBe(status === "TS" ? "paid" : "failed");
+      expect(provider.verify).toHaveBeenCalledOnce();
+      expect(
+        (await pool.query("SELECT count(*) n FROM servinexa_payment_receipts"))
+          .rows[0].n,
+      ).toBe(status === "TS" ? "1" : "0");
+    },
+  );
+  it.each(["TS", "TF"] as const)(
+    "replays retained %s after an exhausted-poll association read finishes while suspended",
+    async (status) => {
+      vi.mocked(provider.create).mockRejectedValueOnce(
+        new Error("Synthetic unknown create"),
+      );
+      const pending = await service.create(
+        actor,
+        application,
+        connection,
+        input(),
+      );
+      await store.callback(
+        "synthetic-provider-id",
+        [route],
+        pending.id,
+        undefined,
+        callback(status),
+      );
+      await pool.query(
+        "UPDATE servinexa_payments SET auto_poll_count=24,auto_check_at=$2 WHERE id=$1",
+        [pending.id, now],
+      );
+      vi.mocked(provider.verify).mockImplementationOnce(
+        async (_id, _input, _reference, authorize) => {
+          await authorize();
+          await pool.query("UPDATE studio_applications SET document=$1", [
+            JSON.stringify({
+              id: application,
+              tenant_id: "owned",
+              environment: "sandbox",
+              status: "archived",
+            }),
+          ]);
+          return {
+            id: "synthetic-provider-id",
+            state: "pending",
+            checkout_url: null,
+          };
+        },
+      );
+      const worker = new PaymentAutomation(store, [route], () => now);
+      expect(await worker.runOnce()).toBe(true);
+      expect(
+        (
+          await pool.query(
+            "SELECT state,auto_poll_count,auto_check_at FROM servinexa_payments WHERE id=$1",
+            [pending.id],
+          )
+        ).rows[0],
+      ).toEqual({ state: "pending", auto_poll_count: 24, auto_check_at: now });
+      expect(await worker.runOnce()).toBe(false);
+      expect(
+        (await pool.query("SELECT count(*) n FROM servinexa_payment_receipts"))
+          .rows[0].n,
+      ).toBe("0");
+      await pool.query("UPDATE studio_applications SET document=$1", [
+        JSON.stringify({
+          id: application,
+          tenant_id: "owned",
+          environment: "sandbox",
+          status: "active",
+        }),
+      ]);
+      await worker.runOnce();
+      expect((await page()).state).toBe(status === "TS" ? "paid" : "failed");
+      expect(provider.verify).toHaveBeenCalledOnce();
+      expect(
+        (await pool.query("SELECT count(*) n FROM servinexa_payment_receipts"))
+          .rows[0].n,
+      ).toBe(status === "TS" ? "1" : "0");
+    },
+  );
+  it("keeps an unassociated terminal hint behind financial verification limits", async () => {
+    vi.mocked(provider.create).mockRejectedValueOnce(
+      new Error("Synthetic unknown create"),
+    );
     const pending = await service.create(
       actor,
       application,
       connection,
       input(),
     );
-    vi.mocked(provider.verify).mockImplementationOnce(
-      async (_id, _input, _reference, authorize) => {
-        await authorize();
-        await pool.query("UPDATE studio_applications SET document=$1", [
-          JSON.stringify({
-            id: application,
-            tenant_id: "owned",
-            environment: "sandbox",
-            status: "archived",
-          }),
-        ]);
-        const lease = (
-          await pool.query(
-            "SELECT check_claim,check_until FROM servinexa_payments WHERE id=$1",
-            [pending.id],
-          )
-        ).rows[0];
-        expect(lease.check_claim).toEqual(expect.any(String));
-        await complete(callback("TS"));
-        expect(
-          (
-            await pool.query(
-              "SELECT check_claim,check_until FROM servinexa_payments WHERE id=$1",
-              [pending.id],
-            )
-          ).rows[0],
-        ).toEqual(lease);
-        return {
-          id: "synthetic-provider-id",
-          state: "pending",
-          checkout_url: null,
-        };
-      },
+    await store.callback(
+      "synthetic-provider-id",
+      [route],
+      pending.id,
+      undefined,
+      callback("TS"),
     );
+    await pool.query(
+      "UPDATE servinexa_payments SET auto_failures=9,auto_poll_count=24,auto_check_at=$2 WHERE id=$1",
+      [pending.id, now],
+    );
+    const worker = new PaymentAutomation(store, [route], () => now);
+    expect(await worker.runOnce()).toBe(true);
     expect(
-      await service.verify(actor, application, connection, pending.id, {
-        request_id: id(),
-        confirmProviderCalls: true,
-      }),
-    ).toMatchObject({ state: "pending" });
-    expect(
-      (await pool.query("SELECT count(*) n FROM servinexa_payment_receipts"))
-        .rows[0].n,
-    ).toBe("0");
-    await pool.query("UPDATE studio_applications SET document=$1", [
-      JSON.stringify({
-        id: application,
-        tenant_id: "owned",
-        environment: "sandbox",
-        status: "active",
-      }),
-    ]);
-    now += 301;
-    await new PaymentAutomation(store, [route], () => now).runOnce();
-    expect((await page()).state).toBe("paid");
+      (
+        await pool.query(
+          "SELECT state,auto_failures,auto_check_at FROM servinexa_payments WHERE id=$1",
+          [pending.id],
+        )
+      ).rows[0],
+    ).toEqual({ state: "unknown", auto_failures: 10, auto_check_at: null });
+    expect(await worker.runOnce()).toBe(false);
     expect(provider.verify).toHaveBeenCalledOnce();
     expect(
       (await pool.query("SELECT count(*) n FROM servinexa_payment_receipts"))
         .rows[0].n,
-    ).toBe("1");
+    ).toBe("0");
   });
   it("defers a cached terminal callback if authority changes during a recovery read", async () => {
     vi.mocked(provider.create).mockRejectedValueOnce(

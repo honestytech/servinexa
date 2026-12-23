@@ -824,6 +824,7 @@ export class PostgresPayments implements PaymentStore {
           : row.auto_observed_generation;
       const outstandingCallback =
         BigInt(row.callback_generation) > BigInt(observed);
+      const replayCallback = this.replayableCallback(scope.route, record);
       const recoveringMerchant =
         scope.route.view.mode === "merchant_api" &&
         (failures >= 10 || row.auto_poll_count >= 24);
@@ -867,13 +868,15 @@ export class PostgresPayments implements PaymentStore {
           ...this.keys(scope),
           id,
           ["pending", "unknown"].includes(record.view.state) &&
-          (recoveringMerchant ||
+          (replayCallback ||
+            recoveringMerchant ||
             (failures < 10 &&
               (outstandingCallback || row.auto_poll_count < 24)))
             ? this.clock() +
+              (replayCallback ||
               (!recoveringMerchant &&
-              generation !== undefined &&
-              generation !== row.callback_generation
+                generation !== undefined &&
+                generation !== row.callback_generation)
                 ? 0
                 : delay)
             : null,
@@ -906,6 +909,18 @@ export class PostgresPayments implements PaymentStore {
         await this.audit(client, scope, id, "payment.verify.automatic_paused");
       return record.view;
     });
+  }
+  private replayableCallback(
+    route: RegisteredPaymentRoute,
+    record: PaymentRecord,
+  ) {
+    const result = record.callback_result;
+    return route.callback_driven &&
+      result &&
+      result.txnId === record.view.provider_transaction_id &&
+      result.status !== "TP"
+      ? result
+      : undefined;
   }
   private async automaticAuthority(client: PoolClient, scope: PaymentContext) {
     const now = this.clock();
@@ -988,21 +1003,15 @@ export class PostgresPayments implements PaymentStore {
       const record = this.record(scope, row);
       const providerId =
         record.view.provider_transaction_id ?? record.automation?.candidate_id;
-      if (
-        route.callback_driven &&
-        providerId &&
-        providerId === record.view.provider_transaction_id &&
-        record.callback_result &&
-        record.callback_result.txnId === providerId &&
-        record.callback_result.status !== "TP"
-      ) {
+      const callback = this.replayableCallback(route, record);
+      if (callback) {
         await this.recordCallback(
           client,
-          providerId,
+          callback.txnId,
           [route],
           row.id,
           undefined,
-          record.callback_result,
+          callback,
         );
         return null;
       }
@@ -1346,8 +1355,9 @@ export class PostgresPayments implements PaymentStore {
           )
         ).rows[0]
       : undefined;
-    const callbackAt =
-      Number(used?.day) === day && Number(used?.day_count) >= 20
+    const callbackAt = this.replayableCallback(route, record)
+      ? now
+      : Number(used?.day) === day && Number(used?.day_count) >= 20
         ? (day + 1) * 86400
         : Number(used?.minute) === minute && Number(used?.minute_count) >= 2
           ? (minute + 1) * 60

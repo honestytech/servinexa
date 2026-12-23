@@ -303,6 +303,9 @@ Known complete callbacks are also retained, encrypted and acknowledged while the
 application is inactive or its approval window is closed. Completion and owner
 receipt creation wait until the same scoped authority is active again; MAKUTA
 need not retry the callback or change its system.
+Replaying a terminal callback for an established transaction does not consume or
+wait on provider-read budgets, failure limits or polling limits. Unassociated
+transaction hints still require bounded authenticated financial verification.
 A confirmed explicit verification may independently verify an unsigned paid
 outcome without resending creation or queuing another receipt. A matching paid
 read upgrades provenance; a conflicting pending/failed read preserves the paid
