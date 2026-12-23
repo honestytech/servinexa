@@ -196,6 +196,87 @@ describe("frontend/backend isolation", () => {
     );
 
   it.each([
+    'const key = "constructor"; const run = (() => {})[key];',
+    'const run = (() => {})["con" + "structor"];',
+    'const prefix = "con"; const key = prefix + "structor"; const alias = key; const run = (() => {})[alias];',
+    'const prefix = "con"; const run = (() => {})[`${prefix}structor`];',
+    'const key = ("constructor" as const); const { [key]: run } = () => {};',
+    'const prefix = "con"; const { [prefix + "structor"]: run } = () => {};',
+    'const suffix = "quire"; const load = object["re" + suffix];',
+    'const key = "require"; const { [key]: load } = object;',
+    'const key = "eval"; const run = object[key];',
+    'const key = "Function"; const { [key]: run } = object;',
+    'const key = "constructor"; let run; ({ [key]: run } = () => {});',
+    'const key = "constructor"; let run; ({ value: { [key]: run } } = object);',
+    'const key = "constructor"; let run; for ({ [key]: run } of rows) {}',
+  ])(
+    "rejects statically known forbidden computed members and binding keys: %s",
+    (source) => {
+      expect(check(source).length).toBeGreaterThan(0);
+      expect(checkTest(source).length).toBeGreaterThan(0);
+    },
+  );
+
+  it.each([
+    "const rows = ['draft', 'ready']; const index = 1; const label = rows[index];",
+    "function label(row: Record<string, string>, key: string) { return row[key]; }",
+    'const key = "label"; const alias = key; const label = record[alias];',
+    'const prefix = "la"; const { [prefix + "bel"]: label } = record;',
+    'const key = "constructor"; function label(key: string) { return record[key]; }',
+    "const key = currentField(); const label = record[key];",
+    'const key = "label"; let label; ({ [key]: label } = record);',
+  ])(
+    "preserves ordinary array/record indexing and lexical key bindings: %s",
+    (source) => {
+      expect(check(source)).toEqual([]);
+      expect(checkTest(source)).toEqual([]);
+    },
+  );
+
+  it.each([
+    "__vite_ssr_import__",
+    "__vite_ssr_dynamic_import__",
+    "__vite_ssr_import_meta__",
+    "__vite_browser_external",
+    "__vitest_worker__",
+    "__vitest_mocker__",
+  ])("reserves injected internal loader %s in both profiles", (loader) => {
+    for (const source of [
+      `${loader}("../../apps/api/src/app");`,
+      `const load = ${loader}; load("../../apps/api/src/app");`,
+      `const load = (${loader} as any); load("../../apps/api/src/app");`,
+      `function Step(${loader}: any) { const load = ${loader}; return load("node:fs"); }`,
+      `declare const ${loader}: any; const load = ${loader};`,
+      `const key = "${loader}"; const load = object[key];`,
+      `const key = "${loader}"; const { [key]: load } = object;`,
+    ]) {
+      expect(check(source).length, source).toBeGreaterThan(0);
+      expect(checkTest(source).length, source).toBeGreaterThan(0);
+    }
+  });
+
+  it.each([
+    "const runner = import.meta.vitest;",
+    'const runner = import.meta["vitest"];',
+    'const name = "vi" + "test"; const runner = import.meta[name];',
+    "const { vitest: runner } = import.meta;",
+    "const privatePath = import.meta.dirname;",
+    'const key = "__vitest_" + "worker__"; const runner = globalThis[key];',
+  ])(
+    "rejects private runner handles and non-public import.meta metadata: %s",
+    (source) => {
+      expect(check(source).length).toBeGreaterThan(0);
+      expect(checkTest(source).length).toBeGreaterThan(0);
+    },
+  );
+
+  it("preserves the public import.meta URL through statically known keys", () => {
+    const source = 'const key = "u" + "rl"; const here = import.meta[key];';
+    expect(check(source)).toEqual([]);
+    expect(checkTest(source)).toEqual([]);
+  });
+
+  it.each([
     'import("./Chart").then(module => module.Chart);',
     'import("./Chart").then(({ Chart: module }) => module);',
     'import { Chart as module } from "./Chart"; const Component = module;',
@@ -401,7 +482,7 @@ describe("frontend/backend isolation", () => {
         expect(violations).toEqual(
           expect.arrayContaining([
             expect.stringContaining(
-              "import.meta environment access or glob loading is forbidden",
+              "Private import.meta access (environment, runner hooks or glob loading) is forbidden",
             ),
           ]),
         );

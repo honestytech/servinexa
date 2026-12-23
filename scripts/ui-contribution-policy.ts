@@ -75,7 +75,9 @@ export function isUiPath(path: string): boolean {
     return false;
   }
   if (
-    /^(?:web|admin-web)\/app\/(?:.*\/)?(?:api|server)(?:\/|$)/.test(path) ||
+    /^(?:web|admin-web)\/(?:app|components)\/(?:.*\/)?(?:api|server)(?:\/|$)/.test(
+      path,
+    ) ||
     /\.server\.[^/]+$/.test(path) ||
     (/^(?:web|admin-web)\/app\//.test(path) &&
       /\/(?:route|middleware|instrumentation|(?:opengraph-image|twitter-image|icon|apple-icon)\d?|sitemap|robots|manifest)\.[jt]sx?$/.test(

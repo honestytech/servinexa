@@ -65,6 +65,10 @@ const forbiddenMembers = new Set([
   "__non_webpack_require__",
 ]);
 
+function isRunnerInternal(name: string): boolean {
+  return name.startsWith("__vite_") || name.startsWith("__vitest_");
+}
+
 function isTypeOnlyImport(node: ts.Node): boolean {
   if (ts.isImportTypeNode(node)) return true;
   if (ts.isImportDeclaration(node)) {
@@ -113,15 +117,6 @@ function outerExpression(expression: ts.Expression): ts.Expression {
   return expression;
 }
 
-function memberName(node: ts.Node): string | undefined {
-  if (ts.isPropertyAccessExpression(node)) return node.name.text;
-  if (ts.isElementAccessExpression(node) && node.argumentExpression) {
-    const key = unwrap(node.argumentExpression);
-    if (ts.isStringLiteralLike(key)) return key.text;
-  }
-  return undefined;
-}
-
 function isName(node: ts.Identifier): boolean {
   const parent = node.parent;
   return (
@@ -167,6 +162,82 @@ export function uiBoundaryViolations(
   const host = ts.createCompilerHost(options);
   host.getSourceFile = (name) => (name === filename ? file : undefined);
   const checker = ts.createProgram([filename], options, host).getTypeChecker();
+  const constantStrings = new Map<ts.Symbol, string | undefined>();
+  const resolvingStrings = new Set<ts.Symbol>();
+  const staticString = (expression: ts.Expression): string | undefined => {
+    const value = unwrap(expression);
+    if (ts.isStringLiteralLike(value))
+      return value.text.length <= 1024 ? value.text : undefined;
+    if (
+      ts.isBinaryExpression(value) &&
+      value.operatorToken.kind === ts.SyntaxKind.PlusToken
+    ) {
+      const left = staticString(value.left);
+      const right = staticString(value.right);
+      return left !== undefined &&
+        right !== undefined &&
+        left.length + right.length <= 1024
+        ? left + right
+        : undefined;
+    }
+    if (ts.isTemplateExpression(value)) {
+      let result = value.head.text;
+      for (const span of value.templateSpans) {
+        const part = staticString(span.expression);
+        if (
+          part === undefined ||
+          result.length + part.length + span.literal.text.length > 1024
+        )
+          return undefined;
+        result += part + span.literal.text;
+      }
+      return result;
+    }
+    if (ts.isIdentifier(value)) {
+      const symbol = checker.getSymbolAtLocation(value);
+      if (!symbol || resolvingStrings.has(symbol)) return undefined;
+      if (constantStrings.has(symbol)) return constantStrings.get(symbol);
+      const declaration = symbol.valueDeclaration;
+      if (
+        !declaration ||
+        !ts.isVariableDeclaration(declaration) ||
+        !ts.isVariableDeclarationList(declaration.parent) ||
+        !(declaration.parent.flags & ts.NodeFlags.Const) ||
+        !declaration.initializer
+      )
+        return undefined;
+      resolvingStrings.add(symbol);
+      const result = staticString(declaration.initializer);
+      resolvingStrings.delete(symbol);
+      constantStrings.set(symbol, result);
+      return result;
+    }
+    return undefined;
+  };
+  const memberName = (node: ts.Node): string | undefined => {
+    if (ts.isPropertyAccessExpression(node)) return node.name.text;
+    if (ts.isElementAccessExpression(node) && node.argumentExpression)
+      return staticString(node.argumentExpression);
+    return undefined;
+  };
+  const isAssignmentPattern = (expression: ts.Expression): boolean => {
+    let target = outerExpression(expression);
+    for (;;) {
+      const parent = target.parent;
+      if (ts.isBinaryExpression(parent))
+        return (
+          parent.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+          parent.left === target
+        );
+      if (ts.isForOfStatement(parent) || ts.isForInStatement(parent))
+        return parent.initializer === target;
+      if (ts.isPropertyAssignment(parent) && parent.initializer === target)
+        target = outerExpression(parent.parent);
+      else if (ts.isArrayLiteralExpression(parent))
+        target = outerExpression(parent);
+      else return false;
+    }
+  };
   const isLocalValue = (node: ts.Identifier): boolean => {
     const symbol = ts.isShorthandPropertyAssignment(node.parent)
       ? checker.getShorthandAssignmentValueSymbol(node.parent)
@@ -468,17 +539,14 @@ export function uiBoundaryViolations(
             ts.isElementAccessExpression(parent)) &&
           parent.expression === reference &&
           memberName(parent) &&
-          !(
-            importMeta &&
-            ["env", "glob", "globEager"].includes(memberName(parent)!)
-          )
+          (!importMeta || memberName(parent) === "url")
         )
       ) {
         report(
           node,
           kind
             ? "Vitest object aliases and computed access are forbidden in UI"
-            : "Unchecked import.meta environment access or glob loading is forbidden in UI",
+            : "Private import.meta access (environment, runner hooks or glob loading) is forbidden in UI",
         );
       }
     }
@@ -488,7 +556,7 @@ export function uiBoundaryViolations(
     ) {
       const name = memberName(node);
       const receiver = unwrap(node.expression);
-      if (name && forbiddenMembers.has(name))
+      if (name && (forbiddenMembers.has(name) || isRunnerInternal(name)))
         report(
           node,
           "Escaped module loading or dynamic code execution is forbidden in UI",
@@ -509,16 +577,19 @@ export function uiBoundaryViolations(
       )
         report(node, "Reflective backend/global access is forbidden in UI");
     }
-    if (ts.isBindingElement(node) && ts.isObjectBindingPattern(node.parent)) {
-      const key = node.propertyName ?? node.name;
-      const literal = ts.isComputedPropertyName(key)
-        ? unwrap(key.expression)
-        : key;
-      const name =
-        ts.isIdentifier(literal) || ts.isStringLiteralLike(literal)
-          ? literal.text
+    if (
+      (ts.isBindingElement(node) && ts.isObjectBindingPattern(node.parent)) ||
+      (ts.isPropertyAssignment(node) && isAssignmentPattern(node.parent))
+    ) {
+      const key = ts.isBindingElement(node)
+        ? (node.propertyName ?? node.name)
+        : node.name;
+      const name = ts.isComputedPropertyName(key)
+        ? staticString(key.expression)
+        : ts.isIdentifier(key) || ts.isStringLiteralLike(key)
+          ? key.text
           : undefined;
-      if (name && forbiddenMembers.has(name))
+      if (name && (forbiddenMembers.has(name) || isRunnerInternal(name)))
         report(
           node,
           "Escaped module loading or dynamic code execution is forbidden in UI",
@@ -584,6 +655,7 @@ export function uiBoundaryViolations(
           );
       } else if (
         (node.text === "module" && !local) ||
+        isRunnerInternal(node.text) ||
         ["require", "__non_webpack_require__", "eval", "Reflect"].includes(
           node.text,
         ) ||
