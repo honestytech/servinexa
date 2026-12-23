@@ -28,17 +28,10 @@
           "page_size": {
             "type": "string",
             "maxLength": 1,
-            "enum": [
-              "1",
-              "2",
-              "3"
-            ]
+            "enum": ["1", "2", "3"]
           }
         },
-        "required": [
-          "cursor",
-          "page_size"
-        ],
+        "required": ["cursor", "page_size"],
         "additionalProperties": false
       },
       "output_mapping": "HTTP 200 JSON root is the exact capability output",
@@ -60,10 +53,7 @@
                   "maxLength": 64
                 }
               },
-              "required": [
-                "label",
-                "value"
-              ],
+              "required": ["label", "value"],
               "additionalProperties": false
             }
           },
@@ -76,11 +66,7 @@
             "maxLength": 43
           }
         },
-        "required": [
-          "items",
-          "next_cursor",
-          "cleared_code"
-        ],
+        "required": ["items", "next_cursor", "cleared_code"],
         "additionalProperties": false
       },
       "policy": {
@@ -107,9 +93,7 @@
             "maxLength": 43
           }
         },
-        "required": [
-          "invitation_code"
-        ],
+        "required": ["invitation_code"],
         "additionalProperties": false
       },
       "output_mapping": "HTTP 200 JSON root is the exact capability output",
@@ -125,10 +109,7 @@
             "maxLength": 43
           }
         },
-        "required": [
-          "result",
-          "cleared_code"
-        ],
+        "required": ["result", "cleared_code"],
         "additionalProperties": false
       },
       "policy": {
@@ -155,9 +136,7 @@
             "maxLength": 64
           }
         },
-        "required": [
-          "lease_id"
-        ],
+        "required": ["lease_id"],
         "additionalProperties": false
       },
       "output_mapping": "HTTP 200 JSON root is the exact capability output",
@@ -228,9 +207,7 @@
             "maxLength": 64
           }
         },
-        "required": [
-          "lease_id"
-        ],
+        "required": ["lease_id"],
         "additionalProperties": false
       },
       "output_mapping": "HTTP 200 JSON root is the exact capability output",
@@ -253,12 +230,7 @@
             "maxLength": 64
           }
         },
-        "required": [
-          "contact_available",
-          "phone",
-          "email",
-          "whatsapp_url"
-        ],
+        "required": ["contact_available", "phone", "email", "whatsapp_url"],
         "additionalProperties": false
       },
       "policy": {
@@ -291,18 +263,10 @@
           "page_size": {
             "type": "string",
             "maxLength": 1,
-            "enum": [
-              "1",
-              "2",
-              "3"
-            ]
+            "enum": ["1", "2", "3"]
           }
         },
-        "required": [
-          "lease_id",
-          "cursor",
-          "page_size"
-        ],
+        "required": ["lease_id", "cursor", "page_size"],
         "additionalProperties": false
       },
       "output_mapping": "HTTP 200 JSON root is the exact capability output",
@@ -324,10 +288,7 @@
                   "maxLength": 64
                 }
               },
-              "required": [
-                "label",
-                "value"
-              ],
+              "required": ["label", "value"],
               "additionalProperties": false
             }
           },
@@ -336,10 +297,7 @@
             "maxLength": 36
           }
         },
-        "required": [
-          "items",
-          "next_cursor"
-        ],
+        "required": ["items", "next_cursor"],
         "additionalProperties": false
       },
       "policy": {
@@ -370,10 +328,7 @@
             "maxLength": 64
           }
         },
-        "required": [
-          "lease_id",
-          "charge_id"
-        ],
+        "required": ["lease_id", "charge_id"],
         "additionalProperties": false
       },
       "output_mapping": "HTTP 200 JSON root is the exact capability output",
@@ -459,19 +414,10 @@
           "page_size": {
             "type": "string",
             "maxLength": 1,
-            "enum": [
-              "1",
-              "2",
-              "3"
-            ]
+            "enum": ["1", "2", "3"]
           }
         },
-        "required": [
-          "lease_id",
-          "charge_id",
-          "cursor",
-          "page_size"
-        ],
+        "required": ["lease_id", "charge_id", "cursor", "page_size"],
         "additionalProperties": false
       },
       "output_mapping": "HTTP 200 JSON root is the exact capability output",
@@ -490,11 +436,7 @@
             "type": "boolean"
           }
         },
-        "required": [
-          "payment_text",
-          "next_cursor",
-          "has_more"
-        ],
+        "required": ["payment_text", "next_cursor", "has_more"],
         "additionalProperties": false
       },
       "policy": {
@@ -527,18 +469,10 @@
           "page_size": {
             "type": "string",
             "maxLength": 1,
-            "enum": [
-              "1",
-              "2",
-              "3"
-            ]
+            "enum": ["1", "2", "3"]
           }
         },
-        "required": [
-          "lease_id",
-          "cursor",
-          "page_size"
-        ],
+        "required": ["lease_id", "cursor", "page_size"],
         "additionalProperties": false
       },
       "output_mapping": "HTTP 200 JSON root is the exact capability output",
@@ -557,11 +491,7 @@
             "type": "boolean"
           }
         },
-        "required": [
-          "payment_text",
-          "next_cursor",
-          "has_more"
-        ],
+        "required": ["payment_text", "next_cursor", "has_more"],
         "additionalProperties": false
       },
       "policy": {
