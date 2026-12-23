@@ -2,6 +2,8 @@ name: Isolated strict-base verification
 on:
   push:
     branches: [test/ui-strict-head-757895fb]
+  pull_request:
+    branches: [test/ui-strict-base-757895fb]
 permissions:
   contents: read
 jobs:
