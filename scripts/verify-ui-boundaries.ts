@@ -148,6 +148,151 @@ function isTypeOnlyReference(node: ts.Node): boolean {
   return false;
 }
 
+function isSafeAssetTarget(
+  filename: string,
+  target: string,
+  repositoryRoot: string,
+  profile: BoundaryProfile,
+): boolean {
+  const parts = path
+    .relative(repositoryRoot, path.resolve(path.dirname(filename), target))
+    .split(path.sep);
+  return (
+    (target.startsWith("./") || target.startsWith("../")) &&
+    !/[\\:?#%\0]/.test(target) &&
+    !target
+      .split("/")
+      .some(
+        (part) =>
+          part === "node_modules" ||
+          part === "private" ||
+          part.startsWith("~") ||
+          part.startsWith("@") ||
+          (part.startsWith(".") && part !== "." && part !== ".."),
+      ) &&
+    /\.(?:avif|bmp|css|gif|ico|jpe?g|json|mp[34]|ogg|otf|pdf|png|svg|ttf|txt|wav|webm|webmanifest|webp|woff2?)$/i.test(
+      target,
+    ) &&
+    frontendRoots.includes(parts[0] ?? "") &&
+    [
+      ...sourceDirectories,
+      "public",
+      ...(profile === "test" ? ["tests"] : []),
+    ].includes(parts[1] ?? "") &&
+    !(
+      ["app", "components"].includes(parts[1] ?? "") &&
+      parts.slice(2).some((part) => part === "api" || part === "server")
+    )
+  );
+}
+
+function cssBoundaryViolations(
+  filename: string,
+  source: string,
+  repositoryRoot: string,
+  profile: BoundaryProfile,
+): string[] {
+  const problems: string[] = [];
+  const decode = (value: string) =>
+    value.replace(
+      /\\(?:([\da-f]{1,6})[ \t\r\n\f]?|(\r\n|[\n\r\f])|(.))/gi,
+      (
+        _,
+        hex: string | undefined,
+        newline: string | undefined,
+        character: string,
+      ) =>
+        hex
+          ? String.fromCodePoint(
+              Math.min(parseInt(hex, 16) || 0xfffd, 0x10ffff),
+            )
+          : newline
+            ? ""
+            : character,
+    );
+  const tokens = [
+    ...source.matchAll(
+      /\/\*[\s\S]*?\*\/|"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|(?:\\(?:[\da-f]{1,6}[ \t\r\n\f]?|[^\r\n])|[\w-])+|[^\s]/gi,
+    ),
+  ]
+    .filter((match) => !match[0].startsWith("/*"))
+    .map((match) => ({
+      raw: match[0],
+      offset: match.index,
+      quoted: /^["']/.test(match[0]) && match[0].length > 1,
+    }));
+  const check = (raw: string | undefined, offset: number) => {
+    const target = raw === undefined ? undefined : decode(raw);
+    if (target && /^(?:data:|https?:\/\/|\/\/|#)/i.test(target)) return;
+    const frontend = path
+      .relative(repositoryRoot, filename)
+      .split(path.sep)[0]!;
+    const relative = target?.startsWith(`${repositoryRoot}/`)
+      ? undefined
+      : target?.startsWith("/")
+        ? path.relative(
+            path.dirname(filename),
+            path.join(repositoryRoot, frontend, "public", target.slice(1)),
+          )
+        : target;
+    if (
+      relative &&
+      isSafeAssetTarget(
+        filename,
+        relative.startsWith(".") ? relative : `./${relative}`,
+        repositoryRoot,
+        profile,
+      )
+    )
+      return;
+    const line = source.slice(0, offset).split("\n").length;
+    problems.push(
+      `${path.relative(repositoryRoot, filename)}:${line}: CSS dependencies require a known public browser asset path`,
+    );
+  };
+  for (let index = 0; index < tokens.length; index++) {
+    const token = tokens[index]!;
+    if (
+      !token.quoted &&
+      decode(token.raw).toLowerCase() === "url" &&
+      tokens[index + 1]?.raw === "("
+    ) {
+      const start = index + 2;
+      let end = start;
+      while (end < tokens.length && tokens[end]!.raw !== ")") end++;
+      const value = tokens[start];
+      check(
+        end === tokens.length ||
+          !value ||
+          end === start ||
+          (value.quoted && end !== start + 1)
+          ? undefined
+          : value.quoted
+            ? value.raw.slice(1, -1)
+            : tokens
+                .slice(start, end)
+                .map((part) => part.raw)
+                .join(""),
+        token.offset,
+      );
+      index = end;
+    } else if (
+      token.raw === "@" &&
+      decode(tokens[index + 1]?.raw ?? "").toLowerCase() === "import"
+    ) {
+      const value = tokens[index + 2];
+      if (value?.quoted) check(value.raw.slice(1, -1), token.offset);
+      else if (
+        !value ||
+        decode(value.raw).toLowerCase() !== "url" ||
+        tokens[index + 3]?.raw !== "("
+      )
+        check(undefined, token.offset);
+    }
+  }
+  return problems;
+}
+
 export function uiBoundaryViolations(
   filename: string,
   source: string,
@@ -156,6 +301,8 @@ export function uiBoundaryViolations(
   profile: BoundaryProfile = "runtime",
   developmentDependencies: ReadonlySet<string> = new Set(),
 ): string[] {
+  if (filename.endsWith(".css"))
+    return cssBoundaryViolations(filename, source, repositoryRoot, profile);
   const problems: string[] = [];
   const file = ts.createSourceFile(
     filename,
@@ -415,6 +562,37 @@ export function uiBoundaryViolations(
       checkModule(node, argument.text);
     }
   };
+  const checkAssetUrl = (node: ts.Node, metadata: ts.Expression) => {
+    const reference = outerExpression(metadata);
+    const parent = reference.parent;
+    const constructor = ts.isNewExpression(parent)
+      ? unwrap(parent.expression)
+      : undefined;
+    if (
+      !ts.isNewExpression(parent) ||
+      !constructor ||
+      !ts.isIdentifier(constructor) ||
+      constructor.text !== "URL" ||
+      isLocalValue(constructor) ||
+      parent.arguments?.length !== 2 ||
+      parent.arguments[1] !== reference
+    ) {
+      report(
+        node,
+        "import.meta.url must be the direct base of a checked asset URL",
+      );
+      return;
+    }
+    const target = staticString(parent.arguments[0]!);
+    if (
+      !target ||
+      !isSafeAssetTarget(filename, target, repositoryRoot, profile)
+    ) {
+      report(node, "UI asset URLs require a known public browser asset path");
+      return;
+    }
+    checkModule(node, target);
+  };
   const vitestKind = (
     expression: ts.Expression,
   ): "namespace" | "api" | "loader" | undefined => {
@@ -568,6 +746,8 @@ export function uiBoundaryViolations(
             ? "Vitest object aliases and computed access are forbidden in UI"
             : "Private import.meta access (environment, runner hooks or glob loading) is forbidden in UI",
         );
+      } else if (importMeta && ts.isExpression(parent)) {
+        checkAssetUrl(node, parent);
       }
     }
     if (
@@ -699,7 +879,9 @@ function sourceFiles(directory: string): string[] {
   return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
     const filename = path.join(directory, entry.name);
     if (entry.isDirectory()) return sourceFiles(filename);
-    return entry.isFile() && /\.[jt]sx?$/.test(entry.name) ? [filename] : [];
+    return entry.isFile() && /(?:\.[jt]sx?|\.css)$/.test(entry.name)
+      ? [filename]
+      : [];
   });
 }
 
@@ -716,8 +898,10 @@ export function verifyUiBoundaries(repositoryRoot: string): string[] {
     const files = sourceDirectories.flatMap((directory) =>
       sourceFiles(path.join(root, directory)),
     );
-    if (frontend === "web")
+    if (frontend === "web") {
       files.push(path.join(root, "public/servinexa-widget.js"));
+      files.push(path.join(root, "public/servinexa-widget.css"));
+    }
     const testsRoot = path.join(root, "tests");
     const testFiles = existsSync(testsRoot)
       ? sourceFiles(testsRoot).filter((filename) =>

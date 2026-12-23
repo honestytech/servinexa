@@ -333,7 +333,8 @@ describe("frontend/backend isolation", () => {
   );
 
   it("preserves the public import.meta URL through statically known keys", () => {
-    const source = 'const key = "u" + "rl"; const here = import.meta[key];';
+    const source =
+      'const key = "u" + "rl"; const here = new URL("./icon.svg", import.meta[key]);';
     expect(check(source)).toEqual([]);
     expect(checkTest(source)).toEqual([]);
   });
@@ -440,10 +441,126 @@ describe("frontend/backend isolation", () => {
     'vi.mock("../../tests/fixtures/openapi", () => ({}));',
     "vi.mocked(client.request).mockResolvedValue({ items: [] });",
     "vi.fn().mock.calls;",
-    "const url = import.meta.url;",
+    'const url = new URL("./icon.svg", import.meta.url);',
   ])("preserves safe Vitest/profile use: %s", (source) => {
     expect(checkTest(source)).toEqual([]);
   });
+
+  it.each([
+    'new URL("../../apps/api/migrations/0001_control_plane.sql", import.meta.url);',
+    'new URL("../../apps/api/src/private.json", import.meta.url);',
+    'const target = "../../ops/" + "deployment.json"; new URL(target, import.meta.url);',
+    'const target = "../../apps/api/src/private.json"; const alias = target; new URL(alias, import.meta.url);',
+    'new URL("../components/server/private.svg", import.meta.url);',
+    'new URL("../components/nested/api/private.svg", import.meta.url);',
+    'new URL("../public/private/config.json", import.meta.url);',
+    'new URL("../public/.env", import.meta.url);',
+    'new URL("../public/.private/config.json", import.meta.url);',
+    'new URL("../public/node_modules/package/icon.svg", import.meta.url);',
+    'new URL("../public/icon.svg?raw", import.meta.url);',
+    'new URL("../public/%2e%2e/config.json", import.meta.url);',
+    'new URL("../public/..\\\\..\\\\ops/config.json", import.meta.url);',
+    'new URL("../../tests/fixtures/openapi.ts", import.meta.url);',
+    "new URL(target, import.meta.url);",
+    'const target = "./" + name + ".svg"; new URL(target, import.meta.url);',
+    'let target = "./icon.svg"; new URL(target, import.meta.url);',
+    'const base = import.meta.url; new URL("../../apps/api/src/private.json", base);',
+    'const { url: base } = import.meta; new URL("./icon.svg", base);',
+    'const base = import.meta["url"]; new URL(target, base);',
+    'const makeUrl = URL; new makeUrl("./icon.svg", import.meta.url);',
+    'function asset(URL: any) { return new URL("./icon.svg", import.meta.url); }',
+    "consume(import.meta.url);",
+  ])(
+    "rejects unchecked or private asset URL dependencies in both profiles: %s",
+    (source) => {
+      expect(check(source).length).toBeGreaterThan(0);
+      expect(checkTest(source).length).toBeGreaterThan(0);
+    },
+  );
+
+  it.each([
+    'new URL("./icon.svg", import.meta.url);',
+    'new URL("../public/fonts/interface.woff2", import.meta.url);',
+    'new URL("../public/manifest.json", import.meta.url);',
+    'const target = "../public/" + "logo.png"; const alias = target; new URL(alias, import.meta.url);',
+    'const name = "logo"; new URL(`../public/${name}.webp`, import.meta.url);',
+    'const key = "u" + "rl"; new URL("./icon.svg", import.meta[key]);',
+    'new URL("./icon.svg", ((import.meta.url)));',
+    'new URL("/logo.svg", "https://public.example");',
+  ])(
+    "allows checked frontend browser assets in both profiles: %s",
+    (source) => {
+      expect(check(source)).toEqual([]);
+      expect(checkTest(source)).toEqual([]);
+    },
+  );
+
+  it.each([
+    'body { background: url("../../apps/api/migrations/0001_control_plane.sql"); }',
+    "body { background: URL(../../ops/deployment.json); }",
+    '@import "../../apps/api/src/private.css";',
+    '@import url("../../ops/private.css") screen;',
+    '@import "~../../ops/deployment.css";',
+    '@import "@/../ops/deployment.css";',
+    '@import "file:///repository/ops/deployment.css";',
+    '@import "/repository/ops/deployment.css";',
+    '@import/**/"../../apps/api/src/private.css";',
+    String.raw`@\69mport "../../ops/private.css";`,
+    String.raw`body { background: u\72l("../../apps/api/src/private.json"); }`,
+    String.raw`body { background: url("\2e\2e/\2e\2e/ops/private.json"); }`,
+    '@import "./nested/server/private.css";',
+    'body { background: url("../public/.env"); }',
+    'body { background: url("../public/private/config.json"); }',
+    'body { background: url("../public/%2e%2e/config.json"); }',
+    'body { background: url("../public/logo.svg?raw"); }',
+    "body { background: url(var(--asset)); }",
+    "@import var(--stylesheet);",
+    'body { background: url("./logo.svg"; }',
+  ])("rejects protected or unchecked CSS asset edges: %s", (source) => {
+    for (const frontend of ["web", "admin-web"]) {
+      for (const profile of ["runtime", "test"] as const) {
+        expect(
+          uiBoundaryViolations(
+            `${root}/${frontend}/app/designer.css`,
+            source,
+            root,
+            dependencies,
+            profile,
+          ).length,
+        ).toBeGreaterThan(0);
+      }
+    }
+  });
+
+  it.each([
+    '@import "./styles/theme.css";',
+    '@import url("./styles/theme.css") layer(theme) screen;',
+    'body { background: url("../public/logo.svg"); }',
+    "body { background: url(/images/logo.png); }",
+    '@font-face { src: url("../public/fonts/interface.woff2"); }',
+    'body { background: url("data:image/svg+xml,%3Csvg%3E%3C/svg%3E"); }',
+    "body { background: url(data:image/png;base64,AAAA); }",
+    'body { background: url("https://cdn.example/logo.svg"); }',
+    "body { filter: url(#shadow); }",
+    '/* @import "../../ops/private.css"; */ body::after { content: "url(../../ops/private.css)"; }',
+  ])(
+    "allows public CSS assets, inline data and ordinary stylesheet imports: %s",
+    (source) => {
+      for (const frontend of ["web", "admin-web"]) {
+        for (const profile of ["runtime", "test"] as const) {
+          expect(
+            uiBoundaryViolations(
+              `${root}/${frontend}/app/designer.css`,
+              source,
+              root,
+              dependencies,
+              profile,
+            ),
+          ).toEqual([]);
+        }
+      }
+    },
+  );
 
   it.each([
     'import { vi } from "vitest"; const clientFor = (request: ReturnType<typeof vi.fn>) => ({ request });',
@@ -798,6 +915,7 @@ describe("frontend/backend isolation", () => {
       );
     }
     fixtures.set(`${root}/web/public/servinexa-widget.js`, "");
+    fixtures.set(`${root}/web/public/servinexa-widget.css`, "");
     fixtures.set(
       `${root}/web/tests/designer.test.tsx`,
       `
@@ -824,12 +942,25 @@ describe("frontend/backend isolation", () => {
       `${root}/web/public/servinexa-widget.js`,
       "const w = window; const secret = w.process.env.DATABASE_URL;",
     );
+    for (const filename of [
+      "web/app/nested/theme.css",
+      "admin-web/components/theme.module.css",
+      "web/public/servinexa-widget.css",
+    ]) {
+      fixtures.set(
+        `${root}/${filename}`,
+        '@import "../../../apps/api/src/private.css";',
+      );
+    }
     const problems = verifyUiBoundaries(root);
     expect(problems).toEqual(
       expect.arrayContaining([
         expect.stringContaining("web/tests/designer.test.tsx:1:"),
         expect.stringContaining("admin-web/tests/nested/designer.test.tsx:1:"),
         expect.stringContaining("web/public/servinexa-widget.js:1:"),
+        expect.stringContaining("web/public/servinexa-widget.css:1:"),
+        expect.stringContaining("web/app/nested/theme.css:1:"),
+        expect.stringContaining("admin-web/components/theme.module.css:1:"),
         expect.stringContaining(
           "web/components/step.tsx:1: Use declared frontend dependencies",
         ),
