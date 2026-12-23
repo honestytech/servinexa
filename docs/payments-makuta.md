@@ -22,6 +22,12 @@ remains deterministic and has no provider I/O.
   credential, not the merchant's MAKUTA credentials. That API owns provider
   integration and settlement.
 
+Native MAKUTA payment reasons accept only ASCII letters and digits
+(`A-Z`, `a-z`, `0-9`), with a length of 1–160 characters. Spaces, punctuation,
+accents and other characters are rejected before OAuth or payment dispatch;
+authored reasons are never silently rewritten. Generated DEV scenario reasons
+use an alphanumeric scenario identifier. Merchant API reason rules are unchanged.
+
 No subscription, AI credit, inventory reservation, receipt or invoice balance
 is changed by these UAT payment records. No stock reservation is fabricated.
 

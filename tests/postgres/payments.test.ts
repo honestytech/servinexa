@@ -309,6 +309,7 @@ describe("owned durable payment journal", () => {
       path: `/control/api/payments/apps/${app}/connections/${connection}/payments`,
       input: {
         ...input(),
+        reason: "SyntheticRequest",
         operator,
         currency: "USD",
         amount_minor: "1250",
@@ -318,6 +319,32 @@ describe("owned durable payment journal", () => {
       },
     };
   }
+
+  it("rejects invalid native reasons without persisting an uncertain payment or dispatching", async () => {
+    const fixture = nativeWorkbook("DRC_MPESA");
+    try {
+      const rejected = await fixture.http.inject({
+        method: "POST",
+        url: fixture.path,
+        headers: fixture.headers,
+        payload: { ...fixture.input, reason: "Synthetic request!" },
+      });
+      expect(rejected.statusCode).toBe(422);
+      expect(rejected.json()).toMatchObject({ error: "PAYMENT_INPUT_INVALID" });
+      expect(fixture.requests).toHaveLength(0);
+      expect((await service.page(developer(), app, connection)).total).toBe(0);
+      const corrected = await fixture.http.inject({
+        method: "POST",
+        url: fixture.path,
+        headers: fixture.headers,
+        payload: fixture.input,
+      });
+      expect(corrected.statusCode).toBe(200);
+      expect(fixture.requests).toHaveLength(2);
+    } finally {
+      await fixture.http.close();
+    }
+  });
 
   it.each([
     {

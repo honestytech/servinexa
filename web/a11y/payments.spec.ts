@@ -272,6 +272,38 @@ async function authorApiDraft(page: Page, value: string) {
   ]);
 }
 
+test("native MAKUTA reasons reject special characters accessibly before confirmation", async ({
+  page,
+}) => {
+  const { panel, writes } = await open(page);
+  await panel
+    .getByRole("button", { name: "Add UAT payment", exact: true })
+    .click();
+  for (const [label, value] of [
+    ["Business reference", "Synthetic-Reason-Validation"],
+    ["Amount (decimal, no grouping)", "1.23"],
+    ["Test phone number (not a card number / PAN or PIN)", "+15555550123"],
+    ["Payment reason", "Rent payment: 2026-12"],
+  ])
+    await panel.getByLabel(label!, { exact: true }).fill(value!);
+  await panel
+    .getByRole("button", { name: "Review UAT payment", exact: true })
+    .click();
+  const reason = panel.getByLabel("Payment reason", { exact: true });
+  await expect(reason).toHaveAttribute("aria-invalid", "true");
+  await expect(reason).toHaveValue("Rent payment: 2026-12");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  expect(writes.filter((path) => path.startsWith("/payments/"))).toEqual([]);
+  await audit(page, panel);
+  await reason.fill("RentPayment202612");
+  await panel
+    .getByRole("button", { name: "Review UAT payment", exact: true })
+    .click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await audit(page, page.getByRole("dialog"));
+  expect(writes.filter((path) => path.startsWith("/payments/"))).toEqual([]);
+});
+
 test("MAKUTA DEV test page initiates a chosen Visa case and displays callback then verified result", async ({
   page,
 }) => {
@@ -559,7 +591,7 @@ test("lost creation responses recover beyond the first history page by exact req
     ["Business reference", payment.business_reference],
     ["Amount (decimal, no grouping)", "1.23"],
     ["Test phone number (not a card number / PAN or PIN)", "+15555550123"],
-    ["Payment reason", "Authorized recovery test"],
+    ["Payment reason", "AuthorizedRecoveryTest"],
   ])
     await panel.getByLabel(label!, { exact: true }).fill(value!);
   await panel
@@ -665,7 +697,7 @@ for (const recovery of ["empty", "offline"] as const) {
       ["Business reference", payment.business_reference],
       ["Amount (decimal, no grouping)", "1.23"],
       ["Test phone number (not a card number / PAN or PIN)", "+15555550123"],
-      ["Payment reason", "Synthetic local dismissal"],
+      ["Payment reason", "SyntheticLocalDismissal"],
     ])
       await panel.getByLabel(label!, { exact: true }).fill(value!);
     await panel
@@ -917,7 +949,7 @@ test("multiple off-page payments retain both routes and use bounded round-robin 
       ["Business reference", reference],
       ["Amount (decimal, no grouping)", "1.23"],
       ["Test phone number (not a card number / PAN or PIN)", "+15555550123"],
-      ["Payment reason", "Synthetic concurrent receipt tracking"],
+      ["Payment reason", "SyntheticConcurrentReceiptTracking"],
     ])
       await panel.getByLabel(label!, { exact: true }).fill(value!);
     await panel
@@ -1135,7 +1167,7 @@ test("approval expiry closes an open confirmation with accessible recovery guida
     ["Business reference", "Expiry-test"],
     ["Amount (decimal, no grouping)", "1.23"],
     ["Test phone number (not a card number / PAN or PIN)", "+15555550123"],
-    ["Payment reason", "Authorized expiry test"],
+    ["Payment reason", "AuthorizedExpiryTest"],
   ])
     await panel.getByLabel(label!, { exact: true }).fill(value!);
   await panel
@@ -1189,7 +1221,7 @@ test("retired not-sent history has no Retry and UAT limits distinguish temporary
     ["Business reference", "Limit-test"],
     ["Amount (decimal, no grouping)", "1.23"],
     ["Test phone number (not a card number / PAN or PIN)", "+15555550123"],
-    ["Payment reason", "Authorized limit test"],
+    ["Payment reason", "AuthorizedLimitTest"],
   ])
     await panel.getByLabel(label!, { exact: true }).fill(value!);
   await panel
@@ -1358,7 +1390,7 @@ test("payment drafts, in-flight calls and uncertainty guard app exit; history an
     .fill("+15555550123");
   await panel
     .getByLabel("Payment reason", { exact: true })
-    .fill("Synthetic guard regression");
+    .fill("SyntheticGuardRegression");
   await page.clock.install();
   let creates = 0;
   let release!: () => void;
@@ -1461,7 +1493,7 @@ for (const source of ["create response", "exact recovery"] as const) {
       .fill("+15555550123");
     await panel
       .getByLabel("Payment reason", { exact: true })
-      .fill("Synthetic not-sent outcome");
+      .fill("SyntheticNotSentOutcome");
     await panel
       .getByRole("button", { name: "Review UAT payment", exact: true })
       .click();
@@ -1546,7 +1578,7 @@ test("proven-not-sent Retry preserves its reference and validates test phone/ema
     .fill("1000000000009");
   await panel
     .getByLabel("Payment reason", { exact: true })
-    .fill("Synthetic approved retry");
+    .fill("SyntheticApprovedRetry");
   await panel
     .getByRole("button", { name: "Review UAT payment", exact: true })
     .click();
@@ -1639,7 +1671,7 @@ for (const removed of [false, true]) {
         exact: true,
       })
       .fill("+15555550123");
-    await panel.getByLabel("Payment reason").fill("Synthetic authorized UAT");
+    await panel.getByLabel("Payment reason").fill("SyntheticAuthorizedUAT");
     await panel
       .getByRole("button", { name: "Review UAT payment", exact: true })
       .click();
@@ -1743,7 +1775,7 @@ test("configured customer-paid fees are explicit and accessible before initiatio
       exact: true,
     })
     .fill("+15555550123");
-  await panel.getByLabel("Payment reason").fill("Synthetic authorized UAT");
+  await panel.getByLabel("Payment reason").fill("SyntheticAuthorizedUAT");
   await audit(page, panel);
   await panel
     .getByRole("button", { name: "Review UAT payment", exact: true })
@@ -1809,7 +1841,7 @@ test("UAT payment form, confirmation and merchant labels are accessible in Engli
       exact: true,
     })
     .fill("+15555550123");
-  await panel.getByLabel("Payment reason").fill("Synthetic authorized UAT");
+  await panel.getByLabel("Payment reason").fill("SyntheticAuthorizedUAT");
   await expect(
     panel.getByRole("option", { name: "M-Pesa", exact: true }),
   ).toHaveAttribute("value", "DRC_MPESA");
