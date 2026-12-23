@@ -185,10 +185,77 @@ describe("frontend/backend isolation", () => {
         ...dependencies,
         "vitest",
         "@testing-library/react",
+        "@testing-library/dom",
+        "@testing-library/jest-dom",
         "typescript",
+        "jsdom",
       ]),
       "test",
     );
+
+  it.each([
+    'import("./Chart").then(module => module.Chart);',
+    'import("./Chart").then(({ Chart: module }) => module);',
+    'import { Chart as module } from "./Chart"; const Component = module;',
+    "function Step(globalThis: { process: string }) { return globalThis.process; }",
+    "function Step(global: { Reflect: string }) { return global.Reflect; }",
+    "function Step(window: { process: string }) { return window.process; }",
+    "function Step(self: { module: string }) { return self.module; }",
+  ])(
+    "allows lexical values instead of mistaking them for Node globals: %s",
+    (source) => {
+      expect(check(source)).toEqual([]);
+      expect(checkTest(source)).toEqual([]);
+    },
+  );
+
+  it.each(["module", "globalThis", "global"])(
+    "distinguishes local %s values from global, ambient and type-only names",
+    (name) => {
+      const local = `function Step(${name}: string) { return { label: ${name} }; }`;
+      expect(check(local)).toEqual([]);
+      expect(checkTest(local)).toEqual([]);
+      for (const source of [
+        `const leaked = ${name};`,
+        `${local} const leaked = { ${name} };`,
+        `declare const ${name}: any; const leaked = ${name};`,
+        `type ${name} = string; const leaked = ${name};`,
+        `import type { label as ${name} } from "./Chart"; const leaked = ${name};`,
+        `import { type label as ${name} } from "./Chart"; const leaked = ${name};`,
+      ]) {
+        expect(check(source).length, source).toBeGreaterThan(0);
+        expect(checkTest(source).length, source).toBeGreaterThan(0);
+      }
+    },
+  );
+
+  it.each([
+    "require",
+    "__non_webpack_require__",
+    "eval",
+    "Reflect",
+    "Function",
+  ])("keeps local %s loader aliases blocked", (name) => {
+    const source = `function Step(${name}: any) { const load = ${name}; return load("node:fs"); }`;
+    expect(check(source).length).toBeGreaterThan(0);
+    expect(checkTest(source).length).toBeGreaterThan(0);
+  });
+
+  it.each([
+    "var module = module; const wrapper = module;",
+    'var require = require; const load = require; load("node:fs");',
+    "var module; const wrapper = module;",
+    'function Step(module: any) { return module.require("node:fs"); }',
+    'function Step(module: any) { const load = module["require"]; return load("node:fs"); }',
+    'import("./Chart").then(module => module["require"]("node:fs"));',
+    'function Step(module: any) { const { require: load } = module; return load("node:fs"); }',
+  ])(
+    "retains CommonJS-wrapper and local loader-property restrictions: %s",
+    (source) => {
+      expect(check(source).length).toBeGreaterThan(0);
+      expect(checkTest(source).length).toBeGreaterThan(0);
+    },
+  );
 
   it.each([
     "importActual",
@@ -264,6 +331,39 @@ describe("frontend/backend isolation", () => {
   });
 
   it.each([
+    'import { createVitest } from "vitest/node";',
+    'import { defineConfig } from "vitest/config";',
+    'import { JSDOM } from "jsdom";',
+    'import ts from "typescript";',
+    'import ts from "typescript/lib/typescript.js";',
+    'const tools = await import("vitest/node");',
+    'vi.importActual("typescript");',
+    'vi.mock("jsdom", () => ({}));',
+  ])(
+    "rejects runtime infrastructure entrypoints despite declared testing dependencies: %s",
+    (source) => {
+      expect(checkTest(source)).toEqual(
+        expect.arrayContaining([
+          expect.stringContaining("Server module is forbidden in UI:"),
+        ]),
+      );
+    },
+  );
+
+  it("preserves public testing APIs and tooling types without importing tooling runtime", () => {
+    expect(
+      checkTest(`
+      import { it, vi } from "vitest";
+      import { render } from "@testing-library/react";
+      import { screen } from "@testing-library/dom";
+      import "@testing-library/jest-dom/vitest";
+      import type { SourceFile } from "typescript";
+      type WindowType = import("jsdom").DOMWindow;
+    `),
+    ).toEqual([]);
+  });
+
+  it.each([
     'import.meta.glob("../../apps/api/src/**/*.ts", { eager: true });',
     'import.meta.glob("../components/*.tsx");',
     'import.meta.globEager("../../apps/api/src/**/*.ts");',
@@ -277,6 +377,29 @@ describe("frontend/backend isolation", () => {
     expect(checkTest(source).length).toBeGreaterThan(0);
     expect(check(source).length).toBeGreaterThan(0);
   });
+
+  it.each([
+    "const secret = import.meta.env.DATABASE_URL;",
+    'const secret = import.meta["env"]["DATABASE_URL"];',
+    "const secret = (import.meta as any).env.DATABASE_URL;",
+    "const environment = import.meta.env; const secret = environment.DATABASE_URL;",
+    "const { env: environment } = import.meta; const secret = environment.DATABASE_URL;",
+    "const meta = import.meta; const secret = meta.env.DATABASE_URL;",
+    'const environment = import.meta["e" + "nv"];',
+  ])(
+    "rejects import.meta environment access and aliases in both profiles: %s",
+    (source) => {
+      for (const violations of [check(source), checkTest(source)]) {
+        expect(violations).toEqual(
+          expect.arrayContaining([
+            expect.stringContaining(
+              "import.meta environment access or glob loading is forbidden",
+            ),
+          ]),
+        );
+      }
+    },
+  );
 
   it("allows normal Admin tests against the actual declared frontend dependencies", () => {
     const manifest = JSON.parse(
@@ -311,7 +434,6 @@ describe("frontend/backend isolation", () => {
     const source = `
       import { it } from "vitest";
       import { render } from "@testing-library/react";
-      import ts from "typescript";
       import { readFileSync as read, readdirSync } from "node:fs";
       import { readFileSync } from "fs";
       import path from "node:path";

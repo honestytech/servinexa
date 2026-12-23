@@ -28,6 +28,7 @@ const vitestModuleMethods = new Set([
   "unmock",
   "doUnmock",
 ]);
+const nodeToolingPackages = new Set(["typescript", "jsdom"]);
 const serverModules = new Set([
   "server-only",
   "next/server",
@@ -158,12 +159,26 @@ export function uiBoundaryViolations(
   const host = ts.createCompilerHost(options);
   host.getSourceFile = (name) => (name === filename ? file : undefined);
   const checker = ts.createProgram([filename], options, host).getTypeChecker();
-  const isLocalProcess = (node: ts.Identifier): boolean => {
+  const isLocalValue = (node: ts.Identifier): boolean => {
     const symbol = ts.isShorthandPropertyAssignment(node.parent)
       ? checker.getShorthandAssignmentValueSymbol(node.parent)
       : checker.getSymbolAtLocation(node);
     if (!symbol) return false;
     return (symbol.declarations ?? []).some((declaration) => {
+      let binding: ts.Node = declaration;
+      while (
+        ts.isBindingElement(binding) ||
+        ts.isObjectBindingPattern(binding) ||
+        ts.isArrayBindingPattern(binding)
+      )
+        binding = binding.parent;
+      // A var redeclaration can retain a CommonJS wrapper parameter.
+      if (
+        ts.isVariableDeclaration(binding) &&
+        ts.isVariableDeclarationList(binding.parent) &&
+        !(binding.parent.flags & ts.NodeFlags.BlockScoped)
+      )
+        return false;
       for (
         let ancestor: ts.Node | undefined = declaration;
         ancestor;
@@ -177,7 +192,11 @@ export function uiBoundaryViolations(
         )
           return false;
       }
-      if (symbol.flags & ts.SymbolFlags.Value) return true;
+      if (
+        symbol.valueDeclaration === declaration &&
+        symbol.flags & ts.SymbolFlags.Value
+      )
+        return true;
       if (ts.isImportSpecifier(declaration))
         return !declaration.isTypeOnly && !declaration.parent.parent.isTypeOnly;
       if (ts.isImportClause(declaration)) return !declaration.isTypeOnly;
@@ -230,6 +249,9 @@ export function uiBoundaryViolations(
     if (
       isBuiltin(specifier) ||
       serverModules.has(specifier) ||
+      (!isTypeOnlyImport(node) &&
+        (specifier.startsWith("vitest/") ||
+          nodeToolingPackages.has(specifier.split("/")[0]!))) ||
       (specifier === "next" && !isTypeOnlyImport(node)) ||
       (specifier.startsWith("next/") &&
         !browserNextModules.has(specifier.replace(/\.js$/, ""))) ||
@@ -409,14 +431,17 @@ export function uiBoundaryViolations(
             ts.isElementAccessExpression(parent)) &&
           parent.expression === reference &&
           memberName(parent) &&
-          !(importMeta && ["glob", "globEager"].includes(memberName(parent)!))
+          !(
+            importMeta &&
+            ["env", "glob", "globEager"].includes(memberName(parent)!)
+          )
         )
       ) {
         report(
           node,
           kind
             ? "Vitest object aliases and computed access are forbidden in UI"
-            : "Unchecked import.meta/glob loading is forbidden in UI",
+            : "Unchecked import.meta environment access or glob loading is forbidden in UI",
         );
       }
     }
@@ -433,6 +458,7 @@ export function uiBoundaryViolations(
         );
       if (
         ts.isIdentifier(receiver) &&
+        !isLocalValue(receiver) &&
         ["globalThis", "global", "window", "self"].includes(receiver.text) &&
         (!name ||
           ["process", "module", "Reflect", "globalThis", "global"].includes(
@@ -459,7 +485,8 @@ export function uiBoundaryViolations(
     if (ts.isIdentifier(node) && !isName(node)) {
       const reference = outerExpression(node);
       const parent = reference.parent;
-      if (node.text === "process" && !isLocalProcess(node)) {
+      const local = isLocalValue(node);
+      if (node.text === "process" && !local) {
         const environment =
           memberName(parent) === "env"
             ? outerExpression(parent as ts.Expression).parent
@@ -470,7 +497,7 @@ export function uiBoundaryViolations(
             node,
             "Private backend environment/configuration is forbidden in UI",
           );
-      } else if (["globalThis", "global"].includes(node.text)) {
+      } else if (["globalThis", "global"].includes(node.text) && !local) {
         const testTimerSpy =
           profile === "test" &&
           node.text === "globalThis" &&
@@ -502,13 +529,10 @@ export function uiBoundaryViolations(
             "Global object aliases and reflective access are forbidden in UI",
           );
       } else if (
-        [
-          "require",
-          "module",
-          "__non_webpack_require__",
-          "eval",
-          "Reflect",
-        ].includes(node.text) ||
+        (node.text === "module" && !local) ||
+        ["require", "__non_webpack_require__", "eval", "Reflect"].includes(
+          node.text,
+        ) ||
         (node.text === "Function" && !ts.isTypeReferenceNode(parent))
       ) {
         report(
