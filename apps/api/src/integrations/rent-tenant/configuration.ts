@@ -7,6 +7,7 @@ import { EgressPolicy } from "../../infrastructure/http-egress.js";
 import type { RentTenantConnection } from "./adapter.js";
 
 export interface RentTenantIntegration extends RentTenantConnection {
+  support_enabled?: boolean;
   contract_mode?: "native_http" | "legacy_raw_api";
   landlord_reference: string;
   tenant_issuer: string;
@@ -83,7 +84,7 @@ export function rentTenantConfiguration(
       Object.keys(item).some(
         (key) =>
           !fields.includes(key) &&
-          !["timeout_ms", "access_mode", "contract_mode"].includes(key),
+          !["timeout_ms", "access_mode", "contract_mode", "support_enabled"].includes(key),
       ) ||
       fields.some((key) => !Object.hasOwn(item, key)) ||
       !id(item.tenant_id) ||
@@ -126,6 +127,10 @@ export function rentTenantConfiguration(
           item.timeout_ms > 5000)) ||
       (item.contract_mode !== undefined &&
         !["native_http", "legacy_raw_api"].includes(item.contract_mode)) ||
+      (item.support_enabled !== undefined &&
+        typeof item.support_enabled !== "boolean") ||
+      (item.support_enabled === true &&
+        item.contract_mode === "legacy_raw_api") ||
       (item.access_mode !== undefined &&
         !["read_only", "enrollment", "fixture_enrollment"].includes(
           item.access_mode,

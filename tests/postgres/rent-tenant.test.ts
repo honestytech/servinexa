@@ -29,11 +29,12 @@ describe.skipIf(!process.env.SERVINEXA_RENT_SERVICE_FIXTURE)(
     });
     const setup = async (options?: Parameters<typeof rentTenantSystem>[0]) =>
       (f = await rentTenantSystem(options));
-    it("uses the exact seven contracts and preserves the two opening choices without a provider call", async () => {
+    it("uses the exact opted-in contracts and preserves the two opening choices without a provider call", async () => {
       const f = await setup();
       expect(parseJson(f.document.capabilities)).toEqual(
-        rentTenantCapabilities(),
+        expect.arrayContaining(rentTenantCapabilities({ support_enabled: true })),
       );
+      expect(parseJson(f.document.capabilities)).toHaveLength(8);
       const session = f.session();
       const view = await session.start();
       expect(view.interaction.choices?.map((row) => row.label)).toEqual([

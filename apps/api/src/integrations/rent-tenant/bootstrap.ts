@@ -43,7 +43,6 @@ export function createRentTenantOperationRuns(options: Options) {
     )
   )
     throw new ControlRejected(403, "NATIVE_OPERATION_BINDINGS_REQUIRED");
-  const catalog = rentTenantCapabilities();
   for (const binding of options.bindings) {
     const connection = connections.find(
       (item) =>
@@ -52,6 +51,8 @@ export function createRentTenantOperationRuns(options: Options) {
     );
     if (
       !connection ||
+      (binding.capability_id === "rent.tenant.support" &&
+        connection.support_enabled !== true) ||
       binding.connector.auth_type !== "bearer" ||
       binding.connector.auth_secret !== connection.credential_reference ||
       binding.context_headers?.["x-rent-tenant-subject"] !== "subject" ||
@@ -164,7 +165,7 @@ export function createRentTenantOperationRuns(options: Options) {
       read_only: !["enrollment", "fixture_enrollment"].includes(
         item.access_mode ?? "read_only",
       ),
-      capabilities: catalog,
+      capabilities: rentTenantCapabilities(item),
       bindings: options.bindings.filter(
         (binding) =>
           binding.tenant_id === item.tenant_id &&

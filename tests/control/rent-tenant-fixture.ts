@@ -283,7 +283,7 @@ export async function rentTenantSystem(
       .export({ type: "spki", format: "pem" })
       .toString(),
     keyId: "owned-request-signer",
-    capabilities: rentTenantCapabilities(),
+    capabilities: rentTenantCapabilities({ support_enabled: true }),
   });
   origin = await rental.app.listen({ host: "127.0.0.1", port: 0 });
   const s = await controlSystem(options.limits ?? {});
@@ -334,6 +334,7 @@ export async function rentTenantSystem(
           landlord_reference: rental.roles.gateway.client.landlord_id,
           tenant_issuer: rental.roles.gateway.client.tenant_issuer,
           access_mode: options.readOnly ? "read_only" : "fixture_enrollment",
+          support_enabled: true,
           credential_scope: "tenants:access",
           credential_environment: prefix + "_TOKEN",
           admission_issuer: "https://owned-admission.invalid",
@@ -366,7 +367,7 @@ export async function rentTenantSystem(
       ? "unapproved-fixture-key"
       : "owned-request-signer",
     signingReference: "CONNECTOR_RENT_REQUEST_SIGNER",
-    capabilities: rentTenantCapabilities(),
+    capabilities: rentTenantCapabilities({ support_enabled: true }),
     ...(options.timeout_ms
       ? { timeout_ms: options.delayEnrollment ? 1000 : options.timeout_ms }
       : {}),

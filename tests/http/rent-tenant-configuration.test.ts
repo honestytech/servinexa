@@ -52,6 +52,25 @@ const scope = {
 };
 afterEach(() => vi.unstubAllEnvs());
 
+test("support requires an explicit boolean opt-in and normalized provider bindings", () => {
+  const source = configuration();
+  for (const support_enabled of [false, true]) {
+    Object.assign(source.connections[0]!, { support_enabled });
+    expect(
+      rentTenantConfiguration(source, 500).connections[0]!.support_enabled,
+    ).toBe(support_enabled);
+  }
+  for (const support_enabled of ["true", 1, null]) {
+    Object.assign(source.connections[0]!, { support_enabled });
+    expect(() => rentTenantConfiguration(source, 500)).toThrow();
+  }
+  Object.assign(source.connections[0]!, {
+    support_enabled: true,
+    contract_mode: "legacy_raw_api",
+  });
+  expect(() => rentTenantConfiguration(source, 500)).toThrow();
+});
+
 test("protected configuration rejects unsafe, ambiguous, invalid-period, broadly scoped and cross-app bindings", () => {
   expect(
     rentTenantConfiguration(configuration(), 500).connections,
