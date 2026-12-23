@@ -997,7 +997,56 @@ describe("deployment-only static Meta number transfer", () => {
       await Promise.all([stock, cutover]);
     }
   });
-  it.each(["transferred", "different"] as const)("scopes retired-source stock fencing to the transferred phone: %s", async kind => {
+  it("blocks cutover on unknown settings work committed under the settings reservation lock", async () => {
+    const reservation = await pool.connect();
+    const operation = id(), phone = m.source.phoneNumberId;
+    await reservation.query("BEGIN");
+    await reservation.query("SELECT pg_advisory_xact_lock(hashtextextended($1,770631))",
+      [canonicalJson(accountScope())]);
+    await reservation.query(`INSERT INTO servinexa_meta_settings_heads
+      (tenant_id,application_id,connection_id,phone_number_id,revision,payload) VALUES($1,$2,$3,$4,1,$5)`,
+    [...accountScope(), phone, new MetaProtection(key).seal("meta.commerce.settings.v1:" +
+      canonicalJson([...accountScope(), phone]), {
+      revision: 1, context: {phone_number_id: phone, provider_revision: m.source.revision},
+      read_required: true, update: {operation_id: operation, state: "unknown", is_cart_enabled: false},
+    })]);
+    await reservation.query(`INSERT INTO servinexa_meta_settings_operations
+      (tenant_id,application_id,connection_id,phone_number_id,operation_id,request_digest,state,actor_id,created_at)
+      VALUES($1,$2,$3,$4,$5,$6,'unknown','owned-developer',$7)`,
+    [...accountScope(), phone, operation, "a".repeat(64), now]);
+    const cutover = service.transfer(m, await admission())
+      .then(result => ({result, error: undefined}), error => ({result: undefined, error}));
+    try {
+      await waitForLock("hashtextextended($1,770631)");
+      await reservation.query("COMMIT");
+      expect((await cutover).error).toMatchObject({code: "META_NUMBER_TRANSFER_UNRESOLVED_WORK"});
+      expect((await pool.query("SELECT state FROM servinexa_meta_settings_operations WHERE operation_id=$1",
+        [operation])).rows).toEqual([{state: "unknown"}]);
+      expect((await pool.query("SELECT 1 FROM servinexa_meta_number_transfers WHERE phone_number_id=$1", [phone])).rows).toEqual([]);
+    } finally {
+      await reservation.query("ROLLBACK"); reservation.release();
+      await cutover;
+    }
+  });
+  it("refuses unsupported retained settings observations and incomplete settings schemas at cutover", async () => {
+    const configuration = stockConfiguration(), configured = configuration.connections[0]!;
+    const commerce = new MetaCommerce(pool, configuration, key, async () => {}, () => now,
+      undefined, undefined, undefined, {
+        run: (_scope, work) => work(configured.phone_number_id, {
+          read: async () => ({is_cart_enabled: true, is_catalog_visible: true}),
+          update: async () => "accepted",
+        }),
+      });
+    await pool.query("ALTER TABLE servinexa_meta_settings_commands RENAME TO owned_hidden_settings_commands");
+    try { await atomicDenial("META_NUMBER_TRANSFER_OPTIONAL_STATE_UNSUPPORTED"); }
+    finally { await pool.query("ALTER TABLE owned_hidden_settings_commands RENAME TO servinexa_meta_settings_commands"); }
+    await commerce.settings({
+      actor_id: "owned-developer", tenant_id: m.source.tenantId, role: "admin",
+      development: false, production_allowed: false, session_expires_at: 2000,
+    }, m.source.applicationId, m.source.connectionId, {confirmProviderCalls: true}, true);
+    await atomicDenial("META_NUMBER_TRANSFER_OPTIONAL_STATE_UNSUPPORTED");
+  });
+  it.each(["transferred", "different"] as const)("scopes retired-source stock and settings fencing to the transferred phone: %s", async kind => {
     await service.transfer(m, await admission());
     const configuration = stockConfiguration(), configured = configuration.connections[0]!;
     const approved: ProviderConnection = {
@@ -1028,6 +1077,34 @@ describe("deployment-only static Meta number transfer", () => {
     } else {
       expect(await result).toMatchObject({state: "accepted"});
       expect(update).toHaveBeenCalledOnce();
+    }
+    configured.commerce!.manage_settings = true;
+    const readSettings = vi.fn(async () => ({is_cart_enabled: true, is_catalog_visible: true}));
+    const updateSettings = vi.fn(async () => "accepted" as const);
+    const settings = new MetaCommerce(pool, configuration, key, async () => {}, () => now,
+      undefined, undefined, undefined, {
+        run: (_scope, work) => work(configured.phone_number_id, {read: readSettings, update: updateSettings}),
+      });
+    const identity = {
+      actor_id: "owned-developer", tenant_id: m.source.tenantId, role: "admin" as const,
+      development: false, production_allowed: false, session_expires_at: 2000,
+    };
+    const read = () => settings.settings(identity, m.source.applicationId, m.source.connectionId,
+      {confirmProviderCalls: true}, true);
+    const change = (revision: number) => settings.settings(identity, m.source.applicationId, m.source.connectionId,
+      {request_id: id(), expected_revision: revision,
+        context: {phone_number_id: configured.phone_number_id, provider_revision: configured.provider_revision},
+        is_cart_enabled: false, confirmProviderCalls: true});
+    if (kind === "transferred") {
+      await expect(read()).rejects.toMatchObject({code: "PROVIDER_RUNTIME_SCOPE_DENIED"});
+      await expect(change(0)).rejects.toMatchObject({code: "PROVIDER_RUNTIME_SCOPE_DENIED"});
+      expect(readSettings).not.toHaveBeenCalled();
+      expect(updateSettings).not.toHaveBeenCalled();
+    } else {
+      const observed = await read();
+      expect(await change(observed.revision)).toMatchObject({update: {state: "accepted"}});
+      expect(readSettings).toHaveBeenCalledOnce();
+      expect(updateSettings).toHaveBeenCalledOnce();
     }
     expect((await pool.query("SELECT * FROM servinexa_meta_number_transfers ORDER BY phone_number_id")).rows).toEqual(journal);
   });

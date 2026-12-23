@@ -22,6 +22,12 @@ this pilot.
   record checks or make real catalog/availability reads.
 
 This is **availability management**, not numeric warehouse inventory.
+Phone-level cart enablement and catalog visibility are separate, explicitly
+confirmed [commerce settings](meta-commerce.md#phone-cart-and-catalog-visibility-settings)
+with their own default-off `manage_settings` write opt-in and durable uncertainty
+fence. Changing either phone setting does not change product availability,
+physical-stock checks, reservations or payment.
+
 `quantity_to_sell_on_facebook` is not treated as a universal WhatsApp stock
 counter, and the deprecated `inventory` field is not used. There is no automatic
 quantity decrement, reservation, replenishment, allocation or overselling
