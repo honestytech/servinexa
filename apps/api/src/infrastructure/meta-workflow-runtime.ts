@@ -48,6 +48,7 @@ import { MetaCatalogGraphClient, MetaCatalogGraphError } from "./meta-catalog-gr
 import { CommerceGateway } from "./commerce-gateway.js";
 import { CommerceDispatchNotStarted, type CommerceGatewayConfiguration, type CommerceGatewayRequest } from "../application/commerce-checkout.js";
 import type { MetaStockPort } from "../application/meta-stock.js";
+import type { MetaCommerceSettingsPort } from "../application/meta-commerce-settings.js";
 
 const fail = (status: number, code: string): never => {
   throw new ControlRejected(status, code);
@@ -428,6 +429,36 @@ export function createMetaWorkflowRuntime(options: {
           "admitted_conversation",
         );
       }
+    },
+    settingsOperation: async <T>(item: MetaWorkflowConnection,
+      work: (phone: string, port: MetaCommerceSettingsPort) => Promise<T>,
+      validate?: (authority: ProductionAuthorityRecord) => Promise<void>): Promise<T> => {
+      if (!item.commerce) return fail(403, "META_SETTINGS_DISABLED");
+      const pinned = await publication(item), token = await credential(item);
+      const graph = new MetaCatalogGraphClient({
+        graphVersion: item.graph_version, graphAddresses: item.graph_addresses, approvalReference: "meta-commerce-settings",
+      });
+      const guarded = <R>(action: () => Promise<R>) => production.executeApprovedPublication(
+        pinned, action, validate, "admitted_conversation", validate, executionFence(item));
+      return work(item.phone_number_id, {
+        read: () => guarded(async () => {
+          try { return await graph.readCommerceSettings(item.waba_id, item.phone_number_id, token); }
+          catch { return fail(502, "META_SETTINGS_PROVIDER_REJECTED"); }
+        }),
+        update: async input => {
+          if (!item.commerce?.manage_settings) return "not_sent";
+          let entered = false;
+          try {
+            return await guarded(() => {
+              entered = true;
+              return graph.updateCommerceSettings(item.waba_id, item.phone_number_id, input, token);
+            });
+          } catch (error) {
+            if (!entered) return "not_sent";
+            throw error;
+          }
+        },
+      });
     },
     inventoryOperation: async <T>(item: MetaWorkflowConnection,work: (catalog:string,port:MetaStockPort)=>Promise<T>,
       validate?: (authority:ProductionAuthorityRecord)=>Promise<void>): Promise<T>=>{

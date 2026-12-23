@@ -6,6 +6,7 @@ import { checkoutSnapshotFixture } from "../../tests/fixtures/commerce-checkout"
 import { controlApiPathname, controlApiRoute } from "./control-paths";
 import type {
   CommerceCheckoutView,
+  MetaCommerceSettingsView,
   MetaStockUpdate,
 } from "@servinexa/contracts";
 
@@ -385,9 +386,7 @@ test("customer explicitly authorizes Meta and requests only an existing publicat
     exact: true,
   });
   if (info.project.name === "mobile") await navigation.click();
-  await page
-    .getByRole("button", { name: "Connections", exact: true })
-    .click();
+  await page.getByRole("button", { name: "Connections", exact: true }).click();
   const panel = page.getByRole("region", {
     name: /^(Production WhatsApp · Meta|WhatsApp en production · Meta)$/,
     exact: true,
@@ -460,6 +459,12 @@ test("Meta commerce requires confirmed catalog reads and exposes scoped requests
   page,
 }, info) => {
   let catalogCalls = 0;
+  let settingsReads = 0,
+    settingsWrites = 0,
+    unknownSettingsWrite = false;
+  let cartEnabled = false,
+    catalogVisible = true;
+  let settings: MetaCommerceSettingsView = { revision: 0 };
   const commerceCalls: string[] = [];
   let checkout: CommerceCheckoutView | undefined;
   let stockUpdate: MetaStockUpdate | undefined,
@@ -485,7 +490,9 @@ test("Meta commerce requires confirmed catalog reads and exposes scoped requests
     const url = new URL(route.request().url()),
       path = controlApiPathname(url.pathname)!;
     let response: unknown;
-    if (path === "/platform/me")
+    if (path === "/auth/config")
+      response = { configured: false, development: true };
+    else if (path === "/platform/me")
       response = {
         role: "admin",
         actor_id: "owned-developer",
@@ -549,8 +556,48 @@ test("Meta commerce requires confirmed catalog reads and exposes scoped requests
         accepts_order_requests: true,
         checkout_configured: true,
         availability_configured: true,
+        settings_configured: true,
+        settings_write_configured: true,
+        settings,
       };
-    else if (path.endsWith("/commerce/requests"))
+    else if (path.endsWith("/commerce/settings/read")) {
+      expect(route.request().method()).toBe("POST");
+      expect(route.request().postDataJSON()).toEqual({
+        confirmProviderCalls: true,
+      });
+      settingsReads++;
+      settings = {
+        ...settings,
+        revision: settings.revision + 1,
+        read_required: settings.update?.state === "unknown",
+        observed: {
+          is_cart_enabled: cartEnabled,
+          is_catalog_visible: catalogVisible,
+        },
+        observed_at: 1700000000,
+      };
+      response = settings;
+    } else if (path.endsWith("/commerce/settings")) {
+      const input = route.request().postDataJSON();
+      expect(input.confirmProviderCalls).toBe(true);
+      expect(input.expected_revision).toBe(settings.revision);
+      expect(input.request_id).toMatch(/^[a-f0-9]{32}$/);
+      settingsWrites++;
+      cartEnabled = input.is_cart_enabled;
+      catalogVisible = input.is_catalog_visible;
+      settings = {
+        ...settings,
+        revision: settings.revision + 2,
+        read_required: true,
+        update: {
+          operation_id: input.request_id,
+          state: unknownSettingsWrite ? "unknown" : "accepted",
+          is_cart_enabled: cartEnabled,
+          is_catalog_visible: catalogVisible,
+        },
+      };
+      response = settings;
+    } else if (path.endsWith("/commerce/requests"))
       response = {
         items: [
           {
@@ -680,9 +727,7 @@ test("Meta commerce requires confirmed catalog reads and exposes scoped requests
     await page
       .getByRole("button", { name: "Open navigation", exact: true })
       .click();
-  await page
-    .getByRole("button", { name: "Connections", exact: true })
-    .click();
+  await page.getByRole("button", { name: "Connections", exact: true }).click();
   const providers = page.getByRole("region", {
     name: "Production WhatsApp · Meta",
     exact: true,
@@ -695,6 +740,55 @@ test("Meta commerce requires confirmed catalog reads and exposes scoped requests
     exact: true,
   });
   await expect(panel).toBeVisible();
+  const shopping = panel.getByRole("region", {
+    name: "WhatsApp shopping settings",
+    exact: true,
+  });
+  await expect(
+    shopping.getByText("Not checked with Meta.", { exact: true }),
+  ).toBeVisible();
+  expect(settingsReads).toBe(0);
+  expect(settingsWrites).toBe(0);
+  page.once("dialog", (dialog) => dialog.dismiss());
+  await shopping
+    .getByRole("button", { name: "Read WhatsApp settings", exact: true })
+    .click();
+  expect(settingsReads).toBe(0);
+  page.once("dialog", (dialog) => dialog.accept());
+  await shopping
+    .getByRole("button", { name: "Read WhatsApp settings", exact: true })
+    .click();
+  const enableCart = shopping.getByRole("button", {
+    name: "Enable cart in WhatsApp",
+    exact: true,
+  });
+  await expect(enableCart).toBeEnabled();
+  expect(settingsReads).toBe(1);
+  page.once("dialog", (dialog) => dialog.dismiss());
+  await enableCart.click();
+  expect(settingsWrites).toBe(0);
+  page.once("dialog", (dialog) => dialog.accept());
+  await enableCart.focus();
+  await enableCart.press("Enter");
+  await expect(
+    shopping.getByText(
+      "Meta accepted the settings update. Read the settings to verify their current values.",
+      { exact: true },
+    ),
+  ).toBeVisible();
+  await expect(enableCart).toBeDisabled();
+  expect(settingsWrites).toBe(1);
+  expect(settingsReads).toBe(1);
+  page.once("dialog", (dialog) => dialog.accept());
+  await shopping
+    .getByRole("button", { name: "Read WhatsApp settings", exact: true })
+    .click();
+  await expect(
+    shopping.getByRole("button", {
+      name: "Disable cart in WhatsApp",
+      exact: true,
+    }),
+  ).toBeEnabled();
   expect(catalogCalls).toBe(0);
   page.once("dialog", (dialog) => dialog.dismiss());
   await panel
@@ -797,6 +891,24 @@ test("Meta commerce requires confirmed catalog reads and exposes scoped requests
     "stock.commit",
     "stock.sync",
   ]);
+  unknownSettingsWrite = true;
+  await shopping
+    .getByRole("button", { name: "Hide catalog in WhatsApp", exact: true })
+    .click();
+  await expect(
+    shopping.getByText(/no automatic recovery is available/),
+  ).toBeVisible();
+  await shopping
+    .getByRole("button", { name: "Read WhatsApp settings", exact: true })
+    .click();
+  await expect(
+    shopping.getByRole("button", {
+      name: "Show catalog in WhatsApp",
+      exact: true,
+    }),
+  ).toBeDisabled();
+  expect(settingsWrites).toBe(2);
+  expect(settingsReads).toBe(3);
   if (info.project.name === "mobile") {
     await page
       .getByRole("button", {
@@ -808,6 +920,19 @@ test("Meta commerce requires confirmed catalog reads and exposes scoped requests
         name: "Catalogue WhatsApp et demandes",
         exact: true,
       }),
+    ).toBeVisible();
+    const frenchSettings = page.getByRole("region", {
+      name: "Paramètres d’achat WhatsApp",
+      exact: true,
+    });
+    await expect(
+      frenchSettings.getByRole("button", {
+        name: "Afficher le catalogue dans WhatsApp",
+        exact: true,
+      }),
+    ).toBeDisabled();
+    await expect(
+      frenchSettings.getByText(/aucune reprise automatique n’est disponible/),
     ).toBeVisible();
     await expect(page.getByText("Synthetic shopper note")).toBeVisible();
     await expect(

@@ -1,4 +1,35 @@
 export const providerFrench: Record<string, string> = {
+  "WhatsApp shopping settings": "Paramètres d’achat WhatsApp",
+  "Read WhatsApp settings": "Lire les paramètres WhatsApp",
+  "Reload settings status": "Recharger l’état des paramètres",
+  "Shopping cart": "Panier",
+  "Catalog visibility": "Visibilité du catalogue",
+  Visible: "Visible",
+  Hidden: "Masqué",
+  "Not checked with Meta.": "Non vérifié auprès de Meta.",
+  "Read the WhatsApp cart and catalog settings now? This calls Meta. No settings or messages will be changed.":
+    "Lire maintenant les paramètres du panier et du catalogue WhatsApp ? Cette action appelle Meta. Aucun paramètre ni message ne sera modifié.",
+  "Enable cart in WhatsApp": "Activer le panier dans WhatsApp",
+  "Disable cart in WhatsApp": "Désactiver le panier dans WhatsApp",
+  "Show catalog in WhatsApp": "Afficher le catalogue dans WhatsApp",
+  "Hide catalog in WhatsApp": "Masquer le catalogue dans WhatsApp",
+  'Confirm "{0}" for this business phone number? This changes Meta settings. No products or messages will be changed.':
+    "Confirmer « {0} » pour ce numéro professionnel ? Cette action modifie les paramètres Meta. Aucun produit ni message ne sera modifié.",
+  "Meta accepted the settings update. Read the settings to verify their current values.":
+    "Meta a accepté la modification des paramètres. Relisez-les pour vérifier leurs valeurs actuelles.",
+  "The settings update was not executed. Read the current settings before another change.":
+    "La modification des paramètres n’a pas été exécutée. Lisez les paramètres actuels avant toute nouvelle modification.",
+  "Settings update outcome unknown. Further changes remain blocked. Reading settings cannot prove the original write will not execute later; no automatic recovery is available.":
+    "Le résultat de la modification est inconnu. Les modifications suivantes restent bloquées. Lire les paramètres ne prouve pas que la modification initiale ne sera pas exécutée plus tard ; aucune reprise automatique n’est disponible.",
+  "Settings could not be read. Previously observed values may be outdated.":
+    "Impossible de lire les paramètres. Les valeurs précédemment observées peuvent être obsolètes.",
+  "Settings result unavailable. Reload settings status before another change.":
+    "Résultat indisponible. Rechargez l’état des paramètres avant toute nouvelle modification.",
+  "Only the workspace Developer can read or change WhatsApp settings.":
+    "Seul le développeur de l’espace peut lire ou modifier les paramètres WhatsApp.",
+  "Changes to WhatsApp settings are not enabled for this connection.":
+    "La modification des paramètres WhatsApp n’est pas activée pour cette connexion.",
+  "Meta last checked: {0}": "Dernière vérification Meta : {0}",
   "Connect your business account, then choose a published workflow.":
     "Connectez votre compte professionnel, puis choisissez un parcours publié.",
   "Connecting an account or saving a candidate does not send messages or activate Production.":

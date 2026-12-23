@@ -59,8 +59,9 @@ it("keeps commerce routes behind trusted authentication and validates scope, cur
   const catalog = vi.fn(async () => ({ products: [], hasMore: false }));
   const checkout = vi.fn(async () => ({revision:1,snapshot:null,operation:{id:"owned",command:"checkout.create",state:"unknown"}}));
   const availability=vi.fn(async()=>({state:"accepted"})),sellerStockCheck=vi.fn(async()=>({checked_at:1000}));
+  const settings = vi.fn(async () => ({ revision: 1 }));
   const app = createApp(control, {
-    metaCommerce: { status, requests, catalog, checkout, availability,sellerStockCheck } as unknown as MetaCommerce,
+    metaCommerce: { status, requests, catalog, checkout, availability,sellerStockCheck, settings } as unknown as MetaCommerce,
   });
   const application = "a".repeat(32),
     connection = "b".repeat(32);
@@ -127,9 +128,25 @@ it("keeps commerce routes behind trusted authentication and validates scope, cur
     expect((await app.inject({method:"POST",url:stockUrl.replace("67890","not-an-asset"),headers,payload})).statusCode).toBe(422);
     expect((await app.inject({method:"POST",url:url+`/requests/${reference}/stock-check`,headers,payload:{request_id:reference,confirmPhysicalAvailability:true}})).statusCode).toBe(200);
     expect(sellerStockCheck).toHaveBeenCalledWith(identity,application,connection,reference,{request_id:reference,confirmPhysicalAvailability:true});
+    for (const suffix of ["/settings", "/settings/read"]) {
+      const payload = { confirmProviderCalls: true };
+      expect((await app.inject({ method: "POST", url: url + suffix, payload })).statusCode).toBe(401);
+      expect((await app.inject({ method: "POST", url: url + suffix, headers, payload })).statusCode).toBe(200);
+      expect(settings).toHaveBeenLastCalledWith(identity, application, connection, payload, suffix.endsWith("/read"));
+      expect((await app.inject({ method: "POST", url: url + suffix, headers,
+        payload: { padding: "x".repeat(5000) } })).statusCode).toBe(413);
+    }
+    expect(settings).toHaveBeenCalledTimes(2);
   } finally {
     await app.close();
   }
+});
+it("keeps settings writes default-off and accepts only an explicit protected boolean opt-in", () => {
+  expect(metaCommerceConfiguration(config()).manage_settings).toBeUndefined();
+  for (const manage_settings of [false, true])
+    expect(metaCommerceConfiguration({ ...config(), manage_settings }).manage_settings).toBe(manage_settings);
+  for (const manage_settings of ["true", 1, null])
+    expect(() => metaCommerceConfiguration({ ...config(), manage_settings })).toThrow("META_COMMERCE_INVALID");
 });
 const view = (node = "browse", type = "menu"): ChannelConversation =>
   ({

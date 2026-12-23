@@ -997,7 +997,7 @@ describe("deployment-only static Meta number transfer", () => {
       await Promise.all([stock, cutover]);
     }
   });
-  it.each(["transferred", "different"] as const)("scopes retired-source stock fencing to the transferred phone: %s", async kind => {
+  it.each(["transferred", "different"] as const)("scopes retired-source stock and settings fencing to the transferred phone: %s", async kind => {
     await service.transfer(m, await admission());
     const configuration = stockConfiguration(), configured = configuration.connections[0]!;
     const approved: ProviderConnection = {
@@ -1028,6 +1028,32 @@ describe("deployment-only static Meta number transfer", () => {
     } else {
       expect(await result).toMatchObject({state: "accepted"});
       expect(update).toHaveBeenCalledOnce();
+    }
+    configured.commerce!.manage_settings = true;
+    const readSettings = vi.fn(async () => ({is_cart_enabled: true, is_catalog_visible: true}));
+    const updateSettings = vi.fn(async () => "accepted" as const);
+    const settings = new MetaCommerce(pool, configuration, key, async () => {}, () => now,
+      undefined, undefined, undefined, {
+        run: (_scope, work) => work(configured.phone_number_id, {read: readSettings, update: updateSettings}),
+      });
+    const identity = {
+      actor_id: "owned-developer", tenant_id: m.source.tenantId, role: "admin" as const,
+      development: false, production_allowed: false, session_expires_at: 2000,
+    };
+    const read = () => settings.settings(identity, m.source.applicationId, m.source.connectionId,
+      {confirmProviderCalls: true}, true);
+    const change = (revision: number) => settings.settings(identity, m.source.applicationId, m.source.connectionId,
+      {request_id: id(), expected_revision: revision, is_cart_enabled: false, is_catalog_visible: true, confirmProviderCalls: true});
+    if (kind === "transferred") {
+      await expect(read()).rejects.toMatchObject({code: "PROVIDER_RUNTIME_SCOPE_DENIED"});
+      await expect(change(0)).rejects.toMatchObject({code: "PROVIDER_RUNTIME_SCOPE_DENIED"});
+      expect(readSettings).not.toHaveBeenCalled();
+      expect(updateSettings).not.toHaveBeenCalled();
+    } else {
+      const observed = await read();
+      expect(await change(observed.revision)).toMatchObject({update: {state: "accepted"}});
+      expect(readSettings).toHaveBeenCalledOnce();
+      expect(updateSettings).toHaveBeenCalledOnce();
     }
     expect((await pool.query("SELECT * FROM servinexa_meta_number_transfers ORDER BY phone_number_id")).rows).toEqual(journal);
   });

@@ -3,7 +3,9 @@ import {
   EgressPolicy,
   PinnedTransport,
 } from "./http-egress.js";
-import type { MetaStockUpdateInput } from "@servinexa/contracts";
+import type { MetaStockUpdateInput, MetaCommerceSettings } from "@servinexa/contracts";
+import { parseJson } from "@servinexa/contracts";
+import { settingsValues } from "../application/meta-commerce-settings.js";
 import {
   metaAvailability,
   stockInput,
@@ -124,6 +126,7 @@ export class MetaCatalogGraphClient {
     params: URLSearchParams,
     signal: AbortSignal,
     responseLimit = 65536,
+    strict = false,
   ): Promise<Record<string, unknown>> {
     try {
       assertPrivateTransport();
@@ -154,11 +157,9 @@ export class MetaCatalogGraphClient {
           "identity"
       )
         fail("META_CATALOG_PROVIDER_REJECTED");
-      const result = object(
-        JSON.parse(
-          new TextDecoder("utf-8", { fatal: true }).decode(reply.payload),
-        ),
-      );
+      const source = new TextDecoder("utf-8", { fatal: true }).decode(reply.payload);
+      if (strict) parseJson(source);
+      const result = object(JSON.parse(source));
       if (Object.hasOwn(result, "error")) {
         const code = object(result.error).code;
         if (
@@ -430,5 +431,75 @@ export class MetaCatalogGraphClient {
     } catch {
       return { state: "unknown" };
     }
+  }
+
+  async readCommerceSettings(
+    waba: string, phone: string, token: string,
+  ): Promise<MetaCommerceSettings> {
+    this.authorize(waba, phone, token);
+    const result = await this.request(
+      token, `${phone}/whatsapp_commerce_settings`,
+      new URLSearchParams({ fields: "id,is_cart_enabled,is_catalog_visible" }),
+      AbortSignal.timeout(8000), 32768, true,
+    );
+    if (!Array.isArray(result.data) || result.data.length !== 1 || result.paging !== undefined)
+      return fail("META_CATALOG_PROVIDER_REJECTED");
+    const item = object(result.data[0]);
+    // This is a settings-object ID, not necessarily the requested phone ID.
+    if (!asset(item.id) || !settingsValues(item)) return fail("META_CATALOG_PROVIDER_REJECTED");
+    return { is_cart_enabled: item.is_cart_enabled, is_catalog_visible: item.is_catalog_visible };
+  }
+
+  async updateCommerceSettings(
+    waba: string, phone: string, input: MetaCommerceSettings, token: string,
+  ): Promise<"accepted" | "not_sent" | "unknown"> {
+    try {
+      this.authorize(waba, phone, token);
+      if (!settingsValues(input)) return "not_sent";
+      assertPrivateTransport();
+    } catch { return "not_sent"; }
+    const signal = AbortSignal.timeout(8000);
+    try {
+      const reply = await this.transport.request(
+        this.policy,
+        {
+          url: `${this.policy.origin}/${this.config.graphVersion}/${phone}/whatsapp_commerce_settings`,
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${token}`, accept: "application/json",
+            "content-type": "application/x-www-form-urlencoded",
+          },
+          body: Buffer.from(new URLSearchParams({
+            is_cart_enabled: String(input.is_cart_enabled),
+            is_catalog_visible: String(input.is_catalog_visible),
+          }).toString()),
+        }, 32768, signal, undefined, [200, 400, 401, 403],
+      );
+      if (reply.status === 401 || reply.status === 403) return "not_sent";
+      if (![200, 400].includes(reply.status) || reply.payload.byteLength > 32768 || signal.aborted ||
+        !/^application\/json(?:\s*;|$)/i.test(reply.headers["content-type"] ?? "") ||
+        (reply.headers["content-encoding"] ?? "identity").toLowerCase() !== "identity") return "unknown";
+      const result = object(parseJson(new TextDecoder("utf-8", { fatal: true }).decode(reply.payload)));
+      if (reply.status === 400) {
+        if (Object.keys(result).join(",") !== "error") return "unknown";
+        const error = object(result.error), code = error.code;
+        const fields = ["message", "type", "code", "error_subcode", "is_transient",
+          "error_user_title", "error_user_msg", "error_data", "fbtrace_id"];
+        const rejected = typeof code === "number" && Number.isSafeInteger(code) &&
+          ([3, 10, 100, 102, 190].includes(code) || (code >= 200 && code <= 299));
+        if (!rejected || !text(error.message, 4096) ||
+          !["OAuthException", "GraphMethodException"].includes(error.type as string) ||
+          (error.is_transient !== undefined && error.is_transient !== false) ||
+          Object.keys(error).some(key => !fields.includes(key)) ||
+          (error.error_subcode !== undefined &&
+            (typeof error.error_subcode !== "number" || !Number.isSafeInteger(error.error_subcode) || error.error_subcode < 0)) ||
+          ["error_user_title", "error_user_msg", "fbtrace_id"].some(key =>
+            error[key] !== undefined && !text(error[key], 4096)))
+          return "unknown";
+        if (error.error_data !== undefined) object(error.error_data);
+        return "not_sent";
+      }
+      return result.success === true && !Object.hasOwn(result, "error") ? "accepted" : "unknown";
+    } catch { return "unknown"; }
   }
 }

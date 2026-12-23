@@ -67,6 +67,77 @@ message sends remain fenced and never automatically redispatch.
 
 ## Protected configuration
 
+### Phone cart and catalog visibility settings
+
+The static commerce connection also supports explicitly confirmed reads of the
+phone's WhatsApp commerce settings. This is separate from product availability:
+`is_cart_enabled` controls the cart and `is_catalog_visible` controls catalog
+visibility on that phone. Loading the panel, reopening it, saving a workflow and
+reading local history never contact Meta. An absent observation is **unknown**,
+not `false`.
+
+The Developer account must confirm each provider read or update. The API resolves
+the exact tenant/app/connection/phone and saved credential server-side, reusing
+current production, provider-revision and retired-number fences. It uses bounded,
+approved public Graph pins and original-host TLS. Appropriate current Meta
+WhatsApp business-management permission and phone/account asset access remain
+external requirements; enabling this feature grants neither.
+
+- `GET …/providers/:id/commerce` remains local-only. Its optional
+  `settings_configured` and `settings_write_configured` flags describe configured
+  capability, not provider health or production approval. Optional `settings`
+  contains the latest durable revision, observed booleans/time, `read_required`
+  and latest update's operation ID, desired booleans and
+  `accepted` / `not_sent` / `unknown` state. Read-only roles can inspect this view,
+  including after protected mappings are removed.
+- `POST …/commerce/settings/read` accepts exactly
+  `{"confirmProviderCalls":true}` and returns that durable view. It reads
+  `/<PHONE_ID>/whatsapp_commerce_settings` and requires exactly one `data` item,
+  both booleans and a settings-object ID. That ID need not equal the phone ID.
+- `POST …/commerce/settings` accepts exactly `request_id` (32 lowercase hex),
+  `expected_revision`, both `is_cart_enabled` and `is_catalog_visible` booleans,
+  and `confirmProviderCalls:true`. It returns the durable view. Only the two
+  boolean parameters are posted to Meta. Only Meta's `{"success":true}` without
+  an error is acceptance; acceptance does not prove propagation to all clients.
+  This is not provider compare-and-swap: independent administrator changes
+  between the read and update can still race.
+
+Writes require an additional protected `"manage_settings": true` inside the
+connection's `commerce` object. Omission or `false` leaves writes disabled while
+allowing confirmed reads. Existing commerce mappings need no change. Neither
+this opt-in nor a confirmed operation enables production or managed onboarding.
+
+The additive `0006_commerce_settings.sql` migration is installed by the existing
+explicitly approved Meta workflow provisioner. Original migrations and metadata
+digests remain unchanged. Without the new schema, settings controls stay
+unconfigured; provisioning/deployment still requires its own current approval.
+
+Every write first commits an encrypted latest-status head and audited one-use
+operation in `unknown` state. Replaying a request never dispatches again;
+changed inputs conflict, and a superseded request conflicts rather than reporting
+a newer operation as its own outcome. A concurrent read cannot overwrite a
+newer revision. A fresh confirmed read is required after each write attempt
+before another write. Known pre-dispatch/HTTP authorization rejection and a
+strictly parsed, bounded HTTP 400 Graph permission/parameter-validation rejection
+are `not_sent`. HTTP 400 requires an unambiguous error-only envelope, recognized
+rejection code and valid standard error fields; transient, unknown-code,
+malformed or contradictory responses remain `unknown`. A `not_sent` result
+permits a fresh confirmed read followed by a new confirmed intent, never an
+automatic redispatch. Malformed success, transport ambiguity, crashes and failed local
+settlement remain `unknown`.
+
+**A matching observation never resolves an unknown write.** Its durable fence
+blocks new writes across reloads and restarts, even after a later read matches
+the desired values. There is no automatic retry or user-facing force-unlock.
+After a failed response, reload local commerce status before enabling further
+actions; do not infer failure to dispatch from an HTTP error. An uncertain
+provider write needs separately authorized investigation, not resubmission.
+
+Meta reference:
+[Set commerce settings](https://developers.facebook.com/documentation/business-messaging/whatsapp/catalogs/set-commerce-settings/).
+
+### Catalog messaging mappings
+
 Add the optional `commerce` object to the existing protected static connection
 record. The example uses synthetic IDs and node names; substitute the customer's
 authorized catalog, stable retailer IDs and exact immutable publication node IDs:

@@ -23,6 +23,12 @@ export function registerMetaCommerce(
     const { appId, id } = request.params as { appId: string; id: string };
     return service.status(actor(request), appId, id);
   });
+  for (const suffix of ["/settings", "/settings/read"]) {
+    app.post(root + suffix, { bodyLimit: 4096, schema: { params } }, request => {
+      const { appId, id } = request.params as { appId: string; id: string };
+      return service.settings(actor(request), appId, id, request.body, suffix.endsWith("/read"));
+    });
+  }
   app.post(
     root + "/catalog",
     { bodyLimit: 4096, schema: { params } },

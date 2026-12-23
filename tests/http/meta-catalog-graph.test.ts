@@ -49,6 +49,136 @@ const stockCommand=()=>({
   request_id:"a".repeat(32),expected_revision:0,retailer_id:product.retailer_id,
   expected_availability:"in stock",availability:"out of stock" as const,confirmProviderCalls:true as const,
 });
+describe("confirmed phone commerce settings transport", () => {
+  const phone = "345678";
+  const settings = { is_cart_enabled: true, is_catalog_visible: false };
+  it("reads the actual single-item data envelope without conflating settings and phone IDs", async () => {
+    const { client, request } = fixture([reply({ data: [{ id: "987654", ...settings }] })]);
+    expect(await client.readCommerceSettings(wabaId, phone, token)).toEqual(settings);
+    expect(request).toHaveBeenCalledOnce();
+    const [policy, prepared, limit, signal] = request.mock.calls[0]!;
+    expect(policy.local_fixture).toBe(false);
+    expect(prepared.method).toBe("GET");
+    const url = new URL(prepared.url);
+    expect(url.pathname).toBe(`/v27.0/${phone}/whatsapp_commerce_settings`);
+    expect(url.searchParams.get("fields")).toBe("id,is_cart_enabled,is_catalog_visible");
+    expect(prepared.headers.authorization).toBe(`Bearer ${token}`);
+    expect(limit).toBe(32768);
+    expect(signal).toBeInstanceOf(AbortSignal);
+  });
+  it.each([
+    {}, { ...settings, id: phone }, { data: [] },
+    { data: [{ id: "987654", is_cart_enabled: true }] },
+    { data: [{ id: "987654", ...settings, is_cart_enabled: "false" }] },
+    { data: [{ id: "987654", ...settings, is_catalog_visible: null }] },
+    { data: [{ id: "987654", ...settings }, { id: "987655", ...settings }] },
+    { data: [{ ...settings }] },
+    { data: [{ id: "987654", ...settings }], paging: { next: "https://example.com" } },
+    { data: [{ id: "987654", ...settings }], error: { message: token } },
+  ])("rejects malformed or ambiguous reads without returning provider data: %j", async value => {
+    const { client, request } = fixture([reply(value)]);
+    await expect(client.readCommerceSettings(wabaId, phone, token)).rejects.toMatchObject(
+      rejected("META_CATALOG_PROVIDER_REJECTED"));
+    expect(request).toHaveBeenCalledOnce();
+  });
+  it("posts exactly the two boolean parameters with the approved bounded pinned transport", async () => {
+    const { client, request } = fixture([reply({ success: true })]);
+    expect(await client.updateCommerceSettings(wabaId, phone, settings, token)).toBe("accepted");
+    expect(request).toHaveBeenCalledOnce();
+    const [policy, prepared, limit, signal,, statuses] = request.mock.calls[0]!;
+    expect(policy.local_fixture).toBe(false);
+    expect(prepared.url).toBe(`https://graph.facebook.com/v27.0/${phone}/whatsapp_commerce_settings`);
+    expect(prepared.method).toBe("POST");
+    expect(prepared.headers["content-type"]).toBe("application/x-www-form-urlencoded");
+    expect(prepared.body.toString()).toBe("is_cart_enabled=true&is_catalog_visible=false");
+    expect(prepared.headers.authorization).toBe(`Bearer ${token}`);
+    expect(limit).toBe(32768);
+    expect(signal).toBeInstanceOf(AbortSignal);
+    expect(statuses).toEqual([200, 400, 401, 403]);
+  });
+  it("rejects duplicate JSON keys, invalid encoding and unbounded settings read responses", async () => {
+    for (const response of [
+      { ...reply({}), payload: Buffer.from('{"data":[{"id":"987654","is_cart_enabled":true,"is_cart_enabled":false,"is_catalog_visible":true}]}') },
+      { ...reply({}), payload: Buffer.from([0xc3, 0x28]) },
+      { ...reply({}), payload: Buffer.alloc(32769) },
+      { ...reply({}), headers: { "content-type": "text/plain" } },
+      { ...reply({}), headers: { "content-type": "application/json", "content-encoding": "gzip" } },
+    ]) {
+      const { client, request } = fixture([response]);
+      await expect(client.readCommerceSettings(wabaId, phone, token)).rejects.toMatchObject(
+        rejected("META_CATALOG_PROVIDER_REJECTED"));
+      expect(request).toHaveBeenCalledOnce();
+    }
+  });
+  it.each([401, 403])("classifies explicit HTTP %s authorization rejection as not sent", async status => {
+    const { client, request } = fixture([reply({ error: { message: token } }, status)]);
+    expect(await client.updateCommerceSettings(wabaId, phone, settings, token)).toBe("not_sent");
+    expect(request).toHaveBeenCalledOnce();
+  });
+  it.each([3, 10, 100, 102, 190, 200, 299])("classifies a well-formed HTTP 400 settings rejection with code %s as not sent", async code => {
+    const { client, request } = fixture([reply({
+      error: { message: "Synthetic rejected settings update", type: "OAuthException", code,
+        error_subcode: 123, is_transient: false, fbtrace_id: "owned-trace",
+        error_data: { details: "Synthetic validation failure" } },
+    }, 400)]);
+    expect(await client.updateCommerceSettings(wabaId, phone, settings, token)).toBe("not_sent");
+    expect(request).toHaveBeenCalledOnce();
+  });
+  it("keeps malformed, transient, contradictory and non-validation HTTP 400 settings errors unknown", async () => {
+    const error = { message: "Synthetic rejected settings update", type: "OAuthException", code: 100 };
+    for (const body of [
+      { error: {} }, { error: null }, { error: [] }, { error: { ...error, code: "100" } },
+      { error: { ...error, code: 1 } }, { error: { ...error, code: 2 } },
+      { error: { ...error, type: undefined } }, { error: { ...error, message: undefined } },
+      { error: { ...error, is_transient: true } }, { error: { ...error, is_transient: "false" } },
+      { error: { ...error, error_subcode: "123" } }, { error: { ...error, error_data: [] } },
+      { error: { ...error, unexpected: true } }, { error, success: true }, { error, success: false },
+      { error, data: [] },
+    ]) {
+      const { client, request } = fixture([reply(body, 400)]);
+      expect(await client.updateCommerceSettings(wabaId, phone, settings, token)).toBe("unknown");
+      expect(request).toHaveBeenCalledOnce();
+    }
+    for (const response of [
+      { ...reply({ error }, 400), headers: { "content-type": "text/plain" } },
+      { ...reply({ error }, 400), payload: Buffer.alloc(32769) },
+      { ...reply({ error }, 400), payload: Buffer.from([0xc3, 0x28]) },
+      { ...reply({ error }, 400), payload: Buffer.from('{"error":{"code":1,"code":100,"type":"OAuthException","message":"Rejected"}}') },
+      { ...reply({ error }, 400), headers: { "content-type": "application/json", "content-encoding": "gzip" } },
+    ]) {
+      const { client, request } = fixture([response]);
+      expect(await client.updateCommerceSettings(wabaId, phone, settings, token)).toBe("unknown");
+      expect(request).toHaveBeenCalledOnce();
+    }
+  });
+  it("never retries ambiguous writes or mistakes false/malformed success for acceptance", async () => {
+    for (const response of [
+      reply({ success: false }), reply({ success: "true" }), reply({}),
+      reply({ success: true, error: { message: token } }), reply({ error: {} }, 400),
+      { ...reply({ success: true }), headers: { "content-type": "text/plain" } },
+      { ...reply({ success: true }), payload: Buffer.from("{") },
+      { ...reply({ success: true }), payload: Buffer.from('{"success":false,"success":true}') },
+      { ...reply({ success: true }), payload: Buffer.alloc(32769) },
+      { ...reply({ success: true }), headers: { "content-type": "application/json", "content-encoding": "gzip" } },
+    ]) {
+      const { client, request } = fixture([response]);
+      expect(await client.updateCommerceSettings(wabaId, phone, settings, token)).toBe("unknown");
+      expect(request).toHaveBeenCalledOnce();
+    }
+    const { client, request } = fixture([]);
+    request.mockRejectedValue(new Error(token));
+    expect(await client.updateCommerceSettings(wabaId, phone, settings, token)).toBe("unknown");
+    expect(request).toHaveBeenCalledOnce();
+  });
+  it("rejects unapproved assets and malformed booleans before any dispatch", async () => {
+    const { client, request } = fixture([]);
+    await expect(client.readCommerceSettings(wabaId, "../other", token)).rejects.toMatchObject(
+      rejected("META_CATALOG_REQUEST_REJECTED"));
+    expect(await client.updateCommerceSettings(wabaId, phone,
+      { ...settings, is_cart_enabled: "false" } as unknown as typeof settings, token)).toBe("not_sent");
+    expect(request).not.toHaveBeenCalled();
+  });
+});
 const stockProduct=(change:Record<string,unknown>={})=>reply({
   id:product.id,retailer_id:product.retailer_id,availability:"in stock",product_catalog:{id:catalogId},...change,
 });
