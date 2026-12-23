@@ -115,12 +115,14 @@ export const frenchMessages: Record<string, string> = {
     "Contrôles automatiques du paiement UAT suspendus après des lectures indisponibles — une notification correspondante du prestataire les relance automatiquement",
   "Automatic UAT payment checks paused or slowed — recovery follows the connection policy: scheduled merchant API checks or matching provider callbacks":
     "Contrôles automatiques du paiement UAT suspendus ou espacés — la reprise suit la politique de connexion : contrôles planifiés de l’API du marchand ou notifications correspondantes du prestataire",
-  "UAT payment callback received — provider confirmation still required":
-    "Notification de paiement UAT reçue — confirmation du prestataire toujours nécessaire",
+  "UAT payment callback received — sender not authenticated":
+    "Notification de paiement UAT reçue — origine non authentifiée",
   "Unsigned UAT payment callback: paid (test only)":
     "Notification de paiement UAT non signée : payé (test uniquement)",
   "Unsigned UAT payment callback: failed":
     "Notification de paiement UAT non signée : échec",
+  "UAT payment callback conflict — recorded result preserved":
+    "Conflit de notification de paiement UAT — résultat enregistré conservé",
   "Payment receipt delivery uncertain — reconciliation required":
     "Livraison du reçu de paiement incertaine — rapprochement nécessaire",
   "Payment receipt recorded by recipient":
