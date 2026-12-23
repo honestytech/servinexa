@@ -25,6 +25,7 @@ import {
   Select,
 } from "./ui";
 import { useLocale } from "../lib/i18n";
+import PaymentCreationEvidence from "./payment-creation-evidence";
 import {
   makutaCaseGuidance,
   makutaCaseOperator,
@@ -2466,6 +2467,7 @@ function PaymentRecord({
               </div>
             ),
         )}
+        <PaymentCreationEvidence payment={payment} onCopy={onCopy} />
       </details>
     </article>
   );

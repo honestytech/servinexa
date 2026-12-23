@@ -2360,6 +2360,116 @@ describe("customer UAT payments", () => {
     expect(posts(request)).toHaveLength(0);
   });
 
+  it.each(["recorded", "reconstructed"] as const)(
+    "shows and copies %s creation evidence in collapsed read-only details and preserves it when switching to French without provider calls",
+    async (validation_basis) => {
+      const evidence: NonNullable<PaymentView["creation_evidence"]> = {
+        events: [
+          {
+            stage: "create",
+            code: "HTTP_RESPONSE_RECEIVED",
+            observed_at: 1700000001.125,
+            http_status: 200,
+          },
+        ],
+        validation_basis,
+        validation_issues: ["AMOUNT_MISMATCH", "FEE_TOTAL_MISMATCH"],
+        comparison: {
+          requested_amount: "1000.05",
+          requested_currency: "CDF",
+          requested_fee_mode: "DEDUCT",
+          returned_amount: "1000.00",
+          returned_currency: "CDF",
+          returned_fee_mode: "DEDUCT",
+          returned_fee: "5.00",
+          returned_debit: "1000.00",
+          returned_credit: "995.00",
+          returned_transaction_id: "synthetic-unvalidated-id",
+          reference_matches: true,
+        },
+      };
+      const { client, request } = fixture({
+        page: {
+          items: [{ ...payment, creation_evidence: evidence }],
+          total: 1,
+          next_cursor: null,
+        },
+      });
+      const writeText = vi.fn<(value: string) => Promise<void>>(async () => {});
+      vi.stubGlobal("navigator", { clipboard: { writeText } });
+      render(
+        <>
+          <LanguageSwitcher />
+          <Payments client={client} appId="test-app" admin={false} active />
+        </>,
+      );
+      const record = await screen.findByRole("article", {
+        name: "UAT payment Authored-Order-7",
+      });
+      const details = within(record)
+        .getByText("Payment technical details")
+        .closest("details")!;
+      expect(details).not.toHaveAttribute("open");
+      fireEvent.click(within(record).getByText("Payment technical details"));
+      const evidencePanel = within(record).getByRole("region", {
+        name: "Creation response evidence",
+      });
+      expect(evidencePanel).toHaveTextContent(
+        validation_basis === "recorded"
+          ? "These validation reasons were recorded when the response was rejected."
+          : "they are not original server-log messages",
+      );
+      expect(evidencePanel).toHaveTextContent("1000.05");
+      expect(evidencePanel).toHaveTextContent("1000.00");
+      expect(evidencePanel).toHaveTextContent("995.00");
+      expect(evidencePanel).toHaveTextContent("HTTP 200");
+      expect(evidencePanel).toHaveTextContent(
+        "not proof of a validated association",
+      );
+      fireEvent.click(
+        within(evidencePanel).getByRole("button", {
+          name: "Copy creation evidence · Authored-Order-7",
+        }),
+      );
+      await waitFor(() => expect(writeText).toHaveBeenCalledOnce());
+      expect(JSON.parse(writeText.mock.calls[0]![0])).toEqual({
+        payment_id: payment.id,
+        business_reference: payment.business_reference,
+        creation_evidence: evidence,
+      });
+      fireEvent.click(
+        within(evidencePanel).getByRole("button", {
+          name: "Copy ID · Returned transaction ID · Authored-Order-7",
+        }),
+      );
+      await waitFor(() =>
+        expect(writeText).toHaveBeenLastCalledWith("synthetic-unvalidated-id"),
+      );
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: "Français — Passer l’interface en français",
+        }),
+      );
+      expect(details).toHaveAttribute("open");
+      const french = within(record).getByRole("region", {
+        name: "Preuves de la réponse de création",
+      });
+      expect(french).toHaveTextContent(
+        validation_basis === "recorded"
+          ? "Ces motifs de validation ont été enregistrés lors du rejet de la réponse."
+          : "ce ne sont pas des messages du journal d’origine",
+      );
+      expect(french).toHaveTextContent(
+        "Le montant renvoyé diffère du montant demandé.",
+      );
+      expect(french).toHaveTextContent("1000.05");
+      expect(posts(request)).toHaveLength(0);
+      expect(
+        screen.getByRole("button", { name: "Ajouter un paiement UAT" }),
+      ).toBeDisabled();
+    },
+  );
+
   it("requires a fresh explicit confirmation and sends exact configured minor units once", async () => {
     const { client, request } = fixture();
     render(<Payments client={client} appId="test-app" admin active />);

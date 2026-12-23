@@ -272,6 +272,68 @@ async function authorApiDraft(page: Page, value: string) {
   ]);
 }
 
+test("read-only creation evidence exposes exact financial differences accessibly in English and French without provider execution", async ({
+  page,
+}) => {
+  const { panel, writes } = await open(page, "viewer", "sandbox", {
+    creation_evidence: {
+      events: [
+        {
+          stage: "create",
+          code: "HTTP_RESPONSE_RECEIVED",
+          observed_at: 1700000001.125,
+          http_status: 200,
+        },
+      ],
+      validation_basis: "reconstructed",
+      validation_issues: ["AMOUNT_MISMATCH", "FEE_TOTAL_MISMATCH"],
+      comparison: {
+        requested_amount: "1000.05",
+        requested_currency: "CDF",
+        requested_fee_mode: "DEDUCT",
+        returned_amount: "1000.00",
+        returned_currency: "CDF",
+        returned_fee_mode: "DEDUCT",
+        returned_fee: "5.00",
+        returned_debit: "1000.00",
+        returned_credit: "995.00",
+        returned_transaction_id: "synthetic-unvalidated-id",
+        reference_matches: true,
+      },
+    },
+  });
+  await panel.getByText("Payment technical details", { exact: true }).click();
+  const evidence = panel.getByRole("region", {
+    name: "Creation response evidence",
+  });
+  await expect(evidence.getByText("1000.05", { exact: true })).toBeVisible();
+  await expect(evidence.getByText("995.00", { exact: true })).toBeVisible();
+  await expect(evidence).toContainText("not original server-log messages");
+  await expect(
+    evidence.getByRole("button", {
+      name: "Copy creation evidence · Synthetic-UAT-Order",
+    }),
+  ).toBeEnabled();
+  await audit(page, panel);
+  expect(
+    await page.evaluate(
+      () => window.document.documentElement.scrollWidth <= innerWidth + 1,
+    ),
+  ).toBe(true);
+  await page
+    .getByRole("button", { name: "Français — Passer l’interface en français" })
+    .click();
+  const french = panel.getByRole("region", {
+    name: "Preuves de la réponse de création",
+  });
+  await expect(french).toContainText(
+    "Le montant renvoyé diffère du montant demandé.",
+  );
+  await expect(french.getByText("1000.05", { exact: true })).toBeVisible();
+  await audit(page, panel);
+  expect(writes.filter((path) => path.startsWith("/payments/"))).toEqual([]);
+});
+
 test("native MAKUTA reasons reject special characters accessibly before confirmation", async ({
   page,
 }) => {
