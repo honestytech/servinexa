@@ -425,7 +425,92 @@ describe("native MAKUTA adapter", () => {
       http_status: 200,
     });
     expect(diagnostics.at(-1)?.code).toBe("PAYMENT_RESPONSE_REJECTED");
+    expect(diagnostics.at(-1)?.validation_issues).toEqual([
+      "FEE_MODE_MISMATCH",
+    ]);
     expect(JSON.stringify(diagnostics)).not.toContain("never-expose");
+  });
+  it("retains financial evidence and a specific reason when a valid JSON status object shadows conversion methods", async () => {
+    const { provider, calls } = fixture(
+      reply(
+        response({
+          status: { toString: null, valueOf: null },
+        }),
+      ),
+    );
+    const diagnostics: PaymentProviderDiagnostic[] = [];
+    const retain = vi.fn();
+    await expect(
+      provider.create(
+        provider.prepare(input, reference),
+        input,
+        reference,
+        undefined,
+        (event) => diagnostics.push(event),
+        retain,
+      ),
+    ).rejects.toThrow("Payment provider outcome unknown");
+    expect(diagnostics.at(-1)).toMatchObject({
+      code: "PAYMENT_RESPONSE_REJECTED",
+      validation_issues: ["STATUS_INVALID"],
+    });
+    expect(retain).toHaveBeenCalledOnce();
+    expect(retain.mock.calls[0]![0]).toMatchObject({
+      id: providerId,
+      amount: "9999999999999999.99",
+      totalFee: "0.01",
+      amountDebited: "9999999999999999.99",
+      amountCredited: "9999999999999999.98",
+    });
+    expect(retain.mock.calls[0]![0]).not.toHaveProperty("status");
+    expect(JSON.stringify(diagnostics)).not.toMatch(
+      /999999|never-expose|toString|valueOf/,
+    );
+    expect(calls.map((call) => call.request.method)).toEqual(["POST", "POST"]);
+  });
+  it("records the actual failed financial checks without putting monetary values or provider payloads in diagnostics", async () => {
+    const payment = { ...input, amount_minor: "100005", currency: "CDF" };
+    const { provider, calls } = fixture(
+      reply(
+        response({
+          currency: "CDF",
+          amount: "1000.00",
+          totalFee: "5.00",
+          amountDebited: "1000.00",
+          amountCredited: "995.00",
+        }),
+      ),
+      () => now,
+      account,
+      { ...connection, currencies: [{ code: "CDF", minor_unit_exponent: 2 }] },
+    );
+    const diagnostics: PaymentProviderDiagnostic[] = [];
+    const retain = vi.fn();
+    await expect(
+      provider.create(
+        provider.prepare(payment, reference),
+        payment,
+        reference,
+        undefined,
+        (event) => diagnostics.push(event),
+        retain,
+      ),
+    ).rejects.toThrow("Payment provider outcome unknown");
+    expect(diagnostics.at(-1)).toMatchObject({
+      stage: "create",
+      code: "PAYMENT_RESPONSE_REJECTED",
+      validation_issues: ["AMOUNT_MISMATCH", "FEE_TOTAL_MISMATCH"],
+    });
+    expect(retain).toHaveBeenCalledWith(
+      expect.objectContaining({
+        amount: "1000.00",
+        totalFee: "5.00",
+        amountDebited: "1000.00",
+        amountCredited: "995.00",
+      }),
+    );
+    expect(JSON.stringify(diagnostics)).not.toMatch(/1000|995|never-expose/);
+    expect(calls.map((call) => call.request.method)).toEqual(["POST", "POST"]);
   });
   it("retains bounded financial response fields before validation without retaining messages, checkout tokens or card data", async () => {
     const { provider } = fixture(
@@ -656,6 +741,71 @@ describe("native MAKUTA adapter", () => {
           Buffer.from(request.headers["x-signature"]!, "base64"),
         ),
       ).toBe(true);
+    },
+  );
+
+  it.each([
+    "DRC_MPESA",
+    "DRC_AIRTEL_MONEY",
+    "DRC_ORANGE_MONEY",
+    "DRC_AFRIMONEY",
+    "DRC_RAKKACASH",
+    "DRC_FIRSTBANK",
+    "DRC_ECOBANKPAY",
+    "DRC_VISA_CP",
+    "DRC_VISA_CNP",
+    "DRC_FINCA",
+  ])(
+    "accepts the documented ADD creation response without status and preserves approved operator %s",
+    async (operator) => {
+      const payment: CreatePayment = {
+        ...input,
+        operator,
+        amount_minor: "500",
+        fee_mode: "ADD",
+        email: "synthetic@example.test",
+      };
+      const documentedReference = "1747048220";
+      const documentedResponse = {
+        id: "test-txn-123",
+        thirdPartyReference: documentedReference,
+        feeMode: "ADD",
+        currency: "USD",
+        amount: "5.00",
+        totalFee: "1.24",
+        amountDebited: "6.24",
+        amountCredited: "5.00",
+        url: null,
+        qr: null,
+      };
+      const { provider, calls } = fixture(
+        reply(documentedResponse),
+        () => now,
+        account,
+        { ...connection, operators: [operator], fee_mode: "ADD" },
+      );
+      expect(() =>
+        provider.prepare(
+          { ...payment, operator: operator.toLowerCase() },
+          documentedReference,
+        ),
+      ).toThrow(PaymentNotDispatched);
+      expect(calls).toHaveLength(0);
+      const prepared = provider.prepare(payment, documentedReference);
+      const request = JSON.parse(prepared.body.toString());
+      expect(request.operator).toBe(operator);
+      expect(request.thirdPartyReference).toBe(documentedReference);
+      expect(
+        await provider.create(prepared, payment, documentedReference),
+      ).toEqual({
+        id: "test-txn-123",
+        state: "pending",
+        checkout_url: null,
+      });
+      expect(calls.map((call) => call.request.method)).toEqual([
+        "POST",
+        "POST",
+      ]);
     },
   );
 

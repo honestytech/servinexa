@@ -76,7 +76,63 @@ export function isPaymentPhoneNumber(value: unknown): value is string {
 }
 export type PaymentState =
   "unknown" | "not_sent" | "pending" | "paid" | "failed";
+export const PAYMENT_RESPONSE_ISSUES = [
+  "TRANSACTION_ID_INVALID",
+  "TRANSACTION_ID_MISMATCH",
+  "REFERENCE_MISMATCH",
+  "CURRENCY_MISMATCH",
+  "FEE_MODE_MISMATCH",
+  "AMOUNT_INVALID",
+  "AMOUNT_MISMATCH",
+  "DEBIT_INVALID",
+  "FEE_INVALID",
+  "CREDIT_INVALID",
+  "FEE_TOTAL_MISMATCH",
+  "STATUS_INVALID",
+  "CHECKOUT_URL_REJECTED",
+] as const;
+export type PaymentResponseIssue = (typeof PAYMENT_RESPONSE_ISSUES)[number];
+export type PaymentDiagnosticCode =
+  | "REQUEST_ATTEMPTED"
+  | "HTTP_RESPONSE_RECEIVED"
+  | "TRANSPORT_FAILED"
+  | "TIMEOUT"
+  | "HTTP_STATUS_REJECTED"
+  | "RESPONSE_FORMAT_REJECTED"
+  | "OAUTH_RESPONSE_REJECTED"
+  | "PAYMENT_RESPONSE_REJECTED";
+export type PaymentCreationEvidenceField =
+  | "returned_amount"
+  | "returned_fee"
+  | "returned_debit"
+  | "returned_credit"
+  | "returned_transaction_id";
+export interface PaymentCreationEvidence {
+  events: {
+    stage: "oauth" | "create";
+    code: PaymentDiagnosticCode;
+    observed_at: number;
+    http_status: number | null;
+  }[];
+  validation_basis: "recorded" | "reconstructed" | null;
+  validation_issues: PaymentResponseIssue[];
+  comparison: {
+    requested_amount: string;
+    requested_currency: string;
+    requested_fee_mode: PaymentFeeMode;
+    returned_amount: string | null;
+    returned_currency: string | null;
+    returned_fee_mode: PaymentFeeMode | null;
+    returned_fee: string | null;
+    returned_debit: string | null;
+    returned_credit: string | null;
+    returned_transaction_id: string | null;
+    redacted_fields?: PaymentCreationEvidenceField[];
+    reference_matches: boolean;
+  } | null;
+}
 export interface PaymentView extends PaymentAmount {
+  creation_evidence?: PaymentCreationEvidence;
   result_source?: "unsigned_callback" | "provider_verification";
   id: string;
   request_id?: string;
