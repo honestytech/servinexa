@@ -94,6 +94,7 @@ export interface PaymentView extends PaymentAmount {
   callback_received: boolean;
 }
 export interface PaymentConnectionView {
+  receipt_reference_required?: true;
   id: string;
   name: string;
   environment: "uat";

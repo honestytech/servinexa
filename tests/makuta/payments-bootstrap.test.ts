@@ -12,7 +12,7 @@ import {
   type MakutaConfiguration,
 } from "../../apps/api/src/config/makuta.js";
 import { createPayments } from "../../apps/api/src/bootstrap/payments.js";
-import { PostgresPaymentReceipts } from "../../apps/api/src/infrastructure/payment-receipts.js";
+import * as paymentReceipts from "../../apps/api/src/infrastructure/payment-receipts.js";
 import type {
   PaymentContext,
   PaymentRecord,
@@ -166,7 +166,7 @@ describe("native payment approval-window composition", () => {
       payment: PaymentRecord,
     ) => Promise<void>;
     const enqueue = vi
-      .spyOn(PostgresPaymentReceipts.prototype, "enqueue")
+      .spyOn(paymentReceipts.PostgresPaymentReceipts.prototype, "enqueue")
       .mockResolvedValueOnce(undefined);
     try {
       const client = {} as PoolClient;
@@ -204,6 +204,39 @@ describe("native payment approval-window composition", () => {
       "1.1.1.1",
       result,
     );
+  });
+  it("exposes the receiver-issued charge requirement without exposing protected receipt configuration", async () => {
+    const config = configuration(100, 100);
+    config.connections[0]!.receipt = {
+      endpoint: "https://owner.example/api/v1/payments",
+      addresses: ["8.8.8.8"],
+      bearer_secret_file: "/protected/owner-receipt-secret",
+      credential_revision: "owner-v1",
+      provider: "makuta",
+      account_reference: "synthetic-merchant",
+    };
+    const binding = vi
+      .spyOn(paymentReceipts, "paymentReceiptBinding")
+      .mockReturnValue("f".repeat(64));
+    try {
+      const { service } = createPayments(
+        {} as Pool,
+        config,
+        new Uint8Array(32).fill(1),
+        () => 150,
+        async () => {},
+      );
+      const status = await service.status(actor, application);
+      expect(status.connections[0]).toHaveProperty(
+        "receipt_reference_required",
+        true,
+      );
+      expect(JSON.stringify(status)).not.toMatch(
+        /owner-receipt-secret|synthetic-merchant|owner\.example|bearer_secret_file/,
+      );
+    } finally {
+      binding.mockRestore();
+    }
   });
   it("accepts protected owner delivery configuration but rejects unapproved transport shapes", () => {
     const config = configuration(100, 100);

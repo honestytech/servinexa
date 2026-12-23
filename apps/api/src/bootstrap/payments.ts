@@ -63,6 +63,9 @@ export function createPayments(
         ]),
         provider,
         view: {
+          ...(connection.receipt
+            ? { receipt_reference_required: true as const }
+            : {}),
           id: connection.id,
           name: connection.name,
           environment: "uat",

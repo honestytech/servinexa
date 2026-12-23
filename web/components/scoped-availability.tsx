@@ -124,6 +124,11 @@ const auditActionLabels: Record<string, string> = {
     "Automatic UAT payment checks paused or slowed — recovery follows the connection policy: scheduled merchant API checks or matching provider callbacks",
   "payment.callback.received":
     "UAT payment callback received — provider confirmation still required",
+  "payment.callback.paid": "Unsigned UAT payment callback: paid (test only)",
+  "payment.callback.failed": "Unsigned UAT payment callback: failed",
+  "payment.receipt.uncertain":
+    "Payment receipt delivery uncertain — reconciliation required",
+  "payment.receipt.delivered": "Payment receipt recorded by recipient",
   "payment.verify.paid": "UAT payment verification: paid (test only)",
   "payment.verify.pending": "UAT payment verification: pending",
   "payment.verify.failed": "UAT payment verification: failed",

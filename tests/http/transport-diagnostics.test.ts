@@ -8,6 +8,64 @@ import {
   type HttpResponseMetadata,
 } from "../../apps/api/src/infrastructure/http-egress.js";
 
+it.each([true, false])(
+  "enforces the final dispatch authorization before sending HTTP bytes: %s",
+  async (authorized) => {
+    let received = 0;
+    const observations: string[] = [];
+    const server = createServer((_request, response) => {
+      received++;
+      response.end("{}");
+    });
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", resolve);
+    });
+    const origin = "http://127.0.0.1:" + (server.address() as AddressInfo).port;
+    try {
+      const request = new PinnedTransport().request(
+        new EgressPolicy({
+          origin,
+          addresses: ["127.0.0.1"],
+          local_fixture: true,
+        }),
+        {
+          method: "POST",
+          url: origin + "/",
+          headers: {},
+          body: Buffer.from("{}"),
+        },
+        1024,
+        AbortSignal.timeout(3000),
+        undefined,
+        undefined,
+        undefined,
+        () => {
+          observations.push("dispatched");
+          throw new Error("Synthetic observer failure");
+        },
+        async () => {
+          observations.push("authorized");
+          if (!authorized) throw new Error("Synthetic revoked authority");
+        },
+      );
+      if (authorized) {
+        await expect(request).resolves.toMatchObject({ status: 200 });
+        expect(observations).toEqual(["authorized", "dispatched"]);
+        expect(received).toBe(1);
+      } else {
+        await expect(request).rejects.toThrow();
+        expect(observations).toEqual(["authorized"]);
+        expect(received).toBe(0);
+      }
+    } finally {
+      await new Promise<void>((resolve, reject) =>
+        server.close((error) => (error ? reject(error) : resolve())),
+      );
+    }
+  },
+);
+
 it.each([
   "encoded",
   "declared-size",

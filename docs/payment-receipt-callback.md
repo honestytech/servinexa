@@ -47,6 +47,11 @@ it as `business_reference` when initiating the payment. Receipt-enabled routes
 reject an invalid reference before calling a payment provider; other routes keep
 their existing reference behavior.
 
+Connection discovery exposes `receipt_reference_required: true` for these
+routes. Studio's normal and MAKUTA DEV forms require the existing receiver-issued
+charge UUID, including when a scenario is selected. Studio never invents charge
+identifiers, and changing a scenario preserves the supplied reference.
+
 `provider` matches `[a-z0-9_-]{1,64}` and `account_reference` matches
 `[A-Za-z0-9_-]{1,128}`. Both come from protected connection configuration, not
 from the MAKUTA callback or an arbitrary request-supplied merchant account.
@@ -125,12 +130,15 @@ application to a bill.
 Payment completion and the encrypted callback intent commit together.
 Delivery runs outside that transaction with pinned public HTTPS, original-host
 TLS, bounded request/response sizes and timeouts, and active app/route authority.
+Immediately before releasing the connected socket for HTTP dispatch, the sender
+rechecks its durable unexpired lease, active application, approval window and
+captured credential. A stale claimant cannot send after a receipt is reclaimed.
 Callbacks cannot choose a URL, tenant or credential. No user account, email,
 wallet, reason or raw MAKUTA message is forwarded.
 
 Only a fresh pending intent may POST. A timeout, malformed/mismatched response or
 interrupted sender lease switches permanently to authenticated GET lookup.
-Transport failures proven to precede request creation keep an intent pending,
+Transport failures proven to precede HTTP dispatch keep an intent pending,
 so fixing local configuration/instrumentation can permit its first POST.
 Even HTTP 404 during recovery does not trigger automatic POST redispatch.
 Missing or conflicting records stay uncertain for operator reconciliation.
@@ -138,6 +146,11 @@ An acknowledgment must match every original request field; a valid
 `needs_review` record is delivered but must not be described as applied.
 Destinations receive round-robin capacity so one recipient's retry backlog cannot
 starve another application.
+
+State changes and coarse `payment.receipt.uncertain` / `payment.receipt.delivered`
+audit records commit together. Each event/state pair is recorded once, with the
+payment ID and `payment_receipt.event_id` for reconciliation. Credentials,
+receipt payloads and recipient response bodies are never included in the audit.
 
 The optional additive receipt schema and protected destination require separate
 provisioning/configuration and deployment approval. See

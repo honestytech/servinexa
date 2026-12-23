@@ -368,6 +368,7 @@ export class PinnedTransport {
     bodyStatuses: readonly number[] = [200, 201, 203, 204, 205, 206],
     onResponse?: (metadata: HttpResponseMetadata) => void,
     onDispatch?: () => void,
+    authorizeDispatch?: () => Promise<void>,
   ): Promise<HttpReply> {
     assertPrivateTransport();
     policy.approve(prepared.url);
@@ -378,7 +379,23 @@ export class PinnedTransport {
       : new http.Agent({ keepAlive: false, maxSockets: 1 });
     agent.createConnection = (_options, callback) => {
       void connectPinned(policy, signal, fixtureCertificate).then(
-        (socket) => callback?.(null, socket),
+        async (socket) => {
+          try {
+            await authorizeDispatch?.();
+            if (signal.aborted) throw new ConnectorError("BoundedOrCancelled");
+            policy.approve(prepared.url);
+          } catch {
+            socket.destroy();
+            callback?.(new ConnectorError("DispatchNotAuthorized"), undefined!);
+            return;
+          }
+          try {
+            onDispatch?.();
+          } catch {
+            // Observation cannot change a transport outcome.
+          }
+          callback?.(null, socket);
+        },
         () =>
           callback?.(
             new ConnectorError("PinnedConnectionRejected"),
@@ -526,11 +543,6 @@ export class PinnedTransport {
         request.once("error", () =>
           rejectResponse(rejected("ApplicationCallFailed")),
         );
-        try {
-          onDispatch?.();
-        } catch {
-          // Observation cannot change a transport outcome.
-        }
         request.end(prepared.body);
       });
     } finally {

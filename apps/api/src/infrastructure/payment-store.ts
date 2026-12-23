@@ -832,7 +832,9 @@ export class PostgresPayments implements PaymentStore {
           scope,
           id,
           result
-            ? "payment.verify." + record.view.state
+            ? (completed && record.completion_source === "unsigned_callback"
+                ? "payment.callback."
+                : "payment.verify.") + record.view.state
             : "payment.verify.unavailable",
         );
       if (!result && failures >= 10 && row.auto_failures < 10)

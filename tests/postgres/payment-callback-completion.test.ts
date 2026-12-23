@@ -98,7 +98,8 @@ describe("callback-driven UAT payment completion and owner receipts", () => {
   const outbound = vi.fn();
   const secret = () => "synthetic-owner-only-secret";
   const transport: Pick<PinnedTransport, "request"> = {
-    request(...args) {
+    async request(...args) {
+      await args[8]?.();
       args[7]?.();
       return outbound(...args);
     },
@@ -789,6 +790,144 @@ describe("callback-driven UAT payment completion and owner receipts", () => {
         .state,
     ).toBe("uncertain");
   });
+  it.each([
+    ["payment-writer@example.com", "delivered"],
+    ["service/receipts", "delivered"],
+    ["   ", "uncertain"],
+  ])(
+    "validates the standard recording identifier %s",
+    async (recordedBy, state) => {
+      await service.create(actor, application, connection, input());
+      await complete(callback("TS"));
+      outbound.mockImplementationOnce(async (_policy, outgoing) => ({
+        status: 200,
+        headers: { "content-type": "application/json" },
+        payload: Buffer.from(
+          JSON.stringify({
+            ...acknowledgment(
+              JSON.parse(
+                Buffer.from(outgoing.body).toString(),
+              ) as PaymentReceipt,
+            ),
+            recorded_by: recordedBy,
+          }),
+        ),
+      }));
+      await receipts.runOnce();
+      expect(
+        (await pool.query("SELECT state FROM servinexa_payment_receipts"))
+          .rows[0].state,
+      ).toBe(state);
+    },
+  );
+  it.each(["expired", "reclaimed", "archived", "route-expired", "rotated"])(
+    "fences receipt dispatch when authority becomes %s after claiming",
+    async (change) => {
+      await service.create(actor, application, connection, input());
+      await complete(callback("TS"));
+      let credential = secret();
+      if (change === "route-expired") route.view.expires_at = now + 2;
+      const delayed: Pick<PinnedTransport, "request"> = {
+        async request(...args) {
+          if (change === "expired") now += 31;
+          if (change === "route-expired") now += 3;
+          if (change === "rotated") credential = "another-owner-secret";
+          if (change === "archived")
+            await pool.query("UPDATE studio_applications SET document=$1", [
+              JSON.stringify({
+                id: application,
+                tenant_id: "owned",
+                environment: "sandbox",
+                status: "archived",
+              }),
+            ]);
+          if (change === "reclaimed") {
+            now += 31;
+            outbound.mockResolvedValueOnce({
+              status: 404,
+              headers: {},
+              payload: Buffer.alloc(0),
+            });
+            expect(await receipts.runOnce()).toBe(true);
+          }
+          await args[8]?.();
+          args[7]?.();
+          return outbound(...args);
+        },
+      };
+      const worker = new PostgresPaymentReceipts(
+        pool,
+        key,
+        () => now,
+        [{ route, destination }],
+        delayed,
+        () => credential,
+      );
+      expect(await worker.runOnce()).toBe(true);
+      expect(outbound.mock.calls.map((call) => call[1].method)).toEqual(
+        change === "reclaimed" ? ["GET"] : [],
+      );
+      expect(
+        (await pool.query("SELECT state FROM servinexa_payment_receipts"))
+          .rows[0].state,
+      ).toBe(change === "reclaimed" ? "uncertain" : "pending");
+    },
+  );
+  it("audits uncertain and delivered receipts once each without recording private delivery data", async () => {
+    const payment = await service.create(
+      actor,
+      application,
+      connection,
+      input(),
+    );
+    await complete(callback("TS"));
+    let receipt: PaymentReceipt;
+    outbound.mockImplementation(async (_policy, outgoing) => {
+      if (outgoing.method === "POST")
+        receipt = JSON.parse(
+          Buffer.from(outgoing.body).toString(),
+        ) as PaymentReceipt;
+      throw new Error("Synthetic lost acknowledgment");
+    });
+    await receipts.runOnce();
+    now += 20;
+    await receipts.runOnce();
+    now += 40;
+    outbound.mockResolvedValueOnce({
+      status: 200,
+      headers: { "content-type": "application/json" },
+      payload: Buffer.from(JSON.stringify(acknowledgment(receipt!))),
+    });
+    await receipts.runOnce();
+    const eventId = (
+      await pool.query("SELECT event_id FROM servinexa_payment_receipts")
+    ).rows[0].event_id;
+    const entries = (
+      await pool.query(
+        "SELECT document FROM studio_audit WHERE document::jsonb->>'action' LIKE 'payment.receipt.%' ORDER BY document::jsonb->>'created_at'",
+      )
+    ).rows.map((row) => JSON.parse(row.document));
+    expect(entries).toEqual([
+      expect.objectContaining({
+        action: "payment.receipt.uncertain",
+        resource_id: payment.id,
+        payment_receipt: { event_id: eventId, state: "uncertain" },
+      }),
+      expect.objectContaining({
+        action: "payment.receipt.delivered",
+        resource_id: payment.id,
+        payment_receipt: { event_id: eventId, state: "delivered" },
+      }),
+    ]);
+    expect(JSON.stringify(entries)).not.toMatch(
+      /synthetic-owner-only-secret|synthetic-provider-id|100005|account_reference/,
+    );
+    expect(outbound.mock.calls.map((call) => call[1].method)).toEqual([
+      "POST",
+      "GET",
+      "GET",
+    ]);
+  });
   it("retains safe creation response fields even when financial validation rejects the response", async () => {
     vi.mocked(provider.create).mockImplementationOnce(
       async (_p, _i, reference, authorize, _observe, retain) => {
@@ -1033,6 +1172,11 @@ describe("callback-driven UAT payment completion and owner receipts", () => {
     });
     await new PaymentAutomation(store, [route], () => now).runOnce();
     expect((await page()).state).toBe("failed");
+    const actions = (
+      await pool.query("SELECT document FROM studio_audit")
+    ).rows.map((row) => JSON.parse(row.document).action);
+    expect(actions).toContain("payment.callback.failed");
+    expect(actions).not.toContain("payment.verify.failed");
     expect(
       (await pool.query("SELECT count(*) n FROM servinexa_payment_receipts"))
         .rows[0].n,

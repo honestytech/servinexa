@@ -141,6 +141,26 @@ describe("scoped serving availability", () => {
         "Notification de paiement UAT reçue — confirmation du prestataire toujours nécessaire",
       ],
       [
+        "payment.callback.paid",
+        "Unsigned UAT payment callback: paid (test only)",
+        "Notification de paiement UAT non signée : payé (test uniquement)",
+      ],
+      [
+        "payment.callback.failed",
+        "Unsigned UAT payment callback: failed",
+        "Notification de paiement UAT non signée : échec",
+      ],
+      [
+        "payment.receipt.uncertain",
+        "Payment receipt delivery uncertain — reconciliation required",
+        "Livraison du reçu de paiement incertaine — rapprochement nécessaire",
+      ],
+      [
+        "payment.receipt.delivered",
+        "Payment receipt recorded by recipient",
+        "Reçu de paiement enregistré par le destinataire",
+      ],
+      [
         "payment.verify.paid",
         "UAT payment verification: paid (test only)",
         "Vérification du paiement UAT : payé (test uniquement)",

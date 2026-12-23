@@ -16,7 +16,7 @@ import { protectedPaymentFile } from "../config/makuta.js";
 import { EgressPolicy, PinnedTransport } from "./http-egress.js";
 import { PaymentProtection } from "./payment-protection.js";
 import { activePaymentApplication } from "./payment-application-authority.js";
-import { paymentOpaque } from "../application/payments.js";
+import { paymentText } from "../application/payments.js";
 
 export interface PaymentReceiptRoute {
   route: RegisteredPaymentRoute;
@@ -64,7 +64,8 @@ function acknowledges(
     typeof response.recorded_at === "string" &&
     response.recorded_at.length <= 64 &&
     Number.isFinite(Date.parse(response.recorded_at)) &&
-    paymentOpaque(response.recorded_by)
+    paymentText(response.recorded_by) &&
+    response.recorded_by.trim().length > 0
   );
 }
 
@@ -214,12 +215,13 @@ export class PostgresPaymentReceipts {
           continue;
         const row = rows[0],
           lease = identifier();
+        const leaseUntil = this.clock() + 30;
         await client.query(
           `UPDATE servinexa_payment_receipts SET state='sending',lease=$2,
           lease_until=$3,attempts=least(attempts+1,100000) WHERE event_id=$1`,
-          [row.event_id, lease, this.clock() + 30],
+          [row.event_id, lease, leaseUntil],
         );
-        claimed = { row, target, lease, secret };
+        claimed = { row, target, lease, secret, leaseUntil };
         break;
       }
       await client.query("COMMIT");
@@ -230,7 +232,7 @@ export class PostgresPaymentReceipts {
       client.release();
     }
     if (!claimed) return false;
-    const { row, target, lease, secret } = claimed;
+    const { row, target, lease, secret, leaseUntil } = claimed;
     const event = this.protection.open<ReceiptDelivery>(
       this.aad(
         row.event_id,
@@ -290,6 +292,44 @@ export class PostgresPaymentReceipts {
         () => {
           attempted = true;
         },
+        async () => {
+          const gate = await this.pool.connect();
+          try {
+            await gate.query("BEGIN");
+            await gate.query(
+              "SET LOCAL lock_timeout='3s'; SET LOCAL statement_timeout='5s'",
+            );
+            const current = await gate.query(
+              `SELECT event_id FROM servinexa_payment_receipts
+              WHERE event_id=$1 AND lease=$2 AND state='sending' AND lease_until>$3 FOR SHARE`,
+              [row.event_id, lease, this.clock()],
+            );
+            if (
+              !current.rowCount ||
+              !(await activePaymentApplication(
+                gate,
+                row.tenant_id,
+                row.application_id,
+              ))
+            )
+              throw new Error("Receipt dispatch authority unavailable");
+            await gate.query("COMMIT");
+          } catch (error) {
+            await gate.query("ROLLBACK");
+            throw error;
+          } finally {
+            gate.release();
+          }
+          const now = this.clock();
+          if (
+            !Number.isFinite(now) ||
+            now >= leaseUntil ||
+            now < target.route.approved_at ||
+            now >= target.route.view.expires_at ||
+            receiptCredential(target.destination, this.resolveSecret) !== secret
+          )
+            throw new Error("Receipt dispatch authority unavailable");
+        },
       );
       if (
         reply.status === 200 &&
@@ -312,18 +352,47 @@ export class PostgresPaymentReceipts {
       // An uncertain POST is reconciled with GET, never automatically repeated.
       if (attempted) state = "uncertain";
     }
-    await this.pool.query(
-      `UPDATE servinexa_payment_receipts SET state=$3,lease=NULL,lease_until=NULL,
-      next_attempt_at=$4,delivered_at=$5 WHERE event_id=$1 AND lease=$2`,
-      [
-        row.event_id,
-        lease,
-        state,
-        this.clock() +
-          Math.min(3600, 15 * 2 ** Math.min(Number(row.attempts), 8)),
-        state === "delivered" ? this.clock() : null,
-      ],
-    );
+    const completion = await this.pool.connect();
+    try {
+      await completion.query("BEGIN");
+      await completion.query(
+        "SET LOCAL lock_timeout='3s'; SET LOCAL statement_timeout='5s'",
+      );
+      const updated = await completion.query(
+        `UPDATE servinexa_payment_receipts SET state=$3,lease=NULL,lease_until=NULL,
+        next_attempt_at=$4,delivered_at=$5 WHERE event_id=$1 AND lease=$2`,
+        [
+          row.event_id,
+          lease,
+          state,
+          this.clock() +
+            Math.min(3600, 15 * 2 ** Math.min(Number(row.attempts), 8)),
+          state === "delivered" ? this.clock() : null,
+        ],
+      );
+      if (updated.rowCount && state !== "pending") {
+        const entry = {
+          id: this.protection
+            .hash(["payments.receipt.audit.v1", row.event_id, state])
+            .slice(0, 32),
+          action: "payment.receipt." + state,
+          actor_id: "system:payments",
+          resource_id: row.payment_id,
+          created_at: this.clock(),
+          payment_receipt: { event_id: row.event_id, state },
+        };
+        await completion.query(
+          "INSERT INTO studio_audit VALUES($1,$2,$3) ON CONFLICT(id) DO NOTHING",
+          [entry.id, row.application_id, JSON.stringify(entry)],
+        );
+      }
+      await completion.query("COMMIT");
+    } catch (error) {
+      await completion.query("ROLLBACK");
+      throw error;
+    } finally {
+      completion.release();
+    }
     return true;
   }
 }

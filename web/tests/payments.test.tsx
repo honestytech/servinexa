@@ -580,6 +580,163 @@ describe("customer UAT payments", () => {
     }
     expect(posts(request)).toHaveLength(0);
   });
+  it.each(["normal", "DEV"] as const)(
+    "requires a receiver-issued charge UUID before confirming receipt-enabled %s payments",
+    async (form) => {
+      const chargeId = "A1234567-B123-C123-D123-E12345678901";
+      const { client, request } = fixture({
+        connections: [
+          {
+            ...connection,
+            receipt_reference_required: true,
+            operators: ["DRC_MPESA"],
+          },
+        ],
+      });
+      render(
+        <>
+          <LanguageSwitcher />
+          <Payments client={client} appId="test-app" admin active />
+        </>,
+      );
+      await screen.findByLabelText("Test scenario");
+      if (form === "DEV")
+        fireEvent.change(screen.getByLabelText("Test scenario"), {
+          target: { value: "MPE-001" },
+        });
+      else {
+        fireEvent.click(
+          screen.getByRole("button", { name: "Add UAT payment" }),
+        );
+        fireEvent.change(screen.getByLabelText("Payment reason"), {
+          target: { value: "AuthorizedReceiptTest" },
+        });
+      }
+      const reference = screen.getByLabelText("Receiver-issued charge UUID");
+      expect(reference).toHaveValue("");
+      expect(reference).toBeRequired();
+      expect(reference).toHaveAccessibleDescription(
+        /existing charge UUID supplied by the receipt receiver/,
+      );
+      fireEvent.change(screen.getByLabelText("Amount (decimal, no grouping)"), {
+        target: { value: "1.23" },
+      });
+      fireEvent.change(
+        screen.getByLabelText(
+          "Test phone number (not a card number / PAN or PIN)",
+        ),
+        { target: { value: "+15555550123" } },
+      );
+      review();
+      expect(reference).toHaveAttribute("aria-invalid", "true");
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(screen.getByText(/do not generate or invent one/)).toBeVisible();
+      for (const value of [
+        "MAKUTA-MPE-001-authored",
+        "12345678-1234-1234-1234-12345678901",
+        `${chargeId} `,
+      ]) {
+        fireEvent.change(reference, { target: { value } });
+        fireEvent.submit(reference.closest("form")!);
+        expect(reference).toHaveValue(value);
+        expect(screen.queryByRole("dialog")).toBeNull();
+        expect(posts(request)).toHaveLength(0);
+      }
+      fireEvent.change(reference, { target: { value: chargeId } });
+      if (form === "DEV")
+        fireEvent.change(screen.getByLabelText("Test scenario"), {
+          target: { value: "MPE-002" },
+        });
+      expect(reference).toHaveValue(chargeId);
+      expect(reference).toHaveAttribute("aria-invalid", "false");
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: "Français — Passer l’interface en français",
+        }),
+      );
+      expect(
+        screen.getByLabelText("UUID de la charge émis par le destinataire"),
+      ).toHaveValue(chargeId);
+      expect(reference).toHaveAccessibleDescription(
+        /Studio ne crée pas de charges et ne génère pas d’UUID de charge/,
+      );
+      fireEvent.change(reference, { target: { value: "pas-un-uuid" } });
+      fireEvent.submit(reference.closest("form")!);
+      expect(
+        screen.getByText(/ne le générez pas et n’en inventez pas/),
+      ).toBeVisible();
+      expect(screen.queryByRole("dialog")).toBeNull();
+      fireEvent.change(reference, { target: { value: chargeId } });
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: "English — Switch interface to English",
+        }),
+      );
+      review();
+      expect(
+        within(screen.getByRole("dialog")).getByText(`${chargeId} · 1.23 USD`),
+      ).toBeVisible();
+      expect(posts(request)).toHaveLength(0);
+      fireEvent.click(
+        within(screen.getByRole("dialog")).getByRole("button", {
+          name: "Cancel",
+        }),
+      );
+      expect(reference).toHaveValue(chargeId);
+      expect(
+        screen.getByLabelText("Amount (decimal, no grouping)"),
+      ).toHaveValue("1.23");
+      review();
+      confirm();
+      await waitFor(() => expect(posts(request)).toHaveLength(1));
+      expect(posts(request)[0]![1]).toMatchObject({
+        business_reference: chargeId,
+        amount_minor: "123",
+        operator: "DRC_MPESA",
+        confirmProviderCalls: true,
+      });
+    },
+  );
+
+  it("rechecks the receiver reference requirement before dispatch without losing edits", async () => {
+    const { client, request } = fixture();
+    const normal = request.getMockImplementation()!;
+    let receiptRequired = false;
+    request.mockImplementation((path, body) =>
+      path.endsWith("/status") && receiptRequired
+        ? Promise.resolve({
+            enabled: true,
+            connections: [{ ...connection, receipt_reference_required: true }],
+          })
+        : normal(path, body),
+    );
+    render(<Payments client={client} appId="test-app" admin active />);
+    await add("1.23");
+    review();
+    receiptRequired = true;
+    confirm();
+    const reference = await screen.findByLabelText(
+      "Receiver-issued charge UUID",
+    );
+    await screen.findByText(/do not generate or invent one/);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(reference).toHaveValue("Authored-Order-7");
+    expect(screen.getByLabelText("Payment reason")).toHaveValue(
+      "SyntheticAuthorizedTest",
+    );
+    expect(posts(request)).toHaveLength(0);
+    fireEvent.change(reference, {
+      target: { value: "a1234567-b123-c123-d123-e12345678901" },
+    });
+    review();
+    confirm();
+    await waitFor(() => expect(posts(request)).toHaveLength(1));
+    expect(posts(request)[0]![1]).toHaveProperty(
+      "business_reference",
+      "a1234567-b123-c123-d123-e12345678901",
+    );
+  });
+
   it.each(makutaDevCases)(
     "MAKUTA test app initiates %s only after manual contact entry and explicit confirmation",
     async (caseId) => {
@@ -3389,63 +3546,76 @@ describe("customer UAT payments", () => {
     },
   );
 
-  it("opens a new explicitly confirmed retry only for proven-not-sent history, preserving reference and requiring private inputs anew", async () => {
-    const notSent = {
-      ...payment,
-      state: "not_sent" as const,
-      retry_eligible: true,
-    };
-    const { client, request } = fixture({
-      page: { items: [notSent], total: 1, next_cursor: null },
-    });
-    render(<Payments client={client} appId="test-app" admin active />);
-    fireEvent.click(
-      await screen.findByRole("button", {
-        name: "Retry not-sent payment · Authored-Order-7",
-      }),
-    );
-    expect(screen.getByLabelText("Business reference")).toHaveAttribute(
-      "readonly",
-    );
-    expect(screen.getByLabelText("Business reference")).toHaveValue(
-      "Authored-Order-7",
-    );
-    expect(screen.getByLabelText("Amount (decimal, no grouping)")).toHaveValue(
-      "90071992547409.93",
-    );
-    expect(
-      screen.getByLabelText(
-        "Test phone number (not a card number / PAN or PIN)",
-      ),
-    ).toHaveValue("");
-    expect(screen.getByLabelText("Payment reason")).toHaveValue("");
-    expect(posts(request)).toHaveLength(0);
-    fireEvent.change(
-      screen.getByLabelText(
-        "Test phone number (not a card number / PAN or PIN)",
-      ),
-      { target: { value: "+15555550123" } },
-    );
-    fireEvent.change(screen.getByLabelText("Payment reason"), {
-      target: { value: "NewAuthorizedRetryTest" },
-    });
-    review();
-    expect(posts(request)).toHaveLength(0);
-    confirm();
-    await waitFor(() => expect(posts(request)).toHaveLength(1));
-    expect(posts(request)[0]![1]).toMatchObject({
-      retry_of: payment.id,
-      request_id: expect.stringMatching(/^[a-f0-9]{32}$/),
-      business_reference: payment.business_reference,
-      amount_minor: payment.amount_minor,
-      account_number: "+15555550123",
-      reason: "NewAuthorizedRetryTest",
-      confirmProviderCalls: true,
-    });
-    expect(
-      (posts(request)[0]![1] as { request_id: string }).request_id,
-    ).not.toBe(payment.id);
-  });
+  it.each([false, true])(
+    "opens a new explicitly confirmed retry only for proven-not-sent history with receipt requirement %s, preserving reference and requiring private inputs anew",
+    async (receiptRequired) => {
+      const notSent = {
+        ...payment,
+        business_reference: receiptRequired
+          ? "a1234567-b123-c123-d123-e12345678901"
+          : payment.business_reference,
+        state: "not_sent" as const,
+        retry_eligible: true,
+      };
+      const { client, request } = fixture({
+        connections: [
+          {
+            ...connection,
+            ...(receiptRequired
+              ? { receipt_reference_required: true as const }
+              : {}),
+          },
+        ],
+        page: { items: [notSent], total: 1, next_cursor: null },
+      });
+      render(<Payments client={client} appId="test-app" admin active />);
+      fireEvent.click(
+        await screen.findByRole("button", {
+          name: `Retry not-sent payment · ${notSent.business_reference}`,
+        }),
+      );
+      const reference = screen.getByLabelText(
+        receiptRequired ? "Receiver-issued charge UUID" : "Business reference",
+      );
+      expect(reference).toHaveAttribute("readonly");
+      expect(reference).toHaveValue(notSent.business_reference);
+      expect(
+        screen.getByLabelText("Amount (decimal, no grouping)"),
+      ).toHaveValue("90071992547409.93");
+      expect(
+        screen.getByLabelText(
+          "Test phone number (not a card number / PAN or PIN)",
+        ),
+      ).toHaveValue("");
+      expect(screen.getByLabelText("Payment reason")).toHaveValue("");
+      expect(posts(request)).toHaveLength(0);
+      fireEvent.change(
+        screen.getByLabelText(
+          "Test phone number (not a card number / PAN or PIN)",
+        ),
+        { target: { value: "+15555550123" } },
+      );
+      fireEvent.change(screen.getByLabelText("Payment reason"), {
+        target: { value: "NewAuthorizedRetryTest" },
+      });
+      review();
+      expect(posts(request)).toHaveLength(0);
+      confirm();
+      await waitFor(() => expect(posts(request)).toHaveLength(1));
+      expect(posts(request)[0]![1]).toMatchObject({
+        retry_of: payment.id,
+        request_id: expect.stringMatching(/^[a-f0-9]{32}$/),
+        business_reference: notSent.business_reference,
+        amount_minor: payment.amount_minor,
+        account_number: "+15555550123",
+        reason: "NewAuthorizedRetryTest",
+        confirmProviderCalls: true,
+      });
+      expect(
+        (posts(request)[0]![1] as { request_id: string }).request_id,
+      ).not.toBe(payment.id);
+    },
+  );
 
   it.each(["unknown", "pending", "paid", "failed"] as const)(
     "never offers Retry for %s history",
