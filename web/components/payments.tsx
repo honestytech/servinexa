@@ -2352,8 +2352,8 @@ function PaymentRecord({
         {date(payment.created_at)} ·{" "}
         {unsignedCallbackResult
           ? text(
-              "Callback result received: ",
-              "Résultat de notification reçu le : ",
+              "Callback result recorded: ",
+              "Résultat de notification enregistré le : ",
             )
           : text("Last verified: ", "Dernière vérification : ")}
         {date(payment.checked_at)}

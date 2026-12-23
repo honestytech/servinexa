@@ -1174,7 +1174,6 @@ export class PostgresPayments implements PaymentStore {
         reference,
         source,
         result,
-        true,
       ),
     );
   }
@@ -1185,7 +1184,6 @@ export class PostgresPayments implements PaymentStore {
     reference?: string,
     source?: string,
     result?: MakutaCallback,
-    requireAuthority = false,
   ) {
     const hash = this.protection.hash(["provider", "makuta.uat", providerId]);
     const rows = (
@@ -1230,8 +1228,6 @@ export class PostgresPayments implements PaymentStore {
     if (reference !== undefined && reference !== row.id) return;
     const scope = { route, application_id: route.application_id };
     const active = await this.automaticAuthority(client, scope);
-    if (!active && requireAuthority && result)
-      throw new ControlRejected(503, "PAYMENT_CALLBACK_BUSY");
     const record = this.record(scope, row);
     if (
       record.view.provider_transaction_id &&
@@ -1430,7 +1426,6 @@ export class PostgresPayments implements PaymentStore {
             cached.reference,
             undefined,
             result ?? cached.callback,
-            source !== undefined,
           );
       } else {
         const cached = this.protection.open<{

@@ -167,7 +167,7 @@ describe("customer UAT payments", () => {
       );
       expect(
         record.getByText(
-          unsigned ? /Callback result received:/ : /Last verified:/,
+          unsigned ? /Callback result recorded:/ : /Last verified:/,
         ),
       ).toBeVisible();
       if (unsigned) {
@@ -203,7 +203,7 @@ describe("customer UAT payments", () => {
       expect(
         record.getByText(
           unsigned
-            ? /Résultat de notification reçu le :/
+            ? /Résultat de notification enregistré le :/
             : /Dernière vérification :/,
         ),
       ).toBeVisible();

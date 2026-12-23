@@ -1507,6 +1507,189 @@ describe("callback-driven UAT payment completion and owner receipts", () => {
       ).toMatchObject({ callback_received: true, state: "pending" });
     },
   );
+  it.each(
+    (["archived", "paused", "expired", "not-yet-active"] as const).flatMap(
+      (inactive) =>
+        (["TS", "TF"] as const).map((status) => ({ inactive, status })),
+    ),
+  )(
+    "retains known $status callbacks while authority is $inactive and applies only after resumption",
+    async ({ inactive, status }) => {
+      const payment = await service.create(
+        actor,
+        application,
+        connection,
+        input(),
+      );
+      const document = {
+        id: application,
+        tenant_id: "owned",
+        environment: "sandbox",
+        status: "active",
+      };
+      if (inactive === "archived" || inactive === "paused")
+        await pool.query("UPDATE studio_applications SET document=$1", [
+          JSON.stringify({
+            ...document,
+            ...(inactive === "archived"
+              ? { status: "archived" }
+              : {
+                  availability: {
+                    state: "paused",
+                    revision: 1,
+                    changed_at: now,
+                    changed_by: "synthetic",
+                    reason: "Synthetic maintenance",
+                  },
+                }),
+          }),
+        ]);
+      if (inactive === "expired") now = route.view.expires_at;
+      if (inactive === "not-yet-active") route.approved_at = now + 100;
+      const http = createApp(
+        { options: { validationKey: key } } as unknown as ControlPlane,
+        {
+          payments: service,
+          paymentCallbacks: {
+            record: (txn, ref, source) =>
+              store.callback(txn, [route], ref, source),
+            complete: (result, source) =>
+              store.callback(result.txnId, [route], undefined, source, result),
+          },
+        },
+      );
+      try {
+        const reply = await http.inject({
+          method: "POST",
+          url: MAKUTA_UAT_CALLBACK_PATH,
+          remoteAddress: "2001:4860:4860::8888",
+          payload: callback(status),
+        });
+        expect(reply.statusCode).toBe(200);
+      } finally {
+        await http.close();
+      }
+      const stored = (
+        await pool.query(
+          "SELECT state,payload,callback_received FROM servinexa_payments WHERE id=$1",
+          [payment.id],
+        )
+      ).rows[0];
+      expect(stored).toMatchObject({
+        state: "pending",
+        callback_received: true,
+      });
+      const retained = new PaymentProtection(key).open<{
+        callback_result: MakutaCallback;
+        view: { checked_at: number | null };
+      }>(
+        ["payments.v1", "owned", application, connection, payment.id],
+        stored.payload,
+      );
+      expect(retained.callback_result).toEqual(callback(status));
+      expect(retained.view.checked_at).toBe(payment.checked_at);
+      const worker = new PaymentAutomation(store, [route], () => now);
+      expect(await worker.runOnce()).toBe(false);
+      expect(await receipts.runOnce()).toBe(false);
+      expect(
+        (await pool.query("SELECT count(*) n FROM servinexa_payment_receipts"))
+          .rows[0].n,
+      ).toBe("0");
+      await pool.query("UPDATE studio_applications SET document=$1", [
+        JSON.stringify(document),
+      ]);
+      if (inactive === "expired") route.view.expires_at = now + 1000;
+      if (inactive === "not-yet-active") now = route.approved_at;
+      await worker.runOnce();
+      expect(
+        (
+          await service.page(
+            { ...actor, session_expires_at: now + 1000 },
+            application,
+            connection,
+          )
+        ).items[0],
+      ).toMatchObject({
+        state: status === "TS" ? "paid" : "failed",
+        result_source: "unsigned_callback",
+      });
+      expect(
+        (await pool.query("SELECT count(*) n FROM servinexa_payment_receipts"))
+          .rows[0].n,
+      ).toBe(status === "TS" ? "1" : "0");
+      expect(provider.verify).not.toHaveBeenCalled();
+      expect(provider.lookupReference).not.toHaveBeenCalled();
+      expect(outbound).not.toHaveBeenCalled();
+    },
+  );
+  it("retains a terminal callback during an in-flight read across application suspension", async () => {
+    const pending = await service.create(
+      actor,
+      application,
+      connection,
+      input(),
+    );
+    vi.mocked(provider.verify).mockImplementationOnce(
+      async (_id, _input, _reference, authorize) => {
+        await authorize();
+        await pool.query("UPDATE studio_applications SET document=$1", [
+          JSON.stringify({
+            id: application,
+            tenant_id: "owned",
+            environment: "sandbox",
+            status: "archived",
+          }),
+        ]);
+        const lease = (
+          await pool.query(
+            "SELECT check_claim,check_until FROM servinexa_payments WHERE id=$1",
+            [pending.id],
+          )
+        ).rows[0];
+        expect(lease.check_claim).toEqual(expect.any(String));
+        await complete(callback("TS"));
+        expect(
+          (
+            await pool.query(
+              "SELECT check_claim,check_until FROM servinexa_payments WHERE id=$1",
+              [pending.id],
+            )
+          ).rows[0],
+        ).toEqual(lease);
+        return {
+          id: "synthetic-provider-id",
+          state: "pending",
+          checkout_url: null,
+        };
+      },
+    );
+    expect(
+      await service.verify(actor, application, connection, pending.id, {
+        request_id: id(),
+        confirmProviderCalls: true,
+      }),
+    ).toMatchObject({ state: "pending" });
+    expect(
+      (await pool.query("SELECT count(*) n FROM servinexa_payment_receipts"))
+        .rows[0].n,
+    ).toBe("0");
+    await pool.query("UPDATE studio_applications SET document=$1", [
+      JSON.stringify({
+        id: application,
+        tenant_id: "owned",
+        environment: "sandbox",
+        status: "active",
+      }),
+    ]);
+    now += 301;
+    await new PaymentAutomation(store, [route], () => now).runOnce();
+    expect((await page()).state).toBe("paid");
+    expect(provider.verify).toHaveBeenCalledOnce();
+    expect(
+      (await pool.query("SELECT count(*) n FROM servinexa_payment_receipts"))
+        .rows[0].n,
+    ).toBe("1");
+  });
   it("defers a cached terminal callback if authority changes during a recovery read", async () => {
     vi.mocked(provider.create).mockRejectedValueOnce(
       new Error("Synthetic lost create response"),

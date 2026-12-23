@@ -296,9 +296,13 @@ the native UAT payment directly. A callback arriving before the creation reply i
 retained in the bounded encrypted inbox and consumed when that reply establishes
 the matching transaction ID, without a discovery GET.
 Unsigned callback outcomes expose their provenance separately from authenticated
-provider verification; Studio labels their timestamp as callback receipt rather
-than independent verification. Pending callbacks preserve any in-flight status
+provider verification; Studio labels their timestamp as callback-result recording
+rather than independent verification. Pending callbacks preserve any in-flight status
 read and can resume bounded recovery after polling pauses.
+Known complete callbacks are also retained, encrypted and acknowledged while the
+application is inactive or its approval window is closed. Completion and owner
+receipt creation wait until the same scoped authority is active again; MAKUTA
+need not retry the callback or change its system.
 A confirmed explicit verification may independently verify an unsigned paid
 outcome without resending creation or queuing another receipt. A matching paid
 read upgrades provenance; a conflicting pending/failed read preserves the paid
