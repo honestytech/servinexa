@@ -94,7 +94,7 @@ async function add(amount = "90071992547409.93") {
     { target: { value: "+15555550123" } },
   );
   fireEvent.change(screen.getByLabelText("Payment reason"), {
-    target: { value: "Synthetic authorized test" },
+    target: { value: "SyntheticAuthorizedTest" },
   });
 }
 const review = () =>
@@ -114,6 +114,44 @@ function deferred<T>() {
 }
 
 describe("customer UAT payments", () => {
+  it("rejects special characters in native reasons without changing authored text or making a call", async () => {
+    const { client, request } = fixture();
+    render(<Payments client={client} appId="test-app" admin active />);
+    await add("1.23");
+    const reason = screen.getByLabelText("Payment reason");
+    for (const value of ["Rent payment", "Rent-1", "Rent_1", "Renté1"]) {
+      fireEvent.change(reason, { target: { value } });
+      review();
+      expect(reason).toHaveValue(value);
+      expect(reason).toHaveAttribute("aria-invalid", "true");
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(posts(request)).toHaveLength(0);
+    }
+    fireEvent.change(reason, { target: { value: "RentPayment2026" } });
+    review();
+    confirm();
+    await waitFor(() => expect(posts(request)).toHaveLength(1));
+    expect(posts(request)[0]![1]).toHaveProperty("reason", "RentPayment2026");
+  });
+
+  it("preserves merchant API reasons containing spaces and punctuation", async () => {
+    const { client, request } = fixture({
+      connections: [{ ...connection, mode: "merchant_api" }],
+    });
+    render(<Payments client={client} appId="test-app" admin active />);
+    await add("1.23");
+    fireEvent.change(screen.getByLabelText("Payment reason"), {
+      target: { value: "Rent payment: 2026-12" },
+    });
+    review();
+    confirm();
+    await waitFor(() => expect(posts(request)).toHaveLength(1));
+    expect(posts(request)[0]![1]).toHaveProperty(
+      "reason",
+      "Rent payment: 2026-12",
+    );
+  });
+
   it.each(["paid", "failed"] as const)(
     "DEV test page displays callback receipt before the independently verified %s result without resending",
     async (state) => {
@@ -466,6 +504,7 @@ describe("customer UAT payments", () => {
         ),
         operator: makutaCaseOperator(caseId),
         account_number: "+15555550123",
+        reason: expect.stringMatching(/^MAKUTADEV[A-Za-z0-9]+$/),
         email: "manual@example.test",
         amount_minor: "1250",
         currency: "USD",
@@ -852,7 +891,7 @@ describe("customer UAT payments", () => {
         screen.getByLabelText("Amount (decimal, no grouping)"),
       ).toHaveValue("100");
       expect(screen.getByLabelText("Payment reason")).toHaveValue(
-        "Synthetic authorized test",
+        "SyntheticAuthorizedTest",
       );
       expect(screen.queryByRole("dialog")).toBeNull();
       expect(posts(request)).toHaveLength(1);
@@ -1276,7 +1315,7 @@ describe("customer UAT payments", () => {
         { target: { value: "+15555550123" } },
       );
       fireEvent.change(screen.getByLabelText("Payment reason"), {
-        target: { value: "Synthetic authorized test" },
+        target: { value: "SyntheticAuthorizedTest" },
       });
       review();
       await act(async () => {
@@ -1812,7 +1851,7 @@ describe("customer UAT payments", () => {
         ["Business reference", "Expiry-test"],
         ["Amount (decimal, no grouping)", "1.23"],
         ["Test phone number (not a card number / PAN or PIN)", "+15555550123"],
-        ["Payment reason", "Authorized expiry test"],
+        ["Payment reason", "AuthorizedExpiryTest"],
       ])
         fireEvent.change(screen.getByLabelText(label!), { target: { value } });
       review();
@@ -2031,7 +2070,7 @@ describe("customer UAT payments", () => {
       minor_unit_exponent: 2,
       operator: "TEST_MOBILE",
       account_number: "+15555550123",
-      reason: "Synthetic authorized test",
+      reason: "SyntheticAuthorizedTest",
       confirmProviderCalls: true,
     });
     await screen.findByText("Unknown — awaiting automatic confirmation");
@@ -2417,7 +2456,7 @@ describe("customer UAT payments", () => {
       payment.business_reference,
     );
     expect(screen.getByLabelText("Payment reason")).toHaveValue(
-      "Synthetic authorized test",
+      "SyntheticAuthorizedTest",
     );
     expect(screen.getByLabelText("Business reference")).toBeEnabled();
     expect(activity).toHaveBeenLastCalledWith(true);
@@ -3057,6 +3096,7 @@ describe("customer UAT payments", () => {
 
   it.each([
     [422, "PAYMENT_INPUT_INVALID", /Correct the test inputs/],
+    [422, "PAYMENT_REASON_INVALID", /MAKUTA payment reasons must contain only/],
     [429, "PAYMENT_TEST_LIMIT", /retained-payment cap does not reset/],
     [403, "PAYMENT_ROUTE_EXPIRED", /ask the workspace operator to renew/],
     [403, "PAYMENT_ROUTE_NOT_ACTIVE", /not active yet/],
@@ -3261,7 +3301,7 @@ describe("customer UAT payments", () => {
       { target: { value: "+15555550123" } },
     );
     fireEvent.change(screen.getByLabelText("Payment reason"), {
-      target: { value: "New authorized retry test" },
+      target: { value: "NewAuthorizedRetryTest" },
     });
     review();
     expect(posts(request)).toHaveLength(0);
@@ -3273,7 +3313,7 @@ describe("customer UAT payments", () => {
       business_reference: payment.business_reference,
       amount_minor: payment.amount_minor,
       account_number: "+15555550123",
-      reason: "New authorized retry test",
+      reason: "NewAuthorizedRetryTest",
       confirmProviderCalls: true,
     });
     expect(
@@ -3356,7 +3396,7 @@ describe("customer UAT payments", () => {
       { target: { value: "+15555550123" } },
     );
     fireEvent.change(screen.getByLabelText("Payment reason"), {
-      target: { value: "Synthetic approved retry" },
+      target: { value: "SyntheticApprovedRetry" },
     });
     review();
     confirm();

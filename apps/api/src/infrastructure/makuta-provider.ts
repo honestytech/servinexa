@@ -6,7 +6,11 @@ import {
   sign,
   type KeyObject,
 } from "node:crypto";
-import type { CreatePayment, PaymentAmount } from "@servinexa/contracts";
+import {
+  isMakutaPaymentReason,
+  type CreatePayment,
+  type PaymentAmount,
+} from "@servinexa/contracts";
 import {
   PaymentNotDispatched,
   paymentDecimal,
@@ -190,6 +194,8 @@ export class MakutaProvider implements PaymentProvider {
   }
 
   prepare(input: CreatePayment, reference: string): PreparedPayment {
+    if (!isMakutaPaymentReason(input?.reason))
+      throw new ControlRejected(422, "PAYMENT_REASON_INVALID");
     if (input?.operator === "DRC_VISA_CNP" && !input.email)
       throw new ControlRejected(422, "PAYMENT_INPUT_INVALID");
     try {

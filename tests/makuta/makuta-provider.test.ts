@@ -84,7 +84,7 @@ const input: CreatePayment = {
   business_reference: "order-1",
   operator: "DRC_MPESA",
   account_number: "243800000001",
-  reason: "Synthetic payment",
+  reason: "SyntheticPayment",
   amount_minor: "999999999999999999",
   currency: "USD",
   minor_unit_exponent: 2,
@@ -150,6 +150,37 @@ function fixture(
 }
 
 describe("native MAKUTA adapter", () => {
+  it.each([
+    "",
+    "Rent payment",
+    "Rent-1",
+    "Rent_1",
+    "Rent:1",
+    "Renté1",
+    "Rent1\n",
+    "a".repeat(161),
+  ])(
+    "rejects a non-alphanumeric reason before any provider call: %j",
+    (reason) => {
+      const { provider, calls } = fixture();
+      expect(() => provider.prepare({ ...input, reason }, reference)).toThrow(
+        expect.objectContaining({
+          status: 422,
+          code: "PAYMENT_REASON_INVALID",
+        }),
+      );
+      expect(calls).toHaveLength(0);
+    },
+  );
+  it.each(["RentPayment2026", "a".repeat(160)])(
+    "preserves a valid alphanumeric reason unchanged",
+    (reason) => {
+      const { provider, calls } = fixture();
+      const prepared = provider.prepare({ ...input, reason }, reference);
+      expect(JSON.parse(prepared.body.toString()).reason).toBe(reason);
+      expect(calls).toHaveLength(0);
+    },
+  );
   it("preserves received HTTP metadata when the body stalls past the provider deadline without resending", async () => {
     vi.useFakeTimers();
     try {
