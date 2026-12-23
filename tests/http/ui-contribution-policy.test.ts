@@ -29,6 +29,7 @@ function fixture(
     truncated?: "base" | "head";
     baseTree?: GitTreeEntry[];
     headTree?: GitTreeEntry[];
+    baseRef?: string;
   } = {},
 ) {
   const mutations: { path: string; method: string; body: unknown }[] = [];
@@ -69,6 +70,7 @@ function fixture(
     return {
       ...pr,
       user: { login: options.author ?? "designer" },
+      base: { ...pr.base, ref: options.baseRef ?? "main" },
       head: {
         sha: options.changedHead && prReads > 1 ? "d".repeat(40) : head,
         repo: { full_name: options.headRepository ?? "designer/private-fork" },
@@ -271,11 +273,22 @@ describe("UI-only contribution policy", () => {
     expect(scopeViolations(files, after)).toEqual(["scripts/deploy.ts", css]);
   });
 
-  it("does not mutate a manually audited PR targeting another branch", async () => {
-    const request = async <T>(_path: string, method = "GET"): Promise<T> => {
-      expect(method).toBe("GET");
-      return { ...pr, base: { ...pr.base, ref: "preview" } } as T;
-    };
-    expect(await enforceUiScope(123, request)).toBe(true);
-  });
+  it.each([
+    [css, true],
+    ["apps/api/src/app.ts", false],
+  ])(
+    "audits non-main PRs without overwriting the required main status (%s)",
+    async (filename, allowed) => {
+      const { request, mutations } = fixture({ filename, baseRef: "preview" });
+      expect(await enforceUiScope(123, request)).toBe(allowed);
+      expect(mutations.some((call) => call.method === "PATCH")).toBe(!allowed);
+      expect(
+        mutations.filter((call) => call.path.includes("/statuses/")).at(-1)
+          ?.body,
+      ).toMatchObject({
+        context: `UI-only contribution scope (base ${pr.base.sha})`,
+        state: allowed ? "success" : "failure",
+      });
+    },
+  );
 });

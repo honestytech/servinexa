@@ -10,8 +10,10 @@ documents record historical scope, not today's deployment status.
 Only content at the head of a protected origin branch is exempt from the UI-only
 contribution policy: native rules allow only GitHub user `cmbuyamba` to create or
 update those branches. PR authors and workflow event actors do not grant an
-exception. Identical commit SHAs receive identical scope decisions even when
-copied into another PR; copying owner-controlled content does not authorize edits.
+exception. Identical commit SHAs receive identical scope decisions against the
+same base; copying owner-controlled content does not authorize edits.
+Non-main audits use separate base-SHA status contexts, never the required main
+context, so a different comparison base cannot supply a passing main status.
 All other contributors, administrators and bots may change all Studio and Admin
 UI components, pages, styling and UI interactions, but never backend or
 infrastructure. Preserve business rules, API contracts, authorization, payment
@@ -54,7 +56,7 @@ and private environment access throughout UI source. Designer PRs cannot modify
 the checker, API client, contracts or frontend auth/data libraries to bypass this
 separation. Server authorization remains mandatory regardless of UI state.
 
-Out-of-scope fork PRs targeting `main` are automatically closed; origin PRs are
+Out-of-scope fork PRs are automatically closed; origin PRs are
 never automatically closed if provenance cannot be verified. An unverifiable scope
 fails closed. Allowed UI PRs still require normal CI and `cmbuyamba` approval.
 The guard runs trusted `main` code and compares immutable merge-base/head Git

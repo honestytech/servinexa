@@ -126,11 +126,15 @@ export async function enforceUiScope(
   const prefix = `repos/${repository}`;
   const prPath = `${prefix}/pulls/${number}`;
   const pr = await request<PullRequest>(prPath);
-  if (pr.base.ref !== "main") return true;
   if (!/^[a-f0-9]{40}$/.test(pr.head.sha)) throw new Error("Invalid PR head");
+  if (!/^[a-f0-9]{40}$/.test(pr.base.sha)) throw new Error("Invalid PR base");
+  const context =
+    pr.base.ref === "main"
+      ? policyContext
+      : `${policyContext} (base ${pr.base.sha})`;
   const statusPath = `${prefix}/statuses/${pr.head.sha}`;
   const status = (state: string, description: string) =>
-    request(statusPath, "POST", { state, context: policyContext, description });
+    request(statusPath, "POST", { state, context, description });
   await status("pending", "Checking the owner exception and UI-only scope");
   try {
     const originHeads = await request<
