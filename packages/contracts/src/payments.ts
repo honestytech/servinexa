@@ -18,6 +18,11 @@ export interface CreatePayment extends PaymentAmount {
   email?: string;
   confirmProviderCalls: true;
 }
+export function isMakutaPaymentReason(value: unknown): value is string {
+  return (
+    typeof value === "string" && /^[A-Za-z0-9]{1,160}$(?![\s\S])/.test(value)
+  );
+}
 export function isPaymentPhoneNumber(value: unknown): value is string {
   if (
     typeof value !== "string" ||
