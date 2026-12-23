@@ -17,6 +17,8 @@ import type { CommerceGatewayRequest } from "../../apps/api/src/application/comm
 import type { CommerceCheckoutAuthority } from "../../apps/api/src/infrastructure/commerce-checkouts.js";
 import type { MetaStockAuthority } from "../../apps/api/src/infrastructure/meta-stock.js";
 import type { MetaStockPort } from "../../apps/api/src/application/meta-stock.js";
+import type { MetaCommerceSettingsAuthority } from "../../apps/api/src/infrastructure/meta-commerce-settings.js";
+import type { MetaCommerceSettingsPort } from "../../apps/api/src/application/meta-commerce-settings.js";
 import {
   checkoutSnapshotFixture,
   commerceGatewayFixture,
@@ -522,6 +524,491 @@ describe("owned Meta commerce ingress, outbox and customer reads", () => {
     rows = await state();
     expect(rows[0]).toMatchObject({ state: "failed", attempts: 3 });
     expect(sender).toHaveBeenCalledOnce();
+  });
+  function settingsFixture(database = pool, write = true) {
+    item.commerce!.manage_settings = write;
+    const port: MetaCommerceSettingsPort = {
+      read: vi.fn(async () => ({ is_cart_enabled: true, is_catalog_visible: true })),
+      update: vi.fn(async () => "accepted" as const),
+    };
+    const revalidate = vi.fn(async () => {});
+    const authority: MetaCommerceSettingsAuthority = {
+      run: async (scope, work, validate) => {
+        expect(scope).toEqual([item.tenant_id, item.application_id, item.provider_connection_id]);
+        const guarded = async <T>(action: () => Promise<T>) => {
+          const client = await database.connect();
+          try {
+            await client.query("BEGIN");
+            await validate({ transaction: client });
+            const result = await action();
+            await client.query("COMMIT");
+            return result;
+          } catch (error) {
+            await client.query("ROLLBACK");
+            throw error;
+          } finally { client.release(); }
+        };
+        return work(item.phone_number_id, {
+          read: () => guarded(() => port.read()),
+          update: input => guarded(() => port.update(input)),
+        });
+      },
+    };
+    const restart = () => {
+      service = new MetaCommerce(database, { schema_version: 1, connections: [item] }, key,
+        revalidate, clock, undefined, undefined, undefined, authority);
+    };
+    restart();
+    const context = () => ({ phone_number_id: item.phone_number_id, provider_revision: item.provider_revision });
+    const input = (expected_revision = 1) => ({
+      request_id: id(), expected_revision, context: context(), is_cart_enabled: false, confirmProviderCalls: true,
+    });
+    const read = (identity = actor(), body: unknown = { confirmProviderCalls: true }) =>
+      service.settings(identity, item.application_id, item.provider_connection_id, body, true);
+    const execute = (body: unknown, identity = actor()) =>
+      service.settings(identity, item.application_id, item.provider_connection_id, body);
+    const local = (identity = actor()) => service.status(identity, item.application_id, item.provider_connection_id);
+    const history = (query: Record<string, unknown> = {}, identity = actor()) =>
+      service.settingsHistory(identity, item.application_id, item.provider_connection_id, query);
+    const observations = (query: Record<string, unknown> = {}, identity = actor()) =>
+      service.settingsObservations(identity, item.application_id, item.provider_connection_id, query);
+    return { port, revalidate, restart, input, read, execute, local, context, history, observations };
+  }
+  it("persists scoped commerce settings observations and one-use intent before Meta, with local-only reopen and replay", async () => {
+    const f = settingsFixture();
+    expect(await f.local()).toMatchObject({ settings_configured: true, settings_write_configured: true });
+    expect((await f.local()).settings).toBeUndefined();
+    expect(f.port.read).not.toHaveBeenCalled();
+    const observed = await f.read();
+    expect(observed).toEqual({ context: f.context(), revision: 1, observed: { is_cart_enabled: true, is_catalog_visible: true },
+      observed_at: clock(), observed_revision: 1, read_required: false });
+    const input = f.input(observed.revision);
+    vi.mocked(f.port.update).mockImplementationOnce(async () => {
+      const rows = (await pool.query("SELECT payload FROM servinexa_meta_settings_heads WHERE connection_id=$1",
+        [item.provider_connection_id])).rows;
+      expect(rows).toHaveLength(1);
+      expect(rows[0].payload).not.toContain("is_cart_enabled");
+      expect((await pool.query("SELECT state,actor_id FROM servinexa_meta_settings_operations WHERE connection_id=$1",
+        [item.provider_connection_id])).rows).toEqual([{ state: "unknown", actor_id: actor().actor_id }]);
+      return "accepted";
+    });
+    expect(await f.execute(input)).toMatchObject({ revision: 3, read_required: true,
+      update: { operation_id: input.request_id, state: "accepted", is_cart_enabled: false } });
+    f.restart();
+    expect((await f.local()).settings).toMatchObject({ revision: 3, update: { state: "accepted" } });
+    expect(await f.execute(input)).toMatchObject({ revision: 3, update: { state: "accepted" } });
+    expect(f.port.read).toHaveBeenCalledOnce();
+    expect(f.port.update).toHaveBeenCalledOnce();
+    await expect(f.execute(f.input(3))).rejects.toMatchObject({ code: "META_SETTINGS_READ_REQUIRED" });
+    const next = await f.read();
+    expect(next.read_required).toBe(false);
+    expect(await f.execute(f.input(next.revision))).toMatchObject({ update: { state: "accepted" } });
+    await expect(f.execute(input)).rejects.toMatchObject({ code: "META_SETTINGS_OPERATION_SUPERSEDED" });
+    expect(f.port.update).toHaveBeenCalledTimes(2);
+    await expect(pool.query("UPDATE servinexa_meta_settings_operations SET state='unknown' WHERE connection_id=$1",
+      [item.provider_connection_id])).rejects.toThrow("Meta settings operation is immutable");
+    await expect(pool.query("DELETE FROM servinexa_meta_settings_operations WHERE connection_id=$1",
+      [item.provider_connection_id])).rejects.toThrow();
+  });
+  it.each(["unknown", "throw"] as const)("retains %s settings write fences across matching reads, replay and restart", async outcome => {
+    const f = settingsFixture();
+    await f.read();
+    const input = f.input();
+    if (outcome === "throw") vi.mocked(f.port.update).mockRejectedValue(new Error("synthetic secret provider payload"));
+    else vi.mocked(f.port.update).mockResolvedValue("unknown");
+    const view = await f.execute(input);
+    expect(view).toMatchObject({ revision: 2, read_required: true, update: { state: "unknown" } });
+    expect(JSON.stringify(view)).not.toContain("synthetic secret");
+    vi.mocked(f.port.read).mockResolvedValue({ is_cart_enabled: false, is_catalog_visible: true });
+    expect(await f.read()).toMatchObject({ revision: 3, observed: { is_cart_enabled: false }, update: { state: "unknown" } });
+    f.restart();
+    expect((await f.local()).settings).toMatchObject({ revision: 3, update: { state: "unknown" } });
+    expect(await f.execute(input)).toMatchObject({ update: { state: "unknown" } });
+    await expect(f.execute(f.input(3))).rejects.toMatchObject({ code: "META_SETTINGS_OUTCOME_UNKNOWN" });
+    expect(f.port.update).toHaveBeenCalledOnce();
+  });
+  it("keeps an accepted provider write unknown when durable settings settlement rolls back", async () => {
+    const f = settingsFixture();
+    await f.read();
+    const input = f.input();
+    await pool.query(`CREATE FUNCTION owned_meta_settings_reject() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+      IF NEW.connection_id='${item.provider_connection_id}' AND NEW.revision>2 THEN RAISE EXCEPTION 'owned settings save failure'; END IF; RETURN NEW; END $$`);
+    await pool.query("CREATE TRIGGER owned_meta_settings_reject BEFORE UPDATE ON servinexa_meta_settings_heads FOR EACH ROW EXECUTE FUNCTION owned_meta_settings_reject()");
+    try { await expect(f.execute(input)).rejects.toThrow("owned settings save failure"); }
+    finally { await pool.query("DROP TRIGGER owned_meta_settings_reject ON servinexa_meta_settings_heads; DROP FUNCTION owned_meta_settings_reject()"); }
+    f.restart();
+    expect((await f.local()).settings).toMatchObject({ revision: 2, update: { state: "unknown" } });
+    expect(await f.execute(input)).toMatchObject({ update: { state: "unknown" } });
+    expect(f.port.update).toHaveBeenCalledOnce();
+  });
+  it("enforces commerce settings role, tenant, app, connection, confirmation, revision and operation identity boundaries", async () => {
+    const f = settingsFixture();
+    for (const role of ["viewer", "editor", "operator"] as const) {
+      await expect(f.read({ ...actor(), role })).rejects.toMatchObject({ status: 403 });
+      await expect(f.execute(f.input(), { ...actor(), role })).rejects.toMatchObject({ status: 403 });
+    }
+    await expect(f.local({ ...actor(), tenant_id: "another-tenant" })).rejects.toMatchObject({ status: 404 });
+    await expect(f.read({ ...actor(), tenant_id: "another-tenant" })).rejects.toMatchObject({ status: 404 });
+    await expect(service.settings(actor(), id(), item.provider_connection_id, { confirmProviderCalls: true }, true))
+      .rejects.toMatchObject({ status: 404 });
+    await expect(service.settings(actor(), item.application_id, id(), { confirmProviderCalls: true }, true))
+      .rejects.toMatchObject({ status: 404 });
+    for (const body of [null, {}, { confirmProviderCalls: false }, { confirmProviderCalls: true, phone_number_id: item.phone_number_id }])
+      await expect(f.read(actor(), body)).rejects.toMatchObject({ status: 422 });
+    for (const body of [{ ...f.input(), confirmProviderCalls: false }, { ...f.input(), tenant_id: item.tenant_id },
+      { ...f.input(), is_cart_enabled: "false" }, { ...f.input(), expected_revision: -1 }, { ...f.input(), request_id: "bad" }])
+      await expect(f.execute(body)).rejects.toMatchObject({ status: 422 });
+    expect(f.port.read).not.toHaveBeenCalled();
+    expect(f.port.update).not.toHaveBeenCalled();
+    await expect(f.execute(f.input(0))).rejects.toMatchObject({ code: "META_SETTINGS_READ_REQUIRED" });
+    await f.read();
+    await expect(f.execute(f.input(0))).rejects.toMatchObject({ code: "META_SETTINGS_REVISION_CONFLICT" });
+    const input = f.input();
+    const other = f.input();
+    const results = await Promise.allSettled([f.execute(input), f.execute(other)]);
+    expect(results.filter(result => result.status === "fulfilled")).toHaveLength(1);
+    expect(f.port.update).toHaveBeenCalledOnce();
+    const winner = results[0]!.status === "fulfilled" ? input : other;
+    await expect(f.execute({ ...winner, is_catalog_visible: false })).rejects.toMatchObject({ code: "META_SETTINGS_OPERATION_CONFLICT" });
+    expect((await f.local({ ...actor(), role: "viewer" })).settings?.update?.state).toBe("accepted");
+  });
+  it("keeps commerce settings writes opt-in, revalidates current provider assets, and rejects malformed reads without durable changes", async () => {
+    const f = settingsFixture(pool, false);
+    expect(await f.local()).toMatchObject({ settings_configured: true, settings_write_configured: false });
+    await f.read();
+    await expect(f.execute(f.input())).rejects.toMatchObject({ code: "META_SETTINGS_DISABLED" });
+    expect(f.port.update).not.toHaveBeenCalled();
+    vi.mocked(f.port.read).mockResolvedValue({ is_cart_enabled: true } as Awaited<ReturnType<MetaCommerceSettingsPort["read"]>>);
+    await expect(f.read()).rejects.toMatchObject({ code: "META_SETTINGS_PROVIDER_REJECTED" });
+    expect((await f.local()).settings?.revision).toBe(1);
+    await pool.query(`UPDATE servinexa_provider_connections SET document=jsonb_set(document,'{assets,phone_number_id}','"987654"')
+      WHERE tenant_id=$1 AND application_id=$2 AND id=$3`, [item.tenant_id, item.application_id, item.provider_connection_id]);
+    await expect(f.read()).rejects.toMatchObject({ code: "PROVIDER_RUNTIME_SCOPE_DENIED" });
+    expect(f.port.read).toHaveBeenCalledTimes(2);
+  });
+  it("rechecks current settings actor sessions and production provider revision before provider reads", async () => {
+    const f = settingsFixture();
+    for (const identity of [{ ...actor(), development: true }, { ...actor(), session_expires_at: clock() }])
+      await expect(f.read(identity)).rejects.toMatchObject({ code: "AUTH_REQUIRED" });
+    f.revalidate.mockRejectedValueOnce(new ControlRejected(403, "FORBIDDEN"));
+    await expect(f.read()).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await pool.query(`UPDATE servinexa_provider_connections SET document=jsonb_set(document,'{revision}','2')
+      WHERE tenant_id=$1 AND application_id=$2 AND id=$3`, [item.tenant_id, item.application_id, item.provider_connection_id]);
+    await expect(f.read()).rejects.toMatchObject({ code: "NOT_FOUND" });
+    expect(f.port.read).not.toHaveBeenCalled();
+    expect(f.port.update).not.toHaveBeenCalled();
+    expect((await f.local()).settings).toBeUndefined();
+  });
+  it("keeps settings unavailable without the additive schema and never contacts Meta", async () => {
+    const f = settingsFixture();
+    await pool.query("ALTER TABLE servinexa_meta_settings_metadata RENAME TO owned_meta_settings_hidden");
+    try {
+      expect(await f.local()).toMatchObject({ settings_configured: false, settings_write_configured: false });
+      await expect(f.read()).rejects.toMatchObject({ status: 503, code: "META_SETTINGS_DISABLED" });
+      await expect(f.execute(f.input())).rejects.toMatchObject({ status: 503, code: "META_SETTINGS_DISABLED" });
+      expect(f.port.read).not.toHaveBeenCalled();
+      expect(f.port.update).not.toHaveBeenCalled();
+    } finally {
+      await pool.query("ALTER TABLE owned_meta_settings_hidden RENAME TO servinexa_meta_settings_metadata");
+    }
+  });
+  it("does not let a stale concurrent settings read authorize a later write", async () => {
+    const f = settingsFixture();
+    await f.read();
+    let release!: () => void, entered!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const started = new Promise<void>(resolve => { entered = resolve; });
+    vi.mocked(f.port.read).mockImplementationOnce(async () => {
+      entered(); await gate;
+      return { is_cart_enabled: true, is_catalog_visible: true };
+    });
+    const stale = f.read();
+    await started;
+    const changed = await f.execute(f.input());
+    release();
+    await expect(stale).rejects.toMatchObject({ code: "META_SETTINGS_REVISION_CONFLICT" });
+    expect((await f.local()).settings).toMatchObject({ revision: changed.revision, read_required: true });
+  });
+  it("uses the actual phone settings envelope and retains a false-success write as unknown in PostgreSQL", async () => {
+    const f = settingsFixture();
+    const request = vi.fn(async (_policy: unknown, prepared: { method: string }) => ({
+      status: 200, headers: { "content-type": "application/json" },
+      payload: Buffer.from(JSON.stringify(prepared.method === "GET"
+        ? { data: [{ id: "987654", is_cart_enabled: true, is_catalog_visible: true }] }
+        : { success: false })),
+    }));
+    const graph = new MetaCatalogGraphClient({ graphVersion: item.graph_version,
+      graphAddresses: item.graph_addresses, approvalReference: "owned-phone-settings" }, { request });
+    vi.mocked(f.port.read).mockImplementation(() =>
+      graph.readCommerceSettings(item.waba_id, item.phone_number_id, "synthetic-server-token-123456"));
+    vi.mocked(f.port.update).mockImplementation(input =>
+      graph.updateCommerceSettings(item.waba_id, item.phone_number_id, input, "synthetic-server-token-123456"));
+    const read = await f.read(), input = f.input(read.revision);
+    expect(await f.execute(input)).toMatchObject({ update: { state: "unknown" } });
+    f.restart();
+    await f.execute(input);
+    expect(request).toHaveBeenCalledTimes(2);
+    expect((await f.local()).settings?.update?.state).toBe("unknown");
+  });
+  it.each([100, 200])("allows explicit recovery after a proven HTTP 400 settings rejection (%s), never an automatic redispatch", async code => {
+    const f = settingsFixture();
+    let posts = 0;
+    const request = vi.fn(async (_policy: unknown, prepared: { method: string }) => {
+      const post = prepared.method === "POST";
+      if (post) posts++;
+      const rejected = post && posts === 1;
+      return {
+        status: rejected ? 400 : 200, headers: { "content-type": "application/json" },
+        payload: Buffer.from(JSON.stringify(rejected
+          ? { error: { message: "Synthetic rejected settings update", type: "OAuthException", code } }
+          : post ? { success: true }
+          : { data: [{ id: "987654", is_cart_enabled: true, is_catalog_visible: true }] })),
+      };
+    });
+    const graph = new MetaCatalogGraphClient({ graphVersion: item.graph_version,
+      graphAddresses: item.graph_addresses, approvalReference: "owned-rejected-phone-settings" }, { request });
+    vi.mocked(f.port.read).mockImplementation(() =>
+      graph.readCommerceSettings(item.waba_id, item.phone_number_id, "synthetic-server-token-123456"));
+    vi.mocked(f.port.update).mockImplementation(input =>
+      graph.updateCommerceSettings(item.waba_id, item.phone_number_id, input, "synthetic-server-token-123456"));
+    await f.read();
+    const input = f.input(), first = await f.execute(input);
+    expect(first).toMatchObject({ revision: 3, read_required: true, update: { state: "not_sent" } });
+    f.restart();
+    expect((await f.local()).settings).toMatchObject({ update: { state: "not_sent" } });
+    expect(await f.execute(input)).toMatchObject({ update: { state: "not_sent" } });
+    expect(f.port.update).toHaveBeenCalledOnce();
+    expect(posts).toBe(1);
+    await expect(f.execute(f.input(first.revision))).rejects.toMatchObject({ code: "META_SETTINGS_READ_REQUIRED" });
+    const read = await f.read();
+    expect(await f.execute(f.input(read.revision))).toMatchObject({ update: { state: "accepted" } });
+    expect(f.port.update).toHaveBeenCalledTimes(2);
+    expect(posts).toBe(2);
+  });
+  it("retains local settings outcomes when protected commerce mappings are removed", async () => {
+    const f = settingsFixture();
+    await f.read();
+    vi.mocked(f.port.update).mockResolvedValue("unknown");
+    await f.execute(f.input());
+    service = new MetaCommerce(pool, { schema_version: 1, connections: [] }, key, async () => {}, clock);
+    expect(await f.local({ ...actor(), role: "viewer" })).toMatchObject({
+      settings_configured: false, settings_write_configured: false, settings: { update: { state: "unknown" } },
+    });
+    expect(f.port.read).toHaveBeenCalledOnce();
+    expect(f.port.update).toHaveBeenCalledOnce();
+  });
+  it("binds settings confirmations to the phone even when reassignment creates the same per-phone revision", async () => {
+    const f = settingsFixture();
+    const first = await f.read(), old = f.input(first.revision);
+    item.phone_number_id = "987654321";
+    item.provider_revision++;
+    await pool.query(`UPDATE servinexa_provider_connections SET document=jsonb_set(
+      jsonb_set(document,'{assets,phone_number_id}',to_jsonb($4::text)),'{revision}',to_jsonb($5::integer))
+      WHERE tenant_id=$1 AND application_id=$2 AND id=$3`,
+    [item.tenant_id, item.application_id, item.provider_connection_id, item.phone_number_id, item.provider_revision]);
+    f.restart();
+    const current = await f.read();
+    expect(current.revision).toBe(first.revision);
+    expect(current.context).toEqual(f.context());
+    await expect(f.execute(old)).rejects.toMatchObject({ code: "META_SETTINGS_CONTEXT_CONFLICT" });
+    await expect(f.execute({ ...old, context: { ...current.context, phone_number_id: old.context.phone_number_id } }))
+      .rejects.toMatchObject({ code: "META_SETTINGS_CONTEXT_CONFLICT" });
+    expect(f.port.update).not.toHaveBeenCalled();
+    await f.execute(f.input(current.revision));
+    expect(f.port.update).toHaveBeenCalledExactlyOnceWith({ is_cart_enabled: false });
+  });
+  it("requires a fresh current-config observation instead of relabeling an old settings read", async () => {
+    const f = settingsFixture();
+    const first = await f.read(), old = f.input(first.revision);
+    item.provider_revision++;
+    await pool.query(`UPDATE servinexa_provider_connections SET document=jsonb_set(document,'{revision}',to_jsonb($4::integer))
+      WHERE tenant_id=$1 AND application_id=$2 AND id=$3`,
+    [item.tenant_id, item.application_id, item.provider_connection_id, item.provider_revision]);
+    f.restart();
+    const local = await f.local();
+    expect(local.settings_context).toEqual(f.context());
+    expect(local.settings?.context).toEqual(old.context);
+    expect(local.settings?.observed).toBeUndefined();
+    expect(local.settings?.read_required).toBe(true);
+    await expect(f.execute(old)).rejects.toMatchObject({ code: "META_SETTINGS_CONTEXT_CONFLICT" });
+    await expect(f.execute(f.input(first.revision))).rejects.toMatchObject({ code: "META_SETTINGS_READ_REQUIRED" });
+    expect(f.port.update).not.toHaveBeenCalled();
+    const current = await f.read();
+    await f.execute(f.input(current.revision));
+    expect(f.port.update).toHaveBeenCalledExactlyOnceWith({ is_cart_enabled: false });
+  });
+  it("retains settings unknown fences across provider configuration refresh and a matching current read", async () => {
+    const f = settingsFixture();
+    await f.read();
+    vi.mocked(f.port.update).mockResolvedValue("unknown");
+    const command = f.input();
+    await f.execute(command);
+    item.provider_revision++;
+    await pool.query(`UPDATE servinexa_provider_connections SET document=jsonb_set(document,'{revision}',to_jsonb($4::integer))
+      WHERE tenant_id=$1 AND application_id=$2 AND id=$3`,
+    [item.tenant_id, item.application_id, item.provider_connection_id, item.provider_revision]);
+    f.restart();
+    vi.mocked(f.port.read).mockResolvedValue({ is_cart_enabled: false, is_catalog_visible: true });
+    const current = await f.read();
+    expect(current.context).toEqual(f.context());
+    await expect(f.execute(f.input(current.revision))).rejects.toMatchObject({ code: "META_SETTINGS_OUTCOME_UNKNOWN" });
+    expect(f.port.update).toHaveBeenCalledOnce();
+    expect((await f.history()).items[0]).toMatchObject({ provider_revision: command.context.provider_revision,
+      command, state: "unknown" });
+  });
+  it("persists immutable encrypted per-operation settings commands and exposes scoped history across phones", async () => {
+    const f = settingsFixture();
+    let view = await f.read();
+    const first = f.input(view.revision);
+    await f.execute(first);
+    view = await f.read();
+    const second = { request_id: id(), expected_revision: view.revision, context: f.context(),
+      is_catalog_visible: false, confirmProviderCalls: true };
+    await f.execute(second);
+    expect(f.port.update).toHaveBeenNthCalledWith(1, { is_cart_enabled: false });
+    expect(f.port.update).toHaveBeenNthCalledWith(2, { is_catalog_visible: false });
+    const oldPhone = item.phone_number_id;
+    item.phone_number_id = "987654321";
+    item.provider_revision++;
+    await pool.query(`UPDATE servinexa_provider_connections SET document=jsonb_set(
+      jsonb_set(document,'{assets,phone_number_id}',to_jsonb($4::text)),'{revision}',to_jsonb($5::integer))
+      WHERE tenant_id=$1 AND application_id=$2 AND id=$3`,
+    [item.tenant_id, item.application_id, item.provider_connection_id, item.phone_number_id, item.provider_revision]);
+    f.restart();
+    expect((await f.local()).settings).toBeUndefined();
+    const page = await f.history({}, { ...actor(), role: "viewer" });
+    expect(page.total).toBe(2);
+    expect(page.items.map(row => row.operation_id)).toEqual([first.request_id, second.request_id].sort().reverse());
+    expect(page.items.find(row => row.operation_id === first.request_id)).toMatchObject({
+      phone_number_id: oldPhone, provider_revision: first.context.provider_revision, command: first, actor_id: actor().actor_id,
+    });
+    expect(page.items.find(row => row.operation_id === second.request_id)?.command).toEqual(second);
+    expect((await f.history({ limit: "10", offset: "1", sort: "created_at", order: "asc" })).items).toHaveLength(1);
+    expect(await f.history({ limit: "10", offset: "100" })).toEqual({ items: [], total: 2 });
+    await expect(f.history({}, { ...actor(), tenant_id: "another-tenant" })).rejects.toMatchObject({ status: 404 });
+    for (const query of [{ limit: "1000" }, { offset: "-1" }, { order: "invalid" }, { sort: "actor_id" }, { phone_number_id: oldPhone }])
+      await expect(f.history(query)).rejects.toMatchObject({ status: 422 });
+    const audit = (await pool.query("SELECT payload FROM servinexa_meta_settings_commands WHERE connection_id=$1",
+      [item.provider_connection_id])).rows;
+    expect(audit).toHaveLength(2);
+    expect(audit.every(row => !row.payload.includes("is_cart_enabled") && !row.payload.includes(oldPhone))).toBe(true);
+    await expect(pool.query("UPDATE servinexa_meta_settings_commands SET payload='tampered' WHERE connection_id=$1",
+      [item.provider_connection_id])).rejects.toThrow();
+    await expect(pool.query("DELETE FROM servinexa_meta_settings_commands WHERE connection_id=$1",
+      [item.provider_connection_id])).rejects.toThrow();
+    await expect(pool.query(`INSERT INTO servinexa_meta_settings_commands VALUES($1,$2,$3,$4,$5)`,
+      [item.tenant_id, item.application_id, item.provider_connection_id, first.request_id, "x".repeat(32769)]))
+      .rejects.toMatchObject({ code: "23514" });
+    expect(f.port.read).toHaveBeenCalledTimes(2);
+    expect(f.port.update).toHaveBeenCalledTimes(2);
+  });
+  it("does not fabricate missing legacy settings commands or authorize empty patches", async () => {
+    const f = settingsFixture();
+    await f.read();
+    const empty = Object.fromEntries(Object.entries(f.input()).filter(([key]) => key !== "is_cart_enabled"));
+    await expect(f.execute(empty)).rejects.toMatchObject({ code: "META_SETTINGS_CONFIRMATION_REQUIRED" });
+    await pool.query(`INSERT INTO servinexa_meta_settings_operations
+      (tenant_id,application_id,connection_id,phone_number_id,operation_id,request_digest,state,actor_id,created_at)
+      VALUES($1,$2,$3,$4,$5,$6,'accepted',$7,$8)`,
+    [item.tenant_id, item.application_id, item.provider_connection_id, item.phone_number_id, id(), "a".repeat(64), actor().actor_id, clock()]);
+    expect((await f.history()).items[0]).toMatchObject({ provider_revision: null, command: null, state: "accepted" });
+    expect(f.port.update).not.toHaveBeenCalled();
+  });
+  it("paginates scoped settings history with bounded pages, accurate totals and stable timestamp ties", async () => {
+    const f = settingsFixture(), operations: string[] = [];
+    for (let index = 0; index < 11; index++) {
+      const read = await f.read(), command = f.input(read.revision);
+      operations.push(command.request_id);
+      await f.execute(command);
+    }
+    const first = await f.history({ limit: "10", offset: "0", sort: "created_at", order: "desc" });
+    const last = await f.history({ limit: "10", offset: "10", sort: "created_at", order: "desc" });
+    expect(first.total).toBe(11);
+    expect(last.total).toBe(11);
+    expect(first.items).toHaveLength(10);
+    expect(last.items).toHaveLength(1);
+    expect([...first.items, ...last.items].map(row => row.operation_id)).toEqual(operations.sort().reverse());
+    const ascending = await f.history({ limit: "25", sort: "created_at", order: "asc" });
+    expect(ascending.items.map(row => row.operation_id)).toEqual([...operations].sort());
+    expect((await f.local()).settings_history).toEqual({ items: [...first.items, ...last.items], total: 11 });
+    expect(f.port.read).toHaveBeenCalledTimes(11);
+    expect(f.port.update).toHaveBeenCalledTimes(11);
+  });
+  it("retains read-only settings observation heads across phones without relabeling or granting old-phone authority", async () => {
+    const f = settingsFixture();
+    const original = await f.read(), oldContext = f.context();
+    const oldIntent = f.input(original.revision);
+    item.phone_number_id = "987654321";
+    item.provider_revision++;
+    await pool.query(`UPDATE servinexa_provider_connections SET document=jsonb_set(
+      jsonb_set(document,'{assets,phone_number_id}',to_jsonb($4::text)),'{revision}',to_jsonb($5::integer))
+      WHERE tenant_id=$1 AND application_id=$2 AND id=$3`,
+    [item.tenant_id, item.application_id, item.provider_connection_id, item.phone_number_id, item.provider_revision]);
+    f.restart();
+    const reopened = await f.local();
+    expect(reopened.settings).toBeUndefined();
+    expect(reopened.settings_history).toEqual({ items: [], total: 0 });
+    expect(reopened.settings_observations).toEqual({ items: [{
+      phone_number_id: oldContext.phone_number_id, provider_revision: oldContext.provider_revision,
+      revision: 1, observed_revision: 1, observed: original.observed, observed_at: clock(), read_required: false, update: null,
+    }], total: 1 });
+    vi.mocked(f.port.read).mockResolvedValue({ is_cart_enabled: false, is_catalog_visible: false });
+    const current = await f.read();
+    expect(current.revision).toBe(original.revision);
+    const heads = await f.observations({ limit: "10", sort: "phone_number_id", order: "asc" }, { ...actor(), role: "viewer" });
+    expect(heads.total).toBe(2);
+    expect(heads.items.map(row => row.phone_number_id)).toEqual([oldContext.phone_number_id, item.phone_number_id].sort());
+    expect(heads.items.find(row => row.phone_number_id === oldContext.phone_number_id)?.observed).toEqual(original.observed);
+    expect(heads.items.find(row => row.phone_number_id === item.phone_number_id)).toMatchObject({
+      provider_revision: item.provider_revision, observed: { is_cart_enabled: false, is_catalog_visible: false },
+    });
+    expect((await f.observations({ limit: "10", offset: "1", order: "desc" })).items).toHaveLength(1);
+    expect(await f.observations({ limit: "10", offset: "100" })).toEqual({ items: [], total: 2 });
+    await expect(f.observations({}, { ...actor(), tenant_id: "another-tenant" })).rejects.toMatchObject({ status: 404 });
+    for (const query of [{ sort: "observed_at" }, { limit: "1000" }, { phone_number_id: oldContext.phone_number_id }])
+      await expect(f.observations(query)).rejects.toMatchObject({ status: 422 });
+    await expect(f.execute(oldIntent)).rejects.toMatchObject({ code: "META_SETTINGS_CONTEXT_CONFLICT" });
+    expect(f.port.read).toHaveBeenCalledTimes(2);
+    expect(f.port.update).not.toHaveBeenCalled();
+  });
+  it("keeps embedded observation order aligned with descending Studio pagination across more than ten phones", async () => {
+    const f = settingsFixture(), phones: string[] = [];
+    for (let index = 0; index < 11; index++) {
+      item.phone_number_id = String(100000000 + index);
+      item.provider_revision++;
+      phones.push(item.phone_number_id);
+      await pool.query(`UPDATE servinexa_provider_connections SET document=jsonb_set(
+        jsonb_set(document,'{assets,phone_number_id}',to_jsonb($4::text)),'{revision}',to_jsonb($5::integer))
+        WHERE tenant_id=$1 AND application_id=$2 AND id=$3`,
+      [item.tenant_id, item.application_id, item.provider_connection_id, item.phone_number_id, item.provider_revision]);
+      f.restart();
+      await f.read();
+    }
+    const embedded = (await f.local()).settings_observations!;
+    const next = await f.observations({ limit: "10", offset: "10", sort: "phone_number_id", order: "desc" });
+    const displayed = [...embedded.items.slice(0, 10), ...next.items].map(row => row.phone_number_id);
+    expect(embedded.total).toBe(11);
+    expect(next.total).toBe(11);
+    expect(displayed).toEqual([...phones].sort().reverse());
+    expect(new Set(displayed).size).toBe(11);
+    expect(f.port.read).toHaveBeenCalledTimes(11);
+    expect(f.port.update).not.toHaveBeenCalled();
+  });
+  it("reports unrecorded legacy observation context and read revision as unknown rather than inventing them", async () => {
+    const f = settingsFixture(), scope = [item.tenant_id, item.application_id, item.provider_connection_id, item.phone_number_id];
+    await pool.query(`INSERT INTO servinexa_meta_settings_heads
+      (tenant_id,application_id,connection_id,phone_number_id,revision,payload) VALUES($1,$2,$3,$4,7,$5)`,
+    [...scope, new MetaProtection(key).seal("meta.commerce.settings.v1:" + canonicalJson(scope), {
+      revision: 7, observed: { is_cart_enabled: true, is_catalog_visible: false }, observed_at: clock(), read_required: false,
+    })]);
+    expect((await f.observations()).items).toEqual([{
+      phone_number_id: item.phone_number_id, provider_revision: null, revision: 7, observed_revision: null,
+      observed: { is_cart_enabled: true, is_catalog_visible: false }, observed_at: clock(), read_required: false, update: null,
+    }]);
+    expect((await f.local()).settings?.observed).toBeUndefined();
+    await expect(f.execute(f.input(7))).rejects.toMatchObject({ code: "META_SETTINGS_READ_REQUIRED" });
+    expect(f.port.read).not.toHaveBeenCalled();
+    expect(f.port.update).not.toHaveBeenCalled();
   });
   async function stockFixture(database=pool) {
     item.commerce!.manage_availability=true;
@@ -1169,6 +1656,7 @@ describe("owned Meta commerce ingress, outbox and customer reads", () => {
   });
   it("commits carts using the real scoped pending-input authorization transaction without self-deadlock", async () => {
     item.commerce!.manage_availability=true;
+    item.commerce!.manage_settings=true;
     const binding = {
       id: item.binding_id,
       tenant_id: item.tenant_id,
@@ -1381,6 +1869,14 @@ describe("owned Meta commerce ingress, outbox and customer reads", () => {
       await new Promise(resolve=>setTimeout(resolve,20));return {state:"accepted"};
     });
     const observe=vi.spyOn(MetaCatalogGraphClient.prototype,"observeAvailability").mockResolvedValue("out of stock");
+    const settingsRead = vi.spyOn(MetaCatalogGraphClient.prototype, "readCommerceSettings").mockResolvedValue({
+      is_cart_enabled: true, is_catalog_visible: true,
+    });
+    const settingsUpdate = vi.spyOn(MetaCatalogGraphClient.prototype, "updateCommerceSettings").mockImplementation(async () => {
+      expect((await bounded.query("SELECT state FROM servinexa_meta_settings_operations WHERE connection_id=$1",
+        [item.provider_connection_id])).rows[0].state).toBe("unknown");
+      return "accepted";
+    });
     const list=vi.spyOn(MetaCatalogGraphClient.prototype,"listProducts").mockResolvedValue({products:[],hasMore:false});
     const gateway=vi.spyOn(CommerceGateway.prototype,"request").mockImplementation(async(request)=>{
       expect((await bounded.query("SELECT state FROM servinexa_commerce_operations WHERE operation_id=$1",[request.operation_id])).rows[0].state).toBe("unknown");
@@ -1400,7 +1896,40 @@ describe("owned Meta commerce ingress, outbox and customer reads", () => {
         (_tenant,_application,_connection,after,validate)=>limited.catalog(item,after,validate),
         {run:(_scope,work,validate)=>limited.commerceOperation(item,work,validate)},{
         run:(_scope,work,validate)=>limited.inventoryOperation(item,work,validate),
+      }, {
+        run: (_scope, work, validate) => limited.settingsOperation(item, work, validate),
       });
+      const readSettings = () => customer.settings(currentActor, item.application_id, item.provider_connection_id,
+        { confirmProviderCalls: true }, true);
+      let setting = await readSettings();
+      const settingInput = { request_id: id(), expected_revision: setting.revision,
+        context: setting.context, is_cart_enabled: false, confirmProviderCalls: true };
+      setting = await customer.settings(currentActor, item.application_id, item.provider_connection_id, settingInput);
+      expect(setting).toMatchObject({ update: { state: "accepted" } });
+      expect(settingsRead).toHaveBeenCalledOnce();
+      expect(settingsUpdate).toHaveBeenCalledOnce();
+      const denySettings = vi.spyOn(production, "executeApprovedPublication")
+        .mockRejectedValueOnce(new ControlRejected(403, "PRODUCTION_NOT_ALLOWED"));
+      try {
+        await expect(readSettings()).rejects.toMatchObject({ code: "PRODUCTION_NOT_ALLOWED" });
+        expect(settingsRead).toHaveBeenCalledOnce();
+      } finally { denySettings.mockRestore(); }
+      setting = await readSettings();
+      const denySettingsWrite = vi.spyOn(production, "executeApprovedPublication")
+        .mockRejectedValueOnce(new ControlRejected(403, "PRODUCTION_NOT_ALLOWED"));
+      try {
+        setting = await customer.settings(currentActor, item.application_id, item.provider_connection_id,
+          { ...settingInput, request_id: id(), expected_revision: setting.revision });
+        expect(setting).toMatchObject({ update: { state: "not_sent" } });
+        expect(settingsUpdate).toHaveBeenCalledOnce();
+      } finally { denySettingsWrite.mockRestore(); }
+      setting = await readSettings();
+      revalidate.mockImplementationOnce(async () => { validActor = false; });
+      await expect(customer.settings(currentActor, item.application_id, item.provider_connection_id,
+        { ...settingInput, request_id: id(), expected_revision: setting.revision }))
+        .rejects.toMatchObject({ code: "FORBIDDEN" });
+      expect(settingsUpdate).toHaveBeenCalledOnce();
+      validActor = true;
       const change=(product:string)=>customer.availability(actor(),item.application_id,item.provider_connection_id,product,{
         request_id:id(),expected_revision:0,retailer_id:"dress-red-M",expected_availability:"in stock",
         availability:"out of stock",confirmProviderCalls:true,
@@ -1454,6 +1983,7 @@ describe("owned Meta commerce ingress, outbox and customer reads", () => {
       expect(gateway).toHaveBeenCalledTimes(calls+1);
       expect(bounded.totalCount).toBeLessThanOrEqual(2);
     } finally {guardPool=pool;update.mockRestore();observe.mockRestore();list.mockRestore();gateway.mockRestore();
+      settingsRead.mockRestore(); settingsUpdate.mockRestore();
       vi.unstubAllEnvs();await closeBounded();}
   });
   it("retains scoped keyset-paginated history when commerce configuration is removed", async () => {
