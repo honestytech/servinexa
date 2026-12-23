@@ -1114,14 +1114,25 @@ export class PostgresPayments implements PaymentStore {
         (route.callback_driven ? undefined : record.automation?.candidate_id);
       const callback = this.replayableCallback(route, record);
       if (callback) {
-        await this.recordCallback(
-          client,
-          callback.txnId,
-          [route],
-          row.id,
-          undefined,
-          callback,
-        );
+        await client.query("SAVEPOINT terminal_callback_replay");
+        try {
+          await this.recordCallback(
+            client,
+            callback.txnId,
+            [route],
+            row.id,
+            undefined,
+            callback,
+          );
+          await client.query("RELEASE SAVEPOINT terminal_callback_replay");
+        } catch {
+          await client.query("ROLLBACK TO SAVEPOINT terminal_callback_replay");
+          await client.query("RELEASE SAVEPOINT terminal_callback_replay");
+          await client.query(
+            "UPDATE servinexa_payments SET auto_check_at=$4 WHERE tenant_id=$1 AND application_id=$2 AND id=$3",
+            [...this.keys(scope), row.id, this.clock() + 60],
+          );
+        }
         return null;
       }
       if (
@@ -1681,9 +1692,10 @@ export class PostgresPayments implements PaymentStore {
     if (added) events.push(result);
     if (
       result &&
+      added &&
       (!cached.callback ||
         cached.callback.status === "TP" ||
-        (added && Number(previous?.received_at) < now - 604800))
+        Number(previous?.received_at) < now - 604800)
     )
       cached.callback = result;
     const payload = { ...cached, events };

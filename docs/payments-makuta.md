@@ -346,10 +346,13 @@ explicitly associated; the old encrypted history remains non-applicable.
 A newly admitted distinct callback starts a fresh seven-day matching window when
 the previous window has expired; exact duplicates do not extend it. Earlier
 evidence remains encrypted within the same bounded history, but does not choose
-the active window's result or reverse an already-final payment.
+the active window's result, even if replayed after a fresh pending result, or
+reverse an already-final payment.
 Cached completion failures roll back only the outcome/receipt savepoint, preserving
 validated creation/association facts. Worker failures retain a bounded retry delay
 so one failing inbox entry cannot starve unrelated payment work.
+Resumed terminal payment replays use the same isolation and commit a 60-second
+retry deadline if atomic receipt enqueueing fails.
 A confirmed explicit verification may independently verify an unsigned paid
 outcome without resending creation or queuing another receipt. A matching paid
 read upgrades provenance; a conflicting pending/failed read preserves the paid

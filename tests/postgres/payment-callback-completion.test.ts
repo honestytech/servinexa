@@ -910,6 +910,44 @@ describe("callback-driven UAT payment completion and owner receipts", () => {
       expect(provider.lookupReference).not.toHaveBeenCalled();
     },
   );
+  it.each(["TS", "TF"] as const)(
+    "keeps a fresh pending window when an expired %s payload is replayed exactly",
+    async (status) => {
+      const expired = callback(status);
+      await complete(expired);
+      now += 604801;
+      route.view.expires_at = now + 3600;
+      const pending = {
+        ...callback("TP"),
+        message: "Fresh matching window pending",
+      };
+      await complete(pending);
+      await complete(expired);
+      const job = (
+        await pool.query("SELECT * FROM servinexa_payment_callback_jobs")
+      ).rows[0];
+      expect(
+        new PaymentProtection(key).open(
+          ["payments.callback.v2", provider.binding, job.id_hash],
+          job.payload,
+        ),
+      ).toMatchObject({ callback: pending, events: [expired, pending] });
+      expect(
+        await service.create(
+          { ...actor, session_expires_at: now + 3600 },
+          application,
+          connection,
+          input(),
+        ),
+      ).toMatchObject({ state: "pending", callback_received: true });
+      expect(
+        (await pool.query("SELECT count(*) n FROM servinexa_payment_receipts"))
+          .rows[0].n,
+      ).toBe("0");
+      expect(provider.verify).not.toHaveBeenCalled();
+      expect(provider.lookupReference).not.toHaveBeenCalled();
+    },
+  );
   it("gives a new distinct callback a fresh retention window without refreshing an expired exact duplicate", async () => {
     const expired = callback("TF");
     await complete(expired);
@@ -957,6 +995,89 @@ describe("callback-driven UAT payment completion and owner receipts", () => {
       result_source: "unsigned_callback",
     });
     expect(provider.verify).not.toHaveBeenCalled();
+    expect(provider.lookupReference).not.toHaveBeenCalled();
+  });
+  it("backs off a suspended terminal replay failure without blocking unrelated payments or losing atomic recovery", async () => {
+    const first = await service.create(actor, application, connection, input());
+    const setStatus = (status: string) =>
+      pool.query("UPDATE studio_applications SET document=$1", [
+        JSON.stringify({
+          id: application,
+          tenant_id: "owned",
+          environment: "sandbox",
+          status,
+        }),
+      ]);
+    await setStatus("archived");
+    await complete(callback("TS"));
+    expect(
+      (
+        await pool.query(
+          "SELECT completed_at FROM servinexa_payment_callback_jobs",
+        )
+      ).rows[0].completed_at,
+    ).not.toBeNull();
+    await setStatus("active");
+    vi.mocked(provider.create).mockResolvedValueOnce({
+      id: "unrelated-provider-id",
+      state: "pending",
+      checkout_url: null,
+    });
+    await service.create(actor, application, connection, input());
+    now += 301;
+    const failing = new PostgresPayments(
+      pool,
+      key,
+      () => now,
+      async () => {},
+      async () => {
+        throw new Error("Synthetic outbox unavailable");
+      },
+    );
+    const worker = new PaymentAutomation(failing, [route], () => now);
+    await expect(worker.runOnce()).resolves.toBe(false);
+    expect(
+      Number(
+        (
+          await pool.query(
+            "SELECT auto_check_at FROM servinexa_payments WHERE id=$1",
+            [first.id],
+          )
+        ).rows[0].auto_check_at,
+      ),
+    ).toBe(now + 60);
+    expect(
+      (await pool.query("SELECT count(*) n FROM servinexa_payment_receipts"))
+        .rows[0].n,
+    ).toBe("0");
+    vi.mocked(provider.verify).mockResolvedValue({
+      id: "unrelated-provider-id",
+      state: "pending",
+      checkout_url: null,
+    });
+    await worker.runOnce();
+    expect(provider.verify).toHaveBeenCalledOnce();
+    now += 61;
+    const recovered = new PaymentAutomation(store, [route], () => now);
+    await recovered.runOnce();
+    await recovered.runOnce();
+    expect(
+      (await service.page(actor, application, connection)).items.find(
+        (item) => item.id === first.id,
+      ),
+    ).toMatchObject({
+      state: "paid",
+      result_source: "unsigned_callback",
+    });
+    expect(
+      (await pool.query("SELECT count(*) n FROM servinexa_payment_receipts"))
+        .rows[0].n,
+    ).toBe("1");
+    expect(
+      vi
+        .mocked(provider.verify)
+        .mock.calls.every((args) => args[0] === "unrelated-provider-id"),
+    ).toBe(true);
     expect(provider.lookupReference).not.toHaveBeenCalled();
   });
   it("commits a failing inbox entry's retry delay and allows unrelated scheduled payments to progress", async () => {
