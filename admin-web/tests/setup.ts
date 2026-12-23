@@ -6,6 +6,7 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   window.localStorage.clear?.();
+  document.cookie = "signal-studio-language=; Path=/; Max-Age=0";
   document.cookie = "servinexa-language=; Path=/; Max-Age=0";
   document.documentElement.lang = "en";
 });

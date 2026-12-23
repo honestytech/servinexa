@@ -42,10 +42,12 @@ function fixture(
       creator: { id: number };
     }[];
     approvalSha?: string;
+    comments?: { body: string | null; user: { id: number } | null }[];
   } = {},
 ) {
   const mutations: { path: string; method: string; body: unknown }[] = [];
   const reads: string[] = [];
+  const comments = [...(options.comments ?? [])];
   let prReads = 0;
   let approvalId = 0;
   const request = async <T>(
@@ -55,6 +57,11 @@ function fixture(
   ): Promise<T> => {
     if (method !== "GET") {
       mutations.push({ path, method, body });
+      if (path.endsWith("/comments"))
+        comments.push({
+          body: (body as { body: string }).body,
+          user: { id: 41898282 },
+        });
       const approval = body as { ref: string; environment: string };
       return (
         path.endsWith("/deployments")
@@ -67,6 +74,10 @@ function fixture(
       ) as T;
     }
     reads.push(path);
+    if (path.includes("/issues/123/comments?")) {
+      const page = Number(path.match(/page=(\d+)$/)?.[1] ?? 1);
+      return comments.slice((page - 1) * 100, page * 100) as T;
+    }
     if (path.includes("/commits/") && path.includes("/statuses?"))
       return (options.attestations ?? []) as T;
     if (path.includes("/branches-where-head"))
@@ -256,6 +267,62 @@ describe("UI-only contribution policy", () => {
     expect(await enforceUiScope(123, request)).toBe(false);
     expect(mutations.some((call) => call.path.includes("/pulls/"))).toBe(false);
   });
+
+  it("posts rejection feedback only once for repeated audits of the same head and base", async () => {
+    const { request, mutations } = fixture({ filename: "package.json" });
+    expect(await enforceUiScope(123, request)).toBe(false);
+    expect(await enforceUiScope(123, request)).toBe(false);
+    expect(
+      mutations.filter((call) => call.path.endsWith("/comments")),
+    ).toHaveLength(1);
+    expect(mutations.some((call) => call.path.includes("/deployments"))).toBe(
+      false,
+    );
+  });
+
+  it("finds existing rejection feedback beyond the first comments page", async () => {
+    const { request, mutations, reads } = fixture({
+      filename: "package.json",
+      comments: [
+        ...Array.from({ length: 100 }, () => ({
+          body: "Unrelated feedback",
+          user: { id: 41898282 },
+        })),
+        {
+          body: `Commit \`${head}\` against base \`${pr.base.sha}\` is rejected by the UI-only contribution policy.`,
+          user: { id: 41898282 },
+        },
+      ],
+    });
+    expect(await enforceUiScope(123, request)).toBe(false);
+    expect(
+      reads.some((path) => path.endsWith("comments?per_page=100&page=2")),
+    ).toBe(true);
+    expect(mutations).toEqual([]);
+  });
+
+  it.each([
+    [12345, head, pr.base.sha],
+    [41898282, "d".repeat(40), pr.base.sha],
+    [41898282, head, "d".repeat(40)],
+  ] as const)(
+    "does not suppress feedback for another actor or snapshot (%s, %s, %s)",
+    async (id, commentHead, commentBase) => {
+      const { request, mutations } = fixture({
+        filename: "package.json",
+        comments: [
+          {
+            body: `Commit \`${commentHead}\` against base \`${commentBase}\` is rejected by the UI-only contribution policy.`,
+            user: { id },
+          },
+        ],
+      });
+      expect(await enforceUiScope(123, request)).toBe(false);
+      expect(
+        mutations.filter((call) => call.path.endsWith("/comments")),
+      ).toHaveLength(1);
+    },
+  );
 
   it.each(["base", "head"] as const)(
     "fails closed on an incomplete %s tree",

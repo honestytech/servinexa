@@ -151,6 +151,27 @@ async function hasOwnerAttestation(
   }
 }
 
+async function hasRejectionFeedback(
+  prefix: string,
+  number: number,
+  marker: string,
+  request: Request,
+): Promise<boolean> {
+  for (let page = 1; ; page++) {
+    const comments = await request<
+      { body: string | null; user: { id: number } | null }[]
+    >(`${prefix}/issues/${number}/comments?per_page=100&page=${page}`);
+    if (
+      comments.some(
+        (comment) =>
+          comment.user?.id === actionsBotId && comment.body?.startsWith(marker),
+      )
+    )
+      return true;
+    if (comments.length < 100) return false;
+  }
+}
+
 export async function enforceUiScope(
   number: number,
   request: Request,
@@ -305,16 +326,19 @@ export async function enforceUiScope(
     }
   }
   if (violations.length) {
-    const current = postFeedback
-      ? await request<PullRequest>(prPath)
-      : undefined;
+    const marker = `Commit \`${pr.head.sha}\` against base \`${pr.base.sha}\` is rejected by the UI-only contribution policy.`;
+    const current =
+      postFeedback &&
+      !(await hasRejectionFeedback(prefix, number, marker, request))
+        ? await request<PullRequest>(prPath)
+        : undefined;
     if (current?.state === "open" && snapshot(current) === snapshot(pr)) {
       const paths = violations
         .slice(0, 20)
         .map((path) => `    ${JSON.stringify(path)}`)
         .join("\n");
       await request(`${prefix}/issues/${number}/comments`, "POST", {
-        body: `Commit \`${pr.head.sha}\` against base \`${pr.base.sha}\` is rejected by the UI-only contribution policy. This inspection grants no scope approval. Main's strict up-to-date CI also prevents reusing an old head's approval after a policy update.\n\nOnly @${policyOwner} is exempt through verified protected-origin content. Other contributors may change Studio/Admin UI components, pages, styles, UI component tests and approved static images. Every introduced commit must be UI-only against every parent, not just the final diff. Backend, infrastructure, auth/data libraries, contracts, payments, dependencies, CI and deployment are owner-only. Symlinks and executable files are not allowed.\n\nOut-of-scope changes:\n\n${paths}\n\nRemove protected edits from the branch history, using rebase/squash if needed. Owner-controlled backend or infrastructure changes must be submitted separately from protected origin branches.`,
+        body: `${marker} This inspection grants no scope approval. Main's strict up-to-date CI also prevents reusing an old head's approval after a policy update.\n\nOnly @${policyOwner} is exempt through verified protected-origin content. Other contributors may change Studio/Admin UI components, pages, styles, UI component tests and approved static images. Every introduced commit must be UI-only against every parent, not just the final diff. Backend, infrastructure, auth/data libraries, contracts, payments, dependencies, CI and deployment are owner-only. Symlinks and executable files are not allowed.\n\nOut-of-scope changes:\n\n${paths}\n\nRemove protected edits from the branch history, using rebase/squash if needed. Owner-controlled backend or infrastructure changes must be submitted separately from protected origin branches.`,
       });
     }
     return false;
