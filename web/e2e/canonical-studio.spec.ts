@@ -3114,7 +3114,7 @@ test("shared API connector preserves caller mappings, routes and saved layout", 
     (await moreTools.getAttribute("aria-expanded")) === "true"
   )
     await moreTools.click();
-  const header = connector.locator("header strong");
+  const header = connector.locator("header > div");
   await header.scrollIntoViewIfNeeded();
   await header.hover();
   const box = (await header.boundingBox())!;
