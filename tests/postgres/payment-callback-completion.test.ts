@@ -38,7 +38,11 @@ import {
 } from "../../apps/api/src/infrastructure/payment-receipts.js";
 import type { PinnedTransport } from "../../apps/api/src/infrastructure/http-egress.js";
 import { provisionPaymentSchema } from "../../apps/api/src/infrastructure/payment-schema.js";
-import { provisionPaymentReceiptSchema } from "../../apps/api/src/infrastructure/payment-receipt-schema.js";
+import {
+  provisionPaymentReceiptSchema,
+  verifyPaymentReceiptSchema,
+  verifyOptionalPaymentReceiptSchema,
+} from "../../apps/api/src/infrastructure/payment-receipt-schema.js";
 import {
   createOwnedRetentionCluster,
   createOwnedRetentionPool,
@@ -176,7 +180,7 @@ describe("callback-driven UAT payment completion and owner receipts", () => {
         application,
       ],
     );
-    await pool.query(`TRUNCATE servinexa_payment_receipts,servinexa_payment_checks,
+    await pool.query(`TRUNCATE servinexa_payment_business_identities,servinexa_payment_receipts,servinexa_payment_checks,
       servinexa_payments,servinexa_payment_budgets,servinexa_payment_auto_budgets,
       servinexa_payment_callback_jobs,servinexa_payment_callback_budgets,studio_audit`);
     outbound.mockReset();
@@ -1105,6 +1109,14 @@ describe("callback-driven UAT payment completion and owner receipts", () => {
         connection,
         request,
       );
+      if (notSent) {
+        expect(original.retry_eligible).toBe(true);
+        expect((await page()).retry_eligible).toBe(true);
+        expect(
+          (await service.create(actor, application, connection, request))
+            .retry_eligible,
+        ).toBe(true);
+      }
       const retry = {
         ...request,
         request_id: id(),
@@ -1139,6 +1151,248 @@ describe("callback-driven UAT payment completion and owner receipts", () => {
       ).toBe(request.business_reference);
     },
   );
+  it.each(
+    ([true, false] as const).flatMap((receiptFirst) =>
+      (["paid", "unknown"] as const).flatMap((state) =>
+        ([true, false] as const).map((crossRoute) => ({
+          receiptFirst,
+          state,
+          crossRoute,
+        })),
+      ),
+    ),
+  )(
+    "fences UUID identity across receipt=$receiptFirst, state=$state, cross-route=$crossRoute",
+    async ({ receiptFirst, state, crossRoute }) => {
+      const owner = route.receipt!;
+      if (!receiptFirst) delete route.receipt;
+      const request = {
+        ...input(),
+        business_reference: "12345678-9AbC-4dEf-8aBC-123456789aBc",
+      };
+      if (state === "unknown")
+        vi.mocked(provider.create).mockRejectedValueOnce(
+          new Error("Synthetic lost acknowledgment"),
+        );
+      const first = await service.create(
+        actor,
+        application,
+        connection,
+        request,
+      );
+      if (state === "paid") await complete(callback("TS"));
+      const original = (
+        await pool.query(
+          "SELECT business_hash,payload FROM servinexa_payments WHERE id=$1",
+          [first.id],
+        )
+      ).rows[0];
+      const target = crossRoute
+        ? { ...route, view: { ...route.view, id: "c".repeat(32) } }
+        : route;
+      if (receiptFirst) delete target.receipt;
+      else target.receipt = owner;
+      const changed = new PaymentService(
+        store,
+        crossRoute ? [route, target] : [target],
+        () => now,
+      );
+      await expect(
+        changed.create(actor, application, target.view.id, {
+          ...request,
+          request_id: id(),
+          business_reference: request.business_reference.toLowerCase(),
+        }),
+      ).rejects.toMatchObject({ code: "PAYMENT_REFERENCE_EXISTS" });
+      expect(provider.create).toHaveBeenCalledOnce();
+      expect(
+        (
+          await pool.query(
+            "SELECT business_hash,payload FROM servinexa_payments WHERE id=$1",
+            [first.id],
+          )
+        ).rows[0],
+      ).toEqual(original);
+    },
+  );
+  it("atomically reserves one UUID identity across concurrent receipt-enabled and disabled routes", async () => {
+    const other = { ...route, view: { ...route.view, id: "c".repeat(32) } };
+    delete other.receipt;
+    const both = new PaymentService(store, [route, other], () => now);
+    const request = {
+      ...input(),
+      business_reference: "12345678-9AbC-4dEf-8aBC-123456789aBc",
+    };
+    const attempts = await Promise.allSettled([
+      both.create(actor, application, connection, request),
+      both.create(actor, application, other.view.id, {
+        ...request,
+        request_id: id(),
+        business_reference: request.business_reference.toLowerCase(),
+      }),
+    ]);
+    expect(
+      attempts.filter((attempt) => attempt.status === "fulfilled"),
+    ).toHaveLength(1);
+    expect(
+      attempts.find((attempt) => attempt.status === "rejected"),
+    ).toMatchObject({ reason: { code: "PAYMENT_REFERENCE_EXISTS" } });
+    expect(provider.create).toHaveBeenCalledOnce();
+    expect(
+      (
+        await pool.query(
+          "SELECT count(*) n FROM servinexa_payment_business_identities",
+        )
+      ).rows[0].n,
+    ).toBe("1");
+  });
+  it("indexes existing authored UUID fences during explicit provisioning without rewriting history or queuing receipts", async () => {
+    const owner = route.receipt!;
+    delete route.receipt;
+    await pool.query(
+      "DROP TABLE servinexa_payment_business_identities; DROP TABLE servinexa_payment_identity_metadata",
+    );
+    try {
+      const request = {
+        ...input(),
+        business_reference: "12345678-9AbC-4dEf-8aBC-123456789aBc",
+      };
+      const first = await service.create(
+        actor,
+        application,
+        connection,
+        request,
+      );
+      await complete(callback("TS"));
+      const original = (
+        await pool.query(
+          "SELECT business_hash,payload FROM servinexa_payments WHERE id=$1",
+          [first.id],
+        )
+      ).rows[0];
+      await expect(verifyPaymentReceiptSchema(pool, key)).rejects.toThrow();
+      route.receipt = owner;
+      await expect(
+        service.create(actor, application, connection, input()),
+      ).rejects.toMatchObject({ code: "PAYMENT_SCHEMA_NOT_APPROVED" });
+      await provisionPaymentReceiptSchema(
+        pool,
+        key,
+        "payments-receipts-additive-uat-v1",
+      );
+      await provisionPaymentReceiptSchema(
+        pool,
+        key,
+        "payments-receipts-additive-uat-v1",
+      );
+      expect(
+        (
+          await pool.query(
+            "SELECT business_hash,payload FROM servinexa_payments WHERE id=$1",
+            [first.id],
+          )
+        ).rows[0],
+      ).toEqual(original);
+      route.receipt = owner;
+      await expect(
+        service.create(actor, application, connection, {
+          ...request,
+          request_id: id(),
+          business_reference: request.business_reference.toLowerCase(),
+        }),
+      ).rejects.toMatchObject({ code: "PAYMENT_REFERENCE_EXISTS" });
+      expect(provider.create).toHaveBeenCalledOnce();
+      expect(
+        (await pool.query("SELECT count(*) n FROM servinexa_payment_receipts"))
+          .rows[0].n,
+      ).toBe("0");
+    } finally {
+      await provisionPaymentReceiptSchema(
+        pool,
+        key,
+        "payments-receipts-additive-uat-v1",
+      );
+    }
+  });
+  it("requires reconciliation for conflicting historical UUID identities and rolls additive provisioning back", async () => {
+    delete route.receipt;
+    await pool.query(
+      "DROP TABLE servinexa_payment_business_identities; DROP TABLE servinexa_payment_identity_metadata",
+    );
+    try {
+      const request = {
+        ...input(),
+        business_reference: "12345678-9AbC-4dEf-8aBC-123456789aBc",
+      };
+      vi.mocked(provider.create).mockRejectedValue(
+        new Error("Synthetic unknown provider outcome"),
+      );
+      await service.create(actor, application, connection, request);
+      await service.create(actor, application, connection, {
+        ...request,
+        request_id: id(),
+        business_reference: request.business_reference.toLowerCase(),
+      });
+      const original = (
+        await pool.query(
+          "SELECT id,business_hash,payload FROM servinexa_payments ORDER BY id",
+        )
+      ).rows;
+      await expect(
+        provisionPaymentReceiptSchema(
+          pool,
+          key,
+          "payments-receipts-additive-uat-v1",
+        ),
+      ).rejects.toThrow("require reconciliation");
+      expect(
+        (
+          await pool.query(
+            "SELECT to_regclass('servinexa_payment_identity_metadata') marker",
+          )
+        ).rows[0].marker,
+      ).toBeNull();
+      expect(
+        (
+          await pool.query(
+            "SELECT id,business_hash,payload FROM servinexa_payments ORDER BY id",
+          )
+        ).rows,
+      ).toEqual(original);
+    } finally {
+      await pool.query(
+        "DELETE FROM servinexa_payments WHERE tenant_id=$1 AND application_id=$2",
+        ["owned", application],
+      );
+      await provisionPaymentReceiptSchema(
+        pool,
+        key,
+        "payments-receipts-additive-uat-v1",
+      );
+    }
+  });
+  it("verifies installed identity metadata even when every receipt destination is disabled", async () => {
+    const original = (
+      await pool.query(
+        "SELECT digest FROM servinexa_payment_identity_metadata WHERE singleton=true",
+      )
+    ).rows[0].digest;
+    try {
+      await verifyOptionalPaymentReceiptSchema(pool, key, false);
+      await pool.query(
+        "UPDATE servinexa_payment_identity_metadata SET digest=$1",
+        ["f".repeat(64)],
+      );
+      await expect(
+        verifyOptionalPaymentReceiptSchema(pool, key, false),
+      ).rejects.toThrow("Approved payment business identity schema required");
+    } finally {
+      await pool.query(
+        "UPDATE servinexa_payment_identity_metadata SET digest=$1",
+        [original],
+      );
+    }
+  });
   it("retains safe creation response fields even when financial validation rejects the response", async () => {
     vi.mocked(provider.create).mockImplementationOnce(
       async (_p, _i, reference, authorize, _observe, retain) => {

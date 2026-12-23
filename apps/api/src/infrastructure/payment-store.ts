@@ -33,6 +33,7 @@ import {
 } from "../application/payments.js";
 import { PaymentProtection } from "./payment-protection.js";
 import { activePaymentApplication } from "./payment-application-authority.js";
+import { paymentBusinessIdentity } from "./payment-business-identity.js";
 
 interface PaymentRow extends QueryResultRow {
   tenant_id: string;
@@ -323,20 +324,57 @@ export class PostgresPayments implements PaymentStore {
             throw new ControlRejected(409, "PAYMENT_REQUEST_CONFLICT");
           return { replay: true, record: this.record(scope, previous) };
         }
-        const businessIdentity = (reference: string) =>
-          scope.route.receipt ? reference.toLowerCase() : reference;
+        const identity = paymentBusinessIdentity(
+          this.protection,
+          scope.route.tenant_id,
+          scope.application_id,
+          input.business_reference,
+        );
+        const identityEnabled =
+          identity !== null &&
+          Boolean(
+            (
+              await client.query(
+                "SELECT to_regclass('servinexa_payment_business_identities') marker",
+              )
+            ).rows[0].marker,
+          );
+        if (identity !== null && scope.route.receipt && !identityEnabled)
+          throw new ControlRejected(503, "PAYMENT_SCHEMA_NOT_APPROVED");
         const businessHash = this.protection.hash([
           "business",
           ...this.keys(scope),
-          businessIdentity(input.business_reference),
+          input.business_reference,
         ]);
-        const existing = (
+        let existing = (
           await client.query<PaymentRow>(
             `SELECT * FROM servinexa_payments
         WHERE tenant_id=$1 AND application_id=$2 AND business_hash=$3 FOR UPDATE`,
             [...this.keys(scope), businessHash],
           )
         ).rows[0];
+        if (identityEnabled) {
+          const owner = (
+            await client.query<{ payment_id: string }>(
+              `SELECT payment_id FROM servinexa_payment_business_identities
+            WHERE tenant_id=$1 AND application_id=$2 AND identity_hash=$3`,
+              [...this.keys(scope), identity],
+            )
+          ).rows[0];
+          if (owner && existing && owner.payment_id !== existing.id)
+            throw new ControlRejected(409, "PAYMENT_REFERENCE_EXISTS");
+          if (owner && !existing) {
+            existing = (
+              await client.query<PaymentRow>(
+                `SELECT * FROM servinexa_payments
+              WHERE tenant_id=$1 AND application_id=$2 AND id=$3 FOR UPDATE`,
+                [...this.keys(scope), owner.payment_id],
+              )
+            ).rows[0];
+            if (!existing)
+              throw new ControlRejected(503, "PAYMENT_RECORD_INVALID");
+          }
+        }
         if (input.retry_of !== undefined) {
           if (
             !existing ||
@@ -349,11 +387,18 @@ export class PostgresPayments implements PaymentStore {
           )
             throw new ControlRejected(409, "PAYMENT_RETRY_UNAVAILABLE");
           const prior = this.record(scope, existing);
+          const sameIdentity = (reference: string) =>
+            identityEnabled
+              ? paymentBusinessIdentity(
+                  this.protection,
+                  scope.route.tenant_id,
+                  scope.application_id,
+                  reference,
+                ) === identity
+              : reference === input.business_reference;
           if (
-            businessIdentity(prior.input.business_reference) !==
-              businessIdentity(input.business_reference) ||
-            businessIdentity(prior.view.business_reference) !==
-              businessIdentity(input.business_reference) ||
+            !sameIdentity(prior.input.business_reference) ||
+            !sameIdentity(prior.view.business_reference) ||
             prior.view.provider_transaction_id !== null
           )
             throw new ControlRejected(409, "PAYMENT_RETRY_UNAVAILABLE");
@@ -440,6 +485,16 @@ export class PostgresPayments implements PaymentStore {
               : null,
           ],
         );
+        if (identityEnabled) {
+          const reserved = await client.query(
+            `INSERT INTO servinexa_payment_business_identities VALUES($1,$2,$3,$4)
+            ON CONFLICT(tenant_id,application_id,identity_hash) DO UPDATE SET payment_id=excluded.payment_id
+            WHERE servinexa_payment_business_identities.payment_id=$5 RETURNING payment_id`,
+            [...this.keys(scope), identity, id, existing?.id ?? null],
+          );
+          if (!reserved.rowCount)
+            throw new ControlRejected(409, "PAYMENT_REFERENCE_EXISTS");
+        }
         await this.audit(client, scope, id, "payment.create.fenced");
         return { replay: false, record };
       },

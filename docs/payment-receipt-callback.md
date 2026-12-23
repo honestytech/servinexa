@@ -54,6 +54,10 @@ identifiers, and changing a scenario preserves the supplied reference.
 Equivalent upper/lowercase charge UUID spellings share one business fence;
 receipts use the canonical lowercase UUID while payment history retains the
 authored spelling.
+The optional identity index applies across every connection in the same
+tenant/application, including receipt-disabled routes and later configuration
+changes. Original authored-reference hashes and request fingerprints remain
+unchanged.
 
 `provider` matches `[a-z0-9_-]{1,64}` and `account_reference` matches
 `[A-Za-z0-9_-]{1,128}`. Both come from protected connection configuration, not
@@ -160,3 +164,13 @@ receipt payloads and recipient response bodies are never included in the audit.
 The optional additive receipt schema and protected destination require separate
 provisioning/configuration and deployment approval. See
 [MAKUTA payments](payments-makuta.md#completion-delivery-to-the-menu-owner).
+Provisioning includes `0004_business_identities.sql`: it indexes existing current
+UUID business slots in bounded pages without rewriting payments or creating old
+receipt intents. Historical case-conflicting UUID slots abort provisioning for
+manual reconciliation. Quiesce payment writers during the approved migration and
+do not resume an older API version afterward; all writers must honor the index.
+Startup verifies installed receipt/identity metadata even with every destination
+disabled. Never-enabled installations require none of these optional tables.
+An installation containing only the pre-release `0003` receipt tables must
+explicitly re-provision `0004` before starting this build, even with delivery
+paused. Disabling destinations does not bypass this schema approval requirement.

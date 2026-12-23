@@ -358,6 +358,13 @@ the existing `migrate:payments` command with both
 `SERVINEXA_MAKUTA_RECEIPTS_SCHEMA_APPROVED=$DEPLOY_ID`. Startup verifies but never
 creates this optional schema. Original payment migrations, keys and records remain
 unchanged. No migration or live endpoint is enabled by this guide.
+The optional provisioning also adds `0004_business_identities.sql`, a separate
+canonical UUID index shared by all routes, even when receipt configuration is
+removed. It preserves original business hashes, request fingerprints and
+authored history. Existing current UUID slots are indexed in bounded pages;
+case-conflicting historical slots abort the transaction for reconciliation.
+This does not backfill receipt delivery. Quiesce payment writers during this
+approved operation and resume only API versions that maintain the index.
 
 Paid completion and its encrypted owner callback intent commit atomically.
 Every recipient follows the [standard payment receipt callback](payment-receipt-callback.md),

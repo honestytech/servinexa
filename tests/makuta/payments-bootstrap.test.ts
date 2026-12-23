@@ -137,8 +137,11 @@ function configuration(
 
 describe("native payment approval-window composition", () => {
   it("keeps the durable completion hook when all recipient configurations are paused", async () => {
+    const readiness = vi
+      .fn()
+      .mockResolvedValue({ rows: [{ installed: false }] });
     const composed = createPayments(
-      {} as Pool,
+      { query: readiness } as unknown as Pool,
       configuration(100, 100),
       new Uint8Array(32).fill(1),
       () => 150,
@@ -172,7 +175,9 @@ describe("native payment approval-window composition", () => {
       const client = {} as PoolClient;
       await completed(client, scope, record);
       expect(enqueue).toHaveBeenCalledExactlyOnceWith(client, scope, record);
-      expect(composed.verifyReceipts).toBeUndefined();
+      await composed.verifyReceipts();
+      expect(readiness).toHaveBeenCalledOnce();
+      expect(readiness.mock.calls[0]![0]).toContain("to_regclass");
     } finally {
       enqueue.mockRestore();
     }

@@ -17,7 +17,7 @@ import {
   paymentReceiptBinding,
   PostgresPaymentReceipts,
 } from "../infrastructure/payment-receipts.js";
-import { verifyPaymentReceiptSchema } from "../infrastructure/payment-receipt-schema.js";
+import { verifyOptionalPaymentReceiptSchema } from "../infrastructure/payment-receipt-schema.js";
 
 export function createPayments(
   pool: Pool,
@@ -128,9 +128,8 @@ export function createPayments(
   return {
     service: new PaymentService(store, routes, clock),
     callbacks,
-    verifyReceipts: deliveryEnabled
-      ? () => verifyPaymentReceiptSchema(pool, key)
-      : undefined,
+    verifyReceipts: () =>
+      verifyOptionalPaymentReceiptSchema(pool, key, deliveryEnabled),
     worker: {
       async runOnce() {
         receiptTurn = !receiptTurn;
