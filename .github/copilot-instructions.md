@@ -89,10 +89,11 @@ corrected PR. An unverifiable scope fails closed. Allowed UI PRs still require
 normal CI and `cmbuyamba` approval.
 The guard runs trusted `main` code and compares immutable merge-base/head Git
 trees through the base repository without checking out or executing contributor
-code. Branch protection must require
-`UI-only contribution scope`, enforce administrator checks, prohibit force pushes
-and deletion, and restrict updates to `cmbuyamba`. The owner's PR-review exception
-does not exempt anyone else from the scope check.
+code. Main must use a no-bypass `required_deployments` ruleset for the exact
+`ui-contribution-scope` environment, alongside the three strict existing CI checks.
+Do not configure a fourth scope status check. Enforce administrator checks,
+prohibit force pushes and deletion, and restrict updates to `cmbuyamba`.
+The owner's PR-review exception does not exempt anyone else from scope approval.
 
 ## Task and model coordination
 

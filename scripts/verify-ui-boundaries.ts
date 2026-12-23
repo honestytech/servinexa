@@ -20,6 +20,14 @@ const testFixtures = new Set([
   "tests/fixtures/channel-context",
   "tests/fixtures/commerce-checkout",
 ]);
+const vitestModuleMethods = new Set([
+  "importActual",
+  "importMock",
+  "mock",
+  "doMock",
+  "unmock",
+  "doUnmock",
+]);
 const serverModules = new Set([
   "server-only",
   "next/server",
@@ -188,6 +196,17 @@ export function uiBoundaryViolations(
     );
   };
   const checkModule = (node: ts.Node, specifier: string) => {
+    if (
+      specifier === "vitest" &&
+      !ts.isImportDeclaration(node) &&
+      !ts.isImportTypeNode(node)
+    ) {
+      report(
+        node,
+        "Import Vitest statically so module loader aliases remain checked",
+      );
+      return;
+    }
     if (profile === "test" && isBuiltin(specifier)) {
       const builtin = specifier.replace(/^node:/, "");
       if (builtin === "path") return;
@@ -277,6 +296,54 @@ export function uiBoundaryViolations(
       checkModule(node, argument.text);
     }
   };
+  const vitestKind = (
+    expression: ts.Expression,
+  ): "namespace" | "api" | "loader" | undefined => {
+    const value = unwrap(expression);
+    if (ts.isIdentifier(value)) {
+      const symbol = ts.isShorthandPropertyAssignment(value.parent)
+        ? checker.getShorthandAssignmentValueSymbol(value.parent)
+        : ts.isExportSpecifier(value.parent)
+          ? checker.getExportSpecifierLocalTargetSymbol(value.parent)
+          : checker.getSymbolAtLocation(value);
+      if (!symbol && ["vi", "vitest"].includes(value.text)) return "api";
+      for (const declaration of symbol?.declarations ?? []) {
+        let statement: ts.Node | undefined = declaration;
+        while (statement && !ts.isImportDeclaration(statement))
+          statement = statement.parent;
+        if (
+          !statement ||
+          !ts.isStringLiteralLike(statement.moduleSpecifier) ||
+          statement.moduleSpecifier.text !== "vitest"
+        )
+          continue;
+        if (ts.isImportSpecifier(declaration)) {
+          const name = (declaration.propertyName ?? declaration.name).text;
+          if (["vi", "vitest"].includes(name)) return "api";
+          if (vitestModuleMethods.has(name)) return "loader";
+        } else if (
+          ts.isNamespaceImport(declaration) ||
+          ts.isImportClause(declaration)
+        )
+          return "namespace";
+      }
+    } else if (
+      ts.isPropertyAccessExpression(value) ||
+      ts.isElementAccessExpression(value)
+    ) {
+      const receiver = vitestKind(value.expression);
+      const name = memberName(value);
+      if (receiver === "namespace" && name && ["vi", "vitest"].includes(name))
+        return "api";
+      if (
+        (receiver === "namespace" || receiver === "api") &&
+        name &&
+        vitestModuleMethods.has(name)
+      )
+        return "loader";
+    }
+    return undefined;
+  };
   const visit = (node: ts.Node) => {
     if (
       (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) &&
@@ -307,6 +374,51 @@ export function uiBoundaryViolations(
         node,
         "Server actions belong in the backend, never in designer-editable UI",
       );
+    }
+    if (
+      ts.isExpression(node) &&
+      (!ts.isIdentifier(node) || !isName(node)) &&
+      !ts.isImportSpecifier(node.parent) &&
+      !ts.isNamespaceImport(node.parent) &&
+      !ts.isImportClause(node.parent)
+    ) {
+      const reference = outerExpression(node);
+      const parent = reference.parent;
+      const kind = vitestKind(node);
+      const importMeta =
+        ts.isMetaProperty(node) &&
+        node.keywordToken === ts.SyntaxKind.ImportKeyword;
+      if (kind === "loader") {
+        if (ts.isCallExpression(parent) && parent.expression === reference) {
+          const argument = parent.arguments[0];
+          checkArgument(
+            node,
+            argument &&
+              ts.isCallExpression(argument) &&
+              argument.expression.kind === ts.SyntaxKind.ImportKeyword
+              ? argument.arguments[0]
+              : argument,
+          );
+        } else {
+          report(node, "Vitest module loader aliases are forbidden in UI");
+        }
+      } else if (
+        (kind || importMeta) &&
+        !(
+          (ts.isPropertyAccessExpression(parent) ||
+            ts.isElementAccessExpression(parent)) &&
+          parent.expression === reference &&
+          memberName(parent) &&
+          !(importMeta && ["glob", "globEager"].includes(memberName(parent)!))
+        )
+      ) {
+        report(
+          node,
+          kind
+            ? "Vitest object aliases and computed access are forbidden in UI"
+            : "Unchecked import.meta/glob loading is forbidden in UI",
+        );
+      }
     }
     if (
       ts.isPropertyAccessExpression(node) ||

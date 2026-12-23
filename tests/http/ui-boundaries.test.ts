@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   uiBoundaryViolations,
@@ -188,6 +189,123 @@ describe("frontend/backend isolation", () => {
       ]),
       "test",
     );
+
+  it.each([
+    "importActual",
+    "importMock",
+    "mock",
+    "doMock",
+    "unmock",
+    "doUnmock",
+  ])("validates literal and computed Vitest %s targets", (method) => {
+    expect(checkTest(`vi.${method}("../components/step");`)).toEqual([]);
+    expect(checkTest(`vi.${method}("@servinexa/contracts");`)).toEqual([]);
+    for (const target of [
+      '"../../apps/api/src/app"',
+      '"../../ops/deploy"',
+      '"@servinexa/runtime"',
+      '"@servinexa/api-client/src/private"',
+      '"node:child_process"',
+      '"node:fs"',
+      "target",
+      '"../components/" + name',
+    ]) {
+      expect(
+        checkTest(`vi.${method}(${target});`).length,
+        `${method}(${target})`,
+      ).toBeGreaterThan(0);
+    }
+  });
+
+  it.each([
+    'import { vi as tools } from "vitest"; tools.importActual("../components/step");',
+    'import { vitest as tools } from "vitest"; tools.mock("@servinexa/api-client", async original => original());',
+    'import * as testing from "vitest"; testing.vi.importMock("../components/step");',
+    'import * as testing from "vitest"; testing.vitest.doMock("../components/step");',
+    'vi["importActual"]("../components/step");',
+    '(vi.importActual)("../components/step");',
+    'vi.mock(import("../components/step"), async original => original());',
+    'vi.mock("../../tests/fixtures/openapi", () => ({}));',
+    "vi.mocked(client.request).mockResolvedValue({ items: [] });",
+    "vi.fn().mock.calls;",
+    "const url = import.meta.url;",
+  ])("preserves safe Vitest/profile use: %s", (source) => {
+    expect(checkTest(source)).toEqual([]);
+  });
+
+  it.each([
+    'import { vi as tools } from "vitest"; tools.importActual("../../apps/api/src/app");',
+    'import { vitest as tools } from "vitest"; tools.mock("../../ops/deploy", () => ({}));',
+    'import * as testing from "vitest"; testing.vi.importMock("node:child_process");',
+    'import * as testing from "vitest"; testing.vitest.doMock("../../apps/api/src/app");',
+    'vi["importActual"]("../../apps/api/src/app");',
+    '(vi.importActual)("../../apps/api/src/app");',
+    '(await import("vitest")).vi.importActual("../../apps/api/src/app");',
+    'vi.mock(import("../../apps/api/src/app"), () => ({}));',
+    "vi.mock(import(target), () => ({}));",
+    'const load = vi.importActual; load("../../apps/api/src/app");',
+    'const { importActual: load } = vi; load("../../apps/api/src/app");',
+    'const { mock: replace } = vi; replace("../../apps/api/src/app", () => ({}));',
+    'const tools = vi; tools.importActual("../../apps/api/src/app");',
+    'const tools = { vi }; tools.vi.importActual("../../apps/api/src/app");',
+    'import * as testing from "vitest"; const { vi: tools } = testing; tools.importActual("../../apps/api/src/app");',
+    'const testing = await import("vitest"); testing.vi.importActual("../../apps/api/src/app");',
+    'import("vitest").then(({ vi }) => vi.importActual("../../apps/api/src/app"));',
+    'const testing = await vi.importActual("vitest"); testing.vi.importActual("../../apps/api/src/app");',
+    'export { vi as tools } from "vitest";',
+    'import { vi } from "vitest"; export { vi as tools };',
+    'import { importActual as load } from "vitest"; load("../../apps/api/src/app");',
+    'vi.importActual.call(vi, "../../apps/api/src/app");',
+    'const load = vi.importActual.bind(vi); load("../../apps/api/src/app");',
+    'vi[method]("../../apps/api/src/app");',
+    'vi["import" + "Actual"]("../../apps/api/src/app");',
+  ])("rejects unsafe targets and escaped Vitest aliases: %s", (source) => {
+    expect(checkTest(source).length).toBeGreaterThan(0);
+  });
+
+  it.each([
+    'import.meta.glob("../../apps/api/src/**/*.ts", { eager: true });',
+    'import.meta.glob("../components/*.tsx");',
+    'import.meta.globEager("../../apps/api/src/**/*.ts");',
+    'import.meta["glob"]("../../apps/api/src/**/*.ts");',
+    "import.meta.glob(target);",
+    'const load = import.meta.glob; load("../../apps/api/src/**/*.ts");',
+    'const { glob: load } = import.meta; load("../../apps/api/src/**/*.ts");',
+    'const meta = import.meta; meta.glob("../../apps/api/src/**/*.ts");',
+    'import.meta[method]("../../apps/api/src/**/*.ts");',
+  ])("rejects unchecked glob loading in runtime and tests: %s", (source) => {
+    expect(checkTest(source).length).toBeGreaterThan(0);
+    expect(check(source).length).toBeGreaterThan(0);
+  });
+
+  it("allows normal Admin tests against the actual declared frontend dependencies", () => {
+    const manifest = JSON.parse(
+      readFileSync(
+        new URL("../../admin-web/package.json", import.meta.url),
+        "utf8",
+      ),
+    ) as {
+      dependencies: Record<string, string>;
+      devDependencies: Record<string, string>;
+    };
+    expect(
+      uiBoundaryViolations(
+        root + "/admin-web/tests/designer.test.tsx",
+        `
+        import { render, screen } from "@testing-library/react";
+        import { describe, expect, it, vi } from "vitest";
+        import Step from "../components/step";
+        vi.mock("../components/step", () => ({ default: () => <span>Step</span> }));
+      `,
+        root,
+        new Set([
+          ...Object.keys(manifest.dependencies),
+          ...Object.keys(manifest.devDependencies),
+        ]),
+        "test",
+      ),
+    ).toEqual([]);
+  });
 
   it("allows explicit testing dependencies, local fixtures and read-only helpers only in tests", () => {
     const source = `
