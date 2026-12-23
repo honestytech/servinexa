@@ -101,15 +101,15 @@
       },
       "landlord_support": {
         "x": 0,
-        "y": 2640
+        "y": 2880
       },
       "landlord_support_phone": {
         "x": 380,
-        "y": 2640
+        "y": 2880
       },
       "landlord_support_email": {
-        "x": 380,
-        "y": 2400
+        "x": 760,
+        "y": 2880
       },
       "landlord_support_missing": {
         "x": 380,
@@ -128,7 +128,7 @@
         "y": 1680
       },
       "next_charges": {
-        "x": 760,
+        "x": 380,
         "y": 2400
       },
       "charges": {
@@ -140,15 +140,15 @@
         "y": 2160
       },
       "load_charge": {
-        "x": 1140,
+        "x": 760,
         "y": 2400
       },
       "view_mode": {
-        "x": 760,
+        "x": 0,
         "y": 2640
       },
       "due": {
-        "x": 0,
+        "x": 1140,
         "y": 2880
       },
       "no_charges": {
@@ -156,7 +156,7 @@
         "y": 2160
       },
       "load_payments": {
-        "x": 380,
+        "x": 1520,
         "y": 2880
       },
       "next_payments": {
@@ -172,7 +172,7 @@
         "y": 1920
       },
       "next_receipts": {
-        "x": 1520,
+        "x": 1140,
         "y": 2400
       },
       "receipts": {
@@ -184,40 +184,40 @@
         "y": 480
       },
       "landlord_support_no_phone": {
-        "x": 1900,
-        "y": 0
+        "x": 1520,
+        "y": 2400
       },
       "landlord_support_phone_whatsapp_check": {
-        "x": 1900,
-        "y": 240
+        "x": 380,
+        "y": 2640
       },
       "landlord_support_all_whatsapp_check": {
-        "x": 1900,
-        "y": 480
+        "x": 760,
+        "y": 2640
       },
       "landlord_support_whatsapp_check": {
-        "x": 1900,
-        "y": 720
+        "x": 1140,
+        "y": 2640
       },
       "landlord_support_email_whatsapp_check": {
-        "x": 1900,
-        "y": 960
+        "x": 1520,
+        "y": 2640
       },
       "landlord_support_phone_only": {
         "x": 1900,
-        "y": 1200
+        "y": 2880
       },
       "landlord_support_phone_email": {
-        "x": 1900,
-        "y": 1440
+        "x": 2280,
+        "y": 2880
       },
       "landlord_support_whatsapp": {
-        "x": 1900,
-        "y": 1680
+        "x": 2660,
+        "y": 2880
       },
       "landlord_support_email_whatsapp": {
-        "x": 1900,
-        "y": 1920
+        "x": 3040,
+        "y": 2880
       }
     },
     "names": {
