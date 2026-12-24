@@ -1705,8 +1705,8 @@ test("customer subscription starter opens its own draft and simulates one editab
     page.locator('.react-flow__node[data-id="offers"]'),
   ).toBeVisible();
   await expect(
-    page.getByText("Sandbox workspace", { exact: true }),
-  ).toHaveCount(1);
+    page.getByRole("combobox", { name: /^(Environment|Environnement)$/ }),
+  ).toHaveValue("sandbox");
   await page.getByRole("button", { name: "Simulator", exact: true }).click();
   const preview = page.getByRole("dialog", { name: "Simulator", exact: true });
   const screen = preview.getByRole("region", {
