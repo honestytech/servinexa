@@ -1,0 +1,178 @@
+/*
+ * Studio dialogs in the console frame (approved canvas, Dlg* screens):
+ * header with a 15 px title, a padded body and a grey footer whose 32 px
+ * actions sit on the right. Dialogs render in a portal outside .app-shell, so
+ * these rules key on .console-dialog, which Modal adds unless frame={false}. The content container is either the
+ * surface itself or its single <form>.
+ */
+.fui-FluentProvider .fui-DialogSurface.console-dialog {
+  --cx-dialog-pad: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: calc(100% - 32px);
+  max-width: 560px;
+  max-height: calc(100dvh - 32px);
+  padding: 0;
+  overflow-y: auto;
+  border: 0;
+  border-radius: 10px;
+  background: #ffffff;
+  box-shadow: 0 20px 50px rgba(17, 24, 39, 0.3);
+  color: #111827;
+  font-size: 0.8125rem;
+}
+.fui-FluentProvider .fui-DialogSurface.create-app-dialog {
+  max-width: 640px;
+}
+.fui-DialogSurface__backdrop {
+  background: rgba(17, 24, 39, 0.45);
+  backdrop-filter: none;
+}
+.console-dialog,
+.console-dialog > form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.console-dialog > form {
+  margin: 0;
+}
+.console-dialog .dialog-icon {
+  display: none;
+}
+
+/* Body: everything else is inset. */
+.console-dialog > *,
+.console-dialog > form > * {
+  margin-block: 0;
+  margin-inline: var(--cx-dialog-pad);
+}
+.console-dialog > form {
+  margin-inline: 0;
+}
+.console-dialog p {
+  color: #374151;
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
+.console-dialog p.muted,
+.console-dialog .muted {
+  color: #5b6472;
+}
+
+/* Header: the first heading (or its heading row) spans the width. */
+.console-dialog > h2:first-of-type,
+.console-dialog > form > h2:first-child,
+.console-dialog > :is(.section-heading, .card-heading),
+.console-dialog > form > :is(.section-heading, .card-heading) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 52px;
+  margin: 0;
+  padding: 10px var(--cx-dialog-pad);
+  box-sizing: border-box;
+  border-bottom: 1px solid #e5e7eb;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  letter-spacing: 0;
+  line-height: 1.35;
+}
+.console-dialog :is(.section-heading, .card-heading) h2 {
+  flex: 1;
+  margin: 0;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  letter-spacing: 0;
+  line-height: 1.35;
+}
+.fui-FluentProvider
+  .console-dialog
+  :is(.section-heading, .card-heading)
+  button {
+  min-width: var(--cx-control, 32px);
+  width: var(--cx-control, 32px);
+  min-height: var(--cx-control, 32px);
+  height: var(--cx-control, 32px);
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #5b6472;
+}
+.fui-FluentProvider
+  .console-dialog
+  :is(.section-heading, .card-heading)
+  button:hover:not(:disabled) {
+  background: #f3f4f6;
+  color: #111827;
+}
+
+/* Footer: grey band with actions on the right. */
+.console-dialog > .dialog-actions,
+.console-dialog > form > .dialog-actions {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin: 4px 0 0;
+  padding: 12px var(--cx-dialog-pad);
+  border-top: 1px solid #e5e7eb;
+  background: #f9fafb;
+}
+.fui-FluentProvider .console-dialog .dialog-actions button {
+  min-height: var(--cx-control, 32px);
+  height: auto;
+  padding: 0 12px;
+  border-radius: 6px;
+  font-size: 0.8125rem;
+}
+.fui-FluentProvider .console-dialog .dialog-actions button.primary {
+  font-weight: 600;
+}
+.fui-FluentProvider
+  .console-dialog
+  .dialog-actions
+  button.danger:not(:disabled) {
+  border-color: #b91c1c;
+  background: #b91c1c;
+  color: #ffffff;
+  font-weight: 600;
+}
+.fui-FluentProvider
+  .console-dialog
+  .dialog-actions
+  button.danger:hover:not(:disabled) {
+  border-color: #991b1b;
+  background: #991b1b;
+}
+.console-dialog :is(.inline-error, .fui-MessageBar) {
+  border-radius: 6px;
+}
+@media (max-width: 520px) {
+  .fui-FluentProvider .fui-DialogSurface.console-dialog {
+    --cx-dialog-pad: 14px;
+    width: calc(100% - 16px);
+  }
+  .console-dialog .dialog-actions > * {
+    flex: 1 1 auto;
+  }
+}
+/* Keyboard shortcuts: two compact columns, keys in monospace. */
+.console-dialog .canvas-shortcuts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 6px 16px;
+}
+.console-dialog .canvas-shortcuts dt {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+.console-dialog .canvas-shortcuts dd {
+  margin: 0;
+  color: #374151;
+}

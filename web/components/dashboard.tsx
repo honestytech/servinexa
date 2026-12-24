@@ -2411,17 +2411,20 @@ export default function Dashboard({
                         application={application.id}
                         editable={editable && !busy}
                       />
-                      <Button
-                        type="button"
-                        onClick={() => setRealApiOpen(false)}
-                      >
-                        {ui("Close")}
-                      </Button>
+                      <div className="dialog-actions">
+                        <Button
+                          type="button"
+                          onClick={() => setRealApiOpen(false)}
+                        >
+                          {ui("Close")}
+                        </Button>
+                      </div>
                     </Modal>
                   )}
                   {simulatorOpen && (
                     <Modal
                       busy={false}
+                      frame={false}
                       className="simulator-dialog"
                       dismissOnOutside
                       aria-label={ui("Simulator")}

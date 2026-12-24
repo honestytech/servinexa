@@ -626,12 +626,19 @@ export function MessageBar({
 export function Modal({
   busy,
   dismissOnOutside = false,
+  frame = true,
   onClose,
   children,
+  className,
   ...props
 }: ComponentPropsWithoutRef<"div"> & {
   busy: boolean;
   dismissOnOutside?: boolean;
+  /**
+   * Use the console dialog frame (header, body, grey footer). Turn it off
+   * for surfaces with their own layout, such as drawers and the simulator.
+   */
+  frame?: boolean;
   onClose: () => void;
 }) {
   const [opener] = useState(() =>
@@ -685,6 +692,11 @@ export function Modal({
     >
       <DialogSurface
         {...props}
+        className={
+          [frame ? "console-dialog" : "", className]
+            .filter(Boolean)
+            .join(" ") || undefined
+        }
         ref={surface}
         mountNode={
           typeof document === "undefined"
