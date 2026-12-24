@@ -1,5 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
+import { chooseLanguage } from "./account-menu";
 
 test("operator records stay readable, scoped and keyboard accessible across languages and narrow screens", async ({
   page,
@@ -42,9 +43,7 @@ test("operator records stay readable, scoped and keyboard accessible across lang
     .toBe(id);
   await page.getByRole("button", { name: "Dismiss notification" }).click();
   await expect(page.getByText("ID copied.", { exact: true })).toHaveCount(0);
-  await page
-    .getByRole("button", { name: "Français — Passer l’interface en français" })
-    .click();
+  await chooseLanguage(page, "fr");
   await expect(page.locator("html")).toHaveAttribute("lang", "fr");
   await expect(row.locator("strong")).toHaveText(name);
   await expect(details.locator("code")).toHaveText(id);

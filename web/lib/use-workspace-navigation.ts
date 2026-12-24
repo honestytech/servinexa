@@ -2,6 +2,19 @@
 
 import { useEffect, useRef, useState } from "react";
 
+const collapsedKey = "servinexa.sidebarCollapsed";
+
+function isTextEntry(target: EventTarget | null) {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target.isContentEditable) return true;
+  if (target instanceof HTMLTextAreaElement) return true;
+  if (target instanceof HTMLInputElement)
+    return !["button", "checkbox", "radio", "submit", "reset"].includes(
+      target.type,
+    );
+  return false;
+}
+
 export function useWorkspaceNavigation() {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -18,6 +31,45 @@ export function useWorkspaceNavigation() {
     media.addEventListener("change", update);
     return () => media.removeEventListener("change", update);
   }, []);
+
+  // Remember the collapsed sidebar for this browser.
+  useEffect(() => {
+    try {
+      if (window.localStorage.getItem(collapsedKey) === "1")
+        setSidebarCollapsed(true);
+    } catch {
+      // Storage can be unavailable (private mode); keep the default.
+    }
+  }, []);
+  useEffect(() => {
+    try {
+      // Only the non-default choice is kept; expanded leaves nothing stored.
+      if (sidebarCollapsed) window.localStorage.setItem(collapsedKey, "1");
+      else window.localStorage.removeItem(collapsedKey);
+    } catch {
+      // Storage can be unavailable (private mode); nothing to persist.
+    }
+  }, [sidebarCollapsed]);
+
+  // Ctrl+B (Cmd+B on macOS) collapses or expands the sidebar on wide screens.
+  useEffect(() => {
+    if (isMobile) return;
+    const handleKey = (event: KeyboardEvent) => {
+      if (
+        event.key.toLowerCase() !== "b" ||
+        !(event.ctrlKey || event.metaKey) ||
+        event.altKey ||
+        event.shiftKey ||
+        event.defaultPrevented ||
+        isTextEntry(event.target)
+      )
+        return;
+      event.preventDefault();
+      setSidebarCollapsed((value) => !value);
+    };
+    document.addEventListener("keydown", handleKey);
+    return () => document.removeEventListener("keydown", handleKey);
+  }, [isMobile]);
 
   useEffect(() => {
     if (!isMobile || !mobileOpen) return;

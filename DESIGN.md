@@ -34,12 +34,19 @@ Use clear success/error feedback without claiming a save, publication or
 activation that the server did not confirm.
 
 The Studio workspace uses a dense console layout
-(`web/app/styles/shared/console.css`, scoped to `.app-shell`): a dark top bar
-with app and environment switchers, a grouped Build/Operate sidebar, compact
-page headings, a one-line availability strip and bordered panels without
-shadows. Controls are 32 px for fine pointers (`pointer: fine`) and return to
-44 px touch targets for coarse pointers; never go below 24 px (WCAG 2.5.8).
-Website and Admin keep 44 px controls.
+(`web/app/styles/shared/console.css`, scoped to `.app-shell`): a light 48 px
+top bar with a breadcrumb (workspace / app switcher), an environment pill
+(amber Sandbox, green Production), the app status, and one account menu (an
+avatar button) that holds the workspace name, role, API connection, interface
+language, email sign-in, the Studio guide and Sign out; a grouped
+Build/Operate sidebar (Back to My apps and navigation only) that
+collapses to a 56 px icon rail (toggle or Ctrl/Cmd+B; only the collapsed
+choice is stored), compact page headings, a one-line availability strip and
+bordered panels without shadows. Canvas toolbars group borderless 36 px icon
+buttons; floating groups use the popover shadow. Controls are 32 px for fine
+pointers (`pointer: fine`) and return to 44 px touch targets for coarse
+pointers; never go below 24 px (WCAG 2.5.8). Website and Admin keep 44 px
+controls.
 
 ## Public identity
 

@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
+import { chooseLanguage } from "./account-menu";
 
 const app = process.env.SERVINEXA_RENT_TENANT_APP;
 const token = process.env.SERVINEXA_STUDIO_ADMIN_TOKEN;
@@ -37,7 +38,9 @@ test("connected rent tenant uses explicit real API consent, private inputs and c
   });
   if (await navigation.isVisible()) await navigation.click();
   await page.getByRole("button", { name: "Connections", exact: true }).click();
-  await page.getByRole("tab", { name: "Channels & testing", exact: true }).click();
+  await page
+    .getByRole("tab", { name: "Channels & testing", exact: true })
+    .click();
   const panel = page.getByRole("region", {
     name: "Real API workflow test",
     exact: true,
@@ -97,12 +100,7 @@ test("connected rent tenant uses explicit real API consent, private inputs and c
         .analyze()
     ).violations,
   ).toEqual([]);
-  await page
-    .getByRole("button", {
-      name: "Français — Passer l’interface en français",
-      exact: true,
-    })
-    .click();
+  await chooseLanguage(page, "fr");
   await expect(
     page.getByRole("region", {
       name: "Test réel du workflow API",

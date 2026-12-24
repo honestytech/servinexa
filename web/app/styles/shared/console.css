@@ -10,14 +10,16 @@
   --cx-border-soft: #f0f1f4;
   --cx-ink: #111827;
   --cx-muted: #5b6472;
-  --cx-bar: #111827;
-  --cx-bar-raised: #1f2937;
-  --cx-bar-border: #374151;
-  --cx-bar-ink: #e5e7eb;
+  --cx-control-border: #9ca3af;
   --cx-brand: #5142b9;
   --cx-brand-soft: #efedfb;
   --cx-ok: #047857;
   --cx-warn: #b45309;
+  --cx-warn-ink: #92400e;
+  --cx-warn-soft: #fef3c7;
+  --cx-ok-soft: #d1fae5;
+  --cx-shadow-popover: 0 12px 32px rgba(17, 24, 39, 0.14);
+  --cx-topbar: 48px;
   --cx-control: 32px;
   --cx-radius: 8px;
   background: var(--cx-bg);
@@ -28,6 +30,10 @@
 }
 .app-shell:not(.sidebar-collapsed) {
   --sidebar-width: 13.5rem;
+}
+/* Collapsed rail: 56px of icons. */
+.app-shell.sidebar-collapsed {
+  --sidebar-width: 3.5rem;
 }
 /* Touch screens and phone-width layouts keep 44px targets. */
 @media (pointer: coarse), (max-width: 600px) {
@@ -43,13 +49,13 @@
   border-right: 1px solid var(--cx-border);
   gap: 2px;
 }
-/* Dark band behind the logo continues the top bar across the sidebar. */
+/* The logo row lines up with the light top bar (option A). */
 .app-shell .sidebar::before {
   content: "";
   position: absolute;
   inset: 0 0 auto;
-  height: 56px;
-  background: var(--cx-bar);
+  height: var(--cx-topbar);
+  border-bottom: 1px solid var(--cx-border);
   z-index: 0;
 }
 .app-shell .sidebar > * {
@@ -58,7 +64,7 @@
 }
 .app-shell .sidebar .brand {
   order: -2;
-  height: 56px;
+  height: var(--cx-topbar);
   padding-right: calc(var(--cx-control) + var(--space-2));
   overflow: hidden;
   margin: 0 0 var(--space-3);
@@ -66,8 +72,8 @@
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  --servinexa-logo-light: none;
-  --servinexa-logo-dark: block;
+  --servinexa-logo-light: block;
+  --servinexa-logo-dark: none;
 }
 .app-shell .sidebar .brand .brand-icon img {
   width: 24px;
@@ -76,11 +82,11 @@
 .app-shell .sidebar .brand img[width="126"] {
   width: 104px;
 }
-/* The toggle sits in a tooltip wrapper; position the wrapper in the dark band. */
+/* The toggle sits in a tooltip wrapper; position the wrapper in the logo row. */
 .app-shell .sidebar > :has(> .sidebar-toggle) {
   position: absolute;
   z-index: 2;
-  top: 12px;
+  top: calc((var(--cx-topbar) - var(--cx-control)) / 2);
   right: var(--space-2);
 }
 .fui-FluentProvider .app-shell .sidebar-toggle {
@@ -91,13 +97,38 @@
   width: auto;
   height: auto;
   padding: 4px;
-  color: var(--cx-bar-ink);
+  color: var(--cx-muted);
   background: transparent;
   border: 0;
+  border-radius: 6px;
 }
 .fui-FluentProvider .app-shell .sidebar-toggle:hover {
-  background: var(--cx-bar-raised);
-  color: #ffffff;
+  background: var(--cx-bg);
+  color: var(--cx-ink);
+}
+/* Collapsed rail: the toggle takes the logo row; the icons follow below it. */
+.app-shell.sidebar-collapsed .sidebar > :has(> .sidebar-toggle) {
+  right: calc((var(--sidebar-width) - var(--cx-control)) / 2);
+}
+.app-shell.sidebar-collapsed .sidebar {
+  padding-top: var(--cx-topbar);
+  padding-inline: var(--space-1, 4px);
+  align-items: center;
+}
+.app-shell.sidebar-collapsed .sidebar .brand {
+  display: none;
+}
+.fui-FluentProvider .app-shell.sidebar-collapsed .nav-item,
+.fui-FluentProvider .app-shell.sidebar-collapsed .back-to-apps {
+  /* 40 px with a mouse, 44 px (--cx-control) on touch screens. */
+  width: max(40px, var(--cx-control));
+  min-width: max(40px, var(--cx-control));
+  min-height: max(40px, var(--cx-control));
+  padding: 0;
+  justify-content: center;
+}
+.app-shell.sidebar-collapsed .sidebar-bottom {
+  padding-inline: 0;
 }
 .app-shell .workspace-switch {
   margin: 0 0 var(--space-2);
@@ -171,11 +202,11 @@
 
 /* ---------- Top bar ---------- */
 .app-shell .workspace-header {
-  min-height: 56px;
-  padding: var(--space-2) var(--page-gutter);
-  background: var(--cx-bar);
-  color: var(--cx-bar-ink);
-  border-bottom: 0;
+  min-height: var(--cx-topbar);
+  padding: 0 var(--page-gutter);
+  background: var(--cx-surface);
+  color: var(--cx-ink);
+  border-bottom: 1px solid var(--cx-border);
   box-shadow: none;
 }
 .app-shell .workspace-header-content {
@@ -183,7 +214,20 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2) var(--space-3);
-  min-height: 40px;
+  min-height: calc(var(--cx-topbar) - 1px);
+}
+/* Breadcrumb: workspace / app switcher / environment pill. */
+.app-shell .workspace-crumb {
+  max-width: 14rem;
+  overflow: hidden;
+  color: var(--cx-muted);
+  font-size: 0.875rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.app-shell .workspace-crumb-separator {
+  color: var(--cx-control-border);
+  font-size: 0.875rem;
 }
 .app-shell .selected-app-bar {
   display: flex;
@@ -231,7 +275,7 @@
   flex: 0 1 280px;
 }
 .app-shell .workspace-header .workspace-environment {
-  flex: 0 0 132px;
+  flex: 0 0 136px;
 }
 .fui-FluentProvider .app-shell .workspace-header .fui-Select {
   min-width: 0;
@@ -241,17 +285,74 @@
 .fui-FluentProvider .app-shell .workspace-header select {
   height: var(--cx-control);
   min-height: var(--cx-control);
-  padding: 0 28px 0 10px;
-  border: 1px solid var(--cx-bar-border);
+  padding: 0 28px 0 8px;
+  border: 1px solid transparent;
   border-radius: 6px;
-  background: var(--cx-bar-raised);
-  color: #f9fafb;
+  background: transparent;
+  color: var(--cx-ink);
   /* Form fields keep 16 px text (readability and no zoom on focus). */
   font-size: 1rem;
-  font-weight: 500;
+  font-weight: 600;
+  cursor: pointer;
+}
+.fui-FluentProvider .app-shell .workspace-header .fui-Select select:hover {
+  background: var(--cx-bg);
 }
 .fui-FluentProvider .app-shell .workspace-header .fui-Select__icon {
-  color: #9ca3af;
+  color: var(--cx-muted);
+}
+/* Environment pill: amber Sandbox, green Production. */
+.fui-FluentProvider .app-shell .workspace-environment .fui-Select select {
+  padding-left: 26px;
+  border-radius: 999px;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+.app-shell .workspace-environment .fui-Select {
+  position: relative;
+}
+.app-shell .workspace-environment .fui-Select::before {
+  content: "";
+  position: absolute;
+  z-index: 1;
+  top: 50%;
+  left: 12px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+.fui-FluentProvider
+  .app-shell
+  .workspace-environment--sandbox
+  .fui-Select
+  select {
+  background: var(--cx-warn-soft);
+  color: var(--cx-warn-ink);
+}
+.app-shell .workspace-environment--sandbox .fui-Select,
+.fui-FluentProvider
+  .app-shell
+  .workspace-environment--sandbox
+  .fui-Select__icon {
+  color: var(--cx-warn-ink);
+}
+.fui-FluentProvider
+  .app-shell
+  .workspace-environment--production
+  .fui-Select
+  select {
+  background: var(--cx-ok-soft);
+  color: var(--cx-ok);
+}
+.app-shell .workspace-environment--production .fui-Select,
+.fui-FluentProvider
+  .app-shell
+  .workspace-environment--production
+  .fui-Select__icon {
+  color: var(--cx-ok);
 }
 .fui-FluentProvider .app-shell .workspace-header .fui-Select::after {
   display: none;
@@ -263,8 +364,8 @@
 .app-shell .workspace-header .role-badge {
   padding: 2px 8px;
   border-radius: 999px;
-  background: var(--cx-bar-raised);
-  color: var(--cx-bar-ink);
+  background: var(--cx-bg);
+  color: var(--cx-muted);
   font-size: 0.75rem;
   font-weight: 500;
 }
@@ -276,9 +377,9 @@
 .app-shell .workspace-header .language-switcher {
   padding: 2px;
   gap: 2px;
-  border: 1px solid var(--cx-bar-border);
+  border: 1px solid var(--cx-border);
   border-radius: 8px;
-  background: var(--cx-bar-raised);
+  background: var(--cx-surface);
 }
 .fui-FluentProvider
   .app-shell
@@ -297,8 +398,57 @@
   .workspace-header
   .language-switcher
   .language-option[aria-pressed="true"] {
-  background: #374151;
-  box-shadow: inset 0 0 0 1px #6b7280;
+  background: var(--cx-brand-soft);
+  box-shadow: inset 0 0 0 1px var(--cx-brand);
+}
+
+/* Breadcrumb items sit together on the left; status and session go right. */
+.app-shell .workspace-header .selected-app-bar {
+  justify-content: flex-start;
+  gap: var(--space-2);
+}
+.app-shell .workspace-header .header-app-title {
+  flex: 0 1 auto;
+  max-width: 22rem;
+}
+.fui-FluentProvider .app-shell .workspace-header .workspace-app-select {
+  width: auto;
+  max-width: 100%;
+}
+.app-shell .workspace-header .workspace-app-state {
+  margin-left: var(--space-1, 4px);
+}
+.app-shell .workspace-header .workspace-status-value {
+  min-height: 0;
+}
+/* Phones: the app switcher alone names the place; the workspace name is in the menu. */
+@media (max-width: 600px) {
+  .app-shell .workspace-crumb,
+  .app-shell .workspace-crumb-separator {
+    display: none;
+  }
+  .app-shell .workspace-header-content {
+    padding-block: var(--space-2);
+  }
+}
+/* With a mouse on wide screens the bar stays 48px: compact language buttons. */
+@media (pointer: fine) and (min-width: 601px) {
+  .fui-FluentProvider
+    .app-shell
+    .workspace-header
+    .language-switcher
+    .language-option {
+    width: auto;
+    min-width: 36px;
+    height: auto;
+    min-height: 32px;
+    flex-basis: auto;
+    padding: 0 6px;
+  }
+  .app-shell .workspace-header .language-switcher .language-flag {
+    width: 1.375rem;
+    height: 0.9167rem;
+  }
 }
 
 /* ---------- Sandbox / availability strip ---------- */
@@ -615,7 +765,7 @@
   }
 }
 
-/* High-contrast mode: let the system palette replace the dark bar. */
+/* High-contrast mode: let the system palette replace the tinted pills. */
 @media (forced-colors: active) {
   .app-shell .workspace-header,
   .app-shell .sidebar::before {
@@ -641,4 +791,348 @@
 .fui-FluentProvider .app-shell main .fui-Label:not(.checkbox-label),
 .app-shell main label {
   row-gap: var(--space-2);
+}
+
+/* ---------- Canvas toolbars (Menu Studio) ----------
+   Icon buttons sit borderless inside grouped strips; groups are split by
+   hairlines and floating groups get the popover shadow. Buttons keep their
+   36px canvas size. */
+.fui-FluentProvider
+  .app-shell
+  .modern-studio
+  .canvas-command-bar
+  button.action-button--icon:not(.primary),
+.fui-FluentProvider
+  .app-shell
+  .modern-studio
+  .canvas-header-actions
+  button.action-button--icon:not(.primary),
+.fui-FluentProvider
+  .app-shell
+  .canonical-canvas
+  .canvas-view-tools
+  button.action-button--icon {
+  border-color: transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: #374151;
+  box-shadow: none;
+}
+.fui-FluentProvider
+  .app-shell
+  .modern-studio
+  .canvas-command-bar
+  button.action-button--icon:not(.primary):not([aria-pressed="true"]):hover:not(
+    :disabled
+  ),
+.fui-FluentProvider
+  .app-shell
+  .modern-studio
+  .canvas-header-actions
+  button.action-button--icon:not(.primary):not([aria-pressed="true"]):hover:not(
+    :disabled
+  ),
+.fui-FluentProvider
+  .app-shell
+  .canonical-canvas
+  .canvas-view-tools
+  button.action-button--icon:not([aria-pressed="true"]):hover:not(:disabled) {
+  background: var(--cx-bg);
+  color: var(--cx-ink);
+}
+.fui-FluentProvider
+  .app-shell
+  .modern-studio
+  .canvas-command-bar
+  button[aria-pressed="true"]:not(.primary),
+.fui-FluentProvider
+  .app-shell
+  .canonical-canvas
+  .canvas-view-tools
+  button[aria-pressed="true"] {
+  border-color: transparent;
+  background: #ece8f9;
+  color: var(--cx-brand);
+}
+.fui-FluentProvider
+  .app-shell
+  .modern-studio
+  .canvas-command-bar
+  button.danger:not(:disabled) {
+  color: #b91c1c;
+}
+.fui-FluentProvider
+  .app-shell
+  .modern-studio
+  .canvas-command-bar
+  button.action-button--icon:disabled,
+.fui-FluentProvider
+  .app-shell
+  .modern-studio
+  .canvas-header-actions
+  button.action-button--icon:disabled {
+  color: #9ca3af;
+  opacity: 1;
+}
+.fui-FluentProvider
+  .app-shell
+  .modern-studio
+  .canvas-command-bar
+  button.action-button--icon.primary,
+.fui-FluentProvider
+  .app-shell
+  .modern-studio
+  .canvas-header-actions
+  button.action-button--icon.primary {
+  border-radius: 6px;
+}
+.app-shell .modern-studio .canvas-command-bar {
+  gap: 2px;
+  border-bottom-color: var(--cx-border);
+}
+.app-shell
+  .modern-studio
+  .canvas-command-bar
+  > .action-tooltip-target:first-child {
+  margin-inline-end: 6px;
+}
+.app-shell .modern-studio .canvas-command-bar .canvas-tool-group {
+  gap: 2px;
+  padding-inline: 6px;
+  border-inline: 0;
+  border-inline-start: 1px solid var(--cx-border);
+}
+.app-shell
+  .modern-studio
+  .canvas-command-bar-wide
+  .canvas-secondary-tools
+  .canvas-tool-group
+  + .canvas-tool-group {
+  padding-inline-start: 6px;
+  border-inline-start: 1px solid var(--cx-border);
+}
+.app-shell
+  .modern-studio
+  .canvas-command-bar:not(.canvas-command-bar-wide)
+  .canvas-secondary-tools {
+  border-color: var(--cx-border);
+  border-radius: 12px;
+  box-shadow: var(--cx-shadow-popover);
+}
+.app-shell .modern-studio .canvas-header-actions {
+  gap: 2px;
+}
+.app-shell .canonical-canvas .react-flow__panel.canvas-view-tools {
+  padding: 4px;
+  border-color: var(--cx-border);
+  border-radius: 12px;
+  box-shadow: var(--cx-shadow-popover);
+}
+.app-shell .canonical-canvas .canvas-view-tools > [role="group"] {
+  gap: 2px;
+}
+.app-shell .canonical-canvas .canvas-view-tools output {
+  min-width: 3rem;
+  padding-inline: 6px;
+  border-inline-start: 1px solid var(--cx-border);
+  color: var(--cx-muted);
+  font-weight: 600;
+  text-align: center;
+}
+@media (forced-colors: active) {
+  .fui-FluentProvider
+    .app-shell
+    .modern-studio
+    .canvas-command-bar
+    button.action-button--icon,
+  .fui-FluentProvider
+    .app-shell
+    .canonical-canvas
+    .canvas-view-tools
+    button.action-button--icon {
+    border: 1px solid ButtonText;
+  }
+}
+
+/* ---------- Dropdowns ----------
+   One select style in the workspace: muted chevron, darker border on hover,
+   brand outline with a soft halo on keyboard focus. */
+.fui-FluentProvider .app-shell main .fui-Select select {
+  cursor: pointer;
+}
+.fui-FluentProvider .app-shell main .fui-Select select:hover:not(:disabled) {
+  border-color: #6b7280;
+}
+.fui-FluentProvider .app-shell .fui-Select select:focus-visible {
+  outline: 2px solid var(--cx-brand);
+  outline-offset: 1px;
+  box-shadow: 0 0 0 4px rgba(81, 66, 185, 0.14);
+}
+.fui-FluentProvider .app-shell main .fui-Select__icon {
+  color: var(--cx-muted);
+}
+.fui-FluentProvider .app-shell main .fui-Select select:disabled {
+  cursor: not-allowed;
+}
+
+/* ---------- Account menu (top bar, design A) ---------- */
+.app-shell .account-menu {
+  position: relative;
+}
+.fui-FluentProvider .app-shell .workspace-header .account-menu-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 0 6px 0 2px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--cx-muted);
+  cursor: pointer;
+}
+.app-shell .account-menu-toggle:hover,
+.app-shell .account-menu-toggle[aria-expanded="true"] {
+  background: var(--cx-bg);
+}
+.app-shell .account-menu-toggle:focus-visible {
+  outline: 2px solid var(--cx-brand);
+  outline-offset: 2px;
+}
+.app-shell .account-avatar {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--cx-brand-soft);
+  color: var(--cx-brand);
+  font-size: 0.6875rem;
+  font-weight: 700;
+}
+.app-shell .account-avatar--large {
+  width: 36px;
+  height: 36px;
+  font-size: 0.8125rem;
+}
+.app-shell .account-menu-panel {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 40;
+  width: min(300px, calc(100vw - 24px));
+  box-sizing: border-box;
+  padding: 6px;
+  border: 1px solid var(--cx-border);
+  border-radius: 10px;
+  background: var(--cx-surface);
+  box-shadow: var(--cx-shadow-popover);
+  color: var(--cx-ink);
+}
+.app-shell .account-menu-panel[hidden] {
+  display: none;
+}
+.app-shell .account-menu-identity {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+}
+.app-shell .account-menu-names {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.app-shell .account-menu-names strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.app-shell .workspace-header .account-menu-panel .workspace-session {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.app-shell .account-menu-separator {
+  height: 1px;
+  margin: 6px 0;
+  background: var(--cx-border-soft);
+}
+.app-shell .workspace-header .topbar-right {
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 0;
+  border: 0;
+}
+.app-shell .workspace-header .account-menu-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  padding: 2px 10px;
+}
+/* The header hides field labels; in the open panel they read as text. */
+.app-shell .workspace-header .account-menu-panel .workspace-field-label {
+  position: static;
+  width: auto;
+  height: auto;
+  overflow: visible;
+  clip-path: none;
+}
+.app-shell .account-menu-row .language-switcher {
+  margin-left: auto;
+}
+/* Narrow layouts hide the header connection badge; the menu has room. */
+.app-shell .workspace-header .account-menu-panel .api-badge {
+  display: inline-flex;
+}
+/* The header is a container (its own stacking context): lift it above the
+   page, and keep page layers (draft menu, canvas tools) inside main, so the
+   open account menu is never covered. The mobile drawer still sits on top. */
+.app-shell .workspace-header {
+  position: relative;
+  z-index: 1;
+}
+.app-shell .main-area > main {
+  isolation: isolate;
+}
+/* Account menu links and actions (Studio guide, Sign out). */
+.fui-FluentProvider .app-shell .workspace-header .account-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: max(36px, var(--cx-control));
+  padding: 0 10px;
+  box-sizing: border-box;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--cx-ink);
+  font: inherit;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+.app-shell .workspace-header .account-menu-item:hover {
+  background: var(--cx-bg);
+}
+.app-shell .workspace-header .account-menu-item:focus-visible {
+  outline: 2px solid var(--cx-brand);
+  outline-offset: -2px;
+}
+.app-shell .workspace-header .account-menu-item svg {
+  flex: none;
+  color: var(--cx-muted);
+}
+.fui-FluentProvider .app-shell .workspace-header .account-menu-item--danger,
+.app-shell .workspace-header .account-menu-item--danger svg {
+  color: #b91c1c;
+}
+.app-shell .workspace-header .account-menu-item:disabled {
+  color: #9ca3af;
+  cursor: not-allowed;
 }

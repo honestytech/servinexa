@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { controlApiRoot } from "./control-paths";
+import { chooseLanguage } from "./account-menu";
 
 const api = controlApiRoot;
 async function openCommercial(page: Page) {
@@ -152,7 +153,7 @@ export function commercialCases(connect: (page: Page) => Promise<void>) {
         path.endsWith("/records/plan/synthetic-accepted-plan"),
       ),
     ).toBe(true);
-    await page.getByRole("button", { name: /^Français/ }).click();
+    await chooseLanguage(page, "fr");
     await expect(
       page.getByRole("heading", { name: "Facturation et consommation" }),
     ).toBeVisible();

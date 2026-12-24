@@ -69,6 +69,7 @@ describe("customer-owned application workspace", () => {
     expect(document.querySelector(".role-badge")).toHaveTextContent("Developer");
     navigate("Menu Studio");
     expect(screen.getByRole("button", { name: "Publish" })).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: /^Account: workspace, language/ }));
     fireEvent.click(screen.getByRole("button", { name: /^Français/ }));
     expect(document.querySelector(".role-badge")).toHaveTextContent("Développeur");
     expect(screen.getByRole("button", { name: "Publier" })).toBeEnabled();

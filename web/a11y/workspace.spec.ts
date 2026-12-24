@@ -1,6 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import { integrationFixture, returnFixture } from "../tests/fixtures";
+import { chooseLanguage } from "../e2e/account-menu";
 
 const app = {
   id: "test-app", customer_id: "test-customer", name: "Accessibility test app",
@@ -256,7 +257,7 @@ test("all workspace screens pass automated accessibility checks", async ({ page 
 test("all customer screens localize in French and preserve menu edits and preference", async ({ page }) => {
   await mockApi(page);
   await page.goto("/login");
-  await page.getByRole("button", { name: "Français — Passer l’interface en français" }).click();
+  await chooseLanguage(page, "fr");
   await expect(page.locator("html")).toHaveAttribute("lang", "fr");
   await audit(page, "french-login");
   await page.getByLabel("Jeton bearer du service client").fill("a11y-test-token");
@@ -272,9 +273,9 @@ test("all customer screens localize in French and preserve menu edits and prefer
   }
   await navigate(page, "Studio de menus");
   await page.getByRole("textbox", { name: "Titre", exact: true }).fill("Cancel — exact customer-authored text");
-  await page.getByRole("button", { name: "English — Switch interface to English" }).click();
+  await chooseLanguage(page, "en");
   await expect(page.getByRole("textbox", { name: "Title", exact: true })).toHaveValue("Cancel — exact customer-authored text");
-  await page.getByRole("button", { name: "Français — Passer l’interface en français" }).click();
+  await chooseLanguage(page, "fr");
   await expect(page.getByRole("textbox", { name: "Titre", exact: true })).toHaveValue("Cancel — exact customer-authored text");
   expect(await page.evaluate(() => localStorage.getItem("servinexa-language"))).toBe("fr");
   page.once("dialog", dialog => dialog.accept());
@@ -341,12 +342,14 @@ test("workspace context and controls share a responsive header", async ({ page }
   const header = page.getByRole("banner");
   await expect(header.getByRole("region", { name: "Selected app workspace" })).toBeVisible();
   await expect(header.getByRole("combobox", { name: "Switch app" })).toBeVisible();
+  await header.getByRole("button", { name: /^Account: workspace, language/ }).click();
   await expect(header.getByText("Connected", { exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
   await expect(header.locator(".breadcrumb")).toHaveCount(0);
   await expect(header.locator(".header-app-title")).toContainText(app.name);
   await expect(header.locator(".header-app-title")).toContainText("active");
   for (const language of ["English — Switch interface to English", "Français — Passer l’interface en français"]) {
-    await header.getByRole("button", { name: language, exact: true }).click();
+    await chooseLanguage(header, language.startsWith("Français") ? "fr" : "en");
     if (test.info().project.name === "desktop") {
       const centers = await header.locator(".workspace-header-content > .selected-app-bar, .workspace-header-content > .topbar-right").evaluateAll(elements =>
         elements.map(element => { const bounds = element.getBoundingClientRect(); return bounds.y + bounds.height / 2; }),
@@ -362,7 +365,7 @@ test("expanded navigation shows translated labels in both interface languages", 
   await login(page);
   await openApp(page);
   for (const language of ["English — Switch interface to English", "Français — Passer l’interface en français"]) {
-    await page.getByRole("banner").getByRole("button", { name: language, exact: true }).click();
+    await chooseLanguage(page.getByRole("banner"), language.startsWith("Français") ? "fr" : "en");
     const french = language.startsWith("Français");
     const open = page.getByRole("button", { name: french ? "Ouvrir la navigation" : "Open navigation", exact: true });
     const mobile = await open.isVisible();
@@ -401,13 +404,13 @@ test("desktop navigation collapses and expands without losing workspace state", 
   for (const icon of await navigation.locator(".action-button-icon svg").all()) await expect(icon).toBeVisible();
   await expect(navigation.getByRole("button", { name: "Menu Studio", exact: true })).toHaveAttribute("aria-current", "page");
   await expect(page.getByRole("button", { name: "Back to My apps", exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Sign out", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Account: workspace, language, sign out/ })).toBeVisible();
   await expect(title).toHaveValue("Retained while navigation collapses");
   await audit(page, "collapsed-navigation");
   await navigate(page, "Overview");
   await navigate(page, "Menu Studio");
   await expect(title).toHaveValue("Retained while navigation collapses");
-  await page.getByRole("banner").getByRole("button", { name: "Français — Passer l’interface en français", exact: true }).click();
+  await chooseLanguage(page.getByRole("banner"), "fr");
   const frenchNavigation = page.getByRole("navigation", { name: "Navigation principale" });
   await expect(frenchNavigation.getByRole("button", { name: "Studio de menus", exact: true })).toHaveAttribute("aria-current", "page");
   await page.emulateMedia({ forcedColors: "active" });
@@ -507,7 +510,7 @@ test("REST integration editors expose headers, repeated parameters and body form
   await page.getByRole("textbox", { name: "Fetch balance content type", exact: true }).fill("application/xml");
   await format.selectOption("json");
   await page.getByRole("textbox", { name: "Fetch balance body JSON", exact: true }).fill('[{"phone":"{mobile_number}","token":"{secret:CONNECTOR_TEST_TOKEN}"}]');
-  await page.getByRole("button", { name: "Français — Passer l’interface en français", exact: true }).click();
+  await chooseLanguage(page, "fr");
   await expect(page.getByRole("textbox", { name: "En-têtes de Fetch balance : valeur du champ 1", exact: true })).toHaveValue("{mobile_number}");
   await expect(page.getByRole("textbox", { name: "Paramètres de requête de Fetch balance : valeur du champ 2", exact: true })).toHaveValue("{input}");
   await page.getByRole("combobox", { name: "Format du corps de Fetch balance", exact: true }).selectOption("raw");
@@ -550,7 +553,7 @@ test("integration test controls confirm unsaved requests and show configuration-
   expect(calls[1].variables.mobile_number).toBe("243000000000");
   await action.getByRole("textbox", { name: "Fetch balance path", exact: true }).fill("/changed");
   await expect(action.getByRole("status")).toHaveCount(0);
-  await page.getByRole("button", { name: "Français — Passer l’interface en français", exact: true }).click();
+  await chooseLanguage(page, "fr");
   page.once("dialog", dialog => dialog.accept());
   await action.getByRole("button", { name: "Envoyer un test pour Fetch balance", exact: true }).click();
   await expect(action.getByRole("status")).toHaveText("Test réussi pour ces paramètres.");
@@ -689,10 +692,10 @@ test("read-only users can reveal and copy technical IDs without enabling edits",
   await connector.getByRole("button", { name: "Copy Connector ID for Fixture app", exact: true }).click();
   await expect(connector.getByRole("status")).toHaveText("ID copied.");
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("fixture_app");
-  await page.getByRole("button", { name: "Français — Passer l’interface en français", exact: true }).click();
+  await chooseLanguage(page, "fr");
   await connector.getByRole("button", { name: "Copier ID du connecteur pour Fixture app", exact: true }).click();
   await expect(connector.getByRole("status")).toHaveText("ID copié.");
-  await page.getByRole("button", { name: "English — Switch interface to English", exact: true }).click();
+  await chooseLanguage(page, "en");
   await audit(page, "read-only-technical-details");
   await navigate(page, "Menu Studio");
   await expect(page.getByRole("textbox", { name: "Node ID", exact: true })).toHaveCount(0);
@@ -927,7 +930,7 @@ test("inspector header uses compact Fluent tabs and grouped save status without 
   const minimumTarget = await page.evaluate(() => matchMedia("(pointer: coarse)").matches ? 44 : 32);
   await toolbar.screenshot({ path: `/Users/cmbuyamba/.copilot/session-state/81db1475-7093-4782-a21d-a877138ff168/files/inspector-header-polished-${test.info().project.name}.png` });
   for (const language of ["en", "fr"]) {
-    if (language === "fr") await page.getByRole("button", { name: "Français — Passer l’interface en français", exact: true }).click();
+    if (language === "fr") await chooseLanguage(page, "fr");
     for (const scale of [100, 200]) {
       await page.addStyleTag({ content: `html { font-size: ${scale}%; }` });
       expect(await toolbar.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
@@ -1376,7 +1379,7 @@ test("laptop editing provides full-height fields and an accessible canvas in bot
   await openApp(page);
   await navigate(page, "Menu Studio");
   for (const language of ["English — Switch interface to English", "Français — Passer l’interface en français"]) {
-    await page.getByRole("button", { name: language, exact: true }).click();
+    await chooseLanguage(page, language.startsWith("Français") ? "fr" : "en");
     const french = language.startsWith("Français");
     const canvas = page.getByRole("region", { name: french ? "Canevas du menu" : "Menu canvas", exact: true });
     const title = page.getByRole("textbox", { name: french ? "Titre" : "Title", exact: true });
@@ -1535,7 +1538,7 @@ test("mobile navigation is modal, dismissible and restores focus", async ({ page
   await expect(page.getByRole("button", { name: "Close navigation", exact: true })).toBeFocused();
   await audit(page, "mobile-drawer");
   await page.keyboard.press("Shift+Tab");
-  await expect(drawer.getByRole("button", { name: "Sign out" })).toBeFocused();
+  await expect(drawer.getByRole("button", { name: "App settings", exact: true })).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(page.getByRole("button", { name: "Close navigation", exact: true })).toBeFocused();
   await page.keyboard.press("Escape");
@@ -1638,7 +1641,7 @@ test("user text spacing preserves readable controls and responsive layout", asyn
 test("translated interface text declares its language without mislabelling English content", async ({ page }) => {
   await login(page);
   await openApp(page);
-  await page.getByRole("button", { name: "Français — Passer l’interface en français", exact: true }).click();
+  await chooseLanguage(page, "fr");
   await expect(page.locator("html")).toHaveAttribute("lang", "fr");
   await expect(page.getByRole("heading", { name: "Vue d’ensemble", exact: true })).toHaveAttribute("lang", "fr");
   await navigate(page, "Studio de menus");

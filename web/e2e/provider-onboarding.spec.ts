@@ -8,6 +8,7 @@ import type {
   StudioDraft,
   StudioVersion,
 } from "@servinexa/contracts";
+import { chooseLanguage } from "./account-menu";
 
 test("native Twilio candidate saves through the actual Production API and survives reload without execution", async ({
   page,
@@ -125,13 +126,7 @@ test("native Twilio candidate saves through the actual Production API and surviv
     await page
       .getByRole("button", { name: /Owned Twilio candidate$/, exact: false })
       .click();
-    if (french)
-      await page
-        .getByRole("button", {
-          name: "Français — Passer l’interface en français",
-          exact: true,
-        })
-        .click();
+    if (french) await chooseLanguage(page, "fr");
     const navigation = page.getByRole("button", {
       name: l("Open navigation", "Ouvrir la navigation"),
       exact: true,
@@ -281,13 +276,7 @@ test("scoped provider assets and write-only rotation remain configuration-only",
       exact: true,
     })
     .click();
-  if (french)
-    await page
-      .getByRole("button", {
-        name: "Français — Passer l’interface en français",
-        exact: true,
-      })
-      .click();
+  if (french) await chooseLanguage(page, "fr");
   const navigation = page.getByRole("button", {
     name: l("Open navigation", "Ouvrir la navigation"),
     exact: true,

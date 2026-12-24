@@ -2187,4 +2187,7 @@ export const frenchMessages: Record<string, string> = {
     "Trafic, étapes du menu et changements récents de cette application.",
   "{0} configuration issue(s) to review":
     "{0} problème(s) de configuration à vérifier",
+  Account: "Compte",
+  "Account: workspace, language, sign out":
+    "Compte : espace de travail, langue, déconnexion",
 };

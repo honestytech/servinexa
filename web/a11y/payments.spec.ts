@@ -2,6 +2,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import type { PaymentFeeMode, PaymentView } from "@servinexa/contracts";
 import { controlApiPathname, controlApiRoute } from "../e2e/control-paths";
+import { chooseLanguage } from "../e2e/account-menu";
 
 const productionCapture =
   process.env.SERVINEXA_PAYMENT_PRODUCTION_CAPTURE === "1";
@@ -348,9 +349,7 @@ test("read-only creation evidence exposes exact financial differences accessibly
       () => window.document.documentElement.scrollWidth <= innerWidth + 1,
     ),
   ).toBe(true);
-  await page
-    .getByRole("button", { name: "Français — Passer l’interface en français" })
-    .click();
+  await chooseLanguage(page, "fr");
   const french = panel.getByRole("region", {
     name: "Preuves de la réponse de création",
   });
@@ -834,12 +833,7 @@ for (const recovery of ["empty", "offline"] as const) {
     ).toBeDisabled();
     await expect(apiInput).toHaveValue("unrelated_authored_action");
     expect(await guardedUnload(page)).toBe(true);
-    await page
-      .getByRole("button", {
-        name: "Français — Passer l’interface en français",
-        exact: true,
-      })
-      .click();
+    await chooseLanguage(page, "fr");
     await panel
       .getByRole("button", {
         name: "Arrêter le suivi de cette demande",
@@ -875,12 +869,7 @@ for (const recovery of ["empty", "offline"] as const) {
     await expect(apiInput).toHaveValue("unrelated_authored_action");
     expect(await guardedUnload(page)).toBe(true);
     await audit(page, panel);
-    await page
-      .getByRole("button", {
-        name: "English — Switch interface to English",
-        exact: true,
-      })
-      .click();
+    await chooseLanguage(page, "en");
     await page.getByRole("tab", { name: "API actions", exact: true }).click();
     await page
       .getByRole("button", { name: "Discard request edits", exact: true })
@@ -909,12 +898,7 @@ test("stalled payment settings reach localized Reload and recover without a prov
   await expect(
     panel.getByText("Payment settings unavailable.", { exact: true }),
   ).toBeVisible();
-  await page
-    .getByRole("button", {
-      name: "Français — Passer l’interface en français",
-      exact: true,
-    })
-    .click();
+  await chooseLanguage(page, "fr");
   await expect(
     panel.getByText("Configuration des paiements indisponible.", {
       exact: true,
@@ -951,12 +935,7 @@ test("future UAT approval shows localized guidance until the exact start boundar
     panel.getByRole("button", { name: "Add UAT payment", exact: true }),
   ).toBeDisabled();
   await audit(page, panel);
-  await page
-    .getByRole("button", {
-      name: "Français — Passer l’interface en français",
-      exact: true,
-    })
-    .click();
+  await chooseLanguage(page, "fr");
   await expect(
     panel.getByText(/L’approbation UAT n’est pas encore active/),
   ).toBeVisible();
@@ -1150,12 +1129,7 @@ test("automatic history refresh pauses after twelve cycles with accessible manua
     panel.getByText(/A tracked request could not be refreshed/),
   ).toBeVisible();
   await audit(page, panel);
-  await page
-    .getByRole("button", {
-      name: "Français — Passer l’interface en français",
-      exact: true,
-    })
-    .click();
+  await chooseLanguage(page, "fr");
   await expect(
     panel.getByText(
       "L’actualisation automatique de l’historique est en pause. Utilisez Actualiser l’historique pour consulter le dernier statut enregistré.",
@@ -1338,10 +1312,7 @@ test("retired not-sent history has no Retry and UAT limits distinguish temporary
     panel.getByText(/retained-payment cap does not reset/),
   ).toBeVisible();
   await audit(page, panel);
-  await page
-    .getByRole("button", { name: "Français — Passer l’interface en français" })
-    .first()
-    .click();
+  await chooseLanguage(page, "fr");
   await expect(
     panel.getByText(/le plafond de paiements conservés ne se réinitialise pas/),
   ).toBeVisible();
@@ -1619,12 +1590,7 @@ for (const source of ["create response", "exact recovery"] as const) {
     ).toBeEnabled();
     expect(await guardedUnload(page)).toBe(false);
     await audit(page, panel);
-    await page
-      .getByRole("button", {
-        name: "Français — Passer l’interface en français",
-        exact: true,
-      })
-      .click();
+    await chooseLanguage(page, "fr");
     await expect(
       panel.getByText(
         /Aucune confirmation de paiement n’est attendue pour cette tentative/,
@@ -1707,12 +1673,7 @@ test("proven-not-sent Retry preserves its reference and validates test phone/ema
   await panel
     .getByLabel("Test email (required for card checkout)", { exact: true })
     .fill("synthetic@example.test");
-  await page
-    .getByRole("button", {
-      name: "Français — Passer l’interface en français",
-      exact: true,
-    })
-    .click();
+  await chooseLanguage(page, "fr");
   await audit(page, panel);
   await panel
     .getByRole("button", { name: "Examiner le paiement UAT", exact: true })
@@ -1796,12 +1757,7 @@ for (const removed of [false, true]) {
         panel.getByText(/Enter a positive exact amount/),
       ).toHaveCount(0);
       await audit(page, panel);
-      await page
-        .getByRole("button", {
-          name: "Français — Passer l’interface en français",
-          exact: true,
-        })
-        .click();
+      await chooseLanguage(page, "fr");
       await expect(
         panel.getByText(
           "Sélectionnez une devise et un opérateur de paiement disponibles avant de vérifier.",
@@ -1831,12 +1787,7 @@ for (const removed of [false, true]) {
       panel.getByRole("button", { name: "Cancel payment", exact: true }),
     ).toBeFocused();
     await audit(page, panel);
-    await page
-      .getByRole("button", {
-        name: "Français — Passer l’interface en français",
-        exact: true,
-      })
-      .click();
+    await chooseLanguage(page, "fr");
     const cancel = panel.getByRole("button", {
       name: "Annuler le paiement",
       exact: true,
@@ -1890,12 +1841,7 @@ test("configured customer-paid fees are explicit and accessible before initiatio
   ).toBeVisible();
   await audit(page, page.getByRole("dialog"));
   await page.keyboard.press("Escape");
-  await page
-    .getByRole("button", {
-      name: "Français — Passer l’interface en français",
-      exact: true,
-    })
-    .click();
+  await chooseLanguage(page, "fr");
   await expect(
     panel.getByText(
       /client paie le montant saisi plus les frais du prestataire/,
@@ -1963,12 +1909,7 @@ test("UAT payment form, confirmation and merchant labels are accessible in Engli
   await audit(page, page.getByRole("dialog"));
   await page.keyboard.press("Escape");
   await expect(review).toBeFocused();
-  await page
-    .getByRole("button", {
-      name: "Français — Passer l’interface en français",
-      exact: true,
-    })
-    .click();
+  await chooseLanguage(page, "fr");
   await expect(panel.getByLabel("Référence métier")).toHaveValue(
     "Synthetic-Draft",
   );
@@ -2108,12 +2049,7 @@ test("read-only UAT history retains keyboard-accessible technical IDs and provid
     panel.getByLabel("Candidate provider transaction ID", { exact: true }),
   ).toHaveCount(0);
   await audit(page, panel);
-  await page
-    .getByRole("button", {
-      name: "Français — Passer l’interface en français",
-      exact: true,
-    })
-    .click();
+  await chooseLanguage(page, "fr");
   await audit(page, panel);
   expect(writes).toEqual([]);
 });

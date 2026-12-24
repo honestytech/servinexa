@@ -8,6 +8,7 @@ import {
   contextCapability,
   contextExperience,
 } from "../../tests/fixtures/channel-context";
+import { chooseLanguage } from "./account-menu";
 
 test("channel tester controls save masked Sandbox routing with accessible desktop and mobile layouts", async ({
   page,
@@ -168,13 +169,7 @@ test("channel tester controls save masked Sandbox routing with accessible deskto
       exact: true,
     })
     .click();
-  if (mobile)
-    await page
-      .getByRole("button", {
-        name: "Français — Passer l’interface en français",
-        exact: true,
-      })
-      .click();
+  if (mobile) await chooseLanguage(page, "fr");
   const navigation = page.getByRole("button", {
     name: l("Open navigation"),
     exact: true,
@@ -286,13 +281,7 @@ test("compact flow properties and step editing preserve draft semantics and exac
       exact: true,
     })
     .click();
-  if (mobile)
-    await page
-      .getByRole("button", {
-        name: "Français — Passer l’interface en français",
-        exact: true,
-      })
-      .click();
+  if (mobile) await chooseLanguage(page, "fr");
   const navigation = page.getByRole("button", {
     name: l("Open navigation"),
     exact: true,
@@ -430,7 +419,10 @@ test("compact flow properties and step editing preserve draft semantics and exac
     .click();
   await expect(
     settings.getByRole("radio", {
-      name: l("Select API {0}").replace("{0}", `GetExternalRequest · ${l("Version {0}").replace("{0}", "1.0")}`),
+      name: l("Select API {0}").replace(
+        "{0}",
+        `GetExternalRequest · ${l("Version {0}").replace("{0}", "1.0")}`,
+      ),
       exact: true,
     }),
   ).toBeChecked();
@@ -481,7 +473,10 @@ test("compact flow properties and step editing preserve draft semantics and exac
   });
   await settings
     .getByRole("radio", {
-      name: l("Select API {0}").replace("{0}", `Demo process-decision · ${l("Version {0}").replace("{0}", "1.0")}`),
+      name: l("Select API {0}").replace(
+        "{0}",
+        `Demo process-decision · ${l("Version {0}").replace("{0}", "1.0")}`,
+      ),
       exact: true,
     })
     .check();
@@ -629,13 +624,7 @@ test("submission confirmation is reviewed and answered only through the input", 
       exact: true,
     })
     .click();
-  if (info.project.name === "mobile")
-    await page
-      .getByRole("button", {
-        name: "Français — Passer l’interface en français",
-        exact: true,
-      })
-      .click();
+  if (info.project.name === "mobile") await chooseLanguage(page, "fr");
   const navigation = page.getByRole("button", {
     name: l("Open navigation"),
     exact: true,

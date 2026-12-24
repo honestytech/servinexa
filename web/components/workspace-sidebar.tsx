@@ -2,12 +2,10 @@
 
 import {
   Activity,
-  BookOpen,
   Cable,
   History,
   Layers,
   LayoutDashboard,
-  LogOut,
   Network,
   PackageCheck,
   PanelLeftClose,
@@ -16,9 +14,7 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
-import type { ApplicationEnvironment } from "@servinexa/contracts";
 import { useLocale } from "../lib/i18n";
-import type { Application, Identity } from "../lib/menu";
 import type { useWorkspaceNavigation } from "../lib/use-workspace-navigation";
 import { ServinexaMark, ServinexaWordmark } from "./brand-mark";
 import { Button } from "./ui";
@@ -49,28 +45,18 @@ const nav = [
 
 export default function WorkspaceSidebar({
   navigation,
-  application,
-  identity,
   canonical,
-  production,
-  environment,
   page,
   busy,
   onNavigate,
   onBackToApps,
-  onSignOut,
 }: {
   navigation: ReturnType<typeof useWorkspaceNavigation>;
-  application: Pick<Application, "name" | "short_code">;
-  identity: Pick<Identity, "role" | "customer">;
   canonical: boolean;
-  production: boolean;
-  environment: ApplicationEnvironment;
   page: WorkspacePage;
   busy: boolean;
   onNavigate: (page: WorkspacePage) => void;
   onBackToApps: () => void;
-  onSignOut: () => void;
 }) {
   const { t: ui, language } = useLocale();
   const {
@@ -114,7 +100,8 @@ export default function WorkspaceSidebar({
           lang={language}
           className="icon-button sidebar-toggle"
           aria-label={toggleLabel}
-          title={toggleLabel}
+          title={`${toggleLabel} (Ctrl+B / ⌘B)`}
+          aria-keyshortcuts="Control+B Meta+B"
           aria-expanded={!sidebarCollapsed}
           aria-controls="workspace-navigation-links"
           onClick={() => setSidebarCollapsed((value) => !value)}
@@ -145,37 +132,6 @@ export default function WorkspaceSidebar({
           <Layers size={15} />
           <span>{ui("Back to My apps")}</span>
         </Button>
-        <div
-          className="workspace-switch"
-          title={`${application.name} · ${application.short_code}`}
-        >
-          <span className="workspace-avatar" aria-hidden="true">
-            {application.name.slice(0, 1).toUpperCase() || "•"}
-          </span>
-          <div>
-            <strong>
-              <span>{application.name}</span>
-              <code
-                title={
-                  production
-                    ? ui("Supported production channel")
-                    : canonical
-                      ? ui("Local USSD code")
-                      : ui("Assigned shortcode {0}", {
-                          0: application.short_code,
-                        })
-                }
-              >
-                {canonical && environment === "sandbox"
-                  ? ui("Sandbox workspace")
-                  : production
-                    ? ui("Approved channels only")
-                    : application.short_code ||
-                      (canonical ? ui("Not bound") : "")}
-              </code>
-            </strong>
-          </div>
-        </div>
         <nav id="workspace-navigation-links" aria-label={ui("Main navigation")}>
           {nav
             .filter((item) => canonical || item.id !== "billing")
@@ -209,39 +165,6 @@ export default function WorkspaceSidebar({
               </Button>,
             ])}
         </nav>
-        <a
-          className="nav-item"
-          href="/docs/menu-studio"
-          target="_blank"
-          rel="noopener noreferrer"
-          aria-label={ui("Open Studio guide in a new tab")}
-          title={ui("Open Studio guide in a new tab")}
-        >
-          <BookOpen size={19} aria-hidden="true" />
-          <span>{ui("Studio guide")}</span>
-        </a>
-        <div className="sidebar-bottom">
-          <div className="role-avatar" aria-hidden="true">
-            {identity.role === "admin"
-              ? "D"
-              : identity.role.slice(0, 1).toUpperCase()}
-          </div>
-          <div>
-            <strong title={identity.customer.name}>
-              {identity.customer.name}
-            </strong>
-          </div>
-          <Button
-            lang={language}
-            className="icon-button"
-            aria-label={ui("Sign out")}
-            title={ui("Sign out")}
-            disabled={busy}
-            onClick={onSignOut}
-          >
-            <LogOut size={17} />
-          </Button>
-        </div>
       </div>
     </>
   );
