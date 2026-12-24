@@ -1,0 +1,211 @@
+/*
+ * Menu Studio side panels in the console layout (approved canvas,
+ * FlowSettings and Ed* screens): flush white panels with a compact header,
+ * left-aligned pill tabs, 12 px padding, 12 px labels and 32 px fields (44 px
+ * on touch screens). Flow settings is a portaled drawer; the step editor
+ * floats inside the canvas.
+ */
+.studio-properties {
+  --cx-panel-control: 2rem;
+}
+@media (pointer: coarse), (max-width: 600px) {
+  .studio-properties {
+    --cx-panel-control: 2.75rem;
+  }
+}
+
+/* ---------- Flow settings drawer: flush to the right edge ---------- */
+.fui-FluentProvider .fui-DialogSurface.flow-settings-drawer {
+  inset: 0 0 0 auto;
+  width: min(26.25rem, 100%);
+  height: 100dvh;
+  border: 0;
+  border-left: 1px solid #e5e7eb;
+  border-radius: 0;
+  background: #ffffff;
+  box-shadow: -12px 0 32px rgba(17, 24, 39, 0.12);
+}
+.flow-settings-drawer .flow-settings-heading {
+  min-height: 48px;
+  padding: 8px 12px;
+  border-bottom-color: #e5e7eb;
+}
+.flow-settings-drawer .flow-settings-title {
+  gap: 8px;
+}
+.flow-settings-drawer .flow-settings-title-icon {
+  display: none;
+}
+.flow-settings-drawer .flow-settings-heading h2 {
+  font-size: 0.8125rem;
+  letter-spacing: 0;
+}
+.flow-settings-drawer .flow-settings-heading p {
+  margin-top: 0;
+  color: #5b6472;
+  font-size: 0.6875rem;
+}
+.flow-settings-drawer .flow-settings-footer {
+  padding: 10px 12px;
+  border-top: 1px solid #e5e7eb;
+  background: #ffffff;
+}
+/* Sections are plain groups separated by a rule, not cards. */
+.flow-settings-drawer .flow-settings-section {
+  padding: 12px;
+}
+.flow-settings-drawer .flow-settings-section .flow-settings-identity,
+.flow-settings-drawer
+  .flow-settings-section
+  .shared-variables[data-section="navigation"] {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.flow-settings-drawer
+  .flow-settings-section
+  .shared-variables[data-section="navigation"] {
+  margin-top: 4px;
+  padding-top: 12px;
+  border-top: 1px solid #eef0f3;
+}
+.flow-settings-drawer .flow-settings-section h3 {
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+.flow-settings-drawer .flow-settings-section .checkbox-label {
+  border-color: #e5e7eb;
+  background: #ffffff;
+}
+.flow-settings-drawer .flow-settings-section .shared-variable-row {
+  border-color: #e5e7eb;
+  border-radius: 6px;
+}
+
+/* ---------- Pill tabs (both panels) ---------- */
+.flow-settings-drawer .flow-settings-tabs,
+.studio-properties .studio-properties-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  margin: 0;
+  padding: 6px 8px;
+  border: 0;
+  border-bottom: 1px solid #e5e7eb;
+  border-radius: 0;
+  background: transparent;
+}
+.fui-FluentProvider .flow-settings-drawer .flow-settings-tabs [role="tab"],
+.fui-FluentProvider .studio-properties .studio-properties-tabs [role="tab"] {
+  flex: 0 0 auto;
+  justify-content: center;
+  width: auto;
+  min-width: 0;
+  min-height: 28px;
+  height: auto;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  box-shadow: none;
+  color: #374151;
+  font-size: 0.75rem;
+  font-weight: 400;
+}
+.fui-FluentProvider
+  .flow-settings-drawer
+  .flow-settings-tabs
+  [role="tab"]:hover,
+.fui-FluentProvider
+  .studio-properties
+  .studio-properties-tabs
+  [role="tab"]:hover {
+  background: #f3f4f6;
+  color: #111827;
+}
+.fui-FluentProvider
+  .flow-settings-drawer
+  .flow-settings-tabs
+  [aria-selected="true"],
+.fui-FluentProvider
+  .studio-properties
+  .studio-properties-tabs
+  [aria-selected="true"],
+.fui-FluentProvider
+  .flow-settings-drawer
+  .flow-settings-tabs
+  [aria-selected="true"]:hover,
+.fui-FluentProvider
+  .studio-properties
+  .studio-properties-tabs
+  [aria-selected="true"]:hover {
+  background: #efedfb;
+  color: #5142b9;
+  font-weight: 600;
+}
+@media (pointer: coarse), (max-width: 600px) {
+  .fui-FluentProvider .flow-settings-drawer .flow-settings-tabs [role="tab"],
+  .fui-FluentProvider .studio-properties .studio-properties-tabs [role="tab"] {
+    min-height: 2.75rem;
+  }
+}
+@media (forced-colors: active) {
+  .fui-FluentProvider .studio-properties [role="tab"][aria-selected="true"],
+  .fui-FluentProvider .flow-settings-tabs [aria-selected="true"] {
+    outline: 2px solid CanvasText;
+  }
+}
+
+/* ---------- Labels and 32 px fields ---------- */
+.fui-FluentProvider .studio-properties .fui-Label {
+  color: #374151;
+  font-weight: 500;
+}
+.fui-FluentProvider .studio-properties :is(.fui-Input, .fui-Select) {
+  min-height: var(--cx-panel-control);
+  height: var(--cx-panel-control);
+}
+.fui-FluentProvider
+  .studio-properties
+  :is(.fui-Input__input, .fui-Select__select) {
+  min-height: calc(var(--cx-panel-control) - 2px);
+  height: calc(var(--cx-panel-control) - 2px);
+  font-size: 0.8125rem;
+}
+.fui-FluentProvider .studio-properties .fui-Textarea__textarea {
+  font-size: 0.8125rem;
+}
+.fui-FluentProvider .studio-properties .canvas-step-footer button,
+.fui-FluentProvider .studio-properties footer button:not(.action-button--icon),
+.fui-FluentProvider .flow-settings-footer button:not(.action-button--icon) {
+  min-height: var(--cx-panel-control);
+  padding-inline: 12px;
+  font-size: 0.8125rem;
+}
+@media (pointer: coarse), (max-width: 600px) {
+  .fui-FluentProvider
+    .studio-properties
+    :is(.fui-Input__input, .fui-Select__select, .fui-Textarea__textarea) {
+    font-size: 1rem;
+  }
+}
+
+/* ---------- Step editor ---------- */
+.canvas-step-editor.studio-properties {
+  border-color: #e5e7eb;
+  border-radius: 8px;
+  box-shadow: 0 12px 32px rgba(17, 24, 39, 0.14);
+}
+.canvas-step-editor.studio-properties > header {
+  min-height: 48px;
+  padding: 8px 12px;
+  border-bottom: 1px solid #e5e7eb;
+}
+.canvas-step-editor.studio-properties .canvas-step-fields {
+  padding: 12px;
+}
+.canvas-step-editor.studio-properties footer {
+  padding: 10px 12px;
+  border-top: 1px solid #e5e7eb;
+}

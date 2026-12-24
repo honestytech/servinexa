@@ -2008,7 +2008,8 @@ test("canvas-first editing opens settings on demand, edits steps, supports histo
   const layoutRight = await page.evaluate(
     () => document.documentElement.getBoundingClientRect().right,
   );
-  const drawerInset = page.viewportSize()!.width <= 480 ? 8 : 12;
+  // The drawer sits flush against the right edge (console layout).
+  const drawerInset = 0;
   expect(bounds.x + bounds.width).toBeCloseTo(layoutRight - drawerInset, 0);
   // Model a reserved classic scrollbar even on overlay-scrollbar hosts.
   const reservedGutter = await drawer.evaluate((surface) => {
