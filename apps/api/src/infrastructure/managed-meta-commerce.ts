@@ -15,7 +15,10 @@ import type { ManagedMetaScope } from "../application/managed-meta.js";
 import type { PostgresManagedMetaRegistry } from "./managed-meta-registry.js";
 import { lockProductionWorkspaceSchema } from "./scoped-production-indexes.js";
 
-const migration = () => readFileSync(new URL("../../migrations/managed-meta/0002_commerce_proposals.sql", import.meta.url), "utf8");
+let migrationSource: string | undefined;
+const migration = () => migrationSource ??= readFileSync(
+  new URL("../../migrations/managed-meta/0002_commerce_proposals.sql", import.meta.url), "utf8",
+);
 const digests = (key: Uint8Array) => ({
   schema: createHash("sha256").update(migration()).digest("hex"),
   key: createHash("sha256").update("managed.meta.commerce.v1\0").update(key).digest("hex"),
@@ -79,22 +82,52 @@ export async function provisionManagedMetaCommerceSchema(pool: Pool, key: Uint8A
 }
 
 export class ManagedMetaCommerceProposals {
+  private qualification: ReturnType<typeof digests> | false | undefined;
   constructor(
     private readonly appSlot: string,
     private readonly key: Uint8Array,
   ) {}
-  available(client: Pick<Pool, "query">) { return verifyManagedMetaCommerceSchema(client, this.key); }
+  async available(client: Pick<Pool, "query">) {
+    try {
+      const installed = await verifyManagedMetaCommerceSchema(client, this.key);
+      this.qualification = installed ? digests(this.key) : false;
+      return installed;
+    } catch (error) {
+      this.qualification = undefined;
+      throw error;
+    }
+  }
   scope(scope: ManagedMetaScope) {
     return [this.appSlot, scope.tenantId, scope.applicationId, scope.connectionId];
   }
   async current(client: PoolClient, scope: ManagedMetaScope, lock = false): Promise<ManagedMetaCommerceProposal | undefined> {
-    if (!await this.available(client)) return undefined;
-    return (await client.query<{document: ManagedMetaCommerceProposal}>(
-      `SELECT e.document FROM servinexa_managed_meta_commerce_heads h
-       JOIN servinexa_managed_meta_commerce_history e USING(app_slot,tenant_id,application_id,connection_id,revision)
-       WHERE h.app_slot=$1 AND h.tenant_id=$2 AND h.application_id=$3 AND h.connection_id=$4${lock ? " FOR UPDATE OF h" : ""}`,
+    const qualified = this.qualification;
+    if (qualified === undefined) return reject(503, "MANAGED_META_COMMERCE_SCHEMA_NOT_APPROVED");
+    if (qualified === false) {
+      const tables = (await client.query(`SELECT to_regclass('servinexa_managed_meta_commerce_metadata') metadata,
+        to_regclass('servinexa_managed_meta_commerce_heads') heads,
+        to_regclass('servinexa_managed_meta_commerce_history') history`)).rows[0];
+      // A process which started without proposals must not silently bypass a newly installed proposal.
+      if (tables.metadata || tables.heads || tables.history)
+        return reject(503, "MANAGED_META_COMMERCE_SCHEMA_NOT_APPROVED");
+      return undefined;
+    }
+    const rows = (await client.query<{
+      digest: string; key_digest: string; document: ManagedMetaCommerceProposal | null;
+    }>(
+      `SELECT m.digest,m.key_digest,p.document FROM servinexa_managed_meta_commerce_metadata m
+       LEFT JOIN LATERAL (
+         SELECT e.document FROM servinexa_managed_meta_commerce_heads h
+         JOIN servinexa_managed_meta_commerce_history e USING(app_slot,tenant_id,application_id,connection_id,revision)
+         WHERE h.app_slot=$1 AND h.tenant_id=$2 AND h.application_id=$3 AND h.connection_id=$4${lock ? " FOR UPDATE OF h" : ""}
+       ) p ON true WHERE m.singleton=true`,
       this.scope(scope),
-    )).rows[0]?.document;
+    )).rows;
+    if (rows.length !== 1 || rows[0]!.digest !== qualified.schema || rows[0]!.key_digest !== qualified.key) {
+      this.qualification = undefined;
+      return reject(503, "MANAGED_META_COMMERCE_SCHEMA_NOT_APPROVED");
+    }
+    return rows[0]!.document ?? undefined;
   }
   async append(client: PoolClient, scope: ManagedMetaScope, proposal: ManagedMetaCommerceProposal) {
     await client.query(`INSERT INTO servinexa_managed_meta_commerce_history VALUES($1,$2,$3,$4,$5,$6::jsonb)`,

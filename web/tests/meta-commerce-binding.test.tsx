@@ -8,10 +8,17 @@ import type {
 } from "@servinexa/contracts";
 import MetaCommerceBinding from "../components/meta-commerce-binding";
 import MetaCommerce from "../components/meta-commerce";
+import NativeWhatsAppCandidate from "../components/native-whatsapp-candidate";
 import { GrantAction } from "../components/scoped-production-grants";
 import LanguageSwitcher from "../components/language-switcher";
 import { languagePreference } from "../lib/locale";
 import { render } from "./render";
+
+vi.mock("../components/meta-embedded-signup", () => ({
+  default: ({ onConnected }: { onConnected: () => void }) => (
+    <button onClick={onConnected}>Refresh synthetic connections</button>
+  ),
+}));
 
 const application = "a".repeat(32);
 const connection = "b".repeat(32);
@@ -302,6 +309,234 @@ describe("local managed commerce proposals", () => {
     expect(request).not.toHaveBeenCalled();
   });
 
+  it("keeps an uncertain connection save fenced when switching workflows away and back", async () => {
+    const request = vi.fn(async () => {
+      throw new Error("response lost");
+    });
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const api = asApi(request);
+    const { rerender } = render(panel(api));
+    fireEvent.change(screen.getByLabelText("Existing Meta catalog ID"), {
+      target: { value: "987654" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Save commerce setup" }),
+    );
+    await screen.findByText(
+      "The saved outcome is unconfirmed. Reload the saved commerce setup before another change.",
+    );
+    rerender(
+      <MetaCommerceBinding
+        api={api}
+        application={application}
+        connection={connection}
+        initial={initial}
+        target={{ ...target, publication_id: "f".repeat(32) }}
+        editable
+      />,
+    );
+    rerender(panel(api));
+    expect(
+      screen.getByRole("button", { name: "Save commerce setup" }),
+    ).toBeDisabled();
+    expect(screen.getByLabelText("Existing Meta catalog ID")).toHaveValue(
+      "987654",
+    );
+    expect(request).toHaveBeenCalledOnce();
+  });
+
+  it.each(["publication", "provider"] as const)(
+    "can update a removed setup after its %s context changes",
+    async (changed) => {
+      const currentTarget =
+        changed === "publication"
+          ? { ...target, publication_id: "f".repeat(32) }
+          : target;
+      const currentContext =
+        changed === "provider"
+          ? { ...context, provider_revision: 4, phone_number_id: "999" }
+          : context;
+      const removed = {
+        ...saved,
+        context: currentContext,
+        proposal: { ...proposal, configuration: null },
+      };
+      const request = vi.fn(async () => ({
+        ...removed,
+        proposal: {
+          ...removed.proposal,
+          revision: 5,
+          context: { ...currentContext, ...currentTarget },
+        },
+      }));
+      vi.spyOn(window, "confirm").mockReturnValue(true);
+      render(
+        <MetaCommerceBinding
+          api={asApi(request)}
+          application={application}
+          connection={connection}
+          initial={removed}
+          target={currentTarget}
+          editable
+        />,
+      );
+      fireEvent.click(
+        screen.getByRole("button", { name: "Remove saved commerce setup" }),
+      );
+      await waitFor(() => expect(request).toHaveBeenCalledOnce());
+      expect(request.mock.calls[0]).toEqual([
+        root + "/binding",
+        {
+          expected_revision: 4,
+          context: { ...currentContext, ...currentTarget },
+          configuration: null,
+          acknowledge_pause: true,
+        },
+        "PUT",
+      ]);
+    },
+  );
+
+  it("refreshes status in place while preserving saved feedback and keyboard focus", async () => {
+    let view = initial;
+    const request = vi.fn(
+      async (path: string, _body?: unknown, method?: string) => {
+        if (method === "PUT") {
+          view = saved;
+          return view;
+        }
+        return {
+          configured: false,
+          has_requests: false,
+          catalog_id: null,
+          accepts_order_requests: false,
+          binding: view,
+        };
+      },
+    );
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    render(
+      <MetaCommerce
+        client={asApi(request) as ControlClient}
+        application={application}
+        connection={connection}
+        editable
+        binding={target}
+      />,
+    );
+    const setup = await screen.findByRole("region", {
+      name: "Managed WhatsApp commerce setup",
+    });
+    const catalog = screen.getByLabelText("Existing Meta catalog ID");
+    fireEvent.change(catalog, { target: { value: "987654" } });
+    catalog.focus();
+    fireEvent.submit(
+      screen
+        .getByRole("button", { name: "Save commerce setup" })
+        .closest("form")!,
+    );
+    await screen.findByText(
+      "Commerce setup saved, not activated. Request a separate activation decision.",
+    );
+    await waitFor(() =>
+      expect(request.mock.calls.filter(([path]) => path === root)).toHaveLength(
+        2,
+      ),
+    );
+    expect(
+      screen.getByRole("region", { name: "Managed WhatsApp commerce setup" }),
+    ).toBe(setup);
+    expect(catalog).toHaveFocus();
+  });
+
+  it.each(["unsaved", "uncertain"] as const)(
+    "keeps the selected connection and %s setup during an onboarding list refresh",
+    async (mode) => {
+      let refreshed = false;
+      const provider = {
+        id: connection,
+        name: "Original merchant",
+        provider: "meta_cloud",
+        environment: "production",
+        revision: 3,
+        assets: context,
+      };
+      const request = vi.fn(
+        async (path: string, _body?: unknown, method?: string) => {
+          if (method === "PUT") throw new Error("response lost");
+          if (path.endsWith("/providers"))
+            return {
+              items: refreshed
+                ? [
+                    { ...provider, id: "0".repeat(32), name: "New merchant" },
+                    provider,
+                  ]
+                : [provider],
+            };
+          return {
+            configured: false,
+            has_requests: false,
+            catalog_id: null,
+            accepts_order_requests: false,
+            binding: initial,
+          };
+        },
+      );
+      const client = {
+        request,
+        bindings: vi.fn(async () => ({
+          items: [
+            {
+              id: target.binding_id,
+              account_id: connection,
+              version_id: target.publication_id,
+              channel: "whatsapp",
+              execution_mode: "production",
+            },
+          ],
+        })),
+      } as unknown as ControlClient;
+      vi.spyOn(window, "confirm").mockReturnValue(true);
+      render(
+        <NativeWhatsAppCandidate
+          client={client}
+          appId={application}
+          versions={[{ id: target.publication_id, version: 1 }]}
+          publisher
+          providerKind="meta_cloud"
+          tenant="owned-workspace"
+          actor="owned-developer"
+          metaOnboarding
+        />,
+      );
+      const catalog = await screen.findByLabelText("Existing Meta catalog ID");
+      fireEvent.change(catalog, { target: { value: "987654" } });
+      if (mode === "uncertain") {
+        fireEvent.click(
+          screen.getByRole("button", { name: "Save commerce setup" }),
+        );
+        await screen.findByText(
+          "The saved outcome is unconfirmed. Reload the saved commerce setup before another change.",
+        );
+      }
+      refreshed = true;
+      fireEvent.click(
+        screen.getByRole("button", { name: "Refresh synthetic connections" }),
+      );
+      await screen.findByRole("option", { name: "New merchant" });
+      expect(
+        screen.getByRole("combobox", { name: "Meta provider connection" }),
+      ).toHaveValue(connection);
+      expect(screen.getByLabelText("Existing Meta catalog ID")).toHaveValue(
+        "987654",
+      );
+      if (mode === "uncertain")
+        expect(
+          screen.getByRole("button", { name: "Save commerce setup" }),
+        ).toBeDisabled();
+    },
+  );
+
   it("does not clear an unconfirmed save through an unrelated status refresh", async () => {
     const request = vi.fn(async () => {
       throw new Error("response lost");
@@ -407,6 +642,75 @@ describe("local managed commerce proposals", () => {
 
 describe("Operator commerce review", () => {
   it.each(["en", "fr"])(
+    "explains an unavailable receipt schema in %s without retrying approval",
+    async (language) => {
+      localStorage.setItem(languagePreference, language);
+      const request = vi.fn(async (path: string, body?: unknown) => {
+        if (body) throw new Error("META_COMMERCE_SCHEMA_NOT_APPROVED");
+        if (path.endsWith("/commerce/binding")) return saved;
+        return {
+          grant,
+          admission: "denied",
+          approval_context: {
+            eligibility_digest: "f".repeat(64),
+            provider_connection_id: connection,
+            configuration_revision: 4,
+          },
+        };
+      });
+      vi.spyOn(window, "confirm").mockReturnValue(true);
+      render(
+        <GrantAction
+          api={asApi(request)}
+          target={grant}
+          grant={grant}
+          name="Owned publication"
+          operator
+          changed={vi.fn(async () => {})}
+        />,
+      );
+      fireEvent.click(
+        screen.getByText(
+          language === "fr"
+            ? "Vérifier les détails de l’activation de Owned publication"
+            : "Review activation details for Owned publication",
+        ),
+      );
+      fireEvent.click(await screen.findByRole("checkbox"));
+      fireEvent.change(
+        screen.getByLabelText(
+          language === "fr"
+            ? "Expiration de l’activation"
+            : "Activation expiry",
+        ),
+        {
+          target: {
+            value: new Date(Date.now() + 86400000).toISOString().slice(0, 16),
+          },
+        },
+      );
+      fireEvent.change(
+        screen.getByLabelText(language === "fr" ? "Motif" : "Reason"),
+        { target: { value: "Review synthetic storage prerequisites" } },
+      );
+      const approve = screen.getByRole("button", {
+        name:
+          language === "fr"
+            ? "Approuver l’activation de Owned publication"
+            : "Approve activation for Owned publication",
+      });
+      fireEvent.click(approve);
+      await screen.findByText(
+        language === "fr"
+          ? "Le stockage du commerce WhatsApp est indisponible. Un opérateur Servinexa doit terminer la configuration du schéma approuvée séparément."
+          : "WhatsApp commerce storage is unavailable. A Servinexa Operator must complete the separately approved schema setup.",
+      );
+      expect(approve).toBeDisabled();
+      expect(request.mock.calls.filter(([, body]) => !!body)).toHaveLength(1);
+    },
+  );
+
+  it.each(["en", "fr"])(
     "approves only the setup actually reviewed, retaining its exact digest in %s",
     async (language) => {
       localStorage.setItem(languagePreference, language);
@@ -447,6 +751,14 @@ describe("Operator commerce review", () => {
             : "Approve activation for Owned publication",
       });
       expect(approve).toBeDisabled();
+      expect(request).not.toHaveBeenCalled();
+      fireEvent.click(
+        screen.getByText(
+          language === "fr"
+            ? "Vérifier les détails de l’activation de Owned publication"
+            : "Review activation details for Owned publication",
+        ),
+      );
       const reviewed = await screen.findByRole("checkbox", {
         name:
           language === "fr"
@@ -513,6 +825,9 @@ describe("Operator commerce review", () => {
         operator
         changed={vi.fn(async () => {})}
       />,
+    );
+    fireEvent.click(
+      screen.getByText("Review activation details for Owned publication"),
     );
     await screen.findByText(
       "Current approval details could not be verified. Reload them before approving. Revocation remains available.",

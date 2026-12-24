@@ -151,7 +151,12 @@ export class OperatorApi implements DocumentApi {
       ) ||
       /^\/workspaces\/[^/]+\/(?:production-suspension|apps\/[^/]+\/production-grants(?:\/bindings\/[^/]+\/publications\/[^/]+(?:\/(?:approve|revoke))?)?)(?:\?|$)/.test(
         path,
-      )
+      ) ||
+      (method === "GET" &&
+        body === undefined &&
+        /^\/operator\/workspaces\/[^/?]+\/apps\/[^/?]+\/providers\/[^/?]+\/commerce\/binding(?:\/history)?(?:\?[^#]*)?$/.test(
+          path,
+        ))
     ) {
       const result = await new ControlClient(this.token, this.base).request<T>(
         path,

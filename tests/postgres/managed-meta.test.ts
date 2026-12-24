@@ -111,14 +111,25 @@ describe("indexed managed Meta registry", () => {
   });
   it("independently provisions optional commerce metadata and bounds immutable scoped proposal history", async () => {
     expect(await verifyManagedMetaCommerceSchema(pool, key)).toBe(false);
+    const cold = new ManagedMetaCommerceProposals(config.appSlot, key);
+    const unbound = {tenantId: "owned-unbound", applicationId: id(), connectionId: id()};
+    await expect(transaction(client => cold.current(client, unbound)))
+      .rejects.toMatchObject({code: "MANAGED_META_COMMERCE_SCHEMA_NOT_APPROVED"});
+    expect(await cold.available(pool)).toBe(false);
+    await expect(transaction(client => cold.current(client, unbound))).resolves.toBeUndefined();
     await expect(provisionManagedMetaCommerceSchema(pool, key, "unapproved")).rejects.toThrow();
     await provisionManagedMetaCommerceSchema(pool, key, "managed-meta-commerce-additive-v1");
     await provisionManagedMetaCommerceSchema(pool, key, "managed-meta-commerce-additive-v1");
+    await expect(transaction(client => cold.current(client, unbound)))
+      .rejects.toMatchObject({code: "MANAGED_META_COMMERCE_SCHEMA_NOT_APPROVED"});
+    expect(await cold.available(pool)).toBe(true);
+    await expect(transaction(client => cold.current(client, unbound))).resolves.toBeUndefined();
     expect(await verifyManagedMetaCommerceSchema(pool, key)).toBe(true);
     await expect(verifyManagedMetaCommerceSchema(pool, randomBytes(32)))
       .rejects.toMatchObject({code: "MANAGED_META_COMMERCE_SCHEMA_NOT_APPROVED"});
     const account = await install(), other = await install(), item = connection(account);
     const proposals = new ManagedMetaCommerceProposals(config.appSlot, key);
+    expect(await proposals.available(pool)).toBe(true);
     await transaction(async client => {
       for (let revision = 1; revision <= 12; revision++) await proposals.append(client, account, {
         revision, digest: digest({revision}), configuration: revision === 12 ? null : {catalog_id: "12345", accept_order_requests: true},
@@ -132,6 +143,18 @@ describe("indexed managed Meta registry", () => {
       expect(await proposals.history(client, other)).toEqual({items: [], total: 0});
       await expect(proposals.history(client, account, {limit: "1000"})).rejects.toMatchObject({code: "INVALID_PAGINATION"});
     });
+    await transaction(async client => {
+      const queries = vi.spyOn(client, "query");
+      const qualify = vi.spyOn(proposals, "available");
+      try {
+        expect(await proposals.current(client, account)).toMatchObject({revision: 12});
+        expect(await proposals.current(client, other)).toBeUndefined();
+        expect(queries).toHaveBeenCalledTimes(2);
+        expect(qualify).not.toHaveBeenCalled();
+        for (const [sql] of queries.mock.calls)
+          expect(sql).not.toMatch(/pg_(?:trigger|index|class|attribute)|to_regclass/i);
+      } finally { queries.mockRestore(); qualify.mockRestore(); }
+    });
     await expect(pool.query("DELETE FROM servinexa_managed_meta_commerce_history")).rejects.toThrow();
     await expect(pool.query("UPDATE servinexa_managed_meta_commerce_metadata SET digest=repeat('a',64)")).rejects.toThrow();
     await pool.query("ALTER TABLE servinexa_managed_meta_commerce_history DISABLE TRIGGER managed_meta_commerce_history_immutable");
@@ -140,6 +163,17 @@ describe("indexed managed Meta registry", () => {
     } finally {
       await pool.query("ALTER TABLE servinexa_managed_meta_commerce_history ENABLE TRIGGER managed_meta_commerce_history_immutable");
     }
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("ALTER TABLE servinexa_managed_meta_commerce_metadata DISABLE TRIGGER managed_meta_commerce_metadata_immutable");
+      await client.query("UPDATE servinexa_managed_meta_commerce_metadata SET digest=repeat('0',64)");
+      await expect(proposals.current(client, account)).rejects.toMatchObject({code: "MANAGED_META_COMMERCE_SCHEMA_NOT_APPROVED"});
+    } finally { await client.query("ROLLBACK"); client.release(); }
+    await expect(transaction(client => proposals.current(client, account)))
+      .rejects.toMatchObject({code: "MANAGED_META_COMMERCE_SCHEMA_NOT_APPROVED"});
+    expect(await proposals.available(pool)).toBe(true);
+    await expect(transaction(client => proposals.current(client, account))).resolves.toMatchObject({revision: 12});
   });
   it("keeps ownership fences and resolves rotated provider revisions without a static customer mapping", async () => {
     const account = await install();

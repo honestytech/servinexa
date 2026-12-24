@@ -112,6 +112,19 @@ must be approved separately. This command is not deployment authorization and
 does not enable Meta calls. Absence of the optional schema leaves this feature
 disabled without breaking existing routes.
 
+Collecting submitted carts additionally requires the separately approved receipt
+schema, including on managed-only installations:
+
+```sh
+SERVINEXA_META_WORKFLOW_SCHEMA_APPROVED="$DEPLOY_ID" \
+pnpm --filter @servinexa/api migrate:meta-workflow
+```
+
+Restart serving processes after provisioning. Cart-enabled activation fails
+closed before changing the approved runtime snapshot if receipt metadata or
+storage is missing. Catalog-only proposals do not enable cart collection and do
+not require that receipt schema.
+
 The Developer can inspect retained proposal history without calling Meta.
 Operators inspect the same full values through the tenant-scoped review surface.
 Read-only inspection does not grant save, activation or provider authority.

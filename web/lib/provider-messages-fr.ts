@@ -1,4 +1,13 @@
 export const providerFrench: Record<string, string> = {
+  "WhatsApp commerce storage is unavailable. A Servinexa Operator must complete the separately approved schema setup.":
+    "Le stockage du commerce WhatsApp est indisponible. Un opérateur Servinexa doit terminer la configuration du schéma approuvée séparément.",
+  "Open activation details before approving. Revocation remains available.":
+    "Ouvrez les détails de l’activation avant d’approuver. La révocation reste disponible.",
+  "Review activation details for {0}":
+    "Vérifier les détails de l’activation de {0}",
+  "Loading approval details...": "Chargement des détails de l’approbation...",
+  "No managed commerce setup applies to this activation.":
+    "Aucune configuration commerciale gérée ne s’applique à cette activation.",
   "Check the catalog ID, cart-request option and exact published workflow before saving commerce setup.":
     "Vérifiez l’identifiant du catalogue, l’option des demandes de panier et le parcours publié exact avant d’enregistrer la configuration commerciale.",
   "Managed commerce setup is not enabled for this connection.":

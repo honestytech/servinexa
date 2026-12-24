@@ -625,9 +625,13 @@ describe("independent publication decisions", () => {
       "/workspaces/owned-workspace/apps/owned-app/production-grants/bindings/other-binding/publications/other-publication/revoke",
       expect.objectContaining({ expected_revision: 9 }),
     ]);
-    expect(request.mock.calls.some(([path]) => path.includes(
-      "after_binding=owned-binding&after_publication=owned-publication",
-    ))).toBe(true);
+    expect(
+      request.mock.calls.some(([path]) =>
+        path.includes(
+          "after_binding=owned-binding&after_publication=owned-publication",
+        ),
+      ),
+    ).toBe(true);
     expect(first.getByLabelText("Reason")).toHaveValue(
       "Preserved unrelated review",
     );
@@ -1193,7 +1197,27 @@ describe("global policy and workspace boundaries", () => {
     expect(fetcher.mock.calls[1][0]).toBe(
       "/owned-fixture/api/v1/control" + path,
     );
+    const commerce =
+      "/operator/workspaces/owned-workspace/apps/owned-app/providers/owned-provider/commerce/binding";
+    for (const read of [
+      commerce,
+      commerce + "/history?limit=10&offset=0&sort=revision&order=desc",
+    ]) {
+      await api.request(read);
+      expect(fetcher.mock.calls.at(-1)?.[0]).toBe(
+        "/owned-fixture/api/v1/control" + read,
+      );
+      const count = fetcher.mock.calls.length;
+      await expect(api.request(read, {}, "PUT")).rejects.toMatchObject({
+        status: 501,
+      });
+      await expect(api.request(read, {}, "POST")).rejects.toMatchObject({
+        status: 501,
+      });
+      expect(fetcher).toHaveBeenCalledTimes(count);
+    }
     api.invalidate();
     await expect(api.request(path)).rejects.toMatchObject({ status: 401 });
+    await expect(api.request(commerce)).rejects.toMatchObject({ status: 401 });
   });
 });

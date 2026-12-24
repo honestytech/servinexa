@@ -90,6 +90,7 @@ export function createScopedActivation(options: {
   ) : undefined;
   return {
     grants, markets, managed, onboarding, commerceBindings,
+    qualifyCommerce: async () => { await commerceProposals?.available(pool); },
     admission: scopedProductionAdmission(grants, options.legacy, (actor, client) => revalidate(actor, client), managed,
       config.metaWorkflow ? {appSlot: config.metaWebhookIngress!.appSlot, connections: config.metaWorkflow.connections, catalog} : undefined),
   };

@@ -651,6 +651,7 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig, e
     ...(commercialOnboarding ? { commercialOnboarding } : {}),
   });
   app.addHook("onReady", () => verifyProductionActivationSchemas(pool, config));
+  if (activation) app.addHook("onReady", activation.qualifyCommerce);
   if (managedOperations) app.addHook("onReady", managedOperations.initialize);
   if (payments) {
     let timer: ReturnType<typeof setInterval> | undefined;

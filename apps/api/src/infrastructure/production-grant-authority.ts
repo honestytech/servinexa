@@ -23,6 +23,7 @@ import { verifyProductionWorkspaceIndexes } from "./scoped-production-indexes.js
 import { prospectiveUssdPrivacyEligible, retainedUssdMenuPrivacy } from "./ussd-menu-privacy.js";
 import { effectiveMetaWebhookOwner, type PostgresMetaNumberTransfers } from "./meta-number-transfer.js";
 import { managedCommerceContext, managedCommerceMatches, type ManagedMetaCommerceProposals } from "./managed-meta-commerce.js";
+import { verifyMetaCommerceSchema } from "./meta-workflow-schema.js";
 
 const fail = (code: string): never => { throw new ControlRejected(409, code); };
 const clientFor = (transaction: unknown) => transaction as PoolClient;
@@ -612,6 +613,13 @@ export class PostgresProductionGrantAuthority implements ScopedProductionGrantAu
     if (source.context.approval_context && (grant.authorization !== "operator" ||
       grant.eligibility_digest !== source.context.eligibility_digest || !source.proposalCurrent))
       return fail("PRODUCTION_ELIGIBILITY_CHANGED");
+    if (source.proposal?.configuration?.accept_order_requests) {
+      const receipts = (await client.query(`SELECT to_regclass('servinexa_meta_commerce_metadata') metadata,
+        to_regclass('servinexa_meta_commerce_requests') requests`)).rows[0];
+      if (!receipts.metadata || !receipts.requests)
+        throw new ControlRejected(503, "META_COMMERCE_SCHEMA_NOT_APPROVED");
+      await verifyMetaCommerceSchema(client);
+    }
     if (source.fixed && (source.fixed.commerce || source.fixed.app_id !== managed.configuration.app_id ||
       this.options.staticAppSlot !== managed.configuration.app_slot))
       return fail("SCOPED_PRODUCTION_CHANNEL_NOT_QUALIFIED");

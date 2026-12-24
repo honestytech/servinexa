@@ -59,18 +59,30 @@ export default function NativeWhatsAppCandidate({
   const [commerceRevision, setCommerceRevision] = useState(0);
   const [commerceDirty, setCommerceDirty] = useState(false);
   const [commerceActivity, setCommerceActivity] = useState(false);
-  const commerceDirtyChanged = useCallback((value: boolean) => {
-    setCommerceDirty(value);
-    onDirtyChange?.(value);
-  }, [onDirtyChange]);
-  const commerceActivityChanged = useCallback((value: boolean) => {
-    setCommerceActivity(value);
-    onActivityChange?.(value);
-  }, [onActivityChange]);
+  const commerceDirtyChanged = useCallback(
+    (value: boolean) => {
+      setCommerceDirty(value);
+      onDirtyChange?.(value);
+    },
+    [onDirtyChange],
+  );
+  const commerceActivityChanged = useCallback(
+    (value: boolean) => {
+      setCommerceActivity(value);
+      onActivityChange?.(value);
+    },
+    [onActivityChange],
+  );
   function canChangeSelection() {
-    return !commerceActivity && (!commerceDirty || window.confirm(
-      t("Discard unsaved commerce setup edits before changing the connection or workflow?"),
-    ));
+    return (
+      !commerceActivity &&
+      (!commerceDirty ||
+        window.confirm(
+          t(
+            "Discard unsaved commerce setup edits before changing the connection or workflow?",
+          ),
+        ))
+    );
   }
   const [selections, setSelections] = useState<
     ProductionMenuSelection[] | null
@@ -116,16 +128,15 @@ export default function NativeWhatsAppCandidate({
     ])
       .then(([providers, saved, current]) => {
         if (!active) return;
-        setConnections(
-          providers.items.filter(
-            (item) =>
-              (meta
-                ? item.provider === "meta_cloud"
-                : item.provider === "whatsapp_bsp" &&
-                  item.assets.provider_id === "twilio") &&
-              item.environment === "production",
-          ),
+        const available = providers.items.filter(
+          (item) =>
+            (meta
+              ? item.provider === "meta_cloud"
+              : item.provider === "whatsapp_bsp" &&
+                item.assets.provider_id === "twilio") &&
+            item.environment === "production",
         );
+        setConnections(available);
         setBindings(
           saved.filter(
             (item) =>
@@ -138,8 +149,10 @@ export default function NativeWhatsAppCandidate({
         const selection = selections.find(
           (item) => item.channel === "whatsapp",
         );
+        setProvider(
+          selection?.provider_connection_id ?? available[0]?.id ?? "",
+        );
         if (selection) {
-          setProvider(selection.provider_connection_id!);
           setVersion(selection.publication_id);
         }
       })
@@ -287,7 +300,11 @@ export default function NativeWhatsAppCandidate({
               id={"native-whatsapp-version-" + appId}
               aria-describedby={"native-whatsapp-version-help-" + appId}
               value={selectedVersion}
-              disabled={busy || commerceActivity || (!publisher && !canInspectScopedGrants)}
+              disabled={
+                busy ||
+                commerceActivity ||
+                (!publisher && !canInspectScopedGrants)
+              }
               onChange={(event) => {
                 if (canChangeSelection()) setVersion(event.target.value);
               }}
@@ -363,11 +380,15 @@ export default function NativeWhatsAppCandidate({
           application={appId}
           connection={selected}
           editable={publisher}
-          binding={existing?.version_id ? {
-            binding_id: existing.id,
-            publication_id: existing.version_id,
-          } : undefined}
-          onBindingSaved={() => setCommerceRevision(value => value + 1)}
+          binding={
+            existing?.version_id
+              ? {
+                  binding_id: existing.id,
+                  publication_id: existing.version_id,
+                }
+              : undefined
+          }
+          onBindingSaved={() => setCommerceRevision((value) => value + 1)}
           onDirtyChange={commerceDirtyChanged}
           onActivityChange={commerceActivityChanged}
         />

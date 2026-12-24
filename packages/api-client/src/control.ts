@@ -42,6 +42,8 @@ import type { ScopedControlIdentity } from "./scoped-production.js";
 
 export function controlMessage(code: string): string {
   const messages: Record<string, string> = {
+    META_COMMERCE_SCHEMA_NOT_APPROVED:
+      "WhatsApp commerce storage is unavailable. A Servinexa Operator must complete the separately approved schema setup.",
     INVALID_MANAGED_META_COMMERCE_BINDING:
       "Check the catalog ID, cart-request option and exact published workflow before saving commerce setup.",
     MANAGED_META_COMMERCE_DISABLED:

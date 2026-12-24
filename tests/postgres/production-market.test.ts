@@ -230,6 +230,43 @@ describe("owned PostgreSQL workspace market and managed Production integration",
           }, "PUT")).json()).toMatchObject({error: "INVALID_MANAGED_META_COMMERCE_BINDING"});
         }
       });
+        it.each(["servinexa_meta_commerce_metadata", "servinexa_meta_commerce_requests"])(
+          "rejects cart-collection activation atomically when %s is unprovisioned", async table => {
+            const item = await setup();
+            expect((await save(item)).statusCode).toBe(200);
+            const context = await review(item);
+            await fixture.pool.query(`ALTER TABLE ${table} RENAME TO owned_unprovisioned_commerce`);
+            try {
+              const result = await grant(item, {expected_eligibility_digest: context.eligibility_digest}, "approve");
+              expect(result.statusCode, result.body).toBe(503);
+              expect(result.json()).toMatchObject({error: "META_COMMERCE_SCHEMA_NOT_APPROVED"});
+              expect(await managed.connection(item.account)).toBeUndefined();
+              expect(await count("servinexa_production_scoped_grants")).toBe(0);
+              expect(await count("servinexa_production_activation_requests")).toBe(0);
+              expect((await request(root(item) + "/binding/history", "admin")).json()).toMatchObject({
+                total: 1, items: [{revision: 1, configuration: {accept_order_requests: true}}],
+              });
+            } finally {
+              await fixture.pool.query(`ALTER TABLE owned_unprovisioned_commerce RENAME TO ${table}`);
+            }
+            await approve(item);
+          },
+        );
+        it("preserves catalog-only managed activation without the optional cart-receipt schema", async () => {
+          const item = await setup();
+          expect((await save(item, 0, {...commerceConfiguration, accept_order_requests: false})).statusCode).toBe(200);
+          await fixture.pool.query("ALTER TABLE servinexa_meta_commerce_metadata RENAME TO owned_unprovisioned_commerce_metadata");
+          await fixture.pool.query("ALTER TABLE servinexa_meta_commerce_requests RENAME TO owned_unprovisioned_commerce_requests");
+          try {
+            await approve(item);
+            expect(await managed.connection(item.account)).toMatchObject({
+              commerce: {catalog_id: "12345", accept_order_requests: false, presentations: {}},
+            });
+          } finally {
+            await fixture.pool.query("ALTER TABLE owned_unprovisioned_commerce_metadata RENAME TO servinexa_meta_commerce_metadata");
+            await fixture.pool.query("ALTER TABLE owned_unprovisioned_commerce_requests RENAME TO servinexa_meta_commerce_requests");
+          }
+        });
       it("denies channel-owner and standing-rule shortcuts even with an otherwise reusable market approval", async () => {
         const item = await setup();
         expect((await rule()).statusCode).toBe(200);
@@ -2378,6 +2415,7 @@ describe("owned PostgreSQL workspace market and managed Production integration",
       const catalog = new CommercialMarketCatalog(replacement);
       config.commercialPolicies = {...config.commercialPolicies, marketCatalog: catalog};
       system = createProductionPlatform(fixture.pool, config);
+      await system.app.ready();
       managed = new PostgresManagedMetaRegistry(fixture.pool, webhook.appSlot, webhook.appId, catalog, () => time);
       runtime = createMetaWorkflowRuntime({
         pool: fixture.pool, control: system.control, production: system.production,

@@ -34,6 +34,7 @@ export default function MetaCommerceBinding({
   target,
   editable,
   onSaved,
+  onUncertain,
   onDirtyChange,
   onActivityChange,
 }: {
@@ -44,6 +45,7 @@ export default function MetaCommerceBinding({
   target?: { binding_id: string; publication_id: string };
   editable: boolean;
   onSaved?: () => void;
+  onUncertain?: () => void;
   onDirtyChange?: (dirty: boolean) => void;
   onActivityChange?: (pending: boolean) => void;
 }) {
@@ -62,6 +64,16 @@ export default function MetaCommerceBinding({
   const [message, setMessage] = useState("");
   const generation = useRef(0);
   const active = useRef(false);
+  const connectionScope = JSON.stringify([
+    application,
+    connection,
+    initial.context?.provider_revision,
+    initial.context?.app_id,
+    initial.context?.waba_id,
+    initial.context?.phone_number_id,
+    initial.context?.graph_version,
+  ]);
+  const draftScope = useRef({ api, scope: connectionScope });
   useEffect(() => {
     generation.current++;
     active.current = false;
@@ -74,23 +86,35 @@ export default function MetaCommerceBinding({
     return () => {
       generation.current++;
     };
-  }, [
-    api,
-    application,
-    connection,
-    initial.context?.provider_revision,
-    initial.context?.app_id,
-    initial.context?.waba_id,
-    initial.context?.phone_number_id,
-    initial.context?.graph_version,
-    target?.binding_id,
-    target?.publication_id,
-  ]);
+  }, [api, connectionScope]);
+  useEffect(() => {
+    const sameScope =
+      draftScope.current.api === api &&
+      draftScope.current.scope === connectionScope;
+    draftScope.current = { api, scope: connectionScope };
+    if (!sameScope || active.current || uncertain) return;
+    setCatalog(view.proposal?.configuration?.catalog_id ?? "");
+    setAccept(view.proposal?.configuration?.accept_order_requests ?? false);
+    setMessage("");
+  }, [api, connectionScope, target?.binding_id, target?.publication_id]);
 
   const dirty =
     catalog !== (view.proposal?.configuration?.catalog_id ?? "") ||
     accept !== (view.proposal?.configuration?.accept_order_requests ?? false);
-  const writable = editable && view.can_save && !!view.context && !!target;
+  const canSave = initial.configured && initial.can_save && view.can_save;
+  const writable = editable && canSave && !!view.context && !!target;
+  const staleProposal =
+    !!view.proposal &&
+    !!view.context &&
+    !!target &&
+    (view.proposal.context.binding_id !== target.binding_id ||
+      view.proposal.context.publication_id !== target.publication_id ||
+      view.proposal.context.provider_revision !==
+        view.context.provider_revision ||
+      view.proposal.context.app_id !== view.context.app_id ||
+      view.proposal.context.waba_id !== view.context.waba_id ||
+      view.proposal.context.phone_number_id !== view.context.phone_number_id ||
+      view.proposal.context.graph_version !== view.context.graph_version);
   const blocked = busy || uncertain || !writable;
   useEffect(() => {
     onDirtyChange?.(dirty);
@@ -144,6 +168,7 @@ export default function MetaCommerceBinding({
             ? controlMessage(error.message)
             : "The saved outcome is unconfirmed. Reload the saved commerce setup before another change.",
         );
+        onUncertain?.();
       }
     } finally {
       if (attempt === generation.current) {
@@ -211,7 +236,7 @@ export default function MetaCommerceBinding({
           {t(
             !editable
               ? "Only the workspace Developer can save this commerce setup."
-              : !view.can_save
+              : !canSave
                 ? "This connection is not ready for commerce setup. Check its current provider and route approval."
                 : "Save a WhatsApp candidate for a published workflow first.",
           )}
@@ -249,11 +274,12 @@ export default function MetaCommerceBinding({
               <option value="true">{t("Enabled")}</option>
             </Select>
             <Button type="submit">{t("Save commerce setup")}</Button>
-            {view.proposal?.configuration && (
-              <Button type="button" onClick={() => void save(null)}>
-                {t("Remove saved commerce setup")}
-              </Button>
-            )}
+            {view.proposal &&
+              (view.proposal.configuration || staleProposal) && (
+                <Button type="button" onClick={() => void save(null)}>
+                  {t("Remove saved commerce setup")}
+                </Button>
+              )}
           </fieldset>
         </form>
       )}
