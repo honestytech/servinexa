@@ -2,6 +2,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import { randomUUID } from "node:crypto";
 import { emptyProfile } from "../lib/onboarding";
+import { chooseLanguage } from "../e2e/language";
 
 const operatorUrl = process.env.OPERATOR_TEST_URL || "http://127.0.0.1:3401";
 
@@ -39,7 +40,7 @@ test("French operator UI preserves customer data, decision values and shared lan
     return route.fulfill({ json: response });
   });
   await page.goto(operatorUrl);
-  await page.getByRole("button", { name: "Français — Passer l’interface en français" }).click();
+  await chooseLanguage(page, "fr");
   await expect(page.locator("html")).toHaveAttribute("lang", "fr");
   await accessible(page);
   await page.getByLabel("Jeton opérateur de développement").fill("mock-only-operator-token");
@@ -57,7 +58,7 @@ test("French operator UI preserves customer data, decision values and shared lan
   await customer.goto("/");
   await expect(customer.locator("html")).toHaveAttribute("lang", "fr");
   await expect(customer.getByRole("button", { name: "Français — Passer l’interface en français" })).toHaveAttribute("aria-pressed", "true");
-  await page.getByRole("button", { name: "English — Switch interface to English" }).click();
+  await chooseLanguage(page, "en");
   await expect(page.getByLabel("Decision reason")).toHaveValue("Customer-authored reason");
   await expect(page.getByRole("combobox", { name: "Decision", exact: true })).toHaveValue("under_review");
 });
@@ -78,7 +79,7 @@ test("French customer verification localizes forms and history without changing 
     return route.fulfill({ json: response });
   });
   await page.goto("/login");
-  await page.getByRole("button", { name: "Français — Passer l’interface en français" }).click();
+  await chooseLanguage(page, "fr");
   await page.getByLabel("Jeton bearer du service client").fill("mock-only-customer-token");
   await page.getByRole("button", { name: "Connecter l’espace" }).click();
   await page.getByRole("button", { name: "Vérification de l’entreprise", exact: true }).click();
@@ -88,7 +89,7 @@ test("French customer verification localizes forms and history without changing 
   await expect(page.getByText("Customer-authored reason", { exact: true })).toBeVisible();
   await accessible(page);
   await page.getByLabel("Nom de l’entreprise").fill("Exact customer edit");
-  await page.getByRole("button", { name: "English — Switch interface to English" }).click();
+  await chooseLanguage(page, "en");
   await expect(page.getByLabel("Business name")).toHaveValue("Exact customer edit");
 });
 

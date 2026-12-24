@@ -9,6 +9,7 @@ import type {
   StudioTemplate,
 } from "@servinexa/contracts";
 import { controlApiPathname, controlApiRoute } from "../e2e/control-paths";
+import { chooseLanguage } from "../e2e/language";
 
 const document: ExperienceDocument = JSON.parse(
   readFileSync("../demos/rent-service.studio.json", "utf8"),
@@ -465,12 +466,7 @@ test("blocks native multiline clipboard paste into Basic credentials without cha
     }
   }
   expect(writes).toEqual([]);
-  await page
-    .getByRole("button", {
-      name: "Français — Passer l’interface en français",
-      exact: true,
-    })
-    .click();
+  await chooseLanguage(page, "fr");
   const frenchDetails = page.getByRole("region", {
     name: "Détails de l’action gérée",
   });
@@ -616,18 +612,14 @@ test("preserves managed edits after conflict and language changes until explicit
   await expect(details.getByLabel("Request path", { exact: true })).toHaveValue(
     "/conflicted",
   );
-  await page
-    .getByRole("button", { name: "Français — Passer l’interface en français" })
-    .click();
+  await chooseLanguage(page, "fr");
   const frenchDetails = page.getByRole("region", {
     name: "Détails de l’action gérée",
   });
   await expect(
     frenchDetails.getByLabel("Chemin de la requête", { exact: true }),
   ).toHaveValue("/conflicted");
-  await page
-    .getByRole("button", { name: "English — Switch interface to English" })
-    .click();
+  await chooseLanguage(page, "en");
   await details
     .getByRole("button", { name: "Discard changes and reload", exact: true })
     .click();

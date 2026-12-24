@@ -11,6 +11,7 @@ import type {
   ManagedMetaCommerceBindingChange,
   ManagedMetaCommerceBindingView,
 } from "@servinexa/contracts";
+import { chooseLanguage } from "./language";
 
 async function captureSetup(page: Page, viewport: string) {
   const directory = process.env.SERVINEXA_UI_CAPTURE;
@@ -24,11 +25,7 @@ async function captureSetup(page: Page, viewport: string) {
   };
   for (const language of ["en", "fr"] as const) {
     if (language === "fr") {
-      await page
-        .getByRole("button", {
-          name: "Français — Passer l’interface en français",
-        })
-        .click();
+      await chooseLanguage(page, "fr");
     }
     await page.evaluate(() => window.scrollTo(0, 0));
     await capture(`${language}-overview`);
@@ -108,11 +105,7 @@ async function captureSetup(page: Page, viewport: string) {
       await page.emulateMedia({ forcedColors: "none" });
     }
   }
-  await page
-    .getByRole("button", {
-      name: "English — Switch interface to English",
-    })
-    .click();
+  await chooseLanguage(page, "en");
 }
 
 async function auditEditableControls(page: Page) {
@@ -415,17 +408,11 @@ test("customer explicitly authorizes Meta and requests only an existing publicat
     expect(writes).toEqual([]);
   }
   if (info.project.name === "mobile") {
-    await page
-      .getByRole("button", {
-        name: "Français — Passer l’interface en français",
-      })
-      .click();
+    await chooseLanguage(page, "fr");
     await expect(
       panel.getByRole("textbox", { name: "Motif", exact: true }),
     ).toHaveValue("Synthetic authored reason");
-    await page
-      .getByRole("button", { name: "English — Switch interface to English" })
-      .click();
+    await chooseLanguage(page, "en");
   }
   page.on("dialog", (dialog) => dialog.accept());
   await panel
@@ -973,11 +960,7 @@ test("Meta commerce requires confirmed catalog reads and exposes scoped requests
     panel.getByText("Saved observation", { exact: true }),
   ).toBeVisible();
   if (info.project.name === "mobile") {
-    await page
-      .getByRole("button", {
-        name: "Français — Passer l’interface en français",
-      })
-      .click();
+    await chooseLanguage(page, "fr");
     await expect(
       page.getByRole("region", {
         name: "Catalogue WhatsApp et demandes",
@@ -1326,9 +1309,7 @@ test("managed Meta commerce setup saves locally without activation and preserves
     ),
   ).toEqual([]);
   await audit(page, '[aria-label="Managed WhatsApp commerce setup"]');
-  await page
-    .getByRole("button", { name: "Français — Passer l’interface en français" })
-    .click();
+  await chooseLanguage(page, "fr");
   await expect(
     page.getByRole("region", {
       name: "Configuration du commerce WhatsApp géré",
@@ -1501,9 +1482,7 @@ test("Operator keeps global rules, qualification, publication grants and suspens
   ).toBeVisible();
   expect(writes).toEqual([]);
   await audit(page, "main");
-  await page
-    .getByRole("button", { name: "Français — Passer l’interface en français" })
-    .click();
+  await chooseLanguage(page, "fr");
   await expect(
     page.getByRole("checkbox", {
       name: "J’ai vérifié cette configuration commerciale et son parcours exact.",

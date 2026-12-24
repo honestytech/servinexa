@@ -973,3 +973,114 @@
 .fui-FluentProvider .app-shell main .fui-Select select:disabled {
   cursor: not-allowed;
 }
+
+/* ---------- Account menu (top bar, design A) ---------- */
+.app-shell .account-menu {
+  position: relative;
+}
+.fui-FluentProvider .app-shell .workspace-header .account-menu-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 0 6px 0 2px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--cx-muted);
+  cursor: pointer;
+}
+.app-shell .account-menu-toggle:hover,
+.app-shell .account-menu-toggle[aria-expanded="true"] {
+  background: var(--cx-bg);
+}
+.app-shell .account-menu-toggle:focus-visible {
+  outline: 2px solid var(--cx-brand);
+  outline-offset: 2px;
+}
+.app-shell .account-avatar {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--cx-brand-soft);
+  color: var(--cx-brand);
+  font-size: 0.6875rem;
+  font-weight: 700;
+}
+.app-shell .account-avatar--large {
+  width: 36px;
+  height: 36px;
+  font-size: 0.8125rem;
+}
+.app-shell .account-menu-panel {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 40;
+  width: min(300px, calc(100vw - 24px));
+  box-sizing: border-box;
+  padding: 6px;
+  border: 1px solid var(--cx-border);
+  border-radius: 10px;
+  background: var(--cx-surface);
+  box-shadow: var(--cx-shadow-popover);
+  color: var(--cx-ink);
+}
+.app-shell .account-menu-panel[hidden] {
+  display: none;
+}
+.app-shell .account-menu-identity {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+}
+.app-shell .account-menu-names {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.app-shell .account-menu-names strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.app-shell .workspace-header .account-menu-panel .workspace-session {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.app-shell .account-menu-separator {
+  height: 1px;
+  margin: 6px 0;
+  background: var(--cx-border-soft);
+}
+.app-shell .workspace-header .topbar-right {
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 0;
+  border: 0;
+}
+.app-shell .workspace-header .account-menu-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  padding: 2px 10px;
+}
+/* The header hides field labels; in the open panel they read as text. */
+.app-shell .workspace-header .account-menu-panel .workspace-field-label {
+  position: static;
+  width: auto;
+  height: auto;
+  overflow: visible;
+  clip-path: none;
+}
+.app-shell .account-menu-row .language-switcher {
+  margin-left: auto;
+}

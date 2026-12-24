@@ -18,6 +18,7 @@ import type {
 import { fixtureMenu } from "../tests/fixtures";
 import { commercialCases } from "./commercial-cases";
 import { controlApiRoot, controlApiRoute } from "./control-paths";
+import { chooseLanguage } from "./language";
 const adminToken = process.env.SERVINEXA_STUDIO_ADMIN_TOKEN;
 if (!adminToken?.startsWith("fixture-studio-admin-"))
   throw new Error("Owned development browser fixture required");
@@ -108,13 +109,7 @@ test("permanent app offboarding requires explicit consent and leaves retained se
   await connect(page);
   await create(page, name, "1");
   await navigate(page, "App settings");
-  if (french)
-    await page
-      .getByRole("button", {
-        name: "Français — Passer l’interface en français",
-        exact: true,
-      })
-      .click();
+  if (french) await chooseLanguage(page, "fr");
   const card = page.getByRole("region", {
     name: l("Offboard this application", "Clôturer cette application"),
     exact: true,
@@ -389,13 +384,7 @@ test("Studio file import and export preserve saved drafts without publishing", a
     .fill("Unapplied step name");
   const french = info.project.name === "mobile";
   const l = (en: string, fr: string) => (french ? fr : en);
-  if (french)
-    await page
-      .getByRole("button", {
-        name: "Français — Passer l’interface en français",
-        exact: true,
-      })
-      .click();
+  if (french) await chooseLanguage(page, "fr");
   const writes: string[] = [];
   page.on("request", (request) => {
     if (["POST", "PUT", "PATCH", "DELETE"].includes(request.method()))
@@ -588,13 +577,7 @@ test("Studio file import and export preserve saved drafts without publishing", a
     (await (await page.request.get(path + "/versions", { headers })).json())
       .total,
   ).toBe(0);
-  if (french)
-    await page
-      .getByRole("button", {
-        name: "English — Switch interface to English",
-        exact: true,
-      })
-      .click();
+  if (french) await chooseLanguage(page, "en");
   await navigate(page, "Connections");
   await expect(page.getByLabel("API action ID", { exact: true })).toHaveValue(
     "new_api",
@@ -1487,6 +1470,12 @@ test("workspace header separates labeled app context from session and language c
   ).toHaveCount(0);
   await expect(
     header.getByRole("group", { name: "Interface language" }),
+  ).toHaveCount(0);
+  await header
+    .getByRole("button", { name: /^Account: workspace, language/ })
+    .click();
+  await expect(
+    header.getByRole("group", { name: "Interface language" }),
   ).toBeVisible();
   await expect(header.locator(".workspace-session")).toContainText("Connected");
   for (const width of [1440, 1024, 760, 390, 320]) {
@@ -1501,13 +1490,15 @@ test("workspace header separates labeled app context from session and language c
         path: info.outputPath(`workspace-header-${width}-en.png`),
       });
   }
-  await header
-    .getByRole("button", { name: "Français — Passer l’interface en français" })
-    .click();
+  await chooseLanguage(header, "fr");
   await expect(header.getByText("Langue", { exact: true })).toBeVisible();
   await expect(
     header.getByRole("group", { name: "État", exact: true }),
   ).toContainText("Brouillon");
+  await page.keyboard.press("Escape");
+  await expect(
+    header.getByRole("group", { name: "Langue de l’interface" }),
+  ).toHaveCount(0);
   await page.evaluate(() => {
     document.documentElement.style.fontSize = "200%";
   });
@@ -1605,12 +1596,7 @@ test("canvas node types use accessible icons instead of text badges", async ({
     ).toBe(true);
   }
   if (info.project.name === "mobile") {
-    await page
-      .getByRole("button", {
-        name: "Français — Passer l’interface en français",
-        exact: true,
-      })
-      .click();
+    await chooseLanguage(page, "fr");
     await expect(
       page
         .locator(".canonical-canvas")
@@ -2234,7 +2220,9 @@ test("canvas keeps the basic flow connected and shared failures use incoming lin
     name: "Incoming steps",
     exact: true,
   });
-  await expect(incoming.getByRole("listitem")).toHaveCount(sharedFailureCount + 1);
+  await expect(incoming.getByRole("listitem")).toHaveCount(
+    sharedFailureCount + 1,
+  );
   await expect(
     incoming.locator(".canvas-incoming-route.is-failure"),
   ).toHaveCount(sharedFailureCount);
@@ -2333,12 +2321,7 @@ test("canvas keeps the basic flow connected and shared failures use incoming lin
     page.getByRole("button", { name: "Save draft", exact: true }),
   ).toBeDisabled();
   if (info.project.name === "mobile") {
-    await page
-      .getByRole("button", {
-        name: "Français — Passer l’interface en français",
-        exact: true,
-      })
-      .click();
+    await chooseLanguage(page, "fr");
     const frenchCanvas = page.getByRole("region", {
       name: "Canevas de l’expérience",
       exact: true,
@@ -2683,12 +2666,7 @@ test("outgoing steps card navigates real routes without changing the menu", asyn
   ).toBeDisabled();
   if (info.project.name === "mobile") {
     await select("Load API");
-    await page
-      .getByRole("button", {
-        name: "Français — Passer l’interface en français",
-        exact: true,
-      })
-      .click();
+    await chooseLanguage(page, "fr");
     const frenchOutgoing = page.getByRole("region", {
       name: "Étapes sortantes",
       exact: true,
@@ -3681,9 +3659,7 @@ test("Servinexa branding preserves legacy French preferences across portal paths
     .poll(() => page.evaluate(() => localStorage.getItem("servinexa-language")))
     .toBe("fr");
   await expect(page.locator("body")).not.toContainText(/signal[ -]?studio/i);
-  await page
-    .getByRole("button", { name: "English — Switch interface to English" })
-    .click();
+  await chooseLanguage(page, "en");
   await page.goto("/admin");
   await expect(page).toHaveTitle("Servinexa · Administration");
   await expect(page.locator("html")).toHaveAttribute("lang", "en");
@@ -3789,12 +3765,7 @@ test("operator production controls record attested scope and suspend without cha
     state: "suspended",
     reason: "Synthetic browser suspension",
   });
-  await page
-    .getByRole("button", {
-      name: "Français — Passer l’interface en français",
-      exact: true,
-    })
-    .click();
+  await chooseLanguage(page, "fr");
   await expect(
     page.getByRole("heading", {
       name: "Activation en production",
@@ -4269,21 +4240,11 @@ test("Postman request editor creates and persists a public API and downloads uns
     .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
     .analyze();
   expect(results.violations).toEqual([]);
-  await page
-    .getByRole("button", {
-      name: "Français — Passer l’interface en français",
-      exact: true,
-    })
-    .click();
+  await chooseLanguage(page, "fr");
   await expect(
     page.getByRole("tab", { name: "En-têtes", exact: true }),
   ).toBeVisible();
-  await page
-    .getByRole("button", {
-      name: "English — Switch interface to English",
-      exact: true,
-    })
-    .click();
+  await chooseLanguage(page, "en");
   await page.reload();
   await connect(page);
   await page
@@ -4295,7 +4256,10 @@ test("Postman request editor creates and persists a public API and downloads uns
     .click();
   await navigate(page, "Connections");
   await page
-    .getByRole("radio", { name: "Select API Browser request · Version 1.0", exact: true })
+    .getByRole("radio", {
+      name: "Select API Browser request · Version 1.0",
+      exact: true,
+    })
     .check();
   await expect(
     page.getByRole("textbox", { name: "Request endpoint", exact: true }),
@@ -4379,7 +4343,10 @@ test("Postman request editor creates and persists a public API and downloads uns
     .click();
   await navigate(page, "Connections");
   await page
-    .getByRole("radio", { name: "Select API Browser request · Version 1.0", exact: true })
+    .getByRole("radio", {
+      name: "Select API Browser request · Version 1.0",
+      exact: true,
+    })
     .check();
   await page.getByRole("tab", { name: "Body", exact: true }).click();
   await expect(

@@ -324,7 +324,9 @@ describe("authenticated dashboard workflows", () => {
     expect(context.getByRole("group", { name: "Status" })).toHaveTextContent("active");
     expect(context.queryByText("Connected", { exact: true })).not.toBeInTheDocument();
     expect(context.queryByRole("group", { name: "Interface language" })).not.toBeInTheDocument();
+    fireEvent.click(header.getByRole("button", { name: /^Account: workspace, language/ }));
     expect(header.getByText("Language", { exact: true })).toBeVisible();
+    expect(header.getByRole("group", { name: "Account" })).toHaveTextContent("Connected");
     fireEvent.click(header.getByLabelText("Français — Passer l’interface en français", { selector: "button" }));
     expect(header.getByText("Langue", { exact: true })).toBeVisible();
     expect(header.getByRole("group", { name: "État" })).toBeVisible();

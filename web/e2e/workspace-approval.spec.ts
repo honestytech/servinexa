@@ -9,6 +9,7 @@ import type {
   StudioVersion,
 } from "@servinexa/contracts";
 import { apiRequest, login } from "./approval-support";
+import { chooseLanguage } from "./language";
 
 async function accessible(page: Page, selector: string) {
   const result = await new AxeBuilder({ page })
@@ -171,12 +172,7 @@ test("operator-only external approval preserves Sandbox freedom, exact release b
     page.getByRole("button", { name: "Approve workspace" }),
   ).toHaveCount(0);
   await accessible(page, "#main-content");
-  if (french)
-    await page
-      .getByRole("button", {
-        name: "Français — Passer l’interface en français",
-      })
-      .click();
+  if (french) await chooseLanguage(page, "fr");
   const operator = await context.newPage();
   operator.on("dialog", async (dialog) => dialog.accept());
   await login(operator, info, "operator");

@@ -6,6 +6,7 @@ import { Pool } from "pg";
 import { expect, test } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import type { createApp } from "../../apps/api/src/app";
+import { chooseLanguage } from "./language";
 
 test("native USSD capability authors a persisted release candidate without exposing Production simulation", async ({
   page,
@@ -316,12 +317,7 @@ test("native USSD capability authors a persisted release candidate without expos
     expect(denied.status()).toBe(403);
     expect(await denied.json()).toEqual({ error: "TRUSTED_CARRIER_REQUIRED" });
     expect(simulations).toEqual([]);
-    await page
-      .getByRole("button", {
-        name: "Français — Passer l’interface en français",
-        exact: true,
-      })
-      .click();
+    await chooseLanguage(page, "fr");
     await expect(
       page.getByRole("heading", {
         name: "USSD natif · candidat à la mise en production",

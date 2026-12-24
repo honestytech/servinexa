@@ -1,0 +1,116 @@
+"use client";
+
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { ChevronDown } from "lucide-react";
+import { useLocale } from "../lib/i18n";
+import LanguageSwitcher from "./language-switcher";
+import { StatusBadge } from "./ui";
+
+function initials(name: string) {
+  const words = name.trim().split(/\s+/).filter(Boolean);
+  const letters = (words.length > 1 ? [words[0], words[1]] : words)
+    .map((word) => word[0])
+    .join("");
+  return (letters || "?").toUpperCase();
+}
+
+/**
+ * Top bar account menu (design A): one avatar button that opens a panel with
+ * the workspace, role, API connection, interface language and account
+ * actions. The panel stays mounted while closed so dialogs it opens keep
+ * their state.
+ */
+export function AccountMenu({
+  workspace,
+  role,
+  children,
+}: {
+  workspace: string;
+  role: string;
+  children?: ReactNode;
+}) {
+  const { t } = useLocale();
+  const panelId = useId();
+  const root = useRef<HTMLDivElement>(null);
+  const toggle = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    const outside = (event: PointerEvent) => {
+      const target = event.target;
+      if (!(target instanceof Node) || root.current?.contains(target)) return;
+      // Dialogs opened from the panel render in a portal: leave the panel be.
+      if (target instanceof Element && target.closest('[role="dialog"]'))
+        return;
+      setOpen(false);
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || document.querySelector('[role="dialog"]'))
+        return;
+      setOpen(false);
+      toggle.current?.focus();
+    };
+    document.addEventListener("pointerdown", outside);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", outside);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [open]);
+
+  return (
+    <div className="account-menu" ref={root}>
+      <button
+        ref={toggle}
+        type="button"
+        className="account-menu-toggle"
+        aria-label={`${t("Account: workspace, language")} – ${initials(workspace)}`}
+        aria-expanded={open}
+        aria-controls={panelId}
+        title={workspace}
+        onClick={() => setOpen((value) => !value)}
+      >
+        <span className="account-avatar" aria-hidden="true">
+          {initials(workspace)}
+        </span>
+        <ChevronDown size={14} aria-hidden="true" />
+      </button>
+      <div
+        id={panelId}
+        className="account-menu-panel"
+        role="group"
+        aria-label={t("Account")}
+        hidden={!open}
+      >
+        <div className="account-menu-identity">
+          <span
+            className="account-avatar account-avatar--large"
+            aria-hidden="true"
+          >
+            {initials(workspace)}
+          </span>
+          <span className="account-menu-names">
+            <strong title={workspace}>{workspace}</strong>
+            <span className="workspace-session">
+              <span className="role-badge">{role}</span>
+              <StatusBadge
+                className="api-badge"
+                status="connected"
+                title={t("API authenticated")}
+              >
+                {t("Connected")}
+              </StatusBadge>
+            </span>
+          </span>
+        </div>
+        <div className="account-menu-separator" aria-hidden="true" />
+        <div className="account-menu-row workspace-language">
+          <span className="workspace-field-label">{t("Language")}</span>
+          <LanguageSwitcher />
+        </div>
+        {children && <div className="account-menu-row">{children}</div>}
+      </div>
+    </div>
+  );
+}

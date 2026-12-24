@@ -123,6 +123,7 @@ import GoogleSignInButton from "./google-sign-in-button";
 import { EmailSignIn, EmailSignInSetup } from "./email-sign-in";
 import { useLocale } from "../lib/i18n";
 import LanguageSwitcher from "./language-switcher";
+import { AccountMenu } from "./account-menu";
 import WorkspaceCommercial from "./workspace-commercial";
 import {
   DeleteDraftDialog,
@@ -231,7 +232,9 @@ export default function Dashboard({
     editHistory.reset((current) => ({ ...current, experience }));
   const setGeneric = (generic: boolean) =>
     editHistory.reset((current) => ({ ...current, generic }));
-  const [controlVersions, setControlVersions] = useState<Pick<StudioVersion, "id" | "version">[]>([]);
+  const [controlVersions, setControlVersions] = useState<
+    Pick<StudioVersion, "id" | "version">[]
+  >([]);
   const [controlHistoryError, setControlHistoryError] = useState("");
   const [controlHistoryLoading, setControlHistoryLoading] = useState(false);
   const controlHistoryAttempt = useRef(0);
@@ -453,9 +456,14 @@ export default function Dashboard({
   }, [unsavedWorkspace]);
   function goPage(next: WorkspacePage) {
     if (commerceSetupActivity) return;
-    if (next !== page && commerceSetupDirty && !window.confirm(
-      ui("Discard unsaved commerce setup edits before leaving this screen?"),
-    )) return;
+    if (
+      next !== page &&
+      commerceSetupDirty &&
+      !window.confirm(
+        ui("Discard unsaved commerce setup edits before leaving this screen?"),
+      )
+    )
+      return;
     if (
       (hasJsonErrors || settingsDirty) &&
       !window.confirm(
@@ -592,23 +600,37 @@ export default function Dashboard({
         null,
     );
   }
-  async function refreshControlHistory(client: Api, generation = session.current) {
+  async function refreshControlHistory(
+    client: Api,
+    generation = session.current,
+  ) {
     if (!(client instanceof ControlWorkspace) || !client.application) return;
     const attempt = ++controlHistoryAttempt.current;
     setControlVersions([]);
     setControlHistoryError("");
     setControlHistoryLoading(true);
     try {
-      const versions = await loadControlPages(offset => client.control.versionSummaries(client.application!, offset));
-      if (session.current === generation && controlHistoryAttempt.current === attempt)
+      const versions = await loadControlPages((offset) =>
+        client.control.versionSummaries(client.application!, offset),
+      );
+      if (
+        session.current === generation &&
+        controlHistoryAttempt.current === attempt
+      )
         setControlVersions(versions);
     } catch (error) {
-      if (session.current === generation && controlHistoryAttempt.current === attempt) {
+      if (
+        session.current === generation &&
+        controlHistoryAttempt.current === attempt
+      ) {
         setControlVersions([]);
         setControlHistoryError(errorMessage(error));
       }
     } finally {
-      if (session.current === generation && controlHistoryAttempt.current === attempt)
+      if (
+        session.current === generation &&
+        controlHistoryAttempt.current === attempt
+      )
         setControlHistoryLoading(false);
     }
   }
@@ -642,7 +664,12 @@ export default function Dashboard({
         setVersions(value.items);
         setRecordTotals((prev) => ({ ...prev, versions: value.total }));
         if (client instanceof ControlWorkspace && client.application) {
-          const signature = client.application + ":" + value.total + ":" + (value.items[0]?.version ?? "");
+          const signature =
+            client.application +
+            ":" +
+            value.total +
+            ":" +
+            (value.items[0]?.version ?? "");
           if (controlHistorySignature.current !== signature) {
             controlHistorySignature.current = signature;
             void refreshControlHistory(client, generation);
@@ -1669,25 +1696,14 @@ export default function Dashboard({
               </div>
             </section>
             <div className="topbar-right">
-              <div className="workspace-session">
-                <span className="role-badge">
-                  {ui(identity.role === "admin" ? "Developer" : identity.role)}
-                </span>
-                <div className="workspace-status-value">
-                  <StatusBadge
-                    className="api-badge"
-                    status="connected"
-                    title={ui("API authenticated")}
-                  >
-                    {ui("Connected")}
-                  </StatusBadge>
-                </div>
-              </div>
-              {accountControl}
-              <div className="workspace-language">
-                <span className="workspace-field-label">{ui("Language")}</span>
-                <LanguageSwitcher />
-              </div>
+              <AccountMenu
+                workspace={identity.customer.name}
+                role={ui(
+                  identity.role === "admin" ? "Developer" : identity.role,
+                )}
+              >
+                {accountControl}
+              </AccountMenu>
             </div>
           </div>
         </header>
@@ -2525,7 +2541,9 @@ export default function Dashboard({
                             client={api.control}
                             onActivityChange={setPaymentActivity}
                             appId={application.id}
-                            admin={identity?.role === "admin" && editable && !busy}
+                            admin={
+                              identity?.role === "admin" && editable && !busy
+                            }
                             active={paymentSurfaceVisible}
                           />
                         )}
@@ -2533,12 +2551,19 @@ export default function Dashboard({
                     )
                   ) : (
                     <>
-                      {controlHistoryError && <MessageBar intent="error">
-                        {ui("Complete publication history is unavailable. Channel choices have been cleared.")}
-                        <Button disabled={controlHistoryLoading} onClick={() => void refreshControlHistory(api)}>
-                          {ui("Retry complete publication history")}
-                        </Button>
-                      </MessageBar>}
+                      {controlHistoryError && (
+                        <MessageBar intent="error">
+                          {ui(
+                            "Complete publication history is unavailable. Channel choices have been cleared.",
+                          )}
+                          <Button
+                            disabled={controlHistoryLoading}
+                            onClick={() => void refreshControlHistory(api)}
+                          >
+                            {ui("Retry complete publication history")}
+                          </Button>
+                        </MessageBar>
+                      )}
                       {production &&
                         (identity.native_whatsapp_configured === true ||
                           identity.native_meta_whatsapp_configured === true ||
@@ -2548,7 +2573,9 @@ export default function Dashboard({
                             client={api.control}
                             appId={application.id}
                             versions={controlVersions}
-                            historyAvailable={!controlHistoryLoading && !controlHistoryError}
+                            historyAvailable={
+                              !controlHistoryLoading && !controlHistoryError
+                            }
                             publisher={publishable}
                             onDirtyChange={setCommerceSetupDirty}
                             onActivityChange={setCommerceSetupActivity}
@@ -2576,7 +2603,9 @@ export default function Dashboard({
                           client={api.control}
                           appId={application.id}
                           versions={controlVersions}
-                          historyAvailable={!controlHistoryLoading && !controlHistoryError}
+                          historyAvailable={
+                            !controlHistoryLoading && !controlHistoryError
+                          }
                           publisher={publishable}
                           editable={editable}
                           native={identity.native_ussd_configured === true}

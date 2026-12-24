@@ -11,6 +11,7 @@ import type {
 } from "@servinexa/contracts";
 import { apiRequest, fixtureFor, login } from "./approval-support";
 import { commercialBrowserInvoiceBasis } from "../../tests/http/billing-invoice-fixture";
+import { chooseLanguage } from "./language";
 
 test("persisted operator offer → scoped Developer acceptance → commercial activation/suspension, without technical release", async ({
   page,
@@ -28,13 +29,7 @@ test("persisted operator offer → scoped Developer acceptance → commercial ac
   const developer = await developerContext.newPage();
   const viewer = await viewerContext.newPage();
   const language = async (target: Page) => {
-    if (french)
-      await target
-        .getByRole("button", {
-          name: "Français — Passer l’interface en français",
-          exact: true,
-        })
-        .click();
+    if (french) await chooseLanguage(target, "fr");
   };
   const openOffers = async (target: Page) => {
     const summary = target
@@ -135,13 +130,7 @@ test("persisted operator offer → scoped Developer acceptance → commercial ac
       basis_id: "synthetic-financial-basis",
     });
     await login(page, info, "operator");
-    if (french)
-      await page
-        .getByRole("button", {
-          name: "Français — Passer l’interface en français",
-          exact: true,
-        })
-        .click();
+    if (french) await chooseLanguage(page, "fr");
     await page
       .getByRole("article")
       .filter({
@@ -567,13 +556,7 @@ test("persisted operator offer → scoped Developer acceptance → commercial ac
       ).status(),
     ).toBe(403);
     await login(page, info, "customer");
-    if (french)
-      await page
-        .getByRole("button", {
-          name: "Français — Passer l’interface en français",
-          exact: true,
-        })
-        .click();
+    if (french) await chooseLanguage(page, "fr");
     const summary = page
       .locator("summary")
       .filter({ hasText: l("Billing & usage", "Facturation et consommation") });

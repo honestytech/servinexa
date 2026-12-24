@@ -36,7 +36,9 @@ activation that the server did not confirm.
 The Studio workspace uses a dense console layout
 (`web/app/styles/shared/console.css`, scoped to `.app-shell`): a light 48 px
 top bar with a breadcrumb (workspace / app switcher), an environment pill
-(amber Sandbox, green Production), a grouped Build/Operate sidebar that
+(amber Sandbox, green Production), the app status, and one account menu (an
+avatar button) that holds the workspace name, role, API connection, interface
+language and email sign-in; a grouped Build/Operate sidebar that
 collapses to a 56 px icon rail (toggle or Ctrl/Cmd+B; only the collapsed
 choice is stored), compact page headings, a one-line availability strip and
 bordered panels without shadows. Canvas toolbars group borderless 36 px icon
