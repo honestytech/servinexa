@@ -14,10 +14,8 @@ import {
 import {
   PaymentNotDispatched,
   paymentDecimal,
-  paymentFeesBalance,
   paymentInput,
   paymentId,
-  paymentMinor,
   paymentOpaque,
   paymentText,
   paymentProviderDiagnostics,
@@ -45,6 +43,14 @@ import {
 } from "./http-egress.js";
 import type { PreparedRequest } from "../application/connectors.js";
 import { parsePaymentResponse, safePaymentUrl } from "./payment-wire.js";
+import {
+  PaymentResponseRejected,
+  paymentResponseIssues,
+} from "../application/payment-creation-evidence.js";
+import {
+  paymentResponse,
+  type PaymentResponse,
+} from "../application/payments.js";
 
 const ENDPOINTS = {
   dedicated_uat: {
@@ -243,6 +249,7 @@ export class MakutaProvider implements PaymentProvider {
     code: PaymentProviderDiagnostic["code"],
     response?: HttpResponseMetadata,
     bearer?: string,
+    validationIssues?: PaymentProviderDiagnostic["validation_issues"],
   ) {
     if (!observe) return;
     const correlation = [
@@ -269,6 +276,7 @@ export class MakutaProvider implements PaymentProvider {
         code,
         observed_at: this.#clock(),
         http_status: response?.status ?? null,
+        ...(validationIssues ? { validation_issues: validationIssues } : {}),
         ...(correlation ? { correlation_id: correlation } : {}),
       },
     ])[0];
@@ -289,6 +297,7 @@ export class MakutaProvider implements PaymentProvider {
     onDispatch?: () => void,
     observe?: PaymentProviderObserver,
     stage: PaymentProviderDiagnostic["stage"] = "oauth",
+    authorizeDispatch?: () => Promise<void>,
   ): Promise<Record<string, unknown>> {
     assertPrivateTransport();
     this.#current();
@@ -319,6 +328,14 @@ export class MakutaProvider implements PaymentProvider {
           (metadata) => {
             received = metadata;
           },
+          undefined,
+          authorizeDispatch
+            ? async () => {
+                this.#current();
+                signal.throwIfAborted();
+                await authorizeDispatch();
+              }
+            : undefined,
         ),
       ]);
     } catch (error) {
@@ -471,39 +488,28 @@ export class MakutaProvider implements PaymentProvider {
     creation: boolean,
     id?: string,
   ): ProviderPayment {
-    const minor = (value: unknown) =>
-      paymentMinor(value, input.minor_unit_exponent);
-    if (
-      !paymentOpaque(response.id) ||
-      (id !== undefined && response.id !== id) ||
-      response.thirdPartyReference !== reference ||
-      response.currency !== input.currency ||
-      (input.fee_mode ?? "DEDUCT") !==
-        (this.#connection.fee_mode ?? "DEDUCT") ||
-      response.feeMode !== (this.#connection.fee_mode ?? "DEDUCT") ||
-      minor(response.amount) !== input.amount_minor ||
-      !paymentFeesBalance(
-        this.#connection.fee_mode ?? "DEDUCT",
-        input.amount_minor,
-        paymentMinor(
-          response.amountDebited,
-          input.minor_unit_exponent,
-          this.#connection.fee_mode === "ADD" ? 19 : 18,
-        ),
-        minor(response.totalFee),
-        minor(response.amountCredited),
-      ) ||
-      (response.status !== undefined &&
-        !["TS", "TF", "TP"].includes(String(response.status))) ||
-      (!creation && response.status === undefined)
-    )
-      throw failure();
-    return {
-      id: response.id,
-      checkout_url: safePaymentUrl(
+    const issues = paymentResponseIssues(
+      response,
+      input,
+      reference,
+      this.#connection.fee_mode ?? "DEDUCT",
+      creation,
+      id,
+    );
+    if (issues.length || !paymentOpaque(response.id))
+      throw new PaymentResponseRejected(issues);
+    let checkout: string | null;
+    try {
+      checkout = safePaymentUrl(
         response.url,
         this.#connection.checkout_origins,
-      ),
+      );
+    } catch {
+      throw new PaymentResponseRejected(["CHECKOUT_URL_REJECTED"]);
+    }
+    return {
+      id: response.id,
+      checkout_url: checkout,
       state: creation
         ? "pending"
         : response.status === "TS"
@@ -520,6 +526,7 @@ export class MakutaProvider implements PaymentProvider {
     reference: string,
     authorize?: () => Promise<void>,
     observe?: PaymentProviderObserver,
+    retainResponse?: (response: PaymentResponse) => void,
   ): Promise<ProviderPayment> {
     const controller = new AbortController();
     const timeout = setTimeout(
@@ -565,9 +572,21 @@ export class MakutaProvider implements PaymentProvider {
         "create",
       );
       try {
-        return this.#response(response, input, reference, true);
+        retainResponse?.(paymentResponse(response));
       } catch {
-        this.#diagnostic(observe, "create", "PAYMENT_RESPONSE_REJECTED");
+        // Retention failure cannot authorize another financial dispatch.
+      }
+      try {
+        return this.#response(response, input, reference, true);
+      } catch (error) {
+        this.#diagnostic(
+          observe,
+          "create",
+          "PAYMENT_RESPONSE_REJECTED",
+          undefined,
+          undefined,
+          error instanceof PaymentResponseRejected ? error.issues : undefined,
+        );
         throw failure();
       }
     } catch {
@@ -598,8 +617,15 @@ export class MakutaProvider implements PaymentProvider {
       );
       try {
         return this.#response(response, input, reference, false, id);
-      } catch {
-        this.#diagnostic(observe, "verify", "PAYMENT_RESPONSE_REJECTED");
+      } catch (error) {
+        this.#diagnostic(
+          observe,
+          "verify",
+          "PAYMENT_RESPONSE_REJECTED",
+          undefined,
+          undefined,
+          error instanceof PaymentResponseRejected ? error.issues : undefined,
+        );
         throw failure();
       }
     } catch {
@@ -658,6 +684,7 @@ export class MakutaProvider implements PaymentProvider {
       undefined,
       observe,
       "verify",
+      authorize,
     );
   }
 }

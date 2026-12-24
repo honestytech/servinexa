@@ -17,6 +17,13 @@ they do not execute scripts, calculate money, invent successful responses or
 translate provider-specific business states. A genuinely new transport needs a
 separately reviewed platform capability, not a provider-name switch in Runtime.
 
+Applications receiving payment receipts implement the shared
+[payment receipt callback standard](payment-receipt-callback.md), adopted from
+rent-service's existing recording/lookup API. The payment outbox sends that
+provider-neutral contract; no rent-specific Servinexa adapter or new event
+wrapper is required. Ordinary workflow HTTP actions still use the executor and
+bindings described here.
+
 ## Tenant-owned connection revisions
 
 Studio **Connections > API actions** lets the tenant's Developer configure a

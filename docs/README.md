@@ -34,6 +34,7 @@ approvals. A historical "source-only" label does not override that dated record.
 | [Direct Meta availability](meta-stock.md)                                          | Confirmed product availability updates and audited physical stock checks without an external merchant system |
 | [Commerce checkout](commerce-checkout.md)                                          | Provider-neutral hosted checkout, verified payment, reservation/stock orchestration and uncertain-write recovery |
 | [MAKUTA payments](payments-makuta.md)                                               | Disabled-by-default UAT, Servinexa-owned MAKUTA account or merchant-owned API routing, explicit verification and unknown-write fences |
+| [Payment receipt callback standard](payment-receipt-callback.md)                    | Shared successful-payment recording/lookup contract for all recipient apps, compatible with rent-service |
 | [Runtime journal retention](runtime-journal-retention.md)                            | Explicit market policies, holds, bounded terminal-preview deletion and permanent replay fences           |
 | [Production privacy operations](privacy-operations.md)                               | Retention criteria, guarded backup expiry, deletion evidence and restore reconciliation limits           |
 

@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readPublicUiFixture as readFileSync } from "../../tests/fixtures/ui-source";
 import { fireEvent, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -19,7 +19,10 @@ import {
   editCanvas,
   stepRoutes,
 } from "../lib/canvas-editing";
-import { orderExperienceNodes } from "../lib/canvas-layout";
+import {
+  orderExperienceNodes,
+  separateOverlappingNodes,
+} from "../lib/canvas-layout";
 import {
   arrangeExperienceNodes,
   canvasReturnLanes,
@@ -480,15 +483,15 @@ describe("shared API connectors", () => {
     );
   });
 
-  it("groups the eleven rental callers behind one connector without merging their seven typed contracts", async () => {
+  it("groups the twelve opted-in rental callers behind one connector without merging their eight typed contracts", async () => {
     const { document, definition, nodes } = rental();
     const before = structuredClone(document);
     const connectors = canvasApiConnectors(document, nodes);
     expect(connectors).toHaveLength(1);
     const connector = connectors[0]!;
     expect(connector.name).toBe("rent.tenant");
-    expect(connector.calls).toHaveLength(11);
-    expect(new Set(connector.calls.map((call) => call.operation)).size).toBe(7);
+    expect(connector.calls).toHaveLength(12);
+    expect(new Set(connector.calls.map((call) => call.operation)).size).toBe(8);
     const members = new Map(
       connector.calls.map((call) => [call.id, connector.id]),
     );
@@ -593,6 +596,31 @@ describe("shared API connectors", () => {
 });
 
 describe("canvas auto-arrange", () => {
+  it("keeps varied-height arranged rental cards stable when reopened", async () => {
+    const document = JSON.parse(
+      readFileSync("../demos/rent-service.studio.json", "utf8"),
+    ) as ExperienceDocument;
+    const definition = canvasDefinition(document);
+    const heights: Record<string, number> = {
+      advance_payment: 287,
+      payment_options: 303,
+      deposit_payment: 258,
+    };
+    const nodes = orderExperienceNodes(definition).map(({ id }) => ({
+      id,
+      data: {},
+      position: document.canvas.positions[id],
+      measured: { width: 235, height: heights[id] ?? 159 },
+    }));
+    const positions = await arrangeExperienceNodes(definition, nodes);
+    const reopened = separateOverlappingNodes(
+      nodes.map((node) => ({ ...node, position: positions[node.id] })),
+    );
+    expect(
+      Object.fromEntries(reopened.map((node) => [node.id, node.position])),
+    ).toEqual(positions);
+  });
+
   it("lays out the rental branches without overlap, keeps API steps inline and isolates the shared error node", async () => {
     const document = JSON.parse(
       readFileSync("../demos/rent-service.studio.json", "utf8"),

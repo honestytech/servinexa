@@ -4,8 +4,11 @@ The Applications / API actions surface has an optional, explicitly confirmed
 **UAT-only** payment panel. It is disabled by default. Configuration, saving,
 history reads, browser returns and callbacks never initiate a payment.
 After an explicitly confirmed initiation, payment status processing is automatic:
-MAKUTA handles customer acceptance or refusal, and Servinexa independently
-verifies the resulting provider status without a customer verification step.
+MAKUTA handles customer acceptance or refusal and sends its existing result
+callback. Native UAT routes consume that callback without a customer verification
+step. Callback processing never requests a provider lookup, including for
+association or fallback recovery. Separately confirmed reconciliation remains
+an independent operation.
 This module does not automatically connect existing WhatsApp carts, rental
 systems or workflow publications to payment initiation. The generic Runtime
 remains deterministic and has no provider I/O.
@@ -28,8 +31,10 @@ accents and other characters are rejected before OAuth or payment dispatch;
 authored reasons are never silently rewritten. Generated DEV scenario reasons
 use an alphanumeric scenario identifier. Merchant API reason rules are unchanged.
 
-No subscription, AI credit, inventory reservation, receipt or invoice balance
-is changed by these UAT payment records. No stock reservation is fabricated.
+No subscription, AI credit, inventory reservation or invoice balance is changed
+by these UAT payment records. An optional, separately configured owner endpoint
+can receive a durable successful-payment callback. The independent service owns its business
+receipt and balance changes; no stock reservation or business receipt is fabricated.
 
 ## Credentials and activation
 
@@ -76,6 +81,36 @@ invalid values are rejected. Unlisted peers cannot use that header or
 lists have no effect on IP admission. Trusted proxy headers still identify the
 source for discovery quotas. Configure exact proxy peers and overwrite the source
 header even with filtering off; otherwise all callers behind a proxy share its quota.
+
+The existing [MAKUTA callback contract](https://www.postman.com/wolftech-online/makuta-payment-gateway-en/http-request/qv1phvu/callback)
+supplies `scope`, `status`, `txnId`, `message` and an optional
+`callbackReference`. Servinexa consumes `ctob` results: `TS` means paid, `TF`
+failed and `TP` pending. All five supplied fields are retained encrypted;
+`message` and `callbackReference` are never displayed or forwarded to recipients.
+Messages are bounded to 1,024 UTF-8 bytes and operator references to 256 bytes,
+within the 2,048-byte HTTP body limit. Missing optional message/reference values
+remain absent rather than being fabricated.
+`callbackReference` is the upstream M-PESA, Airtel, Visa or other operator's
+reference. It is not a merchant business reference or `thirdPartyReference`.
+MAKUTA does not currently send `thirdPartyReference` in this callback; it is
+neither required nor used to match complete results.
+No new header, signature, payload field or provider-side change is required.
+
+**Unsigned UAT trust exception:** callbacks currently require no authentication
+and, unless explicitly configured otherwise, accept any source IP. A caller who
+knows a transaction ID can therefore forge its outcome. This is not authenticated
+settlement evidence or production authorization. Final results apply only to an
+existing native UAT payment with the matching, validated provider transaction ID,
+unchanged route authority and an active Sandbox application. Duplicate results
+do not enqueue duplicate owner events; conflicting terminal callbacks do not
+change the first terminal result. Browser returns and unknown IDs cannot create
+payments or establish arbitrary tenant associations.
+
+Future source-IP filtering is entirely Servinexa-side and must use independently
+confirmed MAKUTA addresses. Do not require MAKUTA to add HMAC, Authorization or
+signature behavior it does not already provide. An authenticated existing transaction GET remains a separately confirmed
+reconciliation option when independent result verification is needed; receiving
+a callback never initiates that operation.
 
 Native account fields include the merchant reference, extension, OAuth client ID,
 absolute secret-file and PKCS#8 key-file paths, credential revision, separate
@@ -185,7 +220,8 @@ Activation additionally requires `SERVINEXA_MAKUTA=uat`,
 `SERVINEXA_MAKUTA_APPROVED=$DEPLOY_ID`, and an absolute
 `SERVINEXA_MAKUTA_CONFIG_FILE`. Default is `disabled`. Under the accepted Linux
 installation, an approved operator separately runs `migrate:payments` with
-`SERVINEXA_MAKUTA_SCHEMA_APPROVED=$DEPLOY_ID`. The additive migration checks the
+`SERVINEXA_MAKUTA_SCHEMA_APPROVED=$DEPLOY_ID` and
+`SERVINEXA_MAKUTA_CALLBACK_SCHEMA_APPROVED=$DEPLOY_ID`. The additive migration checks the
 existing deployment/key identity; startup and readiness reject absent, altered
 or differently keyed schema metadata. Startup never applies migrations.
 Schema v2 adds the durable verification schedule, separate read budgets and
@@ -196,6 +232,12 @@ The v1-to-v2 provisioner also reads legacy unknown records in batches of at most
 100 and schedules merchant-reference recovery without changing encrypted payment
 bytes or either published SQL digest. This backfill runs only when adding v2;
 re-running provisioning never resets an existing v2 pause or schedule.
+The separately approved v3 callback extension (`0005_callback_retention.sql`)
+widens the inbox's encrypted payload ceiling from 1,024 to 32,796 bytes and
+adds its own immutable migration digest. Original SQL bytes, metadata, keys,
+payment records and callback payloads are not rewritten. Existing v2 installations
+fail startup verification until this extension is explicitly provisioned.
+Provisioning does not replay retained callbacks or perform provider calls.
 This guide does not authorize deployment or change the accepted enabled features.
 
 ## Payment lifecycle and recovery
@@ -204,8 +246,9 @@ Provider input is validated before allocating a payment record or business
 reference. Creation commits an encrypted, audited `unknown` record **before**
 dispatch. For merchant routes supporting reference lookup, the same committed
 fence schedules a GET-only recovery after 30 seconds, even if the process exits
-before recording the create result. A normal create result brings verification
-forward to five seconds; neither recovery path repeats the financial POST.
+before recording the create result. A normal merchant create result brings verification forward to five seconds;
+native MAKUTA routes instead wait five minutes for their result callback before
+starting fallback status recovery. Neither recovery path repeats the financial POST.
 An identical request ID/body only returns that record. A business reference is
 fenced across routes within the tenant/application, preventing a routing change
 from creating a second attempt for the same payment.
@@ -218,14 +261,16 @@ PKCS#1 v1.5 and Base64 in `X-Signature`. GET signs the endpoint path.
 `X-Extension` comes only from the platform account. Amounts retain exact minor
 units without conversion through a JavaScript floating-point number.
 
-Creation can establish only `pending`, never `paid`. Automatic authenticated
-verification must match provider reference, transaction ID, currency, gross
+The creation response alone establishes only `pending`, never `paid`. A complete
+native callback can subsequently establish the final result without a GET.
+Authenticated recovery reads must match provider reference, transaction ID, currency, gross
 amount, configured fee policy and customer debit. `TS` establishes paid; `TP`
 remains pending; `TF` records failure. A paid result never regresses. The recorded
 gross is the entered business amount, not necessarily merchant net or customer
 debit.
-Only exact approved HTTPS checkout origins are exposed; raw provider messages,
-QR payloads, OTPs, PAN, CVV and PIN are not displayed or retained.
+Only exact approved HTTPS checkout origins are exposed. Callback messages are
+retained only in protected encrypted storage, not exposed in history or ordinary
+logs. QR payloads, OTPs, PAN, CVV and PIN are not collected.
 
 OAuth/authorization failure before a financial POST can establish `not_sent`.
 A timeout, lost response or malformed financial response remains `unknown`.
@@ -236,7 +281,12 @@ its own diagnostic history; verification replaces only the latest read history.
 Each history contains at most eight entries with an OAuth/create/verify stage,
 timestamp, allowlisted outcome code, HTTP status when available, and an optional
 UUID-shaped request correlation header. Correlations are omitted for OAuth and
-when bearer-token redaction cannot be verified. Raw request/response bodies, wallet
+when bearer-token redaction cannot be verified. In addition, the encrypted payment
+record retains the bounded creation response's transaction ID, original reference,
+currency, exact monetary strings, fee mode and status, including when financial
+validation rejects that response. This supports diagnosis without silently accepting
+different fees or amounts. These fields are server-only; customer history and owner
+events never expose the provider response. Raw request/response bodies, wallet
 details, tokens, cookies, signatures, arbitrary headers and exception messages
 are not retained. These diagnostics are not exposed in customer payment views
 or used as payment authority. `REQUEST_ATTEMPTED` is not proof of receipt;
@@ -258,21 +308,69 @@ business-reference slot, not the retained record's `not_sent` state alone;
 superseded attempts no longer offer Retry.
 Do not generate a new business reference to bypass an unknown attempt.
 MAKUTA has not supplied creation idempotency or a lookup by business reference.
-An untrusted callback hint for a known transaction durably accelerates its
-status check; its claimed success/failure never establishes payment itself.
-If the create response was lost, a matching callback `thirdPartyReference`
-associates the candidate without marking it paid. If the callback contains only
-`txnId`, a bounded encrypted inbox first retrieves the server-generated
-reference through an authenticated, signed provider GET, then schedules the
-normal scoped amount/fee verification. Unknown or unrelated references are
-never assigned to an arbitrary customer.
-Due scoped payment recovery takes priority over unassociated discovery jobs,
-so anonymous discovery traffic cannot continually preempt identified payments.
-A fresh hint can replace an unverified candidate, but never an established
-transaction identity. A callback acknowledged while creation is still in flight
-retains its verification schedule even if that creation response subsequently
-times out. Pending reads that omit an optional checkout URL retain the existing
-validated link; verified terminal outcomes clear it.
+Legacy callbacks without a complete result remain retained hints; on native
+callback-driven routes they do not initiate or accelerate provider reads.
+Complete callbacks for an established transaction update
+the native UAT payment directly. A callback arriving before the creation reply is
+retained in the bounded encrypted inbox and consumed when that reply establishes
+the matching transaction ID, without a discovery GET.
+Unsigned callback outcomes expose their provenance separately from authenticated
+provider verification; Studio labels their timestamp as callback-result recording
+rather than independent verification. `TP` remains pending awaiting another
+callback. Once a callback is matched, its payment leaves automatic polling,
+including paused/fallback recovery; duplicates never restart polling.
+Already-claimed automatic reads are fenced before dispatch. A previously
+dispatched automatic read cannot overwrite callback-driven handling or schedule
+another read. The connected-socket gate rechecks automatic authorization after
+TCP/TLS setup. Inbox admission and verification outcome commits serialize on the
+same account lock, preventing an accepted callback from slipping between the
+eligibility check and an older result's commit.
+Independently confirmed manual verification remains separate.
+Known complete callbacks are also retained, encrypted and acknowledged while the
+application is inactive or its approval window is closed. Completion and owner
+receipt creation wait until the same scoped authority is active again; MAKUTA
+need not retry the callback or change its system.
+Replaying a terminal callback for an established transaction does not consume or
+wait on provider-read budgets, failure limits or polling limits. Unassociated
+transaction callbacks remain unassociated, without a provider lookup.
+New distinct callbacks for a known transaction have a separate atomic quota
+of eight per minute and eighty per day. Exact duplicates are acknowledged
+without consuming that quota. Each encrypted inbox entry retains at most
+twelve distinct complete payloads, including at most ten pending variants to
+reserve terminal capacity. A first terminal result wins; conflicting terminal
+and late pending payloads remain retained without reversing it. New conflicting
+terminal evidence produces a coarse audit event without message/reference contents.
+Expired unmatched evidence cannot supersede independent reconciliation.
+Legacy transaction-ID-only hints cannot reactivate it after a transaction is
+explicitly associated; the old encrypted history remains non-applicable.
+A newly admitted distinct callback starts a fresh seven-day matching window when
+the previous window has expired; exact duplicates do not extend it. Earlier
+evidence remains encrypted within the same bounded history, but does not choose
+the active window's result, even if replayed after a fresh pending result, or
+reverse an already-final payment.
+Reopening an unmatched completed entry consumes a pending inbox slot and must
+pass the same capacity check as a new entry. Existing pending-slot updates and
+exact duplicates do not consume additional slots.
+Cached completion failures roll back only the outcome/receipt savepoint, preserving
+validated creation/association facts. Worker failures retain a bounded retry delay
+so one failing inbox entry cannot starve unrelated payment work.
+Resumed terminal payment replays use the same isolation and commit a 60-second
+retry deadline if atomic receipt enqueueing fails.
+A confirmed explicit verification may independently verify an unsigned paid
+outcome without resending creation or queuing another receipt. A matching paid
+read upgrades provenance; a conflicting pending/failed read preserves the paid
+outcome, original callback timestamp and unsigned provenance, and records
+`payment.verify.conflict` for reconciliation.
+`txnId` matches the validated creation response's `id`, stored separately from
+Servinexa's internal payment ID. The creation request sends the server-generated
+`thirdPartyReference`; its response must echo that reference and validate the
+original amount, currency and fee facts before its transaction ID is established.
+The callback supplies none of those monetary facts and never replaces them.
+If the create response is lost, the callback stays in the account-bound encrypted
+inbox for reconciliation. Neither operator references nor merchant/internal IDs
+guess its owner. Local matching runs when a creation response or a separately
+confirmed reconciliation establishes the transaction ID. An indexed local-only
+worker recovers races without any provider request.
 If both the create response and every callback are absent, there is no safe
 provider lookup key: the record remains `unknown`, with no fabricated result
 and no automatic financial re-submission.
@@ -280,65 +378,110 @@ Changed account authority, credentials or endpoint profile cannot silently
 reconcile old records; preserve the approved configuration until outstanding
 payments have been reconciled.
 
+### Completion delivery to the menu owner
+
+The same app-scoped payment service and completion journal apply to payments
+initiated by an approved menu integration or the UAT panel. Runtime remains free
+of payment/provider I/O. Merely loading, assigning or publishing a menu does not
+initiate a payment or register/authorize an owner endpoint.
+
+An operator can add an optional `receipt` object to an approved connection:
+
+```json
+{
+  "receipt": {
+    "endpoint": "https://owner.example/api/v1/payments",
+    "addresses": ["8.8.8.8"],
+    "bearer_secret_file": "/protected/owner/payment-receipt.secret",
+    "credential_revision": "owner-v1",
+    "provider": "makuta",
+    "account_reference": "example-merchant"
+  }
+}
+```
+
+These are synthetic values, not an enabled destination. Endpoints require pinned
+public HTTPS and a protected, separately scoped bearer secret; callbacks cannot
+choose an owner, URL, tenant or credential. Configuring a destination never sends
+a test or backfills old terminal payments. Changed recipient/route authority pauses
+old deliveries rather than redirecting them to the new recipient.
+
+Before enabling delivery, explicitly provision the additive receipt schema using
+the existing `migrate:payments` command with both
+`SERVINEXA_MAKUTA_SCHEMA_APPROVED=$DEPLOY_ID` and
+`SERVINEXA_MAKUTA_CALLBACK_SCHEMA_APPROVED=$DEPLOY_ID`, plus
+`SERVINEXA_MAKUTA_RECEIPTS_SCHEMA_APPROVED=$DEPLOY_ID`. Startup verifies but never
+creates this optional schema. Original payment migrations, keys and records remain
+unchanged. No migration or live endpoint is enabled by this guide.
+The optional provisioning also adds `0004_business_identities.sql`, a separate
+canonical UUID index shared by all routes, even when receipt configuration is
+removed. It preserves original business hashes, request fingerprints and
+authored history. Existing current UUID slots are indexed in bounded pages;
+case-conflicting historical slots abort the transaction for reconciliation.
+This does not backfill receipt delivery. Quiesce payment writers during this
+approved operation and resume only API versions that maintain the index.
+
+Paid completion and its encrypted owner callback intent commit atomically.
+Every recipient follows the [standard payment receipt callback](payment-receipt-callback.md),
+adopted from rent-service's existing API. POST sends exactly `charge_id`, `provider`,
+`account_reference`, `provider_payment_id`, `currency` and `amount_minor`.
+The caller supplies the receiver's charge UUID as `business_reference`; provider
+and merchant account come from protected configuration, frozen at initiation.
+Only paid payments generate receipts; pending, unknown and failed outcomes stay
+in Servinexa rather than being sent as successful payments.
+
+The receiver returns HTTP 200 with its recorded payment, echoing the six fields
+and including its receipt ID, `applied`/`needs_review` status and recording metadata.
+GET `<endpoint>/lookup` uses `provider`, `account_reference` and
+`provider_payment_id` query parameters and returns the same record.
+No new event envelope or digest acknowledgment is required. Existing rent-service
+payment endpoints are compatible; deployment still requires an explicitly
+configured scoped recipient credential and trusted charge/merchant association.
+
+The bounded worker sends outside the payment transaction. A lost/malformed
+acknowledgment or interrupted write switches to GET-only reconciliation, including
+after restart. Even a missing lookup never automatically repeats an uncertain
+POST or provider payment. Delivery remains independently pending/uncertain until
+the owner confirms it. The receiver validates its own charge/merchant
+mapping, records the payment and owns the final business receipt and balance.
+No rent-service deployment or automatic menu publication is performed.
+
 Explicit calls are bounded to 10/minute and 100/day per application, 1,000
 retained payments/application and 100 explicit verification attempts/payment.
 Automatic status reads use separate 10/minute, 100/day application budgets, so
 they cannot exhaust initiation capacity. Fallback polling uses at most
-8/minute and 80/day, reserving read capacity for callbacks; each payment has
-at most 24 fallback polls. A later callback can still schedule verification
-after polling stops or explicit verification reaches its lifetime cap.
-Ten consecutive unavailable reads pause that callback generation without
-claiming a payment result; a fresh provider callback automatically reactivates
-verification. This prevents permanently invalid hints from monopolizing reads.
+8/minute and 80/day; each payment has at most 24 fallback polls.
+Ten consecutive unavailable reads pause automatic recovery without claiming
+a result. Native callback processing does not use or reactivate those reads.
 Merchant API routes have no MAKUTA callback wake-up. After either bound they
 instead perform at most one recovery GET per payment per day. Maintenance probes
 have a separate 2/minute, 20/day application allowance within the overall
 automatic-read budget; fresh reads take priority. Counters reuse the published
 durable read-budget table with domain-separated application keys, without
 rewriting migration bytes. Successful terminal verification ends recovery.
-Orphan callback discovery has its own account-bound 10/minute, 100/day budget,
-at most 1,000 pending encrypted jobs and one-day completed-job deduplication.
-Fresh discovery has a reserved 8/minute, 80/day share; retries use at most
-2/minute, 20/day within the aggregate budget, so unrelated retries cannot consume
-the fresh-read share. Public HTTP admissions of new/reactivated orphan hints
+Public HTTP admissions of new/distinct unmatched callbacks
 have separate durable 8/minute, 80/day account and 2/minute, 10/day source limits,
 and at most 100 pending jobs. Duplicate retained hints coalesce without consuming
 new admission slots. Source counters are keyed hashes, not stored IP addresses;
-expired counters are pruned. These limits do not gate known transactions or
-matching server-generated references, whose scoped recovery budgets are separate.
-Callback-triggered verification additionally permits at most 2/minute and 20/day
-per identified payment, within the existing application allowance. Excess hints
-stay scheduled for the next window rather than repeatedly consuming other
-payments' provider-read capacity. This allowance gates callback acceleration, not
-scheduled polling: baseline polls retain their separate limits and count, and
-duplicate hints preserve quota backoff instead of repeatedly advancing due work.
-Their independent baseline deadline is retained in the encrypted payment record,
-including across hints arriving during a provider read; an immediate callback
-follow-up cannot consume a baseline poll before that deadline.
-Duplicate outstanding hints retain the failure count, exponential backoff and
-ten-failure pause. A new candidate or a hint received after recovery has paused
-can reactivate it, still subject to the same read allowances.
+expired counters are pruned. Known transactions use their own admission quota.
 Source keys use exact IPv4 addresses or
 canonical IPv6 /64 prefixes, including equivalent IPv4-mapped representations.
-Fresh-read eligibility persists separately from callback-generation failures;
-duplicate in-flight hints cannot turn retries back into fresh reads. Only
-quota-controlled readmission of a completed failed job restores fresh eligibility.
-Unfinished orphan jobs expire after one day (excluding active leases); a later
-hint can reactivate them within admission limits. Admission quota exhaustion
+Unmatched callbacks are retained for seven days, with local-only matching retried
+at most once per minute per entry. Expired entries leave automatic matching;
+completed/expired entries remain encrypted for a further bounded seven-day
+deduplication/reconciliation window and are pruned in bounded admission batches.
+Admission quota or per-entry history exhaustion
 returns 429, and a full inbox returns 503, without falsely acknowledging new work.
-Expiry is also checked at claim time before reserving read capacity. Expiry and
+Expiry is also checked before local matching. Expiry and
 counter pruning recheck eligibility under row locks to preserve leases and renewed
 budgets during concurrent work.
 Unfiltered anonymous ingress cannot guarantee availability against a distributed
 attack; edge controls and provider-supported callback authentication remain
 necessary defenses for that threat. No unauthenticated payload establishes truth.
-An orphan lookup also ends after ten failed attempts and can be reactivated
-by a fresh callback. Fresh jobs precede repeated failures; a full inbox rejects
-new work with 503 rather than acknowledging a hint that was not durably stored.
-Callbacks whose original payment route was removed or whose authority changed
-also return retryable 503 without acknowledging or changing the payment.
-Orphan hints require an available native account-bound discovery route; merchant
-routes or replacement authority cannot absorb otherwise unretained hints.
+An unmatched or authority-changed callback may be durably retained under the
+configured native account without assigning a tenant or altering any payment.
+Without an available native account-bound inbox, admission returns retryable 503
+rather than acknowledging data it could not retain.
 No automatic read creates an unbounded per-request history table.
 Automatic audits record state transitions and the first repeated-failure pause,
 not every unchanged poll. Explicit customer operations retain their audits.
@@ -347,10 +490,9 @@ The VM worker uses SQL leases, fencing, durable backoff and callback-generation
 watermarks. Indexed, nonlocking due-work probes avoid idle locking transactions;
 claims still recheck authority, quotas and leases inside their transactions.
 Restarts and duplicate callbacks do not lose work or resend
-creation. A callback arriving during a pending read schedules another check.
+creation. A callback arriving during an automatic read ends further polling.
 Tenant/app, current binding, Sandbox availability and approval are rechecked
-before scoped provider reads; discovery uses separately bounded Servinexa
-account authority, never customer credentials. Completion processing continues
+before separately authorized provider reads. Completion processing continues
 after the initiating user signs out. Shutdown stops the timer and drains the
 bounded active read. This worker belongs to the accepted long-running VM model,
 not a scale-to-zero deployment promise.
@@ -447,6 +589,41 @@ fees and merchant credits retain their eighteen-digit limits.
 State is `pending`, `paid` or `failed`; checkout URL may be `null`. Only independent
 GET verification can establish paid. No unapproved URLs, redirects, cookies or
 provider response bodies are followed/forwarded.
+
+## Creation response evidence
+
+Open a recorded payment's **Payment technical details > Creation response
+evidence** to inspect the retained HTTP diagnostics and exact decimal financial
+comparisons. **Copy creation evidence** exports the same redacted, app-scoped
+evidence without calling MAKUTA, changing a payment or retrying creation.
+Read-only workspace members with payment-history access can inspect and copy it.
+If clipboard access fails, a labeled, read-only JSON field is focused and
+selected for manual copying. Success/failure feedback refers to evidence, not IDs.
+
+The view shows the requested amount/currency/fee policy, the retained returned
+amount, currency, fee policy, fee, debit and credit, and explicit validation issue
+codes. A returned transaction ID is labeled as not proving a validated
+association; displaying it never associates or completes a transaction. Numeric
+strings remain exact, including precision and exponent notation. No fee rate,
+missing value or final payment outcome is invented.
+
+New validation failures retain bounded issue codes with the original encrypted
+creation diagnostics. Older records can reconstruct comparisons from their
+existing encrypted, allowlisted financial fields without a schema migration.
+The UI and export distinguish **recorded validation reasons** from
+**reconstructed comparisons**; the latter are not original server-log events.
+Records without a retained financial response show that limitation instead.
+
+Only a bounded financial comparison and coarse network events are exposed.
+Provider bodies, callback messages, checkout tokens, credentials, account
+numbers, PIN/card data and private provider error text remain excluded. Monetary
+values stay out of ordinary diagnostic logs. HTTP 200, a validation rejection,
+or an absence of evidence never establishes the final payment result.
+Known account-number echoes in returned IDs and monetary fields are withheld
+on every history read, including historical records and exact decimal/exponent
+representations. `redacted_fields` identifies those fields; null redacted values
+are labeled as withheld rather than not retained. Validation still uses the
+original encrypted retained values, which are neither rewritten nor substituted.
 
 ## HTTP and callbacks
 

@@ -115,13 +115,25 @@ export const frenchMessages: Record<string, string> = {
     "Contrôles automatiques du paiement UAT suspendus après des lectures indisponibles — une notification correspondante du prestataire les relance automatiquement",
   "Automatic UAT payment checks paused or slowed — recovery follows the connection policy: scheduled merchant API checks or matching provider callbacks":
     "Contrôles automatiques du paiement UAT suspendus ou espacés — la reprise suit la politique de connexion : contrôles planifiés de l’API du marchand ou notifications correspondantes du prestataire",
-  "UAT payment callback received — provider confirmation still required":
-    "Notification de paiement UAT reçue — confirmation du prestataire toujours nécessaire",
+  "UAT payment callback received — sender not authenticated":
+    "Notification de paiement UAT reçue — origine non authentifiée",
+  "Unsigned UAT payment callback: paid (test only)":
+    "Notification de paiement UAT non signée : payé (test uniquement)",
+  "Unsigned UAT payment callback: failed":
+    "Notification de paiement UAT non signée : échec",
+  "UAT payment callback conflict — recorded result preserved":
+    "Conflit de notification de paiement UAT — résultat enregistré conservé",
+  "Payment receipt delivery uncertain — reconciliation required":
+    "Livraison du reçu de paiement incertaine — rapprochement nécessaire",
+  "Payment receipt recorded by recipient":
+    "Reçu de paiement enregistré par le destinataire",
   "UAT payment verification: paid (test only)":
     "Vérification du paiement UAT : payé (test uniquement)",
   "UAT payment verification: pending":
     "Vérification du paiement UAT : en attente",
   "UAT payment verification: failed": "Vérification du paiement UAT : échec",
+  "UAT verification disagrees with the recorded payment":
+    "La vérification UAT diffère du paiement enregistré",
   "UAT payment verification unavailable — outcome unconfirmed":
     "Vérification du paiement UAT indisponible — résultat non confirmé",
   "Continue with email": "Continuer avec une adresse e-mail",

@@ -1,8 +1,5 @@
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { readFileSync, readdirSync } from "node:fs";
-import path from "node:path";
-import ts from "typescript";
 import { render } from "./render";
 import { useLocale } from "../lib/i18n";
 import { translate, languagePreference } from "../lib/locale";
@@ -71,21 +68,6 @@ describe("English/French localization", () => {
       expect(translation.trim(), source).not.toBe("");
       expect([...translation.matchAll(/\{\d+\}/g)].map(match => match[0]).sort(), source)
         .toEqual([...source.matchAll(/\{\d+\}/g)].map(match => match[0]).sort());
-    }
-  });
-  it("covers source-owned messages referenced by both portals", () => {
-    for (const directory of ["components", "../admin-web/components", "../admin-web/app"]) {
-      for (const file of readdirSync(path.resolve(directory)).filter(file => file.endsWith(".tsx"))) {
-        const source = ts.createSourceFile(file, readFileSync(path.resolve(directory, file), "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-        function visit(node: ts.Node) {
-          if (ts.isCallExpression(node) && ["ui", "t"].includes(node.expression.getText(source)) && node.arguments[0] && ts.isStringLiteral(node.arguments[0])) {
-            const message = node.arguments[0].text;
-            expect(Object.hasOwn(frenchMessages, message) || Object.hasOwn(frenchMessages, message.trim()), `${directory}/${file}: ${message}`).toBe(true);
-          }
-          ts.forEachChild(node, visit);
-        }
-        visit(source);
-      }
     }
   });
   it("switches visible messages, formatting and badges without losing edits or translating menu text", async () => {

@@ -276,7 +276,9 @@ try {
         "tests/postgres/managed-connection-metadata.test.ts",
       );
     if (process.argv.includes("--payments"))
-      selected.splice(0, selected.length, "tests/postgres/payments.test.ts");
+      selected.splice(0, selected.length,
+        "tests/postgres/payments.test.ts",
+        "tests/postgres/payment-callback-completion.test.ts");
     if (process.argv.includes("--meta-workflow"))
       selected.splice(
         0,

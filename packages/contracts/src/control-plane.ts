@@ -211,6 +211,10 @@ export interface StudioSimulation extends ExperienceDocument {
   responses: Record<string, string>;
 }
 export interface StudioAudit {
+  payment_receipt?: {
+    event_id: string;
+    state: "uncertain" | "delivered";
+  };
   operation_configuration_digest?: string;
   operation?: {
     conversation_id: string;

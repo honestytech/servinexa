@@ -13,21 +13,9 @@ export interface AutomaticPaymentClaim {
   provider_id: string | null;
   callback_generation: string;
 }
-export interface AutomaticCallbackClaim {
-  route: RegisteredPaymentRoute;
-  provider_id: string;
-  id_hash: string;
-  request_id: string;
-  generation: string;
-}
 export interface PaymentAutomationJournal {
-  claimCallbackLookup(
+  reconcileCallbacks(
     route: RegisteredPaymentRoute,
-  ): Promise<AutomaticCallbackClaim | null>;
-  assertCallbackLookup(claim: AutomaticCallbackClaim): Promise<void>;
-  finishCallbackLookup(
-    claim: AutomaticCallbackClaim,
-    reference: string | null,
     routes: readonly RegisteredPaymentRoute[],
   ): Promise<void>;
   claimAutomatic(
@@ -58,31 +46,8 @@ export class PaymentAutomation {
         now >= route.view.expires_at
       )
         continue;
+      await this.journal.reconcileCallbacks(route, this.routes);
       const claim = await this.journal.claimAutomatic(route);
-      if (
-        !claim &&
-        route.view.mode === "servinexa_makuta" &&
-        route.provider.lookupReference
-      ) {
-        const callback = await this.journal.claimCallbackLookup(route);
-        if (callback) {
-          let reference: string | null = null;
-          try {
-            reference = await route.provider.lookupReference(
-              callback.provider_id,
-              () => this.journal.assertCallbackLookup(callback),
-            );
-          } catch {
-            // Unassociated hints never establish payment or authorize a financial write.
-          }
-          await this.journal.finishCallbackLookup(
-            callback,
-            reference,
-            this.routes,
-          );
-          return true;
-        }
-      }
       if (!claim) continue;
       let result: ProviderPayment | null = null;
       const diagnostics: PaymentProviderDiagnostic[] = [];

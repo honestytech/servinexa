@@ -6,6 +6,7 @@ import { ApiError, type ControlClient } from "@servinexa/api-client";
 import {
   isMakutaPaymentReason,
   isPaymentPhoneNumber,
+  isPaymentReceiptReference,
   type CreatePayment,
   type PaymentAmount,
   type PaymentConnectionView,
@@ -24,6 +25,7 @@ import {
   Select,
 } from "./ui";
 import { useLocale } from "../lib/i18n";
+import PaymentCreationEvidence from "./payment-creation-evidence";
 import {
   makutaCaseGuidance,
   makutaCaseOperator,
@@ -352,6 +354,7 @@ function PaymentSession({
     | "reference_exists"
     | "input_invalid"
     | "invalid_reason"
+    | "invalid_receipt_reference"
     | "fee_policy_changed"
     | "test_limit"
     | "route_expired"
@@ -888,6 +891,14 @@ function PaymentSession({
         setNotice("fee_policy_changed");
         return;
       }
+      if (
+        latest.receipt_reference_required &&
+        !isPaymentReceiptReference(command.body.business_reference)
+      ) {
+        setConfirmation(undefined);
+        setNotice("invalid_receipt_reference");
+        return;
+      }
       if (latest.expires_at <= Date.now() / 1000) {
         setConfirmation(undefined);
         setNotice("route_expired");
@@ -1066,6 +1077,10 @@ function PaymentSession({
     input_invalid: text(
       "This request was rejected before contacting the provider. Correct the test inputs and review again, or cancel.",
       "Cette demande a été rejetée avant tout contact avec le prestataire. Corrigez les données de test et examinez-la à nouveau, ou annulez.",
+    ),
+    invalid_receipt_reference: text(
+      "Enter the receiver-issued charge UUID. This receipt-enabled connection requires it as the business reference; do not generate or invent one.",
+      "Saisissez l’UUID de la charge émis par le destinataire. Cette connexion avec reçu l’exige comme référence métier ; ne le générez pas et n’en inventez pas.",
     ),
     fee_policy_changed: text(
       "The fee policy changed. This request was not sent. Review the updated fee policy and confirm again.",
@@ -1371,7 +1386,9 @@ function PaymentSession({
                         setDraft({
                           requestId,
                           testCase: chosen[0],
-                          reference: `MAKUTA-${chosen[0]}-${requestId}`,
+                          reference: connection.receipt_reference_required
+                            ? (draft?.reference ?? "")
+                            : `MAKUTA-${chosen[0]}-${requestId}`,
                           reason: `MAKUTADEV${chosen[0].replace(/[^A-Za-z0-9]/g, "")}`,
                           amount: draft?.amount ?? "",
                           phone: draft?.phone ?? "",
@@ -1450,6 +1467,12 @@ function PaymentSession({
                     }
                     if (
                       event.target instanceof HTMLInputElement &&
+                      event.target.id === `${id}-reference` &&
+                      connection.receipt_reference_required
+                    )
+                      setNotice("invalid_receipt_reference");
+                    if (
+                      event.target instanceof HTMLInputElement &&
                       event.target.id === `${id}-email`
                     )
                       setNotice("invalid_email");
@@ -1468,6 +1491,13 @@ function PaymentSession({
                   onSubmit={(event) => {
                     event.preventDefault();
                     if (!canCall || busy || draft.frozen) return;
+                    if (
+                      connection.receipt_reference_required &&
+                      !isPaymentReceiptReference(draft.reference)
+                    ) {
+                      setNotice("invalid_receipt_reference");
+                      return;
+                    }
                     const currency = connection.currencies.find(
                       (item) => item.code === draft.currency,
                     );
@@ -1556,25 +1586,59 @@ function PaymentSession({
                         )}
                       </p>
                     )}
-                    {!draft.testCase && (
+                    {(!draft.testCase ||
+                      connection.receipt_reference_required) && (
                       <>
                         <Label htmlFor={`${id}-reference`}>
-                          {text("Business reference", "Référence métier")}
+                          {connection.receipt_reference_required
+                            ? text(
+                                "Receiver-issued charge UUID",
+                                "UUID de la charge émis par le destinataire",
+                              )
+                            : text("Business reference", "Référence métier")}
                         </Label>
                         <Input
                           id={`${id}-reference`}
                           required
                           readOnly={!!draft.retryOf}
-                          maxLength={128}
-                          pattern={"[A-Za-z0-9][A-Za-z0-9_.:\\-]*"}
+                          maxLength={
+                            connection.receipt_reference_required ? 36 : 128
+                          }
+                          pattern={
+                            connection.receipt_reference_required
+                              ? "[A-Fa-f0-9]{8}-[A-Fa-f0-9]{4}-[A-Fa-f0-9]{4}-[A-Fa-f0-9]{4}-[A-Fa-f0-9]{12}"
+                              : "[A-Za-z0-9][A-Za-z0-9_.:\\-]*"
+                          }
+                          aria-invalid={notice === "invalid_receipt_reference"}
+                          aria-describedby={
+                            connection.receipt_reference_required
+                              ? `${id}-reference-help`
+                              : undefined
+                          }
                           value={draft.reference}
-                          onChange={(event) =>
+                          onChange={(event) => {
                             setDraft({
                               ...draft,
                               reference: event.target.value,
-                            })
-                          }
+                            });
+                            if (
+                              notice === "invalid_receipt_reference" &&
+                              isPaymentReceiptReference(event.target.value)
+                            )
+                              setNotice(undefined);
+                          }}
                         />
+                        {connection.receipt_reference_required && (
+                          <p
+                            id={`${id}-reference-help`}
+                            className={styles.muted}
+                          >
+                            {text(
+                              "Required: use the existing charge UUID supplied by the receipt receiver as the business reference. Studio does not create charges or generate charge UUIDs.",
+                              "Obligatoire : utilisez comme référence métier l’UUID d’une charge existante fourni par le destinataire du reçu. Studio ne crée pas de charges et ne génère pas d’UUID de charge.",
+                            )}
+                          </p>
+                        )}
                       </>
                     )}
                     <div className={styles.field}>
@@ -2217,6 +2281,7 @@ function PaymentRecord({
   const { language, date } = useLocale();
   const fr = language === "fr";
   const text = (en: string, french: string) => (fr ? french : en);
+  const unsignedCallbackResult = payment.result_source === "unsigned_callback";
   const state = {
     unknown: text(
       "Unknown — awaiting automatic confirmation",
@@ -2260,15 +2325,20 @@ function PaymentRecord({
                 "Not sent: no callback is expected for this attempt.",
                 "Non envoyé : aucune notification n’est attendue pour cette tentative.",
               )
-            : payment.callback_received
+            : unsignedCallbackResult
               ? text(
-                  "Unverified callback hint received. This flag does not establish its sender; MAKUTA delivery requires provider-side evidence. The payment result is established by independent provider verification.",
-                  "Signal de notification non vérifié reçu. Cet indicateur ne prouve pas son origine ; la livraison par MAKUTA nécessite une preuve côté prestataire. Le résultat du paiement est établi par une vérification indépendante auprès du prestataire.",
+                  "Payment result recorded from an unsigned callback. It has not been independently verified with the provider; the callback does not establish its sender or prove MAKUTA delivery.",
+                  "Résultat du paiement enregistré à partir d’une notification non signée. Il n’a pas été vérifié indépendamment auprès du prestataire ; la notification ne prouve ni son origine ni sa livraison par MAKUTA.",
                 )
-              : text(
-                  "No callback hint recorded yet. This does not override the independently verified payment status.",
-                  "Aucun signal de notification enregistré pour le moment. Cela ne modifie pas le statut du paiement vérifié indépendamment.",
-                )}
+              : payment.callback_received
+                ? text(
+                    "Unverified callback hint received. This flag does not establish its sender or independently verify the payment result; MAKUTA delivery requires provider-side evidence.",
+                    "Signal de notification non vérifié reçu. Cet indicateur ne prouve pas son origine et ne vérifie pas indépendamment le résultat du paiement ; la livraison par MAKUTA nécessite une preuve côté prestataire.",
+                  )
+                : text(
+                    "No callback hint recorded yet. Callback receipt and payment-result verification are separate.",
+                    "Aucun signal de notification enregistré pour le moment. La réception d’une notification et la vérification du résultat du paiement sont distinctes.",
+                  )}
         </p>
       )}
       <p>
@@ -2281,7 +2351,12 @@ function PaymentRecord({
       <p className={styles.muted}>
         {text("Created: ", "Créé le : ")}
         {date(payment.created_at)} ·{" "}
-        {text("Last verified: ", "Dernière vérification : ")}
+        {unsignedCallbackResult
+          ? text(
+              "Callback result recorded: ",
+              "Résultat de notification enregistré le : ",
+            )
+          : text("Last verified: ", "Dernière vérification : ")}
         {date(payment.checked_at)}
       </p>
       {(payment.state === "unknown" || payment.state === "pending") && (
@@ -2392,6 +2467,7 @@ function PaymentRecord({
               </div>
             ),
         )}
+        <PaymentCreationEvidence payment={payment} onCopy={onCopy} />
       </details>
     </article>
   );

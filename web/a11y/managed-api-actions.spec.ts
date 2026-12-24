@@ -649,7 +649,7 @@ for (const role of ["admin", "viewer"] as const) {
       page.getByRole("heading", { name: "API Studio", exact: true }),
     ).toHaveCount(0);
     const library = page.getByRole("radiogroup", { name: "API action" });
-    await expect(library.getByRole("radio")).toHaveCount(7);
+    await expect(library.getByRole("radio")).toHaveCount(8);
     await library
       .getByRole("radio", {
         name: "Select API Rent tenant enroll · Version 1.0",

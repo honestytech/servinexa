@@ -1,9 +1,12 @@
 import {
+  PAYMENT_RESPONSE_ISSUES,
   isPaymentPhoneNumber,
   type CreatePayment,
   type PaymentAmount,
   type PaymentFeeMode,
   type PaymentState,
+  type PaymentDiagnosticCode,
+  type PaymentResponseIssue,
 } from "@servinexa/contracts";
 import { ControlRejected } from "./control-policy.js";
 
@@ -129,20 +132,65 @@ export function paymentFeesBalance(
 export interface PreparedPayment {
   body: Buffer;
 }
+export interface MakutaCallback {
+  txnId: string;
+  scope: "ctob";
+  status: "TS" | "TF" | "TP";
+  message?: string;
+  callbackReference?: string;
+}
+export type PaymentResponse = Partial<
+  Record<
+    | "id"
+    | "thirdPartyReference"
+    | "feeMode"
+    | "currency"
+    | "amount"
+    | "totalFee"
+    | "amountDebited"
+    | "amountCredited"
+    | "status",
+    string
+  >
+>;
+export function paymentResponse(
+  source: Record<string, unknown>,
+): PaymentResponse {
+  const result: PaymentResponse = {};
+  for (const field of ["id", "thirdPartyReference"] as const)
+    if (paymentOpaque(source[field])) result[field] = source[field];
+  if (typeof source.currency === "string" && /^[A-Z]{3}$/.test(source.currency))
+    result.currency = source.currency;
+  if (source.feeMode === "ADD" || source.feeMode === "DEDUCT")
+    result.feeMode = source.feeMode;
+  if (
+    typeof source.status === "string" &&
+    ["TS", "TF", "TP"].includes(source.status)
+  )
+    result.status = source.status;
+  for (const field of [
+    "amount",
+    "totalFee",
+    "amountDebited",
+    "amountCredited",
+  ] as const)
+    if (
+      typeof source[field] === "string" &&
+      /^(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]{1,2})?$/.test(
+        source[field],
+      ) &&
+      source[field].length <= 80
+    )
+      result[field] = source[field];
+  return result;
+}
 export interface PaymentProviderDiagnostic {
   stage: "oauth" | "create" | "verify";
-  code:
-    | "REQUEST_ATTEMPTED"
-    | "HTTP_RESPONSE_RECEIVED"
-    | "TRANSPORT_FAILED"
-    | "TIMEOUT"
-    | "HTTP_STATUS_REJECTED"
-    | "RESPONSE_FORMAT_REJECTED"
-    | "OAUTH_RESPONSE_REJECTED"
-    | "PAYMENT_RESPONSE_REJECTED";
+  code: PaymentDiagnosticCode;
   observed_at: number;
   http_status: number | null;
   correlation_id?: string;
+  validation_issues?: PaymentResponseIssue[];
 }
 export type PaymentProviderObserver = (
   diagnostic: PaymentProviderDiagnostic,
@@ -180,6 +228,18 @@ export function paymentProviderDiagnostics(
         code: item.code,
         observed_at: item.observed_at,
         http_status: item.http_status,
+        ...(item.code === "PAYMENT_RESPONSE_REJECTED" &&
+        Array.isArray(item.validation_issues)
+          ? {
+              validation_issues: [
+                ...new Set(
+                  item.validation_issues
+                    .slice(0, PAYMENT_RESPONSE_ISSUES.length)
+                    .filter((issue) => PAYMENT_RESPONSE_ISSUES.includes(issue)),
+                ),
+              ],
+            }
+          : {}),
         ...(typeof item.correlation_id === "string" &&
         /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$(?![\s\S])/i.test(
           item.correlation_id,
@@ -212,6 +272,7 @@ export interface PaymentProvider {
     reference: string,
     authorize: () => Promise<void>,
     observe?: PaymentProviderObserver,
+    retainResponse?: (response: PaymentResponse) => void,
   ): Promise<ProviderPayment>;
   verify(
     id: string,

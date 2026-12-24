@@ -114,6 +114,153 @@ function deferred<T>() {
 }
 
 describe("customer UAT payments", () => {
+  it("does not describe a pending callback as an independently verified result in either language", async () => {
+    const { client } = fixture({
+      page: {
+        items: [
+          {
+            ...payment,
+            state: "pending",
+            callback_received: true,
+            checked_at: null,
+          },
+        ],
+        total: 1,
+        next_cursor: null,
+      },
+    });
+    render(
+      <>
+        <LanguageSwitcher />
+        <Payments client={client} appId="test-app" admin active />
+      </>,
+    );
+    const status = await screen.findByRole("status", {
+      name: "MAKUTA callback status",
+    });
+    expect(status).toHaveTextContent(
+      "does not establish its sender or independently verify the payment result",
+    );
+    expect(status).not.toHaveTextContent(
+      "result is established by independent provider verification",
+    );
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Français — Passer l’interface en français",
+      }),
+    );
+    expect(
+      screen.getByRole("status", { name: "Statut de la notification MAKUTA" }),
+    ).toHaveTextContent(
+      "ne vérifie pas indépendamment le résultat du paiement",
+    );
+  });
+  it.each(
+    (
+      [undefined, "provider_verification", "unsigned_callback"] as const
+    ).flatMap((result_source) =>
+      ([true, false] as const).map((callback_received) => ({
+        result_source,
+        callback_received,
+      })),
+    ),
+  )(
+    "distinguishes $result_source results with callback receipt $callback_received in English and French",
+    async ({ result_source, callback_received }) => {
+      const { client, request } = fixture({
+        page: {
+          items: [
+            {
+              ...payment,
+              state: callback_received ? "paid" : "failed",
+              callback_received,
+              checked_at: 1_700_000_010,
+              ...(result_source ? { result_source } : {}),
+            },
+          ],
+          total: 1,
+          next_cursor: null,
+        },
+      });
+      render(
+        <>
+          <LanguageSwitcher />
+          <Payments client={client} appId="test-app" admin active />
+        </>,
+      );
+      const record = within(
+        await screen.findByRole("article", {
+          name: `UAT payment ${payment.business_reference}`,
+        }),
+      );
+      const unsigned = result_source === "unsigned_callback";
+      expect(
+        record.getByText(callback_received ? "Paid (UAT only)" : "Failed"),
+      ).toBeVisible();
+      expect(
+        record.getByRole("status", { name: "MAKUTA callback status" }),
+      ).toHaveTextContent(
+        unsigned
+          ? "Payment result recorded from an unsigned callback. It has not been independently verified with the provider"
+          : callback_received
+            ? "This flag does not establish its sender or independently verify the payment result"
+            : "Callback receipt and payment-result verification are separate.",
+      );
+      expect(
+        record.getByText(
+          unsigned ? /Callback result recorded:/ : /Last verified:/,
+        ),
+      ).toBeVisible();
+      if (unsigned) {
+        expect(record.queryByText(/Last verified:/)).toBeNull();
+        expect(
+          record.queryByText(
+            /established by independent provider verification/,
+          ),
+        ).toBeNull();
+        expect(
+          record.queryByText(/the independently verified payment status/),
+        ).toBeNull();
+      }
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: "Français — Passer l’interface en français",
+        }),
+      );
+      expect(
+        record.getByText(callback_received ? "Payé (UAT uniquement)" : "Échec"),
+      ).toBeVisible();
+      expect(
+        record.getByRole("status", {
+          name: "Statut de la notification MAKUTA",
+        }),
+      ).toHaveTextContent(
+        unsigned
+          ? "Résultat du paiement enregistré à partir d’une notification non signée. Il n’a pas été vérifié indépendamment auprès du prestataire"
+          : callback_received
+            ? "Cet indicateur ne prouve pas son origine et ne vérifie pas indépendamment le résultat du paiement"
+            : "La réception d’une notification et la vérification du résultat du paiement sont distinctes.",
+      );
+      expect(
+        record.getByText(
+          unsigned
+            ? /Résultat de notification enregistré le :/
+            : /Dernière vérification :/,
+        ),
+      ).toBeVisible();
+      if (unsigned) {
+        expect(record.queryByText(/Dernière vérification :/)).toBeNull();
+        expect(
+          record.queryByText(/établi par une vérification indépendante/),
+        ).toBeNull();
+        expect(
+          record.queryByText(/le statut du paiement vérifié indépendamment/),
+        ).toBeNull();
+      }
+      expect(posts(request)).toHaveLength(0);
+    },
+  );
+
   it("rejects special characters in native reasons without changing authored text or making a call", async () => {
     const { client, request } = fixture();
     render(<Payments client={client} appId="test-app" admin active />);
@@ -474,6 +621,163 @@ describe("customer UAT payments", () => {
     }
     expect(posts(request)).toHaveLength(0);
   });
+  it.each(["normal", "DEV"] as const)(
+    "requires a receiver-issued charge UUID before confirming receipt-enabled %s payments",
+    async (form) => {
+      const chargeId = "A1234567-B123-C123-D123-E12345678901";
+      const { client, request } = fixture({
+        connections: [
+          {
+            ...connection,
+            receipt_reference_required: true,
+            operators: ["DRC_MPESA"],
+          },
+        ],
+      });
+      render(
+        <>
+          <LanguageSwitcher />
+          <Payments client={client} appId="test-app" admin active />
+        </>,
+      );
+      await screen.findByLabelText("Test scenario");
+      if (form === "DEV")
+        fireEvent.change(screen.getByLabelText("Test scenario"), {
+          target: { value: "MPE-001" },
+        });
+      else {
+        fireEvent.click(
+          screen.getByRole("button", { name: "Add UAT payment" }),
+        );
+        fireEvent.change(screen.getByLabelText("Payment reason"), {
+          target: { value: "AuthorizedReceiptTest" },
+        });
+      }
+      const reference = screen.getByLabelText("Receiver-issued charge UUID");
+      expect(reference).toHaveValue("");
+      expect(reference).toBeRequired();
+      expect(reference).toHaveAccessibleDescription(
+        /existing charge UUID supplied by the receipt receiver/,
+      );
+      fireEvent.change(screen.getByLabelText("Amount (decimal, no grouping)"), {
+        target: { value: "1.23" },
+      });
+      fireEvent.change(
+        screen.getByLabelText(
+          "Test phone number (not a card number / PAN or PIN)",
+        ),
+        { target: { value: "+15555550123" } },
+      );
+      review();
+      expect(reference).toHaveAttribute("aria-invalid", "true");
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(screen.getByText(/do not generate or invent one/)).toBeVisible();
+      for (const value of [
+        "MAKUTA-MPE-001-authored",
+        "12345678-1234-1234-1234-12345678901",
+        `${chargeId} `,
+      ]) {
+        fireEvent.change(reference, { target: { value } });
+        fireEvent.submit(reference.closest("form")!);
+        expect(reference).toHaveValue(value);
+        expect(screen.queryByRole("dialog")).toBeNull();
+        expect(posts(request)).toHaveLength(0);
+      }
+      fireEvent.change(reference, { target: { value: chargeId } });
+      if (form === "DEV")
+        fireEvent.change(screen.getByLabelText("Test scenario"), {
+          target: { value: "MPE-002" },
+        });
+      expect(reference).toHaveValue(chargeId);
+      expect(reference).toHaveAttribute("aria-invalid", "false");
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: "Français — Passer l’interface en français",
+        }),
+      );
+      expect(
+        screen.getByLabelText("UUID de la charge émis par le destinataire"),
+      ).toHaveValue(chargeId);
+      expect(reference).toHaveAccessibleDescription(
+        /Studio ne crée pas de charges et ne génère pas d’UUID de charge/,
+      );
+      fireEvent.change(reference, { target: { value: "pas-un-uuid" } });
+      fireEvent.submit(reference.closest("form")!);
+      expect(
+        screen.getByText(/ne le générez pas et n’en inventez pas/),
+      ).toBeVisible();
+      expect(screen.queryByRole("dialog")).toBeNull();
+      fireEvent.change(reference, { target: { value: chargeId } });
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: "English — Switch interface to English",
+        }),
+      );
+      review();
+      expect(
+        within(screen.getByRole("dialog")).getByText(`${chargeId} · 1.23 USD`),
+      ).toBeVisible();
+      expect(posts(request)).toHaveLength(0);
+      fireEvent.click(
+        within(screen.getByRole("dialog")).getByRole("button", {
+          name: "Cancel",
+        }),
+      );
+      expect(reference).toHaveValue(chargeId);
+      expect(
+        screen.getByLabelText("Amount (decimal, no grouping)"),
+      ).toHaveValue("1.23");
+      review();
+      confirm();
+      await waitFor(() => expect(posts(request)).toHaveLength(1));
+      expect(posts(request)[0]![1]).toMatchObject({
+        business_reference: chargeId,
+        amount_minor: "123",
+        operator: "DRC_MPESA",
+        confirmProviderCalls: true,
+      });
+    },
+  );
+
+  it("rechecks the receiver reference requirement before dispatch without losing edits", async () => {
+    const { client, request } = fixture();
+    const normal = request.getMockImplementation()!;
+    let receiptRequired = false;
+    request.mockImplementation((path, body) =>
+      path.endsWith("/status") && receiptRequired
+        ? Promise.resolve({
+            enabled: true,
+            connections: [{ ...connection, receipt_reference_required: true }],
+          })
+        : normal(path, body),
+    );
+    render(<Payments client={client} appId="test-app" admin active />);
+    await add("1.23");
+    review();
+    receiptRequired = true;
+    confirm();
+    const reference = await screen.findByLabelText(
+      "Receiver-issued charge UUID",
+    );
+    await screen.findByText(/do not generate or invent one/);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(reference).toHaveValue("Authored-Order-7");
+    expect(screen.getByLabelText("Payment reason")).toHaveValue(
+      "SyntheticAuthorizedTest",
+    );
+    expect(posts(request)).toHaveLength(0);
+    fireEvent.change(reference, {
+      target: { value: "a1234567-b123-c123-d123-e12345678901" },
+    });
+    review();
+    confirm();
+    await waitFor(() => expect(posts(request)).toHaveLength(1));
+    expect(posts(request)[0]![1]).toHaveProperty(
+      "business_reference",
+      "a1234567-b123-c123-d123-e12345678901",
+    );
+  });
+
   it.each(makutaDevCases)(
     "MAKUTA test app initiates %s only after manual contact entry and explicit confirmation",
     async (caseId) => {
@@ -2056,6 +2360,229 @@ describe("customer UAT payments", () => {
     expect(posts(request)).toHaveLength(0);
   });
 
+  it.each(["recorded", "reconstructed"] as const)(
+    "shows and copies %s creation evidence in collapsed read-only details and preserves it when switching to French without provider calls",
+    async (validation_basis) => {
+      const evidence: NonNullable<PaymentView["creation_evidence"]> = {
+        events: [
+          {
+            stage: "create",
+            code: "HTTP_RESPONSE_RECEIVED",
+            observed_at: 1700000001.125,
+            http_status: 200,
+          },
+        ],
+        validation_basis,
+        validation_issues: ["AMOUNT_MISMATCH", "FEE_TOTAL_MISMATCH"],
+        comparison: {
+          requested_amount: "1000.05",
+          requested_currency: "CDF",
+          requested_fee_mode: "DEDUCT",
+          returned_amount: "1000.00",
+          returned_currency: "CDF",
+          returned_fee_mode: "DEDUCT",
+          returned_fee: "5.00",
+          returned_debit: "1000.00",
+          returned_credit: "995.00",
+          returned_transaction_id: "synthetic-unvalidated-id",
+          reference_matches: true,
+        },
+      };
+      const { client, request } = fixture({
+        page: {
+          items: [{ ...payment, creation_evidence: evidence }],
+          total: 1,
+          next_cursor: null,
+        },
+      });
+      const writeText = vi.fn<(value: string) => Promise<void>>(async () => {});
+      vi.stubGlobal("navigator", { clipboard: { writeText } });
+      render(
+        <>
+          <LanguageSwitcher />
+          <Payments client={client} appId="test-app" admin={false} active />
+        </>,
+      );
+      const record = await screen.findByRole("article", {
+        name: "UAT payment Authored-Order-7",
+      });
+      const details = within(record)
+        .getByText("Payment technical details")
+        .closest("details")!;
+      expect(details).not.toHaveAttribute("open");
+      fireEvent.click(within(record).getByText("Payment technical details"));
+      const evidencePanel = within(record).getByRole("region", {
+        name: "Creation response evidence",
+      });
+      expect(evidencePanel).toHaveTextContent(
+        validation_basis === "recorded"
+          ? "These validation reasons were recorded when the response was rejected."
+          : "they are not original server-log messages",
+      );
+      expect(evidencePanel).toHaveTextContent("1000.05");
+      expect(evidencePanel).toHaveTextContent("1000.00");
+      expect(evidencePanel).toHaveTextContent("995.00");
+      expect(evidencePanel).toHaveTextContent("HTTP 200");
+      expect(evidencePanel).toHaveTextContent(
+        "not proof of a validated association",
+      );
+      fireEvent.click(
+        within(evidencePanel).getByRole("button", {
+          name: "Copy creation evidence · Authored-Order-7",
+        }),
+      );
+      await waitFor(() => expect(writeText).toHaveBeenCalledOnce());
+      expect(within(evidencePanel).getByRole("status")).toHaveTextContent(
+        "Creation evidence copied.",
+      );
+      expect(screen.queryByText("ID copied.")).toBeNull();
+      expect(JSON.parse(writeText.mock.calls[0]![0])).toEqual({
+        payment_id: payment.id,
+        business_reference: payment.business_reference,
+        creation_evidence: evidence,
+      });
+      fireEvent.click(
+        within(evidencePanel).getByRole("button", {
+          name: "Copy ID · Returned transaction ID · Authored-Order-7",
+        }),
+      );
+      await waitFor(() =>
+        expect(writeText).toHaveBeenLastCalledWith("synthetic-unvalidated-id"),
+      );
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: "Français — Passer l’interface en français",
+        }),
+      );
+      expect(details).toHaveAttribute("open");
+      const french = within(record).getByRole("region", {
+        name: "Preuves de la réponse de création",
+      });
+      expect(french).toHaveTextContent(
+        validation_basis === "recorded"
+          ? "Ces motifs de validation ont été enregistrés lors du rejet de la réponse."
+          : "ce ne sont pas des messages du journal d’origine",
+      );
+      expect(french).toHaveTextContent(
+        "Le montant renvoyé diffère du montant demandé.",
+      );
+      expect(french).toHaveTextContent("1000.05");
+      expect(posts(request)).toHaveLength(0);
+      expect(
+        screen.getByRole("button", { name: "Ajouter un paiement UAT" }),
+      ).toBeDisabled();
+    },
+  );
+
+  it("offers a selected, read-only redacted JSON fallback after clipboard failure, preserving it in French and clearing it after a successful retry", async () => {
+    const evidence: NonNullable<PaymentView["creation_evidence"]> = {
+      events: [],
+      validation_basis: "recorded",
+      validation_issues: ["AMOUNT_MISMATCH", "FEE_TOTAL_MISMATCH"],
+      comparison: {
+        requested_amount: "90071992547409.93",
+        requested_currency: "USD",
+        requested_fee_mode: "DEDUCT",
+        returned_amount: null,
+        returned_currency: "USD",
+        returned_fee_mode: "DEDUCT",
+        returned_fee: null,
+        returned_debit: null,
+        returned_credit: null,
+        returned_transaction_id: null,
+        reference_matches: true,
+        redacted_fields: [
+          "returned_amount",
+          "returned_fee",
+          "returned_debit",
+          "returned_credit",
+          "returned_transaction_id",
+        ],
+      },
+    };
+    const { client, request } = fixture({
+      page: {
+        items: [{ ...payment, creation_evidence: evidence }],
+        total: 1,
+        next_cursor: null,
+      },
+    });
+    const writeText = vi
+      .fn<(value: string) => Promise<void>>()
+      .mockRejectedValue(new Error("synthetic clipboard denial"));
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    render(
+      <>
+        <LanguageSwitcher />
+        <Payments client={client} appId="test-app" admin={false} active />
+      </>,
+    );
+    const record = await screen.findByRole("article", {
+      name: "UAT payment Authored-Order-7",
+    });
+    fireEvent.click(within(record).getByText("Payment technical details"));
+    const panel = within(record).getByRole("region", {
+      name: "Creation response evidence",
+    });
+    expect(
+      within(panel).getAllByText("Withheld (sensitive echo)"),
+    ).toHaveLength(5);
+    expect(
+      within(panel).queryByRole("button", {
+        name: "Copy ID · Returned transaction ID · Authored-Order-7",
+      }),
+    ).toBeNull();
+    fireEvent.click(
+      within(panel).getByRole("button", {
+        name: "Copy creation evidence · Authored-Order-7",
+      }),
+    );
+    const fallback = (await within(panel).findByRole("textbox", {
+      name: "Creation evidence JSON · Authored-Order-7",
+    })) as HTMLTextAreaElement;
+    expect(fallback).toHaveAttribute("readonly");
+    expect(fallback).toHaveFocus();
+    expect(fallback.selectionStart).toBe(0);
+    expect(fallback.selectionEnd).toBe(fallback.value.length);
+    expect(JSON.parse(fallback.value)).toEqual({
+      payment_id: payment.id,
+      business_reference: payment.business_reference,
+      creation_evidence: evidence,
+    });
+    expect(within(panel).getByRole("status")).toHaveTextContent(
+      "Could not copy creation evidence. Select and copy the JSON below.",
+    );
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Français — Passer l’interface en français",
+      }),
+    );
+    expect(
+      within(panel).getByRole("textbox", {
+        name: "Preuves de création JSON · Authored-Order-7",
+      }),
+    ).toHaveValue(fallback.value);
+    expect(within(panel).getByRole("status")).toHaveTextContent(
+      "Impossible de copier les preuves de création.",
+    );
+    expect(
+      within(panel).getAllByText("Masqué (donnée sensible répétée)"),
+    ).toHaveLength(5);
+    writeText.mockResolvedValueOnce(undefined);
+    fireEvent.click(
+      within(panel).getByRole("button", {
+        name: "Copier les preuves de création · Authored-Order-7",
+      }),
+    );
+    await waitFor(() =>
+      expect(within(panel).getByRole("status")).toHaveTextContent(
+        "Preuves de création copiées.",
+      ),
+    );
+    expect(within(panel).queryByRole("textbox")).toBeNull();
+    expect(posts(request)).toHaveLength(0);
+  });
+
   it("requires a fresh explicit confirmation and sends exact configured minor units once", async () => {
     const { client, request } = fixture();
     render(<Payments client={client} appId="test-app" admin active />);
@@ -3283,63 +3810,76 @@ describe("customer UAT payments", () => {
     },
   );
 
-  it("opens a new explicitly confirmed retry only for proven-not-sent history, preserving reference and requiring private inputs anew", async () => {
-    const notSent = {
-      ...payment,
-      state: "not_sent" as const,
-      retry_eligible: true,
-    };
-    const { client, request } = fixture({
-      page: { items: [notSent], total: 1, next_cursor: null },
-    });
-    render(<Payments client={client} appId="test-app" admin active />);
-    fireEvent.click(
-      await screen.findByRole("button", {
-        name: "Retry not-sent payment · Authored-Order-7",
-      }),
-    );
-    expect(screen.getByLabelText("Business reference")).toHaveAttribute(
-      "readonly",
-    );
-    expect(screen.getByLabelText("Business reference")).toHaveValue(
-      "Authored-Order-7",
-    );
-    expect(screen.getByLabelText("Amount (decimal, no grouping)")).toHaveValue(
-      "90071992547409.93",
-    );
-    expect(
-      screen.getByLabelText(
-        "Test phone number (not a card number / PAN or PIN)",
-      ),
-    ).toHaveValue("");
-    expect(screen.getByLabelText("Payment reason")).toHaveValue("");
-    expect(posts(request)).toHaveLength(0);
-    fireEvent.change(
-      screen.getByLabelText(
-        "Test phone number (not a card number / PAN or PIN)",
-      ),
-      { target: { value: "+15555550123" } },
-    );
-    fireEvent.change(screen.getByLabelText("Payment reason"), {
-      target: { value: "NewAuthorizedRetryTest" },
-    });
-    review();
-    expect(posts(request)).toHaveLength(0);
-    confirm();
-    await waitFor(() => expect(posts(request)).toHaveLength(1));
-    expect(posts(request)[0]![1]).toMatchObject({
-      retry_of: payment.id,
-      request_id: expect.stringMatching(/^[a-f0-9]{32}$/),
-      business_reference: payment.business_reference,
-      amount_minor: payment.amount_minor,
-      account_number: "+15555550123",
-      reason: "NewAuthorizedRetryTest",
-      confirmProviderCalls: true,
-    });
-    expect(
-      (posts(request)[0]![1] as { request_id: string }).request_id,
-    ).not.toBe(payment.id);
-  });
+  it.each([false, true])(
+    "opens a new explicitly confirmed retry only for proven-not-sent history with receipt requirement %s, preserving reference and requiring private inputs anew",
+    async (receiptRequired) => {
+      const notSent = {
+        ...payment,
+        business_reference: receiptRequired
+          ? "a1234567-b123-c123-d123-e12345678901"
+          : payment.business_reference,
+        state: "not_sent" as const,
+        retry_eligible: true,
+      };
+      const { client, request } = fixture({
+        connections: [
+          {
+            ...connection,
+            ...(receiptRequired
+              ? { receipt_reference_required: true as const }
+              : {}),
+          },
+        ],
+        page: { items: [notSent], total: 1, next_cursor: null },
+      });
+      render(<Payments client={client} appId="test-app" admin active />);
+      fireEvent.click(
+        await screen.findByRole("button", {
+          name: `Retry not-sent payment · ${notSent.business_reference}`,
+        }),
+      );
+      const reference = screen.getByLabelText(
+        receiptRequired ? "Receiver-issued charge UUID" : "Business reference",
+      );
+      expect(reference).toHaveAttribute("readonly");
+      expect(reference).toHaveValue(notSent.business_reference);
+      expect(
+        screen.getByLabelText("Amount (decimal, no grouping)"),
+      ).toHaveValue("90071992547409.93");
+      expect(
+        screen.getByLabelText(
+          "Test phone number (not a card number / PAN or PIN)",
+        ),
+      ).toHaveValue("");
+      expect(screen.getByLabelText("Payment reason")).toHaveValue("");
+      expect(posts(request)).toHaveLength(0);
+      fireEvent.change(
+        screen.getByLabelText(
+          "Test phone number (not a card number / PAN or PIN)",
+        ),
+        { target: { value: "+15555550123" } },
+      );
+      fireEvent.change(screen.getByLabelText("Payment reason"), {
+        target: { value: "NewAuthorizedRetryTest" },
+      });
+      review();
+      expect(posts(request)).toHaveLength(0);
+      confirm();
+      await waitFor(() => expect(posts(request)).toHaveLength(1));
+      expect(posts(request)[0]![1]).toMatchObject({
+        retry_of: payment.id,
+        request_id: expect.stringMatching(/^[a-f0-9]{32}$/),
+        business_reference: notSent.business_reference,
+        amount_minor: payment.amount_minor,
+        account_number: "+15555550123",
+        reason: "NewAuthorizedRetryTest",
+        confirmProviderCalls: true,
+      });
+      expect(
+        (posts(request)[0]![1] as { request_id: string }).request_id,
+      ).not.toBe(payment.id);
+    },
+  );
 
   it.each(["unknown", "pending", "paid", "failed"] as const)(
     "never offers Retry for %s history",

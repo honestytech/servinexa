@@ -13,6 +13,11 @@ import { MerchantPaymentProvider } from "../infrastructure/merchant-payment-prov
 import { PostgresPayments } from "../infrastructure/payment-store.js";
 import type { PaymentCallbacks } from "../http/payments.js";
 import { PaymentAutomation } from "../application/payment-automation.js";
+import {
+  paymentReceiptBinding,
+  PostgresPaymentReceipts,
+} from "../infrastructure/payment-receipts.js";
+import { verifyOptionalPaymentReceiptSchema } from "../infrastructure/payment-receipt-schema.js";
 
 export function createPayments(
   pool: Pool,
@@ -21,7 +26,6 @@ export function createPayments(
   clock: () => number,
   revalidate: (actor: ControlIdentity, client: PoolClient) => Promise<void>,
 ) {
-  const store = new PostgresPayments(pool, key, clock, revalidate);
   const routes: RegisteredPaymentRoute[] = configuration.connections.map(
     (connection) => {
       const provider =
@@ -29,6 +33,18 @@ export function createPayments(
           ? new MakutaProvider(configuration.makuta_account!, connection, clock)
           : new MerchantPaymentProvider(connection, clock);
       return {
+        ...(connection.receipt
+          ? {
+              receiptBinding: () =>
+                paymentReceiptBinding(key, connection.receipt!),
+              receipt: {
+                destination: paymentReceiptBinding(key, connection.receipt),
+                provider: connection.receipt.provider,
+                account_reference: connection.receipt.account_reference,
+              },
+            }
+          : {}),
+        callback_driven: connection.mode === "servinexa_makuta",
         tenant_id: connection.tenant_id,
         application_id: connection.application_id,
         approved_at: Math.max(
@@ -47,6 +63,9 @@ export function createPayments(
         ]),
         provider,
         view: {
+          ...(connection.receipt
+            ? { receipt_reference_required: true as const }
+            : {}),
           id: connection.id,
           name: connection.name,
           environment: "uat",
@@ -71,8 +90,26 @@ export function createPayments(
       };
     },
   );
+  const destinations = configuration.connections.flatMap((connection, index) =>
+    connection.receipt
+      ? [{ route: routes[index]!, destination: connection.receipt }]
+      : [],
+  );
+  const receipts = new PostgresPaymentReceipts(pool, key, clock, destinations);
+  const deliveryEnabled = destinations.length > 0;
+  const store = new PostgresPayments(
+    pool,
+    key,
+    clock,
+    revalidate,
+    (client, scope, record) => receipts.enqueue(client, scope, record),
+  );
+  const verification = new PaymentAutomation(store, routes, clock);
+  let receiptTurn = false;
   const callbacks: PaymentCallbacks | undefined = configuration.makuta_account
     ? {
+        complete: (result, source) =>
+          store.callback(result.txnId, routes, undefined, source, result),
         proxy_addresses: [...(configuration.callback_proxy_addresses ?? [])],
         ...(configuration.callback_ip_filtering === true
           ? {
@@ -91,6 +128,16 @@ export function createPayments(
   return {
     service: new PaymentService(store, routes, clock),
     callbacks,
-    worker: new PaymentAutomation(store, routes, clock),
+    verifyReceipts: () =>
+      verifyOptionalPaymentReceiptSchema(pool, key, deliveryEnabled),
+    worker: {
+      async runOnce() {
+        receiptTurn = !receiptTurn;
+        if (deliveryEnabled && receiptTurn && (await receipts.runOnce()))
+          return true;
+        if (await verification.runOnce()) return true;
+        return deliveryEnabled && !receiptTurn ? receipts.runOnce() : false;
+      },
+    },
   };
 }

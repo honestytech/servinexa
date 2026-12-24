@@ -34,6 +34,119 @@ const control = {
 } as unknown as ControlPlane;
 const headers = { authorization: "Bearer synthetic-owned-token" };
 describe("authenticated UAT payment HTTP composition", () => {
+  it("passes MAKUTA's existing final-result contract without requiring signatures, credentials or an IP allowlist", async () => {
+    const complete = vi.fn(async () => {});
+    const record = vi.fn(async () => {});
+    const app = createApp(control, {
+      payments: {} as PaymentService,
+      paymentCallbacks: { record, complete },
+    });
+    try {
+      for (const remoteAddress of ["8.8.8.8", "2001:4860:4860::8888"]) {
+        expect(
+          (
+            await app.inject({
+              method: "POST",
+              url: MAKUTA_UAT_CALLBACK_PATH,
+              remoteAddress,
+              payload: {
+                scope: "ctob",
+                status: "TS",
+                txnId: "synthetic-txn",
+                message: "do-not-forward",
+                callbackReference: "synthetic-callback",
+              },
+            })
+          ).statusCode,
+        ).toBe(200);
+        expect(complete).toHaveBeenLastCalledWith(
+          {
+            scope: "ctob",
+            status: "TS",
+            txnId: "synthetic-txn",
+            message: "do-not-forward",
+            callbackReference: "synthetic-callback",
+          },
+          remoteAddress,
+        );
+      }
+      for (const change of [
+        { status: ["TS"] },
+        { status: "unknown" },
+        { scope: "btoc" },
+        { callbackReference: {} },
+        { callbackReference: null },
+        { callbackReference: "x".repeat(257) },
+        { message: {} },
+        { message: "x".repeat(1025) },
+      ])
+        expect(
+          (
+            await app.inject({
+              method: "POST",
+              url: MAKUTA_UAT_CALLBACK_PATH,
+              payload: {
+                scope: "ctob",
+                status: "TS",
+                txnId: "synthetic-txn",
+                ...change,
+              },
+            })
+          ).statusCode,
+        ).toBe(422);
+      expect(record).not.toHaveBeenCalled();
+    } finally {
+      await app.close();
+    }
+  });
+  it("retains incomplete hints without treating a merchant reference as callback identity", async () => {
+    const complete = vi.fn(async () => {});
+    const record = vi.fn(async () => {});
+    const app = createApp(control, {
+      payments: {} as PaymentService,
+      paymentCallbacks: { record, complete },
+    });
+    try {
+      for (const payload of [
+        { txnId: "synthetic-txn", status: "TS" },
+        { txnId: "synthetic-txn", scope: "ctob" },
+      ]) {
+        expect(
+          (
+            await app.inject({
+              method: "POST",
+              url: MAKUTA_UAT_CALLBACK_PATH,
+              remoteAddress: "8.8.8.8",
+              payload,
+            })
+          ).statusCode,
+        ).toBe(200);
+      }
+      expect(record).toHaveBeenCalledTimes(2);
+      expect(complete).not.toHaveBeenCalled();
+      expect(
+        (
+          await app.inject({
+            method: "POST",
+            url: MAKUTA_UAT_CALLBACK_PATH,
+            remoteAddress: "8.8.8.8",
+            payload: {
+              txnId: "synthetic-txn",
+              scope: "ctob",
+              status: "TS",
+              thirdPartyReference: paymentId,
+            },
+          })
+        ).statusCode,
+      ).toBe(200);
+      expect(complete).toHaveBeenCalledExactlyOnceWith(
+        { txnId: "synthetic-txn", scope: "ctob", status: "TS" },
+        "8.8.8.8",
+      );
+    } finally {
+      await app.close();
+    }
+  });
   it("does not register native callbacks for an enabled service without native callback handling", async () => {
     const app = createApp(control, { payments: {} as PaymentService });
     try {

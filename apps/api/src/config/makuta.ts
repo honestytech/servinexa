@@ -19,7 +19,16 @@ import { EgressPolicy } from "../infrastructure/http-egress.js";
 
 export const DEFAULT_MAKUTA_CREATE_TIMEOUT_SECONDS = 60;
 
+export interface PaymentReceiptDestination {
+  endpoint: string;
+  addresses: string[];
+  bearer_secret_file: string;
+  credential_revision: string;
+  provider: string;
+  account_reference: string;
+}
 export interface PaymentConnectionBase {
+  receipt?: PaymentReceiptDestination;
   id: string;
   name: string;
   tenant_id: string;
@@ -247,6 +256,15 @@ export function makutaConfiguration(source: unknown): MakutaConfiguration {
     });
   }
   const ids = new Set<string>();
+  const providerCredentials = new Set(
+    account ? [account.client_secret_file, account.private_key_file] : [],
+  );
+  for (const connection of config.connections)
+    if (
+      connection?.mode === "merchant_api" &&
+      typeof connection.bearer_secret_file === "string"
+    )
+      providerCredentials.add(connection.bearer_secret_file);
   const keys = [
     "id",
     "name",
@@ -268,6 +286,7 @@ export function makutaConfiguration(source: unknown): MakutaConfiguration {
         [
           ...keys,
           ...(Object.hasOwn(entry, "fee_mode") ? ["fee_mode"] : []),
+          ...(Object.hasOwn(entry, "receipt") ? ["receipt"] : []),
           ...(entry.mode === "merchant_api"
             ? ["endpoint", "addresses", "bearer_secret_file"]
             : []),
@@ -311,6 +330,37 @@ export function makutaConfiguration(source: unknown): MakutaConfiguration {
     )
       return fail();
     ids.add(entry.id);
+    if (entry.receipt !== undefined) {
+      const receipt = entry.receipt;
+      if (
+        !receipt ||
+        Object.keys(receipt).sort().join(",") !==
+          "account_reference,addresses,bearer_secret_file,credential_revision,endpoint,provider" ||
+        typeof receipt.provider !== "string" ||
+        !/^[a-z0-9_-]{1,64}$(?![\s\S])/.test(receipt.provider) ||
+        typeof receipt.account_reference !== "string" ||
+        !/^[A-Za-z0-9_-]{1,128}$(?![\s\S])/.test(receipt.account_reference) ||
+        !paymentOpaque(receipt.credential_revision) ||
+        typeof receipt.bearer_secret_file !== "string" ||
+        !isAbsolute(receipt.bearer_secret_file) ||
+        providerCredentials.has(receipt.bearer_secret_file) ||
+        typeof receipt.endpoint !== "string" ||
+        receipt.endpoint.length > 2048
+      )
+        return fail();
+      const url = new URL(receipt.endpoint);
+      if (
+        url.protocol !== "https:" ||
+        url.username ||
+        url.password ||
+        url.hash ||
+        url.search ||
+        url.href !== receipt.endpoint ||
+        url.pathname.endsWith("/")
+      )
+        return fail();
+      new EgressPolicy({ origin: url.origin, addresses: receipt.addresses });
+    }
     if (entry.mode === "servinexa_makuta") {
       if (!account) return fail();
     } else {
