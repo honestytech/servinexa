@@ -7,7 +7,14 @@ import { useLocale } from "../lib/i18n";
 import type { Draft } from "../lib/menu";
 import HistoryCell from "./history-cell";
 import HistoryTable from "./history-table";
-import { Badge, Button, Card, DialogButton, StatusBadge, TableRow } from "./ui";
+import {
+  Button,
+  Card,
+  DialogButton,
+  RecordCount,
+  StatusBadge,
+  TableRow,
+} from "./ui";
 
 export default function SavedDraftHistory({
   api,
@@ -37,9 +44,7 @@ export default function SavedDraftHistory({
         <h2 id="history-drafts-title">
           <Save size={18} /> {ui(" Saved drafts")}
         </h2>
-        <Badge className="pill">
-          {total ?? drafts?.length ?? "—"} {ui(" records")}
-        </Badge>
+        <RecordCount count={total ?? drafts?.length} />
       </div>
       <p className="muted small">
         {ui(

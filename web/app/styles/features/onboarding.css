@@ -18,6 +18,24 @@
 .onboarding-grid h3 {
   margin-bottom: var(--space-3);
 }
+/* Operator cards place buttons (inside inline tooltip spans), fields and
+   disclosures straight after text with no layout wrapper. Space those blocks
+   so nothing touches; plain text keeps its own rhythm. */
+.onboarding-grid .card .action-tooltip-target,
+.operator-content .card .action-tooltip-target {
+  display: inline-flex;
+  margin-block: var(--space-2);
+  margin-inline-end: var(--space-2);
+}
+.onboarding-grid .card :is(.fluent-card-content, form, fieldset) > :is(label, details) {
+  margin-top: var(--space-3);
+}
+.onboarding-grid .card fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
 .document-row {
   padding-block: var(--space-3);
   border-bottom: 1px solid var(--border);

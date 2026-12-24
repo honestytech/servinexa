@@ -581,6 +581,17 @@ export function Textarea({
   );
 }
 
+/** Record total for a card heading; hidden until the total is known. */
+export function RecordCount({ count }: { count: number | undefined }) {
+  const { t } = useLocale();
+  if (count === undefined) return null;
+  return (
+    <Badge className="pill">
+      {`${count} ${t(count === 1 ? "record" : "records")}`}
+    </Badge>
+  );
+}
+
 export function MessageBar({
   className,
   children,
@@ -589,13 +600,17 @@ export function MessageBar({
 }: ComponentPropsWithoutRef<"div"> & {
   intent?: "info" | "success" | "warning" | "error";
 }) {
+  // Never default to success: an unmarked message is usually a notice or a
+  // failure, and a green check on "unavailable" reads as a broken product.
   const intent =
     requestedIntent ??
-    (className?.includes("error")
+    (className?.includes("error") || props.role === "alert"
       ? "error"
       : className?.includes("warning")
         ? "warning"
-        : "success");
+        : className?.includes("success")
+          ? "success"
+          : "info");
   return (
     <FluentMessageBar
       {...props}

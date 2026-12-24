@@ -76,7 +76,7 @@
     },
     "mono": {
       "$type": "string",
-      "$value": "ui-monospace, \"SFMono-Regular\", Consolas, monospace"
+      "$value": "ui-monospace, \"SF Mono\", SFMono-Regular, Menlo, Monaco, \"Cascadia Mono\", Consolas, \"Roboto Mono\", \"Liberation Mono\", monospace"
     }
   },
   "space": {

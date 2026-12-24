@@ -8,7 +8,14 @@ import { useLocale } from "../lib/i18n";
 import type { Delivery } from "../lib/menu";
 import HistoryCell from "./history-cell";
 import HistoryTable from "./history-table";
-import { Badge, Button, Card, MessageBar, StatusBadge, TableRow } from "./ui";
+import {
+  Button,
+  Card,
+  MessageBar,
+  RecordCount,
+  StatusBadge,
+  TableRow,
+} from "./ui";
 
 export default function DeliveryOutbox({
   canonical,
@@ -41,9 +48,7 @@ export default function DeliveryOutbox({
         <h2>
           <PackageCheck size={20} /> {ui(" Completion delivery outbox")}
         </h2>
-        <Badge className="pill">
-          {total ?? outbox?.length ?? "—"} {ui(" records")}
-        </Badge>
+        <RecordCount count={total ?? outbox?.length} />
       </div>
       <p className="muted">
         {ui(

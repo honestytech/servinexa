@@ -732,7 +732,13 @@ export default function AppCatalogue({
                           : "Assigned shortcode",
                   )}
                 </span>
-                <strong>
+                <strong
+                  className={
+                    (canonical && environment === "sandbox") || production
+                      ? "app-code-label"
+                      : undefined
+                  }
+                >
                   {canonical && environment === "sandbox"
                     ? ui("Sandbox workspace")
                     : production

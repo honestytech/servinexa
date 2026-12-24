@@ -152,7 +152,7 @@
   flex-basis: 24px;
 }
 .json-input {
-  font-family: "SFMono-Regular", Consolas, monospace;
+  font-family: var(--sx-font-mono);
   font-size: var(--text-sm);
   tab-size: 2;
   background: #fcfcff;
