@@ -48,6 +48,13 @@ pointers (`pointer: fine`) and return to 44 px touch targets for coarse
 pointers; never go below 24 px (WCAG 2.5.8). Website and Admin keep 44 px
 controls.
 
+My apps shares the same top bar (workspace / My apps, the environment pill
+and the account menu) and lists apps in one table (app, code, live version,
+status, availability, updated, Open) under a search field, a summary strip
+built only from real data (app count, AI credits, role, production access)
+and the environment guidance line. On phones the table keeps app, status and
+Open; the other columns are on the app's Overview.
+
 ## Public identity
 
 The approved Nexus mark joins violet and teal shapes in an X with an open seam.

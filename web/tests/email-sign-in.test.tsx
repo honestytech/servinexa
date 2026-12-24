@@ -5,6 +5,7 @@ import Dashboard from "../components/dashboard";
 import OperatorPortal from "../../admin-web/components/legacy-operator";
 import { ControlWorkspace } from "../lib/control-workspace";
 import { render } from "./render";
+import { openAccountMenu } from "./account-menu";
 
 const credential = "svx_email_session_" + "e".repeat(43);
 const challenge = {
@@ -231,7 +232,8 @@ it("connects the email session to the existing customer workspace flow and revok
   await screen.findByRole("button", { name: "Continue with email" });
   fireEvent.change(await enterEmail(), { target: { value: "00123456" } });
   fireEvent.click(screen.getByRole("button", { name: "Verify and continue" }));
-  await screen.findByRole("button", { name: "Sign out" });
+  await screen.findByRole("button", { name: "Sign out", hidden: true });
+  openAccountMenu();
   fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
   await screen.findByRole("button", { name: "Sign in with Google" });
   expect(fetcher.mock.calls.some(([url]) => url.endsWith("/auth/logout"))).toBe(

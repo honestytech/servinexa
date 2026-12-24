@@ -2,9 +2,7 @@
 
 import { useLocale } from "../lib/i18n";
 import {
-  Badge,
   Button,
-  Card,
   DialogButton,
   Input,
   Label,
@@ -22,9 +20,9 @@ import {
   Copy,
   Layers,
   LoaderCircle,
-  LogOut,
   Plus,
   RefreshCw,
+  Search,
   Smartphone,
   X,
   ShieldCheck,
@@ -39,6 +37,7 @@ import {
 } from "../lib/menu";
 import { ServinexaMark, ServinexaWordmark } from "./brand-mark";
 import { TemplateText } from "./template-text";
+import { AccountMenu } from "./account-menu";
 import type { ApplicationEnvironment } from "@servinexa/contracts";
 import {
   appEnvironment,
@@ -469,7 +468,7 @@ export default function AppCatalogue({
   onLogout,
   busy,
   error,
-  languageControl,
+  accountControl,
   onOnboarding,
   canonical = false,
   environment = "sandbox",
@@ -484,20 +483,27 @@ export default function AppCatalogue({
   onLogout: () => void;
   busy: boolean;
   error: string;
-  languageControl: React.ReactNode;
+  accountControl?: React.ReactNode;
   onOnboarding?: () => void;
   canonical?: boolean;
   environment?: ApplicationEnvironment;
   onEnvironment?: (environment: ApplicationEnvironment) => void;
   commercial?: React.ReactNode;
 }) {
-  const { t: ui } = useLocale();
+  const { t: ui, language } = useLocale();
   const production = canonical && environment === "production";
   const visibleApps = apps?.filter(
     (app) =>
       app.customer_id === identity.customer.id &&
       (!canonical || appEnvironment(app) === environment),
   );
+  const [query, setQuery] = useState("");
+  const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const listedApps = visibleApps?.filter((app) => {
+    const text =
+      `${app.name} ${app.short_code} ${app.description}`.toLowerCase();
+    return words.every((word) => text.includes(word));
+  });
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [createOpen, setCreateOpen] = useState(false);
@@ -533,255 +539,350 @@ export default function AppCatalogue({
     // The unscoped client and customer identify this catalogue request.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [api, identity.customer.id, canonical, environment]);
+  const role = ui(identity.role === "admin" ? "Developer" : identity.role);
+  const createDisabled =
+    identity.role !== "admin" || busy || loading || !!loadError || production;
+  const codeHeading = ui(
+    canonical && environment === "sandbox"
+      ? "Environment"
+      : production
+        ? "Supported production channel"
+        : canonical
+          ? "Local USSD code"
+          : "Assigned shortcode",
+  );
+  const updated = new Intl.DateTimeFormat(language, {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
   return (
-    <main id="main-content" tabIndex={-1} className="catalogue-page">
-      <header className="catalogue-topbar">
-        <div className="brand">
-          <span className="brand-icon">
-            <ServinexaMark size={32} />
-          </span>
-          <span>
+    <div className="app-shell catalogue-shell">
+      <header className="topbar workspace-header catalogue-topbar">
+        <div className="workspace-header-content">
+          <div className="catalogue-brand">
+            <ServinexaMark size={24} />
             <ServinexaWordmark />
-            <small>{ui("Workflow orchestration")}</small>
-          </span>
-        </div>
-        <div className="topbar-right">
-          {languageControl}
-          <Badge className="role-badge" color="brand">
-            {ui(identity.role === "admin" ? "Developer" : identity.role)}
-          </Badge>
-          <Button
-            className="icon-button"
-            aria-label={ui("Sign out")}
-            title={ui("Sign out")}
-            disabled={busy}
-            onClick={onLogout}
-          >
-            <LogOut size={18} />
-          </Button>
+          </div>
+          <section className="selected-app-bar" aria-label={ui("Workspace")}>
+            <span className="workspace-crumb-separator" aria-hidden="true">
+              /
+            </span>
+            <span className="workspace-crumb" title={identity.customer.name}>
+              {identity.customer.name}
+            </span>
+            <span className="workspace-crumb-separator" aria-hidden="true">
+              /
+            </span>
+            <span className="catalogue-crumb-current">{ui("My apps")}</span>
+            {canonical && (
+              <div
+                className={`workspace-environment workspace-environment--${environment}`}
+              >
+                <EnvironmentSelect
+                  value={environment}
+                  disabled={busy}
+                  onChange={(value) => onEnvironment?.(value)}
+                />
+              </div>
+            )}
+          </section>
+          <div className="topbar-right">
+            <AccountMenu
+              workspace={identity.customer.name}
+              role={role}
+              signOutDisabled={busy}
+              onSignOut={onLogout}
+            >
+              {accountControl}
+            </AccountMenu>
+          </div>
         </div>
       </header>
-      <div className="catalogue-content">
-        <div className="catalogue-hero">
-          <div>
-            <span className="eyebrow">
-              <Layers size={13} /> {identity.customer.name}
-            </span>
-            <h1 id="page-title" tabIndex={-1}>
-              {ui("My apps")}
-              <span className="heading-dot">.</span>
-            </h1>
-            <p>
-              {ui(
-                "Your applications, your menus, your workflows. Open an app to design and manage its own USSD experience.",
-              )}
-            </p>
-          </div>
-          <div className="catalogue-actions">
-            {canonical && (
-              <EnvironmentSelect
-                value={environment}
-                disabled={busy}
-                onChange={(value) => onEnvironment?.(value)}
+      <main id="main-content" tabIndex={-1} className="catalogue-page">
+        <div className="catalogue-content">
+          <div className="catalogue-hero">
+            <div>
+              <h1 id="page-title" tabIndex={-1}>
+                {ui("My apps")}
+              </h1>
+              <p>{ui("Open an app to design and manage its USSD service.")}</p>
+            </div>
+            <div className="catalogue-actions">
+              <label className="catalogue-search">
+                <Search size={14} aria-hidden="true" />
+                <input
+                  type="search"
+                  aria-label={ui("Search apps")}
+                  placeholder={ui("Search apps")}
+                  value={query}
+                  onChange={(event) => setQuery(event.target.value)}
+                />
+              </label>
+              <Button
+                iconOnly
+                className="secondary"
+                icon={<RefreshCw size={15} className={loading ? "spin" : ""} />}
+                aria-label={ui("Refresh apps")}
+                title={ui("Refresh apps")}
+                disabled={loading || busy}
+                onClick={() => void load(++generation.current)}
               />
-            )}
-            <Button
-              className="secondary"
-              disabled={loading || busy}
-              onClick={() => void load(++generation.current)}
-            >
-              <RefreshCw size={15} className={loading ? "spin" : ""} />{" "}
-              {ui(" Refresh apps")}
-            </Button>
-            <DialogButton
-              className="primary"
-              disabled={
-                identity.role !== "admin" ||
-                busy ||
-                loading ||
-                !!loadError ||
-                production
-              }
-              onClick={() => setCreateOpen(true)}
-            >
-              <Plus size={16} /> {ui(" Create app")}
-            </DialogButton>
+              <DialogButton
+                className="primary"
+                disabled={createDisabled}
+                onClick={() => setCreateOpen(true)}
+              >
+                <Plus size={16} /> {ui(" Create app")}
+              </DialogButton>
+            </div>
           </div>
-        </div>
-        <div className="catalogue-note">
-          <Smartphone size={18} />
-          <p>
-            {ui(
-              production
-                ? productionGuidance
-                : canonical
-                  ? sandboxGuidance
-                  : "Shortcodes identify your apps. Creating or activating an app does not provision a telco code. Use only assigned codes; shortcode ownership cannot be reassigned here.",
-            )}
-          </p>
-        </div>
-        {canonical && (
-          <p className="muted">
-            {ui(
-              production
-                ? "Promote an immutable sandbox version from Versions / Audit to create a production draft."
-                : sandboxScope,
-            )}
-          </p>
-        )}
-        {production && <p className="muted small">{ui(providerGuidance)}</p>}
-        {onOnboarding && (!canonical || production) && (
-          <div className="catalogue-note">
-            <p>
+          <div className="catalogue-guidance" role="note">
+            <Smartphone size={15} aria-hidden="true" />
+            <span>
               {ui(
-                canonical ? "Production access: " : "Business verification: ",
+                production
+                  ? productionGuidance
+                  : canonical
+                    ? sandboxGuidance
+                    : "Shortcodes identify your apps. Creating or activating an app does not provision a telco code. Use only assigned codes; shortcode ownership cannot be reassigned here.",
               )}
-              {canonical
-                ? ui("Contact Servinexa when you are ready to go live.")
-                : identity.production_allowed === false
-                  ? ui(
-                      canonical
-                        ? "approval required before production activation"
-                        : "approval required before production activation or publication",
-                    )
-                  : ui("production access enabled")}
-              .
-            </p>
-            <Button
-              icon={<ShieldCheck />}
-              className="secondary"
-              onClick={onOnboarding}
-            >
-              {ui(canonical ? "Production access" : "Business verification")}
-            </Button>
-          </div>
-        )}
-        {error && (
-          <MessageBar className="alert error" role="alert">
-            {ui(error)}
-          </MessageBar>
-        )}
-        {commercial}
-        {loadError && (
-          <MessageBar className="alert error" role="alert">
-            {ui("Apps could not load. ")}
-            {ui(loadError)}
-            {apps !== null &&
-              ui(" Any visible cards are from the last successful response.")}
-          </MessageBar>
-        )}
-        {loading && (
-          <div className="empty-state" role="status">
-            <LoaderCircle className="spin" size={22} />{" "}
-            {ui(" Loading your apps…")}
-          </div>
-        )}
-        {!loading && !loadError && visibleApps?.length === 0 && (
-          <div className="catalogue-empty">
-            <span className="empty-app-icon">
-              <Layers size={38} />
             </span>
-            <h2>{ui("No apps yet")}</h2>
-            <p>
-              {production
-                ? ui(
-                    "Promote an immutable sandbox version from Versions / Audit to create a production draft.",
-                  )
-                : identity.role === "admin"
-                  ? ui(
-                      "Create a draft app using your approved content or a menu cloned from one of your own apps.",
-                    )
-                  : ui(
-                      "This workspace has no apps yet. Create the first app with its developer account.",
-                    )}
-            </p>
-            <DialogButton
-              className="primary"
-              disabled={identity.role !== "admin" || production}
-              onClick={() => setCreateOpen(true)}
-            >
-              <Plus size={16} /> {ui(" Create my first app")}
-            </DialogButton>
+            {canonical && (
+              <details className="notice-details">
+                <summary>{ui("Details")}</summary>
+                <p>
+                  {ui(
+                    production
+                      ? "Promote an immutable sandbox version from Versions / Audit to create a production draft."
+                      : sandboxScope,
+                  )}
+                </p>
+                {production && <p>{ui(providerGuidance)}</p>}
+              </details>
+            )}
           </div>
-        )}
-        <section className="app-card-grid" aria-label={ui("My app catalogue")}>
-          {visibleApps?.map((app) => (
-            <Card as="article" className="app-card" key={app.id}>
-              <div className="app-card-top">
-                <span className="app-icon">
-                  <Smartphone size={24} />
-                </span>
-                <StatusBadge className="app-status" status={app.status} />
-                {canonical && (
-                  <EnvironmentBadge environment={appEnvironment(app)} />
+          <section
+            className="catalogue-metrics"
+            aria-label={ui("Workspace summary")}
+          >
+            <div>
+              <span>
+                {ui(
+                  production
+                    ? "Production apps"
+                    : canonical
+                      ? "Sandbox apps"
+                      : "Apps",
                 )}
-              </div>
-              <h2>{app.name}</h2>
-              <p className="app-description">
-                {app.description || ui("No description supplied.")}
-              </p>
-              <div className="app-code">
+              </span>
+              <strong>{visibleApps ? visibleApps.length : "—"}</strong>
+            </div>
+            <div>
+              <span>{ui("AI credits")}</span>
+              <strong>
+                {identity.ai_credits === undefined ? "—" : identity.ai_credits}
+              </strong>
+            </div>
+            <div>
+              <span>{ui("Role")}</span>
+              <em>{role}</em>
+            </div>
+            {onOnboarding && (!canonical || production) ? (
+              <div className="catalogue-note">
                 <span>
                   {ui(
-                    canonical && environment === "sandbox"
-                      ? "Environment"
-                      : production
-                        ? "Supported production channel"
-                        : canonical
-                          ? "Local USSD code"
-                          : "Assigned shortcode",
+                    canonical ? "Production access" : "Business verification",
                   )}
                 </span>
-                <strong
-                  className={
-                    (canonical && environment === "sandbox") || production
-                      ? "app-code-label"
-                      : undefined
-                  }
-                >
-                  {canonical && environment === "sandbox"
-                    ? ui("Sandbox workspace")
-                    : production
-                      ? ui("Approved channels only")
-                      : app.short_code || ui("Not bound")}
-                </strong>
+                <p>
+                  {canonical
+                    ? ui("Contact Servinexa when you are ready to go live.")
+                    : identity.production_allowed === false
+                      ? ui(
+                          "approval required before production activation or publication",
+                        )
+                      : ui("production access enabled")}{" "}
+                  <Button
+                    icon={<ShieldCheck />}
+                    className="secondary"
+                    onClick={onOnboarding}
+                  >
+                    {ui(
+                      canonical ? "Production access" : "Business verification",
+                    )}
+                  </Button>
+                </p>
               </div>
-              <div className="app-card-meta">
-                <span>
-                  {ui("Published ")}
-                  <strong>v{app.published_version}</strong>
-                </span>
-                <span>
-                  {production
+            ) : (
+              <div>
+                <span>{ui("Customer")}</span>
+                <em title={identity.customer.id}>{identity.customer.name}</em>
+              </div>
+            )}
+          </section>
+          {error && (
+            <MessageBar className="alert error" role="alert">
+              {ui(error)}
+            </MessageBar>
+          )}
+          {loadError && (
+            <MessageBar className="alert error" role="alert">
+              {ui("Apps could not load. ")}
+              {ui(loadError)}
+              {apps !== null &&
+                ui(" Any visible cards are from the last successful response.")}
+            </MessageBar>
+          )}
+          {!loading && !loadError && visibleApps?.length === 0 ? (
+            <div className="catalogue-empty">
+              <span className="empty-app-icon">
+                <Layers size={28} />
+              </span>
+              <h2>{ui("No apps yet")}</h2>
+              <p>
+                {production
+                  ? ui(
+                      "Promote an immutable sandbox version from Versions / Audit to create a production draft.",
+                    )
+                  : identity.role === "admin"
                     ? ui(
-                        "Only explicitly approved Web Chat publications can run in production.",
+                        "Create a draft app using your approved content or a menu cloned from one of your own apps.",
                       )
-                    : canonical
-                      ? ui("Build and test before going live")
-                      : app.status === "active"
-                        ? ui("Accepting new sessions")
-                        : ui("New sessions disabled")}
+                    : ui(
+                        "This workspace has no apps yet. Create the first app with its developer account.",
+                      )}
+              </p>
+              <DialogButton
+                className="primary"
+                disabled={identity.role !== "admin" || production}
+                onClick={() => setCreateOpen(true)}
+              >
+                <Plus size={16} /> {ui(" Create my first app")}
+              </DialogButton>
+            </div>
+          ) : (
+            <section
+              className="catalogue-table-panel"
+              aria-label={ui("My app catalogue")}
+            >
+              <div className="catalogue-table-heading">
+                <h2>{ui("Apps")}</h2>
+                <span>
+                  {loading ? (
+                    <span role="status">
+                      <LoaderCircle className="spin" size={14} />{" "}
+                      {ui(" Loading your apps…")}
+                    </span>
+                  ) : listedApps ? (
+                    ui(listedApps.length === 1 ? "{0} app" : "{0} apps", {
+                      0: listedApps.length,
+                    })
+                  ) : null}
                 </span>
               </div>
-              <Button
-                className="app-open"
-                disabled={busy}
-                aria-label={ui("Open workspace for {0}", { 0: app.name })}
-                onClick={() => onSelect(app)}
-              >
-                {ui("Open workspace ")}
-                <ArrowRight size={16} />
-              </Button>
-            </Card>
-          ))}
-        </section>
-        <footer className="catalogue-footer">
-          {ui("Customer: ")}
-          <strong>{identity.customer.name}</strong>{" "}
-          <code>{identity.customer.id}</code>{" "}
-          {ui(" · Only apps belonging to this customer are listed.")}
-        </footer>
-      </div>
+              {!!listedApps?.length && (
+                <div className="catalogue-table-scroll">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th scope="col">{ui("App")}</th>
+                        <th scope="col">{codeHeading}</th>
+                        <th scope="col">{ui("Live version")}</th>
+                        <th scope="col">{ui("Status")}</th>
+                        <th scope="col">{ui("Availability")}</th>
+                        <th scope="col">{ui("Updated")}</th>
+                        <th scope="col">
+                          <span className="sr-only">{ui("Actions")}</span>
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {listedApps.map((app) => (
+                        <tr key={app.id}>
+                          <td>
+                            <strong className="catalogue-app-name">
+                              {app.name}
+                            </strong>
+                            <span className="catalogue-app-description">
+                              {app.description ||
+                                ui("No description supplied.")}
+                            </span>
+                          </td>
+                          <td>
+                            {canonical && environment === "sandbox" ? (
+                              ui("Sandbox workspace")
+                            ) : production ? (
+                              ui("Approved channels only")
+                            ) : app.short_code ? (
+                              <code>{app.short_code}</code>
+                            ) : (
+                              ui("Not bound")
+                            )}
+                          </td>
+                          <td>
+                            <code>v{app.published_version}</code>
+                          </td>
+                          <td>
+                            <StatusBadge
+                              className="app-status"
+                              status={app.status}
+                            />
+                          </td>
+                          <td className="catalogue-muted">
+                            {production
+                              ? ui(
+                                  "Only explicitly approved Web Chat publications can run in production.",
+                                )
+                              : canonical
+                                ? ui("Build and test before going live")
+                                : app.status === "active"
+                                  ? ui("Accepting new sessions")
+                                  : ui("New sessions disabled")}
+                          </td>
+                          <td className="catalogue-muted">
+                            {app.updated_at
+                              ? updated.format(app.updated_at * 1000)
+                              : "—"}
+                          </td>
+                          <td className="catalogue-open">
+                            <Button
+                              className="secondary app-open"
+                              disabled={busy}
+                              aria-label={ui("Open workspace for {0}", {
+                                0: app.name,
+                              })}
+                              onClick={() => onSelect(app)}
+                            >
+                              {ui("Open")}
+                              <ArrowRight size={15} />
+                            </Button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+              {!loading && !!visibleApps?.length && !listedApps?.length && (
+                <p className="catalogue-no-match" role="status">
+                  {ui("No app matches “{0}”.", { 0: query })}
+                </p>
+              )}
+            </section>
+          )}
+          {commercial && (
+            <div className="catalogue-commercial">{commercial}</div>
+          )}
+          <footer className="catalogue-footer">
+            {ui("Customer: ")}
+            <strong>{identity.customer.name}</strong>{" "}
+            <code>{identity.customer.id}</code>{" "}
+            {ui(" · Only apps belonging to this customer are listed.")}
+          </footer>
+        </div>
+      </main>
       {createOpen && (
         <CreateAppDialog
           api={api}
@@ -802,6 +903,6 @@ export default function AppCatalogue({
           }}
         />
       )}
-    </main>
+    </div>
   );
 }

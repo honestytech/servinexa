@@ -1316,3 +1316,417 @@
     min-height: 44px;
   }
 }
+
+/* ---------- My apps (catalogue) in the console layout ---------- */
+.app-shell.catalogue-shell {
+  flex-direction: column;
+  background: var(--cx-bg);
+  color: var(--cx-ink);
+}
+.catalogue-shell .catalogue-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.9375rem;
+}
+.catalogue-shell .catalogue-brand img,
+.catalogue-shell .catalogue-brand svg:not(:first-child) {
+  height: 18px;
+  width: auto;
+}
+.catalogue-shell .catalogue-crumb-current {
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+.catalogue-shell .catalogue-page {
+  flex: 1;
+  min-height: 0;
+  background: transparent;
+  isolation: isolate;
+}
+.catalogue-shell .catalogue-content {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 20px var(--page-gutter, 24px) 40px;
+}
+.catalogue-shell .catalogue-hero {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0;
+}
+.catalogue-shell .catalogue-hero > div:first-child {
+  flex: 1 1 320px;
+}
+.catalogue-shell .catalogue-hero h1 {
+  margin: 0;
+  font-size: 1.25rem;
+  font-weight: 600;
+  letter-spacing: 0;
+  line-height: 1.3;
+}
+.catalogue-shell .catalogue-hero p {
+  margin: 4px 0 0;
+  max-width: none;
+  color: var(--cx-muted);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
+.catalogue-shell .catalogue-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.catalogue-shell .catalogue-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 240px;
+  height: var(--cx-control);
+  padding: 0 10px;
+  box-sizing: border-box;
+  border: 1px solid var(--cx-control-border);
+  border-radius: 6px;
+  background: var(--cx-surface);
+  color: var(--cx-muted);
+}
+.catalogue-shell .catalogue-search:focus-within {
+  outline: 2px solid var(--cx-brand);
+  outline-offset: 1px;
+}
+.catalogue-shell .catalogue-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--cx-ink);
+  font: inherit;
+  font-size: 0.8125rem;
+}
+.catalogue-shell .catalogue-guidance {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin: 0;
+  padding: 8px 12px;
+  border: 1px solid #fde68a;
+  border-radius: var(--cx-radius);
+  background: #fffbeb;
+  color: #78350f;
+  font-size: 0.8125rem;
+}
+.catalogue-shell .catalogue-guidance .notice-details {
+  flex-basis: 100%;
+}
+.catalogue-shell .catalogue-guidance .notice-details:not([open]) {
+  flex-basis: auto;
+}
+.catalogue-shell .catalogue-guidance summary {
+  cursor: pointer;
+  text-decoration: underline;
+}
+.catalogue-shell .catalogue-guidance .notice-details p {
+  margin: 6px 0 0;
+}
+.catalogue-shell .catalogue-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 1px;
+  overflow: hidden;
+  border: 1px solid var(--cx-border);
+  border-radius: var(--cx-radius);
+  background: var(--cx-border);
+}
+.catalogue-shell .catalogue-metrics > div {
+  display: grid;
+  align-content: start;
+  gap: 4px;
+  min-width: 0;
+  margin: 0;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: 0;
+  background: var(--cx-surface);
+  color: var(--cx-ink);
+}
+.catalogue-shell .catalogue-metrics span {
+  color: var(--cx-muted);
+  font-size: 0.6875rem;
+}
+.catalogue-shell .catalogue-metrics strong {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 1.125rem;
+  font-weight: 500;
+}
+.catalogue-shell .catalogue-metrics em {
+  overflow: hidden;
+  font-style: normal;
+  font-size: 0.8125rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.catalogue-shell .catalogue-metrics .catalogue-note p {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  color: var(--cx-muted);
+  font-size: 0.8125rem;
+  line-height: 1.4;
+}
+.catalogue-shell .catalogue-table-panel {
+  overflow: hidden;
+  border: 1px solid var(--cx-border);
+  border-radius: var(--cx-radius);
+  background: var(--cx-surface);
+}
+.catalogue-shell .catalogue-table-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--cx-border);
+}
+.catalogue-shell .catalogue-table-heading h2 {
+  margin: 0;
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+.catalogue-shell .catalogue-table-heading > span {
+  color: var(--cx-muted);
+  font-size: 0.75rem;
+}
+.catalogue-shell .catalogue-table-scroll {
+  overflow-x: auto;
+}
+.catalogue-shell .catalogue-table-panel table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.8125rem;
+}
+.catalogue-shell .catalogue-table-panel th {
+  padding: 7px 12px;
+  background: #f9fafb;
+  color: var(--cx-muted);
+  font-size: 0.75rem;
+  font-weight: 500;
+  text-align: left;
+  white-space: nowrap;
+}
+.catalogue-shell .catalogue-table-panel td {
+  padding: 8px 12px;
+  border-top: 1px solid var(--cx-border-soft);
+  vertical-align: middle;
+}
+.catalogue-shell .catalogue-table-panel tbody tr:hover {
+  background: #fafafb;
+}
+.catalogue-shell .catalogue-app-name {
+  display: block;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.catalogue-shell .catalogue-app-description {
+  display: block;
+  max-width: 44ch;
+  overflow: hidden;
+  color: var(--cx-muted);
+  font-size: 0.75rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.catalogue-shell .catalogue-table-panel code {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 0.8125rem;
+}
+.catalogue-shell .catalogue-muted {
+  color: var(--cx-muted);
+}
+.catalogue-shell .catalogue-open {
+  text-align: right;
+  white-space: nowrap;
+}
+.fui-FluentProvider .catalogue-shell .catalogue-open .app-open {
+  width: auto;
+  min-height: var(--cx-control);
+  padding: 0 12px;
+  gap: 6px;
+  border: 1px solid var(--cx-control-border);
+  border-radius: 6px;
+  background: var(--cx-surface);
+  color: var(--cx-ink);
+  font-weight: 500;
+}
+.fui-FluentProvider
+  .catalogue-shell
+  .catalogue-open
+  .app-open:hover:not(:disabled) {
+  border-color: var(--cx-brand);
+  color: var(--cx-brand);
+}
+.catalogue-shell .catalogue-no-match {
+  margin: 0;
+  padding: 20px 12px;
+  color: var(--cx-muted);
+  text-align: center;
+}
+.catalogue-shell .catalogue-empty {
+  padding: 32px 24px;
+  border: 1px dashed var(--cx-control-border);
+  border-radius: var(--cx-radius);
+  background: var(--cx-surface);
+  text-align: center;
+}
+.catalogue-shell .empty-app-icon {
+  width: 48px;
+  height: 48px;
+  margin: 0 auto 12px;
+  border-radius: 10px;
+}
+.catalogue-shell .catalogue-empty h2 {
+  margin: 0 0 4px;
+  font-size: 1rem;
+}
+.catalogue-shell .catalogue-empty p {
+  margin: 0 auto 14px;
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
+.catalogue-shell .catalogue-footer {
+  padding-top: 4px;
+  color: var(--cx-muted);
+  font-size: 0.75rem;
+}
+@media (max-width: 760px) {
+  .catalogue-shell .catalogue-search {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+  .catalogue-shell .catalogue-actions {
+    width: 100%;
+  }
+  .catalogue-shell .catalogue-actions > .primary {
+    flex: 1;
+  }
+}
+/* Global label, input and table rules reach this page; keep it dense. */
+.catalogue-shell .catalogue-search {
+  flex-direction: row;
+  margin: 0;
+}
+.fui-FluentProvider .catalogue-shell .catalogue-search input {
+  height: 100%;
+  min-height: 0;
+  padding: 0;
+  box-shadow: none;
+  appearance: none;
+}
+.catalogue-shell .catalogue-table-panel table {
+  table-layout: auto;
+}
+.catalogue-shell .catalogue-table-panel th {
+  letter-spacing: 0;
+  text-transform: none;
+}
+.catalogue-shell .catalogue-table-panel .catalogue-app-name {
+  color: var(--cx-ink);
+  font-size: 0.8125rem;
+}
+.catalogue-shell .catalogue-table-panel td:nth-child(4),
+.catalogue-shell .catalogue-table-panel td:nth-child(6) {
+  white-space: nowrap;
+}
+.catalogue-shell .catalogue-table-panel .fui-Badge {
+  white-space: nowrap;
+}
+.fui-FluentProvider .catalogue-shell .catalogue-open .app-open {
+  flex-direction: row;
+  height: var(--cx-control);
+  white-space: nowrap;
+}
+.catalogue-shell .catalogue-hero {
+  flex-direction: row;
+  align-items: flex-end;
+}
+.catalogue-shell .catalogue-hero > div:first-child {
+  flex-basis: 280px;
+}
+.catalogue-shell .catalogue-app-description {
+  max-width: 36ch;
+}
+.catalogue-shell .catalogue-table-panel td:nth-child(5) {
+  min-width: 12ch;
+}
+/* Phones: one header row (mark, My apps, environment, account). */
+@media (max-width: 760px) {
+  .catalogue-shell .workspace-header-content {
+    flex-wrap: nowrap;
+  }
+  .catalogue-shell .selected-app-bar {
+    flex: 1 1 auto;
+    flex-wrap: nowrap;
+    min-width: 0;
+  }
+  .catalogue-shell .catalogue-brand > :not(:first-child),
+  .catalogue-shell .selected-app-bar > .workspace-crumb,
+  .catalogue-shell
+    .selected-app-bar
+    > .workspace-crumb
+    + .workspace-crumb-separator {
+    display: none;
+  }
+}
+.catalogue-shell .catalogue-page,
+.catalogue-shell .catalogue-content > * {
+  min-width: 0;
+}
+.catalogue-shell .catalogue-app-name {
+  max-width: 40ch;
+}
+/* Phones keep App, Status and Open; the rest is on the app's Overview. */
+@media (max-width: 760px) {
+  .catalogue-shell
+    .catalogue-table-panel
+    th:is(:nth-child(2), :nth-child(3), :nth-child(5), :nth-child(6)),
+  .catalogue-shell
+    .catalogue-table-panel
+    td:is(:nth-child(2), :nth-child(3), :nth-child(5), :nth-child(6)) {
+    display: none;
+  }
+  .catalogue-shell .catalogue-app-description {
+    max-width: 24ch;
+  }
+}
+.catalogue-shell .catalogue-table-panel td:first-child,
+.catalogue-shell .catalogue-app-name {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 1100px) {
+  .catalogue-shell .catalogue-table-panel th:is(:nth-child(2), :nth-child(5)),
+  .catalogue-shell .catalogue-table-panel td:is(:nth-child(2), :nth-child(5)) {
+    display: none;
+  }
+}
+@media (max-width: 760px) {
+  .catalogue-shell .catalogue-table-panel :is(th, td) {
+    padding-inline: 10px;
+  }
+  .catalogue-shell .catalogue-app-description {
+    display: -webkit-box;
+    max-width: none;
+    white-space: normal;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
+}

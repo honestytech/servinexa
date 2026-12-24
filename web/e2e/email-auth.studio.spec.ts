@@ -1,6 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 import { controlApiRoute } from "./control-paths";
+import { signOut } from "./account-menu";
 
 for (const language of ["en", "fr"] as const) {
   test(`email code and Google sign-in are accessible in ${language}`, async ({
@@ -129,16 +130,18 @@ for (const language of ["en", "fr"] as const) {
       page.getByRole("button", {
         name: l("Sign out", "Déconnexion"),
         exact: true,
+        includeHidden: true,
       }),
-    ).toBeVisible();
+    ).toBeAttached();
     expect(codes).toEqual([{ challenge_id: challenge, code: "00123456" }]);
     await page.reload();
     await expect(
       page.getByRole("button", {
         name: l("Sign out", "Déconnexion"),
         exact: true,
+        includeHidden: true,
       }),
-    ).toBeVisible();
+    ).toBeAttached();
     await expect(google).not.toBeVisible();
     expect(codes).toHaveLength(1);
     expect(
@@ -151,12 +154,7 @@ for (const language of ["en", "fr"] as const) {
         token,
       ),
     ).toBe(false);
-    await page
-      .getByRole("button", {
-        name: l("Sign out", "Déconnexion"),
-        exact: true,
-      })
-      .click();
+    await signOut(page, l("Sign out", "Déconnexion"));
     await expect(google).toBeVisible();
     await page.reload();
     await expect(google).toBeVisible();
