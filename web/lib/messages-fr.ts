@@ -2164,4 +2164,27 @@ export const frenchMessages: Record<string, string> = {
     "La récupération dans ce navigateur est indisponible. Enregistrez votre brouillon avant l’expiration de la session.",
   "Use an HTTPS-enabled Sandbox to configure and test your API in Connections.":
     "Utilisez un Sandbox avec les tests HTTPS activés pour configurer et tester votre API dans Connexions.",
+  "Version published": "Version publiée",
+  "Draft deleted": "Brouillon supprimé",
+  "App created": "Application créée",
+  "App updated": "Application mise à jour",
+  "Version restored": "Version restaurée",
+  "Menu steps": "Étapes du menu",
+  Steps: "Étapes",
+  Checks: "Vérifications",
+  Pass: "Réussi",
+  "{0} to fix": "{0} à corriger",
+  Step: "Étape",
+  Type: "Type",
+  Prompt: "Texte affiché",
+  End: "Fin",
+  Entry: "Départ",
+  Configuration: "Configuration",
+  Build: "Créer",
+  Operate: "Exploiter",
+  Details: "Détails",
+  "Traffic, menu steps and recent changes for this app.":
+    "Trafic, étapes du menu et changements récents de cette application.",
+  "{0} configuration issue(s) to review":
+    "{0} problème(s) de configuration à vérifier",
 };

@@ -19,11 +19,8 @@ import {
 
 import { useEffect, useRef, useState } from "react";
 import {
-  Activity,
   ArrowDownToLine,
   ArrowRight,
-  Check,
-  CircleHelp,
   GitBranch,
   History,
   LoaderCircle,
@@ -113,6 +110,7 @@ import SandboxHttpIntegrations from "./sandbox-http-integrations";
 import TrustedPreview from "./trusted-preview";
 import AppCatalogue from "./app-catalogue";
 import AppSettings from "./app-settings";
+import WorkspaceOverview from "./workspace-overview";
 import ScopedAvailability, {
   AvailabilityAuditAction,
   AvailabilityAuditDetails,
@@ -181,7 +179,6 @@ export default function Dashboard({
   signup = false,
 }: { canonical?: boolean; signup?: boolean } = {}) {
   const { t: ui, language, date: uiDate, number: uiNumber } = useLocale();
-  const interfaceLanguage = language;
   const t = Object.fromEntries(
     Object.entries(copy.en).map(([key, value]) => [key, ui(value)]),
   ) as Record<keyof typeof copy.en, string>;
@@ -1715,7 +1712,10 @@ export default function Dashboard({
                   : " · New real sessions are disabled. Existing sessions continue. Menu publication does not activate the app.",
             )}
             {canonical && environment === "sandbox" && (
-              <>. {ui(sandboxScope)}</>
+              <details className="notice-details">
+                <summary>{ui("Details")}</summary>
+                <p>{ui(sandboxScope)}</p>
+              </details>
             )}
             {canonical && environment === "production" && (
               <Button
@@ -1739,20 +1739,8 @@ export default function Dashboard({
         >
           <div className="page-heading">
             <div>
-              {page !== "integrations" && (
-                <span className="eyebrow">
-                  {page === "studio"
-                    ? ui("DESIGN & CONFIGURE")
-                    : page === "ai"
-                      ? ui("INTELLIGENCE, WITH INTENTION")
-                      : page === "history"
-                        ? ui("TRACEABLE BY DESIGN")
-                        : ui("YOUR CONVERSATION CONTROL CENTER")}
-                </span>
-              )}
               <h1 id="page-title" tabIndex={-1} lang={language}>
                 {t[page]}
-                {page === "overview" && <span className="heading-dot">.</span>}
               </h1>
               {page !== "integrations" && (
                 <p
@@ -1766,9 +1754,7 @@ export default function Dashboard({
                         production
                           ? "Only explicitly approved channel publications can run in production."
                           : canonical
-                            ? environment === "sandbox"
-                              ? sandboxScope
-                              : productionGuidance
+                            ? "Traffic, menu steps and recent changes for this app."
                             : "Sessions and publication belong to this app. Request and error counters cover all apps in the current worker.",
                       )
                     : page === "studio"
@@ -1834,229 +1820,23 @@ export default function Dashboard({
           )}
 
           {page === "overview" && (
-            <>
-              <section className="overview-banner">
-                <div>
-                  <span className="eyebrow">{ui("LIVE CONFIGURATION")}</span>
-                  <h2>{menu.name || ui("Unnamed configuration")}</h2>
-                  <p>
-                    {ui(
-                      "Your published service, visualized. Your next improvement, one draft away.",
-                    )}
-                  </p>
-                  <Button
-                    className="banner-button"
-                    onClick={() => setPage("studio")}
-                  >
-                    {ui("Open Menu Studio ")}
-                    <ArrowRight size={16} />
-                  </Button>
-                </div>
-                <div className="banner-art" aria-hidden="true">
-                  <Network size={90} />
-                  <div>
-                    <span />
-                    <span />
-                    <span />
-                  </div>
-                </div>
-                <div className="banner-version">
-                  {ui("Published ")}
-                  <strong>
-                    {liveVersion === null
-                      ? ui("Unavailable")
-                      : `v${liveVersion}`}
-                  </strong>
-                </div>
-              </section>
-              {dataState("overview", overview === null)}
-              <section
-                className="metric-grid"
-                aria-label={ui("Live service metrics")}
-              >
-                {[
-                  {
-                    label: ui(
-                      canonical ? "Local USSD requests" : "Total requests",
-                    ),
-                    value: overview?.requests_total,
-                    unavailable:
-                      canonical && overview?.ussd_configured === false
-                        ? ui("USSD is not configured")
-                        : undefined,
-                    icon: Activity,
-                    tone: "violet",
-                    scope: ui(
-                      canonical
-                        ? "Selected app only"
-                        : "Current worker · all apps",
-                    ),
-                  },
-                  {
-                    label: ui(canonical ? "USSD sessions" : "Active sessions"),
-                    value: canonical
-                      ? overview?.sessions_total
-                      : overview?.active_sessions,
-                    unavailable:
-                      canonical && overview?.ussd_configured === false
-                        ? ui("USSD is not configured")
-                        : undefined,
-                    icon: Network,
-                    tone: "blue",
-                    scope: ui("Selected app only"),
-                  },
-                  {
-                    label: ui("Total errors"),
-                    value: overview?.errors_total,
-                    icon: CircleHelp,
-                    tone: "amber",
-                    scope: ui("Current worker · all apps"),
-                  },
-                  {
-                    label: ui("Published version"),
-                    value: overview?.published_version,
-                    icon: GitBranch,
-                    tone: "green",
-                    scope: ui("Selected app only"),
-                  },
-                ].map((metric) => (
-                  <article className="metric-card" key={metric.label}>
-                    <div>
-                      <span>{ui(metric.label)}</span>
-                      <div className={`metric-icon ${metric.tone}`}>
-                        <metric.icon size={19} />
-                      </div>
-                    </div>
-                    <strong>
-                      {metric.value === undefined
-                        ? "—"
-                        : metric.value.toLocaleString(
-                            interfaceLanguage === "fr" ? "fr-CD" : "en-US",
-                          )}
-                    </strong>
-                    <small>
-                      {metric.value === undefined
-                        ? (metric.unavailable ?? ui("Live data unavailable"))
-                        : metric.scope}
-                    </small>
-                  </article>
-                ))}
-              </section>
-              <div className="overview-grid">
-                <Card as="section" className="card">
-                  <div className="card-heading">
-                    <h2>{ui("Configuration at a glance")}</h2>
-                    <GitBranch size={19} />
-                  </div>
-                  <dl className="details-list">
-                    <div>
-                      <dt>{ui("Customer-defined nodes")}</dt>
-                      <dd>{uiNumber(Object.keys(menu.nodes).length)}</dd>
-                    </div>
-                    <div>
-                      <dt>{ui("Entry menu")}</dt>
-                      <dd>
-                        <code>{menu.start}</code>
-                      </dd>
-                    </div>
-                    <div>
-                      <dt>{ui("Shared variables")}</dt>
-                      <dd>
-                        {uiNumber(
-                          experience
-                            ? Object.keys(
-                                canvasDefinition(experience).variables,
-                              ).length
-                            : Object.keys(menu.variables).length,
-                        )}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt>{ui("Working base version")}</dt>
-                      <dd>v{baseVersion}</dd>
-                    </div>
-                    <div>
-                      <dt>{ui("Database")}</dt>
-                      <dd>{overview?.database_kind ?? ui("Unavailable")}</dd>
-                    </div>
-                    {!canonical && (
-                      <div>
-                        <dt>{ui("Redis")}</dt>
-                        <dd>
-                          {overview
-                            ? overview.redis_enabled
-                              ? ui("Enabled")
-                              : ui("Disabled")
-                            : ui("Unavailable")}
-                        </dd>
-                      </div>
-                    )}
-                  </dl>
-                  <div
-                    className={`validation-summary ${issues.length ? "warning" : ""}`}
-                  >
-                    {issues.length ? (
-                      <>
-                        <CircleHelp size={17} /> {uiNumber(issues.length)}{" "}
-                        {ui(" configuration issue(s) to review")}
-                      </>
-                    ) : (
-                      <>
-                        <Check size={17} /> {ui(" Local graph checks passed")}
-                      </>
-                    )}
-                  </div>
-                </Card>
-                <Card as="section" className="card">
-                  <div className="card-heading">
-                    <h2>{ui("Recent activity")}</h2>
-                    <Button
-                      className="text-button"
-                      onClick={() => setPage("history")}
-                    >
-                      {ui("View all ")}
-                      <ArrowRight size={14} />
-                    </Button>
-                  </div>
-                  {dataState("audit", !audit?.length)}
-                  <div className="activity-list">
-                    {audit?.slice(0, 5).map((item) => (
-                      <div className="activity-item" key={item.id}>
-                        <span className="activity-icon">
-                          <History size={15} />
-                        </span>
-                        <div>
-                          <strong>{item.action}</strong>
-                          <p>
-                            {item.actor}
-                            {item.version !== null &&
-                              ui(" · v{0}", { 0: item.version })}
-                          </p>
-                        </div>
-                        <time>{uiDate(item.created_at)}</time>
-                      </div>
-                    ))}
-                  </div>
-                </Card>
-              </div>
-              <section className="workflow-card">
-                <span className="workflow-icon">
-                  <Sparkles size={22} />
-                </span>
-                <div>
-                  <h3>{ui("A thoughtful way to ship changes")}</h3>
-                  <p>
-                    {ui(
-                      "Design locally → validate → save a draft → review → explicitly publish.",
-                    )}
-                  </p>
-                </div>
-                <Button className="secondary" onClick={() => setPage("ai")}>
-                  {ui("Explore AI assistant ")}
-                  <ArrowRight size={15} />
-                </Button>
-              </section>
-            </>
+            <WorkspaceOverview
+              canonical={canonical}
+              overview={overview}
+              menu={menu}
+              variableCount={
+                experience
+                  ? Object.keys(canvasDefinition(experience).variables).length
+                  : Object.keys(menu.variables).length
+              }
+              baseVersion={baseVersion}
+              issues={issues}
+              audit={audit}
+              loadState={dataState("overview", overview === null)}
+              auditState={dataState("audit", !audit?.length)}
+              onOpenStudio={() => setPage("studio")}
+              onOpenHistory={() => setPage("history")}
+            />
           )}
 
           {page === "studio" && (
