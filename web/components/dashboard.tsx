@@ -11,6 +11,7 @@ import {
   MessageBar,
   Modal,
   Select,
+  RecordCount,
   StatusBadge,
   TableRow,
   useNotification,
@@ -2871,10 +2872,9 @@ export default function Dashboard({
                   <h2 id="history-versions-title">
                     <GitBranch size={19} /> {ui(" Published versions")}
                   </h2>
-                  <Badge className="pill">
-                    {recordTotals.versions ?? versions?.length ?? "—"}{" "}
-                    {ui(" records")}
-                  </Badge>
+                  <RecordCount
+                    count={recordTotals.versions ?? versions?.length}
+                  />
                 </div>
                 <p className="muted small">
                   {ui(
@@ -3062,10 +3062,7 @@ export default function Dashboard({
                   <h2 id="history-audit-title">
                     <History size={19} /> {ui(" Audit trail")}
                   </h2>
-                  <Badge className="pill">
-                    {recordTotals.audit ?? audit?.length ?? "—"}{" "}
-                    {ui(" records")}
-                  </Badge>
+                  <RecordCount count={recordTotals.audit ?? audit?.length} />
                 </div>
                 <p className="muted small">
                   {ui("Read-only, backend-recorded workspace activity.")}

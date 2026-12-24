@@ -737,8 +737,8 @@ export const frenchMessages: Record<string, string> = {
   "USSD sessions": "Sessions USSD",
   "Local USSD requests": "Requêtes USSD locales",
   "USSD is not configured": "L’USSD n’est pas configuré",
-  "This feature is not available in the canonical backend. No legacy service was called.":
-    "Cette fonction n’est pas disponible dans le backend canonique. Aucun service historique n’a été appelé.",
+  "This feature isn’t available on this installation yet.":
+    "Cette fonction n’est pas encore disponible sur cette installation.",
   "Operator sign-in is unavailable. Configure a canonical identity provider before continuing.":
     "La connexion opérateur est indisponible. Configurez un fournisseur d’identité canonique avant de continuer.",
   "This portal reviews customer verification and manages tenant members. Production activation and paid credit operations remain unavailable.":
@@ -1452,6 +1452,7 @@ export const frenchMessages: Record<string, string> = {
   "configuration issue(s)": "problème(s) de configuration",
   "Completion delivery outbox": "File de livraison de fin de session",
   records: "enregistrements",
+  record: "enregistrement",
   "Configured actions queued after a USSD session ends, not SMS messages or menu history. Refresh to retrieve their current status.":
     "Actions configurées mises en file à la fin d’une session USSD, et non SMS ou historique de menus. Actualisez pour obtenir leur état actuel.",
   "Failed deliveries retry automatically. After five failed attempts, they are marked dead. Only admins can explicitly request a retry.":

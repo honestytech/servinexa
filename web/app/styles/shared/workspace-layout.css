@@ -297,10 +297,25 @@
 .workspace-switch strong > span {
   flex: 1;
 }
+/* Name on the first line, environment beneath it, so neither is truncated to
+   a single letter (notably in French). */
+.workspace-switch strong {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+}
 .workspace-switch code {
-  flex-shrink: 0;
-  font-size: var(--text-sm);
-  color: #756099;
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-family: var(--sx-font-body);
+  font-size: var(--text-xs, 0.75rem);
+  font-weight: 500;
+  color: var(--muted);
+  background: none;
+  padding: 0;
 }
 .fui-FluentProvider .nav-item,
 .fui-FluentProvider .back-to-apps {
@@ -311,12 +326,15 @@
 .fui-FluentProvider .nav-item > .nav-new {
   flex-shrink: 0;
 }
+/* Long translations ("Facturation et consommation") wrap onto a second line
+   instead of being cut off with an ellipsis. */
 .fui-FluentProvider .nav-item > .action-button-label {
   flex: 1;
   min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  line-height: 1.25;
+  text-align: start;
 }
 .main-area main {
   padding: var(--space-5) var(--page-gutter);

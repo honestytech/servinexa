@@ -17,7 +17,7 @@
   --sx-color-danger-soft: #fce9ee;
   --sx-font-display: system-ui, -apple-system, "Segoe UI", sans-serif;
   --sx-font-body: system-ui, -apple-system, "Segoe UI", sans-serif;
-  --sx-font-mono: ui-monospace, "SFMono-Regular", Consolas, monospace;
+  --sx-font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco, "Cascadia Mono", Consolas, "Roboto Mono", "Liberation Mono", monospace;
   --sx-space-4: 4px;
   --sx-space-8: 8px;
   --sx-space-12: 12px;

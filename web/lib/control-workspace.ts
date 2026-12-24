@@ -82,7 +82,7 @@ export const canonicalWorkspace =
   process.env.NEXT_PUBLIC_SERVINEXA_SINGLE_HOST === "true";
 export const canonicalBase = "/servinexa-api";
 export const unavailable =
-  "This feature is not available in the canonical backend. No legacy service was called.";
+  "This feature isn’t available on this installation yet.";
 
 export function displayMenu(document: ExperienceDocument): MenuConfig {
   const definition = canvasDefinition(document);
