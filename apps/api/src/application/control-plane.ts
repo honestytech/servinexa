@@ -267,12 +267,16 @@ export class ControlPlane {
       base_version: number;
       id?: string;
       revision?: number;
+      /** Insert only if the app has no draft yet, checked under the app lock. */
+      first_draft?: boolean;
     },
   ) {
     return this.workspace(
       actor,
       appId,
       (workspace) => {
+        if (source.first_draft === true && (source.id || workspace.drafts.length))
+          throw new ControlRejected(409, "FIRST_DRAFT_CONFLICT");
         const document = this.document(source);
         this.#public(source.title);
         if (!source.title.trim())

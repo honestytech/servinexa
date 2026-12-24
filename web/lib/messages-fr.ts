@@ -2192,4 +2192,12 @@ export const frenchMessages: Record<string, string> = {
     "{0} a été conservée sans brouillon confirmé. Ouvrez-la pour vérifier ou ajouter son expérience.",
   "Recovery stopped. Reload the catalogue to see the current apps.":
     "Reprise arrêtée. Rechargez le catalogue pour voir les applications actuelles.",
+  "The app was created, but Studio could not confirm its draft: {0} Select Check saved draft to see whether it arrived, or stop recovery. Nothing will be sent again.":
+    "L’application a été créée, mais Studio n’a pas pu confirmer son brouillon : {0} Sélectionnez Vérifier le brouillon enregistré pour savoir s’il est arrivé, ou arrêtez la reprise. Rien ne sera renvoyé.",
+  "This app is no longer available. Create a new app instead.":
+    "Cette application n’est plus disponible. Créez plutôt une nouvelle application.",
+  "This app already has a saved experience. Open the app to review it.":
+    "Cette application a déjà une expérience enregistrée. Ouvrez l’application pour la vérifier.",
+  "This app has a draft that Studio cannot match to this starter. Open the app to review it; nothing was sent again.":
+    "Cette application contient un brouillon que Studio ne peut pas associer à ce modèle. Ouvrez l’application pour le vérifier ; rien n’a été renvoyé.",
 };

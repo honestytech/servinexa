@@ -9,6 +9,7 @@ import { openApiEvidence } from "../../tests/fixtures/openapi";
 import {
   ControlWorkspace,
   DraftNotSavedError,
+  RecoveryEndedError,
   displayMenu,
 } from "../lib/control-workspace";
 
@@ -518,9 +519,16 @@ describe("guided starter draft recovery", () => {
   type Outcome = number | "network";
   function fixture(
     outcomes: Outcome[],
-    existing: { drafts?: number; versions?: number } = {},
+    existing: {
+      drafts?: number;
+      versions?: number;
+      items?: unknown[];
+      gone?: boolean;
+    } = {},
   ) {
     const calls: string[] = [];
+    const bodies: unknown[] = [];
+    sent = bodies;
     vi.stubGlobal(
       "fetch",
       vi.fn(async (url: string, init: RequestInit) => {
@@ -530,12 +538,16 @@ describe("guided starter draft recovery", () => {
           new Response(JSON.stringify(value), { status });
         if (key === "GET /studio/templates") return json({ items: [template] });
         if (key === "POST /studio/apps") return json(created, 201);
-        if (key === `GET /studio/apps/${appId}`) return json(created);
+        if (key === `GET /studio/apps/${appId}`)
+          return existing.gone
+            ? json({ error: "NOT_FOUND" }, 404)
+            : json(created);
         if (key === `GET /studio/apps/${appId}/versions?offset=0`)
           return json(page(existing.versions ? [{ id: "v", version: 1 }] : []));
         if (key === `GET /studio/apps/${appId}/drafts?offset=0`)
-          return json(page(existing.drafts ? [draft] : []));
+          return json(page(existing.items ?? (existing.drafts ? [draft] : [])));
         if (key === `POST /studio/apps/${appId}/drafts`) {
+          bodies.push(JSON.parse(String(init.body)));
           const outcome = outcomes.shift() ?? 201;
           if (outcome === "network")
             throw new TypeError("synthetic network failure");
@@ -549,6 +561,7 @@ describe("guided starter draft recovery", () => {
     );
     return calls;
   }
+  let sent: unknown[] = [];
   const drafts = (calls: string[]) =>
     calls.filter((call) => call === `POST /studio/apps/${appId}/drafts`).length;
   it("keeps the created empty app when the first draft is rejected and saves the corrected draft there", async () => {
@@ -574,6 +587,13 @@ describe("guided starter draft recovery", () => {
       1,
     );
     expect(drafts(calls)).toBe(2);
+    // Every first-draft insert carries the server-enforced guard.
+    expect(sent).toHaveLength(2);
+    expect(
+      sent.every(
+        (body) => (body as { first_draft?: boolean }).first_draft === true,
+      ),
+    ).toBe(true);
   });
   it("refuses to report another draft as this form's corrected draft", async () => {
     const calls = fixture([], { drafts: 1 });
@@ -584,8 +604,54 @@ describe("guided starter draft recovery", () => {
         name: "Shop",
         template: 0,
       }),
-    ).rejects.toMatchObject({ status: 409 });
+    ).rejects.toBeInstanceOf(RecoveryEndedError);
     expect(drafts(calls)).toBe(0);
+  });
+  it("ends recovery when a concurrent first draft wins the server guard", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init: RequestInit) => {
+        const key = `${init.method ?? "GET"} ${url.replace("/servinexa-api/api/v1/control", "")}`;
+        if (key === `POST /studio/apps/${appId}/drafts`)
+          return new Response(
+            JSON.stringify({ error: "FIRST_DRAFT_CONFLICT" }),
+            { status: 409 },
+          );
+        if (key === "GET /studio/templates")
+          return new Response(JSON.stringify({ items: [template] }));
+        if (key === "POST /studio/apps")
+          return new Response(JSON.stringify(created), { status: 201 });
+        throw new Error("Unexpected canonical request: " + key);
+      }),
+    );
+    const failure = await new ControlWorkspace("fixture-ui-token")
+      .request("/apps", { name: "Shop", template: 0 })
+      .catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(RecoveryEndedError);
+    expect(failure).toMatchObject({ status: 409, application_id: appId });
+  });
+  it("ends recovery only for the pending app's own 404", async () => {
+    fixture([], { gone: true });
+    await expect(
+      new ControlWorkspace("fixture-ui-token").request("/apps", {
+        retry_application_id: appId,
+        retry_mode: "save",
+        name: "Shop",
+        template: 0,
+      }),
+    ).rejects.toBeInstanceOf(RecoveryEndedError);
+    // A missing clone source is an ordinary error that keeps recovery.
+    fixture([]);
+    const failure = await new ControlWorkspace("fixture-ui-token")
+      .request("/apps", {
+        retry_application_id: appId,
+        retry_mode: "save",
+        name: "Shop",
+        template_application_id: "b".repeat(32),
+      })
+      .catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(Error);
+    expect(failure).not.toBeInstanceOf(RecoveryEndedError);
   });
   it("never resends an unconfirmed draft and only reconciles what the server holds", async () => {
     let calls = fixture(["network"]);
@@ -606,11 +672,27 @@ describe("guided starter draft recovery", () => {
       }),
     ).rejects.toMatchObject({ status: 503, outcome: "unconfirmed" });
     expect(drafts(calls)).toBe(0);
+    const attempt = (failure as DraftNotSavedError).attempt!;
+    expect(attempt).toEqual(expect.any(String));
+    // A draft from another tab is not attributed to this attempt.
     calls = fixture([], { drafts: 1 });
     await expect(
       new ControlWorkspace("fixture-ui-token").request("/apps", {
         retry_application_id: appId,
         retry_mode: "reconcile",
+        retry_attempt: attempt,
+      }),
+    ).rejects.toBeInstanceOf(RecoveryEndedError);
+    expect(drafts(calls)).toBe(0);
+    // The attempt's own committed draft resolves recovery without a resend.
+    calls = fixture([], {
+      items: [{ ...draft, ...JSON.parse(attempt), id: "c".repeat(32) }],
+    });
+    await expect(
+      new ControlWorkspace("fixture-ui-token").request("/apps", {
+        retry_application_id: appId,
+        retry_mode: "reconcile",
+        retry_attempt: attempt,
       }),
     ).resolves.toMatchObject({ id: appId });
     expect(drafts(calls)).toBe(0);
@@ -628,7 +710,7 @@ describe("guided starter draft recovery", () => {
           name: "Shop",
           template: 0,
         }),
-      ).rejects.toMatchObject({ status: 409 });
+      ).rejects.toBeInstanceOf(RecoveryEndedError);
       expect(drafts(calls)).toBe(0);
       expect(calls).not.toContain("POST /studio/apps");
     },

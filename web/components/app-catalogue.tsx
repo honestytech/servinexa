@@ -30,8 +30,10 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { errorMessage, type ApplicationApi } from "../lib/api";
-import { ApiError } from "@servinexa/api-client";
-import { DraftNotSavedError } from "../lib/control-workspace";
+import {
+  DraftNotSavedError,
+  RecoveryEndedError,
+} from "../lib/control-workspace";
 import {
   generateId,
   validateMenu,
@@ -74,6 +76,7 @@ export type PendingDraftApp = {
   description: string;
   reason: string;
   outcome: "rejected" | "unconfirmed";
+  attempt?: string;
 };
 type ExperienceOption = {
   name: string;
@@ -115,7 +118,7 @@ export function CreateAppDialog({
   pending?: PendingDraftApp;
   onPending?: (pending: PendingDraftApp | undefined) => void;
   /** Recovery stopped: the created app stays, without a confirmed draft. */
-  onAbandoned?: (app: Application | undefined) => void;
+  onAbandoned?: (app: Application | undefined, message?: string) => void;
 }) {
   const { t: ui } = useLocale();
   const [name, setName] = useState(pending?.name ?? "");
@@ -215,20 +218,27 @@ export function CreateAppDialog({
         ? experienceIndex !== "" &&
           choiceKeys.every((key) => !!choiceValues[key]?.trim())
         : starterReady && approved);
-  async function abandon() {
-    if (!pending || busy) return;
-    setBusy(true);
+  /** Ends recovery after exposing the existing app in the catalogue. */
+  async function endRecovery(id: string, message?: string) {
     let app: Application | undefined;
     try {
-      app = await api.request<Application>(`/apps/${pending.id}`);
+      app = await api.request<Application>(`/apps/${id}`);
       if (app.customer_id !== identity.customer.id) app = undefined;
     } catch {
       app = undefined;
     }
     onPending?.(undefined);
     setRecoveryReason("");
-    setBusy(false);
-    onAbandoned?.(app);
+    onAbandoned?.(app, message);
+  }
+  async function abandon() {
+    if (!pending || busy) return;
+    setBusy(true);
+    try {
+      await endRecovery(pending.id);
+    } finally {
+      setBusy(false);
+    }
   }
   async function create(event: React.FormEvent) {
     event.preventDefault();
@@ -242,6 +252,7 @@ export function CreateAppDialog({
           ? {
               retry_application_id: retryApplication,
               retry_mode: "reconcile",
+              ...(pending?.attempt ? { retry_attempt: pending.attempt } : {}),
             }
           : {
               ...(retryApplication
@@ -288,18 +299,14 @@ export function CreateAppDialog({
             : description,
           reason,
           outcome: err.outcome,
+          ...(err.attempt ? { attempt: err.attempt } : {}),
         });
         setRecoveryReason(reason);
+      } else if (err instanceof RecoveryEndedError) {
+        // Only the pending app's own terminal state ends recovery; the app is
+        // shown in the catalogue first. Other failures keep recovery.
+        await endRecovery(err.application_id, errorMessage(err));
       } else {
-        // The pending app is gone or no longer empty: end recovery so Create
-        // can start a new app; transient failures keep it.
-        if (
-          retryApplication &&
-          err instanceof ApiError &&
-          [404, 409].includes(err.status)
-        ) {
-          onPending?.(undefined);
-        }
         setRecoveryReason("");
         setError(errorMessage(err));
       }
@@ -597,7 +604,9 @@ export function CreateAppDialog({
         {recoveryReason && (
           <div className="inline-error" role="alert">
             {ui(
-              "The app was created, but its draft was not confirmed: {0} Correct the details if needed and select Create again to finish this same app. No other app will be created.",
+              reconcile
+                ? "The app was created, but Studio could not confirm its draft: {0} Select Check saved draft to see whether it arrived, or stop recovery. Nothing will be sent again."
+                : "The app was created, but its draft was not confirmed: {0} Correct the details if needed and select Create again to finish this same app. No other app will be created.",
               { 0: ui(recoveryReason) },
             )}
           </div>
@@ -976,7 +985,7 @@ export default function AppCatalogue({
           )}
           pending={pendingDraft}
           onPending={setPendingDraft}
-          onAbandoned={(app) => {
+          onAbandoned={(app, message) => {
             if (app)
               onApps([
                 app,
@@ -984,9 +993,10 @@ export default function AppCatalogue({
               ]);
             setCreateOpen(false);
             setNotice(
-              app
-                ? `${app.name} was kept without a confirmed draft. Open it to check or add its experience.`
-                : "Recovery stopped. Reload the catalogue to see the current apps.",
+              message ??
+                (app
+                  ? `${app.name} was kept without a confirmed draft. Open it to check or add its experience.`
+                  : "Recovery stopped. Reload the catalogue to see the current apps."),
             );
           }}
           onClose={() => setCreateOpen(false)}

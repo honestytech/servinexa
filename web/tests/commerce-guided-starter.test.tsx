@@ -15,6 +15,7 @@ import LanguageSwitcher from "../components/language-switcher";
 import {
   applyTemplateChoices,
   DraftNotSavedError,
+  RecoveryEndedError,
 } from "../lib/control-workspace";
 import type { PendingDraftApp } from "../components/app-catalogue";
 import { useState } from "react";
@@ -646,6 +647,7 @@ describe("guided starter creation recovery", () => {
           description: "",
           reason: "The draft outcome is unconfirmed.",
           outcome: "unconfirmed",
+          attempt: "synthetic-attempt",
         }}
         onPending={onPending}
         onAbandoned={onAbandoned}
@@ -654,66 +656,98 @@ describe("guided starter creation recovery", () => {
       />,
     );
     expect(screen.getByRole("textbox", { name: /App name/i })).toBeDisabled();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      /could not confirm its draft.*Nothing will be sent again/,
+    );
+    expect(screen.getByRole("alert")).not.toHaveTextContent(
+      /Correct the details/,
+    );
     fireEvent.click(screen.getByRole("button", { name: /Check saved draft/ }));
     expect(await screen.findByRole("alert")).toHaveTextContent(
       /will not send the draft again/,
     );
     const appCalls = request.mock.calls.filter(([path]) => path === "/apps");
     expect(appCalls).toEqual([
-      ["/apps", { retry_application_id: application, retry_mode: "reconcile" }],
+      [
+        "/apps",
+        {
+          retry_application_id: application,
+          retry_mode: "reconcile",
+          retry_attempt: "synthetic-attempt",
+        },
+      ],
     ]);
     fireEvent.click(screen.getByRole("button", { name: "Stop recovery" }));
     await waitFor(() =>
       expect(onAbandoned).toHaveBeenCalledWith(
         expect.objectContaining({ id: application }),
+        undefined,
       ),
     );
     expect(onPending).toHaveBeenLastCalledWith(undefined);
   });
 
-  it.each([404, 409])(
-    "ends recovery when the pending app is gone or no longer empty (%s)",
-    async (status) => {
-      const identity: Identity = {
-        role: "admin",
-        can_edit: true,
-        can_publish: true,
-        ai_configured: false,
-        customer: { id: "owned-customer", name: "Owned customer" },
-      };
-      const request = vi.fn(async (path: string) => {
-        if (path === "/templates") return { items: [{ name: "Plain (EN)" }] };
-        throw new ApiError(status, "Synthetic terminal failure.");
-      });
-      const onPending = vi.fn();
-      render(
-        <CreateAppDialog
-          api={{ request } as unknown as ApplicationApi}
-          identity={identity}
-          apps={[]}
-          canonical
-          pending={{
-            id: application,
-            name: "Shop",
-            description: "",
-            reason: "Rejected.",
-            outcome: "rejected",
-          }}
-          onPending={onPending}
-          onClose={() => undefined}
-          onCreated={() => undefined}
-        />,
-      );
-      await waitFor(() => expect(request).toHaveBeenCalledWith("/templates"));
-      fireEvent.change(
-        screen.getByRole("combobox", { name: "Experience template" }),
-        { target: { value: "0" } },
-      );
-      fireEvent.click(screen.getByRole("button", { name: /^Create/ }));
-      expect(
-        await screen.findByText("Synthetic terminal failure."),
-      ).toBeInTheDocument();
-      expect(onPending).toHaveBeenLastCalledWith(undefined);
-    },
-  );
+  it("ends recovery only for the pending app's terminal state and shows the app first", async () => {
+    const identity: Identity = {
+      role: "admin",
+      can_edit: true,
+      can_publish: true,
+      ai_configured: false,
+      customer: { id: "owned-customer", name: "Owned customer" },
+    };
+    let terminal = false;
+    const request = vi.fn(async (path: string) => {
+      if (path === "/templates") return { items: [{ name: "Plain (EN)" }] };
+      if (path === `/apps/${application}`)
+        return { id: application, customer_id: "owned-customer", name: "Shop" };
+      if (terminal)
+        throw new RecoveryEndedError(
+          409,
+          "This app already has a saved draft. Open the app to review it.",
+          application,
+        );
+      throw new ApiError(404, "Synthetic missing clone source.");
+    });
+    const onPending = vi.fn();
+    const onAbandoned = vi.fn();
+    render(
+      <CreateAppDialog
+        api={{ request } as unknown as ApplicationApi}
+        identity={identity}
+        apps={[]}
+        canonical
+        pending={{
+          id: application,
+          name: "Shop",
+          description: "",
+          reason: "Rejected.",
+          outcome: "rejected",
+        }}
+        onPending={onPending}
+        onAbandoned={onAbandoned}
+        onClose={() => undefined}
+        onCreated={() => undefined}
+      />,
+    );
+    await waitFor(() => expect(request).toHaveBeenCalledWith("/templates"));
+    fireEvent.change(
+      screen.getByRole("combobox", { name: "Experience template" }),
+      { target: { value: "0" } },
+    );
+    fireEvent.click(screen.getByRole("button", { name: /^Create/ }));
+    expect(
+      await screen.findByText("Synthetic missing clone source."),
+    ).toBeInTheDocument();
+    expect(onPending).not.toHaveBeenCalled();
+    expect(onAbandoned).not.toHaveBeenCalled();
+    terminal = true;
+    fireEvent.click(screen.getByRole("button", { name: /^Create/ }));
+    await waitFor(() =>
+      expect(onAbandoned).toHaveBeenCalledWith(
+        expect.objectContaining({ id: application }),
+        "This app already has a saved draft. Open the app to review it.",
+      ),
+    );
+    expect(onPending).toHaveBeenLastCalledWith(undefined);
+  });
 });

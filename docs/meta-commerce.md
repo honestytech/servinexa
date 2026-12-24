@@ -153,13 +153,22 @@ dialog is closed, and the corrected draft is saved in that same app, never a
 second one. Name and description are locked once the app exists. The corrected
 save is refused if a draft has appeared in the meantime.
 
+Every first-draft insert carries `first_draft: true`; the control plane
+refuses it with `409 FIRST_DRAFT_CONFLICT` if the app already holds any draft,
+checked under the same application row lock as the insert, so two tabs cannot
+both create a first draft.
+
 If the outcome is unknown (network failure, unreadable or server-error
 response), Studio never sends that draft again: a draft not yet visible may
 still commit. The form is locked, and the only action is to check whether the
-app holds a draft, which resolves recovery when it does. In either case the
+app holds a draft identical to this attempt (same document and title), which
+resolves recovery. A different draft is never reported as this starter: Studio
+ends recovery and asks the customer to open the app and review it. In either case the
 customer can stop recovery, which keeps the app in the catalogue to open and
-edit normally, and recovery ends by itself if the app is deleted or no longer
-empty. An app with a published version is never reused. All text stays editable later; advanced
+edit normally, and recovery ends by itself only for the pending app's own
+terminal state (deleted, published or holding another draft), after the app is
+shown in the catalogue. Other failures, such as a missing clone source, keep
+recovery. An app with a published version is never reused. All text stays editable later; advanced
 canvas editing is optional. The starter points shoppers to the merchant's
 existing Meta catalogue and states that a sent cart is a purchase request that
 does not confirm the order, reserve stock or take payment. It maps no native
