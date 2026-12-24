@@ -173,6 +173,7 @@ export default function MetaCommerceBinding({
       setAccept(saved.proposal?.configuration?.accept_order_requests ?? false);
       setUncertain(false);
       setMessage("");
+      onSaved?.();
     } catch {
       if (attempt === generation.current) {
         setUncertain(true);

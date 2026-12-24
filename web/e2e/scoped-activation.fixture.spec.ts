@@ -1034,6 +1034,7 @@ test("managed Meta commerce setup saves locally without activation and preserves
     else if (path === "/platform/me") response = {
       role: "admin", actor_id: "owned-developer", tenant_id: app.tenant_id,
       native_meta_whatsapp_configured: true,
+      scoped_production_configured: true,
     };
     else if (path === "/platform/onboarding") response = onboarding;
     else if (path === "/studio/apps") response = pageOf(
@@ -1043,6 +1044,16 @@ test("managed Meta commerce setup saves locally without activation and preserves
     else if (path.endsWith("/versions")) response = pageOf([publication, otherPublication]);
     else if (path.endsWith("/drafts") || path.endsWith("/audit")) response = pageOf([]);
     else if (path.endsWith("/usage")) response = { configured: false };
+    else if (path.endsWith("/production-grants/menu-selections")) response = {
+      items: [{
+        channel: "whatsapp", provider_connection_id: "owned-provider",
+        binding_id: "owned-commerce-binding", publication_id: publication.id,
+      }],
+    };
+    else if (path.includes("/production-grants/bindings/")) response = {
+      grant: { ...grant, binding_id: "owned-commerce-binding", state: "active" },
+      admission: view.has_active_binding ? "allowed" : "denied",
+    };
     else if (path.endsWith("/bindings")) response = { items: [{
       id: "owned-commerce-binding", version_id: publication.id,
       account_id: "owned-provider", account_mode: "business_owned",
@@ -1084,6 +1095,7 @@ test("managed Meta commerce setup saves locally without activation and preserves
           digest: "a".repeat(64), changed_at: 1700000000.25, changed_by: "owned-developer",
         } };
         saves++;
+        return route.abort("failed");
       }
       response = view;
     } else {
@@ -1102,6 +1114,7 @@ test("managed Meta commerce setup saves locally without activation and preserves
   await page.getByRole("button", { name: "Connections", exact: true }).click();
   const setup = page.getByRole("region", { name: "Managed WhatsApp commerce setup", exact: true });
   await expect(setup).toBeVisible();
+  await expect(page.getByText("Scoped grant eligible", { exact: true })).toBeVisible();
   await setup.getByLabel("Existing Meta catalog ID", { exact: true }).fill("123456789");
   await setup.getByRole("combobox", { name: "Collect submitted-cart requests", exact: true }).selectOption("true");
   expect(saves).toBe(0);
@@ -1123,6 +1136,12 @@ test("managed Meta commerce setup saves locally without activation and preserves
   page.once("dialog", dialog => dialog.accept());
   await setup.getByRole("button", { name: "Save commerce setup", exact: true }).click();
   await expect.poll(() => saves).toBe(1);
+  await expect(setup.getByText("The saved outcome is unconfirmed. Reload the saved commerce setup before another change.", { exact: true })).toBeVisible();
+  await expect(setup.getByRole("button", { name: "Save commerce setup", exact: true })).toBeDisabled();
+  page.once("dialog", dialog => dialog.accept());
+  await setup.getByRole("button", { name: "Reload saved commerce setup", exact: true }).click();
+  await expect(page.getByText("Scoped grant blocked", { exact: true })).toBeVisible();
+  await expect(page.getByText("Scoped grant eligible", { exact: true })).toHaveCount(0);
   await expect(setup.getByText("Saved setup only. Separate Operator approval is required.", { exact: true })).toBeVisible();
   await setup.locator("summary").filter({ hasText: /^Commerce setup history$/ }).click();
   await expect(setup.getByRole("table", { name: "Commerce setup history", exact: true })).toBeVisible();

@@ -42,7 +42,7 @@ const proposal: ManagedMetaCommerceProposal = {
 const saved = { ...initial, proposal, has_active_binding: false };
 const asApi = (request: ReturnType<typeof vi.fn>) =>
   ({ request }) as unknown as JsonApi;
-const panel = (api: JsonApi, view = initial) => (
+const panel = (api: JsonApi, view = initial, onSaved?: () => void) => (
   <MetaCommerceBinding
     api={api}
     application={application}
@@ -50,6 +50,7 @@ const panel = (api: JsonApi, view = initial) => (
     initial={view}
     target={target}
     editable
+    onSaved={onSaved}
   />
 );
 const grant: ScopedProductionGrant = {
@@ -207,41 +208,49 @@ describe("local managed commerce proposals", () => {
     );
   });
 
-  it("keeps a lost save response fenced until a local reload, without retrying the write", async () => {
-    const request = vi.fn(
-      async (_path: string, _body?: unknown, method?: string) => {
-        if (method === "PUT") throw new Error("response lost");
-        return saved;
-      },
-    );
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
-    render(panel(asApi(request)));
-    fireEvent.change(screen.getByLabelText("Existing Meta catalog ID"), {
-      target: { value: "987654" },
-    });
-    const save = screen.getByRole("button", { name: "Save commerce setup" });
-    fireEvent.click(save);
-    await screen.findByText(
-      "The saved outcome is unconfirmed. Reload the saved commerce setup before another change.",
-    );
-    expect(save).toBeDisabled();
-    fireEvent.click(save);
-    expect(request).toHaveBeenCalledOnce();
-    confirm.mockReturnValue(false);
-    fireEvent.click(
-      screen.getByRole("button", { name: "Reload saved commerce setup" }),
-    );
-    expect(request).toHaveBeenCalledOnce();
-    confirm.mockReturnValue(true);
-    fireEvent.click(
-      screen.getByRole("button", { name: "Reload saved commerce setup" }),
-    );
-    await waitFor(() => expect(save).toBeEnabled());
-    expect(request.mock.calls).toEqual([
-      [root + "/binding", expect.any(Object), "PUT"],
-      [root + "/binding"],
-    ]);
-  });
+  it.each(["response lost", "MANAGED_META_COMMERCE_REVISION_CONFLICT"])(
+    "resynchronizes activation after %s without retrying the write",
+    async (failure) => {
+      const onSaved = vi.fn();
+      const request = vi.fn(
+        async (_path: string, _body?: unknown, method?: string) => {
+          if (method === "PUT") throw new Error(failure);
+          return saved;
+        },
+      );
+      const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+      render(panel(asApi(request), initial, onSaved));
+      fireEvent.change(screen.getByLabelText("Existing Meta catalog ID"), {
+        target: { value: "987654" },
+      });
+      const save = screen.getByRole("button", { name: "Save commerce setup" });
+      fireEvent.click(save);
+      await screen.findByText(
+        failure === "response lost"
+          ? "The saved outcome is unconfirmed. Reload the saved commerce setup before another change."
+          : "Another commerce setup was saved. Reload the current setup before making another change.",
+      );
+      expect(save).toBeDisabled();
+      expect(onSaved).not.toHaveBeenCalled();
+      fireEvent.click(save);
+      expect(request).toHaveBeenCalledOnce();
+      confirm.mockReturnValue(false);
+      fireEvent.click(
+        screen.getByRole("button", { name: "Reload saved commerce setup" }),
+      );
+      expect(request).toHaveBeenCalledOnce();
+      confirm.mockReturnValue(true);
+      fireEvent.click(
+        screen.getByRole("button", { name: "Reload saved commerce setup" }),
+      );
+      await waitFor(() => expect(save).toBeEnabled());
+      expect(onSaved).toHaveBeenCalledOnce();
+      expect(request.mock.calls).toEqual([
+        [root + "/binding", expect.any(Object), "PUT"],
+        [root + "/binding"],
+      ]);
+    },
+  );
 
   it.each(["en", "fr"])(
     "explains a stale setup in %s without retrying its save",
