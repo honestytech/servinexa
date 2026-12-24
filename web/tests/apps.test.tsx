@@ -90,6 +90,22 @@ describe("customer-owned application workspace", () => {
       expect((init.headers as Record<string, string>)["X-USSD-Application-ID"], url).toBe("first");
     }
   });
+  it("filters the app table by name, code or description without another request", async () => {
+    const fetchMock = backend(); render(<Dashboard />); await login();
+    const calls = fetchMock.mock.calls.length;
+    const table = screen.getByRole("region", { name: "My app catalogue" });
+    expect(within(table).getByText("2 apps")).toBeInTheDocument();
+    const search = screen.getByRole("searchbox", { name: "Search apps" });
+    fireEvent.change(search, { target: { value: "00456" } });
+    expect(screen.queryByRole("button", { name: "Open workspace for App first" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Open workspace for App second" })).toBeInTheDocument();
+    expect(within(table).getByText("1 app")).toBeInTheDocument();
+    fireEvent.change(search, { target: { value: "FIRST fixture" } });
+    expect(screen.getByRole("button", { name: "Open workspace for App first" })).toBeInTheDocument();
+    fireEvent.change(search, { target: { value: "nothing here" } });
+    expect(within(table).getByRole("status")).toHaveTextContent("No app matches “nothing here”.");
+    expect(fetchMock.mock.calls.length).toBe(calls);
+  });
   it("does not show fabricated apps on empty or failed responses and prevents viewer creation", async () => {
     backend({ role: "viewer", items: [] }); const { unmount } = render(<Dashboard />); await login();
     expect(document.querySelector(".role-badge")).not.toHaveTextContent("Developer");

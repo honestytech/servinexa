@@ -1571,7 +1571,7 @@ export default function Dashboard({
         onLogout={logout}
         busy={!!busy}
         error={ui(error)}
-        languageControl={languageControl}
+        accountControl={accountControl}
         canonical={canonical}
         environment={environment}
         onEnvironment={switchEnvironment}

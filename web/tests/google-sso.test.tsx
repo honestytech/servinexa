@@ -8,6 +8,7 @@ import { fixtureMenu } from "./fixtures";
 import Dashboard from "../components/dashboard";
 import OperatorPortal from "../../admin-web/components/legacy-operator";
 import { render } from "./render";
+import { openAccountMenu } from "./account-menu";
 
 vi.mock("../components/experience-canvas", () => ({
   default: ({
@@ -394,6 +395,7 @@ describe.each(["customer", "operator"] as const)(
     });
     it("revokes server access on manual sign-out and returns to Google sign-in", async () => {
       const { fetcher } = await connected();
+      openAccountMenu();
       fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
       await screen.findByRole("button", { name: "Sign in with Google" });
       expect(
@@ -430,12 +432,13 @@ describe.each(["customer", "operator"] as const)(
     });
     it("does not claim logout succeeded when server revocation fails", async () => {
       await connected(503);
+      openAccountMenu();
       fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
       await screen.findByText(
         "Sign out could not be confirmed. Retry before closing this page.",
       );
       expect(
-        screen.getByRole("button", { name: "Sign out" }),
+        screen.getByRole("button", { name: "Sign out", hidden: true }),
       ).toBeInTheDocument();
     });
     if (portal === "customer") {

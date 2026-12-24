@@ -3601,15 +3601,7 @@ test("automatic localhost sign-in keeps portal identities separate and respects 
   ).not.toContain("fixture-studio-");
   await page.reload();
   await expect(page.getByRole("heading", { name: /^My apps/ })).toBeVisible();
-  if (
-    !(await page
-      .getByRole("button", { name: "Sign out", exact: true })
-      .isVisible())
-  )
-    await page
-      .getByRole("button", { name: "Open navigation", exact: true })
-      .click();
-  await page.getByRole("button", { name: "Sign out", exact: true }).click();
+  await signOut(page);
   await expect(
     page.getByLabel("Customer-service bearer token", { exact: true }),
   ).toHaveValue("");
@@ -4677,7 +4669,10 @@ test("single-origin portal, Studio and base-path administration survive navigati
   await connect(page);
   await selectEnvironment(page, "sandbox");
   await expect(
-    page.getByRole("heading", { name: "JobAlert (4308)", exact: true }),
+    page.getByRole("button", {
+      name: "Open workspace for JobAlert (4308)",
+      exact: true,
+    }),
   ).toBeVisible();
   const name = "Portal application " + crypto.randomUUID();
   await create(page, name);

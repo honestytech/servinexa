@@ -16,6 +16,7 @@ import LanguageSwitcher from "../components/language-switcher";
 import WebsiteChatSettings from "../components/website-chat-settings";
 import NativeWhatsAppCandidate from "../components/native-whatsapp-candidate";
 import type { StudioVersion } from "@servinexa/contracts";
+import { openAccountMenu } from "./account-menu";
 
 const grant = {
   binding_id: "1".repeat(32),
@@ -796,7 +797,6 @@ describe("production activation controls", () => {
             onLogout={vi.fn()}
             busy={false}
             error=""
-            languageControl={<LanguageSwitcher />}
             environment={environment}
             onEnvironment={setEnvironment}
             onOnboarding={vi.fn()}
@@ -865,6 +865,7 @@ describe("production activation controls", () => {
       expect(
         screen.queryByText("production access enabled"),
       ).not.toBeInTheDocument();
+      openAccountMenu();
       fireEvent.click(
         screen.getByRole("button", {
           name: "Français — Passer l’interface en français",
