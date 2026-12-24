@@ -1590,6 +1590,16 @@ export default function Dashboard({
               className="selected-app-bar"
               aria-label={ui("Selected app workspace")}
             >
+              <span
+                className="workspace-crumb"
+                title={identity.customer.name}
+                aria-hidden="true"
+              >
+                {identity.customer.name}
+              </span>
+              <span className="workspace-crumb-separator" aria-hidden="true">
+                /
+              </span>
               <div className="header-app-title">
                 <Label htmlFor="workspace-app-switcher">{ui("App")}</Label>
                 <Select
@@ -1625,7 +1635,9 @@ export default function Dashboard({
                 </Select>
               </div>
               {canonical && (
-                <div className="workspace-environment">
+                <div
+                  className={`workspace-environment workspace-environment--${environment}`}
+                >
                   <EnvironmentSelect
                     value={environment}
                     disabled={!!busy}

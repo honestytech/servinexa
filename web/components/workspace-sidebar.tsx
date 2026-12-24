@@ -114,7 +114,8 @@ export default function WorkspaceSidebar({
           lang={language}
           className="icon-button sidebar-toggle"
           aria-label={toggleLabel}
-          title={toggleLabel}
+          title={`${toggleLabel} (Ctrl+B / ⌘B)`}
+          aria-keyshortcuts="Control+B Meta+B"
           aria-expanded={!sidebarCollapsed}
           aria-controls="workspace-navigation-links"
           onClick={() => setSidebarCollapsed((value) => !value)}
