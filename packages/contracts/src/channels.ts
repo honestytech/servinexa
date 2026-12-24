@@ -26,6 +26,7 @@ export interface ConversationInteraction {
   data?: Record<string, string>;
 }
 export interface ChannelConversation {
+  node_id?: string;
   context?: import("./models.js").ChannelContext;
   id: string;
   binding_id: string;

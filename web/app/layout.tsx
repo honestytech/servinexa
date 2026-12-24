@@ -2,8 +2,10 @@ import type { Metadata, Viewport } from "next";
 import "@xyflow/react/dist/style.css";
 import "./globals.css";
 import { AccessibilityNavigation, UiProvider } from "../components/ui";
+import { publicOrigin } from "../lib/site-metadata";
 
 export const metadata: Metadata = {
+  metadataBase: new URL(publicOrigin),
   title: "Servinexa",
   applicationName: "Servinexa",
   description:

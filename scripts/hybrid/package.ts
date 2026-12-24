@@ -111,10 +111,12 @@ export function packageHybrid(output: string, repository = process.cwd()) {
     cpSync(join(repository, "scripts/hybrid", file), join(output, file));
   for (const file of [
     "application/connectors",
+    "application/protected-http-headers",
     "application/execution",
     "application/authorization",
     "infrastructure/http-egress",
     "infrastructure/http-capabilities",
+    "infrastructure/http-request-proof",
     "infrastructure/development-auth",
   ]) {
     const target = join(output, "adapters", `${file}.js`);

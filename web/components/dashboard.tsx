@@ -52,6 +52,7 @@ import {
   saveWorkspaceRecovery,
 } from "../lib/workspace-recovery";
 import { canvasDefinition } from "../lib/canvas-editing";
+import { loadControlPages } from "../lib/control-pages";
 import { Api, errorMessage } from "../lib/api";
 import {
   ControlWorkspace,
@@ -76,6 +77,7 @@ import CanonicalUssdPanel from "./canonical-ussd";
 import CanonicalChannelsPanel from "./canonical-channels";
 import NativeWhatsAppCandidate from "./native-whatsapp-candidate";
 import PhoneVerificationSettingsPanel from "./phone-verification-settings";
+import OperationTests from "./operation-tests";
 import PromoteVersion, { PromotionAuditDetails } from "./promote-version";
 import {
   appEnvironment,
@@ -105,6 +107,8 @@ import MenuEditor from "./menu-editor";
 import PhoneSimulator from "./phone-simulator";
 import IntegrationsEditor from "./integrations-editor";
 import ApiIntegrations from "./api-integrations";
+import Payments from "./payments";
+import ApplicationsActions from "./applications-actions";
 import SandboxHttpIntegrations from "./sandbox-http-integrations";
 import TrustedPreview from "./trusted-preview";
 import AppCatalogue from "./app-catalogue";
@@ -136,11 +140,17 @@ import { useWorkspaceNavigation } from "../lib/use-workspace-navigation";
 import DeliveryOutbox from "./delivery-outbox";
 import HistoryCell from "./history-cell";
 import SavedDraftHistory from "./saved-draft-history";
+import StudioFileActions from "./studio-file-actions";
+import { downloadStudioFile, writeStudioFile } from "../lib/studio-file";
+import {
+  readStudioConnections,
+  unresolvedStudioConnections,
+} from "../lib/studio-connections";
 
 const copy = {
   en: {
     ...workspacePageLabels,
-    title: "Your menu. A better signal.",
+    title: "Your services. Connected.",
     subtitle:
       "Design, test and improve every conversation — with you in control.",
     signIn: "Connect to your workspace",
@@ -197,6 +207,12 @@ export default function Dashboard({
   const [inspectorVisible, setInspectorVisible] = useState(true);
   const [flowSettingsOpen, setFlowSettingsOpen] = useState(false);
   const [canvasEditing, setCanvasEditing] = useState(false);
+  const [documentEpoch, setDocumentEpoch] = useState(0);
+  const [canvasEpoch, setCanvasEpoch] = useState(0);
+  const [apiRequestDirty, setApiRequestDirty] = useState(false);
+  const [apiActivity, setApiActivity] = useState(false);
+  const [commerceSetupDirty, setCommerceSetupDirty] = useState(false);
+  const [commerceSetupActivity, setCommerceSetupActivity] = useState(false);
   const [apps, setApps] = useState<Application[] | null>(null);
   const [application, setApplication] = useState<Application | null>(null);
   useEffect(() => {
@@ -204,6 +220,7 @@ export default function Dashboard({
     setRealApiOpen(false);
   }, [application?.id]);
   const [settingsDirty, setSettingsDirty] = useState(false);
+  const [paymentActivity, setPaymentActivity] = useState(false);
   const editHistory = useEditHistory<{
     menu: MenuConfig | null;
     experience: ExperienceDocument | null;
@@ -217,7 +234,11 @@ export default function Dashboard({
     editHistory.reset((current) => ({ ...current, experience }));
   const setGeneric = (generic: boolean) =>
     editHistory.reset((current) => ({ ...current, generic }));
-  const [controlVersions, setControlVersions] = useState<StudioVersion[]>([]);
+  const [controlVersions, setControlVersions] = useState<Pick<StudioVersion, "id" | "version">[]>([]);
+  const [controlHistoryError, setControlHistoryError] = useState("");
+  const [controlHistoryLoading, setControlHistoryLoading] = useState(false);
+  const controlHistoryAttempt = useRef(0);
+  const controlHistorySignature = useRef("");
   const [availabilityVersion, setAvailabilityVersion] = useState<{
     id: string;
     version?: number;
@@ -321,11 +342,18 @@ export default function Dashboard({
     JSON.stringify(proposalBase) !== JSON.stringify(menu);
   const changes =
     proposal && proposalBase ? compareMenus(proposalBase, proposal.menu) : [];
-  const unsavedWorkspace =
+  const unsavedMenu =
     dirty ||
     hasJsonErrors ||
+    apiRequestDirty ||
+    draftTitle !== (currentDraft?.title ?? "");
+  const unsavedWorkspace =
+    unsavedMenu ||
     settingsDirty ||
-    (!!draftTitle && !currentDraft) ||
+    apiActivity ||
+    paymentActivity ||
+    commerceSetupDirty ||
+    commerceSetupActivity ||
     !!proposal ||
     !!instruction ||
     !!question;
@@ -427,6 +455,10 @@ export default function Dashboard({
     return () => window.removeEventListener("beforeunload", warn);
   }, [unsavedWorkspace]);
   function goPage(next: WorkspacePage) {
+    if (commerceSetupActivity) return;
+    if (next !== page && commerceSetupDirty && !window.confirm(
+      ui("Discard unsaved commerce setup edits before leaving this screen?"),
+    )) return;
     if (
       (hasJsonErrors || settingsDirty) &&
       !window.confirm(
@@ -440,6 +472,7 @@ export default function Dashboard({
     setMobileOpen(false);
   }
   function resetWorkspace() {
+    controlHistorySignature.current = "";
     clearWorkspaceRecovery();
     setRecordTotals({});
     setLoadedDraft(null);
@@ -447,6 +480,9 @@ export default function Dashboard({
     setExperience(null);
     setGeneric(false);
     setControlVersions([]);
+    controlHistoryAttempt.current++;
+    setControlHistoryError("");
+    setControlHistoryLoading(false);
     setAvailabilityVersion(null);
     setOverview(null);
     setDrafts(null);
@@ -464,6 +500,11 @@ export default function Dashboard({
     setQuestion("");
     setDirty(false);
     setSettingsDirty(false);
+    setPaymentActivity(false);
+    setApiRequestDirty(false);
+    setApiActivity(false);
+    setCommerceSetupDirty(false);
+    setCommerceSetupActivity(false);
     setDraftId("");
     setDraftTitle("");
     setPublishOpen(false);
@@ -477,6 +518,7 @@ export default function Dashboard({
     setNotice("");
   }
   function confirmWorkspaceExit() {
+    if (apiActivity || commerceSetupActivity) return false;
     return (
       !unsavedWorkspace ||
       window.confirm(
@@ -553,6 +595,26 @@ export default function Dashboard({
         null,
     );
   }
+  async function refreshControlHistory(client: Api, generation = session.current) {
+    if (!(client instanceof ControlWorkspace) || !client.application) return;
+    const attempt = ++controlHistoryAttempt.current;
+    setControlVersions([]);
+    setControlHistoryError("");
+    setControlHistoryLoading(true);
+    try {
+      const versions = await loadControlPages(offset => client.control.versionSummaries(client.application!, offset));
+      if (session.current === generation && controlHistoryAttempt.current === attempt)
+        setControlVersions(versions);
+    } catch (error) {
+      if (session.current === generation && controlHistoryAttempt.current === attempt) {
+        setControlVersions([]);
+        setControlHistoryError(errorMessage(error));
+      }
+    } finally {
+      if (session.current === generation && controlHistoryAttempt.current === attempt)
+        setControlHistoryLoading(false);
+    }
+  }
   async function refreshData(client: Api, generation = session.current) {
     setDataLoading(true);
     const fetchPart = async <T,>(name: string, setter: (data: T) => void) => {
@@ -571,23 +633,6 @@ export default function Dashboard({
       }
     };
     await Promise.all([
-      ...(client instanceof ControlWorkspace && client.application
-        ? [
-            client.control
-              .versions(client.application)
-              .then((value) => {
-                if (session.current === generation)
-                  setControlVersions(value.items);
-              })
-              .catch((error) => {
-                if (session.current === generation)
-                  setDataErrors((value) => ({
-                    ...value,
-                    versions: errorMessage(error),
-                  }));
-              }),
-          ]
-        : []),
       fetchPart<Overview>("overview", (value) => {
         setOverview(value);
         setLiveVersion(value.published_version);
@@ -599,6 +644,13 @@ export default function Dashboard({
       fetchPart<RecordPage<Version>>("versions", (value) => {
         setVersions(value.items);
         setRecordTotals((prev) => ({ ...prev, versions: value.total }));
+        if (client instanceof ControlWorkspace && client.application) {
+          const signature = client.application + ":" + value.total + ":" + (value.items[0]?.version ?? "");
+          if (controlHistorySignature.current !== signature) {
+            controlHistorySignature.current = signature;
+            void refreshControlHistory(client, generation);
+          }
+        }
       }),
       fetchPart<RecordPage<Audit>>("audit", (value) => {
         setAudit(value.items);
@@ -707,6 +759,7 @@ export default function Dashboard({
     if (generation === session.current) clearSession();
   }
   function clearSession(preserveWorkingCopy = false) {
+    controlHistorySignature.current = "";
     if (!preserveWorkingCopy) clearWorkspaceRecovery();
     requestedApplication.current = "";
     setRecordTotals({});
@@ -718,6 +771,9 @@ export default function Dashboard({
     setExperience(null);
     setGeneric(false);
     setControlVersions([]);
+    controlHistoryAttempt.current++;
+    setControlHistoryError("");
+    setControlHistoryLoading(false);
     setAvailabilityVersion(null);
     setToken("");
     setError("");
@@ -727,6 +783,8 @@ export default function Dashboard({
     setEnvironment("sandbox");
     setSettingsDirty(false);
     setRecoveryUnavailable(false);
+    setApiRequestDirty(false);
+    setApiActivity(false);
     setOnboardingOpen(false);
     setOverview(null);
     setDrafts(null);
@@ -806,7 +864,8 @@ export default function Dashboard({
     setNotice("");
   }
   function travelHistory(direction: "undo" | "redo") {
-    if (!editable || busy || hasJsonErrors) return;
+    if (!editable || busy || hasJsonErrors || apiRequestDirty || apiActivity)
+      return;
     const snapshot =
       direction === "undo" ? editHistory.undo() : editHistory.redo();
     if (!snapshot) return;
@@ -820,7 +879,8 @@ export default function Dashboard({
   function loadDraft(draft: Draft) {
     if (
       busy ||
-      ((dirty || hasJsonErrors) &&
+      apiActivity ||
+      ((dirty || hasJsonErrors || apiRequestDirty) &&
         !window.confirm(
           ui("Replace your unsaved working changes with this draft?"),
         ))
@@ -835,6 +895,8 @@ export default function Dashboard({
     setDraftId(draft.status === "draft" ? draft.id : "");
     setDraftTitle(draft.title);
     setDirty(false);
+    setApiRequestDirty(false);
+    setDocumentEpoch((value) => value + 1);
     setProposal(null);
     setProposalBase(null);
     setNotice("Draft loaded locally. The published menu has not changed.");
@@ -843,7 +905,9 @@ export default function Dashboard({
   async function reloadLive() {
     if (
       !api ||
-      ((dirty || hasJsonErrors) &&
+      busy ||
+      apiActivity ||
+      ((dirty || hasJsonErrors || canvasEditing || apiRequestDirty) &&
         !window.confirm(
           ui("Discard unsaved working changes and reload the published menu?"),
         ))
@@ -860,12 +924,106 @@ export default function Dashboard({
       if (application)
         appUpdated({ ...application, published_version: result.version });
       setDirty(false);
+      setApiRequestDirty(false);
+      setDocumentEpoch((value) => value + 1);
       setDraftId("");
       setDraftTitle("");
       setProposal(null);
       setProposalBase(null);
+      setCanvasEpoch((value) => value + 1);
+      setCanvasEditing(false);
       setNotice("Published menu reloaded.");
       await refreshData(api);
+    });
+  }
+  async function importStudioFile(
+    document: ExperienceDocument,
+    title: string,
+  ): Promise<boolean> {
+    if (
+      !(api instanceof ControlWorkspace) ||
+      !application ||
+      !editable ||
+      busy ||
+      apiActivity
+    )
+      return false;
+    const generation = session.current;
+    let saved = false;
+    await action("import", async () => {
+      let connectionWarning = "";
+      if (Object.keys(document.api_connections ?? {}).length) {
+        try {
+          const connections = await readStudioConnections(
+            api.control,
+            application.id,
+            Object.values(document.api_connections ?? {}),
+          );
+          const unresolved = unresolvedStudioConnections(document, connections);
+          if (unresolved.length)
+            connectionWarning = ui(
+              "Reconfigure API connections in this app: {0}",
+              { 0: unresolved.join(", ") },
+            );
+        } catch {
+          connectionWarning = ui(
+            "API connections could not be checked. Verify them in Connections.",
+          );
+        }
+      }
+      if (generation !== session.current) return;
+      await api.request("/validate", { experience: document });
+      if (generation !== session.current) return;
+      const result = await api.request<Draft>("/drafts", {
+        version: baseVersion,
+        experience: document,
+        title,
+      });
+      if (generation !== session.current) return;
+      editHistory.reset({
+        menu: result.menu,
+        experience: result.experience ?? null,
+        generic: result.generic ?? false,
+      });
+      setLoadedDraft(result);
+      setBaseVersion(result.base_version);
+      setSelected(result.menu.start);
+      setDraftId(result.id);
+      setDraftTitle(result.title);
+      setDirty(false);
+      setJsonErrors({});
+      setCanvasEditing(false);
+      setApiRequestDirty(false);
+      setDocumentEpoch((value) => value + 1);
+      setFlowSettingsOpen(false);
+      setProposal(null);
+      setProposalBase(null);
+      setNotice(
+        ui("Menu imported as a new saved draft. Nothing has been published.") +
+          (connectionWarning ? " " + connectionWarning : ""),
+      );
+      saved = true;
+      await refreshData(api, generation);
+    });
+    return saved;
+  }
+  async function exportStudioFile() {
+    if (
+      !(api instanceof ControlWorkspace) ||
+      !application ||
+      !experience ||
+      busy ||
+      hasJsonErrors ||
+      apiRequestDirty
+    )
+      return;
+    const generation = session.current;
+    await action("export", async () => {
+      await api.request("/validate", { experience });
+      if (generation !== session.current) return;
+      const source = writeStudioFile(experience);
+      downloadStudioFile(source, application.name);
+      setNotice("Studio file exported. Unsaved changes remain unsaved.");
     });
   }
   async function saveDraft() {
@@ -972,7 +1130,8 @@ export default function Dashboard({
       !api ||
       !editable ||
       busy ||
-      ((dirty || hasJsonErrors) &&
+      apiActivity ||
+      ((dirty || hasJsonErrors || apiRequestDirty) &&
         !window.confirm(
           ui("Replace unsaved working changes with this historical version?"),
         ))
@@ -992,6 +1151,8 @@ export default function Dashboard({
       setDraftId("");
       setDraftTitle(`Restored version ${version}`);
       setDirty(true);
+      setApiRequestDirty(false);
+      setDocumentEpoch((value) => value + 1);
       setProposal(null);
       setProposalBase(null);
       setPage("studio");
@@ -1108,7 +1269,7 @@ export default function Dashboard({
           </a>
           <span className="eyebrow">
             <span className="dot green" />{" "}
-            {ui(" CONFIGURABLE. CONNECTED. AI-FIRST.")}
+            {ui("VISUAL. CONNECTED. IN YOUR CONTROL.")}
           </span>
           <h1 lang={language}>
             {signup
@@ -1313,7 +1474,7 @@ export default function Dashboard({
               </Link>
             </p>
             <p>
-              <Link href="/#journey">
+              <Link href="/platform#journey">
                 {ui("Learn about Sandbox, Production and billing")}
               </Link>
             </p>
@@ -1433,9 +1594,7 @@ export default function Dashboard({
               aria-label={ui("Selected app workspace")}
             >
               <div className="header-app-title">
-                <Label htmlFor="workspace-app-switcher">
-                  {ui("App")}
-                </Label>
+                <Label htmlFor="workspace-app-switcher">{ui("App")}</Label>
                 <Select
                   id="workspace-app-switcher"
                   className="workspace-app-select"
@@ -1489,7 +1648,10 @@ export default function Dashboard({
                   {ui("Status")}
                 </span>
                 <div className="workspace-status-value">
-                  <StatusBadge className="app-status" status={application.status}>
+                  <StatusBadge
+                    className="app-status"
+                    status={application.status}
+                  >
                     {application.status === "draft"
                       ? ui("Draft")
                       : ui(application.status.replace(/_/g, " "))}
@@ -1575,7 +1737,7 @@ export default function Dashboard({
               : undefined
           }
         >
-          <div className={page === "integrations" ? "sr-only" : "page-heading"}>
+          <div className="page-heading">
             <div>
               {page !== "integrations" && (
                 <span className="eyebrow">
@@ -1666,7 +1828,7 @@ export default function Dashboard({
           {hasPendingCapability && (
             <MessageBar role="status">
               {ui(
-                "Apply or cancel the capability changes in Applications & Actions before saving or publishing.",
+                "Apply or cancel the capability changes in Connections before saving or publishing.",
               )}
             </MessageBar>
           )}
@@ -1950,10 +2112,7 @@ export default function Dashboard({
                       onClick={() =>
                         void action("validate", async () => {
                           requireApiInputs(experience);
-                          await api.control.validate(
-                            application.id,
-                            experience,
-                          );
+                          await api.request("/validate", { experience });
                           setNotice(
                             "The flow and its contracts are valid. Simulator mocks and live integrations are checked separately.",
                           );
@@ -2003,6 +2162,20 @@ export default function Dashboard({
                 </div>
               </div>
               <StudioDrafts compact={modernStudio}>
+                {api instanceof ControlWorkspace && experience && (
+                  <StudioFileActions
+                    key={application.id}
+                    editable={editable}
+                    disabled={!!busy}
+                    importDisabled={apiActivity}
+                    exportDisabled={hasJsonErrors || apiRequestDirty}
+                    hasUnsavedChanges={unsavedMenu}
+                    error={error}
+                    onClearError={() => setError("")}
+                    onImport={importStudioFile}
+                    onExport={() => void exportStudioFile()}
+                  />
+                )}
                 <Label>
                   {ui("Saved drafts")}
                   <Select
@@ -2108,7 +2281,7 @@ export default function Dashboard({
                 >
                   {experience ? (
                     <FlowSettings
-                      key={application.id}
+                      key={`${application.id}:${documentEpoch}:${canvasEpoch}`}
                       document={experience}
                       editable={editable && !busy}
                       onValidity={jsonValidity}
@@ -2212,6 +2385,8 @@ export default function Dashboard({
                             !editable ||
                             !!busy ||
                             hasJsonErrors ||
+                            apiRequestDirty ||
+                            apiActivity ||
                             !editHistory.canUndo
                           }
                           onClick={() => travelHistory("undo")}
@@ -2228,6 +2403,8 @@ export default function Dashboard({
                             !editable ||
                             !!busy ||
                             hasJsonErrors ||
+                            apiRequestDirty ||
+                            apiActivity ||
                             !editHistory.canRedo
                           }
                           onClick={() => travelHistory("redo")}
@@ -2288,7 +2465,7 @@ export default function Dashboard({
                     </div>
                     {experience ? (
                       <ExperienceCanvas
-                        key={application.id}
+                        key={`${application.id}:${documentEpoch}:${canvasEpoch}`}
                         document={experience}
                         selected={selected}
                         editable={editable && !busy}
@@ -2300,12 +2477,16 @@ export default function Dashboard({
                           editable &&
                           !busy &&
                           !hasJsonErrors &&
+                          !apiRequestDirty &&
+                          !apiActivity &&
                           editHistory.canUndo
                         }
                         canRedo={
                           editable &&
                           !busy &&
                           !hasJsonErrors &&
+                          !apiRequestDirty &&
+                          !apiActivity &&
                           editHistory.canRedo
                         }
                         onEditingChange={setCanvasEditing}
@@ -2332,7 +2513,7 @@ export default function Dashboard({
                       <h2>{ui("Real API testing")}</h2>
                       <p>
                         {ui(
-                          "Configure and test your API in Applications & Actions, then select it on an API action node and map its inputs and outputs. Save and publish a Sandbox version. Choose the saved integration and version below to walk through the entire menu. Each real action requires your confirmation.",
+                          "Configure and test your API in Connections, then select it on an API action node and map its inputs and outputs. Save and publish a Sandbox version. Choose the saved integration and version below to walk through the entire menu. Each real action requires your confirmation.",
                         )}
                       </p>
                       <SandboxHttpIntegrations
@@ -2422,137 +2603,214 @@ export default function Dashboard({
             />
           )}
 
-          {api instanceof ControlWorkspace && experience && (
-            <div hidden={page !== "integrations"}>
-              <section className="api-studio-surface">
-                <ApiIntegrations
-                  key={"api.setup." + application.id}
-                  document={experience}
-                  editable={editable && !busy}
-                  onChange={updateExperience}
-                  client={api.control}
-                  appId={application.id}
-                  environment={environment}
-                  active={page === "integrations"}
-                  onConnect={() => goPage("studio")}
-                  toolbarActions={
-                    <Button
-                      type="button"
-                      iconOnly
-                      icon={
-                        <RefreshCw
-                          size={15}
-                          className={dataLoading ? "spin" : ""}
-                        />
-                      }
-                      aria-label={ui("Refresh data")}
-                      disabled={!!busy || dataLoading}
-                      onClick={() => action("refresh", () => refreshData(api))}
-                    />
-                  }
-                />
-              </section>
-            </div>
-          )}
-          {page === "integrations" && (
-            <>
-              <div className="studio-toolbar">
-                <div className="working-status">
-                  <span className={`dot ${dirty ? "amber" : "green"}`} />
-                  <strong lang={language}>{dirty ? t.local : t.synced}</strong>
-                  <span>
-                    {ui("base v")}
-                    {baseVersion}
-                  </span>
-                </div>
-                <Button className="secondary" onClick={() => goPage("studio")}>
-                  {ui("Review, save & publish in Menu Studio ")}
-                  <ArrowRight size={15} />
-                </Button>
-              </div>
-              {!!issues.length && (
-                <details className="validation-errors">
-                  <summary>
-                    {uiNumber(issues.length)} {ui(" configuration issue(s)")}
-                  </summary>
-                  <ul>
-                    {issues.map((issue) => (
-                      <li key={issue}>{ui(issue)}</li>
-                    ))}
-                  </ul>
-                </details>
-              )}
-              {api instanceof ControlWorkspace && environment === "sandbox" ? (
-                <>
-                  <PhoneVerificationSettingsPanel
-                    key={"phone.verification." + application.id}
-                    client={api.control}
-                    appId={application.id}
-                    editable={publishable && !busy}
-                  />
-                  <Card as="section" className="card">
-                    <h2>{ui("Phone simulator")}</h2>
-                    <p>{ui(sandboxScope)}</p>
-                    <Button
-                      icon={<Smartphone />}
-                      disabled={!!busy}
-                      onClick={() => {
-                        setPage("studio");
-                        setSimulatorOpen(true);
-                      }}
-                    >
-                      {ui("Open phone simulator")}
-                    </Button>
-                  </Card>
-                </>
-              ) : api instanceof ControlWorkspace ? (
-                <>
-                  {(!production ||
-                    identity.native_ussd_configured === true) && (
-                    <CanonicalUssdPanel
-                      key={"ussd." + application.id}
+          {((api instanceof ControlWorkspace && experience) ||
+            page === "integrations") && (
+            <ApplicationsActions
+              key={"connections." + application.id}
+              active={page === "integrations"}
+              environment={environment}
+              apiActions={
+                api instanceof ControlWorkspace && experience ? (
+                  <section className="api-studio-surface">
+                    <ApiIntegrations
+                      key={`api.setup.${application.id}:${documentEpoch}`}
+                      document={experience}
+                      editable={editable && !busy}
+                      onChange={updateExperience}
+                      onDirtyChange={setApiRequestDirty}
+                      onActivityChange={setApiActivity}
                       client={api.control}
                       appId={application.id}
-                      versions={controlVersions}
-                      publisher={publishable}
-                      editable={editable}
-                      native={identity.native_ussd_configured === true}
-                      onBound={(binding) =>
-                        appUpdated({
-                          ...application,
-                          short_code: binding.service_key ?? "",
-                        })
+                      environment={environment}
+                      active={page === "integrations"}
+                      onConnect={() => goPage("studio")}
+                      toolbarActions={
+                        <Button
+                          type="button"
+                          iconOnly
+                          icon={
+                            <RefreshCw
+                              size={15}
+                              className={dataLoading ? "spin" : ""}
+                            />
+                          }
+                          aria-label={ui("Refresh data")}
+                          disabled={!!busy || dataLoading}
+                          onClick={() =>
+                            action("refresh", () => refreshData(api))
+                          }
+                        />
                       }
                     />
-                  )}
-                  <CanonicalChannelsPanel
-                    client={api.control}
-                    appId={application.id}
-                    versions={controlVersions}
-                    publisher={publishable}
+                  </section>
+                ) : api instanceof ControlWorkspace ? null : (
+                  <IntegrationsEditor
+                    key={application.id}
+                    api={api || undefined}
+                    menu={menu}
+                    editable={editable && !busy}
+                    onChange={updateMenu}
+                    onJsonValidity={jsonValidity}
                   />
-                  {production &&
-                    identity.native_whatsapp_configured === true && (
-                      <NativeWhatsAppCandidate
-                        key={"whatsapp." + application.id}
+                )
+              }
+              status={
+                <>
+                  <div className="studio-toolbar">
+                    <div className="working-status">
+                      <span className={`dot ${dirty ? "amber" : "green"}`} />
+                      <strong lang={language}>
+                        {dirty ? t.local : t.synced}
+                      </strong>
+                      <span>
+                        {ui("base v")}
+                        {baseVersion}
+                      </span>
+                    </div>
+                    <Button
+                      className="secondary"
+                      onClick={() => goPage("studio")}
+                    >
+                      {ui("Review, save & publish in Menu Studio ")}
+                      <ArrowRight size={15} />
+                    </Button>
+                  </div>
+                  {!!issues.length && (
+                    <details className="validation-errors">
+                      <summary>
+                        {uiNumber(issues.length)}{" "}
+                        {ui(" configuration issue(s)")}
+                      </summary>
+                      <ul>
+                        {issues.map((issue) => (
+                          <li key={issue}>{ui(issue)}</li>
+                        ))}
+                      </ul>
+                    </details>
+                  )}
+                </>
+              }
+              channels={
+                api instanceof ControlWorkspace ? (
+                  environment === "sandbox" ? (
+                    (paymentSurfaceVisible) => (
+                      <>
+                        {page === "integrations" && (
+                          <>
+                            {experience && (
+                              <OperationTests
+                                key={"operations." + application.id}
+                                client={api.control}
+                                appId={application.id}
+                                document={experience}
+                                editable={editable && !busy}
+                              />
+                            )}
+                            <PhoneVerificationSettingsPanel
+                              key={"phone.verification." + application.id}
+                              client={api.control}
+                              appId={application.id}
+                              editable={publishable && !busy}
+                            />
+                            <Card as="section" className="card">
+                              <h2>{ui("Phone simulator")}</h2>
+                              <p>{ui(sandboxScope)}</p>
+                              <Button
+                                icon={<Smartphone />}
+                                disabled={!!busy}
+                                onClick={() => {
+                                  setPage("studio");
+                                  setSimulatorOpen(true);
+                                }}
+                              >
+                                {ui("Open phone simulator")}
+                              </Button>
+                            </Card>
+                          </>
+                        )}
+                        {experience && (
+                          <Payments
+                            client={api.control}
+                            onActivityChange={setPaymentActivity}
+                            appId={application.id}
+                            admin={identity?.role === "admin" && editable && !busy}
+                            active={paymentSurfaceVisible}
+                          />
+                        )}
+                      </>
+                    )
+                  ) : (
+                    <>
+                      {controlHistoryError && <MessageBar intent="error">
+                        {ui("Complete publication history is unavailable. Channel choices have been cleared.")}
+                        <Button disabled={controlHistoryLoading} onClick={() => void refreshControlHistory(api)}>
+                          {ui("Retry complete publication history")}
+                        </Button>
+                      </MessageBar>}
+                      {production &&
+                        (identity.native_whatsapp_configured === true ||
+                          identity.native_meta_whatsapp_configured === true ||
+                          identity.meta_onboarding_configured === true) && (
+                          <NativeWhatsAppCandidate
+                            key={"whatsapp." + application.id}
+                            client={api.control}
+                            appId={application.id}
+                            versions={controlVersions}
+                            historyAvailable={!controlHistoryLoading && !controlHistoryError}
+                            publisher={publishable}
+                            onDirtyChange={setCommerceSetupDirty}
+                            onActivityChange={setCommerceSetupActivity}
+                            tenant={identity.customer.id}
+                            actor={identity.actor_id}
+                            scopedProduction={
+                              identity.scoped_production_configured === true
+                            }
+                            metaOnboarding={
+                              identity.meta_onboarding_configured === true
+                            }
+                            providerKind={
+                              identity.native_meta_whatsapp_configured ===
+                                true ||
+                              identity.meta_onboarding_configured === true
+                                ? "meta_cloud"
+                                : "twilio"
+                            }
+                          />
+                        )}
+                      {(!production ||
+                        identity.native_ussd_configured === true) && (
+                        <CanonicalUssdPanel
+                          key={"ussd." + application.id}
+                          client={api.control}
+                          appId={application.id}
+                          versions={controlVersions}
+                          historyAvailable={!controlHistoryLoading && !controlHistoryError}
+                          publisher={publishable}
+                          editable={editable}
+                          native={identity.native_ussd_configured === true}
+                          tenant={identity.customer.id}
+                          scopedProduction={
+                            identity.scoped_production_configured === true
+                          }
+                          onBound={(binding) =>
+                            appUpdated({
+                              ...application,
+                              short_code: binding.service_key ?? "",
+                            })
+                          }
+                        />
+                      )}
+                      <CanonicalChannelsPanel
                         client={api.control}
                         appId={application.id}
                         versions={controlVersions}
                         publisher={publishable}
                       />
-                    )}
-                </>
-              ) : (
-                <IntegrationsEditor
-                  key={application.id}
-                  api={api || undefined}
-                  menu={menu}
-                  editable={editable && !busy}
-                  onChange={updateMenu}
-                  onJsonValidity={jsonValidity}
-                />
-              )}
-            </>
+                    </>
+                  )
+                ) : undefined
+              }
+            />
           )}
           {page === "delivery" && (
             <DeliveryOutbox

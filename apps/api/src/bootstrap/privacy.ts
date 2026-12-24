@@ -76,7 +76,7 @@ try {
   await verifyPrivacySchema(pool);
   const clock = () => Date.now() / 1000;
   const service = new PrivacyMaintenance(
-    new PostgresPrivacyRepository(pool, clock),
+    new PostgresPrivacyRepository(pool, clock, config.executionKey),
     policy,
     () => process.getuid?.() ?? -1,
     clock,

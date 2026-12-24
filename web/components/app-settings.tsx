@@ -165,7 +165,7 @@ export default function AppSettings({
               id={app.id}
               label={ui("App ID")}
               name={app.name}
-              also={[
+              references={[
                 {
                   id: app.customer_id,
                   label: ui("Customer ID"),
@@ -291,7 +291,7 @@ export default function AppSettings({
             id={app.id}
             label={ui("App ID")}
             name={app.name}
-            also={[
+            references={[
               {
                 id: app.customer_id,
                 label: ui("Customer ID"),

@@ -29,7 +29,7 @@ export default function WebsiteChatSettings({
 }: {
   client: ControlClient;
   appId: string;
-  versions: StudioVersion[];
+  versions: Pick<StudioVersion, "id" | "version">[];
   publisher: boolean;
   onStatus?: (status: ProductionStatus | null) => void;
 }) {
@@ -149,7 +149,9 @@ export default function WebsiteChatSettings({
       </p>
       {!publisher && (
         <p className="muted">
-          {t("Changing website connections requires this workspace’s developer account.")}
+          {t(
+            "Changing website connections requires this workspace’s developer account.",
+          )}
         </p>
       )}
       <Label htmlFor={"website-connection-" + appId}>

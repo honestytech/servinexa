@@ -1,4 +1,3 @@
-import { createDecipheriv, hkdfSync } from "node:crypto";
 import type { Pool } from "pg";
 import {
   applicationEnvironment,
@@ -14,6 +13,7 @@ import type {
   MetaSecretResolver,
 } from "../application/meta-whatsapp.js";
 import { providerSlots, requiredProviderSlots } from "./provider-onboarding.js";
+import { ProviderCredentialCipher } from "./provider-credential-cipher.js";
 
 export interface ProviderSecretScope {
   tenant: string;
@@ -24,21 +24,22 @@ export interface ProviderSecretScope {
 }
 
 export class PostgresProviderSecrets {
-  readonly #key: Buffer;
+  readonly #credentials: ProviderCredentialCipher;
   constructor(
     private readonly pool: Pool,
     key: Uint8Array,
     private readonly clock: () => number,
   ) {
-    if (key.length !== 32) throw new Error("Durable provider key required");
-    this.#key = Buffer.from(
-      hkdfSync("sha256", key, "", "servinexa.provider-credentials.v1", 32),
-    );
+    this.#credentials = new ProviderCredentialCipher(key);
   }
   async resolve(
     scope: ProviderSecretScope,
     slot: string,
-    expected: { provider: ChannelProvider; assets: Record<string, string> },
+    expected: {
+      provider: ChannelProvider;
+      assets: Record<string, string>;
+      requiredSlots?: readonly string[];
+    },
   ): Promise<string> {
     if (
       !/^[A-Za-z0-9_-]{1,64}$(?![\s\S])/.test(scope.tenant) ||
@@ -49,7 +50,12 @@ export class PostgresProviderSecrets {
       !Number.isSafeInteger(scope.revision) ||
       scope.revision < 1 ||
       !Object.hasOwn(providerSlots, expected.provider) ||
-      !providerSlots[expected.provider].includes(slot)
+      !providerSlots[expected.provider].includes(slot) ||
+      (expected.requiredSlots !== undefined &&
+        (!expected.requiredSlots.includes(slot) ||
+          expected.requiredSlots.some(
+            (name) => !providerSlots[expected.provider].includes(name),
+          )))
     )
       throw new ControlRejected(403, "PROVIDER_RUNTIME_SCOPE_DENIED");
     const row = (
@@ -81,43 +87,13 @@ export class PostgresProviderSecrets {
       canonicalJson(document.assets) !== canonicalJson(expected.assets) ||
       !document.provider_approved ||
       document.expires_at <= this.clock() ||
-      !requiredProviderSlots(document).every((name) =>
-        document.credential_slots.includes(name),
+      !(expected.requiredSlots ?? requiredProviderSlots(document)).every(
+        (name) => document.credential_slots.includes(name),
       )
     )
       throw new ControlRejected(403, "PROVIDER_RUNTIME_SCOPE_DENIED");
     try {
-      const sealed = row.ciphertext;
-      if (
-        !Buffer.isBuffer(sealed) ||
-        sealed.length < 36 ||
-        sealed.length > 4124
-      )
-        throw new Error("Invalid provider credential");
-      const cipher = createDecipheriv(
-        "aes-256-gcm",
-        this.#key,
-        sealed.subarray(0, 12),
-      );
-      cipher.setAAD(
-        Buffer.from(
-          JSON.stringify([
-            "providers.v1",
-            scope.environment,
-            scope.tenant,
-            scope.application,
-            scope.connection,
-            slot,
-          ]),
-        ),
-      );
-      cipher.setAuthTag(sealed.subarray(-16));
-      return new TextDecoder("utf-8", { fatal: true }).decode(
-        Buffer.concat([
-          cipher.update(sealed.subarray(12, -16)),
-          cipher.final(),
-        ]),
-      );
+      return this.#credentials.open({ ...scope, slot }, row.ciphertext);
     } catch {
       throw new ControlRejected(503, "PROVIDER_CREDENTIAL_UNAVAILABLE");
     }

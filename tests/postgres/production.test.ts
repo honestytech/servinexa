@@ -1,5 +1,6 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { installManagedConnectionReads } from "../control/managed-connection-schema.js";
 import { Pool } from "pg";
 import {
   afterAll,
@@ -24,6 +25,7 @@ import {
   type StudioVersion,
   type ApplicationPromotion,
   type CommercialProfileChange,
+  type ProviderConnection,
 } from "@servinexa/contracts";
 import { controlSystem } from "../control/support.js";
 import { CONTROL_TOKENS } from "../control/fixture-data.js";
@@ -52,17 +54,40 @@ import {
 import type { NativeUssdConfiguration } from "../../apps/api/src/config/native-ussd.js";
 import twilio from "twilio";
 import { createNativeWhatsApp } from "../../apps/api/src/infrastructure/native-whatsapp.js";
+import { NativeChannelRuntime } from "../../apps/api/src/infrastructure/native-channel-runtime.js";
 import {
   PostgresNativeWhatsAppStore,
   provisionNativeWhatsAppSchema,
   verifyNativeWhatsAppSchema,
 } from "../../apps/api/src/infrastructure/native-whatsapp-store.js";
 import type { NativeWhatsAppConfiguration } from "../../apps/api/src/config/native-whatsapp.js";
-import { CanonicalChannels } from "../../apps/api/src/application/channels.js";
+import { CanonicalChannels, type ChannelSession } from "../../apps/api/src/application/channels.js";
 import { BillingService } from "../../apps/api/src/application/billing.js";
 import { PostgresBillingRepository } from "../../apps/api/src/infrastructure/billing-repository.js";
 import { managedConversationMeter } from "../../apps/api/src/infrastructure/runtime-meter.js";
 import { fixtureUrl } from "./support.js";
+import { createMetaWorkflowRuntime } from "../../apps/api/src/infrastructure/meta-workflow-runtime.js";
+import { MetaWorkflowWorker } from "../../apps/api/src/infrastructure/meta-workflow-worker.js";
+import {
+  provisionMetaWorkflowSchema,
+  verifyMetaWorkflowSchema,
+} from "../../apps/api/src/infrastructure/meta-workflow-schema.js";
+import {
+  PostgresMetaWebhookIngress,
+  provisionMetaWebhookSchema,
+} from "../../apps/api/src/infrastructure/meta-webhook-ingress.js";
+import type { MetaWorkflowConfiguration } from "../../apps/api/src/config/meta-workflow.js";
+import type { MetaWebhookIngressConfiguration } from "../../apps/api/src/config/meta-webhook.js";
+import type { ProductionConfig } from "../../apps/api/src/config/production.js";
+import { provisionDeploymentSchema } from "../../apps/api/src/bootstrap/schema.js";
+import { provisionProviderSchema } from "../../apps/api/src/bootstrap/provider-schema.js";
+import { grantFor } from "../../apps/api/src/application/production.js";
+import { ProviderCredentialCipher } from "../../apps/api/src/infrastructure/provider-credential-cipher.js";
+import {
+  PostgresMetaNumberTransfers, provisionMetaNumberTransferSchema, type MetaNumberTransferManifest,
+} from "../../apps/api/src/infrastructure/meta-number-transfer.js";
+import { createOwnedRetentionCluster, type OwnedRetentionCluster } from "./owned-retention-cluster.js";
+import { metaWebhookBody, metaWebhookFixture, metaWebhookSignature } from "../fixtures/meta-webhook.js";
 
 describe("scoped production Web Chat on owned PostgreSQL", () => {
   let fixture: Awaited<ReturnType<typeof controlSystem>>,
@@ -628,7 +653,7 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
       await enhanced.app.close();
     }
   });
-  it("authenticates customer-owned and managed native gateways with tenant-scoped routing and real HTTPS replay safety", async () => {
+  it("authenticates generic native gateways with scoped routing, non-retaining private input and real HTTPS replay safety", async () => {
     const server = await httpsFixture(true);
     const http = httpSystem(fixture.schema, server.origin, "POST", "bearer", {
       fixtureCertificate: server.certificate!,
@@ -640,9 +665,28 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
       const definition = parseExperience(
         http.bundles["service-request"]!.experience,
       );
+      definition.variables.description!.sensitivity = "sensitive";
       definition.name = "Owned native HTTPS request";
       definition.messages.submit = "Confirm owned HTTPS request.";
       definition.messages.done = "Owned HTTPS reference.";
+        for (const capability of http.capabilities) {
+          if (capability.execution.kind !== "http")
+            throw new Error("Expected HTTP fixture capability");
+          const execution = capability.execution;
+          capability.execution = {
+            kind: "generic_operation",
+            operation_id: capability.id,
+            operation_version: "1.0",
+          };
+          const binding = http.integrations.find(
+            (item) => item.capability_id === capability.id,
+          )!;
+          binding.transport = {
+            method: execution.method,
+            path: execution.path,
+          };
+          binding.capability_digest = digest(capability);
+        }
       const currentVersion = await fixture.control.workspace(
         seedActor,
         appId,
@@ -731,12 +775,21 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
             version_id: version.id,
             fingerprint: digest({ binding: carrierBinding, version }),
             approval_ref: "synthetic-native-approval",
+            verified_phone_format: "international_digits",
             approved_at: now - 1,
             expires_at: now + 500,
             service_key: "779",
             provider_connection_id: connection,
             provider_revision: 2,
-            integrations: http.integrations,
+            integrations: http.integrations.map((binding) =>
+              binding.capability_id !== "demo.submit" ? binding : {
+                ...binding,
+                sensitive_inputs: ["description"],
+                context_headers: {
+                  "x-owned-verified-phone": "verified_phone" as const,
+                  "x-owned-confirmation": "confirmation" as const,
+                },
+              }),
             grants: [
               {
                 capability_id: "demo.submit",
@@ -827,6 +880,23 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
       };
       const app = make();
       await nativeReady();
+      const unapprovedPhoneFormat = structuredClone(configuration);
+      delete unapprovedPhoneFormat.connections[0]!.verified_phone_format;
+      expect(() => make(unapprovedPhoneFormat)).toThrow(
+        "NATIVE_USSD_PHONE_FORMAT_NOT_APPROVED",
+      );
+      await fixture.pool.query(`
+        CREATE TABLE owned_ussd_private_checkpoints(document text NOT NULL);
+        CREATE FUNCTION owned_capture_ussd_private_checkpoint() RETURNS trigger
+        LANGUAGE plpgsql AS $$
+        BEGIN
+          INSERT INTO owned_ussd_private_checkpoints VALUES(NEW.document);
+          RETURN NEW;
+        END $$;
+        CREATE TRIGGER owned_capture_ussd_private_checkpoint
+        AFTER INSERT OR UPDATE ON connect_ussd_sessions
+        FOR EACH ROW EXECUTE FUNCTION owned_capture_ussd_private_checkpoint();
+      `);
       expect(
         (
           await app.inject({
@@ -869,6 +939,8 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
           headers: {
             authorization: "Bearer " + auth,
             "content-type": "application/xml",
+            "x-rent-tenant-subject": "+12025550199",
+            "x-rent-tenant-confirmation": "confirmed",
           },
           payload: xml({
             ...fields,
@@ -896,11 +968,66 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
       ).toContain("Unknown USSD short code");
       expect((await send(app, 0, "")).body).toContain("category");
       expect((await send(app, 1, "synthetic")).statusCode).toBe(200);
-      expect((await send(app, 2, "Owned request")).body).toContain("Confirm");
+      const review = await send(app, 2, "Owned request");
+      expect(review.body).toContain("Confirm");
+      expect(review.body).not.toContain("Owned request");
       expect(server.requests).toHaveLength(0);
       const result = await send(app, 3, "1");
       expect(result.body).toContain("http-reference-001");
       expect(server.requests).toHaveLength(1);
+      expect(server.requests[0]!.headers["x-owned-verified-phone"]).toBe(
+        "+" + fields.MOBILE_NUMBER,
+      );
+      expect(server.requests[0]!.headers["x-owned-confirmation"]).toBe("confirmed");
+      const checkpoints = (
+        await fixture.pool.query<{ document: string }>(
+          "SELECT document FROM owned_ussd_private_checkpoints",
+        )
+      ).rows.map((row) => row.document);
+      expect(checkpoints.length).toBeGreaterThan(3);
+      expect(checkpoints.some((value) =>
+        JSON.parse(value).prepared?.private_input === true,
+      )).toBe(true);
+      expect(checkpoints.some((value) => value.includes("Owned request"))).toBe(false);
+      const inspection = await nativeService.inspect(
+        admin, appId, JSON.parse(checkpoints[0]!).id,
+      );
+      expect(inspection).toMatchObject({ inspection: "protected_session" });
+      expect(inspection.view).toBeUndefined();
+      expect(JSON.stringify(inspection)).not.toContain("Owned request");
+      const failedSession = { SESSION_ID: "owned-private-save-failure" };
+      expect((await send(app, 0, "", secret, failedSession)).body).toContain("category");
+      expect((await send(app, 1, "synthetic", secret, failedSession)).statusCode).toBe(200);
+      await fixture.pool.query(`
+        CREATE FUNCTION owned_fail_private_confirmation_checkpoint() RETURNS trigger
+        LANGUAGE plpgsql AS $$
+        BEGIN
+          IF (NEW.document::jsonb->>'last_sequence')::int = 2 THEN
+            RAISE EXCEPTION 'Owned private checkpoint failure';
+          END IF;
+          RETURN NEW;
+        END $$;
+        CREATE TRIGGER owned_fail_private_confirmation_checkpoint
+        BEFORE INSERT OR UPDATE ON connect_ussd_sessions
+        FOR EACH ROW EXECUTE FUNCTION owned_fail_private_confirmation_checkpoint();
+      `);
+      const failedInput = "Owned ephemeral invitation";
+      expect((await send(app, 2, failedInput, secret, failedSession)).statusCode).toBe(503);
+      await fixture.pool.query(`
+        DROP TRIGGER owned_fail_private_confirmation_checkpoint ON connect_ussd_sessions;
+        DROP FUNCTION owned_fail_private_confirmation_checkpoint();
+      `);
+      const recovered = await send(app, 2, failedInput, secret, failedSession);
+      expect(recovered.body).toContain("<fault>");
+      expect(recovered.body).toContain("<int>409</int>");
+      expect(recovered.body).not.toContain("Confirm owned HTTPS request");
+      expect(server.requests).toHaveLength(1);
+      const failedCheckpoints = await fixture.pool.query<{ document: string }>(
+        "SELECT document FROM owned_ussd_private_checkpoints",
+      );
+      expect(failedCheckpoints.rows.some((row) =>
+        row.document.includes(failedInput),
+      )).toBe(false);
       expect((await send(make(), 3, "1")).body).toBe(result.body);
       expect(server.requests).toHaveLength(1);
       expect((await send(app, 3, "2")).body).toContain(
@@ -1240,7 +1367,710 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
       await server.close();
     }
   });
-  it("runs provider-authenticated Twilio WhatsApp only after exact approval and confirmation, with durable replay and revocation fences", async () => {
+  it("runs the published Studio flow from the signed Meta inbox, with exact approval, confirmation, encrypted replies and no uncertain redispatch", async () => {
+    const server = await httpsFixture(true);
+    const http = httpSystem(fixture.schema, server.origin, "POST", "bearer", {
+      fixtureCertificate: server.certificate!,
+    });
+    const savedSecret = process.env.CONNECTOR_META_OWNED_TEST;
+    let metaNow = now + 0.125;
+    const clock = () => metaNow;
+    try {
+      vi.stubEnv("NODE_ENV", "test");
+      vi.stubEnv("CONNECTOR_META_OWNED_TEST", HTTPS_SECRET);
+      const admin = await system.control.options.identity.verify(tokens.admin);
+      const definition = parseExperience(
+        http.bundles["service-request"]!.experience,
+      );
+      definition.messages.meta_entry = "Choose an owned service.";
+      definition.nodes.meta_entry = {
+        type: "menu",
+        message: "meta_entry",
+        choices: [
+          {
+            id: "request_authored_id",
+            label: "Start request",
+            target: definition.entry,
+          },
+          {
+            id: "invalid_input",
+            label: "Alternative request",
+            target: definition.entry,
+          },
+          {
+            id: "invalid_input_0",
+            label: "Other request",
+            target: definition.entry,
+          },
+        ],
+      };
+      definition.entry = "meta_entry";
+      const draft = await fixture.control.saveDraft(seedActor, appId, {
+        definition: canonicalJson(definition),
+        capabilities: canonicalJson(http.capabilities),
+        title: "Owned Meta workflow",
+        canvas: { positions: {}, names: {} },
+        base_version: await fixture.control.workspace(
+          seedActor,
+          appId,
+          (workspace) => workspace.app.version,
+        ),
+      });
+      const version = await fixture.control.publish(
+        seedActor,
+        appId,
+        draft.id,
+        draft.revision,
+      );
+      if (
+        !(
+          await fixture.pool.query(
+            "SELECT to_regclass('servinexa_provider_connections') present",
+          )
+        ).rows[0].present
+      )
+        await fixture.pool.query(
+          readFileSync(
+            "apps/api/migrations/providers/0001_onboarding.sql",
+            "utf8",
+          ),
+        );
+      await provisionMetaWebhookSchema(
+        fixture.pool,
+        executionKey,
+        "meta-webhook-ingress-additive-v1",
+      );
+      await provisionMetaWorkflowSchema(
+        fixture.pool,
+        executionKey,
+        "meta-studio-workflow-additive-v1",
+      );
+      await verifyMetaWorkflowSchema(fixture.pool, executionKey);
+      const provider = new ProviderOnboarding(
+        fixture.pool,
+        executionKey,
+        clock,
+        async () => {},
+        () => false,
+      );
+      const connection = randomBytes(16).toString("hex");
+      const assets = {
+        app_id: "100000001",
+        waba_id: "200000001",
+        phone_number_id: "300000001",
+        graph_version: "v27.0" as const,
+      };
+      await provider.save(admin, appId, connection, {
+        revision: 0,
+        name: "Owned Meta",
+        provider: "meta_cloud",
+        assets,
+        provider_reference: "owned-meta-test",
+        provider_approved: true,
+        expires_at: now + 1000,
+      });
+      await provider.credential(
+        admin,
+        appId,
+        connection,
+        1,
+        "access_token",
+        "owned-meta-token-not-a-real-credential",
+      );
+      const channelsFor = (
+        runtime: ReturnType<typeof createMetaWorkflowRuntime>,
+      ) =>
+        new CanonicalChannels({
+          control: system.control,
+          store: new PostgresChannelStore(fixture.pool, "production"),
+          clock,
+          identify: (purpose, value) =>
+            createHash("sha256")
+              .update(purpose + "\0" + value)
+              .digest("hex")
+              .slice(0, 32),
+          isCredential: runtime.isCredential,
+          accounts: new Map(),
+          provider: {
+            localOnly: true,
+            send: async () => {
+              throw new Error("No manual send");
+            },
+          },
+          production: {
+            service: system.production,
+            nativeWhatsApp: runtime.port,
+            runtime: new ProductionRuntime(
+              new PostgresInvocationJournal(fixture.pool),
+              executionKey,
+              clock,
+            ),
+          },
+        });
+      const empty = createMetaWorkflowRuntime({
+        pool: fixture.pool,
+        control: system.control,
+        production: system.production,
+        configuration: { schema_version: 1, connections: [] },
+        key: executionKey,
+        clock,
+      });
+      const candidate = await channelsFor(empty).bind(admin, appId, {
+        channel: "whatsapp",
+        account_id: connection,
+        version_id: version.id,
+        name: "Owned Meta candidate",
+      });
+      const eligibility = {
+        country: "CD",
+        sector: "service",
+        channel: "whatsapp" as const,
+        provider: "meta_cloud" as const,
+        runtime_placement: "managed_gcp" as const,
+        processing_region: "owned-region",
+      };
+      const approval = {
+        status: "approved",
+        approval_ref: "owned-meta-test",
+        approved_at: now - 60,
+        expires_at: now + 500,
+      };
+      const marketCatalog = commercialPolicyConfiguration({
+        schema_version: 2,
+        assignments: [
+          {
+            tenant_id: "default",
+            application_id: appId,
+            environment: "production",
+            profile_id: "owned-meta",
+          },
+        ],
+        profiles: [
+          {
+            ...approval,
+            id: "owned-meta",
+            defaults: {
+              seller: null,
+              buyer_jurisdiction: "CD",
+              currency: "CDF",
+              minor_unit_exponent: 2,
+              fx: null,
+              tax: null,
+              payment_terms: "Owned fixture",
+              eligibility: [eligibility],
+              retention_profile_ref: "owned-retention",
+            },
+            invoice: null,
+            commercial: {
+              ...approval,
+              version: "owned-meta-v1",
+              markets: [{ ...approval, ...eligibility }],
+              qualifications: [],
+            },
+          },
+        ],
+      }).marketCatalog!;
+      const configuration: MetaWorkflowConfiguration = {
+        schema_version: 1,
+        connections: [
+          {
+            ...assets,
+            graph_addresses: ["157.240.1.1"],
+            locale: "en",
+            market_id: "owned-meta",
+            eligibility,
+            tenant_id: "default",
+            application_id: appId,
+            binding_id: candidate.id,
+            version_id: version.id,
+            fingerprint: digest({ binding: candidate, version }),
+            approval_ref: "owned-meta-workflow",
+            commerce: {
+              catalog_id: "123456789",
+              accept_order_requests: true,
+              presentations: { meta_entry: { type: "catalog" } },
+            },
+            approved_at: now - 1,
+            expires_at: now + 500,
+            provider_connection_id: connection,
+            provider_revision: 2,
+            integrations: http.integrations,
+            grants: [
+              {
+                capability_id: "demo.submit",
+                version: "1.0",
+                permission: "request.submit",
+                risks: ["R1"],
+              },
+            ],
+            secrets: ["fixture.lookup", "fixture.submit"].map((revision) => ({
+              revision,
+              reference: "CONNECTOR_FIXTURE_HTTP",
+              environment: "CONNECTOR_META_OWNED_TEST",
+            })),
+          },
+        ],
+      };
+      const ingressConfig: MetaWebhookIngressConfiguration = {
+        purpose: "meta-webhook-ingress",
+        appSlot: "owned-meta",
+        appId: assets.app_id,
+        appSecret: "a".repeat(32),
+        verifyToken: "b".repeat(64),
+        accounts: [
+          {
+            tenantId: "default",
+            applicationId: appId,
+            connectionId: connection,
+            revision: 2,
+            wabaId: assets.waba_id,
+            phoneNumberId: assets.phone_number_id,
+          },
+        ],
+      };
+      const ingress = new PostgresMetaWebhookIngress(
+        fixture.pool,
+        ingressConfig,
+        executionKey,
+        clock,
+        (client, source) => worker.enqueue(client, source),
+      );
+      const replies: string[] = [];
+      const catalogReplies: string[] = [];
+      let unknown = false;
+      let reject = false;
+      let throttle = false;
+      const make = () => {
+        const runtime = createMetaWorkflowRuntime({
+          pool: fixture.pool,
+          control: system.control,
+          production: system.production,
+          configuration,
+          key: executionKey,
+          clock,
+          marketCatalog,
+          fixtureCertificate: server.certificate!,
+        });
+        const channels = channelsFor(runtime);
+        const worker = new MetaWorkflowWorker({
+          pool: fixture.pool,
+          key: executionKey,
+          clock,
+          ingress: ingressConfig,
+          runtime,
+          channels,
+          production: system.production,
+          verifyCatalog: async () => {},
+          sender: async (_item, payload, token) => {
+            expect(token).toBe("owned-meta-token-not-a-real-credential");
+            expect(payload.messaging_account_id).toBe(assets.waba_id);
+            if (payload.recipient) expect(payload.to).toBeUndefined();
+            if (payload.type === "interactive") {
+              const interactive = payload.interactive as {type: string;body:{text:string}};
+              expect(interactive.type).toBe("catalog_message");
+              catalogReplies.push(interactive.body.text);
+              replies.push(interactive.body.text);
+            } else replies.push((payload.text as { body: string }).body);
+            return unknown
+              ? { kind: "unknown" }
+              : reject
+                ? { kind: "rejected" }
+                : throttle
+                  ? { kind: "rejected", retry_after: 5 }
+                  : {
+                      kind: "accepted",
+                      provider_id: "wamid.owned." + replies.length,
+                    };
+          },
+        });
+        return { runtime, worker, channels };
+      };
+      let { runtime, worker } = make();
+      let message = 0;
+      let lastBody: Buffer;
+      const receive = async (
+        text: string,
+        from: string | null = "243000000081",
+        bsuid?: string,
+        timestamp?: number,
+      ) => {
+        metaNow++;
+        lastBody = Buffer.from(
+          JSON.stringify({
+            object: "whatsapp_business_account",
+            entry: [
+              {
+                id: assets.waba_id,
+                changes: [
+                  {
+                    field: "messages",
+                    value: {
+                      messaging_product: "whatsapp",
+                      metadata: { phone_number_id: assets.phone_number_id },
+                      messages: [
+                        {
+                          id: "wamid.owned.inbound." + message++,
+                          ...(from ? { from } : {}),
+                          ...(bsuid ? { from_user_id: bsuid } : {}),
+                          timestamp: String(timestamp ?? Math.floor(metaNow)),
+                          type: "text",
+                          text: { body: text },
+                        },
+                      ],
+                    },
+                  },
+                ],
+              },
+            ],
+          }),
+        );
+        await ingress.receive(
+          "sha256=" +
+            createHmac("sha256", ingressConfig.appSecret)
+              .update(lastBody)
+              .digest("hex"),
+          lastBody,
+        );
+      };
+      await receive("hello");
+      await worker.runOnce();
+      expect(replies).toHaveLength(0);
+      expect(
+        (
+          await activate({
+            grants: [{ binding_id: candidate.id, version_id: version.id }],
+          })
+        ).statusCode,
+      ).toBe(200);
+      metaNow += 31;
+      await runtime.ready();
+      await worker.runOnce();
+      expect(replies.at(-1)).toContain("1. Start request");
+      expect(catalogReplies).toEqual([replies.at(-1)]);
+      await ingress.receive(
+        "sha256=" +
+          createHmac("sha256", ingressConfig.appSecret)
+            .update(lastBody!)
+            .digest("hex"),
+        lastBody!,
+      );
+      await worker.runOnce();
+      expect(replies).toHaveLength(1);
+      ({ runtime, worker } = make());
+      expect(runtime.isCredential(HTTPS_SECRET)).toBe(true);
+      await receive("999");
+      await worker.runOnce();
+      expect(replies.at(-1)).toContain("Invalid input.");
+      await receive("unrecognized selection");
+      await worker.runOnce();
+      expect(replies.at(-1)).toContain("Invalid input.");
+      const beforeStale = replies.length;
+      await receive("1", "243000000081", undefined, Math.floor(metaNow) - 5);
+      await worker.runOnce();
+      expect(replies).toHaveLength(beforeStale);
+      await receive("1");
+      await worker.runOnce();
+      expect(replies.at(-1)).toContain("category");
+      const beforeSecret = replies.length;
+      await receive(HTTPS_SECRET);
+      await worker.runOnce();
+      expect(replies).toHaveLength(beforeSecret);
+      ({ runtime, worker } = make());
+      await receive("owned-meta-token-not-a-real-credential");
+      await worker.runOnce();
+      expect(replies).toHaveLength(beforeSecret);
+      expect(
+        (
+          await fixture.pool.query(
+            "SELECT count(*)::int count FROM connect_channel_sessions WHERE document LIKE $1",
+            ["%" + HTTPS_SECRET + "%"],
+          )
+        ).rows[0].count,
+      ).toBe(0);
+      expect(
+        (
+          await fixture.pool.query(
+            "SELECT count(*)::int count FROM connect_channel_sessions WHERE document LIKE '%owned-meta-token-not-a-real-credential%'",
+          )
+        ).rows[0].count,
+      ).toBe(0);
+      expect(
+        (
+          await fixture.pool.query(
+            "SELECT count(*)::int count FROM servinexa_meta_workflow_queue WHERE state='quarantined' AND code IN ('CHANNEL_EVENT_ORDER','INVALID_CHANNEL_INPUT')",
+          )
+        ).rows[0].count,
+      ).toBe(3);
+      await receive("synthetic");
+      await worker.runOnce();
+      await receive("Owned Meta request");
+      await worker.runOnce();
+      expect(replies.at(-1)).toContain("CONFIRM ");
+      expect(server.requests).toHaveLength(0);
+      const stale = replies.at(-1)!.match(/CONFIRM [a-f0-9]{24}/)![0];
+      await receive("1");
+      await worker.runOnce();
+      await receive(stale);
+      await worker.runOnce();
+      expect(server.requests).toHaveLength(0);
+      await receive(replies.at(-1)!.match(/CONFIRM [a-f0-9]{24}/)![0]);
+      await worker.runOnce();
+      expect(server.requests).toHaveLength(1);
+      expect(replies.at(-1)).toContain("http-reference-001");
+      await receive("hello", null, "US.13491208655302741918");
+      await worker.runOnce();
+      expect(replies.at(-1)).toContain("1. Start request");
+      ({ worker } = make());
+      await worker.runOnce();
+      expect(server.requests).toHaveLength(1);
+      await receive("hello", "243000000092");
+      await worker.runOnce();
+      const beforeLocale = replies.length;
+      configuration.connections[0]!.locale = "fr";
+      await receive("1", "243000000092");
+      await make().worker.runOnce();
+      expect(replies).toHaveLength(beforeLocale + 1);
+      expect(replies.at(-1)).toContain("1. Start request");
+      expect(
+        (
+          await fixture.pool.query(
+            "SELECT count(*)::int count FROM connect_channel_sessions WHERE document::jsonb->>'locale'='fr'",
+          )
+        ).rows[0].count,
+      ).toBe(1);
+      configuration.connections[0]!.locale = "en";
+      reject = true;
+      await receive("hello", "243000000082");
+      await worker.runOnce();
+      reject = false;
+      await receive("hello", "243000000082");
+      await receive("RESTART", "243000000082");
+      await worker.runOnce();
+      const beforeRestart = replies.length;
+      await worker.runOnce();
+      expect(replies).toHaveLength(beforeRestart + 1);
+      expect(replies.at(-1)).toContain("1. Start request");
+      const recovering = make();
+      vi.spyOn(
+        recovering.channels,
+        "publishedNativeTurn",
+      ).mockRejectedValueOnce(new Error("Owned pre-execution interruption"));
+      await receive("hello", "243000000087");
+      await recovering.worker.runOnce();
+      const leaseUntil = metaNow + 120;
+      await fixture.pool.query(
+        "UPDATE servinexa_meta_workflow_events SET lease_until=$1 WHERE connection_id=$2 AND response IS NULL",
+        [leaseUntil, connection],
+      );
+      configuration.connections[0]!.locale = "fr";
+      metaNow += 31;
+      await make().worker.runOnce();
+      expect(
+        (
+          await fixture.pool.query(
+            "SELECT count(*)::int count FROM servinexa_meta_workflow_queue WHERE state='pending' AND code='NATIVE_WHATSAPP_BUSY' AND due_at=$1",
+            [leaseUntil],
+          )
+        ).rows[0].count,
+      ).toBe(1);
+      metaNow = leaseUntil + 1;
+      await make().worker.runOnce();
+      expect(
+        (
+          await fixture.pool.query(
+            `SELECT count(*)::int count FROM servinexa_meta_workflow_events e
+            JOIN servinexa_meta_workflow_queue q ON q.connection_id=e.connection_id AND q.event_key=e.message_id
+            WHERE e.abandoned=true AND q.code='NATIVE_WHATSAPP_REPLAY_CONFLICT'`,
+          )
+        ).rows[0].count,
+      ).toBe(1);
+      configuration.connections[0]!.locale = "en";
+      await receive("hello", "243000000087");
+      await recovering.worker.runOnce();
+      expect(replies.at(-1)).toContain("1. Start request");
+      await receive("hello", "243000000088");
+      await recovering.worker.runOnce();
+      vi.spyOn(
+        recovering.channels,
+        "publishedNativeTurn",
+      ).mockRejectedValueOnce(new Error("Owned interrupted prepared turn"));
+      await receive("1", "243000000088");
+      await recovering.worker.runOnce();
+      await fixture.pool.query(
+        `UPDATE connect_channel_sessions SET document=jsonb_set(document::jsonb,'{prepared}','{}'::jsonb)::text
+        WHERE id IN (SELECT session_id FROM servinexa_meta_workflow_peers WHERE pending_message IS NOT NULL)`,
+      );
+      configuration.connections[0]!.locale = "fr";
+      metaNow += 31;
+      await make().worker.runOnce();
+      configuration.connections[0]!.locale = "en";
+      const beforeRecovery = replies.length;
+      await receive("START", "243000000088");
+      await receive("hello", "243000000089");
+      await recovering.worker.runOnce();
+      expect(replies).toHaveLength(beforeRecovery + 1);
+      expect(
+        (
+          await fixture.pool.query(
+            "SELECT count(*)::int count FROM servinexa_meta_workflow_queue WHERE state='blocked' AND code='NATIVE_WHATSAPP_RECOVERY_REQUIRED'",
+          )
+        ).rows[0].count,
+      ).toBe(2);
+      const completed = make();
+      const turn = completed.channels.publishedNativeTurn.bind(
+        completed.channels,
+      );
+      vi.spyOn(
+        completed.channels,
+        "publishedNativeTurn",
+      ).mockImplementationOnce(async (...args) => {
+        await turn(...args);
+        throw new Error("Owned interruption after canonical turn commit");
+      });
+      await receive("hello", "243000000090");
+      await completed.worker.runOnce();
+      configuration.connections[0]!.locale = "fr";
+      metaNow += 31;
+      await make().worker.runOnce();
+      configuration.connections[0]!.locale = "en";
+      const beforeCommittedRecovery = replies.length;
+      await receive("START", "243000000090");
+      await completed.worker.runOnce();
+      expect(replies).toHaveLength(beforeCommittedRecovery);
+      expect(
+        (
+          await fixture.pool.query(
+            "SELECT count(*)::int count FROM servinexa_meta_workflow_queue WHERE state='blocked' AND code='NATIVE_WHATSAPP_RECOVERY_REQUIRED'",
+          )
+        ).rows[0].count,
+      ).toBe(4);
+      throttle = true;
+      await receive("hello", "243000000083");
+      await worker.runOnce();
+      const throttledCount = replies.length;
+      await worker.runOnce();
+      expect(replies).toHaveLength(throttledCount);
+      configuration.connections[0]!.approved_at--;
+      configuration.connections[0]!.expires_at++;
+      configuration.connections[0]!.approval_ref = "owned-meta-renewal";
+      throttle = false;
+      metaNow += 6;
+      ({ worker } = make());
+      await worker.runOnce();
+      expect(replies).toHaveLength(throttledCount + 1);
+      expect(
+        (
+          await fixture.pool.query(
+            "SELECT count(*)::int count FROM servinexa_meta_workflow_outbox WHERE connection_id=$1 AND attempts=2 AND state='accepted'",
+            [connection],
+          )
+        ).rows[0].count,
+      ).toBe(1);
+      unknown = true;
+      await receive("new conversation");
+      await worker.runOnce();
+      const count = replies.length;
+      ({ worker } = make());
+      await worker.runOnce();
+      for (let index = 0; index < 25; index++) await receive("1");
+      unknown = false;
+      await receive("hello", "243000000085");
+      await worker.runOnce();
+      expect(replies).toHaveLength(count + 1);
+      expect(replies.at(-1)).toContain("1. Start request");
+      expect(
+        (
+          await fixture.pool.query(
+            "SELECT count(*)::int count FROM servinexa_meta_workflow_outbox WHERE connection_id=$1 AND state='unknown'",
+            [connection],
+          )
+        ).rows[0].count,
+      ).toBe(1);
+      expect(
+        (
+          await fixture.pool.query(
+            "SELECT count(*)::int count FROM servinexa_meta_workflow_outbox WHERE payload LIKE '%Owned Meta request%'",
+          )
+        ).rows[0].count,
+      ).toBe(0);
+      await fixture.pool.query(`CREATE TABLE servinexa_provider_metadata(
+        singleton boolean PRIMARY KEY CHECK(singleton),digest text NOT NULL,key_digest text NOT NULL)`);
+      await fixture.pool.query(
+        "INSERT INTO servinexa_provider_metadata VALUES(true,$1,$2)",
+        [
+          createHash("sha256")
+            .update(
+              readFileSync(
+                "apps/api/migrations/providers/0001_onboarding.sql",
+                "utf8",
+              ),
+            )
+            .digest("hex"),
+          createHash("sha256")
+            .update("providers.v1\0")
+            .update(executionKey)
+            .digest("hex"),
+        ],
+      );
+      const boot = createProductionPlatform(fixture.pool, {
+        ...config,
+        metaWebhookIngress: ingressConfig,
+        metaWorkflow: {
+          schema_version: 1,
+          connections: configuration.connections.map((item) => ({
+            ...item,
+            approved_at: now - 120,
+            expires_at: now - 60,
+          })),
+        },
+      });
+      try {
+        await boot.app.ready();
+        expect(
+          (await boot.app.inject("/control/api/auth/config")).json()
+            .native_meta_whatsapp_configured,
+        ).toBe(true);
+      } finally {
+        await boot.app.close();
+      }
+      throttle = true;
+      await receive("hello", "243000000086");
+      await worker.runOnce();
+      const beforeExpiry = replies.length;
+      metaNow += 86401;
+      await worker.runOnce();
+      expect(replies).toHaveLength(beforeExpiry);
+      expect(
+        (
+          await fixture.pool.query(
+            "SELECT count(*)::int count FROM servinexa_meta_workflow_outbox WHERE connection_id=$1 AND state='queued'",
+            [connection],
+          )
+        ).rows[0].count,
+      ).toBe(0);
+      metaNow = now + 600;
+      await expect(runtime.ready()).rejects.toMatchObject({
+        code: "META_WORKFLOW_APPROVAL_EXPIRED",
+      });
+      await worker.runOnce();
+      expect(replies).toHaveLength(beforeExpiry);
+      await expect(
+        verifyMetaWorkflowSchema(fixture.pool, randomBytes(32)),
+      ).rejects.toMatchObject({ code: "META_WORKFLOW_SCHEMA_NOT_APPROVED" });
+    } finally {
+      if (savedSecret === undefined)
+        delete process.env.CONNECTOR_META_OWNED_TEST;
+      else process.env.CONNECTOR_META_OWNED_TEST = savedSecret;
+      vi.stubEnv("NODE_ENV", "production");
+      await server.close();
+    }
+  });
+  it.each(["ordinary", "protected restart", "protected unknown", "protected claimed", "protected lost claim"] as const)(
+    "runs provider-authenticated Twilio WhatsApp only after exact approval and confirmation, with durable replay and revocation fences (%s)",
+    async (recovery) => {
+    const protectedInputs = recovery !== "ordinary";
+    const unresolved = recovery === "protected unknown" || recovery === "protected claimed";
+    const invocationStatus = recovery === "protected claimed" ? "claimed" : "unknown";
     const server = await httpsFixture(true);
     const http = httpSystem(fixture.schema, server.origin, "POST", "bearer", {
       fixtureCertificate: server.certificate!,
@@ -1255,6 +2085,7 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
     });
     let nativeNow = now + 0.125;
     const nativeClock = () => nativeNow;
+    let restoreFault = () => {};
     try {
       const admin = await system.control.options.identity.verify(tokens.admin);
       // Isolate this ledger from later commercial scenarios, retaining the actual publication.
@@ -1289,7 +2120,7 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
         currency: "CDF",
         minor_unit_exponent: 2,
         subscription_minor: "20",
-        included_usage_quantity: "2",
+        included_usage_quantity: protectedInputs ? "3" : "2",
         usage_unit_minor: "1",
         usage_metric: "conversation",
         overage_enabled: false,
@@ -1315,6 +2146,7 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
       const definition = parseExperience(
         http.bundles["service-request"]!.experience,
       );
+      if (protectedInputs) definition.variables.description!.sensitivity = "sensitive";
       definition.name = "Owned WhatsApp HTTPS request";
       definition.messages.submit = "Confirm owned WhatsApp HTTPS request.";
       definition.messages.done = "Owned WhatsApp HTTPS reference.";
@@ -1533,7 +2365,15 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
             whatsapp_number: "+243000000080",
             webhook_url: webhook,
             locale: "en",
-            integrations: http.integrations,
+            integrations: http.integrations.map((binding) =>
+              binding.capability_id !== "demo.submit" ? binding : {
+                ...binding,
+                ...(protectedInputs ? { sensitive_inputs: ["description"] } : {}),
+                context_headers: {
+                  "x-owned-verified-phone": "verified_phone" as const,
+                  "x-owned-confirmation": "confirmation" as const,
+                },
+              }),
             grants: [
               {
                 capability_id: "demo.submit",
@@ -1575,7 +2415,7 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
         await native.ready();
         return app;
       };
-      const app = await make();
+      let app = await make();
       const send = (
         target: Awaited<ReturnType<typeof createApp>>,
         number: number,
@@ -1600,6 +2440,8 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
             "x-twilio-signature": badSignature
               ? "invalid"
               : twilio.getExpectedTwilioSignature(secret, webhook, fields),
+            "x-rent-tenant-subject": "+12025550199",
+            "x-rent-tenant-confirmation": "confirmed",
           },
           payload: new URLSearchParams(fields).toString(),
         });
@@ -1609,7 +2451,8 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
       expect(
         (
           await fixture.pool.query(
-            "SELECT count(*) count FROM native_whatsapp_events",
+            "SELECT count(*) count FROM native_whatsapp_events WHERE connection_id=$1",
+            [connection],
           )
         ).rows[0].count,
       ).toBe("0");
@@ -1640,6 +2483,116 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
       expect((await send(app, 0, "start")).body).toContain("1. Submit request");
       expect((await send(app, 1, "1")).body).toContain("category");
       expect((await send(app, 2, "synthetic")).statusCode).toBe(200);
+      if (protectedInputs) {
+        let failedSessionId: string;
+        if (recovery === "protected lost claim") {
+          const originalClaim = PostgresNativeWhatsAppStore.prototype.claim;
+          let interrupt = true;
+          const turn = vi.spyOn(CanonicalChannels.prototype, "publishedNativeTurn");
+          const fault = vi.spyOn(PostgresNativeWhatsAppStore.prototype, "claim").mockImplementation(async function (this: PostgresNativeWhatsAppStore, input) {
+            const result = await originalClaim.call(this, input);
+            if (interrupt && input.message === "SM" + (100).toString(16).padStart(32, "0")) {
+              interrupt = false;
+              throw new Error("Owned process loss after transport claim commit");
+            }
+            return result;
+          });
+          restoreFault = () => { fault.mockRestore(); turn.mockRestore(); };
+          expect((await send(app, 100, "Owned private failure invitation")).statusCode).toBe(503);
+          const before = (await fixture.pool.query(
+            `SELECT p.session_id,s.document FROM native_whatsapp_peers p
+             JOIN connect_channel_sessions s ON s.id=p.session_id
+             WHERE p.connection_id=$1 AND p.pending_message=$2`,
+            [connection, "SM" + (100).toString(16).padStart(32, "0")],
+          )).rows[0];
+          failedSessionId = before.session_id;
+          expect(JSON.parse(before.document).prepared).toBeUndefined();
+          app = await make();
+          const busy = await send(app, 100, "Owned private failure invitation");
+          expect(busy.statusCode).toBe(409);
+          expect(busy.body).toContain("NATIVE_WHATSAPP_BUSY");
+          nativeNow += 121;
+          const retired = await send(app, 100, "Owned private failure invitation");
+          expect(retired.statusCode).toBe(409);
+          expect(retired.body).toContain("TRANSIENT_INPUT_UNAVAILABLE");
+          expect(turn).not.toHaveBeenCalled();
+          expect(server.requests).toHaveLength(0);
+        } else {
+        let captured: ChannelSession | undefined;
+        const original = NativeChannelRuntime.prototype.forIdentity;
+        let interrupt = true;
+        const fault = vi.spyOn(NativeChannelRuntime.prototype, "forIdentity").mockImplementation(function (this: NativeChannelRuntime, identity) {
+          const runtime = original.call(this, identity);
+          return {
+            ...runtime,
+            run: async (...args: Parameters<NativeChannelRuntime["run"]>) => {
+              if (!interrupt || args[2] !== "input") return runtime.run(...args);
+              interrupt = false;
+              captured = JSON.parse((await fixture.pool.query(
+                "SELECT document FROM connect_channel_sessions WHERE id=$1", [args[1].id],
+              )).rows[0].document) as ChannelSession;
+              if (unresolved) {
+                await runtime.run(...args);
+                const changed = await fixture.pool.query(
+                  `UPDATE runtime_invocations SET status=$3,attempts=1,dispatch_started_at=$2
+                   WHERE conversation_id=$1 RETURNING id`,
+                  ["native.whatsapp." + args[1].id, nativeNow, invocationStatus],
+                );
+                expect(changed.rowCount).toBe(1);
+              }
+              throw new Error("Owned interruption after private prepared save");
+            },
+          };
+        });
+        restoreFault = () => fault.mockRestore();
+        const failed = await send(app, 100, "Owned private failure invitation");
+        expect(failed.statusCode, failed.body).toBe(503);
+        expect(captured?.prepared?.private_input).toBe(true);
+        expect(JSON.stringify(captured)).not.toContain("Owned private failure invitation");
+        const failedSession = captured!;
+        const retained = JSON.parse((await fixture.pool.query(
+          "SELECT document FROM connect_channel_sessions WHERE id=$1", [failedSession.id],
+        )).rows[0].document);
+        if (unresolved) {
+          expect(retained.native_input_recovery).toBe("required");
+          expect(retained.prepared).toEqual(failedSession.prepared);
+          const before = (await fixture.pool.query(
+            "SELECT * FROM runtime_invocations WHERE conversation_id=$1",
+            ["native.whatsapp." + failedSession.simulation.id],
+          )).rows;
+          expect(before).toHaveLength(1);
+          expect(before[0]).toMatchObject({ status: invocationStatus, attempts: 1 });
+          for (const number of [100, 101]) {
+            const blocked = await send(app, number, number === 100 ? "Owned private failure invitation" : "start");
+            expect(blocked.statusCode).toBe(409);
+            expect(blocked.body).toContain("NATIVE_WHATSAPP_RECOVERY_REQUIRED");
+          }
+          expect((await fixture.pool.query(
+            "SELECT * FROM runtime_invocations WHERE conversation_id=$1",
+            ["native.whatsapp." + failedSession.simulation.id],
+          )).rows).toEqual(before);
+          expect((await fixture.pool.query(
+            "SELECT 1 FROM native_whatsapp_events WHERE connection_id=$1 AND message_id=$2",
+            [connection, "SM" + (101).toString(16).padStart(32, "0")],
+          )).rowCount).toBe(0);
+          expect(server.requests).toHaveLength(0);
+          return;
+        }
+        expect(retained.native_input_recovery).toBe("restart");
+        expect(retained.prepared).toBeUndefined();
+        failedSessionId = failedSession.id;
+        }
+        const restarted = await send(app, 101, "start");
+        expect(restarted.statusCode).toBe(200);
+        expect(restarted.body).toContain("1. Submit request");
+        expect((await fixture.pool.query(
+          `SELECT session_id FROM native_whatsapp_peers WHERE connection_id=$1
+           AND peer_hash=$2`,
+          [connection, createHmac("sha256", executionKey).update(connection + ":whatsapp:+243000000081").digest("hex")],
+        )).rows[0].session_id).not.toBe(failedSessionId);
+        expect((await send(app, 102, "1")).body).toContain("category");
+        expect((await send(app, 103, "synthetic")).body).toContain("Describe");
+      }
       const challenge = await send(app, 3, "Owned WhatsApp request");
       expect(challenge.body).toContain("CONFIRM ");
       expect(server.requests).toHaveLength(0);
@@ -1667,8 +2620,18 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
       expect(result.statusCode).toBe(200);
       expect(result.body).toContain("http-reference-001");
       expect(server.requests).toHaveLength(1);
+      expect(server.requests[0]!.headers["x-owned-verified-phone"]).toBe(
+        "+243000000081",
+      );
+      expect(server.requests[0]!.headers["x-owned-confirmation"]).toBe("confirmed");
       expect(await billing.list(operator, "default", "usage")).toMatchObject({
         items: [
+          ...(protectedInputs ? [{
+            data: {
+              quantity: "1",
+              source: { channel: "whatsapp", binding_id: candidate.id },
+            },
+          }] : []),
           {
             data: {
               quantity: "1",
@@ -1689,13 +2652,13 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
       ).toBe(429);
       expect(
         (await billing.list(operator, "default", "usage")).items,
-      ).toHaveLength(2);
+      ).toHaveLength(protectedInputs ? 3 : 2);
       expect((await send(await make(), 6, confirmation)).body).toBe(
         result.body,
       );
       expect(
         (await billing.list(operator, "default", "usage")).items,
-      ).toHaveLength(2);
+      ).toHaveLength(protectedInputs ? 3 : 2);
       expect(server.requests).toHaveLength(1);
       expect((await send(app, 6, "different")).statusCode).toBe(409);
       nativeNow = now + 501;
@@ -1713,6 +2676,7 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
       expect((await send(app, 6, confirmation)).statusCode).toBe(403);
       expect(server.requests).toHaveLength(1);
     } finally {
+      restoreFault();
       vi.stubEnv("NODE_ENV", "production");
       vi.stubEnv("CONNECTOR_WHATSAPP_OWNED_TEST", previousSecret);
       await Promise.all(apps.map((app) => app.close()));
@@ -1737,6 +2701,7 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
         "apps/api/migrations/0003_omnichannel.sql",
       ])
         await pool.query(readFileSync(migration, "utf8"));
+      await installManagedConnectionReads(pool);
       await pool.query(
         "CREATE TABLE native_whatsapp_schema(singleton boolean PRIMARY KEY,digest text)",
       );
@@ -4093,5 +5058,123 @@ describe("scoped production Web Chat on owned PostgreSQL", () => {
       );
     }
     expect(work).not.toHaveBeenCalled();
+  });
+});
+
+describe("production startup with retained Meta number transfers", () => {
+  let cluster: OwnedRetentionCluster, pool: Pool;
+  const key = randomBytes(32), deployment = "servinexa-demo-transfer-boot";
+  const now = Math.floor(Date.now() / 1000), id = () => randomBytes(16).toString("hex");
+  let original: MetaWebhookIngressConfiguration, prepared: MetaWebhookIngressConfiguration, replay: Buffer;
+  const configuration = (enabled = true, ingress = prepared): ProductionConfig => ({
+    deployment, executionKey: key, whatsappKey: key,
+    database: {host: "database", port: 5432, database: "servinexa_demo", user: "servinexa_demo", password: "owned-unused-password"},
+    google: {
+      clientId: "owned-transfer.apps.googleusercontent.com", clientSecret: "owned-unused-google-secret",
+      redirects: {customer: "https://owned.example.test/studio", operator: "https://owned.example.test/admin"},
+      operatorDomains: ["honestytech.cd"], operatorSubjects: ["owned-operator"], sessionSeconds: 300,
+    },
+    metaWebhookIngress: ingress, ...(enabled ? {metaNumberTransfers: true} : {}),
+  });
+  const history = async () => {
+    const snapshot: Record<string, unknown> = {};
+    for (const table of ["servinexa_meta_webhook_accounts", "servinexa_meta_webhook_routes",
+      "servinexa_meta_webhook_inbox", "servinexa_meta_webhook_budgets", "servinexa_meta_number_transfers",
+      "servinexa_meta_workflow_queue", "servinexa_meta_workflow_outbox", "servinexa_provider_connections"])
+      snapshot[table] = (await pool.query(`SELECT * FROM ${table} ORDER BY 1,2`)).rows;
+    return snapshot;
+  };
+  beforeAll(async () => {
+    cluster = await createOwnedRetentionCluster();
+    pool = new Pool({connectionString: cluster.schemaDatabaseUrl, max: 4, connectionTimeoutMillis: 3000});
+    await provisionDeploymentSchema(pool, deployment, "a".repeat(64));
+    await provisionProviderSchema(pool, key);
+    await provisionMetaWebhookSchema(pool, key, "meta-webhook-ingress-additive-v1");
+    await provisionMetaWorkflowSchema(pool, key, "meta-studio-workflow-additive-v1");
+    await provisionMetaNumberTransferSchema(pool, key, "meta-number-transfer-additive-v1");
+    original = metaWebhookFixture();
+    const source = {...original.accounts[0]!, tenantId: "default"};
+    const destination = {...source, applicationId: id(), connectionId: id()};
+    original.accounts = [source];
+    prepared = {...original, accounts: [destination]};
+    const cipher = new ProviderCredentialCipher(key), providers: ProviderConnection[] = [];
+    for (const account of [source, destination]) {
+      const application: StudioApplication = {
+        id: account.applicationId, tenant_id: account.tenantId, status: "active", environment: "production",
+        name: "Owned startup transfer", description: "", version: 1, created_at: now,
+      };
+      await pool.query("INSERT INTO studio_applications VALUES($1,$2,$3)",
+        [account.applicationId, account.tenantId, canonicalJson(application)]);
+      const provider: ProviderConnection = {
+        id: account.connectionId, application_id: account.applicationId, provider: "meta_cloud",
+        environment: "production", revision: 1, name: "Owned startup provider",
+        provider_reference: "owned-reviewed-provider", provider_approved: true, execution_enabled: false,
+        expires_at: now + 3600, changed_at: now, changed_by: "owned-developer", credential_slots: ["access_token"],
+        assets: {app_id: original.appId, waba_id: account.wabaId, phone_number_id: account.phoneNumberId, graph_version: "v27.0"},
+      };
+      providers.push(provider);
+      await pool.query("INSERT INTO servinexa_provider_connections VALUES($1,$2,$3,$4)",
+        [account.tenantId, account.applicationId, account.connectionId, provider]);
+      await pool.query("INSERT INTO servinexa_provider_credentials VALUES($1,$2,$3,'access_token',$4)", [
+        account.tenantId, account.applicationId, account.connectionId, cipher.seal({
+          tenant: account.tenantId, application: account.applicationId, connection: account.connectionId,
+          environment: "production", slot: "access_token",
+        }, "owned-startup-token-not-a-provider-credential"),
+      ]);
+    }
+    const version: StudioVersion = {
+      id: id(), draft_id: id(), version: 1, fingerprint: "a".repeat(64), published_by: "owned-developer",
+      published_at: now, capabilities: "[]", canvas: {positions: {}, names: {}},
+      definition: canonicalJson({...contextExperience, entry: "end", variables: {}, capability_refs: {},
+        messages: {end: "Owned startup fixture."}, nodes: {end: {type: "end", message: "end"}}}),
+    };
+    const binding: ChannelBinding = {
+      id: id(), name: "Owned destination", channel: "whatsapp", enabled: true, execution_mode: "production",
+      account_mode: "business_owned", account_id: destination.connectionId, version_id: version.id,
+    };
+    await pool.query("INSERT INTO studio_drafts VALUES($1,$2,'{}')", [version.draft_id, destination.applicationId]);
+    await pool.query("INSERT INTO studio_versions VALUES($1,$2,$3,1,$4)",
+      [version.id, destination.applicationId, canonicalJson(version), version.draft_id]);
+    await pool.query("INSERT INTO connect_bindings(id,application_id,document,tenant_id,version_id) VALUES($1,$2,$3,$4,$5)",
+      [binding.id, destination.applicationId, canonicalJson(binding), destination.tenantId, version.id]);
+    replay = metaWebhookBody([source], {id: "wamid.owned-production-transfer-replay"});
+    await new PostgresMetaWebhookIngress(pool, original, key, () => now).receive(metaWebhookSignature(original, replay), replay);
+    const manifest: MetaNumberTransferManifest = {
+      schema_version: 1, purpose: "meta-number-transfer", deployment, appSlot: original.appSlot, appId: original.appId,
+      source, destination, sourceProviderDigest: digest(providers[0]), destinationProviderDigest: digest(providers[1]),
+      destinationBinding: {bindingId: binding.id, versionId: version.id,
+        fingerprint: grantFor({tenant_id: destination.tenantId, application_id: destination.applicationId, binding, version}).fingerprint},
+      approval: {reference: "owned-explicit-startup-transfer", approvedAt: now - 60, expiresAt: now + 600},
+      minimumHeadroom: {events: 1, bytes: 1},
+    };
+    await new PostgresMetaNumberTransfers(pool, key, () => now).transfer(manifest, {
+      destinationIngress: prepared, sourceIngress: original,
+    });
+  });
+  afterAll(async () => { await pool?.end(); cluster?.close(); });
+  it("rejects app.ready when retained transfer enforcement is disabled", async () => {
+    const boot = createProductionPlatform(pool, configuration(false));
+    try { await expect(boot.app.ready()).rejects.toMatchObject({code: "META_NUMBER_TRANSFERS_REQUIRED"}); }
+    finally { await boot.app.close(); }
+  });
+  it("rejects app.ready when the configured static source omits the retained destination mapping", async () => {
+    const boot = createProductionPlatform(pool, configuration(true, original));
+    try { await expect(boot.app.ready()).rejects.toMatchObject({code: "META_NUMBER_TRANSFER_CONFIGURATION_CONFLICT"}); }
+    finally { await boot.app.close(); }
+  });
+  it("boots with the exact destination and ACKs a source-scope replay without copying or executing history", async () => {
+    const before = await history(), boot = createProductionPlatform(pool, configuration());
+    try {
+      await boot.app.ready();
+      const response = await boot.app.inject({
+        method: "POST", url: "/api/v1/webhooks/meta/whatsapp/" + prepared.appSlot,
+        headers: {"content-type": "application/json", "x-hub-signature-256": metaWebhookSignature(prepared, replay)},
+        payload: replay,
+      });
+      expect(response.statusCode).toBe(200);
+      expect(await history()).toEqual(before);
+      expect((await pool.query("SELECT 1 FROM servinexa_meta_webhook_inbox WHERE connection_id=$1",
+        [prepared.accounts[0]!.connectionId])).rows).toEqual([]);
+    } finally { await boot.app.close(); }
   });
 });

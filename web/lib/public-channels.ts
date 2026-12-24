@@ -18,10 +18,10 @@ export const rolloutChannels = [
   {
     id: "whatsapp",
     name: "WhatsApp",
-    status: "Production qualification pending",
-    provider: "Meta or a WhatsApp Business provider",
+    status: "Connection planning",
+    provider: "Meta Cloud API",
     description:
-      "The planned connection requires a business account, an approved sender and a qualified messaging adapter. It is not yet available in managed Production.",
+      "Prepare your WhatsApp Business connection through Meta Cloud API. Connection setup and Production availability are confirmed during onboarding with Servinexa.",
   },
   {
     id: "messenger",

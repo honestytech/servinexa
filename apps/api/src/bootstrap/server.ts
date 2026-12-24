@@ -16,6 +16,10 @@ import { verifyRuntimeIndexSchema } from "./runtime-index-schema.js";
 import { verifyCommercialOnboardingSchema } from "../infrastructure/commercial-onboarding-schema.js";
 import { verifySandboxHttpSchema } from "./sandbox-http-schema.js";
 import { verifyProviderSchema } from "./provider-schema.js";
+import { verifyMetaWebhookSchema } from "../infrastructure/meta-webhook-ingress.js";
+import { verifyConfiguredMetaWorkflowSchemas } from "../infrastructure/meta-workflow-schema.js";
+import { verifyProductionActivationSchemas } from "./production-activation-schema.js";
+import { verifyPaymentSchema } from "../infrastructure/payment-schema.js";
 
 async function main() {
   const selected =
@@ -65,8 +69,19 @@ async function main() {
       await verifyCommercialOnboardingSchema(pool);
     if (selected.mode === "production" && selected.config.sandboxHttp)
       await verifySandboxHttpSchema(pool, selected.config.sandboxHttp.key);
-    if (selected.mode === "production" && selected.config.providerOnboarding)
+    if (
+      selected.mode === "production" &&
+      (selected.config.providerOnboarding || selected.config.metaWebhookIngress)
+    )
       await verifyProviderSchema(pool, selected.config.executionKey);
+    if (selected.mode === "production" && selected.config.metaWebhookIngress)
+      await verifyMetaWebhookSchema(pool, selected.config.executionKey);
+    if (selected.mode === "production" && selected.config.metaWorkflow)
+      await verifyConfiguredMetaWorkflowSchemas(pool, selected.config.executionKey, selected.config.metaWorkflow.connections);
+    if (selected.mode === "production" && selected.config.makuta)
+      await verifyPaymentSchema(pool, selected.config.executionKey);
+    if (selected.mode === "production")
+      await verifyProductionActivationSchemas(pool, selected.config);
     app =
       selected.mode === "production"
         ? createProductionPlatform(pool, selected.config).app
@@ -113,15 +128,31 @@ async function main() {
           await verifySandboxHttpSchema(pool, selected.config.sandboxHttp.key);
         if (
           selected.mode === "production" &&
-          selected.config.providerOnboarding
+          (selected.config.providerOnboarding ||
+            selected.config.metaWebhookIngress)
         )
           await verifyProviderSchema(pool, selected.config.executionKey);
+        if (
+          selected.mode === "production" &&
+          selected.config.metaWebhookIngress
+        )
+          await verifyMetaWebhookSchema(pool, selected.config.executionKey);
+        if (selected.mode === "production" && selected.config.metaWorkflow)
+          await verifyConfiguredMetaWorkflowSchemas(pool, selected.config.executionKey, selected.config.metaWorkflow.connections);
+        if (selected.mode === "production" && selected.config.makuta)
+          await verifyPaymentSchema(pool, selected.config.executionKey);
+        if (selected.mode === "production")
+          await verifyProductionActivationSchemas(pool, selected.config);
         return {
           status: "ok",
           mode: selected.mode,
           production_enabled: selected.mode === "production",
           ...(selected.mode === "production"
-            ? { production_scope: "web_chat_capability_free" }
+            ? {
+                production_scope: selected.config.managedMeta || selected.config.metaWorkflow?.connections.length
+                  ? "native_meta_whatsapp"
+                  : "web_chat_capability_free",
+              }
             : {}),
           ...(selected.mode === "production" && selected.config.websiteChat
             ? { website_chat_enabled: true }

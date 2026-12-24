@@ -1,4 +1,6 @@
 import { createHmac } from "node:crypto";
+import { createPayments } from "./payments.js";
+import { verifyPaymentSchema } from "../infrastructure/payment-schema.js";
 import {
   WhatsAppReview,
   ConfirmedReview,
@@ -18,7 +20,10 @@ import { verifyWhatsAppReviewSchema } from "./whatsapp-review-schema.js";
 import { whatsAppReviewTarget } from "../config/whatsapp-review.js";
 import { DEFAULT_SANDBOX_LIMITS } from "@servinexa/contracts";
 import type { Pool } from "pg";
-import { createApp } from "../app.js";
+import { createApp, type LocalPlatformOptions } from "../app.js";
+import type { InvocationJournal } from "../application/journal.js";
+import { createConfiguredHttpOperations } from "./configured-http-operations.js";
+import { deferredManagedHttpOperations } from "./managed-http-operations.js";
 import { ControlPlane, ControlRejected } from "../application/control-plane.js";
 import { AuthorPreviewRuntime } from "../infrastructure/studio-runtime.js";
 import {
@@ -82,8 +87,31 @@ import { HybridWebChatBroker } from "../infrastructure/hybrid-web-chat.js";
 import { verifyHybridWebChatSchema } from "./hybrid-web-chat-schema.js";
 import { verifyHybridUsageSchema } from "./hybrid-usage-schema.js";
 import { customerExperienceTemplates } from "../application/experience-templates.js";
+import {
+  PostgresMetaWebhookIngress,
+  verifyMetaWebhookSchema,
+} from "../infrastructure/meta-webhook-ingress.js";
+import { createMetaWorkflowRuntime } from "../infrastructure/meta-workflow-runtime.js";
+import { MetaWorkflowWorker } from "../infrastructure/meta-workflow-worker.js";
+import { MetaCommerce } from "../infrastructure/meta-commerce.js";
+import { createScopedActivation } from "./scoped-activation.js";
+import { verifyProductionActivationSchemas } from "./production-activation-schema.js";
+import {
+  PostgresMetaNumberTransfers,
+  assertMetaNumberTransfersDisabled,
+  verifyMetaNumberTransferSchema,
+} from "../infrastructure/meta-number-transfer.js";
 
-export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
+export interface ProductionExtensions {
+  operations?: (context: {
+    control: ControlPlane; journal: InvocationJournal; key: Uint8Array; clock: () => number;
+  }) => Pick<LocalPlatformOptions, "operationRuns" | "operationAdmission">;
+}
+export function createProductionPlatform(pool: Pool, config: ProductionConfig, extensions: ProductionExtensions = {}) {
+  if (config.metaNumberTransfers && !config.metaWebhookIngress)
+    throw new Error("Meta number transfers require durable shared ingress");
+  if (config.httpOperations && extensions.operations)
+    throw new Error("Choose one protected operations configuration");
   if (
     config.whatsAppReview &&
     (config.google.operatorDomains.length !== 1 ||
@@ -102,6 +130,9 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
     throw new Error("Independent Sandbox-only key required");
   const clock = epochClock,
     newId = randomIdentifier;
+  const metaNumberTransferStore = config.metaNumberTransfers
+    ? new PostgresMetaNumberTransfers(pool, config.executionKey, clock)
+    : undefined;
   const authStore = new PostgresGoogleAuthStore(pool);
   const googleIdentity = new GoogleControlIdentity(
     config.google,
@@ -176,14 +207,22 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
   const requirements = {
     default: ["business_registration", "representative_authorization"],
   };
-  const production = new ProductionService(
-    new PostgresProductionRepository(
+  const productionRepository = new PostgresProductionRepository(
       pool,
       clock,
       newId,
       !!config.documents,
       (actor, client) => identity.revalidate(actor, client),
-    ),
+      !!config.scopedActivation,
+    );
+  const activation = createScopedActivation({
+    pool, config, legacy: productionRepository, clock,
+    ...(metaNumberTransferStore ? {numberTransfers: metaNumberTransferStore} : {}),
+    revalidate: (actor, client) => identity.revalidate(actor, client),
+    isCredential: (value) => identity.isCredential(value),
+  });
+  const production = new ProductionService(
+    productionRepository,
     clock,
     requirements,
     (actor, record) =>
@@ -194,6 +233,7 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
       ? (tenant, scoped) => billing!.assertEntitled(tenant, scoped)
       : undefined,
     (value) => identity.isCredential(value),
+    activation?.admission,
   );
   const documents = config.documents
     ? new PostgresPrivateDocuments(
@@ -271,6 +311,20 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
           : {}),
       })
     : undefined;
+  const metaWorkflow = config.metaWorkflow
+    ? createMetaWorkflowRuntime({
+        pool,
+        control,
+        production,
+        configuration: config.metaWorkflow,
+        key: config.executionKey,
+        clock,
+        ...(activation?.managed ? {managed: activation.managed} : {}),
+        ...(config.commercialPolicies?.marketCatalog
+          ? { marketCatalog: config.commercialPolicies.marketCatalog }
+          : {}),
+      })
+    : undefined;
   const channels = new CanonicalChannels({
     control,
     ...(sandboxHttp ? { sandboxHttp: sandboxHttp.channel } : {}),
@@ -291,7 +345,9 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
         .digest("hex")
         .slice(0, 32),
     isCredential: (value) =>
-      identity.isCredential(value) || !!nativeWhatsApp?.isCredential(value),
+      identity.isCredential(value) ||
+      !!nativeWhatsApp?.isCredential(value) ||
+      !!metaWorkflow?.isCredential(value),
     accounts: new Map(),
     provider: {
       localOnly: true,
@@ -301,7 +357,9 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
     },
     production: {
       service: production,
-      ...(nativeWhatsApp ? { nativeWhatsApp: nativeWhatsApp.port } : {}),
+      ...(metaWorkflow || nativeWhatsApp
+        ? { nativeWhatsApp: (metaWorkflow ?? nativeWhatsApp)!.port }
+        : {}),
       sandboxRuntime: new ChannelSandboxRuntime(
         new PostgresInvocationJournal(pool),
         config.executionKey,
@@ -314,6 +372,19 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
       ),
     },
   });
+  const metaWorker = metaWorkflow
+    ? new MetaWorkflowWorker({
+        pool,
+        key: config.executionKey,
+        clock,
+        ingress: config.metaWebhookIngress!,
+        runtime: metaWorkflow,
+        channels,
+        ...(meter ? { meter } : {}),
+        production,
+        ...(activation?.managed ? {managed: activation.managed} : {}),
+      })
+    : undefined;
   const websiteStore = new PostgresWebsiteChatStore(
     pool,
     config.executionKey,
@@ -376,7 +447,77 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
         clock,
       })
     : undefined;
+  const payments = config.makuta
+    ? createPayments(pool, config.makuta, config.executionKey, clock, (actor, client) => identity.revalidate(actor, client))
+    : undefined;
+  const operationContext = { control, journal: new PostgresInvocationJournal(pool), key: config.executionKey, clock };
+  const managedOperations = config.httpOperations?.managed_revisions?.length
+    ? deferredManagedHttpOperations({ ...operationContext, configuration: config.httpOperations })
+    : undefined;
+  const operations = extensions.operations?.(operationContext) ??
+    (managedOperations ? {operationRuns: managedOperations.operationRuns} :
+    (config.httpOperations ? { operationRuns: createConfiguredHttpOperations({
+      ...operationContext, configuration: config.httpOperations,
+    }) } : undefined));
   const app = createApp(control, {
+    ...operations,
+    ...(payments ? { payments: payments.service } : {}),
+    ...(payments?.callbacks ? { paymentCallbacks: payments.callbacks } : {}),
+    ...(config.metaWorkflow || activation?.managed || activation?.onboarding ? {
+      metaCommerce: new MetaCommerce(pool, config.metaWorkflow ?? {schema_version:1,connections:[]}, config.executionKey,
+        (actor, client) => identity.revalidate(actor, client), clock,
+        async (tenant, application, connection, after, validate) => {
+          const scope = {tenantId: tenant, applicationId: application, connectionId: connection};
+          const item = await activation?.managed?.connection(scope) ??
+            (!await activation?.managed?.hasBinding(scope) ? config.metaWorkflow?.connections.find((item) =>
+              item.tenant_id === tenant && item.application_id === application && item.provider_connection_id === connection) : undefined);
+          if (!item || !metaWorkflow) throw new ControlRejected(403, "META_COMMERCE_DISABLED");
+          return metaWorkflow.catalog(item, after, validate);
+        }, {run: async ([tenant,application,connection],work,validate) => {
+          const item=config.metaWorkflow?.connections.find((candidate)=>
+            candidate.tenant_id===tenant && candidate.application_id===application && candidate.provider_connection_id===connection);
+          if(!item || !metaWorkflow)throw new ControlRejected(403,"COMMERCE_CHECKOUT_DISABLED");
+          return metaWorkflow.commerceOperation(item,work,validate);
+        }}, {run: async ([tenant,application,connection],work,validate)=>{
+          const item=config.metaWorkflow?.connections.find(candidate=>candidate.tenant_id===tenant &&
+            candidate.application_id===application && candidate.provider_connection_id===connection);
+          if(!item || !metaWorkflow)throw new ControlRejected(403,"META_STOCK_DISABLED");
+          return metaWorkflow.inventoryOperation(item,work,validate);
+        }}, {run: async ([tenant,application,connection],work,validate)=>{
+          const item=config.metaWorkflow?.connections.find(candidate=>candidate.tenant_id===tenant &&
+            candidate.application_id===application && candidate.provider_connection_id===connection);
+          if(!item || !metaWorkflow)throw new ControlRejected(403,"META_SETTINGS_DISABLED");
+          return metaWorkflow.settingsOperation(item,work,validate);
+        }}, activation?.managed ? {registry: activation.managed,
+          ...(activation.commerceBindings ? {bindings: activation.commerceBindings} : {})} : undefined),
+    } : {}),
+    ...(activation ? {scopedProduction: activation.grants, productionMarket: activation.markets} : {}),
+    ...(activation?.onboarding ? {
+      metaOnboarding: {origin: config.metaOnboarding!.studioOrigin, service: activation.onboarding},
+    } : {}),
+    ...(config.metaWorkflow ? { metaWorkflow: config.metaWorkflow } : {}),
+    ...(config.metaWebhookVerification
+      ? { metaWebhookVerification: config.metaWebhookVerification }
+      : {}),
+    ...(config.metaWebhookIngress
+      ? {
+          metaWebhookIngress: new PostgresMetaWebhookIngress(
+            pool,
+            config.metaWebhookIngress,
+            config.executionKey,
+            clock,
+            metaWorker
+              ? (client, source) => metaWorker.enqueue(client, source)
+              : undefined,
+            activation?.managed,
+            metaWorker
+              ? (client, source, payload) =>
+                  metaWorker.protectIngress(client, source, payload)
+              : undefined,
+            metaNumberTransferStore,
+          ),
+        }
+      : {}),
     ...(config.metaReview && config.whatsAppReview
       ? {
           metaReview: (() => {
@@ -509,6 +650,33 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
       : {}),
     ...(commercialOnboarding ? { commercialOnboarding } : {}),
   });
+  app.addHook("onReady", () => verifyProductionActivationSchemas(pool, config));
+  if (activation) app.addHook("onReady", activation.qualifyCommerce);
+  if (managedOperations) app.addHook("onReady", managedOperations.initialize);
+  if (payments) {
+    let timer: ReturnType<typeof setInterval> | undefined;
+    let cycle: Promise<unknown> | undefined;
+    app.addHook("onReady", async () => {
+      await verifyPaymentSchema(pool, config.executionKey);
+      await payments.verifyReceipts?.();
+      timer = setInterval(() => {
+        if (cycle) return;
+        cycle = payments.worker
+          .runOnce()
+          .catch(() =>
+            console.error("Payment worker failed; durable work retained"),
+          )
+          .finally(() => {
+            cycle = undefined;
+          });
+      }, 2000);
+      timer.unref();
+    });
+    app.addHook("onClose", async () => {
+      if (timer) clearInterval(timer);
+      await cycle;
+    });
+  }
   if (config.sandboxHttp)
     app.addHook("onReady", () =>
       verifySandboxHttpSchema(pool, config.sandboxHttp!.key),
@@ -517,7 +685,24 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
     app.addHook("onReady", () => verifyWhatsAppReviewSchema(pool));
   if (config.metaReview)
     app.addHook("onReady", () => verifyMetaReviewSchema(pool));
-  if (config.providerOnboarding || nativeUssd || nativeWhatsApp)
+  if (config.metaWebhookIngress)
+    app.addHook("onReady", () =>
+      verifyMetaWebhookSchema(pool, config.executionKey),
+    );
+  app.addHook("onReady", async () => {
+    if (metaNumberTransferStore) {
+      await verifyMetaNumberTransferSchema(pool, config.executionKey);
+      await metaNumberTransferStore.verifyConfiguration(config.metaWebhookIngress!);
+    } else {
+      await assertMetaNumberTransfersDisabled(pool);
+    }
+  });
+  if (
+    config.providerOnboarding ||
+    nativeUssd ||
+    nativeWhatsApp ||
+    config.metaWebhookIngress
+  )
     app.addHook("onReady", () =>
       verifyProviderSchema(pool, config.executionKey),
     );
@@ -539,6 +724,32 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
     app.addHook("onReady", () => verifyCommercialOnboardingSchema(pool));
   if (nativeUssd) app.addHook("onReady", () => nativeUssd.ready());
   if (nativeWhatsApp) app.addHook("onReady", () => nativeWhatsApp.ready());
+  if (metaWorkflow && metaWorker) {
+    let timer: ReturnType<typeof setInterval> | undefined;
+    let cycle: Promise<unknown> | undefined;
+    app.addHook("onReady", async () => {
+      await metaWorkflow.schemaReady();
+      if (!metaWorkflow.connections.length && !activation?.managed) return;
+      timer = setInterval(() => {
+        if (cycle) return;
+        cycle = metaWorker
+          .runOnce()
+          .catch(() => {
+            console.error(
+              JSON.stringify({ event: "servinexa.meta_workflow_pending" }),
+            );
+          })
+          .finally(() => {
+            cycle = undefined;
+          });
+      }, 1000);
+      timer.unref();
+    });
+    app.addHook("preClose", async () => {
+      if (timer) clearInterval(timer);
+      await cycle;
+    });
+  }
   {
     let timer: ReturnType<typeof setInterval> | undefined;
     let maintenance: Promise<unknown> | undefined;
@@ -547,6 +758,7 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig) {
         pool,
         config.runtimeRetention,
         clock,
+        config.executionKey,
       );
       const purgeRuntime = async () => {
         const result = await retention?.purge();

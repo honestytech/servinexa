@@ -719,7 +719,7 @@ export default function ApiRequestEditor({
       )}
       {error && (
         <MessageBar role="alert">
-          {t("Request configuration error: {0}", { 0: error })}
+          {t("Request configuration error: {0}", { 0: t(error) })}
         </MessageBar>
       )}
       {notice && <MessageBar role="status">{t(notice)}</MessageBar>}
@@ -738,6 +738,7 @@ export default function ApiRequestEditor({
         )}
         <div className="api-request-address">
           <Label className="api-request-method" data-method={model.method}>
+            {t("Request method")}
             <Select
               aria-label={t("Request method")}
               value={model.method}
@@ -750,6 +751,7 @@ export default function ApiRequestEditor({
             </Select>
           </Label>
           <Label className="api-request-url">
+            {t("Request endpoint")}
             <Input
               aria-label={t("Request endpoint")}
               value={model.endpoint}

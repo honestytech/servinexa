@@ -10,6 +10,7 @@ const config: NextConfig = {
     ? { distDir: process.env.SERVINEXA_LOCAL_NEXT_DIST }
     : {}),
   output: "standalone",
+  experimental: { proxyTimeout: 150_000 },
   ...(process.env.SERVINEXA_PRIVATE_DEMO === "true"
     ? { outputFileTracingRoot: path.resolve(__dirname, "..") }
     : {}),

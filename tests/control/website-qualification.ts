@@ -6,6 +6,7 @@ import net from "node:net";
 import path from "node:path";
 import { Pool } from "pg";
 import { websiteFixture } from "./website-fixture.ts";
+import { installManagedConnectionReads } from "./managed-connection-schema.ts";
 
 if (
   process.env.NODE_ENV === "production" ||
@@ -83,6 +84,7 @@ try {
     "apps/api/migrations/website-chat/0001_anonymous_sessions.sql",
   ])
     await pool.query(readFileSync(migration, "utf8"));
+  await installManagedConnectionReads(pool);
   fixture = await websiteFixture(pool, directory);
   console.log(
     "Owned HTTPS browser → actual production-composed API → isolated PostgreSQL. Synthetic server-issued sessions; no Google/provider/public-deployment proof.",

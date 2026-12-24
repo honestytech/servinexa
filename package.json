@@ -7,10 +7,15 @@
     "node": ">=26 <27"
   },
   "scripts": {
+    "ui:boundaries": "node scripts/verify-ui-boundaries.ts",
     "typecheck": "pnpm build && pnpm --filter './packages/*' --filter @servinexa/api -r typecheck && tsc --noEmit",
-    "lint": "eslint apps/api packages tests/equivalence tests/postgres tests/http tests/control tests/scale scripts/*.ts --max-warnings 0",
+    "lint": "eslint apps/api packages tests/equivalence tests/postgres tests/http tests/makuta tests/control tests/scale scripts/*.ts --max-warnings 0",
     "test": "pnpm build && vitest run && node --test tests/hybrid/*.test.ts",
     "test:postgres": "pnpm build && node tests/postgres/run.ts",
+    "test:rent-tenant": "pnpm build && node scripts/verify-rent-tenant.ts",
+    "test:integrations": "pnpm build && node tests/postgres/run.ts --operations",
+    "studio:rent-tenant": "pnpm build && node scripts/local-rent-tenant.ts",
+    "test:payments": "pnpm build && vitest run tests/makuta tests/http/payments.test.ts && node tests/postgres/run.ts --payments",
     "test:scale": "pnpm build && node --test tests/scale/fixture.test.ts && node tests/postgres/run.ts --scale",
     "test:hybrid": "pnpm build && node --test tests/hybrid/*.test.ts",
     "runtime:package": "pnpm build && node scripts/hybrid/package.ts",
@@ -25,7 +30,7 @@
     "build": "pnpm --filter './packages/*' --filter @servinexa/api -r build",
     "build:frontends": "pnpm build && pnpm --filter @servinexa/studio-web --filter @servinexa/operator-web -r build",
     "demo:runtime": "pnpm build && node scripts/demo-typescript-runtime.ts",
-    "verify": "pnpm typecheck && pnpm lint && pnpm test"
+    "verify": "pnpm ui:boundaries && pnpm typecheck && pnpm lint && pnpm test"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

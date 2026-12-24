@@ -1,0 +1,274 @@
+.workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+  min-width: 0;
+  padding-block: var(--space-2);
+}
+
+.workspace[hidden],
+.content[hidden] {
+  display: none;
+}
+
+.tabs {
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  border-bottom: 1px solid var(--colorNeutralStroke2);
+}
+
+.tabs :global(.fui-Tab) {
+  min-height: 2.75rem;
+  padding-inline: var(--space-4);
+  white-space: normal;
+}
+
+.content {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: var(--space-4);
+  min-width: 0;
+  outline-offset: 4px;
+}
+
+.workspace :global(.fui-Input),
+.workspace :global(.fui-Dropdown),
+.workspace :global(.fui-Textarea) {
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 2.75rem;
+  border-radius: 0.5rem;
+  font-size: var(--text-base);
+}
+
+.workspace .content :global(.fui-Input__input),
+.workspace .content :global(.fui-Textarea__textarea),
+.workspace .content :global(.fui-Select__select),
+.workspace .content :global(.fui-Dropdown__button) {
+  min-width: 0;
+  font-size: var(--text-base);
+  line-height: 1.5;
+}
+
+.workspace .content :global(.api-workspace) :global(.fui-Input),
+.workspace .content :global(.api-workspace) :global(.fui-Select),
+.workspace .content :global(.api-workspace) :global(.fui-Select__select) {
+  min-height: 2.75rem;
+  height: auto;
+}
+
+.workspace .content :global(.api-workspace) :global(.fui-Input__input) {
+  min-height: 2.625rem;
+}
+
+.workspace :global(.fui-Label) {
+  color: var(--colorNeutralForeground1);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.workspace :global(.fui-Button) {
+  min-height: 2.75rem;
+  border-radius: 0.5rem;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  line-height: 1.5;
+  max-width: 100%;
+  white-space: normal;
+}
+
+.workspace :global(.fui-Button) :global(.action-button-label) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.workspace :global(.studio-toolbar),
+.workspace :global(.studio-toolbar) > :global(.action-tooltip-target) {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.channels :global(.card) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+  min-width: 0;
+  margin: 0;
+  padding: clamp(1rem, 2.5vw, 1.5rem);
+  border: 1px solid var(--colorNeutralStroke2);
+  border-radius: 0.75rem;
+  box-shadow: none;
+}
+
+.channels :global(.card) > h2,
+.channels :global(.card) > h3 {
+  margin: 0;
+  font-weight: 600;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.channels :global(.card) > p {
+  max-width: 80ch;
+  margin: 0;
+  color: var(--colorNeutralForeground2);
+  font-size: var(--text-sm);
+  line-height: 1.65;
+}
+
+.channelFields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: var(--space-4);
+  min-width: 0;
+  padding-block: var(--space-2);
+}
+
+.whatsapp {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.whatsapp > h2 {
+  margin: 0;
+  font-size: 1.125rem;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.channelIntroduction {
+  margin: 0;
+  color: var(--colorNeutralForeground2);
+  font-size: var(--text-sm);
+  line-height: 1.6;
+}
+
+.requirements {
+  min-width: 0;
+  border-top: 1px solid var(--colorNeutralStroke2);
+  color: var(--colorNeutralForeground2);
+  font-size: 0.8125rem;
+  line-height: 1.6;
+}
+
+.requirements > summary {
+  display: list-item;
+  min-height: 2.75rem;
+  padding-block: var(--space-3);
+  cursor: pointer;
+  color: var(--colorNeutralForeground1);
+  font-weight: 600;
+}
+
+.requirements p {
+  max-width: 80ch;
+  margin: 0;
+}
+
+.field {
+  display: grid;
+  align-content: start;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.field > :global(.fui-Label) {
+  margin: 0;
+}
+
+.field :global(.fui-Dropdown) {
+  width: 100%;
+}
+
+.field p {
+  margin: 0;
+  color: var(--colorNeutralForeground2);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
+
+.connectionHeader {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.connectionHeader h3 {
+  margin: 0;
+  font-size: 1.0625rem;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.connectionHeader p {
+  max-width: 75ch;
+  margin: 0;
+  color: var(--colorNeutralForeground2);
+  font-size: var(--text-sm);
+  line-height: 1.6;
+}
+
+.steps {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.steps li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--colorNeutralStroke2);
+  border-radius: 0.5rem;
+  color: var(--colorNeutralForeground2);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}
+
+.steps li[aria-current="step"] {
+  border-color: var(--colorBrandStroke1);
+  color: var(--colorBrandForeground1);
+  background: var(--colorBrandBackground2);
+  font-weight: 600;
+}
+
+.stepNumber {
+  display: grid;
+  place-items: center;
+  flex: 0 0 1.75rem;
+  min-height: 1.75rem;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  font-size: 0.8125rem;
+}
+
+.signupActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  padding-block-start: var(--space-3);
+}
+
+@media (max-width: 640px) {
+  .channelFields,
+  .steps {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .signupActions > :global(.action-tooltip-target),
+  .signupActions :global(.fui-Button) {
+    width: 100%;
+  }
+}

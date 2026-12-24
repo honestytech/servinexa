@@ -41,6 +41,7 @@ export function apiInputReadiness(
     to: string;
     add: string[];
     copy?: Record<string, string>;
+    remove?: string[];
   };
   const edges: Edge[] = [];
   for (const [id, node] of Object.entries(definition.nodes)) {
@@ -48,15 +49,21 @@ export function apiInputReadiness(
       to: string,
       add: string[] = [],
       copy?: Record<string, string>,
-    ) => edges.push({ from: id, to, add, copy });
+      remove?: string[],
+    ) => edges.push({ from: id, to, add, copy, remove });
     if (node.type === "menu") {
-      for (const choice of node.choices)
-        if (choice.enabled !== false && choice.target)
-          edge(
-            choice.target,
-            Object.keys(choice.assign ?? {}),
-            choice.assign_from,
-          );
+      if (node.list) {
+        edge(node.list.target, [node.list.selected_variable]);
+        edge(node.list.empty_target);
+      } else {
+        for (const choice of node.choices)
+          if (choice.enabled !== false && choice.target)
+            edge(
+              choice.target,
+              Object.keys(choice.assign ?? {}),
+              choice.assign_from,
+            );
+      }
     } else if (node.type === "collect") edge(node.next, [node.variable]);
     else if (node.type === "decision") {
       edge(node.default);
@@ -66,9 +73,15 @@ export function apiInputReadiness(
       const assigned = Object.entries(node.outputs)
         .filter(([field]) => required.includes(field))
         .map(([, variable]) => variable);
-      edge(node.success, assigned);
+      const cleared =
+        definition.schema_version === "1.3"
+          ? Object.entries(node.outputs)
+              .filter(([field]) => !required.includes(field))
+              .map(([, variable]) => variable)
+          : [];
+      edge(node.success, assigned, undefined, cleared);
       for (const target of Object.values(node.routing?.targets ?? {}))
-        edge(target, assigned);
+        edge(target, assigned, undefined, cleared);
       edge(node.failure);
     }
   }
@@ -105,17 +118,18 @@ export function apiInputReadiness(
   while (changed) {
     changed = false;
     for (const id of reachable) {
-      if (id === definition.entry) continue;
       const predecessors = edges.filter(
         (edge) => edge.to === id && reachable.has(edge.from),
       );
       const supplied = predecessors.map((edge) => {
         const values = new Set(incoming.get(edge.from));
+        for (const name of edge.remove ?? []) values.delete(name);
         for (const name of edge.add) values.add(name);
         for (const [target, source] of Object.entries(edge.copy ?? {}))
           if (incoming.get(edge.from)?.has(source)) values.add(target);
         return values;
       });
+      if (id === definition.entry) supplied.push(new Set(defaults));
       const next = new Set(
         (supplied[0] ? [...supplied[0]] : []).filter((name) =>
           supplied.every((values) => values.has(name)),

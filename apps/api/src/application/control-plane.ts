@@ -26,6 +26,7 @@ import { ChannelTesterRouting } from "./channel-tester-routing.js";
 import { ControlRejected, requireRole } from "./control-policy.js";
 import { normalizeExperienceDocument } from "./experience-document.js";
 import { assertPublicContent } from "./public-content.js";
+import type { ManagedConnectionWorkspace } from "./managed-connections.js";
 
 export { ControlRejected, requireRole } from "./control-policy.js";
 export interface ControlVerifier {
@@ -63,11 +64,30 @@ export interface Workspace {
   audit: StudioAudit[];
 }
 export interface ControlRepository {
+  verifySchema?(): Promise<void>;
+  latestMockResponse?(tenant: string, appId: string, capabilityDigest: string): Promise<ConnectIntegration | null>;
+  managedConnection?(
+    tenant: string, appId: string, capability: string, version: string, expectedDigest: string,
+  ): Promise<ManagedConnectionWorkspace>;
+  managedRevision?(tenant: string, appId: string, id: string): Promise<ConnectIntegration | undefined>;
+  collection<K extends ControlCollection>(
+    tenant: string,
+    appId: string,
+    kind: K,
+    offset: number,
+    limit: number,
+    options?: {cursor?: string; summary?: boolean; mode?: "http" | "mock"},
+  ): Promise<Page<Workspace[K][number]>>;
   application(
     tenant: string,
     id: string,
   ): Promise<StudioApplication | undefined>;
   applications(tenant: string): Promise<StudioApplication[]>;
+  integrationReferences(
+    tenant: string,
+    appId: string,
+    ids: string[],
+  ): Promise<Pick<ConnectIntegration, "id" | "mode" | "capability">[]>;
   sandboxUsage(tenant: string): Promise<SandboxUsage | null>;
   createApplication(
     app: StudioApplication,
@@ -82,6 +102,7 @@ export interface ControlRepository {
   tenants(): Promise<{ id: string; name: string }[]>;
   createTenant(id: string, name: string): Promise<void>;
 }
+export type ControlCollection = "drafts" | "versions" | "audit" | "integrations" | "bindings";
 export interface StudioRuntime {
   run(
     actor: ControlIdentity,
@@ -181,6 +202,42 @@ export class ControlPlane {
       this.audit(actor, "application.created", app.id),
     );
     return app;
+  }
+  async integrationReferences(
+    actor: ControlIdentity,
+    appId: string,
+    ids: string[],
+  ) {
+    const tenant = requireRole(actor);
+    if (!(await this.options.repository.application(tenant, appId)))
+      throw new ControlRejected(404, "NOT_FOUND");
+    return this.options.repository.integrationReferences(tenant, appId, ids);
+  }
+  async latestMockResponse(actor: ControlIdentity, appId: string, capabilityDigest: string) {
+    const tenant = requireRole(actor);
+    if (!/^[a-f0-9]{64}$/.test(capabilityDigest))
+      throw new ControlRejected(422, "INVALID_CAPABILITY_DIGEST");
+    const lookup = this.options.repository.latestMockResponse;
+    if (!lookup) throw new ControlRejected(503, "MOCK_RESPONSE_READ_UNAVAILABLE");
+    const record = await lookup.call(this.options.repository, tenant, appId, capabilityDigest);
+    if (record && (record.mode !== "mock" || digest(parseCapability(parseJson(record.capability))) !== capabilityDigest))
+      throw new ControlRejected(503, "MOCK_RESPONSE_READ_UNAVAILABLE");
+    return record;
+  }
+  async collection<K extends ControlCollection>(
+    actor: ControlIdentity, appId: string, kind: K, offset: number, limit: number,
+    options?: {cursor?: string; summary?: boolean; mode?: "http" | "mock"},
+  ) {
+    const result = await this.options.repository.collection(requireRole(actor), appId, kind, offset, limit, options);
+    if (kind !== "integrations") return result;
+    return {
+      ...result,
+      items: result.items.map((record) =>
+        "mode" in record && record.mode === "managed"
+          ? { ...record, configuration: "{}" }
+          : record,
+      ),
+    };
   }
   workspace<T>(
     actor: ControlIdentity,

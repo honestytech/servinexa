@@ -225,6 +225,7 @@ describe("protected native USSD configuration", () => {
         ...configuration().connections[0]!,
         binding_id: "1".repeat(32),
         provider_connection_id: "2".repeat(32),
+        service_key: "781",
       },
     );
     const parsed = nativeUssdConfiguration(source);
@@ -288,5 +289,7 @@ describe("protected native USSD configuration", () => {
       binding_id: "1".repeat(32),
     });
     expect(nativeUssdConfiguration(source).connections).toHaveLength(2);
+    source.connections[1]!.tenant_id = source.connections[0]!.tenant_id;
+    expect(() => nativeUssdConfiguration(source)).toThrow();
   });
 });

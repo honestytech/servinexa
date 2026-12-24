@@ -7,10 +7,12 @@ import {
   parseExperience,
   parseExperienceDraft,
   parseJson,
-  validateScalar,
-  variableScalar,
+  variableValue,
+  validateValue,
+  supportsHistory,
   type ExperienceDocument,
   type Scalar,
+  type FlowValue,
   type VariableDefinition,
   type StudioTemplate,
 } from "@servinexa/contracts";
@@ -21,16 +23,16 @@ import { orderExperienceNodes } from "../lib/canvas-layout";
 import { Badge, Button, Input, Label, MessageBar, Select } from "./ui";
 import { useLocale } from "../lib/i18n";
 
-function text(value: Scalar | undefined) {
+function text(value: FlowValue | undefined) {
   return value === undefined
     ? ""
     : typeof value === "string"
       ? value
       : canonicalJson(value, false);
 }
-function valueFor(variable: VariableDefinition, value: string): Scalar {
+function valueFor(variable: VariableDefinition, value: string): FlowValue {
   const parsed = variable.type === "string" ? value : parseJson(value);
-  validateScalar(variableScalar(variable), parsed);
+  validateValue(variableValue(variable), parsed);
   return parsed;
 }
 
@@ -108,7 +110,8 @@ export default function SharedVariables({
   const { t } = useLocale();
   const definition = parseExperienceDraft(parseJson(document.definition));
   const [name, setName] = useState("");
-  const [type, setType] = useState<VariableDefinition["type"]>("string");
+  const [type, setType] =
+    useState<Exclude<VariableDefinition["type"], "array">>("string");
   const [value, setValue] = useState("");
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
@@ -132,12 +135,12 @@ export default function SharedVariables({
   }));
   const converted = parsedTemplates
     .flatMap((original) =>
-      original.definition.schema_version === "1.2"
+      supportsHistory(original.definition.schema_version)
         ? []
         : parsedTemplates
             .filter(
               (shared) =>
-                shared.definition.schema_version === "1.2" &&
+                supportsHistory(shared.definition.schema_version) &&
                 shared.definition.id === original.definition.id,
             )
             .map((shared) =>
@@ -148,9 +151,9 @@ export default function SharedVariables({
   const change = (work: (variables: typeof definition.variables) => void) => {
     try {
       const next = parseExperienceDraft(parseJson(document.definition));
-      if (next.schema_version !== "1.2")
+      if (!supportsHistory(next.schema_version))
         next.navigation = { history_return: true, main_menu_return: true };
-      next.schema_version = "1.2";
+      if (!supportsHistory(next.schema_version)) next.schema_version = "1.2";
       work(next.variables);
       onChange({
         ...document,
@@ -208,7 +211,7 @@ export default function SharedVariables({
             </p>
           </div>
         )}
-        {definition.schema_version !== "1.2" && (
+        {!supportsHistory(definition.schema_version) && (
           <Button icon={<Braces />} onClick={() => change(() => {})}>
             {t("Activate shared variables")}
           </Button>
@@ -231,12 +234,13 @@ export default function SharedVariables({
                       const next = parseExperienceDraft(
                         parseJson(document.definition),
                       );
-                      if (next.schema_version !== "1.2")
+                      if (!supportsHistory(next.schema_version))
                         next.navigation = {
                           history_return: true,
                           main_menu_return: true,
                         };
-                      next.schema_version = "1.2";
+                      if (!supportsHistory(next.schema_version))
+                        next.schema_version = "1.2";
                       next.navigation[key] = event.target.checked;
                       onChange({
                         ...document,
@@ -269,12 +273,13 @@ export default function SharedVariables({
                     const next = parseExperienceDraft(
                       parseJson(document.definition),
                     );
-                    if (next.schema_version !== "1.2")
+                    if (!supportsHistory(next.schema_version))
                       next.navigation = {
                         history_return: true,
                         main_menu_return: true,
                       };
-                    next.schema_version = "1.2";
+                    if (!supportsHistory(next.schema_version))
+                      next.schema_version = "1.2";
                     if (event.target.value)
                       next.navigation.goodbye_target = event.target.value;
                     else delete next.navigation.goodbye_target;
@@ -324,10 +329,17 @@ export default function SharedVariables({
                   variable={variable}
                   onApply={(value) =>
                     change((variables) => {
-                      variables[key] = {
-                        ...variable,
-                        default: valueFor(variable, value),
-                      };
+                      const parsed = valueFor(variable, value);
+                      if (variable.type === "array")
+                        variables[key] = {
+                          ...variable,
+                          default: parsed as Exclude<FlowValue, Scalar>,
+                        };
+                      else
+                        variables[key] = {
+                          ...variable,
+                          default: parsed as Scalar,
+                        };
                     })
                   }
                   onRemove={() =>
@@ -413,7 +425,7 @@ export default function SharedVariables({
                         };
                         variables[key] = {
                           ...variable,
-                          default: valueFor(variable, value),
+                          default: valueFor(variable, value) as Scalar,
                         };
                       })
                     ) {
@@ -466,13 +478,17 @@ export function ChoiceVariables({
   onChange: (value: Record<string, Scalar>) => void;
 }) {
   const { t } = useLocale();
-  const [name, setName] = useState(Object.keys(variables)[0] ?? "");
+  const scalarNames = Object.keys(variables).filter(
+    (key) => variables[key]!.type !== "array",
+  );
+  const [name, setName] = useState(scalarNames[0] ?? "");
   const [value, setValue] = useState("");
   const [error, setError] = useState("");
   const [copySource, setCopySource] = useState("");
   const available = Object.keys(variables).filter(
     (key) =>
       variables[key]!.type === variables[name]?.type &&
+      variables[key]!.type !== "array" &&
       (variables[key]!.sensitivity !== "sensitive" ||
         variables[name]?.sensitivity === "sensitive"),
   );
@@ -480,7 +496,8 @@ export function ChoiceVariables({
     ? copySource
     : available[0];
   useEffect(() => {
-    if (!variables[name]) setName(Object.keys(variables)[0] ?? "");
+    if (!variables[name] || variables[name]!.type === "array")
+      setName(scalarNames[0] ?? "");
     setValue(text(assignments[name] ?? variables[name]?.default));
   }, [assignments, variables, name]);
   return (
@@ -538,10 +555,10 @@ export function ChoiceVariables({
           value={name}
           onChange={(event) => setName(event.target.value)}
         >
-          {!Object.keys(variables).length && (
+          {!scalarNames.length && (
             <option value="">{t("Add a shared variable first")}</option>
           )}
-          {Object.keys(variables).map((key) => (
+          {scalarNames.map((key) => (
             <option key={key} value={key}>
               {key}
             </option>
@@ -567,7 +584,7 @@ export function ChoiceVariables({
           try {
             onChange({
               ...assignments,
-              [name]: valueFor(variables[name]!, value),
+              [name]: valueFor(variables[name]!, value) as Scalar,
             });
             setError("");
           } catch {

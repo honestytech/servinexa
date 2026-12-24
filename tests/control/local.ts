@@ -18,6 +18,20 @@ import {
 } from "./fixture-data.ts";
 import { omnichannelDemo } from "./omnichannel-demo.ts";
 import { studioProxy } from "./proxy.ts";
+import { provisionManagedConnectionReads } from "../../apps/api/src/infrastructure/managed-connection-read-schema.ts";
+
+if (process.env.SERVINEXA_RENT_LOCAL_DIRECTORY ||
+    process.env.SERVINEXA_RENT_TENANT_CONFIG_FILE ||
+    process.env.SERVINEXA_RENT_FRONTEND_LOGIN ||
+    process.env.SERVINEXA_HTTP_OPERATIONS_CONFIG_FILE)
+  throw new Error("Private rent handoffs require pnpm studio:rent-tenant, never disposable fixtures");
+
+const rentTenantMode = process.env.SERVINEXA_LOCAL_RENT_TENANT === "true";
+if (
+  rentTenantMode &&
+  (!process.argv.includes("--browser") || process.env.NODE_ENV !== "test")
+)
+  throw new Error("Rent tenant browser fixture requires the owned test runner");
 
 const browserGrep = process.env.SERVINEXA_STUDIO_GREP;
 const browserProject = process.env.SERVINEXA_STUDIO_PROJECT;
@@ -37,9 +51,12 @@ if (
       ),
     ))
 )
-  throw new Error("Qualified frontends require owned loopback browser fixtures");
+  throw new Error(
+    "Qualified frontends require owned loopback browser fixtures",
+  );
 if (browserGrep) {
-  if (browserGrep.length > 1000) throw new Error("Browser selector is too long");
+  if (browserGrep.length > 1000)
+    throw new Error("Browser selector is too long");
   new RegExp(browserGrep);
 }
 if (browserProject && !["desktop", "mobile"].includes(browserProject))
@@ -185,13 +202,21 @@ async function port() {
 }
 let diagnostics = "";
 let proxy: Awaited<ReturnType<typeof studioProxy>> | undefined;
+let servingApp = app;
+let rentTenant:
+  | Awaited<
+      ReturnType<typeof import("./rent-tenant-fixture.ts").rentTenantSystem>
+    >
+  | undefined;
 async function next(name: string, port: number, api: string) {
   if (qualifiedFrontends) {
     const address = qualifiedFrontends[name as keyof typeof qualifiedFrontends];
     if (
-      !(await fetch(address + (name === "web" ? "/studio" : "/admin"), {
-        signal: AbortSignal.timeout(10000),
-      })).ok
+      !(
+        await fetch(address + (name === "web" ? "/studio" : "/admin"), {
+          signal: AbortSignal.timeout(10000),
+        })
+      ).ok
     )
       throw new Error("Qualified frontend readiness failed");
     return address;
@@ -261,6 +286,7 @@ try {
   await pool.query(
     readFileSync("apps/api/migrations/0003_omnichannel.sql", "utf8"),
   );
+  await provisionManagedConnectionReads(pool);
   await pool.query(
     readFileSync("apps/api/migrations/sandbox/0001_usage.sql", "utf8"),
   );
@@ -318,7 +344,21 @@ try {
       "OTP preview: choose Phone verification · local preview, then its Web Chat phone. After confirming the synthetic request, use an international phone number and code 123456. Chat never sends SMS. The separate Twilio test panel sends a real SMS only after customer credentials and consent.",
     );
   }
-  const api = await app.listen({ host: "127.0.0.1", port: 0 });
+  if (rentTenantMode) {
+    const { rentTenantSystem } = await import("./rent-tenant-fixture.ts");
+    rentTenant = await rentTenantSystem({ admissionBridge: true });
+    await rentTenant.s.control.saveDraft(
+      rentTenant.actor,
+      rentTenant.application.id,
+      {
+        ...rentTenant.document,
+        title: "Connected tenant fixture",
+        base_version: 0,
+      },
+    );
+    servingApp = rentTenant.api;
+  }
+  const api = await servingApp.listen({ host: "127.0.0.1", port: 0 });
   if (!(await fetch(api + "/health")).ok)
     throw new Error("Owned API readiness failed");
   const [webPort, operatorPort] = await Promise.all([port(), port()]);
@@ -358,12 +398,8 @@ try {
         "test",
         "--config",
         "playwright.studio.config.ts",
-        ...(browserGrep
-          ? ["--grep", browserGrep]
-          : []),
-        ...(browserProject
-          ? ["--project", browserProject]
-          : []),
+        ...(browserGrep ? ["--grep", browserGrep] : []),
+        ...(browserProject ? ["--project", browserProject] : []),
       ],
       {
         env: {
@@ -373,6 +409,9 @@ try {
           SERVINEXA_STUDIO_ADMIN_TOKEN: CONTROL_TOKENS.admin,
           SERVINEXA_STUDIO_OPERATOR_TOKEN: CONTROL_TOKENS.operator,
           SERVINEXA_CHAT_CUSTOMER_TOKEN: CHAT_CUSTOMER_TOKEN,
+          ...(rentTenant
+            ? { SERVINEXA_RENT_TENANT_APP: rentTenant.application.id }
+            : {}),
           SERVINEXA_WHATSAPP_FIXTURES: JSON.stringify(
             [...whatsappAccounts().values()]
               .filter((account) => account.tenant_id === "default")
@@ -414,7 +453,9 @@ try {
       }
     }),
   );
-  await app.close();
+  await servingApp.close();
+  if (servingApp !== app) await app.close();
+  await rentTenant?.close();
   await pool.end();
   for (const directory of directories)
     rmSync(directory, { recursive: true, force: true });

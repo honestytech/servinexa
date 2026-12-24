@@ -16,19 +16,35 @@ vi.mock("../components/experience-canvas", () => ({
     document: ExperienceDocument;
     onChange: (value: ExperienceDocument) => void;
   }) => (
-    <textarea
-      aria-label="Synthetic canvas title"
-      value={document.canvas.names.entry ?? ""}
-      onChange={(event) =>
-        onChange({
-          ...document,
-          canvas: {
-            ...document.canvas,
-            names: { ...document.canvas.names, entry: event.target.value },
-          },
-        })
-      }
-    />
+    <>
+      <button
+        onClick={() => {
+          const definition = JSON.parse(document.definition);
+          definition.nodes.synthetic_disconnected = {
+            ...definition.nodes[definition.entry],
+          };
+          onChange({
+            ...document,
+            definition: JSON.stringify(definition),
+          });
+        }}
+      >
+        Add synthetic disconnected step
+      </button>
+      <textarea
+        aria-label="Synthetic canvas title"
+        value={document.canvas.names.entry ?? ""}
+        onChange={(event) =>
+          onChange({
+            ...document,
+            canvas: {
+              ...document.canvas,
+              names: { ...document.canvas.names, entry: event.target.value },
+            },
+          })
+        }
+      />
+    </>
   ),
 }));
 
@@ -82,12 +98,14 @@ function backend({
   promotionError = "",
   native = false,
   usageConfigured = true,
+  validationError = "",
 }: {
   role?: "admin" | "editor" | "viewer";
   empty?: boolean;
   promotionError?: string;
   native?: boolean;
   usageConfigured?: boolean;
+  validationError?: string;
 } = {}) {
   let promoted = false;
   const fetcher = vi.fn(async (url: string, init: RequestInit) => {
@@ -96,7 +114,7 @@ function backend({
         JSON.stringify({ configured: false, development: true }),
       );
     const request = new URL(url, "https://fixture.invalid");
-    const path = request.pathname.replace("/servinexa-api/control/api", "");
+    const path = request.pathname.replace("/servinexa-api/api/v1/control", "");
     const method = init.method ?? "GET";
     let data: unknown;
     if (path === "/billing/config")
@@ -140,6 +158,13 @@ function backend({
     else if (path === `/studio/apps/${productionId}/versions`)
       data = page([{ ...published, application_id: productionId }]);
     else if (path === `/studio/apps/${productionId}/drafts`) data = page([]);
+    else if (path === `/studio/apps/${appId}/validate`) {
+      if (validationError)
+        return new Response(JSON.stringify({ error: validationError }), {
+          status: 422,
+        });
+      data = { status: "EXPERIENCE_VALID" };
+    }
     else if (path === `/studio/apps/${appId}/drafts`) {
       data =
         method === "POST"
@@ -243,6 +268,87 @@ function navigate(name: string) {
 }
 
 describe("canonical sandbox and production workspace", () => {
+  it("reports current-flow validation errors before serializing an incomplete export", async () => {
+    const fetcher = backend({ validationError: "INVALID_CONTRACT" });
+    await login();
+    await openSandbox();
+    navigate("Menu Studio");
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Add synthetic disconnected step",
+      }),
+    );
+    fireEvent.click(
+      screen.getByLabelText("Saved drafts", {
+        selector: "summary",
+      }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Export menu" }));
+    const error = await screen.findByRole("alert");
+    expect(error).toHaveTextContent("The canonical contract is invalid.");
+    expect(error).not.toHaveTextContent("Choose a valid .studio.json");
+    expect(
+      fetcher.mock.calls
+        .filter(([, init]) => init.method === "POST")
+        .map(([url]) => url),
+    ).toEqual([`/servinexa-api/api/v1/control/studio/apps/${appId}/validate`]);
+  });
+  it.each(["draft title", "API request"])(
+    "requires import consent for unapplied %s edits",
+    async (kind) => {
+      const fetcher = backend();
+      await login();
+      await openSandbox();
+      if (kind === "API request") {
+        navigate("Connections");
+        fireEvent.change(screen.getByLabelText("API action ID"), {
+          target: { value: "unapplied_api" },
+        });
+      }
+      navigate("Menu Studio");
+      if (kind === "draft title")
+        fireEvent.change(screen.getByLabelText("Draft title"), {
+          target: { value: "An unsaved title" },
+        });
+      fireEvent.click(
+        screen.getByLabelText("Saved drafts", {
+          selector: "summary",
+        }),
+      );
+      if (kind === "API request")
+        expect(
+          screen.getByRole("button", {
+            name: "Export menu",
+          }),
+        ).toBeDisabled();
+      fireEvent.click(screen.getByRole("button", { name: "Import menu" }));
+      const dialog = within(
+        screen.getByRole("dialog", {
+          name: "Import menu",
+        }),
+      );
+      const file = new File([JSON.stringify(document)], "menu.studio.json");
+      Object.defineProperty(file, "arrayBuffer", {
+        value: async () =>
+          new TextEncoder().encode(JSON.stringify(document)).buffer,
+      });
+      fireEvent.change(dialog.getByLabelText("Studio file"), {
+        target: { files: [file] },
+      });
+      const save = dialog.getByRole("button", {
+        name: "Validate and save draft",
+      });
+      await waitFor(() =>
+        expect(dialog.getByLabelText("Draft title")).toHaveValue(sourceMenu.name),
+      );
+      expect(save).toBeDisabled();
+      fireEvent.click(dialog.getByRole("checkbox"));
+      expect(save).toBeEnabled();
+      expect(
+        fetcher.mock.calls.filter(([, init]) => init.method === "POST"),
+      ).toHaveLength(0);
+    },
+  );
   it("keeps the Overview usable and distinguishes unconfigured USSD from zero usage", async () => {
     backend({ usageConfigured: false });
     await login();
@@ -280,7 +386,7 @@ describe("canonical sandbox and production workspace", () => {
     await waitFor(() => expect(
       screen.getByRole("button", { name: "Refresh data" }),
     ).toBeEnabled());
-    navigate("Applications & Actions");
+    navigate("Connections");
     const heading = screen.queryByRole("heading", {
       name: "Native USSD · release candidate",
     });
@@ -289,6 +395,35 @@ describe("canonical sandbox and production workspace", () => {
     expect(screen.queryByRole("button", { name: "Start USSD session" })).not.toBeInTheDocument();
     expect(fetcher.mock.calls.filter(([, init]) => init.method === "POST")).toHaveLength(0);
   });
+  it("clears stale channel choices and offers independent retry after complete-history loading fails", async () => {
+    const fetcher = backend({native: true});
+    const original = fetcher.getMockImplementation()!;
+    let fail = true;
+    fetcher.mockImplementation(async (url, init) => {
+      const request = new URL(url, "https://fixture.invalid");
+      if (request.pathname.endsWith(`/studio/apps/${productionId}/versions`)) {
+        const offset = Number(request.searchParams.get("offset") ?? 0);
+        if (offset === 50 && fail) return new Response(JSON.stringify({error: "HISTORY_UNAVAILABLE"}), {status: 503});
+        const items = offset === 50 ? [{...published, application_id: productionId}] :
+          Array.from({length: 50}, (_, index) => ({...published, application_id: productionId,
+            id: index.toString(16).padStart(32, "0"), version: 51 - index}));
+        return new Response(JSON.stringify({items, offset, limit: 50, total: 51}));
+      }
+      return original(url, init);
+    });
+    await login();
+    fireEvent.change(screen.getByRole("combobox", {name: "Environment"}), {target: {value: "production"}});
+    fireEvent.click(await screen.findByRole("button", {name: "Open workspace for Legacy production"}));
+    await waitFor(() => expect(screen.getByRole("button", {name: "Refresh data"})).toBeEnabled());
+    navigate("Connections");
+    expect(await screen.findByText("Complete publication history is unavailable. Channel choices have been cleared.")).toBeVisible();
+    expect(screen.queryByRole("option", {name: "Published version 51"})).not.toBeInTheDocument();
+    fail = false;
+    fireEvent.click(screen.getByRole("button", {name: "Retry complete publication history"}));
+    await screen.findByRole("option", {name: "Published version 51"});
+    expect(screen.queryByText("Complete publication history is unavailable. Channel choices have been cleared.")).not.toBeInTheDocument();
+  });
+
   it("keeps a dirty canvas intact when inspecting workspace billing and Sandbox limits", async () => {
     const fetcher = backend();
     await login();
@@ -351,8 +486,8 @@ describe("canonical sandbox and production workspace", () => {
       ([, init]) => init.method === "POST",
     );
     expect(writes.map(([url]) => url)).toEqual([
-      "/servinexa-api/control/api/studio/apps",
-      `/servinexa-api/control/api/studio/apps/${appId}/drafts`,
+      "/servinexa-api/api/v1/control/studio/apps",
+      `/servinexa-api/api/v1/control/studio/apps/${appId}/drafts`,
     ]);
     expect(JSON.parse(writes[0]![1].body as string)).toMatchObject({
       environment: "sandbox",
@@ -452,7 +587,7 @@ describe("canonical sandbox and production workspace", () => {
     );
     expect(writes).toHaveLength(1);
     expect(writes[0]![0]).toBe(
-      `/servinexa-api/control/api/studio/apps/${appId}/promotions`,
+      `/servinexa-api/api/v1/control/studio/apps/${appId}/promotions`,
     );
     expect(JSON.parse(writes[0]![1].body as string)).toEqual({
       version_id: versionId,
@@ -505,15 +640,17 @@ describe("canonical sandbox and production workspace", () => {
     const fetcher = backend();
     await login();
     await openSandbox();
-    navigate("Applications & Actions");
+    navigate("Connections");
     expect(
       screen.queryByRole("heading", { name: "Channel providers" }),
     ).not.toBeInTheDocument();
     expect(
-      screen.getByRole("heading", { name: "API Studio" }),
+      screen.getByRole("textbox", { name: "Search APIs" }),
     ).toBeVisible();
     expect(screen.getByLabelText("OpenAPI file")).toBeVisible();
     expect(screen.queryByLabelText("API action node")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: "Channels & testing" }));
+    expect(screen.getByLabelText("Search APIs")).not.toBeVisible();
     expect(
       screen.getByRole("heading", { name: "Phone simulator" }),
     ).toBeVisible();
@@ -569,11 +706,14 @@ describe("canonical sandbox and production workspace", () => {
           name: "Promote to production: version 1",
         }),
       );
-      fireEvent.change(screen.getByLabelText("Promotion reason"), {
+      const dialog = within(
+        screen.getByRole("dialog", { name: "Promote to production" }),
+      );
+      fireEvent.change(dialog.getByLabelText("Promotion reason"), {
         target: { value: "Synthetic reason" },
       });
       fireEvent.click(
-        screen.getByRole("button", { name: "Create production draft" }),
+        dialog.getByRole("button", { name: "Create production draft" }),
       );
       const error = await screen.findByRole("alert");
       expect(error).toHaveTextContent(message);
@@ -588,7 +728,7 @@ describe("canonical sandbox and production workspace", () => {
         fetcher.mock.calls
           .filter(([, init]) => init.method === "POST")
           .map(([url]) => url),
-      ).toEqual([`/servinexa-api/control/api/studio/apps/${appId}/promotions`]);
+      ).toEqual([`/servinexa-api/api/v1/control/studio/apps/${appId}/promotions`]);
       if (code === "PRODUCTION_VERIFICATION_REQUIRED") {
         fireEvent.click(
           within(error).getByRole("button", { name: "Production access" }),
@@ -607,5 +747,6 @@ describe("canonical sandbox and production workspace", () => {
         );
       }
     },
+    15_000,
   );
 });

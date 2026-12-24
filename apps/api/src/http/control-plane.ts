@@ -7,6 +7,8 @@ import type {
   SandboxTestRoutingChange,
 } from "@servinexa/contracts";
 import {
+  API_PATHS,
+  canonicalApiPath,
   applicationEnvironment,
   canonicalJson,
   digest,
@@ -27,6 +29,10 @@ import { registerBilling } from "./billing.js";
 import { registerCommercialOnboarding } from "./commercial-onboarding.js";
 import type { AvailabilityChange } from "../application/application-lifecycle.js";
 import { registerSandboxHttp } from "./sandbox-http.js";
+import { registerOperationRuns } from "./operation-runs.js";
+import { registerManagedConnections } from "./managed-connections.js";
+import { ManagedConnections } from "../application/managed-connections.js";
+import { ManagedConnectionCredentials } from "../infrastructure/managed-connection-credentials.js";
 import { registerProviderOnboarding } from "./provider-onboarding.js";
 import { registerPhoneVerification } from "./phone-verification.js";
 import { registerApplicationOffboarding } from "./application-offboarding.js";
@@ -35,6 +41,12 @@ import { registerHybridOffline } from "./hybrid-offline.js";
 import { registerEmailAuth } from "./email-auth.js";
 import { registerWhatsAppReview } from "./whatsapp-review.js";
 import { BrowserSessions } from "./browser-session.js";
+import { registerScopedProductionGrants } from "./scoped-production-grants.js";
+import { registerProductionMarket } from "./production-market.js";
+import { registerMetaOnboarding } from "./meta-onboarding.js";
+import { registerMetaCommerce } from "./meta-commerce.js";
+import { registerPayments } from "./payments.js";
+import { experienceDocumentProperties as document } from "./experience-document-schema.js";
 
 const root = "/control/api";
 const text = (maxLength: number, minLength = 1) => ({
@@ -48,41 +60,6 @@ const body = (
   required = Object.keys(properties),
 ) => ({ type: "object", properties, required, additionalProperties: false });
 const identifier = { type: "string", pattern: "^[a-f0-9]{32}$" };
-const canvas = body({
-  positions: {
-    type: "object",
-    maxProperties: 128,
-    additionalProperties: body({
-      x: { type: "number" },
-      y: { type: "number" },
-    }),
-  },
-  names: {
-    type: "object",
-    maxProperties: 128,
-    additionalProperties: text(120),
-  },
-});
-const document = {
-  definition: text(262144),
-  capabilities: text(262144),
-  canvas,
-  api_imports: {
-    type: "object",
-    maxProperties: 64,
-    propertyNames: { maxLength: 256 },
-    additionalProperties: body({
-      document: text(262144),
-      operation: text(4096),
-    }),
-  },
-  api_connections: {
-    type: "object",
-    maxProperties: 64,
-    propertyNames: { maxLength: 256 },
-    additionalProperties: identifier,
-  },
-};
 const documentBody = (extra: Record<string, unknown> = {}) =>
   body({ ...document, ...extra }, [
     "definition",
@@ -151,6 +128,9 @@ export async function registerControlPlane(
     const result: Record<string, unknown> = await config;
     return {
       ...result,
+      ...(local.metaWorkflow ? { native_meta_whatsapp_configured: true } : {}),
+      ...(local.scopedProduction ? {scoped_production_configured: true} : {}),
+      ...(local.metaOnboarding ? {meta_onboarding_configured: true} : {}),
       ...(!control.options.identity.development &&
       result.flow === "server_transaction"
         ? { session_restore: true }
@@ -245,7 +225,7 @@ export async function registerControlPlane(
       reply.header("Cache-Control", "no-store");
       const header = request.headers.authorization;
       const verifier =
-        request.routeOptions.url?.startsWith(root + "/channels/web-chat/") &&
+        canonicalApiPath(request.routeOptions.url ?? "").startsWith(API_PATHS.control + "/channels/web-chat/") &&
         local.chatIdentity
           ? local.chatIdentity
           : control.options.identity;
@@ -257,12 +237,27 @@ export async function registerControlPlane(
       );
     });
     const actor = (request: FastifyRequest) => identities.get(request)!;
+    if (local.scopedProduction)
+      await registerScopedProductionGrants(scoped, local.scopedProduction, async (request) => actor(request));
+    if (local.productionMarket) await registerProductionMarket(scoped, local.productionMarket, actor);
+    if (local.metaOnboarding) registerMetaOnboarding(scoped, {
+      ...local.metaOnboarding, principal: async (request) => actor(request),
+    });
     registerWhatsAppReview(scoped, actor, local.whatsAppReview);
     await registerHybridUsage(scoped, actor, local.hybridUsage);
     await registerHybridOffline(scoped, actor, local.hybridOffline);
     registerApplicationOffboarding(scoped, actor, local.applicationOffboarding);
     registerSandboxHttp(scoped, actor, local.sandboxHttp);
+    registerOperationRuns(scoped, actor, local.operationRuns, local.operationAdmission);
+    registerManagedConnections(scoped, actor, new ManagedConnections(
+      control,
+      new ManagedConnectionCredentials(control.options.validationKey),
+      local.operationRuns?.connectionConfiguration?.bind(local.operationRuns),
+      local.operationRuns?.isConnectionCredential?.bind(local.operationRuns),
+    ));
     registerProviderOnboarding(scoped, actor, local.providerOnboarding);
+    registerMetaCommerce(scoped, actor, local.metaCommerce);
+    registerPayments(scoped, actor, local.payments);
     registerPhoneVerification(
       scoped,
       actor,
@@ -373,7 +368,12 @@ export async function registerControlPlane(
       ...(local.ussd?.options.production
         ? { native_ussd_configured: true }
         : {}),
-      ...(local.nativeWhatsApp ? { native_whatsapp_configured: true } : {}),
+      ...(local.nativeWhatsApp && !local.metaWorkflow
+        ? { native_whatsapp_configured: true }
+        : {}),
+      ...(local.metaWorkflow ? { native_meta_whatsapp_configured: true } : {}),
+      ...(local.scopedProduction ? {scoped_production_configured: true} : {}),
+      ...(local.metaOnboarding ? {meta_onboarding_configured: true} : {}),
     }));
     scoped.get(root + "/platform/tenants", async (request) => {
       if (actor(request).role !== "operator")
@@ -607,12 +607,16 @@ export async function registerControlPlane(
         `${root}/${module}/apps/:appId/${kind}`,
         { schema: { params: params() } },
         async (request) => {
-          const { offset, limit } = pagination(request);
-          return control.workspace(
-            actor(request),
-            ids(request).appId,
-            (workspace) => page<{ id: string }>(workspace[kind], offset, limit),
-          );
+          const { offset, limit } = pagination(request, ["cursor", "summary", "mode"]);
+          const query = request.query as {cursor?: string; summary?: string; mode?: "http" | "mock"};
+          if ((query.cursor !== undefined && (kind !== "bindings" || !query.cursor || query.cursor.length > 160)) ||
+            (query.summary !== undefined && (kind !== "versions" || query.summary !== "true")) ||
+            (query.mode !== undefined && (kind !== "integrations" || !["http", "mock"].includes(query.mode))))
+            throw new ControlRejected(422, "INVALID_PAGINATION");
+          return control.collection(actor(request), ids(request).appId, kind, offset, limit, {
+            ...(query.cursor === undefined ? {} : {cursor: query.cursor}), summary: query.summary === "true",
+            ...(query.mode === undefined ? {} : {mode: query.mode}),
+          });
         },
       );
     }
@@ -721,6 +725,43 @@ export async function registerControlPlane(
           if (!version) throw new ControlRejected(404, "NOT_FOUND");
           return version;
         }),
+    );
+    scoped.get(
+      root + "/connect/apps/:appId/integrations/resolve",
+      {
+        schema: {
+          params: params(),
+          querystring: body({
+            ids: {
+              type: "string",
+              maxLength: 2111,
+              pattern: "^[a-f0-9]{32}(,[a-f0-9]{32}){0,63}$",
+            },
+          }),
+        },
+      },
+      async (request) => ({
+        items: await control.integrationReferences(
+          actor(request),
+          ids(request).appId,
+          (request.query as { ids: string }).ids.split(","),
+        ),
+      }),
+    );
+    scoped.get(
+      root + "/connect/apps/:appId/mock-responses/:capabilityDigest",
+      {
+        schema: {
+          params: body({
+            appId: identifier,
+            capabilityDigest: {type: "string", pattern: "^[a-f0-9]{64}$"},
+          }),
+        },
+      },
+      async (request) => control.latestMockResponse(
+        actor(request), ids(request).appId,
+        (request.params as {capabilityDigest: string}).capabilityDigest,
+      ),
     );
     scoped.post(
       root + "/connect/apps/:appId/integrations",

@@ -73,6 +73,7 @@ export class PostgresPrivacyRepository implements PrivacyRepository {
   constructor(
     private readonly pool: Pool,
     private readonly clock: () => number,
+    private readonly journalKey?: Uint8Array,
   ) {}
 
   async execute(
@@ -242,6 +243,7 @@ export class PostgresPrivacyRepository implements PrivacyRepository {
               policy,
               cutoff,
               now,
+              this.journalKey,
             );
             const planBody = {
               fingerprint: inspected.fingerprint,
@@ -278,6 +280,7 @@ export class PostgresPrivacyRepository implements PrivacyRepository {
               policy,
               request.plan.cutoff,
               now,
+              this.journalKey,
             );
             samePlan(request.plan, inspected.fingerprint, policy, now);
             if (digest(inspected.report) !== digest(request.plan.report))

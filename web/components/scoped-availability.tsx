@@ -110,6 +110,34 @@ const impact: Record<AvailabilityState, string> = {
 };
 
 const auditActionLabels: Record<string, string> = {
+  "payment.create.retry_requested":
+    "UAT payment retry requested (previous request not sent)",
+  "payment.create.fenced": "UAT payment request recorded",
+  "payment.create.unknown":
+    "UAT payment outcome uncertain — awaiting automatic confirmation",
+  "payment.create.not_sent": "UAT payment request not sent",
+  "payment.create.pending": "UAT payment pending",
+  "payment.verify.requested": "UAT payment verification requested",
+  "payment.verify.automatic_requested":
+    "Automatic UAT payment status check requested",
+  "payment.verify.automatic_paused":
+    "Automatic UAT payment checks paused or slowed — recovery follows the connection policy: scheduled merchant API checks or matching provider callbacks",
+  "payment.callback.received":
+    "UAT payment callback received — sender not authenticated",
+  "payment.callback.paid": "Unsigned UAT payment callback: paid (test only)",
+  "payment.callback.failed": "Unsigned UAT payment callback: failed",
+  "payment.callback.conflict":
+    "UAT payment callback conflict — recorded result preserved",
+  "payment.receipt.uncertain":
+    "Payment receipt delivery uncertain — reconciliation required",
+  "payment.receipt.delivered": "Payment receipt recorded by recipient",
+  "payment.verify.paid": "UAT payment verification: paid (test only)",
+  "payment.verify.pending": "UAT payment verification: pending",
+  "payment.verify.failed": "UAT payment verification: failed",
+  "payment.verify.conflict":
+    "UAT verification disagrees with the recorded payment",
+  "payment.verify.unavailable":
+    "UAT payment verification unavailable — outcome unconfirmed",
   "application.promoted": "Application promoted to production draft",
   "app.availability.active": "App availability restored",
   "app.availability.paused": "App availability paused",

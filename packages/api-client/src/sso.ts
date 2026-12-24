@@ -6,6 +6,9 @@ export interface SsoConfig {
   provider?: string;
   signup_enabled?: boolean;
   session_restore?: boolean;
+  native_meta_whatsapp_configured?: true;
+  scoped_production_configured?: true;
+  meta_onboarding_configured?: true;
   email_code?: { configured: boolean; code_length: number };
   authorization_endpoint?: string;
   client_id?: string;

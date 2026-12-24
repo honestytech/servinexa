@@ -421,9 +421,11 @@ describe("dedicated Meta reviewer HTTP boundary", () => {
       clock: () => 0,
       newId: () => "synthetic",
       repository: {
+        collection: async () => { throw new Error("General collection access must not occur"); },
         application: async () => undefined,
         applications: async () => [],
         sandboxUsage: async () => null,
+        integrationReferences: async () => [],
         createApplication: async () => {},
         tenants: async () => [],
         createTenant: async () => {},

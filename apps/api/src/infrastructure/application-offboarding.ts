@@ -1,5 +1,6 @@
 import type { Pool } from "pg";
-import type { ControlIdentity, StudioApplication } from "@servinexa/contracts";
+import { canonicalJson, type ControlIdentity, type StudioApplication } from "@servinexa/contracts";
+import { managedConnectionDocument } from "../application/managed-connections.js";
 import {
   ControlPlane,
   ControlRejected,
@@ -39,6 +40,12 @@ export class ApplicationOffboarding {
     await this.control.workspace(actor, application, (workspace) => {
       if (source.confirmation_name !== workspace.app.name)
         throw new ControlRejected(422, "OFFBOARDING_NAME_MISMATCH");
+      for (const record of workspace.integrations) {
+        if (record.mode !== "managed") continue;
+        const document = managedConnectionDocument(record);
+        if (!Object.keys(document.credentials).length) continue;
+        record.configuration = canonicalJson({ ...document, credentials: {} }, false);
+      }
       if (workspace.app.offboarding) return;
       const current = availabilityOf(workspace.app);
       if (current.revision >= 2147483647)
@@ -87,12 +94,19 @@ export class ApplicationOffboarding {
         await client.query(
           `SELECT to_regclass('servinexa_provider_credentials') providers,
          to_regclass('servinexa_phone_verification') phone,
+         to_regclass('servinexa_meta_onboarding') meta_onboarding,
          to_regclass('sandbox_http_credentials') sandbox`,
         )
       ).rows[0];
       if (tables.providers)
         await client.query(
           "DELETE FROM servinexa_provider_credentials WHERE tenant_id=$1 AND application_id=$2",
+          [tenant, application],
+        );
+      if (tables.meta_onboarding)
+        await client.query(
+          `UPDATE servinexa_meta_onboarding SET encrypted_credential=NULL
+           WHERE tenant_id=$1 AND application_id=$2 AND encrypted_credential IS NOT NULL`,
           [tenant, application],
         );
       if (tables.phone) {

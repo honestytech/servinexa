@@ -8,17 +8,28 @@ import {
   type OwnedRetentionCluster,
 } from "./owned-retention-cluster.ts";
 
+if (process.env.SERVINEXA_RENT_LOCAL_DIRECTORY ||
+    process.env.SERVINEXA_RENT_TENANT_CONFIG_FILE ||
+    process.env.SERVINEXA_RENT_FRONTEND_LOGIN ||
+    process.env.SERVINEXA_HTTP_OPERATIONS_CONFIG_FILE ||
+    process.env.SERVINEXA_RENT_LOCAL_FRONTEND_LOGIN_FILE)
+  throw new Error("Private rent handoffs require pnpm studio:rent-tenant, never disposable fixtures");
+
 if (
   process.env.SERVINEXA_TEST_DATABASE_URL ||
   process.env.SERVINEXA_DEMO_TEST_DATABASE_URL ||
-  process.env.SERVINEXA_RETENTION_SCHEMA_DATABASE_URL
+  process.env.SERVINEXA_RETENTION_SCHEMA_DATABASE_URL ||
+  process.env.SERVINEXA_RENT_LOCAL_DIRECTORY ||
+  process.env.SERVINEXA_HTTP_OPERATIONS_CONFIG_FILE ||
+  process.env.SERVINEXA_RENT_LOCAL_FRONTEND_LOGIN_FILE
 )
   throw new Error(
     "This runner always provisions its own disposable cluster; external URLs are refused",
   );
 const scaleRun = process.argv.includes("--scale");
 const sandboxHttpRun = process.argv.includes("--sandbox-http");
-const browserRun = process.argv.includes("--browser");
+const rentTenantBrowserRun = process.argv.includes("--rent-tenant-browser");
+const browserRun = process.argv.includes("--browser") || rentTenantBrowserRun;
 if (scaleRun && process.argv.length !== 3)
   throw new Error(
     "Scale proof cannot be combined with other selectors or arguments",
@@ -71,7 +82,8 @@ try {
       "-l",
       log,
       "-o",
-      `-h 127.0.0.1 -p ${port} -k '' -c unix_socket_permissions=0700`,
+      // Full-suite backups lock relations across retained fixture schemas.
+      `-h 127.0.0.1 -p ${port} -k '' -c unix_socket_permissions=0700 -c max_locks_per_transaction=256`,
       "-w",
       "-t",
       "30",
@@ -116,20 +128,29 @@ try {
     if (scale.status !== 0) throw new Error("Owned Runtime scale proof failed");
   } else if (
     process.argv.includes("--studio") ||
-    process.argv.includes("--browser") ||
+    browserRun ||
     process.argv.includes("--omnichannel-demo")
   ) {
     const local = spawnSync(
       process.execPath,
       [
         "tests/control/local.ts",
-        ...(process.argv.includes("--browser") ? ["--browser"] : []),
+        ...(browserRun ? ["--browser"] : []),
         ...(process.argv.includes("--omnichannel-demo")
           ? ["--omnichannel-demo"]
           : []),
       ],
       {
-        env: { ...env, NODE_ENV: "development" },
+        env: {
+          ...env,
+          NODE_ENV: rentTenantBrowserRun ? "test" : "development",
+          ...(rentTenantBrowserRun
+            ? {
+                SERVINEXA_LOCAL_RENT_TENANT: "true",
+                SERVINEXA_STUDIO_GREP: "connected rent tenant",
+              }
+            : {}),
+        },
         stdio: "inherit",
       },
     );
@@ -222,6 +243,66 @@ try {
                                             "tests/postgres/sandbox-limits.test.ts",
                                           ]
                                         : [];
+    if (process.argv.includes("--meta-webhook"))
+      selected.splice(
+        0,
+        selected.length,
+        "tests/postgres/meta-webhook.test.ts",
+      );
+    if (process.argv.includes("--meta-number-transfer"))
+      selected.splice(
+        0,
+        selected.length,
+        "tests/postgres/meta-number-transfer.test.ts",
+        "tests/postgres/meta-webhook.test.ts",
+        "tests/postgres/production.test.ts",
+        "tests/postgres/meta-whatsapp.test.ts",
+        "tests/postgres/meta-commerce.test.ts",
+        "tests/postgres/transient-native-inputs.test.ts",
+      );
+    if (process.argv.includes("--rent-tenant"))
+      selected.splice(
+        0,
+        selected.length,
+        "tests/postgres/rent-tenant.test.ts",
+        "tests/postgres/rent-tenant-retention.test.ts",
+        "tests/postgres/rent-tenant-privacy.test.ts",
+      );
+    if (process.argv.includes("--operations"))
+      selected.splice(
+        0,
+        selected.length,
+        "tests/postgres/configured-operations.test.ts",
+        "tests/postgres/managed-connection-metadata.test.ts",
+      );
+    if (process.argv.includes("--payments"))
+      selected.splice(0, selected.length,
+        "tests/postgres/payments.test.ts",
+        "tests/postgres/payment-callback-completion.test.ts");
+    if (process.argv.includes("--meta-workflow"))
+      selected.splice(
+        0,
+        selected.length,
+        "tests/postgres/production.test.ts",
+        "tests/postgres/meta-webhook.test.ts",
+        "tests/postgres/meta-whatsapp.test.ts",
+        "tests/postgres/meta-commerce.test.ts",
+        "tests/postgres/transient-native-inputs.test.ts",
+      );
+    if (process.argv.includes("--scoped-activation"))
+      selected.splice(
+        0,
+        selected.length,
+        "tests/postgres/scoped-production-grants.test.ts",
+        "tests/postgres/static-meta-authority.test.ts",
+        "tests/postgres/meta-onboarding.test.ts",
+        "tests/postgres/provider-onboarding.test.ts",
+        "tests/postgres/managed-meta.test.ts",
+        "tests/postgres/production-market.test.ts",
+        "tests/postgres/production.test.ts",
+        "tests/postgres/meta-webhook.test.ts",
+        "tests/postgres/meta-whatsapp.test.ts",
+      );
     if (!selected.length || process.argv.includes("--privacy"))
       retentionFixture = await createOwnedRetentionCluster();
     const tests = spawnSync(
@@ -252,6 +333,12 @@ try {
     if (
       !process.argv.includes("--private-demo") &&
       !process.argv.includes("--whatsapp-review") &&
+      !process.argv.includes("--meta-webhook") &&
+      !process.argv.includes("--meta-workflow") &&
+      !process.argv.includes("--scoped-activation") &&
+      !process.argv.includes("--payments") &&
+      !process.argv.includes("--rent-tenant") &&
+      !process.argv.includes("--operations") &&
       !process.argv.includes("--privacy")
     ) {
       const reference = spawnSync(

@@ -8,6 +8,7 @@ export default defineConfig({
       "apps/api/**/*.test.ts",
       "tests/equivalence/**/*.test.ts",
       "tests/http/**/*.test.ts",
+      "tests/makuta/**/*.test.ts",
     ],
     testTimeout: 30000,
   },

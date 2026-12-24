@@ -9,6 +9,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { usePathname } from "next/navigation";
 import {
   languagePreference,
   legacyLanguagePreference,
@@ -16,6 +17,13 @@ import {
   translate,
   type Language,
 } from "./locale";
+import {
+  languageCookieDomain,
+  languagePreferenceCookies,
+  readLanguagePreference,
+  validLanguage,
+} from "./locale-preference";
+import { localizedPageMetadata } from "./site-metadata";
 
 type Locale = {
   language: Language;
@@ -38,8 +46,6 @@ const defaultLocale: Locale = {
         : new Date(value * 1000).toLocaleString("en-US"),
 };
 const LocaleContext = createContext<Locale>(defaultLocale);
-const validLanguage = (value: unknown): value is Language =>
-  value === "en" || value === "fr";
 const preference = languagePreference;
 
 export function LocaleProvider({
@@ -49,26 +55,27 @@ export function LocaleProvider({
   children: ReactNode;
   portal?: "customer" | "operator";
 }) {
+  const pathname = usePathname();
   const [language, updateLanguage] = useState<Language>("en");
   const [ready, setReady] = useState(false);
   useEffect(() => {
-    const cookie = (key: string) =>
-      document.cookie
-        .split("; ")
-        .find((item) => item.startsWith(`${key}=`))
-        ?.split("=")[1];
     let stored: string | null = null,
       legacyStored: string | null = null;
     try {
       stored = window.localStorage.getItem(preference);
       legacyStored = window.localStorage.getItem(legacyLanguagePreference);
     } catch {}
-    const selected = [
-      cookie(preference),
+    const selected = readLanguagePreference(
+      document.cookie,
       stored,
-      cookie(legacyLanguagePreference),
       legacyStored,
-    ].find(validLanguage);
+      Boolean(
+        languageCookieDomain(
+          window.location.hostname,
+          process.env.NEXT_PUBLIC_SERVINEXA_SINGLE_HOST === "true",
+        ),
+      ),
+    );
     if (selected) updateLanguage(selected);
     setReady(true);
     const changed = (event: StorageEvent) => {
@@ -84,26 +91,43 @@ export function LocaleProvider({
     try {
       window.localStorage.setItem(preference, language);
     } catch {}
-    const domain =
-      process.env.NEXT_PUBLIC_SERVINEXA_SINGLE_HOST !== "true" &&
-      window.location.hostname.endsWith(".honestytech.cd")
-        ? "; Domain=honestytech.cd"
-        : "";
-    document.cookie = `${preference}=${language}; Path=/; Max-Age=31536000; SameSite=Lax${domain}${window.location.protocol === "https:" ? "; Secure" : ""}`;
-    if (portal) {
-      document.title =
-        portal === "operator"
-          ? translate("Servinexa · Administration", language)
-          : "Servinexa";
+    const domain = languageCookieDomain(
+      window.location.hostname,
+      process.env.NEXT_PUBLIC_SERVINEXA_SINGLE_HOST === "true",
+    );
+    for (const cookie of languagePreferenceCookies(
+      language,
+      domain,
+      window.location.protocol === "https:",
+    ))
+      document.cookie = cookie;
+  }, [language, ready]);
+  useEffect(() => {
+    if (!ready || !portal) return;
+    if (portal === "operator") {
+      document.title = translate("Servinexa · Administration", language);
       const description =
-        portal === "operator"
-          ? "Restricted customer verification and AI credit administration."
-          : "Workflow orchestration. Build and test in Sandbox, then go live with Servinexa.";
+        "Restricted customer verification and AI credit administration.";
       document
         .querySelector('meta[name="description"]')
         ?.setAttribute("content", translate(description, language));
+      return;
     }
-  }, [language, portal, ready]);
+    const metadata = localizedPageMetadata(
+      pathname ?? window.location.pathname,
+      language,
+    );
+    if (!metadata) return;
+    document.title = metadata.title;
+    for (const [selector, value] of [
+      ['meta[name="description"]', metadata.description],
+      ['meta[property="og:title"]', metadata.title],
+      ['meta[property="og:description"]', metadata.description],
+      ['meta[name="twitter:title"]', metadata.title],
+      ['meta[name="twitter:description"]', metadata.description],
+    ])
+      document.querySelector(selector)?.setAttribute("content", value);
+  }, [language, pathname, portal, ready]);
   const setLanguage = useCallback(
     (value: Language) => updateLanguage(value),
     [],

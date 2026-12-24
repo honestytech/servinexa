@@ -1,9 +1,12 @@
-import { and, eq, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, ne, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
 import type { Pool } from "pg";
 import {
   applicationEnvironment,
+  parseCapability,
+  parseJson,
   type StudioApplication,
+  type ConnectIntegration,
   type StudioAudit,
   type StudioVersion,
   type ChannelBinding,
@@ -15,6 +18,7 @@ import {
   ControlRejected,
   type ControlRepository,
   type Workspace,
+  type ControlCollection,
 } from "../application/control-plane.js";
 import * as schema from "./control-schema.js";
 import {
@@ -23,6 +27,8 @@ import {
   workspaceBytes,
 } from "../application/sandbox-limits.js";
 import { lockSandboxCounter, saveSandboxCounter } from "./sandbox-usage.js";
+import { capabilityContractMetadata, verifyManagedConnectionReads } from "./managed-connection-read-schema.js";
+import { mockContractMetadata } from "./mock-response-read-schema.js";
 
 const tables = {
   drafts: schema.studioDrafts,
@@ -36,14 +42,19 @@ const decode = <T>(document: string): T => JSON.parse(document) as T;
 export class PostgresControlRepository implements ControlRepository {
   readonly #db;
   readonly #sandbox;
+  readonly #pool;
   constructor(
     pool: Pool,
     sandbox?: { limits: SandboxLimits; clock: () => number },
   ) {
+    this.#pool = pool;
     this.#db = drizzle(pool, { schema, logger: false });
     this.#sandbox = sandbox
       ? { ...sandbox, limits: validateSandboxLimits(sandbox.limits) }
       : undefined;
+  }
+  verifySchema() {
+    return verifyManagedConnectionReads(this.#pool);
   }
   async sandboxUsage(tenant: string): Promise<SandboxUsage | null> {
     const policy = this.#sandbox;
@@ -72,6 +83,150 @@ export class PostgresControlRepository implements ControlRepository {
         ),
       );
     return rows[0] ? decode<StudioApplication>(rows[0].document) : undefined;
+  }
+  async managedRevision(tenant: string, appId: string, id: string) {
+    const table = schema.connectIntegrations;
+    const rows = await this.#db.select({document: table.document}).from(table)
+      .innerJoin(schema.studioApplications, eq(table.application_id, schema.studioApplications.id))
+      .where(and(
+        eq(schema.studioApplications.tenant_id, tenant),
+        eq(table.application_id, appId), eq(table.id, id),
+        sql`${table.document}::json->>'mode'='managed'`,
+      )).limit(1);
+    return rows[0] ? decode<ConnectIntegration>(rows[0].document) : undefined;
+  }
+  latestMockResponse(tenant: string, appId: string, capabilityDigest: string) {
+    return this.#db.transaction(async (tx) => {
+      const apps = schema.studioApplications;
+      const app = await tx.select({id: apps.id}).from(apps)
+        .where(and(eq(apps.tenant_id, tenant), eq(apps.id, appId))).limit(1);
+      if (!app[0]) throw new ControlRejected(404, "NOT_FOUND");
+      const metadata = schema.mockContracts, integrations = schema.connectIntegrations;
+      const rows = await tx.select({document: integrations.document}).from(metadata)
+        .innerJoin(integrations, and(
+          eq(integrations.id, metadata.integration_id),
+          eq(integrations.application_id, metadata.application_id),
+        )).where(and(eq(metadata.application_id, appId), eq(metadata.capability_digest, capabilityDigest)))
+        .orderBy(desc(metadata.revision), desc(metadata.integration_id)).limit(1);
+      return rows[0] ? decode<ConnectIntegration>(rows[0].document) : null;
+    }, {isolationLevel: "repeatable read", accessMode: "read only"});
+  }
+  managedConnection(
+    tenant: string, appId: string, capability: string, version: string, expectedDigest: string,
+  ) {
+    return this.#db.transaction(async (tx) => {
+      const apps = schema.studioApplications;
+      const rows = await tx.select({document: apps.document}).from(apps)
+        .where(and(eq(apps.tenant_id, tenant), eq(apps.id, appId))).limit(1);
+      if (!rows[0]) throw new ControlRejected(404, "NOT_FOUND");
+      const workspace: import("../application/managed-connections.js").ManagedConnectionWorkspace = {
+        app: decode(rows[0].document), drafts: [], versions: [], integrations: [],
+      };
+      const metadata = schema.capabilityContracts;
+      const identity = and(
+        eq(metadata.application_id, appId),
+        eq(metadata.capability_id, capability),
+        eq(metadata.contract_version, version),
+      );
+      const saved = await tx.select({capability: metadata.capability}).from(metadata).where(and(
+        identity, eq(metadata.capability_digest, expectedDigest),
+        inArray(metadata.source_kind, ["draft", "version"]),
+      )).limit(1);
+      if (saved[0]) workspace.saved_capability = parseCapability(parseJson(saved[0].capability));
+      const table = schema.connectIntegrations;
+      const where = and(identity, eq(metadata.source_kind, "managed"));
+      const records = await tx.select({document: table.document}).from(metadata)
+        .innerJoin(table, and(eq(table.id, metadata.source_id), eq(table.application_id, metadata.application_id)))
+        .where(where).orderBy(desc(metadata.revision), desc(metadata.source_id)).limit(10);
+      workspace.integrations = records.map((row) => decode<ConnectIntegration>(row.document));
+      const conflicts = await tx.select({id: metadata.source_id}).from(metadata).where(and(
+        where, ne(metadata.capability_digest, expectedDigest),
+      )).limit(1);
+      workspace.conflicting_contract = conflicts.length > 0;
+      return workspace;
+    }, {isolationLevel: "repeatable read", accessMode: "read only"});
+  }
+  collection<K extends ControlCollection>(
+    tenant: string, appId: string, kind: K, offset: number, limit: number,
+    options: {cursor?: string; summary?: boolean; mode?: "http" | "mock"} = {},
+  ) {
+    return this.#db.transaction(async tx => {
+      const application = (await tx.select({id: schema.studioApplications.id})
+        .from(schema.studioApplications).where(and(
+          eq(schema.studioApplications.tenant_id, tenant),
+          eq(schema.studioApplications.id, appId),
+        )))[0];
+      if (!application) throw new ControlRejected(404, "NOT_FOUND");
+      const table = tables[kind as ControlCollection];
+      const where = and(eq(table.application_id, appId),
+        kind === "integrations"
+          ? options.mode
+            ? sql`${table.document}::json->>'mode'=${options.mode}`
+            : sql`${table.document}::json->>'mode' IN ('http','mock')`
+          : undefined);
+      const total = (await tx.select({total: sql<number>`count(*)::int`})
+        .from(table).where(where))[0]!.total;
+      if (kind === "bindings") {
+        let cursor: {version: number; id: string} | undefined;
+        if (options.cursor) {
+          try {
+            cursor = JSON.parse(Buffer.from(options.cursor, "base64url").toString("utf8"));
+            if (!cursor || !Number.isSafeInteger(cursor.version) || cursor.version < 0 ||
+              typeof cursor.id !== "string" || !/^[a-f0-9]{32}$/.test(cursor.id))
+              throw new Error("Invalid cursor");
+          } catch { throw new ControlRejected(422, "INVALID_PAGINATION"); }
+        }
+        const bindings = schema.connectBindings, versions = schema.studioVersions;
+        const publicationVersion = sql<number>`COALESCE(${versions.version},0)`;
+        const rows = await tx.select({document: bindings.document, version: publicationVersion, id: bindings.id})
+          .from(bindings).leftJoin(versions, and(
+            eq(bindings.application_id, versions.application_id),
+            sql`${versions.id}=COALESCE(${bindings.document}::jsonb->>'version_id',${bindings.version_id})`,
+          )).where(and(eq(bindings.application_id, appId), cursor
+            ? sql`(${publicationVersion},${bindings.id})<(${cursor.version},${cursor.id})` : undefined))
+          .orderBy(desc(publicationVersion), desc(bindings.id)).offset(cursor ? 0 : offset).limit(limit);
+        const last = rows.at(-1);
+        return {items: rows.map(row => decode<Workspace[K][number]>(row.document)), total, offset, limit,
+          ...(last && rows.length === limit && offset + rows.length < total ? {
+            next_cursor: Buffer.from(JSON.stringify({version: last.version, id: last.id})).toString("base64url"),
+          } : {}),
+        };
+      }
+      const order = kind === "versions" ? desc(schema.studioVersions.version)
+        : kind === "drafts" || kind === "audit" ? sql`(${table.document}::jsonb->>'created_at')::double precision DESC`
+        : kind === "integrations" ? sql`(${table.document}::json->>'revision')::integer DESC`
+        : desc(table.id);
+      const rows = await tx.select({document: kind === "versions" && options.summary
+        ? sql<string>`json_build_object('id',${table.id},'version',${schema.studioVersions.version})::text` : table.document}).from(table).where(where)
+        .orderBy(...(kind === "versions" ? [order] : [order, desc(table.id)])).offset(offset).limit(limit);
+      return {items: rows.map(row => decode<Workspace[K][number]>(row.document)), total, offset, limit};
+    }, {isolationLevel: "repeatable read", accessMode: "read only"});
+  }
+  async integrationReferences(tenant: string, appId: string, ids: string[]) {
+    if (!ids.length) return [];
+    if (ids.length > 64 || ids.some((id) => !/^[a-f0-9]{32}$/.test(id)))
+      throw new ControlRejected(422, "INVALID_CONNECTION_IDS");
+    const integrations = schema.connectIntegrations;
+    return this.#db
+      .select({
+        id: integrations.id,
+        mode: sql<
+          ConnectIntegration["mode"]
+        >`${integrations.document}::jsonb->>'mode'`,
+        capability: sql<string>`${integrations.document}::jsonb->>'capability'`,
+      })
+      .from(integrations)
+      .innerJoin(
+        schema.studioApplications,
+        eq(integrations.application_id, schema.studioApplications.id),
+      )
+      .where(
+        and(
+          eq(schema.studioApplications.tenant_id, tenant),
+          eq(integrations.application_id, appId),
+          inArray(integrations.id, ids),
+        ),
+      );
   }
   async tenants() {
     const result = await this.#db.execute<{ id: string; name: string }>(
@@ -135,6 +290,10 @@ export class PostgresControlRepository implements ControlRepository {
           application_id: app.id,
           document: JSON.stringify(draft),
         });
+      if (draft) {
+        const metadata = capabilityContractMetadata(app.id, "drafts", draft);
+        if (metadata.length) await tx.insert(schema.capabilityContracts).values(metadata);
+      }
       if (counter) {
         counter.applications++;
         counter.storage_bytes += bytes;
@@ -212,7 +371,9 @@ export class PostgresControlRepository implements ControlRepository {
           workspace.audit.sort(
             (a, b) => b.created_at - a.created_at || b.id.localeCompare(a.id),
           );
-          workspace.integrations.sort((a, b) => b.revision - a.revision);
+          workspace.integrations.sort(
+            (a, b) => b.revision - a.revision || b.id.localeCompare(a.id),
+          );
           const usageBefore = {
             bytes: counter ? workspaceBytes(workspace) : 0,
             drafts: workspace.drafts.filter((draft) => draft.status === "draft")
@@ -290,6 +451,22 @@ export class PostgresControlRepository implements ControlRepository {
                 await tx
                   .insert(table)
                   .values({ id: record.id, application_id: id, document });
+              if (kind === "drafts" || kind === "versions" || kind === "integrations") {
+                const metadata = schema.capabilityContracts;
+                await tx.delete(metadata).where(and(
+                  eq(metadata.application_id, id), eq(metadata.source_id, record.id),
+                  eq(metadata.source_kind, kind === "drafts" ? "draft" : kind === "versions" ? "version" : "managed"),
+                ));
+                const entries = capabilityContractMetadata(id, kind, record as StudioDraft | StudioVersion | ConnectIntegration);
+                if (entries.length) await tx.insert(metadata).values(entries);
+              }
+              if (kind === "integrations") {
+                await tx.delete(schema.mockContracts).where(and(
+                  eq(schema.mockContracts.application_id, id), eq(schema.mockContracts.integration_id, record.id),
+                ));
+                const metadata = mockContractMetadata(id, record as ConnectIntegration);
+                if (metadata) await tx.insert(schema.mockContracts).values(metadata);
+              }
             }
             for (const key of before.keys())
               if (
@@ -306,6 +483,11 @@ export class PostgresControlRepository implements ControlRepository {
                       eq(table.application_id, id),
                     ),
                   );
+                await tx.delete(schema.capabilityContracts).where(and(
+                  eq(schema.capabilityContracts.application_id, id),
+                  eq(schema.capabilityContracts.source_kind, "draft"),
+                  eq(schema.capabilityContracts.source_id, key.slice(kind.length + 1)),
+                ));
               }
           }
           return result;
@@ -320,12 +502,14 @@ export class PostgresControlRepository implements ControlRepository {
         };
         if (
           failure.code === "23505" &&
-          failure.constraint === "connect_binding_code"
+          (failure.constraint === "connect_binding_code" ||
+            failure.constraint === "connect_binding_local_code")
         )
           throw new ControlRejected(409, "USSD_CODE_IN_USE");
         if (
           failure.code === "23505" &&
-          failure.constraint === "connect_binding_account"
+          (failure.constraint === "connect_binding_account" ||
+            failure.constraint === "connect_binding_account_version")
         )
           throw new ControlRejected(409, "ACCOUNT_ALREADY_BOUND");
         throw error;

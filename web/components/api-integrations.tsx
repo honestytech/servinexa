@@ -1,16 +1,9 @@
 "use client";
 
 import { useEffect, useId, useState, type ReactNode } from "react";
-import {
-  FileUp,
-  KeyRound,
-  Plug,
-  Plus,
-  SquareTerminal,
-  Workflow,
-  X,
-} from "lucide-react";
+import { FileUp, KeyRound, Plug, Plus, Workflow, X } from "lucide-react";
 import type { ControlClient } from "@servinexa/api-client";
+import { Radio, RadioGroup } from "@fluentui/react-components";
 import {
   canonicalJson,
   digest,
@@ -18,19 +11,30 @@ import {
   parseJson,
   type ExperienceDocument,
 } from "@servinexa/contracts";
-import { Button, Input, Label, MessageBar } from "./ui";
+import { Badge, Button, Input, Label, MessageBar } from "./ui";
 import OpenApiImport from "./openapi-import";
 import ApiRequestEditor, {
   type ApiDraftCredentials,
 } from "./api-request-editor";
 import ApiConnectionSettings from "./api-connection-settings";
 import RuntimePhone from "./runtime-phone";
+import ManagedApiAction from "./managed-api-action";
+import ApiActionUsage from "./api-action-usage";
+import TechnicalDetails from "./technical-details";
 import { useLocale } from "../lib/i18n";
+import { integrationLabel, resourceLabels } from "../lib/menu";
+import {
+  readStudioConnections,
+  unresolvedStudioConnections,
+  type StudioConnection,
+} from "../lib/studio-connections";
 
 export default function ApiIntegrations({
   document,
   editable,
   onChange,
+  onDirtyChange,
+  onActivityChange,
   client,
   appId,
   environment,
@@ -41,6 +45,8 @@ export default function ApiIntegrations({
   document: ExperienceDocument;
   editable: boolean;
   onChange: (document: ExperienceDocument) => void;
+  onDirtyChange?: (dirty: boolean) => void;
+  onActivityChange?: (pending: boolean) => void;
   client?: ControlClient;
   appId?: string;
   environment?: "sandbox" | "production";
@@ -48,20 +54,83 @@ export default function ApiIntegrations({
   onConnect?: () => void;
   toolbarActions?: ReactNode;
 }) {
-  const { t } = useLocale();
+  const { t, number } = useLocale();
   const groupId = useId();
   const [selected, setSelected] = useState("");
   const [search, setSearch] = useState("");
-  const [actionLocked, setActionLocked] = useState(false);
+  const [connectionActive, setConnectionActive] = useState(false);
+  const [mockSaving, setMockSaving] = useState(false);
+  const actionLocked = connectionActive || mockSaving;
   const [requestDirty, setRequestDirty] = useState(false);
+  const [openApiDirty, setOpenApiDirty] = useState(false);
+  const [connectionDirty, setConnectionDirty] = useState(false);
+  const [mockDirty, setMockDirty] = useState(false);
+  const connectionScope = appId + canonicalJson(document.api_connections ?? {});
+  const [connectionLookup, setConnectionLookup] = useState<{
+    scope: string;
+    items?: StudioConnection[];
+    failed?: boolean;
+  }>();
+  useEffect(() => {
+    let active = true;
+    setConnectionLookup(undefined);
+    if (client && appId && Object.keys(document.api_connections ?? {}).length)
+      void readStudioConnections(
+        client,
+        appId,
+        Object.values(document.api_connections ?? {}),
+      )
+        .then((items) => {
+          if (active) setConnectionLookup({ scope: connectionScope, items });
+        })
+        .catch(() => {
+          if (active)
+            setConnectionLookup({ scope: connectionScope, failed: true });
+        });
+    return () => {
+      active = false;
+    };
+  }, [client, appId, connectionScope, document.api_connections]);
+  const connections =
+    connectionLookup?.scope === connectionScope
+      ? connectionLookup.items
+      : undefined;
+  const connectionFailed =
+    connectionLookup?.scope === connectionScope && connectionLookup.failed;
+  const unresolvedConnections = connections
+    ? unresolvedStudioConnections(document, connections)
+    : [];
+  useEffect(() => {
+    onActivityChange?.(actionLocked);
+  }, [actionLocked, onActivityChange]);
+  useEffect(() => () => onActivityChange?.(false), [onActivityChange]);
   const [requestNotice, setRequestNotice] = useState(false);
   const [updating, setUpdating] = useState(false);
   const [testOpen, setTestOpen] = useState(false);
+  const [mockContextVisited, setMockContextVisited] = useState("");
   const [sendVersion, setSendVersion] = useState(0);
   const [credentials, setCredentials] = useState<ApiDraftCredentials>({
     secret: "",
     username: "",
   });
+  useEffect(() => {
+    onDirtyChange?.(
+      requestDirty ||
+        openApiDirty ||
+        connectionDirty ||
+        mockDirty ||
+        !!credentials.secret ||
+        !!credentials.username,
+    );
+  }, [
+    requestDirty,
+    openApiDirty,
+    connectionDirty,
+    mockDirty,
+    credentials,
+    onDirtyChange,
+  ]);
+  useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
   const [visited, setVisited] = useState(active);
   useEffect(() => {
     if (active) setVisited(true);
@@ -70,7 +139,18 @@ export default function ApiIntegrations({
   const raw = parseJson(document.capabilities);
   const allCapabilities = Array.isArray(raw) ? raw.map(parseCapability) : [];
   const capabilities = allCapabilities.filter(
-    (item) => item.execution.kind === "http",
+    (item) =>
+      item.execution.kind === "http" ||
+      item.execution.kind === "generic_operation",
+  );
+  const actionNames = resourceLabels(
+    Object.fromEntries(
+      capabilities.map(({ id }) => [
+        id,
+        { name: integrationLabel(id.replaceAll(".", "_")) },
+      ]),
+    ),
+    t("Unnamed action"),
   );
   const [importOpen, setImportOpen] = useState(() => capabilities.length === 0);
   const capability =
@@ -80,8 +160,17 @@ export default function ApiIntegrations({
   const key = capability
     ? `${capability.id}:${capability.contract_version}`
     : "";
+  const mockContext = capability
+    ? `${appId}:${environment}:${key}:${digest(capability)}`
+    : "";
   const editingNew = importOpen && !updating;
-  const selectionLocked = actionLocked || requestDirty || editingNew;
+  const unsavedRequest =
+    requestDirty ||
+    connectionDirty ||
+    mockDirty ||
+    !!credentials.secret ||
+    !!credentials.username;
+  const selectionLocked = actionLocked || unsavedRequest || editingNew;
   let newId = "new_api";
   for (
     let index = 1;
@@ -108,10 +197,11 @@ export default function ApiIntegrations({
     setImportOpen(false);
     setUpdating(false);
     setTestOpen(false);
+    setMockContextVisited("");
   };
   const query = search.trim().toLowerCase();
   const visible = capabilities.filter((item) =>
-    `${item.id} ${item.description} ${item.execution.kind === "http" ? `${item.execution.method} ${item.execution.path}` : ""}`
+    `${actionNames[item.id]} ${item.id} ${item.description ?? ""} ${item.contract_version} ${item.execution.kind === "http" ? `${t("HTTP API")} ${item.execution.method} ${item.execution.path}` : item.execution.kind === "generic_operation" ? `${t("Managed action")} ${item.execution.operation_id} ${item.execution.operation_version}` : ""}`
       .toLowerCase()
       .includes(query),
   );
@@ -120,29 +210,46 @@ export default function ApiIntegrations({
   return (
     <div className="api-integrations api-workspace">
       <div className="api-workspace-toolbar">
-        <div className="api-studio-heading">
-          <span className="api-studio-mark">
-            <SquareTerminal aria-hidden="true" />
-          </span>
-          <div>
-            <h2>{t("API Studio")}</h2>
-          </div>
+        <Label className="api-workspace-search">
+          {t("Search APIs")}
+          <Input
+            aria-label={t("Search APIs")}
+            value={search}
+            placeholder={t("Search by name, method or path")}
+            onChange={(event) => setSearch(event.target.value)}
+          />
+        </Label>
+        <div className="api-workspace-actions">
           {toolbarActions}
+          <Button
+            className="primary"
+            icon={<Plus />}
+            type="button"
+            disabled={!editable || actionLocked || unsavedRequest}
+            onClick={() => {
+              setUpdating(false);
+              setImportOpen(true);
+              setCredentials({ secret: "", username: "" });
+            }}
+          >
+            {t("Add API")}
+          </Button>
         </div>
-        <Button
-          className="primary"
-          icon={<Plus />}
-          type="button"
-          disabled={!editable || actionLocked || requestDirty}
-          onClick={() => {
-            setUpdating(false);
-            setImportOpen(true);
-            setCredentials({ secret: "", username: "" });
-          }}
-        >
-          {t("Add API")}
-        </Button>
       </div>
+      {connectionFailed && (
+        <MessageBar intent="warning" role="status">
+          {t(
+            "API connections could not be checked. Verify them in Connections.",
+          )}
+        </MessageBar>
+      )}
+      {unresolvedConnections.length > 0 && (
+        <MessageBar intent="warning" role="status">
+          {t("Reconfigure API connections in this app: {0}", {
+            0: unresolvedConnections.join(", "),
+          })}
+        </MessageBar>
+      )}
       {!capability && (
         <section className="api-workspace-empty">
           <span className="api-workspace-mark" aria-hidden="true">
@@ -201,6 +308,7 @@ export default function ApiIntegrations({
               if (requestDirty && !window.confirm(t("Discard request edits?")))
                 return;
               setRequestDirty(false);
+              setCredentials({ secret: "", username: "" });
               setImportOpen(false);
             }}
           />
@@ -216,87 +324,81 @@ export default function ApiIntegrations({
             onCredentialsChange={setCredentials}
           />
         )}
-        <OpenApiImport
-          document={document}
-          editable={editable && !actionLocked && !requestDirty}
-          {...(updating && capability ? { expectedId: capability.id } : {})}
-          onImport={(next, connection) => {
-            onChange(next);
-            setSelected(connection.capabilityKey);
-            setSearch("");
-            setTestOpen(false);
-            setCredentials({ secret: "", username: "" });
-            setImportOpen(false);
-            setUpdating(false);
-            setRequestDirty(false);
-          }}
-        />
+        {importOpen && (
+          <OpenApiImport
+            onDirtyChange={setOpenApiDirty}
+            document={document}
+            editable={editable && !actionLocked && !requestDirty}
+            {...(updating && capability ? { expectedId: capability.id } : {})}
+            onImport={(next, connection) => {
+              onChange(next);
+              setSelected(connection.capabilityKey);
+              setSearch("");
+              setTestOpen(false);
+              setMockContextVisited("");
+              setCredentials({ secret: "", username: "" });
+              setImportOpen(false);
+              setUpdating(false);
+              setRequestDirty(false);
+            }}
+          />
+        )}
       </section>
       {capability && (
         <div className="api-workspace-grid">
           <aside className="api-workspace-library" aria-label={t("Your APIs")}>
             <div className="api-workspace-section-heading">
-              <h3>{t("Your APIs")}</h3>
-              <span className="api-workspace-count">{capabilities.length}</span>
+              <h2>{t("API actions")}</h2>
+              <Badge>{number(capabilities.length)}</Badge>
             </div>
-            <Label>
-              {t("Search APIs")}
-              <Input
-                aria-label={t("Search APIs")}
-                value={search}
-                placeholder={t("Search by name, method or path")}
-                onChange={(event) => setSearch(event.target.value)}
-              />
-            </Label>
-            <div
+            <RadioGroup
               className="api-workspace-list"
-              role="radiogroup"
               aria-label={t("API action")}
+              name={groupId}
+              value={key}
+              disabled={selectionLocked}
+              onChange={(_, data) => {
+                if (selectionLocked) return;
+                setSelected(data.value);
+                setTestOpen(false);
+                setMockContextVisited("");
+                setCredentials({ secret: "", username: "" });
+              }}
             >
               {visible.map((item) => (
-                <label
+                <Radio
                   className="api-workspace-option"
                   key={`${item.id}:${item.contract_version}`}
-                >
-                  <input
-                    type="radio"
-                    name={groupId}
-                    value={`${item.id}:${item.contract_version}`}
-                    aria-label={t("Select API {0}", {
-                      0: `${item.id}:${item.contract_version}`,
-                    })}
-                    checked={key === `${item.id}:${item.contract_version}`}
-                    disabled={selectionLocked}
-                    onChange={(event) => {
-                      setSelected(event.target.value);
-                      setTestOpen(false);
-                      setCredentials({ secret: "", username: "" });
-                    }}
-                  />
-                  <span>
-                    <span className="api-workspace-option-meta">
-                      {item.execution.kind === "http" && (
-                        <span
-                          className="api-method"
-                          data-method={item.execution.method}
-                        >
-                          {item.execution.method}
+                  value={`${item.id}:${item.contract_version}`}
+                  aria-label={t("Select API {0}", {
+                    0: `${actionNames[item.id]} · ${t("Version {0}", { 0: item.contract_version })}`,
+                  })}
+                  label={
+                    <span className="api-workspace-option-content">
+                      <strong>{actionNames[item.id]}</strong>
+                      <span className="api-workspace-option-meta">
+                        {item.execution.kind === "http" && (
+                          <span
+                            className="api-method"
+                            data-method={item.execution.method}
+                          >
+                            {item.execution.method}
+                          </span>
+                        )}
+                        <span className="muted small">
+                          {t("Version {0}", { 0: item.contract_version })}
                         </span>
-                      )}
-                      <span className="muted small">
-                        {item.contract_version}
                       </span>
+                      {item.execution.kind === "http" && (
+                        <code title={item.execution.path}>
+                          {item.execution.path}
+                        </code>
+                      )}
                     </span>
-                    <strong title={item.id}>{item.id}</strong>
-                    {item.execution.kind === "http" && (
-                      <code title={item.execution.path}>
-                        {item.execution.path}
-                      </code>
-                    )}
-                  </span>
-                </label>
+                  }
+                />
               ))}
-            </div>
+            </RadioGroup>
             {!visible.length && (
               <p role="status" className="muted small">
                 {t("No APIs match your search.")}
@@ -315,31 +417,44 @@ export default function ApiIntegrations({
             aria-label={t("Selected API")}
           >
             <header className="api-workspace-detail-heading">
-              <div>
-                <h3>{capability.id}</h3>
-                <span className="muted small">
-                  {t("Version {0}", { 0: capability.contract_version })}
-                </span>
-                {document.api_connections?.[key] && (
-                  <span className="api-workspace-connection">
-                    {t("Connection selected")}
+              <div className="api-workspace-title">
+                <h3>{actionNames[capability.id]}</h3>
+                <div className="api-workspace-option-meta">
+                  <Badge>
+                    {t(
+                      capability.execution.kind === "http"
+                        ? "HTTP API"
+                        : "Managed action",
+                    )}
+                  </Badge>
+                  <span className="muted small">
+                    {t("Version {0}", { 0: capability.contract_version })}
                   </span>
-                )}
+                </div>
+                {document.api_connections?.[key] &&
+                  connections &&
+                  !unresolvedConnections.includes(key) && (
+                    <span className="api-workspace-connection">
+                      {t("Connection selected")}
+                    </span>
+                  )}
               </div>
               <div className="api-workspace-actions">
-                <Button
-                  type="button"
-                  icon={<FileUp />}
-                  className="icon-button"
-                  aria-label={t("Update API specification")}
-                  disabled={!editable || selectionLocked}
-                  onClick={() => {
-                    setUpdating(true);
-                    setImportOpen(true);
-                  }}
-                >
-                  {t("Update API specification")}
-                </Button>
+                {capability.execution.kind === "http" && (
+                  <Button
+                    type="button"
+                    icon={<FileUp />}
+                    className="icon-button"
+                    aria-label={t("Update API specification")}
+                    disabled={!editable || selectionLocked}
+                    onClick={() => {
+                      setUpdating(true);
+                      setImportOpen(true);
+                    }}
+                  >
+                    {t("Update API specification")}
+                  </Button>
+                )}
                 {onConnect && (
                   <Button
                     type="button"
@@ -359,78 +474,117 @@ export default function ApiIntegrations({
                 </MessageBar>
               )}
             </header>
-            <div hidden={editingNew}>
-              <ApiRequestEditor
-                key={digest(document.api_imports?.[key] ?? capability)}
-                document={document}
-                capability={capability}
-                editable={editable && !actionLocked}
-                onDirtyChange={setRequestDirty}
-                onSave={savedRequest}
-                credentials={credentials}
-                onCredentialsChange={setCredentials}
-                onTest={
-                  client && appId
-                    ? () => {
-                        setTestOpen(true);
-                        setSendVersion((version) => version + 1);
-                      }
-                    : undefined
-                }
+            {capability.description && (
+              <p className="api-workspace-description">
+                {capability.description}
+              </p>
+            )}
+            {capability.execution.kind === "http" && (
+              <TechnicalDetails
+                id={capability.id}
+                label={t("Action ID")}
+                name={actionNames[capability.id]}
               />
-            </div>
-            <section
-              hidden={!testOpen || editingNew}
-              aria-label={t("API test")}
-              className="api-request-test"
-            >
-              <header className="api-workspace-section-heading">
-                <h4>{t("Test request")}</h4>
-                <Button
-                  type="button"
-                  className="icon-button"
-                  icon={<X />}
-                  aria-label={t("Close API test")}
-                  disabled={actionLocked}
-                  onClick={() => setTestOpen(false)}
-                />
-              </header>
-              {(active || visited) && client && appId && (
-                <ApiConnectionSettings
-                  key={appId}
+            )}
+            {!editingNew && (
+              <ApiActionUsage document={document} capability={capability} />
+            )}
+            {capability.execution.kind === "generic_operation" &&
+              !editingNew && (
+                <ManagedApiAction
+                  key={`${appId}:${environment}:${key}:${digest(capability)}`}
+                  document={document}
+                  capability={capability}
+                  name={actionNames[capability.id]}
+                  editable={editable}
                   client={client}
                   appId={appId}
-                  document={document}
-                  editable={editable && !requestDirty && !editingNew}
-                  selectedCapability={key}
                   environment={environment}
-                  step="test"
-                  sendVersion={sendVersion}
-                  draftCredentials={credentials}
-                  onCredentialsCleared={() =>
-                    setCredentials({ secret: "", username: "" })
-                  }
-                  onActivityChange={setActionLocked}
-                  onConnectionChange={(id) => {
-                    if (document.api_connections?.[key] !== id)
-                      onChange({
-                        ...document,
-                        api_connections: {
-                          ...document.api_connections,
-                          [key]: id,
-                        },
-                      });
-                  }}
+                  onDirtyChange={setRequestDirty}
+                  onActivityChange={setConnectionActive}
+                  onMockDirtyChange={setMockDirty}
+                  onMockActivityChange={setMockSaving}
                 />
               )}
-            </section>
+            {capability.execution.kind === "http" && (
+              <div hidden={editingNew}>
+                <ApiRequestEditor
+                  key={digest(document.api_imports?.[key] ?? capability)}
+                  document={document}
+                  capability={capability}
+                  editable={editable && !actionLocked && !mockDirty}
+                  onDirtyChange={setRequestDirty}
+                  onSave={savedRequest}
+                  credentials={credentials}
+                  onCredentialsChange={setCredentials}
+                  onTest={
+                    client && appId
+                      ? () => {
+                          setTestOpen(true);
+                          setMockContextVisited(mockContext);
+                          setSendVersion((version) => version + 1);
+                        }
+                      : undefined
+                  }
+                />
+              </div>
+            )}
+            {capability.execution.kind === "http" && (
+              <section
+                hidden={!testOpen || editingNew}
+                aria-label={t("API test")}
+                className="api-request-test"
+              >
+                <header className="api-workspace-section-heading">
+                  <h4>{t("Test request")}</h4>
+                  <Button
+                    type="button"
+                    className="icon-button"
+                    icon={<X />}
+                    aria-label={t("Close API test")}
+                    disabled={actionLocked || mockDirty}
+                    onClick={() => setTestOpen(false)}
+                  />
+                </header>
+                {(active || visited) && client && appId && (
+                  <ApiConnectionSettings
+                    onDirtyChange={setConnectionDirty}
+                    key={appId}
+                    client={client}
+                    appId={appId}
+                    document={document}
+                    editable={editable && !requestDirty && !editingNew}
+                    selectedCapability={key}
+                    environment={environment}
+                    step="test"
+                    sendVersion={sendVersion}
+                    draftCredentials={credentials}
+                    onCredentialsCleared={() =>
+                      setCredentials({ secret: "", username: "" })
+                    }
+                    onActivityChange={setConnectionActive}
+                    onConnectionChange={(id) => {
+                      if (document.api_connections?.[key] !== id)
+                        onChange({
+                          ...document,
+                          api_connections: {
+                            ...document.api_connections,
+                            [key]: id,
+                          },
+                        });
+                    }}
+                  />
+                )}
+              </section>
+            )}
           </section>
         </div>
       )}
-      {capability && (
+      {capability?.execution.kind === "http" && (
         <div className="api-workspace-mocks" hidden={!testOpen || editingNew}>
-          {(active || visited) && client && appId && (
+          {mockContextVisited === mockContext && client && appId && (
             <RuntimePhone
+              key={mockContext}
               client={client}
               appId={appId}
               document={document}
@@ -438,6 +592,8 @@ export default function ApiIntegrations({
               variant="settings"
               mockCapabilities={canonicalJson([capability], false)}
               allowRandomMocks={environment === "sandbox"}
+              onDirtyChange={setMockDirty}
+              onActivityChange={setMockSaving}
             />
           )}
         </div>

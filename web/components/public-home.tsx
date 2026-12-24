@@ -43,8 +43,8 @@ const pageIntroductions = {
     "Acknowledgements for the open-source icons used on this website.",
   ],
   "use-cases": [
-    "A useful starting point for your idea.",
-    "Explore six editable journeys for everyday needs. Choose your template, make it yours and test it safely in Sandbox.",
+    "Start with a service your customers need.",
+    "Help customers request support, check order status or plan appointments. Start with an editable English or French workflow and connect your systems.",
   ],
   platform: [
     "A clear path from idea to release.",
@@ -62,6 +62,10 @@ const pageIntroductions = {
     "Answers before your first launch.",
     "Understand accounts, APIs, provider requirements and the difference between publishing a version and activating a real service.",
   ],
+  contact: [
+    "Let's plan your connected service.",
+    "Tell us what you want to build. We will discuss the connections, usage and commercial terms for your project.",
+  ],
 } as const;
 const legacySections: Record<string, string> = {
   "#use-cases": "/use-cases",
@@ -78,6 +82,30 @@ const legacySections: Record<string, string> = {
   "#data-and-access": "/faq",
   "#support-and-rollout": "/faq",
 };
+
+function RolloutChannelCard({
+  channel: { id, name, status, provider, description },
+}: {
+  channel: (typeof rolloutChannels)[number];
+}) {
+  const { t } = useLocale();
+  return (
+    <article className={styles.channelCard} aria-label={t(name)}>
+      <span
+        className={`${styles.iconTile} ${id === "whatsapp" ? styles.whatsapp : id === "messenger" ? styles.messenger : ""}`}
+      >
+        <PublicChannelIcon channel={id} size={25} />
+      </span>
+      <h3>{t(name)}</h3>
+      <p className={styles.channelStatus}>{t(status)}</p>
+      <p>{t(description)}</p>
+      <dl>
+        <dt>{t("Provider route")}</dt>
+        <dd>{t(provider)}</dd>
+      </dl>
+    </article>
+  );
+}
 
 export default function PublicHome({
   page = "home",
@@ -175,12 +203,12 @@ export default function PublicHome({
                   {t("Your ideas. Connected.")}
                 </p>
                 <h1 id="home-title">
-                  {t("Turn everyday requests")}{" "}
-                  <span>{t("into connected services.")}</span>
+                  {t("Build connected customer services")}{" "}
+                  <span>{t("— visually.")}</span>
                 </h1>
                 <p className={styles.lead}>
                   {t(
-                    "Design workflows visually. Test in Sandbox. Launch approved services with Servinexa.",
+                    "Design workflows, connect your business APIs and test in a free Sandbox. Prepare your Production launch with Servinexa.",
                   )}
                 </p>
                 <div className={styles.actions}>
@@ -191,15 +219,15 @@ export default function PublicHome({
                     size="large"
                     icon={<ArrowRight aria-hidden="true" />}
                   >
-                    {t("Start building")}
+                    {t("Start free")}
                   </Button>
                   <Button
                     as="a"
-                    href="/use-cases"
+                    href="/contact"
                     appearance="secondary"
                     size="large"
                   >
-                    {t("See what you can build")}
+                    {t("Discuss your project")}
                   </Button>
                 </div>
                 <p className={styles.note}>
@@ -607,7 +635,7 @@ export default function PublicHome({
             </div>
             <p className={styles.exampleNote}>
               {t(
-                "Templates do not send job alerts, take payments, create tickets, book appointments or fetch orders. Connect and test your own APIs separately. Channels and integrations depend on qualified connections.",
+                "Templates are editable starting points. Connect and test your own APIs for real alerts, payments, tickets, appointments or order results. Channel availability is confirmed before launch.",
               )}{" "}
               <a href="/faq#channel-availability">
                 {t("Check channel availability")}
@@ -814,38 +842,21 @@ export default function PublicHome({
               </figcaption>
             </figure>
             <div className={styles.grid}>
-              {rolloutChannels.map(
-                ({ id: channel, name, status, provider, description }) => (
-                  <article
-                    key={name}
-                    className={styles.channelCard}
-                    aria-label={t(name)}
-                  >
-                    <span
-                      className={`${styles.iconTile} ${channel === "whatsapp" ? styles.whatsapp : channel === "messenger" ? styles.messenger : ""}`}
-                    >
-                      <PublicChannelIcon channel={channel} size={25} />
-                    </span>
-                    <h3>{t(name)}</h3>
-                    <p className={styles.channelStatus}>{t(status)}</p>
-                    <p>{t(description)}</p>
-                    <dl>
-                      <dt>{t("Provider route")}</dt>
-                      <dd>{t(provider)}</dd>
-                    </dl>
-                  </article>
-                ),
-              )}
+              {rolloutChannels
+                .filter(({ status }) => status !== "Not available")
+                .map((channel) => (
+                  <RolloutChannelCard key={channel.id} channel={channel} />
+                ))}
             </div>
             <div className={styles.channelPlanning}>
               <p>
                 {t(
-                  "Provider accounts, approvals, numbers, shortcodes and third-party fees are separate unless your agreement says otherwise. Signup does not activate a telecom or messaging provider.",
+                  "Bring your provider account and any required number or shortcode. We confirm supported connections before launch. Provider contracts and fees are separate unless your agreement states otherwise.",
                 )}
               </p>
               <Button
                 as="a"
-                href="/faq#support-and-rollout"
+                href="/contact"
                 appearance="secondary"
                 icon={<ArrowRight size={18} aria-hidden="true" />}
               >
@@ -860,61 +871,70 @@ export default function PublicHome({
 
         {page === "channels" && (
           <section
-            id="channel-roadmap"
             className={styles.section}
             aria-labelledby="channel-roadmap-title"
           >
-            <p className={styles.eyebrow}>{t("LOOKING AHEAD")}</p>
-            <h2 id="channel-roadmap-title">
-              {t("Future channel integrations")}
-            </h2>
-            <p className={styles.sectionIntro}>
-              {t(
-                "Our roadmap extends beyond the current rollout. Telegram is a planned adapter; the other channels below are integration candidates, not available services or guaranteed delivery commitments.",
-              )}
-            </p>
-            <div className={styles.channelPlanning}>
-              <p>
+            <details id="channel-roadmap" className={styles.roadmapDisclosure}>
+              <summary>
+                <h2 id="channel-roadmap-title">
+                  {t("Future channel integrations")}
+                </h2>
+              </summary>
+              <div className={styles.grid}>
+                {rolloutChannels
+                  .filter(({ status }) => status === "Not available")
+                  .map((channel) => (
+                    <RolloutChannelCard key={channel.id} channel={channel} />
+                  ))}
+              </div>
+              <p className={styles.sectionIntro}>
                 {t(
-                  "No launch dates are committed. Every connection depends on provider access, permissions, technical feasibility and separate qualification. Channel-specific consent, session windows, identity rules and features still apply.",
+                  "Our roadmap extends beyond the current rollout. Telegram is a planned adapter; the other channels below are integration candidates, not available services or guaranteed delivery commitments.",
                 )}
               </p>
-            </div>
-            {channelRoadmap.map(({ title, channels }, index) => (
-              <section
-                key={title}
-                className={styles.roadmapGroup}
-                aria-labelledby={`roadmap-group-${index}`}
-              >
-                <h3 id={`roadmap-group-${index}`}>{t(title)}</h3>
-                <div className={styles.grid}>
-                  {channels.map(({ id, name, provider, description }) => (
-                    <article
-                      key={id}
-                      className={styles.channelCard}
-                      aria-label={t(name)}
-                    >
-                      <span className={styles.iconTile}>
-                        <PublicChannelIcon channel={id} size={26} />
-                      </span>
-                      <h4>{t(name)}</h4>
-                      <p className={styles.channelStatus}>
-                        {t(
-                          id === "telegram"
-                            ? "Planned adapter"
-                            : "Roadmap candidate",
-                        )}
-                      </p>
-                      <p>{t(description)}</p>
-                      <dl>
-                        <dt>{t("Provider route")}</dt>
-                        <dd>{t(provider)}</dd>
-                      </dl>
-                    </article>
-                  ))}
-                </div>
-              </section>
-            ))}
+              <div className={styles.channelPlanning}>
+                <p>
+                  {t(
+                    "No launch dates are committed. Every connection depends on provider access, permissions, technical feasibility and separate qualification. Channel-specific consent, session windows, identity rules and features still apply.",
+                  )}
+                </p>
+              </div>
+              {channelRoadmap.map(({ title, channels }, index) => (
+                <section
+                  key={title}
+                  className={styles.roadmapGroup}
+                  aria-labelledby={`roadmap-group-${index}`}
+                >
+                  <h3 id={`roadmap-group-${index}`}>{t(title)}</h3>
+                  <div className={styles.grid}>
+                    {channels.map(({ id, name, provider, description }) => (
+                      <article
+                        key={id}
+                        className={styles.channelCard}
+                        aria-label={t(name)}
+                      >
+                        <span className={styles.iconTile}>
+                          <PublicChannelIcon channel={id} size={26} />
+                        </span>
+                        <h4>{t(name)}</h4>
+                        <p className={styles.channelStatus}>
+                          {t(
+                            id === "telegram"
+                              ? "Planned adapter"
+                              : "Roadmap candidate",
+                          )}
+                        </p>
+                        <p>{t(description)}</p>
+                        <dl>
+                          <dt>{t("Provider route")}</dt>
+                          <dd>{t(provider)}</dd>
+                        </dl>
+                      </article>
+                    ))}
+                  </div>
+                </section>
+              ))}
+            </details>
           </section>
         )}
 
@@ -994,10 +1014,10 @@ export default function PublicHome({
                 <li>
                   <span className={styles.stepNumber}>1</span>
                   <div>
-                    <h3>{t("Create your Developer account")}</h3>
+                    <h3>{t("Build your service")}</h3>
                     <p>
                       {t(
-                        "Sign up with Google to get your own workspace. No invitation or team setup is needed.",
+                        "Create your Developer account with Google, choose a template and design your workflow. No invitation or team setup is needed.",
                       )}
                     </p>
                   </div>
@@ -1005,10 +1025,10 @@ export default function PublicHome({
                 <li>
                   <span className={styles.stepNumber}>2</span>
                   <div>
-                    <h3>{t("Build and test in Sandbox")}</h3>
+                    <h3>{t("Test in Sandbox")}</h3>
                     <p>
                       {t(
-                        "Create your first flow, save a version and explore the conversation in the no-call simulator.",
+                        "Save a version and try every route in the no-call simulator. Sandbox testing needs no business documents. Real API tests use separately configured connections and your explicit confirmation.",
                       )}
                     </p>
                   </div>
@@ -1016,10 +1036,21 @@ export default function PublicHome({
                 <li>
                   <span className={styles.stepNumber}>3</span>
                   <div>
-                    <h3>{t("Go live with Servinexa")}</h3>
+                    <h3>{t("Connect your systems")}</h3>
                     <p>
                       {t(
-                        "Confirm your plan and supported connections with Servinexa, then request Production activation.",
+                        "Prepare your APIs and supported channels. Your business owns its provider accounts and authorizes access directly with the provider. Workspace business verification is reused across your apps and channels, subject to applicable requirements.",
+                      )}
+                    </p>
+                  </div>
+                </li>
+                <li>
+                  <span className={styles.stepNumber}>4</span>
+                  <div>
+                    <h3>{t("Launch with Servinexa")}</h3>
+                    <p>
+                      {t(
+                        "Agree your plan, usage and support before launch. Servinexa confirms the qualified connection and activates the agreed workflow version. A later publication needs its own release approval.",
                       )}
                     </p>
                   </div>
@@ -1042,7 +1073,7 @@ export default function PublicHome({
                 </h2>
                 <p className={styles.sectionIntro}>
                   {t(
-                    "Design once in Servinexa Studio. Run on our managed cloud today, with an on-premises Runtime planned for organizations that need local execution and operational control.",
+                    "Design in Servinexa Studio and run qualified services on our managed cloud. We agree the connections, usage and support for your launch with you.",
                   )}
                 </p>
               </div>
@@ -1095,55 +1126,59 @@ export default function PublicHome({
                 <Card className={`${styles.plan} ${styles.deploymentCard}`}>
                   <div className={styles.deploymentCardTop}>
                     <span className={styles.planIcon}>
-                      <Server aria-hidden="true" />
-                    </span>
-                    <span className={styles.deploymentStatus}>
-                      {t("Planned enterprise option")}
+                      <ShieldCheck aria-hidden="true" />
                     </span>
                   </div>
-                  <h3>{t("On-premises Runtime")}</h3>
+                  <h3>{t("Plan your launch with Servinexa")}</h3>
                   <p className={styles.deploymentPitch}>
-                    {t("Keep execution close to your business.")}
+                    {t("A plan built around your service.")}
                   </p>
                   <p>
                     {t(
-                      "Planned for organizations that need provider connections, credentials and conversation data within their own infrastructure, with workflow design and release management in Servinexa Studio.",
+                      "Discuss your workflow, provider accounts and expected usage with us. We confirm supported connections and agree your Production scope and terms before activation.",
                     )}
                   </p>
                   <ul className={styles.deploymentBenefits}>
                     <li>
                       <Check size={18} aria-hidden="true" />
-                      {t("Local provider connections")}
+                      {t("Your service scope and supported connections")}
                     </li>
                     <li>
                       <Check size={18} aria-hidden="true" />
-                      {t("Execution and credentials on your infrastructure")}
+                      {t("Agreed usage, support and commercial terms")}
                     </li>
                     <li>
                       <Check size={18} aria-hidden="true" />
-                      {t("Centralized design and release management")}
+                      {t("Workspace verification reused across apps")}
                     </li>
                   </ul>
-                  <p className={styles.deploymentReadiness}>
-                    {t(
-                      "Not yet available. Enterprise delivery, installation, security, upgrades and support require a separately qualified rollout.",
-                    )}
-                  </p>
                   <div className={styles.deploymentAction}>
                     <Button
                       as="a"
-                      href="/faq#support-and-rollout"
+                      href="/contact"
                       appearance="secondary"
                       icon={<ArrowRight aria-hidden="true" size={18} />}
                     >
-                      {t("Plan your deployment")}
+                      {t("Discuss your project")}
                     </Button>
                   </div>
+                  <details className={styles.futureDeployment}>
+                    <summary>{t("Future deployment options")}</summary>
+                    <h3>
+                      <Server aria-hidden="true" size={20} />{" "}
+                      {t("On-premises Runtime")}
+                    </h3>
+                    <p>
+                      {t(
+                        "On-premises Runtime is a planned option, not an available installation. Studio remains on Servinexa-managed cloud; local Runtime delivery would require separate qualification of installation, security, upgrades and support.",
+                      )}
+                    </p>
+                  </details>
                 </Card>
               </div>
               <p className={styles.deploymentNote}>
                 {t(
-                  "Production activation and commercial terms are agreed with Servinexa. Channel-provider contracts and fees are separate unless your agreement states otherwise. Runtime placement never bypasses operator activation.",
+                  "We agree Production activation and commercial terms with you before launch. Channel-provider contracts and fees are separate unless your agreement states otherwise.",
                 )}
               </p>
             </section>
@@ -1195,7 +1230,7 @@ export default function PublicHome({
                 </span>
                 <h3>{t("Production")}</h3>
                 <p className={styles.planTitle}>
-                  {t("A plan for your workspace")}
+                  {t("Custom quote for your workspace")}
                 </p>
                 <p>
                   {t(
@@ -1218,13 +1253,18 @@ export default function PublicHome({
                   <dt>{t("Separate costs, clearly stated")}</dt>
                   <dd>
                     {t(
-                      "AI credits and channel-provider fees are separate from Runtime usage. Your agreed terms explain the charges.",
+                      "Your workspace plan and Runtime usage are platform charges. Channel-provider charges are separate, and optional AI assistance uses separate AI credits. Confirm each charge and who bills it in your agreed terms.",
                     )}
                   </dd>
                 </dl>
+                <p>
+                  {t(
+                    "Tell us your service goal, intended channels, API connections and expected usage. Your written offer defines the scope, billing period, support, renewal and cancellation terms before you accept it.",
+                  )}
+                </p>
                 <Button
                   as="a"
-                  href="/faq#support-and-rollout"
+                  href="/contact"
                   appearance="secondary"
                   icon={<ArrowRight aria-hidden="true" size={18} />}
                 >
@@ -1294,7 +1334,7 @@ export default function PublicHome({
                   <summary>{t("Is AI required, and is it included?")}</summary>
                   <p>
                     {t(
-                      "You can build workflows manually. Where configured, AI assistance produces proposals for your review, not automatic publication. AI credits are separate from your workspace plan and provider fees.",
+                      "You can build workflows manually. Where configured, AI assistance produces proposals for your review, not automatic publication. AI credits start at zero and require a grant; they are separate from your workspace plan, Runtime usage and provider fees.",
                     )}
                   </p>
                 </details>
@@ -1318,7 +1358,7 @@ export default function PublicHome({
                   </summary>
                   <p>
                     {t(
-                      "The platform has USSD, Web Chat and WhatsApp channel models and HTTPS API integration contracts. Actual availability depends on the qualified adapter and configured provider. Managed Production currently supports approved Web Chat releases; creating a Sandbox does not activate a telecom or messaging provider.",
+                      "Managed Production supports approved Web Chat releases. WhatsApp connections use Meta Cloud API, with setup and Production availability confirmed during onboarding. USSD requires Production qualification; other channels follow their listed availability. We confirm your supported channel and API connections before launch.",
                     )}
                   </p>
                 </details>
@@ -1338,7 +1378,7 @@ export default function PublicHome({
                   </summary>
                   <p>
                     {t(
-                      "Arrange provider registration, access approval, numbers or shortcodes directly with your channel provider. Servinexa does not automatically create provider accounts, allocate shortcodes or include third-party charges.",
+                      "Your business owns its provider accounts and authorizes the permissions needed for a supported connection. Arrange registration, access approval, numbers or shortcodes directly with your provider. Servinexa does not automatically create provider accounts, allocate shortcodes or include third-party charges. Provider consent does not activate Production or imply provider endorsement of Servinexa.",
                     )}
                   </p>
                 </details>
@@ -1350,6 +1390,19 @@ export default function PublicHome({
                     {t(
                       "Runtime placement determines where execution and conversation storage run. Credentials are separate from authored workflows. Confirm data location, access, retention and backup requirements with Servinexa before Production.",
                     )}
+                  </p>
+                </details>
+                <details>
+                  <summary>
+                    {t(
+                      "Does every business need a separate Servinexa privacy policy?",
+                    )}
+                  </summary>
+                  <p>
+                    {t(
+                      "No. Servinexa uses one shared platform privacy framework. Each business remains responsible for its own customer-facing notice, purposes and required consent for its service. A provider connection does not replace those responsibilities.",
+                    )}{" "}
+                    <a href="/privacy">{t("Read the Privacy Policy")}</a>
                   </p>
                 </details>
               </div>
@@ -1368,7 +1421,17 @@ export default function PublicHome({
                   <summary>{t("Does publishing make my app live?")}</summary>
                   <p>
                     {t(
-                      "No. Publishing saves an immutable version. Production requires agreed commercial terms, supported channel configuration and explicit Servinexa operator activation.",
+                      "Publishing saves a version for release. Going live also requires workspace verification, agreed commercial terms and a qualified channel connection. Servinexa activates that exact publication; each later version has its own release approval.",
+                    )}
+                  </p>
+                </details>
+                <details>
+                  <summary>
+                    {t("Do I verify each app and channel separately?")}
+                  </summary>
+                  <p>
+                    {t(
+                      "No. Business verification belongs to your workspace and is reused across apps and channels, subject to applicable requirements and updates. Provider onboarding and exact-publication release approval remain separate. Sandbox testing needs no business documents.",
                     )}
                   </p>
                 </details>
@@ -1390,9 +1453,10 @@ export default function PublicHome({
                   </summary>
                   <p>
                     {t(
-                      "Start with a Developer account and Sandbox. Agree the service scope, pricing, support and deployment requirements directly with Servinexa before activation. On-premises delivery requires separate qualification; signing up does not create an installation or service-level commitment.",
+                      "Start free in Sandbox or discuss your project with us. We agree the service scope, pricing, usage, support and launch requirements before activation. Managed cloud is available today; on-premises Runtime is a planned option, not an available installation.",
                     )}
                   </p>
+                  <a href="/contact">{t("Discuss your project")}</a>
                 </details>
               </div>
             </div>
@@ -1425,7 +1489,47 @@ export default function PublicHome({
           </section>
         )}
 
-        {page !== "credits" && (
+        {page === "contact" && (
+          <section className={styles.section} aria-labelledby="contact-title">
+            <h2 id="contact-title">{t("Tell us about your project")}</h2>
+            <div className={styles.billingGrid}>
+              <Card className={styles.plan}>
+                <h3>{t("Discuss your Production launch")}</h3>
+                <p>
+                  {t(
+                    "Share your service goal, intended channels, systems to connect and expected usage, if known. We will discuss the scope and next steps with you.",
+                  )}
+                </p>
+                <Button
+                  as="a"
+                  appearance="primary"
+                  href={`mailto:sales@servinexa.com?subject=${encodeURIComponent(t("Planning a service with Servinexa"))}`}
+                >
+                  sales@servinexa.com
+                </Button>
+                <p>
+                  {t(
+                    "Please keep credentials, identity documents and private customer data out of your initial email.",
+                  )}
+                </p>
+              </Card>
+              <Card className={styles.plan}>
+                <h3>{t("Explore before you decide")}</h3>
+                <p>
+                  {t(
+                    "Start free with your Google account. Design your workflow and try the no-call simulator before discussing Production. No card or business documents are needed for Sandbox.",
+                  )}
+                </p>
+                <Button as="a" href="/signup" appearance="secondary">
+                  {t("Start free")}
+                </Button>
+                <a href="/pricing">{t("Understand pricing")}</a>
+              </Card>
+            </div>
+          </section>
+        )}
+
+        {page !== "credits" && page !== "contact" && (
           <section className={styles.closing} aria-labelledby="start-title">
             <ServinexaMark size={240} className={styles.closingMark} />
             <div>
@@ -1442,6 +1546,9 @@ export default function PublicHome({
               icon={<ArrowRight aria-hidden="true" />}
             >
               {t("Create your free Sandbox")}
+            </Button>
+            <Button as="a" href="/contact" appearance="secondary" size="large">
+              {t("Discuss your project")}
             </Button>
           </section>
         )}

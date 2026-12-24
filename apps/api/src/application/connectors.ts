@@ -4,6 +4,7 @@ import {
   codePointLength,
   isNumeric,
   PythonFloat,
+  xmlName,
   type Json,
   type JsonObject,
 } from "@servinexa/contracts";
@@ -15,6 +16,30 @@ export class ConnectorError extends Error {
   }
 }
 export const safeMethods = new Set(["GET", "HEAD", "OPTIONS"]);
+export const httpPathSlot = /\{([A-Za-z0-9][A-Za-z0-9_.-]{0,63})\}/g;
+export function validateHttpPathParameters(path: string, mapping: Record<string, string>) {
+  const slots = new Set([...path.matchAll(httpPathSlot)].map((match) => match[1]!));
+  if (
+    /[{}]/.test(path.replace(httpPathSlot, "")) ||
+    slots.size !== Object.keys(mapping).length ||
+    Object.keys(mapping).some((name) => !slots.has(name))
+  )
+    throw new ConnectorError("InvalidHttpIntegration");
+}
+export function validateXmlTransport(
+  root: string,
+  method: string,
+  bodyFields: readonly string[],
+) {
+  if (
+    typeof root !== "string" ||
+    (root &&
+      (!xmlName(root) ||
+        safeMethods.has(method) ||
+        bodyFields.some((name) => !xmlName(name))))
+  )
+    throw new ConnectorError("InvalidHttpIntegration");
+}
 const methods = new Set([...safeMethods, "POST", "PUT", "PATCH", "DELETE"]);
 const reference = /^CONNECTOR_[A-Z0-9_]+$(?![\s\S])/;
 const slot = /\{([a-z][a-z0-9_]*)\}/g;
@@ -70,6 +95,8 @@ export interface PreparedRequest {
   body: Uint8Array;
 }
 const bytes = (value: string) => new TextEncoder().encode(value);
+export const isValidRequestHeaderValue = (value: string): boolean =>
+  !/[^\x20-\x7e\t]/.test(value);
 function asciiJson(value: string): string {
   return JSON.stringify(value).replace(
     /[^\x20-\x7e]/g,
@@ -479,7 +506,7 @@ export class ConnectorClient {
       const body = bytes(content);
       if (bytes(url.toString()).length + body.length > 65536)
         fail("RequestTooLarge");
-      if (Object.values(headers).some((value) => /[^\x20-\x7e\t]/.test(value)))
+      if (Object.values(headers).some((value) => !isValidRequestHeaderValue(value)))
         fail("InvalidRequestHeaders");
       return { url: url.toString(), method: action.method, headers, body };
     } catch (error) {

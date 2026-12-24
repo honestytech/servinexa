@@ -2,6 +2,7 @@ import {
   canonicalJson,
   parseCapability,
   parseJson,
+  PythonFloat,
   type ControlIdentity,
   type StudioSimulation,
 } from "@servinexa/contracts";
@@ -17,6 +18,62 @@ export interface PreparedChannelTurn {
   revision: number;
   event?: string;
   confirm_digest?: string;
+  private_input?: true;
+  private_input_type?: "string" | "json";
+}
+export interface VerifiedChannelIdentity {
+  phone: string;
+  conversation_id: string;
+}
+export interface PrivateChannelRuntime extends StudioRuntime {
+  readonly privateInputs: boolean;
+  retirePrivateInputs(simulation: string): void;
+}
+export function privateChannelRuntime(
+  runtime: StudioRuntime,
+): runtime is PrivateChannelRuntime {
+  return "privateInputs" in runtime && runtime.privateInputs === true;
+}
+export function persistedChannelTurn<T extends PreparedChannelTurn>(
+  runtime: StudioRuntime,
+  prepared: T,
+): T {
+  if (!privateChannelRuntime(runtime) || !prepared.event) return prepared;
+  const event = parseJson(prepared.event);
+  if (
+    event &&
+    typeof event === "object" &&
+    !Array.isArray(event) &&
+    !(event instanceof PythonFloat) &&
+    event.type === "value"
+  ) {
+    const result = {
+      ...prepared,
+      private_input: true as const,
+      private_input_type:
+        typeof event.value === "string"
+          ? ("string" as const)
+          : ("json" as const),
+    };
+    delete result.event;
+    return result;
+  }
+  return prepared;
+}
+export function restoredChannelTurn<T extends PreparedChannelTurn>(
+  prepared: T,
+  text: string | undefined,
+): T {
+  if (!prepared.private_input) return prepared;
+  if (text === undefined)
+    throw new ControlRejected(409, "PRIVATE_INPUT_EXPIRED");
+  return {
+    ...prepared,
+    event: canonicalJson({
+      type: "value",
+      value: prepared.private_input_type === "json" ? parseJson(text) : text,
+    }),
+  };
 }
 export const decodeChannelView = (source: string) =>
   parseJson(source) as unknown as ConversationView;

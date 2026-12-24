@@ -1561,7 +1561,7 @@
   margin-bottom: 0;
 }
 
-@container (max-width: 76rem) {
+@container (max-width: 84rem) {
   .headerInner {
     flex-wrap: wrap;
   }
@@ -1797,4 +1797,12 @@
     outline: 2px solid Highlight;
     outline-offset: -2px;
   }
+}
+.futureDeployment {
+  margin-block: 1.5rem;
+}
+
+.futureDeployment summary,
+.roadmapDisclosure > summary {
+  cursor: pointer;
 }

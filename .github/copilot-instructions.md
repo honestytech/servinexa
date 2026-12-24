@@ -5,6 +5,96 @@ Start with `docs/README.md`, `ARCHITECTURE.md` and `DESIGN.md`.
 `docs/deployment.md` describes the accepted Linux installation; phase/approval
 documents record historical scope, not today's deployment status.
 
+## Contribution scope
+
+Owner-controlled publication is verified at a protected origin branch head:
+native rules allow only GitHub user `cmbuyamba` to create or update those branches.
+The trusted workflow records an Actions-issued attestation for that SHA. This
+content approval persists when the branch moves or is deleted; every new SHA
+needs its own proof or UI-only history validation. Attestations from other
+publishers are not accepted. An older SHA without an observed attestation must
+be republished to an origin branch to establish proof; unobserved historical
+pushes do not grant an exception. Publishing contractor content to origin
+approves that content, so do not mirror unreviewed contractor commits there.
+PR authors and workflow event actors do not grant an
+exception. Identical commit SHAs receive identical scope decisions against the
+same base; copying owner-controlled content does not authorize edits.
+Only main-based audits may publish the canonical scope approval; a different
+comparison base cannot authorize merging into main.
+All other contributors, administrators and bots may change all Studio and Admin
+UI components, pages, styling and UI interactions, but never backend or
+infrastructure. Preserve business rules, API contracts, authorization, payment
+behavior, accessibility and the approved brand assets.
+
+The enforced allowlist is `.tsx`, `.jsx` and `.css` under
+`{web,admin-web}/{app,components}/`, UI component `.test.tsx` files under
+`{web,admin-web}/tests/`, `web/public/servinexa-widget.{css,js}`, and raster images
+(`png`, `jpg`, `jpeg`, `webp`, `gif`, `avif`) under `web/public/images/`.
+API/server directories, Next server entrypoints and `.server.*` modules are
+excluded. Files must be
+regular, non-executable files; renames must stay inside the allowlist. Backend,
+infra, auth/data libraries, contracts, provider integrations, payments, migrations,
+dependencies, configuration, CI, policy and deployment are owner-only. The owner
+must author any backend or infrastructure change separately.
+
+Every introduced commit must stay within the UI allowlist against every parent,
+including edits later reverted. This prevents a previously passing head from
+becoming a protected-file revert when `main` advances. Rebase/squash designer
+branches if updating them would otherwise bring backend changes into their merge
+diffs. The guard refreshes open main PRs after main advances.
+Inspection uses a bounded, shared tree cache and at most 200 uncached tree reads
+per PR; squash long or complex UI histories if they exceed that budget.
+Scope approval is a head-SHA-bound, policy-only GitHub deployment record in
+`ui-contribution-scope`, not an application release. Main requires this approval
+through a ruleset with no bypass actors. The environment permits workflow
+deployments only from `main`, never pull-request merge refs. Fork job names
+cannot forge this gate, and it does not rely on API-created Actions check suites
+or repeatedly appended scope statuses. Approval records must not automatically
+inactivate approvals for other PR heads.
+
+Allowed component files may contain existing effects, permission checks or API
+calls. The automated path check does not prove that edits inside them are
+UI-only. Required owner review must reject changes to business/auth/payment
+logic, network contracts or server behavior, including moving such changes into
+a component to evade the path guard. These architecture checks are not a
+JavaScript sandbox. Never treat a green scope check as semantic approval.
+
+Designers contribute from forks with read/triage access, never write, maintain or
+admin access to this repository. All origin branches must restrict pushes and
+branch creation to `cmbuyamba`. Tags must also restrict creation, updates and
+deletion to that individual user, so a writer cannot forge an Actions status
+through a tagged workflow. Required CI sources must be pinned to GitHub
+Actions, not arbitrary status publishers. Keep strict CI and the scope approval
+in the no-bypass main ruleset. Only the trusted metadata guard may receive
+`deployments: write`; it must never execute contributor code. Do not grant
+designers repository write access, which would allow direct deployment API
+writes. Do not exempt administrator roles,
+teams or apps. Normal contributors cannot approve their own work or update the
+policy. Repository/organization administrators can still administratively change
+GitHub enforcement settings; do not grant designers administrative access.
+
+Frontend rendering lives in `web/` and `admin-web/`; authoritative backend
+behavior stays in `apps/api/` and protected packages. Frontends use only the public
+`@servinexa/api-client` and `@servinexa/contracts` interfaces, not server source
+imports. `pnpm ui:boundaries`, included in required CI, rejects backend/infra
+imports, undeclared server dependencies, computed module loading, server actions
+and private environment access throughout UI source. Designer PRs cannot modify
+the checker, API client, contracts or frontend auth/data libraries to bypass this
+separation. Server authorization remains mandatory regardless of UI state.
+
+Out-of-scope PRs fail the policy workflow, receive no required scope approval,
+and get commit-specific feedback. They remain open for UI-only corrections: GitHub's close API cannot
+atomically require the inspected head, so automatic closure could reject a
+corrected PR. An unverifiable scope fails closed. Allowed UI PRs still require
+normal CI and `cmbuyamba` approval.
+The guard runs trusted `main` code and compares immutable merge-base/head Git
+trees through the base repository without checking out or executing contributor
+code. Main must use a no-bypass `required_deployments` ruleset for the exact
+`ui-contribution-scope` environment, alongside the three strict existing CI checks.
+Do not configure a fourth scope status check. Enforce administrator checks,
+prohibit force pushes and deletion, and restrict updates to `cmbuyamba`.
+The owner's PR-review exception does not exempt anyone else from scope approval.
+
 ## Task and model coordination
 
 - For substantial delegated implementation/debugging, use `gpt-6.1-sol`.

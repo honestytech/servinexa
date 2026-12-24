@@ -8,6 +8,9 @@ export interface ControlIdentity {
   session_expires_at?: number;
   native_ussd_configured?: true;
   native_whatsapp_configured?: true;
+  native_meta_whatsapp_configured?: true;
+  scoped_production_configured?: true;
+  meta_onboarding_configured?: true;
 }
 export interface ProductionGrant {
   binding_id: string;
@@ -142,7 +145,7 @@ export interface ConnectIntegration {
   id: string;
   revision: number;
   name: string;
-  mode: "mock" | "http";
+  mode: "mock" | "http" | "managed";
   capability: string;
   response: string;
   configuration: string;
@@ -208,6 +211,17 @@ export interface StudioSimulation extends ExperienceDocument {
   responses: Record<string, string>;
 }
 export interface StudioAudit {
+  payment_receipt?: {
+    event_id: string;
+    state: "uncertain" | "delivered";
+  };
+  operation_configuration_digest?: string;
+  operation?: {
+    conversation_id: string;
+    capability_id: string;
+    invocation_id: string;
+    status: "dispatching" | "succeeded" | "failed" | "unknown";
+  };
   tester_routing?: {
     binding_id: string;
     revision: number;
@@ -236,6 +250,11 @@ export interface Page<T> {
   total: number;
   offset: number;
   limit: number;
+  next_cursor?: string;
+}
+export interface StudioVersionSummary {
+  id: string;
+  version: number;
 }
 export interface SimulationResponse {
   id: string;

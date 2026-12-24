@@ -1,5 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
+import { controlApiPathname } from "./control-paths";
 
 async function openMobileNavigation(page: Page) {
   await page.waitForLoadState("load");
@@ -8,6 +9,177 @@ async function openMobileNavigation(page: Page) {
   });
   if (await menu.isVisible()) await menu.click();
 }
+async function selectFrench(page: Page) {
+  const french = page.getByRole("button", {
+    name: "Français — Passer l’interface en français",
+  });
+  // Hard navigation can expose the switch before hydration.
+  await expect(async () => {
+    await french.click();
+    await expect(french).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator("html")).toHaveAttribute("lang", "fr");
+  }).toPass({ timeout: 15000 });
+}
+
+test("rollout copy keeps workspace verification, provider consent and publication activation separate in EN and FR", async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
+  const unexpectedRequests: string[] = [];
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.route("**/*", (route) => {
+    const url = new URL(route.request().url());
+    if (
+      url.hostname !== "127.0.0.1" ||
+      /^\/(?:backend|servinexa-api|control\/api)(?:\/|$)/.test(url.pathname)
+    ) {
+      unexpectedRequests.push(route.request().url());
+      return route.abort();
+    }
+    return route.continue();
+  });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  for (const language of ["en", "fr"] as const) {
+    const french = language === "fr";
+    await page.goto("/platform");
+    if (french) {
+      await openMobileNavigation(page);
+      await selectFrench(page);
+      const close = page.getByRole("button", {
+        name: "Fermer la navigation",
+        exact: true,
+      });
+      if (await close.isVisible()) await close.click();
+    }
+    const journey = page.locator("#journey");
+    await expect(journey.getByRole("heading", { level: 3 })).toHaveText(
+      french
+        ? [
+            "Créer votre service",
+            "Tester dans le bac à sable",
+            "Connecter vos systèmes",
+            "Lancer avec Servinexa",
+          ]
+        : [
+            "Build your service",
+            "Test in Sandbox",
+            "Connect your systems",
+            "Launch with Servinexa",
+          ],
+    );
+    await expect(journey).toContainText(
+      french ? "version convenue du workflow" : "agreed workflow version",
+    );
+    for (const route of ["platform", "channels", "pricing", "faq", "privacy"]) {
+      await page.goto(`/${route}`);
+      await expect(page.locator("html")).toHaveAttribute("lang", language);
+      if (route === "channels") {
+        const whatsapp = page.getByRole("article", {
+          name: "WhatsApp",
+          exact: true,
+        });
+        await expect(whatsapp).toContainText(
+          french ? "Préparation de la connexion" : "Connection planning",
+        );
+        await expect(whatsapp).toContainText(
+          french
+            ? "disponibilité en production sont confirmées"
+            : "Production availability are confirmed",
+        );
+        await expect(whatsapp).toContainText(
+          french ? "Meta Cloud API" : "Meta Cloud API",
+        );
+        await expect(whatsapp).not.toContainText(
+          french ? "Déploiement limité approuvé" : "Limited approved rollout",
+        );
+      } else if (route === "pricing") {
+        await expect(page.locator("#billing")).toContainText(
+          french ? "qui le facture" : "who bills it",
+        );
+      } else if (route === "faq") {
+        for (const summary of await page
+          .locator("main details > summary")
+          .all())
+          await summary.click();
+        await expect(page.locator("#provider-accounts")).toContainText(
+          french
+            ? "propriétaire de ses comptes fournisseurs"
+            : "owns its provider accounts",
+        );
+        await expect(page.locator("#questions")).toContainText(
+          french ? "publication exacte" : "that exact publication",
+        );
+        await expect(page.locator("#channel-availability")).toContainText(
+          french
+            ? "Les connexions WhatsApp utilisent Meta Cloud API"
+            : "WhatsApp connections use Meta Cloud API",
+        );
+        await expect(page.locator("#channel-availability")).toContainText(
+          french
+            ? "disponibilité en production sont confirmées"
+            : "Production availability confirmed",
+        );
+        await expect(page.locator("#questions")).toContainText(
+          french
+            ? "réutilisée pour les applications et canaux"
+            : "reused across apps and channels",
+        );
+        await expect(page.locator("#questions")).toContainText(
+          french ? "crédits IA commencent à zéro" : "AI credits start at zero",
+        );
+        await expect(
+          page.getByRole("link", {
+            name: french
+              ? "Lire la politique de confidentialité"
+              : "Read the Privacy Policy",
+            exact: true,
+          }),
+        ).toHaveAttribute("href", "/privacy");
+      } else if (route === "privacy") {
+        await expect(page.locator("#our-role")).toContainText(
+          french
+            ? "politique commune à la plateforme"
+            : "shared platform policy",
+        );
+        await expect(page.locator("#our-role")).toContainText(
+          french ? "notice destinée à ses clients" : "customer-facing notice",
+        );
+        await page.locator('a[href="#data-deletion"]').click();
+        await expect(page.locator("#data-deletion")).toBeInViewport();
+      }
+      expect(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= innerWidth + 1,
+        ),
+        `${route} ${language} horizontal overflow`,
+      ).toBe(true);
+      const results = await new AxeBuilder({ page })
+        .withTags([
+          "wcag2a",
+          "wcag2aa",
+          "wcag21aa",
+          "wcag22aa",
+          "best-practice",
+        ])
+        .analyze();
+      expect(results.violations, `${route} ${language}`).toEqual([]);
+      await page.addStyleTag({
+        content:
+          "html { font-size: 200%; } main * { line-height: 1.5 !important; letter-spacing: .12em !important; word-spacing: .16em !important; } main p { margin-bottom: 2em !important; }",
+      });
+      expect(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= innerWidth + 1,
+        ),
+        `${route} ${language} enlarged text and spacing overflow`,
+      ).toBe(true);
+    }
+  }
+  expect(unexpectedRequests).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
 test("public Studio guide is bilingual, linked and usable without signing in", async ({
   page,
 }) => {
@@ -15,7 +187,7 @@ test("public Studio guide is bilingual, linked and usable without signing in", a
   await page.emulateMedia({ reducedMotion: "reduce" });
   const privateRequests: string[] = [];
   page.on("request", (request) => {
-    if (new URL(request.url()).pathname.includes("/control/api/"))
+    if (controlApiPathname(new URL(request.url()).pathname) !== undefined)
       privateRequests.push(request.url());
   });
   await page.goto("/");
@@ -55,11 +227,7 @@ test("public Studio guide is bilingual, linked and usable without signing in", a
   for (const language of ["en", "fr"]) {
     if (language === "fr") {
       await openMobileNavigation(page);
-      await page
-        .getByRole("button", {
-          name: "Français — Passer l’interface en français",
-        })
-        .click();
+      await selectFrench(page);
       const close = page.getByRole("button", {
         name: "Fermer la navigation",
         exact: true,
@@ -138,7 +306,7 @@ test("dedicated public pages are bilingual, accessible and honest about channel 
 }, info) => {
   const privateRequests: string[] = [];
   page.on("request", (request) => {
-    if (new URL(request.url()).pathname.includes("/control/api/"))
+    if (controlApiPathname(new URL(request.url()).pathname) !== undefined)
       privateRequests.push(request.url());
   });
   await page.emulateMedia({ reducedMotion: "reduce" });
@@ -146,11 +314,7 @@ test("dedicated public pages are bilingual, accessible and honest about channel 
     await page.goto("/");
     if (language === "fr") {
       await openMobileNavigation(page);
-      await page
-        .getByRole("button", {
-          name: "Français — Passer l’interface en français",
-        })
-        .click();
+      await selectFrench(page);
     }
     for (const route of [
       "use-cases",
@@ -159,12 +323,13 @@ test("dedicated public pages are bilingual, accessible and honest about channel 
       "pricing",
       "faq",
       "credits",
+      "contact",
     ]) {
       await page.goto(`/${route}`);
       await expect(page.locator("html")).toHaveAttribute("lang", language);
       await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
       await openMobileNavigation(page);
-      if (route !== "credits") {
+      if (route !== "credits" && route !== "contact") {
         await expect(
           page.locator('#public-navigation a[aria-current="page"]'),
         ).toHaveAttribute("href", `/${route}`);
@@ -174,6 +339,12 @@ test("dedicated public pages are bilingual, accessible and honest about channel 
         exact: true,
       });
       if (await close.isVisible()) await close.click();
+      if (route === "contact") {
+        await expect(
+          page.getByRole("link", { name: "sales@servinexa.com" }),
+        ).toHaveAttribute("href", /^mailto:sales@servinexa\.com\?/);
+        await expect(page.getByRole("textbox")).toHaveCount(0);
+      }
       expect(
         await page.evaluate(
           () => document.documentElement.scrollWidth <= innerWidth + 1,
@@ -190,9 +361,11 @@ test("dedicated public pages are bilingual, accessible and honest about channel 
         .analyze();
       expect(results.violations, `${route} ${language}`).toEqual([]);
       if (route === "channels") {
-        await expect(page.locator("#channels article")).toHaveCount(6);
+        await expect(page.locator("#channels article")).toHaveCount(3);
         const roadmap = page.locator("#channel-roadmap");
-        await expect(roadmap.getByRole("article")).toHaveCount(15);
+        await expect(roadmap).not.toHaveAttribute("open", "");
+        await roadmap.locator("summary").click();
+        await expect(roadmap.getByRole("article")).toHaveCount(18);
         await expect(
           roadmap.getByRole("article", { name: "Telegram", exact: true }),
         ).toContainText(
@@ -215,13 +388,17 @@ test("dedicated public pages are bilingual, accessible and honest about channel 
           await expect(
             roadmap.locator(`[data-channel-icon="${channel}"]`),
           ).toHaveCount(1);
-        for (const channel of ["whatsapp", "messenger", "phone", "sms"])
+        for (const channel of ["whatsapp"])
           await expect(
             page.locator(`#channels article [data-channel-icon="${channel}"]`),
           ).toHaveCount(1);
+        for (const channel of ["messenger", "phone", "sms"])
+          await expect(
+            roadmap.locator(`article [data-channel-icon="${channel}"]`),
+          ).toHaveCount(1);
         await expect(
           page
-            .locator("#channels")
+            .locator("#channel-roadmap")
             .getByText(language === "en" ? "Not available" : "Non disponible", {
               exact: true,
             }),
@@ -244,17 +421,13 @@ test("top navigation stays organized in English and French across desktop, table
   await page.emulateMedia({ reducedMotion: "reduce" });
   const widths =
     testInfo.project.name === "desktop"
-      ? [1600, 1473, 1440, 1280, 1210, 1024]
+      ? [1600, 1473, 1440, 1345, 1344, 1280, 1210, 1024]
       : [768, 390, 320];
   for (const language of ["en", "fr"]) {
     await page.goto("/");
     if (language === "fr") {
       await openMobileNavigation(page);
-      await page
-        .getByRole("button", {
-          name: "Français — Passer l’interface en français",
-        })
-        .click();
+      await selectFrench(page);
     }
     for (const width of widths) {
       await page.setViewportSize({ width, height: 1000 });
@@ -271,6 +444,7 @@ test("top navigation stays organized in English and French across desktop, table
       });
       if (width === 1600) await expect(toggle).not.toBeVisible();
       if (await close.isVisible()) await close.click();
+      if (width === 1344) await expect(toggle).toBeVisible();
       const collapsed = await toggle.isVisible();
       if (collapsed) {
         await expect(navigation).not.toBeVisible();
@@ -485,9 +659,7 @@ test("French typography reflows at 200% and with WCAG text-spacing overrides", a
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/");
   await openMobileNavigation(page);
-  await page
-    .getByRole("button", { name: "Français — Passer l’interface en français" })
-    .click();
+  await selectFrench(page);
   for (const style of [
     "html {font-size:200% !important}",
     "* {line-height:1.5 !important;letter-spacing:.12em !important;word-spacing:.16em !important} p {margin-bottom:2em !important}",
@@ -588,11 +760,7 @@ test("service examples, real Studio capture and Production planning work in both
     await page.goto("/");
     if (language === "fr") {
       await openMobileNavigation(page);
-      await page
-        .getByRole("button", {
-          name: "Français — Passer l’interface en français",
-        })
-        .click();
+      await selectFrench(page);
       const close = page.getByRole("button", {
         name: "Fermer la navigation",
         exact: true,
@@ -602,9 +770,7 @@ test("service examples, real Studio capture and Production planning work in both
     await page
       .getByRole("link", {
         name:
-          language === "en"
-            ? "See what you can build"
-            : "Découvrez ce que vous pouvez créer",
+          language === "en" ? "Explore use cases" : "Découvrir les cas d’usage",
         exact: true,
       })
       .click();
@@ -612,7 +778,7 @@ test("service examples, real Studio capture and Production planning work in both
     await expect(page.locator("#use-cases article")).toHaveCount(6);
     await page.locator('footer a[href="/channels"]').click();
     const channels = page.locator("#channels");
-    await expect(channels.getByRole("article")).toHaveCount(6);
+    await expect(channels.getByRole("article")).toHaveCount(3);
     await expect(channels).toContainText(
       language === "en"
         ? "Mobile operator or USSD gateway"
@@ -625,7 +791,7 @@ test("service examples, real Studio capture and Production planning work in both
           : "Qualification de production en attente",
         { exact: true },
       ),
-    ).toHaveCount(2);
+    ).toHaveCount(1);
     await channels
       .getByRole("link", {
         name:
@@ -635,10 +801,10 @@ test("service examples, real Studio capture and Production planning work in both
         exact: true,
       })
       .click();
-    await expect(page.locator("#support-and-rollout")).toHaveAttribute(
-      "open",
-      "",
-    );
+    await expect(page).toHaveURL(/\/contact$/);
+    await expect(
+      page.getByRole("link", { name: "sales@servinexa.com" }),
+    ).toHaveAttribute("href", /^mailto:sales@servinexa\.com\?/);
     await page.locator('footer a[href="/platform"]').click();
     const images = page.locator("#platform img");
     await expect(images).toHaveCount(2);
@@ -685,10 +851,7 @@ test("service examples, real Studio capture and Production planning work in both
         exact: true,
       })
       .click();
-    await expect(page.locator("#support-and-rollout")).toHaveAttribute(
-      "open",
-      "",
-    );
+    await expect(page).toHaveURL(/\/contact$/);
     await page.goto("/");
     await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
     await page.screenshot({
@@ -700,7 +863,7 @@ test("service examples, real Studio capture and Production planning work in both
   }
 });
 
-test("deployment marketing distinguishes available cloud from planned on-premises delivery", async ({
+test("deployment marketing prioritizes managed cloud and keeps future delivery secondary", async ({
   page,
 }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
@@ -712,23 +875,19 @@ test("deployment marketing distinguishes available cloud from planned on-premise
   await expect(
     deployment.getByText("Available today", { exact: true }),
   ).toBeVisible();
-  await expect(
-    deployment.getByText("Planned enterprise option", { exact: true }),
-  ).toBeVisible();
-  await expect(deployment.getByText(/^Not yet available\./)).toBeVisible();
+  const future = deployment.locator("details");
+  await expect(future).not.toHaveAttribute("open", "");
+  await future.locator("summary").click();
+  await expect(future).toContainText(
+    "planned option, not an available installation",
+  );
   await expect(
     deployment.getByRole("link", { name: "Start in Sandbox", exact: true }),
   ).toHaveAttribute("href", "/signup");
   await deployment
-    .getByRole("link", { name: "Plan your deployment", exact: true })
+    .getByRole("link", { name: "Discuss your project", exact: true })
     .click();
-  await expect(page.locator("#support-and-rollout")).toHaveAttribute(
-    "open",
-    "",
-  );
-  await expect(
-    page.locator("#public-navigation a[aria-current='page']"),
-  ).toHaveAttribute("href", "/faq");
+  await expect(page).toHaveURL(/\/contact$/);
 });
 
 test("grouped FAQs support keyboard disclosure, footer deep links and both languages", async ({
@@ -770,11 +929,7 @@ test("grouped FAQs support keyboard disclosure, footer deep links and both langu
   for (const language of ["en", "fr"]) {
     if (language === "fr") {
       await openMobileNavigation(page);
-      await page
-        .getByRole("button", {
-          name: "Français — Passer l’interface en français",
-        })
-        .click();
+      await selectFrench(page);
       await expect(
         questions.getByRole("group", { name: "Intégrations et données" }),
       ).toBeVisible();
@@ -885,9 +1040,7 @@ test("USSD phone is usable in French dark mode and fits narrow screens", async (
   await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
   await page.goto("/");
   await openMobileNavigation(page);
-  await page
-    .getByRole("button", { name: "Français — Passer l’interface en français" })
-    .click();
+  await selectFrench(page);
   const closeMenu = page.getByRole("button", {
     name: "Fermer la navigation",
     exact: true,
@@ -960,7 +1113,7 @@ test("public website explains signup, Sandbox, Production and billing in both la
   });
   await page.goto("/");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(
-    "Turn everyday requests into connected services.",
+    "Build connected customer services — visually.",
   );
   const menu = page.getByRole("button", {
     name: "Open navigation",
@@ -1002,16 +1155,14 @@ test("public website explains signup, Sandbox, Production and billing in both la
     .analyze();
   expect(results.violations).toEqual([]);
   await openMobileNavigation(page);
-  await page
-    .getByRole("button", { name: "Français — Passer l’interface en français" })
-    .click();
+  await selectFrench(page);
   await page.goto("/pricing");
   await expect(
     page.getByRole("heading", { name: "Sachez ce que vous payez." }),
   ).toBeVisible();
   await page.goto("/");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(
-    "Transformez les demandes du quotidien en services connectés.",
+    "Créez des services connectés pour vos clients — visuellement.",
   );
   expect(
     await page.evaluate(
@@ -1029,6 +1180,106 @@ test("public website explains signup, Sandbox, Production and billing in both la
       "L’aperçu local utilise des comptes de test. L’inscription Google n’est pas activée ici.",
     ),
   ).toBeVisible();
+});
+
+test("language choice survives the website and account origin boundary without signing in", async ({
+  page,
+  baseURL,
+}) => {
+  if (!baseURL || !/^http:\/\/127\.0\.0\.1:\d+$/.test(baseURL))
+    throw new Error("An owned loopback fixture is required");
+  const unexpected: string[] = [];
+  await page.routeWebSocket("**/*", (socket) => {
+    const url = new URL(socket.url());
+    if (!["www.servinexa.com", "servinexa.com"].includes(url.hostname)) {
+      unexpected.push(socket.url());
+      return void socket.close();
+    }
+    // Development hydration needs HMR; keep that transport on the owned fixture.
+    const upstreamUrl = new URL(`${url.pathname}${url.search}`, baseURL);
+    upstreamUrl.protocol = "ws:";
+    const upstream = new WebSocket(upstreamUrl, socket.protocols());
+    upstream.binaryType = "arraybuffer";
+    const pending: (string | Buffer)[] = [];
+    let closed = false;
+    socket.onMessage((message) => {
+      if (upstream.readyState === WebSocket.OPEN) upstream.send(message);
+      else pending.push(message);
+    });
+    upstream.addEventListener("open", () => {
+      for (const message of pending) upstream.send(message);
+    });
+    upstream.addEventListener("message", ({ data }) => {
+      if (!closed)
+        socket.send(typeof data === "string" ? data : Buffer.from(data));
+    });
+    socket.onClose(() => {
+      closed = true;
+      upstream.close();
+    });
+    upstream.addEventListener("close", () => {
+      void socket.close();
+    });
+    upstream.addEventListener("error", () => {
+      void socket.close();
+    });
+  });
+  await page.route("**/*", async (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (url.origin === baseURL) return route.continue();
+    if (!["www.servinexa.com", "servinexa.com"].includes(url.hostname)) {
+      unexpected.push(request.url());
+      return route.abort();
+    }
+    if (url.pathname.endsWith("/auth/config")) {
+      return route.fulfill({
+        json: {
+          configured: true,
+          development: false,
+          provider: "google",
+          signup_enabled: true,
+          session_restore: false,
+        },
+      });
+    }
+    if (url.pathname.endsWith("/auth/session")) {
+      return route.fulfill({
+        status: 401,
+        json: { error: "SESSION_REQUIRED" },
+      });
+    }
+    if (request.method() !== "GET") {
+      unexpected.push(`${request.method()} ${request.url()}`);
+      return route.abort();
+    }
+    return route.fulfill({
+      response: await route.fetch({
+        url: `${baseURL}${url.pathname}${url.search}`,
+      }),
+    });
+  });
+  await page.goto("https://www.servinexa.com/");
+  await openMobileNavigation(page);
+  await selectFrench(page);
+  await page.goto("https://servinexa.com/signup");
+  await expect(page.locator("html")).toHaveAttribute("lang", "fr");
+  await expect(
+    page.getByRole("button", { name: "S’inscrire avec Google" }),
+  ).toBeEnabled();
+  await page.goto("https://www.servinexa.com/pricing");
+  await expect(page.locator("html")).toHaveAttribute("lang", "fr");
+  await openMobileNavigation(page);
+  await page
+    .getByRole("button", { name: "English — Switch interface to English" })
+    .click();
+  await expect(page.locator("html")).toHaveAttribute("lang", "en");
+  await page.goto("https://servinexa.com/login");
+  await expect(page.locator("html")).toHaveAttribute("lang", "en");
+  await expect(
+    page.getByRole("button", { name: "Sign in with Google" }),
+  ).toBeEnabled();
+  expect(unexpected).toEqual([]);
 });
 
 test("signup does not mistake a local fixture for a new developer account and login still opens Studio", async ({

@@ -4,6 +4,7 @@ if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(process.env.SERVINEXA_STUDIO_URL ?? ""))
   throw new Error("Use pnpm test:studio for owned local fixtures");
 export default defineConfig({
   testIgnore: [
+    "**/scoped-activation.fixture.spec.ts",
     "**/website-production.spec.ts",
     "**/workspace-approval.spec.ts",
     "**/commercial-approval.spec.ts",

@@ -1,0 +1,38 @@
+.panel {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.panel form,
+.panel fieldset {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.75rem;
+  min-width: 0;
+}
+.panel fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+.panel label {
+  display: grid;
+  gap: 0.35rem;
+  min-width: 0;
+}
+.panel :global(.fui-Button) {
+  min-height: 44px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.panel :global(.fui-Input),
+.panel :global(.fui-Select),
+.panel :global(.fui-Textarea) {
+  min-width: 0;
+  max-width: 100%;
+}
+.panel :global(.fui-Select) select {
+  max-width: 100%;
+}
+.panel section + section {
+  margin-block-start: 1.5rem;
+}

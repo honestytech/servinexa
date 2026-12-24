@@ -1,5 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
+import { controlApiRoute } from "./control-paths";
 
 for (const language of ["en", "fr"] as const) {
   test(`operator Meta review confirmations, safe rejection diagnostics/replay, unknown fencing and accessible reflow (${language})`, async ({
@@ -24,7 +25,7 @@ for (const language of ["en", "fr"] as const) {
         ? route.continue()
         : route.abort("blockedbyclient");
     });
-    await page.route("**/servinexa-api/control/api/**", (route) => {
+    await page.route(controlApiRoute(), (route) => {
       const request = route.request(),
         path = new URL(request.url()).pathname;
       const reply = (json: unknown) => route.fulfill({ json });

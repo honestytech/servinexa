@@ -13,6 +13,7 @@ import {
   cloneJson,
   canonicalJson,
   navigationFor,
+  supportsHistory,
   type ExperienceDocument,
   type ExperienceNode,
   type VariableDefinition,
@@ -68,8 +69,11 @@ export default function CanvasStepEditor({
   );
   const definition: ReturnType<typeof canvasDefinition> = {
     ...sourceDefinition,
-    schema_version:
-      sourceDefinition.schema_version === "1.0" && node.type === "action"
+    schema_version: Object.values(additionalVariables).some(
+      (variable) => variable.type === "array",
+    )
+      ? "1.3"
+      : sourceDefinition.schema_version === "1.0" && node.type === "action"
         ? "1.1"
         : sourceDefinition.schema_version,
     variables: { ...additionalVariables, ...sourceDefinition.variables },
@@ -138,7 +142,10 @@ export default function CanvasStepEditor({
       {document.canvas.names[target] || target}
     </option>
   ));
-  const variableOptions = Object.keys(definition.variables).map((variable) => (
+  const scalarVariables = Object.keys(definition.variables).filter(
+    (variable) => definition.variables[variable]!.type !== "array",
+  );
+  const variableOptions = scalarVariables.map((variable) => (
     <option key={variable}>{variable}</option>
   ));
   const navigation = navigationFor(
@@ -165,9 +172,10 @@ export default function CanvasStepEditor({
             )) ||
           (updated.type === "action" && updated.routing)
         ) {
-          if (value.schema_version !== "1.2")
+          if (!supportsHistory(value.schema_version)) {
             value.navigation = { history_return: true, main_menu_return: true };
-          value.schema_version = "1.2";
+            value.schema_version = "1.2";
+          }
         }
         if ("message" in updated) {
           if (
@@ -341,7 +349,7 @@ export default function CanvasStepEditor({
             {!Object.keys(definition.capability_refs).length && (
               <p className="muted small">
                 {t(
-                  "Configure an API in Applications & Actions to use an API action.",
+                  "Configure an API in Connections to use an API action.",
                 )}
               </p>
             )}
@@ -436,7 +444,30 @@ export default function CanvasStepEditor({
                 />
               </Label>
             )}
-            {node.type === "menu" && (
+            {node.type === "menu" && node.list && (
+              <>
+                {(["target", "empty_target"] as const).map((route) => (
+                  <Label key={route}>
+                    {t(route === "target" ? "Item selected" : "Empty list")}
+                    <Select
+                      aria-label={t(
+                        route === "target" ? "Item selected" : "Empty list",
+                      )}
+                      value={node.list![route]}
+                      onChange={(event) =>
+                        setNode({
+                          ...node,
+                          list: { ...node.list!, [route]: event.target.value },
+                        })
+                      }
+                    >
+                      {targets}
+                    </Select>
+                  </Label>
+                ))}
+              </>
+            )}
+            {node.type === "menu" && !node.list && (
               <>
                 <h4>{t("Menu choices")}</h4>
                 {node.choices.map((choice, index) => (
@@ -716,7 +747,7 @@ export default function CanvasStepEditor({
                   icon={<Plus />}
                   disabled={!variableOptions.length || node.cases.length >= 32}
                   onClick={() => {
-                    const variable = Object.keys(definition.variables)[0]!;
+                    const variable = scalarVariables[0]!;
                     const schema = definition.variables[variable]!;
                     setNode({
                       ...node,
@@ -752,7 +783,7 @@ export default function CanvasStepEditor({
               <>
                 <p className="muted small">
                   {t(
-                    "Select an API configured in Applications & Actions, then map its inputs and outputs on this node. Connecting sends no API request.",
+                    "Select an API configured in Connections, then map its inputs and outputs on this node. Connecting sends no API request.",
                   )}
                 </p>
                 <Label>
@@ -852,6 +883,13 @@ export default function CanvasStepEditor({
               definition={definition}
               capabilities={document.capabilities}
               onChange={setNode}
+              onAddVariable={(variable, schema, updated) => {
+                setAdditionalVariables((current) => ({
+                  ...current,
+                  [variable]: schema,
+                }));
+                setNode(updated);
+              }}
               onValidity={setValidity}
             />
             {node.type === "action" && (

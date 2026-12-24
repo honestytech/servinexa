@@ -1,0 +1,13 @@
+# Shared app/pins/placement only; customer assets, grants and routes live in scoped SQL records.
+services:
+  api:
+    environment:
+      SERVINEXA_MANAGED_META: approved
+      SERVINEXA_MANAGED_META_APPROVED: ${DEPLOY_ID:?Retain the immutable deployment identity}
+      SERVINEXA_MANAGED_META_CONFIG_FILE: /run/servinexa/managed-meta.json
+    volumes:
+      - type: bind
+        source: ${SERVINEXA_MANAGED_META_CONFIG_HOST:?Select an approved protected managed Meta template}
+        target: /run/servinexa/managed-meta.json
+        read_only: true
+        bind: { create_host_path: false }

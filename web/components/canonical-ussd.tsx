@@ -5,6 +5,8 @@ import { Link2, PhoneCall, RotateCcw } from "lucide-react";
 import {
   controlMessage,
   errorMessage,
+  ScopedProductionClient,
+  type ProductionMenuSelection,
   type ControlClient,
 } from "@servinexa/api-client";
 import type {
@@ -17,6 +19,8 @@ import type {
 import { Badge, Button, Card, Input, Label, MessageBar, Select } from "./ui";
 import { useLocale } from "../lib/i18n";
 import TechnicalDetails from "./technical-details";
+import ScopedProductionGrants from "./scoped-production-grants";
+import { loadControlPages } from "../lib/control-pages";
 import {
   PhoneChrome,
   PhoneDialPad,
@@ -31,20 +35,27 @@ export default function CanonicalUssdPanel({
   publisher,
   editable,
   native = false,
+  tenant,
+  scopedProduction = false,
+  historyAvailable = true,
   onBound,
 }: {
   client: ControlClient;
   appId: string;
-  versions: StudioVersion[];
+  versions: Pick<StudioVersion, "id" | "version">[];
   publisher: boolean;
   editable: boolean;
   native?: boolean;
+  tenant?: string;
+  scopedProduction?: boolean;
+  historyAvailable?: boolean;
   onBound?: (binding: ChannelBinding) => void;
 }) {
   const { t } = useLocale();
+  const switching = native && scopedProduction;
   const [code, setCode] = useState(native ? "" : "777"),
     [version, setVersion] = useState(""),
-    [binding, setBinding] = useState<ChannelBinding | null>(null);
+    [storedBinding, setBinding] = useState<ChannelBinding | null>(null);
   const [session, setSession] = useState<UssdSessionResponse | null>(null),
     [request, setRequest] = useState<UssdFields | null>(null);
   const [input, setInput] = useState(""),
@@ -52,31 +63,109 @@ export default function CanonicalUssdPanel({
     [usage, setUsage] = useState<ChannelUsage | null>(null);
   const [busy, setBusy] = useState(false),
     [error, setError] = useState("");
+  const [bindings, setBindings] = useState<ChannelBinding[]>([]);
+  const [selections, setSelections] = useState<
+    ProductionMenuSelection[] | null
+  >(null);
+  const serviceKeys = [
+    ...new Set([
+      ...bindings.map((item) => item.service_key!),
+      ...(selections ?? [])
+        .filter((item) => item.channel === "ussd")
+        .map((item) => item.service_key!),
+    ]),
+  ].sort();
+  const binding = switching
+    ? (bindings.find(
+        (item) =>
+          item.service_key === code &&
+          item.version_id === (version || versions[0]?.id),
+      ) ?? null)
+    : storedBinding;
+  const candidateAvailable =
+    historyAvailable &&
+    versions.some((item) => item.id === (version || versions[0]?.id));
+  const candidateEditable = publisher && candidateAvailable;
+  async function refreshSelections() {
+    if (!switching || !tenant) return;
+    try {
+      const result = await new ScopedProductionClient(client).menuSelections(
+        tenant,
+        appId,
+      );
+      setSelections(result.items ?? []);
+    } catch {
+      setSelections(null);
+      setError("Channel menu selection is unavailable.");
+    }
+  }
   useEffect(() => {
     let active = true;
-    void client
-      .bindings(appId)
-      .then((page) => {
-        const item = page.items.find(
+    setBindings([]);
+    setBinding(null);
+    setVersion("");
+    setSelections(null);
+    setError("");
+    void Promise.all([
+      loadControlPages((offset, cursor) =>
+        cursor
+          ? client.bindings(appId, offset, cursor)
+          : client.bindings(appId, offset),
+      ),
+      switching && tenant
+        ? new ScopedProductionClient(client)
+            .menuSelections(tenant, appId)
+            .catch(() => {
+              if (active) setError("Channel menu selection is unavailable.");
+              return { items: null };
+            })
+        : Promise.resolve({ items: [] }),
+    ])
+      .then(([items, selected]) => {
+        const candidates = items.filter(
           (binding) =>
             binding.channel === "ussd" &&
             (native
               ? binding.execution_mode === "production"
               : binding.local_active),
         );
-        if (active && item) {
-          setBinding(item);
-          setCode(item.service_key!);
-          setVersion(item.version_id!);
+        if (active) {
+          setBindings(candidates);
+          const selections = Array.isArray(selected.items)
+            ? selected.items
+            : [];
+          setSelections(Array.isArray(selected.items) ? selections : null);
+          const current = selections
+            .filter((item) => item.channel === "ussd")
+            .sort((a, b) =>
+              (a.service_key ?? "").localeCompare(b.service_key ?? ""),
+            )[0];
+          const item = !switching
+            ? candidates[0]
+            : current &&
+              candidates.find((item) => item.id === current.binding_id);
+          setCode(
+            !switching
+              ? (item?.service_key ?? (native ? "" : "777"))
+              : (current?.service_key ??
+                  candidates.map((item) => item.service_key!).sort()[0] ??
+                  ""),
+          );
+          setVersion(
+            current?.publication_id ??
+              (!switching ? item?.version_id : versions[0]?.id) ??
+              "",
+          );
+          setBinding(item ?? null);
         }
       })
       .catch((error) => {
-        if (active) setError(t(controlMessage(errorMessage(error))));
+        if (active) setError(controlMessage(errorMessage(error)));
       });
     return () => {
       active = false;
     };
-  }, [client, appId, t, native]);
+  }, [client, appId, native, switching, tenant]);
   async function run(work: () => Promise<void>) {
     if (busy) return;
     setBusy(true);
@@ -113,17 +202,29 @@ export default function CanonicalUssdPanel({
       <p>
         {t(
           native
-            ? "Create a binding candidate for this immutable publication. Operator approval, provider configuration and commercial admission are required before carrier execution. This does not allocate a shortcode."
+            ? scopedProduction
+              ? "Verified channel owners can request activation of an immutable menu. Workspace, provider and commercial eligibility still apply. Saving never allocates a shortcode or activates a menu."
+              : "Create a binding candidate for this immutable publication. Operator approval, provider configuration and commercial admission are required before carrier execution. This does not allocate a shortcode."
             : "Bind an immutable publication and simulate a carrier session. No telecom or provider is activated.",
         )}
       </p>
-      {error && <MessageBar className="alert error">{error}</MessageBar>}
+      {error && <MessageBar className="alert error">{t(error)}</MessageBar>}
       <Label htmlFor="ussd-version">{t("USSD published version")}</Label>
       <Select
         id="ussd-version"
         value={version || versions[0]?.id || ""}
-        disabled={busy || !!binding || !publisher}
-        onChange={(event) => setVersion(event.target.value)}
+        disabled={busy || (!switching && (!!binding || !publisher))}
+        onChange={(event) => {
+          setVersion(event.target.value);
+          if (switching)
+            setBinding(
+              bindings.find(
+                (item) =>
+                  item.version_id === event.target.value &&
+                  item.service_key === code,
+              ) ?? null,
+            );
+        }}
       >
         {!versions.length && (
           <option value="">
@@ -145,18 +246,44 @@ export default function CanonicalUssdPanel({
       <Label htmlFor="ussd-code">
         {t(native ? "Carrier service key" : "Local USSD code")}
       </Label>
-      <Input
-        id="ussd-code"
-        value={code}
-        disabled={busy || !!binding || !publisher}
-        onChange={(event) => setCode(event.target.value)}
-      />
+      {switching && serviceKeys.length > 1 ? (
+        <Select
+          id="ussd-code"
+          value={code}
+          disabled={busy}
+          onChange={(event) => {
+            const service = event.target.value;
+            setCode(service);
+            setVersion(
+              selections?.find(
+                (item) =>
+                  item.channel === "ussd" && item.service_key === service,
+              )?.publication_id ??
+                versions[0]?.id ??
+                "",
+            );
+          }}
+        >
+          {serviceKeys.map((service) => (
+            <option key={service} value={service}>
+              {service}
+            </option>
+          ))}
+        </Select>
+      ) : (
+        <Input
+          id="ussd-code"
+          value={code}
+          disabled={busy || bindings.length > 0 || !publisher}
+          onChange={(event) => setCode(event.target.value)}
+        />
+      )}
       <div className="button-row">
         <Button
           icon={<Link2 />}
           disabled={
             busy ||
-            !publisher ||
+            !candidateEditable ||
             !versions.length ||
             !!binding ||
             (native && !/^[0-9]{1,16}$/.test(code))
@@ -175,6 +302,7 @@ export default function CanonicalUssdPanel({
                   )
                 : await client.bindUssd(appId, publishedVersion, code);
               setBinding(created);
+              setBindings((current) => [created, ...current]);
               onBound?.(created);
             })
           }
@@ -219,6 +347,41 @@ export default function CanonicalUssdPanel({
           id={binding.id}
           label={t("Binding ID")}
           name={binding.name}
+        />
+      )}
+      {native && scopedProduction && tenant && binding?.version_id && (
+        <ScopedProductionGrants
+          key={`${tenant}.${appId}.${binding.id}`}
+          api={client}
+          tenant={tenant}
+          app={appId}
+          developer={publisher}
+          actionsAvailable={
+            candidateAvailable &&
+            versions.some((item) => item.id === binding.version_id)
+          }
+          selectionRequired
+          selected={
+            selections === null
+              ? undefined
+              : selections.some(
+                  (item) =>
+                    item.channel === "ussd" &&
+                    item.binding_id === binding.id &&
+                    item.publication_id === binding.version_id,
+                )
+          }
+          onChanged={refreshSelections}
+          candidate={{
+            binding: binding.id,
+            publication: binding.version_id,
+            name: t("Version {0}", {
+              0: String(
+                versions.find((item) => item.id === binding.version_id)
+                  ?.version ?? "",
+              ),
+            }),
+          }}
         />
       )}
       {!native && session && (

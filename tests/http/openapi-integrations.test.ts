@@ -2,9 +2,12 @@ import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 import {
   canonicalJson,
+  cloneJson,
   compileOpenApi,
   importOpenApiOperation,
   parseCapability,
+  parseExperienceDraft,
+  parseJson,
   readOpenApi,
   parseFlatXml,
   serializeFlatXml,
@@ -47,6 +50,139 @@ const normalize = (document: ExperienceDocument) =>
     new Uint8Array(32).fill(1),
     (value) => value === "synthetic-existing-credential",
   );
+
+function arrayResponse() {
+  const specification = JSON.parse(openApiEvidence(capability).document);
+  specification.paths["/status"].get.responses["200"].content[
+    "application/json"
+  ].schema = {
+    type: "object",
+    properties: {
+      items: {
+        type: "array",
+        maxItems: 30,
+        items: {
+          type: "object",
+          properties: {
+            id: { type: "string", maxLength: 32, readOnly: true },
+            secret: { type: "string", maxLength: 32, writeOnly: true },
+          },
+          required: ["id", "secret"],
+          additionalProperties: false,
+        },
+      },
+    },
+    required: ["items"],
+    additionalProperties: false,
+  };
+  return specification;
+}
+
+it.each([false, true])(
+  "excludes write-only response record fields and their required entries (reference=%s)",
+  (reference) => {
+    const specification = arrayResponse();
+    if (reference) {
+      const record =
+        specification.paths["/status"].get.responses["200"].content[
+          "application/json"
+        ].schema.properties.items.items;
+      specification.components = {
+        schemas: { PrivateField: record.properties.secret },
+      };
+      record.properties.secret = {
+        $ref: "#/components/schemas/PrivateField",
+      };
+    }
+    const source = readOpenApi(canonicalJson(specification));
+    const imported = compileOpenApi(source, source.operations[0]!);
+    expect(imported.capability.outputs.properties.items).toEqual({
+      type: "array",
+      maxItems: 30,
+      items: {
+        type: "object",
+        properties: { id: { type: "string", maxLength: 32 } },
+        required: ["id"],
+        additionalProperties: false,
+      },
+    });
+  },
+);
+
+it.each([
+  { version: "1.0", message: "Choose" },
+  { version: "1.1", message: "Choose" },
+  { version: "1.0", message: "Literal {authored}" },
+  { version: "1.1", message: "Literal {authored}" },
+])(
+  "requires explicit prior conversion before importing array outputs into schema $version ($message)",
+  ({ version, message }) => {
+    const api = readOpenApi(canonicalJson(arrayResponse()));
+    const imported = compileOpenApi(api, api.operations[0]!);
+    const definition = {
+      schema_version: version,
+      id: "legacy.import",
+      name: "Legacy flow",
+      entry: "start",
+      default_locale: "en",
+      messages: { start: message, end: "Done" },
+      nodes: {
+        start: {
+          type: "menu",
+          message: "start",
+          choices: [{ id: "finish", label: "Finish", target: "end" }],
+        },
+        end: { type: "end", message: "end" },
+      },
+    };
+    const document = {
+      definition: canonicalJson(definition),
+      capabilities: "[]",
+      canvas: { positions: {}, names: {} },
+    };
+    const original = cloneJson(document);
+    expect(() =>
+      importOpenApiOperation(
+        document,
+        imported.capability,
+        imported.connection,
+      ),
+    ).toThrow(
+      "Convert this flow to schema 1.2 explicitly before importing array outputs.",
+    );
+    expect(document).toEqual(original);
+  },
+);
+
+it("imports arrays after explicit conversion without changing navigation or template semantics", () => {
+  const api = readOpenApi(canonicalJson(arrayResponse()));
+  const imported = compileOpenApi(api, api.operations[0]!);
+  const definition = parseExperienceDraft({
+    ...source.experience,
+    schema_version: "1.2",
+    navigation: { history_return: false, main_menu_return: false },
+    messages: { ...source.experience.messages, done: "Status {status}" },
+  });
+  const document = importOpenApiOperation(
+    {
+      definition: canonicalJson(definition),
+      capabilities: "[]",
+      canvas: { positions: {}, names: {} },
+    },
+    imported.capability,
+    imported.connection,
+  );
+  const updated = parseExperienceDraft(parseJson(document.definition));
+  expect(updated.schema_version).toBe("1.3");
+  expect(updated.navigation).toEqual(definition.navigation);
+  expect(updated.messages).toEqual(definition.messages);
+  expect(updated.nodes).toEqual(definition.nodes);
+  expect(updated.variables.items).toMatchObject({
+    type: "array",
+    max_items: 30,
+    sensitivity: "internal",
+  });
+});
 
 it("pins XML body roots and validates immutable configuration against the XML specification", () => {
   const spec = {
@@ -246,7 +382,9 @@ it("accepts OpenAPI and semantic contract versions under the real Google credent
     );
   expect(normalize(document).api_imports).toEqual(document.api_imports);
   for (const credential of [
-    "header.payload.signature",
+    Buffer.from(JSON.stringify({alg: "RS256"})).toString("base64url") + ".e30.c3ln",
+    `SG.${"a".repeat(22)}.${"b".repeat(43)}`,
+    `${Buffer.from("123456789012345678").toString("base64url")}.abcdef.${"a".repeat(27)}`,
     "svx_session_" + "x".repeat(43),
   ]) {
     expect(() =>

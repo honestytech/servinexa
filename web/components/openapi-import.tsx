@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   canonicalJson,
   parseCapability,
@@ -23,6 +23,7 @@ export default function OpenApiImport({
   editable,
   onImport,
   expectedId,
+  onDirtyChange,
 }: {
   document: ExperienceDocument;
   editable: boolean;
@@ -31,6 +32,7 @@ export default function OpenApiImport({
     connection: OpenApiConnection,
   ) => void;
   expectedId?: string;
+  onDirtyChange?: (dirty: boolean) => void;
 }) {
   const { t } = useLocale();
   const [source, setSource] = useState<OpenApiSource>();
@@ -38,6 +40,10 @@ export default function OpenApiImport({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  useEffect(() => {
+    onDirtyChange?.(busy || !!source);
+  }, [busy, source, onDirtyChange]);
+  useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
   const preview = useMemo(() => {
     if (!source || !selected) return undefined;
     try {
@@ -229,6 +235,8 @@ export default function OpenApiImport({
                   ),
                   imported.connection,
                 );
+                setSource(undefined);
+                setSelected("");
                 setNotice("Imported. Map required inputs before testing.");
               } catch (error) {
                 setError(
@@ -245,7 +253,7 @@ export default function OpenApiImport({
       )}
       {error && (
         <MessageBar role="alert">
-          {t("OpenAPI import failed: {0}", { 0: error })}
+          {t("OpenAPI import failed: {0}", { 0: t(error) })}
         </MessageBar>
       )}
       {notice && <MessageBar role="status">{t(notice)}</MessageBar>}

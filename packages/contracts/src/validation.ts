@@ -25,6 +25,7 @@ import {
   ScalarSchemaModel,
   InteractionSchema,
   OutcomeSchema,
+  supportsHistory,
   type CapabilityVersion,
   type CollectNode,
   type ExecutionState,
@@ -32,7 +33,9 @@ import {
   type InputEvent,
   type InvocationRequest,
   type InvocationResult,
-  type ObjectSchema,
+  type ResponseObjectSchema,
+  type ValueSchema,
+  type FlowValue,
   type ScalarSchema,
   type VariableDefinition,
   type Interaction,
@@ -179,16 +182,38 @@ export function parseScalarSchema(value: unknown): ScalarSchema {
   return schema;
 }
 
-export function validateObjectSchema(schema: ObjectSchema): void {
+export function validateObjectSchema(schema: ResponseObjectSchema): void {
   requireCondition(
     unique(schema.required) &&
       schema.required.every((key) => has(schema.properties, key)),
   );
-  Object.values(schema.properties).forEach(validateScalarSchema);
+  Object.values(schema.properties).forEach(validateValueSchema);
+}
+export function validateValueSchema(schema: ValueSchema): void {
+  if (schema.type !== "array") return validateScalarSchema(schema);
+  strictInteger(schema.maxItems, 0, 32);
+  if (schema.minItems !== undefined)
+    strictInteger(schema.minItems, 0, schema.maxItems);
+  if (schema.items.type === "object") validateObjectSchema(schema.items);
+  else validateScalarSchema(schema.items);
+}
+export function validateValue(
+  schema: ValueSchema,
+  value: unknown,
+): asserts value is FlowValue {
+  if (schema.type !== "array") return validateScalar(schema, value);
+  requireCondition(
+    Array.isArray(value) &&
+      value.length >= (schema.minItems ?? 0) &&
+      value.length <= schema.maxItems,
+  );
+  for (const item of value)
+    if (schema.items.type === "object") validatePayload(schema.items, item);
+    else validateScalar(schema.items, item);
 }
 export function validatePayload(
-  schema: ObjectSchema,
-  payload: Record<string, Scalar>,
+  schema: ResponseObjectSchema,
+  payload: Record<string, FlowValue>,
 ): void {
   requireCondition(
     payload !== null && typeof payload === "object" && !Array.isArray(payload),
@@ -198,12 +223,33 @@ export function validatePayload(
       schema.required.every((key) => has(payload, key)),
   );
   for (const [key, value] of Object.entries(payload))
-    validateScalar(schema.properties[key]!, value);
+    validateValue(schema.properties[key]!, value);
 }
 export function validateMapping(
-  producer: ScalarSchema,
-  consumer: ScalarSchema,
+  producer: ValueSchema,
+  consumer: ValueSchema,
 ): void {
+  if (producer.type === "array" || consumer.type === "array") {
+    requireCondition(producer.type === "array" && consumer.type === "array");
+    requireCondition(
+      producer.maxItems <= consumer.maxItems &&
+        (producer.minItems ?? 0) >= (consumer.minItems ?? 0),
+    );
+    if (producer.items.type === "object" || consumer.items.type === "object") {
+      requireCondition(
+        producer.items.type === "object" && consumer.items.type === "object",
+      );
+      const from = producer.items,
+        to = consumer.items;
+      requireCondition(
+        Object.keys(from.properties).every((key) => has(to.properties, key)) &&
+          to.required.every((key) => from.required.includes(key)),
+      );
+      for (const [key, field] of Object.entries(from.properties))
+        validateMapping(field, to.properties[key]!);
+    } else validateMapping(producer.items, consumer.items);
+    return;
+  }
   requireCondition(
     producer.type === consumer.type ||
       (producer.type === "integer" && consumer.type === "number"),
@@ -286,6 +332,7 @@ export function parseCapability(value: unknown): CapabilityVersion {
 }
 
 export function variableScalar(variable: VariableDefinition): ScalarSchema {
+  requireCondition(variable.type !== "array", "A scalar variable is required");
   const result: ScalarSchema = { type: variable.type };
   if (variable.enum !== undefined) result.enum = variable.enum;
   if (variable.min_length !== undefined) result.minLength = variable.min_length;
@@ -294,10 +341,26 @@ export function variableScalar(variable: VariableDefinition): ScalarSchema {
   if (variable.maximum !== undefined) result.maximum = variable.maximum;
   return result;
 }
+export function variableValue(variable: VariableDefinition): ValueSchema {
+  return variable.type === "array"
+    ? {
+        type: "array",
+        items: variable.items,
+        maxItems: variable.max_items,
+        ...(variable.min_items === undefined
+          ? {}
+          : { minItems: variable.min_items }),
+      }
+    : variableScalar(variable);
+}
 export function collectScalar(
   node: CollectNode,
   variable: VariableDefinition,
 ): ScalarSchema {
+  requireCondition(
+    variable.type !== "array",
+    "Arrays cannot be collected as scalar input",
+  );
   const result = cloneJson(variableScalar(variable));
   delete result.enum;
   const overrides = node.validation ?? {};
@@ -351,7 +414,7 @@ export function isNavigationChoice(choice: {
 export function navigationFor(experience: ExperienceDefinition, id: string) {
   const node = experience.nodes[id];
   const interactive =
-    experience.schema_version === "1.2" &&
+    supportsHistory(experience.schema_version) &&
     (node?.type === "menu" || node?.type === "collect");
   return {
     history_return: !!(
@@ -396,9 +459,9 @@ function readExperience(
     null,
   ) as ExperienceDefinition["capability_refs"];
   experience.navigation ??= {
-    history_return: experience.schema_version === "1.2",
+    history_return: supportsHistory(experience.schema_version),
   };
-  if (experience.schema_version === "1.2") {
+  if (supportsHistory(experience.schema_version)) {
     experience.navigation.history_return ??= true;
     experience.navigation.main_menu_return ??= true;
   } else {
@@ -424,17 +487,21 @@ function readExperience(
     "Channel context is read-only and cannot be declared as a variable",
   );
   for (const variable of Object.values(experience.variables)) {
-    const schema = variableScalar(variable);
-    validateScalarSchema(schema);
-    if (variable.default !== undefined)
-      validateScalar(schema, variable.default);
+    requireCondition(
+      variable.type !== "array" || experience.schema_version === "1.3",
+      "Array variables require schema 1.3",
+    );
+    const schema = variableValue(variable);
+    validateValueSchema(schema);
+    if (variable.default !== undefined) validateValue(schema, variable.default);
   }
   const validateText = (text: string) => {
-    if (experience.schema_version !== "1.2") return;
+    if (!supportsHistory(experience.schema_version)) return;
     for (const match of text.matchAll(/\{([A-Za-z0-9][A-Za-z0-9_.-]{0,63})\}/g))
       requireCondition(
         has(experience.variables, match[1]!) &&
-          experience.variables[match[1]!]!.sensitivity === "public",
+          experience.variables[match[1]!]!.sensitivity === "public" &&
+          experience.variables[match[1]!]!.type !== "array",
         "Text templates require declared public variables",
       );
   };
@@ -444,25 +511,67 @@ function readExperience(
     const navigation = navigationFor(experience, id);
     if (node.type === "menu" || node.type === "collect")
       requireCondition(
-        experience.schema_version === "1.2" || node.navigation === undefined,
+        supportsHistory(experience.schema_version) ||
+          node.navigation === undefined,
         "Node navigation requires schema 1.2",
       );
     if (node.type !== "decision")
       requireCondition(has(experience.messages, node.message));
     let targets: string[] = [];
     if (node.type === "menu") {
-      if (experience.schema_version === "1.2") {
+      let listCapacity: number | undefined;
+      if (node.list) {
+        requireCondition(
+          experience.schema_version === "1.3" && node.choices.length === 0,
+          "List menus require schema 1.3 and no authored choices",
+        );
+        const list = node.list,
+          source = experience.variables[list.variable],
+          selected = experience.variables[list.selected_variable];
+        requireCondition(
+          source?.type === "array" &&
+            selected &&
+            selected.type !== "array" &&
+            source.sensitivity === "public",
+          "List menus require a public array and scalar selection",
+        );
+        listCapacity = source.max_items;
+        const items = source.items;
+        let value: ScalarSchema;
+        if (items.type === "object") {
+          requireCondition(
+            list.label_field &&
+              list.value_field &&
+              items.required.includes(list.label_field) &&
+              items.required.includes(list.value_field),
+          );
+          const label = items.properties[list.label_field];
+          requireCondition(label?.type === "string" && label.maxLength! <= 120);
+          value = items.properties[list.value_field]!;
+          requireCondition(value);
+        } else {
+          requireCondition(
+            list.label_field === undefined && list.value_field === undefined,
+          );
+          requireCondition(items.type !== "string" || items.maxLength! <= 120);
+          value = items;
+        }
+        validateMapping(value, variableScalar(selected));
+        targets = [list.target, list.empty_target];
+      }
+      if (supportsHistory(experience.schema_version)) {
         const reserved = [
           ...(navigation.history_return ? ["0"] : []),
           ...(navigation.main_menu_return ? ["00"] : []),
           ...(navigation.goodbye_target ? ["99"] : []),
         ];
         requireCondition(
-          new Set(
-            node.choices
-              .map((choice) => choice.id)
-              .filter((key) => !reserved.includes(key)),
-          ).size +
+          (listCapacity ??
+            new Set(
+              node.choices
+                .map((choice) => choice.id)
+                .filter((key) => !reserved.includes(key)),
+            ).size) +
             reserved.length <=
             32,
           "Leave room for built-in navigation choices",
@@ -471,7 +580,7 @@ function readExperience(
       for (const [index, choice] of node.choices.entries()) {
         validateText(choice.label);
         requireCondition(
-          experience.schema_version === "1.2" ||
+          supportsHistory(experience.schema_version) ||
             (choice.assign === undefined &&
               choice.assign_from === undefined &&
               choice.when === undefined),
@@ -509,7 +618,9 @@ function readExperience(
           const from = experience.variables[source]!,
             to = experience.variables[target]!;
           requireCondition(
-            from.type === to.type &&
+            from.type !== "array" &&
+              to.type !== "array" &&
+              from.type === to.type &&
               (from.sensitivity !== "sensitive" ||
                 to.sensitivity === "sensitive"),
             "Variable copies must preserve type and sensitivity",
@@ -550,9 +661,17 @@ function readExperience(
           ) &&
           unique(Object.values(node.outputs)),
       );
+      requireCondition(
+        Object.values(node.inputs).every(
+          (key) =>
+            isChannelContextField(key) ||
+            experience.variables[key]!.type !== "array",
+        ),
+        "Arrays cannot become HTTP request inputs",
+      );
       if (node.routing) {
         requireCondition(
-          experience.schema_version === "1.2",
+          supportsHistory(experience.schema_version),
           "API-directed routing requires schema 1.2",
         );
         const routes = Object.values(node.routing.targets);
@@ -570,7 +689,8 @@ function readExperience(
         node.display.every(
           (key) =>
             has(experience.variables, key) &&
-            experience.variables[key]!.sensitivity !== "sensitive",
+            experience.variables[key]!.sensitivity !== "sensitive" &&
+            experience.variables[key]!.type !== "array",
         ),
       );
     }
@@ -638,7 +758,7 @@ export function parseInvocationRequest(value: unknown): InvocationRequest {
 }
 export function parseInvocationResult(value: unknown): InvocationResult {
   const result = copied<InvocationResult>(InvocationResultSchema, value);
-  result.outputs ??= Object.create(null) as Record<string, Scalar>;
+  result.outputs ??= Object.create(null) as Record<string, FlowValue>;
   requireCondition(
     result.status === "succeeded" || Object.keys(result.outputs).length === 0,
   );
@@ -654,12 +774,20 @@ export function parseChannelContext(value: unknown): ChannelContext {
 export function parseState(value: unknown): ExecutionState {
   const state = copied<ExecutionState>(StateSchema, value);
   state.state_version ??= "1.0";
-  state.values ??= Object.create(null) as Record<string, Scalar>;
+  state.values ??= Object.create(null) as Record<string, FlowValue>;
   state.completed ??= false;
   requireCondition(
-    state.schema_version === "1.2"
+    supportsHistory(state.schema_version)
       ? state.history !== undefined
       : state.history === undefined,
+  );
+  requireCondition(
+    state.schema_version === "1.3" || state.menu_snapshots === undefined,
+  );
+  requireCondition(
+    state.schema_version === "1.3" ||
+      Object.values(state.values).every((value) => !Array.isArray(value)),
+    "Array state values require schema 1.3",
   );
   state.transition_count ??= 0;
   strictInteger(state.transition_count, 0, 1024);

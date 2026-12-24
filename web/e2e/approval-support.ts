@@ -4,6 +4,7 @@ import {
   type Page,
   type TestInfo,
 } from "@playwright/test";
+import { controlApiPathname } from "./control-paths";
 
 export type ApprovalActor =
   "customer" | "operator" | "editor" | "viewer" | "outsider";
@@ -42,7 +43,7 @@ export async function ownedApi(page: Page, info: TestInfo) {
         : null;
     if (prefix) {
       const path = url.pathname.slice(prefix.length) + url.search;
-      if (url.pathname.slice(prefix.length) === "/control/api/auth/config")
+      if (controlApiPathname(url.pathname) === "/auth/config")
         return route.fulfill({
           json: {
             configured: false,

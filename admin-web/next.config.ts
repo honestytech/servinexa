@@ -14,6 +14,7 @@ const config: NextConfig = {
     ? { distDir: process.env.SERVINEXA_LOCAL_NEXT_DIST }
     : {}),
   output: "standalone",
+  experimental: { proxyTimeout: 150_000 },
   poweredByHeader: false,
   transpilePackages: ["@servinexa/api-client", "@servinexa/contracts"],
   turbopack: { root: path.resolve(__dirname, "..") },

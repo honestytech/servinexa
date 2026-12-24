@@ -292,11 +292,20 @@ export class ControlWorkspace extends Api {
         ai_configured: false,
         production_allowed: onboarding.production_allowed === true,
         production_configured: onboarding.production_configured === true,
+        ...(identity.scoped_production_configured === true
+          ? { scoped_production_configured: true }
+          : {}),
+        ...(identity.meta_onboarding_configured === true
+          ? { meta_onboarding_configured: true }
+          : {}),
         ...(identity.native_ussd_configured === true
           ? { native_ussd_configured: true }
           : {}),
         ...(identity.native_whatsapp_configured === true
           ? { native_whatsapp_configured: true }
+          : {}),
+        ...(identity.native_meta_whatsapp_configured === true
+          ? { native_meta_whatsapp_configured: true }
           : {}),
         ...(identity.session_expires_at !== undefined
           ? { session_expires_at: identity.session_expires_at }
@@ -434,6 +443,11 @@ export class ControlWorkspace extends Api {
     }
     const id = this.app();
     const appPath = "/studio/apps/" + id;
+    if (route === "/validate" && method === "POST") {
+      if (!body?.experience)
+        throw new ApiError(422, "An experience is required.");
+      return this.control.validate(id, body.experience);
+    }
     if (route === "/menu" && method === "GET") {
       const { app, document } = await this.latest(id);
       return publication(document, app.version);

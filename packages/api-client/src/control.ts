@@ -1,7 +1,7 @@
 import {
+  API_PATHS,
   canonicalJson,
   type ConnectIntegration,
-  type ControlIdentity,
   type ExperienceDocument,
   type InputEvent,
   type Page,
@@ -31,11 +31,53 @@ import {
   type SandboxHttpTestResult,
   type SandboxTestRoutingSettings,
   type SandboxTestRoutingChange,
+  type OperationRunRequest,
+  type OperationRunPolicy,
+  type OperationRunView,
+  type ManagedConnectionView,
+  type ManagedConnectionChange,
 } from "@servinexa/contracts";
 import { ApiError } from "./api.js";
+import type { ScopedControlIdentity } from "./scoped-production.js";
 
 export function controlMessage(code: string): string {
   const messages: Record<string, string> = {
+    META_COMMERCE_SCHEMA_NOT_APPROVED:
+      "WhatsApp commerce storage is unavailable. A Servinexa Operator must complete the separately approved schema setup.",
+    INVALID_MANAGED_META_COMMERCE_BINDING:
+      "Check the catalog ID, cart-request option and exact published workflow before saving commerce setup.",
+    MANAGED_META_COMMERCE_DISABLED:
+      "Managed commerce setup is not enabled for this connection.",
+    MANAGED_META_COMMERCE_SCHEMA_NOT_APPROVED:
+      "Managed commerce storage is unavailable. A Servinexa Operator must complete the approved schema setup.",
+    MANAGED_META_COMMERCE_READ_ONLY:
+      "This commerce setup is read-only. Only the workspace Developer can edit an eligible managed connection.",
+    MANAGED_META_COMMERCE_CONTEXT_CHANGED:
+      "The connection or published workflow changed. Reload the saved commerce setup before another change.",
+    MANAGED_META_COMMERCE_REVISION_CONFLICT:
+      "Another commerce setup was saved. Reload the current setup before making another change.",
+    PRODUCTION_ELIGIBILITY_CONFIRMATION_REQUIRED:
+      "Review the current commerce setup and exact workflow before approving activation.",
+    PRODUCTION_ELIGIBILITY_CHANGED:
+      "Production eligibility changed after review. Reload the approval details and review them again.",
+    PROVIDER_RETRY_REQUIRED:
+      "The change was not confirmed. Refresh and retry after the current operation finishes.",
+    SCOPED_PRODUCTION_RETRY_REQUIRED:
+      "The change was not confirmed. Retry after the current operation finishes.",
+    OPERATOR_REVOKED:
+      "Revoked by a Servinexa Operator; explicit Operator approval is required.",
+    MARKET_QUALIFICATION_REQUIRED:
+      "An Operator must qualify this workspace against an approved market profile and current verification before Production activation.",
+    PRODUCTION_ELIGIBILITY_WINDOW_EXCEEDED:
+      "Choose an expiry within 30 days and no later than the current policy, workspace qualification and provider approval. No activation was granted.",
+    PRIVACY_POLICY_LIMIT_EXCEEDED:
+      "Activation denied: this menu exceeds the channel's privacy-policy capacity. Refresh the channel status before another decision; do not assume the current menu remains active.",
+    STANDING_RULE_REQUIRED:
+      "An approved global standing rule must cover this market scope and requested expiry. Ask a Servinexa Operator to review the policy.",
+    EXACT_OPERATOR_APPROVAL_REQUIRED:
+      "This publication requires explicit approval by a Servinexa Operator. A standing rule alone cannot activate it.",
+    WORKSPACE_RULE_RESTRICTED:
+      "A workspace standing rule blocks this activation request. Ask a Servinexa Operator to review its scope, status and expiry.",
     OPENAPI_REQUIRED:
       "Import an OpenAPI contract before configuring this endpoint.",
     INVALID_OPENAPI_CONTRACT:
@@ -206,17 +248,29 @@ export class ControlClient {
     path: string,
     data?: unknown,
     method = data === undefined ? "GET" : "POST",
+    signal?: AbortSignal,
+    admissionProof?: string,
   ): Promise<T> {
-    const response = await fetch(this.base + "/control/api" + path, {
-      method,
-      headers: {
-        Authorization: `Bearer ${this.token}`,
-        ...(data === undefined ? {} : { "Content-Type": "application/json" }),
+    const response = await fetch(
+      this.base +
+        (path.startsWith(API_PATHS.control + "/")
+          ? path
+          : API_PATHS.control + path),
+      {
+        method,
+        headers: {
+          Authorization: `Bearer ${this.token}`,
+          ...(admissionProof
+            ? { "X-Servinexa-Channel-Admission": admissionProof }
+            : {}),
+          ...(data === undefined ? {} : { "Content-Type": "application/json" }),
+        },
+        ...(data === undefined ? {} : { body: JSON.stringify(data) }),
+        cache: "no-store",
+        redirect: "error",
+        ...(signal ? { signal } : {}),
       },
-      ...(data === undefined ? {} : { body: JSON.stringify(data) }),
-      cache: "no-store",
-      redirect: "error",
-    });
+    );
     const result = (await response.json()) as T & { error?: string };
     if (!response.ok)
       throw new ApiError(
@@ -226,13 +280,50 @@ export class ControlClient {
     return result;
   }
   identity() {
-    return this.request<ControlIdentity>("/platform/me");
+    return this.request<ScopedControlIdentity>("/platform/me");
+  }
+  latestMockResponse(app: string, capabilityDigest: string, signal?: AbortSignal) {
+    return this.request<ConnectIntegration | null>(
+      `${API_PATHS.control}/connect/apps/${encodeURIComponent(app)}/mock-responses/${encodeURIComponent(capabilityDigest)}`,
+      undefined, "GET", signal,
+    );
+  }
+  managedConnection(app: string, capability: string, version: string, capabilityDigest: string, signal?: AbortSignal) {
+    return this.request<ManagedConnectionView>(
+      `${API_PATHS.control}/connect/apps/${encodeURIComponent(app)}/managed-actions/${encodeURIComponent(capability)}/${encodeURIComponent(version)}/connection?digest=${encodeURIComponent(capabilityDigest)}`,
+      undefined, "GET", signal,
+    );
+  }
+  saveManagedConnection(app: string, capability: string, version: string, change: ManagedConnectionChange) {
+    return this.request<ManagedConnectionView>(
+      `${API_PATHS.control}/connect/apps/${encodeURIComponent(app)}/managed-actions/${encodeURIComponent(capability)}/${encodeURIComponent(version)}/connection`,
+      change, "PUT",
+    );
+  }
+  operationPolicy(appId: string) {
+    return this.request<OperationRunPolicy>(
+      `${API_PATHS.control}/studio/apps/${appId}/operation-runs`,
+    );
+  }
+  operationRun(
+    appId: string,
+    runId: string,
+    source: OperationRunRequest,
+    admissionProof?: string,
+  ) {
+    return this.request<OperationRunView>(
+      `${API_PATHS.control}/studio/apps/${appId}/operation-runs/${runId}`,
+      { ...source, document: this.document(source.document) },
+      "POST",
+      undefined,
+      admissionProof,
+    );
   }
   sandboxUsage() {
     return this.request<SandboxUsage | null>("/studio/sandbox-usage");
   }
   async upload<T>(path: string, file: File): Promise<T> {
-    const response = await fetch(this.base + "/control/api" + path, {
+    const response = await fetch(this.base + API_PATHS.control + path, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${this.token}`,
@@ -381,6 +472,11 @@ export class ControlClient {
   versions(app: string, offset = 0) {
     return this.request<Page<StudioVersion>>(
       `/studio/apps/${app}/versions?offset=${offset}`,
+    );
+  }
+  versionSummaries(app: string, offset = 0) {
+    return this.request<Page<{id: string; version: number}>>(
+      `/studio/apps/${app}/versions?summary=true&offset=${offset}`,
     );
   }
   availability(app: string, version_id?: string) {
@@ -558,8 +654,11 @@ export class ControlClient {
   usage(app: string) {
     return this.request<ChannelUsage>(`/studio/apps/${app}/usage`);
   }
-  bindings(app: string) {
-    return this.request<Page<ChannelBinding>>(`/connect/apps/${app}/bindings`);
+  bindings(app: string, offset = 0, cursor?: string) {
+    return this.request<Page<ChannelBinding>>(
+      `/connect/apps/${app}/bindings${cursor ? "?offset=" + offset + "&cursor=" + encodeURIComponent(cursor)
+        : offset ? "?offset=" + offset : ""}`,
+    );
   }
   sandboxTestRouting(app: string) {
     return this.request<SandboxTestRoutingSettings>(

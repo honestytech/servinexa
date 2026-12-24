@@ -93,6 +93,127 @@ const changeReason = (
   );
 
 describe("scoped serving availability", () => {
+  it("presents payment audit source codes as localized UAT outcomes without asserting production payment", () => {
+    const cases = [
+      [
+        "payment.create.retry_requested",
+        "UAT payment retry requested (previous request not sent)",
+        "Nouvel essai de paiement UAT demandé (demande précédente non envoyée)",
+      ],
+      [
+        "payment.create.fenced",
+        "UAT payment request recorded",
+        "Demande de paiement UAT enregistrée",
+      ],
+      [
+        "payment.create.unknown",
+        "UAT payment outcome uncertain — awaiting automatic confirmation",
+        "Résultat du paiement UAT incertain — en attente de confirmation automatique",
+      ],
+      [
+        "payment.create.not_sent",
+        "UAT payment request not sent",
+        "Demande de paiement UAT non envoyée",
+      ],
+      [
+        "payment.create.pending",
+        "UAT payment pending",
+        "Paiement UAT en attente",
+      ],
+      [
+        "payment.verify.requested",
+        "UAT payment verification requested",
+        "Vérification du paiement UAT demandée",
+      ],
+      [
+        "payment.verify.automatic_requested",
+        "Automatic UAT payment status check requested",
+        "Contrôle automatique du statut du paiement UAT demandé",
+      ],
+      [
+        "payment.verify.automatic_paused",
+        "Automatic UAT payment checks paused or slowed — recovery follows the connection policy: scheduled merchant API checks or matching provider callbacks",
+        "Contrôles automatiques du paiement UAT suspendus ou espacés — la reprise suit la politique de connexion : contrôles planifiés de l’API du marchand ou notifications correspondantes du prestataire",
+      ],
+      [
+        "payment.callback.received",
+        "UAT payment callback received — sender not authenticated",
+        "Notification de paiement UAT reçue — origine non authentifiée",
+      ],
+      [
+        "payment.callback.paid",
+        "Unsigned UAT payment callback: paid (test only)",
+        "Notification de paiement UAT non signée : payé (test uniquement)",
+      ],
+      [
+        "payment.callback.failed",
+        "Unsigned UAT payment callback: failed",
+        "Notification de paiement UAT non signée : échec",
+      ],
+      [
+        "payment.callback.conflict",
+        "UAT payment callback conflict — recorded result preserved",
+        "Conflit de notification de paiement UAT — résultat enregistré conservé",
+      ],
+      [
+        "payment.receipt.uncertain",
+        "Payment receipt delivery uncertain — reconciliation required",
+        "Livraison du reçu de paiement incertaine — rapprochement nécessaire",
+      ],
+      [
+        "payment.receipt.delivered",
+        "Payment receipt recorded by recipient",
+        "Reçu de paiement enregistré par le destinataire",
+      ],
+      [
+        "payment.verify.paid",
+        "UAT payment verification: paid (test only)",
+        "Vérification du paiement UAT : payé (test uniquement)",
+      ],
+      [
+        "payment.verify.pending",
+        "UAT payment verification: pending",
+        "Vérification du paiement UAT : en attente",
+      ],
+      [
+        "payment.verify.failed",
+        "UAT payment verification: failed",
+        "Vérification du paiement UAT : échec",
+      ],
+      [
+        "payment.verify.conflict",
+        "UAT verification disagrees with the recorded payment",
+        "La vérification UAT diffère du paiement enregistré",
+      ],
+      [
+        "payment.verify.unavailable",
+        "UAT payment verification unavailable — outcome unconfirmed",
+        "Vérification du paiement UAT indisponible — résultat non confirmé",
+      ],
+    ];
+    render(
+      <>
+        <LanguageSwitcher />
+        {cases.map(([action]) => (
+          <p key={action}>
+            <AvailabilityAuditAction action={action} />
+          </p>
+        ))}
+      </>,
+    );
+    for (const [action, english] of cases) {
+      expect(screen.getByText(english)).toBeVisible();
+      expect(screen.queryByText(action)).toBeNull();
+    }
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Français — Passer l’interface en français",
+      }),
+    );
+    for (const [, , french] of cases)
+      expect(screen.getByText(french)).toBeVisible();
+  });
+
   it("localizes lifecycle audit actions even without optional details and preserves unrelated action text", () => {
     render(
       <>
@@ -311,7 +432,9 @@ describe("scoped serving availability", () => {
       ).toBeDisabled();
       expect(screen.getByRole("button", { name: "Unpublish" })).toBeDisabled();
       expect(
-        screen.getByText(/Changing availability requires this workspace’s developer account/),
+        screen.getByText(
+          /Changing availability requires this workspace’s developer account/,
+        ),
       ).toBeInTheDocument();
       expect(screen.getByText(active.reason)).toBeInTheDocument();
       expect(api.changeAvailability).not.toHaveBeenCalled();

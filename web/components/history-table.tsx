@@ -9,7 +9,7 @@ import {
   ChevronRight,
   RefreshCw,
 } from "lucide-react";
-import { Api, errorMessage } from "../lib/api";
+import { type JsonApi, errorMessage } from "../lib/api";
 import {
   Button,
   Label,
@@ -43,7 +43,7 @@ export default function HistoryTable<T>({
   blocked,
   renderRow,
 }: {
-  api: Api;
+  api: JsonApi;
   endpoint: string;
   label: string;
   caption: string;

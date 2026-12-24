@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readPublicUiFixture as readFileSync } from "../../tests/fixtures/ui-source";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import { expect, it, vi } from "vitest";
@@ -12,7 +12,11 @@ import ExperienceInspector from "../components/experience-inspector";
 import SharedVariables from "../components/shared-variables";
 import FlowSettings from "../components/flow-settings";
 import ApiIntegrations from "../components/api-integrations";
-import { addCanvasStep } from "../lib/canvas-editing";
+import {
+  addCanvasStep,
+  canvasDefinition,
+  editCanvas,
+} from "../lib/canvas-editing";
 import type { ControlClient } from "@servinexa/api-client";
 import { reuseTemplateNodes } from "../lib/canonical-menu";
 import { render } from "./render";
@@ -93,7 +97,7 @@ it("keeps modern flow settings global, separates navigation from searchable vari
   expect(screen.getByText("No matching variables.")).toBeVisible();
 });
 
-it("removes built-in demo actions from API integrations without rewriting existing sample flows", () => {
+it("shows existing managed demo actions without rewriting flows or enabling manual HTTP conversion", async () => {
   const source = JSON.parse(
     readFileSync("../demos/service-request.mock.json", "utf8"),
   );
@@ -106,6 +110,14 @@ it("removes built-in demo actions from API integrations without rewriting existi
     request = vi.fn(),
     sandboxHttpPolicy = vi.fn();
   const client = {
+    managedConnection: vi.fn(async () => ({
+      configuration: null,
+      active_configuration: null,
+      credentials: { secret: false, username: false },
+      editable: false,
+      revision: 0,
+      history: [],
+    })),
     templates: vi.fn(async () => ({ items: [] })),
     request,
     sandboxHttpPolicy,
@@ -121,11 +133,14 @@ it("removes built-in demo actions from API integrations without rewriting existi
       active
     />,
   );
+  expect(screen.getByRole("radiogroup", { name: "API action" })).toBeVisible();
+  expect(screen.queryByText("No endpoints yet.")).not.toBeInTheDocument();
   expect(
-    screen.queryByRole("radiogroup", { name: "API action" }),
+    await screen.findByText(/Binding status is not verified here/),
+  ).toBeVisible();
+  expect(
+    screen.queryByRole("button", { name: "Update API specification" }),
   ).not.toBeInTheDocument();
-  expect(screen.getByText("No endpoints yet.")).toBeVisible();
-  expect(screen.getByLabelText("OpenAPI file")).toBeInTheDocument();
   expect(screen.queryByText("Built-in action")).not.toBeInTheDocument();
   expect(screen.queryByText("Mock response")).not.toBeInTheDocument();
   expect(screen.queryByLabelText("Capabilities JSON")).not.toBeInTheDocument();
@@ -194,7 +209,7 @@ it("keeps mock settings usable while a canvas draft has disconnected steps", asy
     within(screen.getByRole("radiogroup", { name: "API action" })).getAllByRole(
       "radio",
     ),
-  ).toHaveLength(1);
+  ).toHaveLength(2);
   expect(
     screen.queryByLabelText("Mock output demo.submit: reference"),
   ).not.toBeInTheDocument();
@@ -491,3 +506,78 @@ it("configures generic API-result routes in the node inspector without publishin
     targets: { accepted: "review", review: "accepted" },
   });
 });
+
+it.each(["assignment", "copy", "navigation", "routing"] as const)(
+  "preserves schema 1.3 and shared navigation when the inspector edits %s",
+  (operation) => {
+    const api = JSON.parse(
+      readFileSync("../demos/api-directed-process.mock.json", "utf8"),
+    );
+    const source: ExperienceDocument =
+      operation === "routing"
+        ? {
+            definition: canonicalJson(parseExperience(api.experience)),
+            capabilities: canonicalJson(api.capabilities),
+            canvas: { positions: {}, names: {} },
+          }
+        : shared;
+    const initial = editCanvas(source, (definition) => {
+      definition.schema_version = "1.3";
+      definition.navigation.history_return = false;
+      definition.variables.items = {
+        type: "array",
+        items: { type: "string", maxLength: 40 },
+        max_items: 3,
+        sensitivity: "public",
+        persistence: "conversation",
+      };
+    });
+    const change = vi.fn();
+    render(
+      <ExperienceInspector
+        document={initial}
+        selected={operation === "routing" ? "decide" : "validity"}
+        editable
+        onSelect={() => {}}
+        onValidity={() => {}}
+        onChange={change}
+      />,
+    );
+    if (operation === "routing") {
+      fireEvent.click(screen.getByRole("button", { name: "Apply routing" }));
+    } else if (operation === "navigation") {
+      fireEvent.click(
+        screen.getByRole("checkbox", {
+          name: "0 · Return to the previous screen",
+        }),
+      );
+    } else {
+      const summary = screen.getAllByText("Set variables on selection")[0]!;
+      fireEvent.click(summary);
+      const editor = within(summary.closest("details")!);
+      fireEvent.change(editor.getByRole("combobox", { name: "Variable" }), {
+        target: { value: "amount" },
+      });
+      if (operation === "copy") {
+        fireEvent.change(editor.getByLabelText("Copy from shared variable"), {
+          target: { value: "monthly_price" },
+        });
+        fireEvent.click(
+          editor.getByRole("button", { name: "Copy variable on selection" }),
+        );
+      } else {
+        fireEvent.change(editor.getByLabelText("Value"), {
+          target: { value: "10" },
+        });
+        fireEvent.click(editor.getByRole("button", { name: "Set variable" }));
+      }
+    }
+    expect(change).toHaveBeenCalledOnce();
+    const changed = canvasDefinition(change.mock.calls[0]![0]);
+    expect(changed.schema_version).toBe("1.3");
+    expect(changed.navigation).toEqual(canvasDefinition(initial).navigation);
+    expect(changed.variables.items).toEqual(
+      canvasDefinition(initial).variables.items,
+    );
+  },
+);

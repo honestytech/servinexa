@@ -1,4 +1,10 @@
 export const flowSettingsFrench: Record<string, string> = {
+  "Loading saved mock responses…":
+    "Chargement des réponses simulées enregistrées…",
+  "Saved mock responses could not be loaded. Retry before editing or saving.":
+    "Impossible de charger les réponses simulées enregistrées. Réessayez avant de modifier ou d’enregistrer.",
+  "Retry loading mock responses": "Recharger les réponses simulées",
+  "Discard mock changes": "Abandonner les modifications de simulation",
   Params: "Paramètres",
   "Format JSON": "Mettre en forme le JSON",
   "Format XML": "Mettre en forme le XML",
@@ -146,10 +152,10 @@ export const flowSettingsFrench: Record<string, string> = {
   "Configure and test your APIs here. Select the API on a node in Menu Studio to connect it to your flow.":
     "Configurez et testez vos API ici. Sélectionnez l’API sur un nœud dans Menu Studio pour la connecter à votre parcours.",
   "Connect on a node": "Connecter sur un nœud",
-  "Configure an API in Applications & Actions to use an API action.":
-    "Configurez une API dans Applications et actions pour utiliser une action API.",
-  "Select an API configured in Applications & Actions, then map its inputs and outputs on this node. Connecting sends no API request.":
-    "Sélectionnez une API configurée dans Applications et actions, puis associez ses entrées et sorties sur ce nœud. La connexion n’envoie aucune requête API.",
+  "Configure an API in Connections to use an API action.":
+    "Configurez une API dans Connexions pour utiliser une action API.",
+  "Select an API configured in Connections, then map its inputs and outputs on this node. Connecting sends no API request.":
+    "Sélectionnez une API configurée dans Connexions, puis associez ses entrées et sorties sur ce nœud. La connexion n’envoie aucune requête API.",
   "Add API": "Ajouter une API",
   Inputs: "Entrées",
   Outputs: "Sorties",
@@ -223,13 +229,13 @@ export const flowSettingsFrench: Record<string, string> = {
   "Confirm submission": "Confirmer la demande",
   "Cancel submission": "Annuler la demande",
   "Processing your request...": "Traitement de votre demande…",
-  "Save a mock response in Applications & Actions.":
-    "Enregistrez une réponse simulée dans Applications et actions.",
+  "Save a mock response in Connections.":
+    "Enregistrez une réponse simulée dans Connexions.",
   Options: "Options",
   "Use a smaller OpenAPI file for this connection.":
     "Utilisez un fichier OpenAPI plus petit pour cette connexion.",
-  "Configure endpoints in Applications & Actions.":
-    "Configurez les points d’accès dans Applications et actions.",
+  "Configure endpoints in Connections.":
+    "Configurez les points d’accès dans Connexions.",
   "Import this endpoint’s OpenAPI file to configure it.":
     "Importez le fichier OpenAPI de ce point d’accès pour le configurer.",
   "Connection saved.": "Connexion enregistrée.",
@@ -242,6 +248,8 @@ export const flowSettingsFrench: Record<string, string> = {
   "Response example": "Exemple de réponse",
   "JSON example": "Exemple JSON",
   "Use example": "Utiliser l’exemple",
+  "Use or clear the JSON example before continuing.":
+    "Utilisez ou effacez l’exemple JSON avant de continuer.",
   Clear: "Effacer",
   "The example must match the imported contract.":
     "L’exemple doit correspondre au contrat importé.",
@@ -299,6 +307,8 @@ export const flowSettingsFrench: Record<string, string> = {
   "OpenAPI operation": "Opération OpenAPI",
   "Import operation": "Importer l’opération",
   "OpenAPI import failed: {0}": "Échec de l’import OpenAPI : {0}",
+  "Convert this flow to schema 1.2 explicitly before importing array outputs.":
+    "Convertissez explicitement ce parcours au schéma 1.2 avant d’importer des sorties de type tableau.",
   "Operation imported. Input variables were added without fabricated defaults. Map them in the API step and collect required values on every incoming route.":
     "Opération importée. Les variables d’entrée ont été ajoutées sans valeurs par défaut inventées. Associez-les dans l’étape API et collectez les valeurs obligatoires sur chaque chemin entrant.",
   "Import external API contracts from OpenAPI. Collect required request variables in the flow; configure connections and mock responses here.":
@@ -439,8 +449,8 @@ export const flowSettingsFrench: Record<string, string> = {
     "Retirez d’abord les étapes API utilisant cette action.",
   "Add capability": "Ajouter une action",
   "Advanced capability JSON": "JSON avancé des actions",
-  "Apply or cancel the capability changes in Applications & Actions before saving or publishing.":
-    "Appliquez ou annulez les modifications de l’action dans Applications et actions avant d’enregistrer ou de publier.",
+  "Apply or cancel the capability changes in Connections before saving or publishing.":
+    "Appliquez ou annulez les modifications de l’action dans Connexions avant d’enregistrer ou de publier.",
   "Discard unapplied capability changes?":
     "Abandonner les modifications non appliquées de l’action ?",
   "One place for your flow-wide defaults.":

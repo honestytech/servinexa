@@ -7,6 +7,7 @@ import {
   isNumeric,
   parseCapability,
   parseJson,
+  supportsHistory,
   validateScalar,
   variableScalar,
   type ExperienceDefinition,
@@ -15,11 +16,16 @@ import {
   type Scalar,
   type VariableDefinition,
 } from "@servinexa/contracts";
-import { Input, Label, Select } from "./ui";
+import { Button, Input, Label, Select } from "./ui";
+import {
+  compatibleFieldVariable,
+  fieldVariable,
+} from "../lib/api-field-variables";
 import { apiInputReadiness } from "../lib/api-input-readiness";
 import { useLocale } from "../lib/i18n";
 
 export function defaultScalar(variable: VariableDefinition): Scalar {
+  if (variable.type === "array") throw new Error("Scalar variable required");
   return (
     variable.default ??
     variable.enum?.[0] ??
@@ -156,9 +162,11 @@ export function ChoiceCondition({
             }}
           >
             <option value="">{t("Always visible")}</option>
-            {Object.keys(variables).map((name) => (
-              <option key={name}>{name}</option>
-            ))}
+            {Object.keys(variables)
+              .filter((name) => variables[name]!.type !== "array")
+              .map((name) => (
+                <option key={name}>{name}</option>
+              ))}
           </Select>
         </Label>
         {choice.when && (
@@ -205,6 +213,7 @@ export default function NodeOptions({
   capabilities,
   onChange,
   onValidity,
+  onAddVariable,
 }: {
   node: ExperienceNode;
   nodeId: string;
@@ -212,6 +221,11 @@ export default function NodeOptions({
   capabilities: string;
   onChange: (value: ExperienceNode) => void;
   onValidity: (field: string, valid: boolean) => void;
+  onAddVariable?: (
+    name: string,
+    variable: VariableDefinition,
+    node: ExperienceNode,
+  ) => void;
 }) {
   const { t } = useLocale();
   if (node.type === "collect") {
@@ -298,23 +312,25 @@ export default function NodeOptions({
           {t("Choose variables to include on the final screen.")}
         </p>
         {Object.keys(definition.variables).length ? (
-          Object.keys(definition.variables).map((name) => (
-            <Label className="checkbox-label" key={name}>
-              <Input
-                type="checkbox"
-                checked={node.display?.includes(name) ?? false}
-                onChange={(event) =>
-                  onChange({
-                    ...node,
-                    display: event.target.checked
-                      ? [...(node.display ?? []), name]
-                      : node.display?.filter((item) => item !== name),
-                  })
-                }
-              />
-              {name}
-            </Label>
-          ))
+          Object.keys(definition.variables)
+            .filter((name) => definition.variables[name]!.type !== "array")
+            .map((name) => (
+              <Label className="checkbox-label" key={name}>
+                <Input
+                  type="checkbox"
+                  checked={node.display?.includes(name) ?? false}
+                  onChange={(event) =>
+                    onChange({
+                      ...node,
+                      display: event.target.checked
+                        ? [...(node.display ?? []), name]
+                        : node.display?.filter((item) => item !== name),
+                    })
+                  }
+                />
+                {name}
+              </Label>
+            ))
         ) : (
           <p className="muted small">{t("Add a shared variable first")}</p>
         )}
@@ -377,14 +393,44 @@ export default function NodeOptions({
                     }}
                   >
                     <option value="">{t("Not mapped")}</option>
-                    {direction === "inputs" &&
-                      Object.keys(channelContextFields).map((name) => (
-                        <option key={name} value={name}>
-                          {name} ({t("Read-only context")})
+                    {node[direction][field] &&
+                      definition.variables[node[direction][field]!] &&
+                      !compatibleFieldVariable(
+                        cap?.[direction].properties[field],
+                        definition.variables[node[direction][field]!]!,
+                        direction,
+                      ) && (
+                        <option value={node[direction][field]} disabled>
+                          {t("Incompatible variable {0}", {
+                            0: node[direction][field],
+                          })}
                         </option>
-                      ))}
-                    {Object.entries(definition.variables).map(
-                      ([name, variable]) => (
+                      )}
+                    {direction === "inputs" &&
+                      Object.keys(channelContextFields)
+                        .filter((name) => {
+                          const expected = cap?.inputs.properties[field];
+                          return (
+                            expected?.type ===
+                            channelContextFields[
+                              name as keyof typeof channelContextFields
+                            ].type
+                          );
+                        })
+                        .map((name) => (
+                          <option key={name} value={name}>
+                            {name} ({t("Read-only context")})
+                          </option>
+                        ))}
+                    {Object.entries(definition.variables)
+                      .filter(([, variable]) =>
+                        compatibleFieldVariable(
+                          cap?.[direction].properties[field],
+                          variable,
+                          direction,
+                        ),
+                      )
+                      .map(([name, variable]) => (
                         <option
                           key={name}
                           value={name}
@@ -398,9 +444,43 @@ export default function NodeOptions({
                         >
                           {name} ({variable.type})
                         </option>
-                      ),
-                    )}
+                      ))}
                   </Select>
+                  {direction === "outputs" &&
+                    onAddVariable &&
+                    cap?.outputs.properties[field]?.type === "array" &&
+                    !supportsHistory(definition.schema_version) && (
+                      <span className="muted small">
+                        {t(
+                          "Activate shared variables in Settings before creating array output variables.",
+                        )}
+                      </span>
+                    )}
+                  {direction === "outputs" &&
+                    onAddVariable &&
+                    cap?.outputs.properties[field] &&
+                    (cap.outputs.properties[field]!.type !== "array" ||
+                      supportsHistory(definition.schema_version)) && (
+                      <Button
+                        type="button"
+                        aria-label={t("Create output variable for {0}", {
+                          0: field,
+                        })}
+                        onClick={() => {
+                          const name = `api_${crypto.randomUUID().replaceAll("-", "")}`;
+                          onAddVariable(
+                            name,
+                            fieldVariable(cap.outputs.properties[field]!),
+                            {
+                              ...node,
+                              outputs: { ...node.outputs, [field]: name },
+                            },
+                          );
+                        }}
+                      >
+                        {t("Create output variable")}
+                      </Button>
+                    )}
                 </Label>
               ))}
               {!fields.length && (

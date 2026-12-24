@@ -161,82 +161,105 @@ export class MetaGraphClient implements MetaSender {
       connection,
       connection.secrets.access_token,
     );
-    assertPrivateTransport();
-    const policy =
-      this.fixturePolicy ??
-      new EgressPolicy({
-        origin: "https://graph.facebook.com",
-        addresses: connection.graph_addresses,
-      });
-    const url =
-      policy.origin +
-      "/" +
-      connection.graph_version +
-      "/" +
-      connection.phone_number_id +
-      "/messages";
-    try {
-      const reply = await this.transport.request(
-        policy,
-        {
-          url,
-          method: "POST",
-          headers: {
-            authorization: "Bearer " + token,
-            "content-type": "application/json",
-            accept: "application/json",
-          },
-          body: Buffer.from(JSON.stringify(payload)),
+    return sendMetaGraphMessage(
+      connection,
+      payload,
+      token,
+      signal,
+      this.transport,
+      this.fixturePolicy,
+    );
+  }
+}
+export async function sendMetaGraphMessage(
+  connection: Pick<
+    MetaConnection,
+    "phone_number_id" | "graph_version" | "graph_addresses"
+  >,
+  payload: Record<string, unknown>,
+  token: string,
+  signal: AbortSignal,
+  transport = new PinnedTransport(),
+  fixturePolicy?: EgressPolicy,
+): Promise<MetaSendResult> {
+  if (
+    fixturePolicy &&
+    (process.env.NODE_ENV !== "test" || !fixturePolicy.local_fixture)
+  )
+    throw new Error("Explicit test-only Graph fixture required");
+  assertPrivateTransport();
+  const policy =
+    fixturePolicy ??
+    new EgressPolicy({
+      origin: "https://graph.facebook.com",
+      addresses: connection.graph_addresses,
+    });
+  const url =
+    policy.origin +
+    "/" +
+    connection.graph_version +
+    "/" +
+    connection.phone_number_id +
+    "/messages";
+  try {
+    const reply = await transport.request(
+      policy,
+      {
+        url,
+        method: "POST",
+        headers: {
+          authorization: "Bearer " + token,
+          "content-type": "application/json",
+          accept: "application/json",
         },
-        65536,
-        signal,
-        undefined,
-        [200, 400, 401, 403, 429],
-      );
+        body: Buffer.from(JSON.stringify(payload)),
+      },
+      65536,
+      signal,
+      undefined,
+      [200, 400, 401, 403, 429],
+    );
+    if (
+      !/^application\/json(?:\s*;|$)/i.test(reply.headers["content-type"] ?? "")
+    )
+      return { kind: "unknown" };
+    const body = metaObject(
+      JSON.parse(
+        new TextDecoder("utf-8", { fatal: true }).decode(reply.payload),
+      ),
+    );
+    if (reply.status === 200) {
+      const messages = body.messages;
       if (
-        !/^application\/json(?:\s*;|$)/i.test(
-          reply.headers["content-type"] ?? "",
-        )
+        body.messaging_product !== "whatsapp" ||
+        !Array.isArray(messages) ||
+        messages.length !== 1 ||
+        !metaOpaque(metaObject(messages[0]).id)
       )
         return { kind: "unknown" };
-      const body = metaObject(
-        JSON.parse(
-          new TextDecoder("utf-8", { fatal: true }).decode(reply.payload),
-        ),
-      );
-      if (reply.status === 200) {
-        const messages = body.messages;
-        if (
-          body.messaging_product !== "whatsapp" ||
-          !Array.isArray(messages) ||
-          messages.length !== 1 ||
-          !metaOpaque(metaObject(messages[0]).id)
-        )
-          return { kind: "unknown" };
+      return {
+        kind: "accepted",
+        provider_id: metaObject(messages[0]).id as string,
+      };
+    }
+    if (
+      [400, 401, 403, 429].includes(reply.status) &&
+      body.error &&
+      !body.messages
+    ) {
+      const error = metaObject(body.error);
+      if (reply.status === 429 && error.code === 130429) {
+        const header = reply.headers["retry-after"] ?? "";
+        const seconds = /^[0-9]{1,3}$/.test(header) ? Number(header) : 5;
         return {
-          kind: "accepted",
-          provider_id: metaObject(messages[0]).id as string,
+          kind: "rejected",
+          retry_after: Math.min(300, Math.max(1, seconds)),
         };
       }
-      if (
-        [400, 401, 403, 429].includes(reply.status) &&
-        body.error &&
-        !body.messages
-      ) {
-        const error = metaObject(body.error);
-        if (reply.status === 429 && error.code === 130429) {
-          const header = reply.headers["retry-after"] ?? "";
-          const seconds = /^[0-9]{1,3}$/.test(header) ? Number(header) : 5;
-          return {
-            kind: "rejected",
-            retry_after: Math.min(300, Math.max(1, seconds)),
-          };
-        }
-        return { kind: "rejected" };
-      }
-    } catch {
-      return { kind: "unknown" };
+      return { kind: "rejected" };
     }
+  } catch {
     return { kind: "unknown" };
   }
+  return { kind: "unknown" };
 }

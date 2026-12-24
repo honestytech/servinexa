@@ -54,9 +54,9 @@ function backend(extra: Record<string, unknown> = {}) {
     ...extra,
   };
   const fetcher = vi.fn(async (url: string, init: RequestInit) => {
-    expect(url.startsWith("/servinexa-api/control/api/")).toBe(true);
+    expect(url.startsWith("/servinexa-api/api/v1/control/")).toBe(true);
     expect(init.cache).toBe("no-store");
-    const key = `${init.method ?? "GET"} ${url.replace("/servinexa-api/control/api", "")}`;
+    const key = `${init.method ?? "GET"} ${url.replace("/servinexa-api/api/v1/control", "")}`;
     if (!(key in routes))
       throw new Error("Unexpected canonical request: " + key);
     return new Response(JSON.stringify(routes[key]), { status: 200 });
@@ -114,7 +114,11 @@ describe("legacy customer UI canonical transport", () => {
     "GET /platform/me": {
       role: "admin",
       tenant_id: "default",
-      ...(native ? { native_ussd_configured: true } : {}),
+      ...(native ? {
+        native_ussd_configured: true,
+        scoped_production_configured: true,
+        meta_onboarding_configured: true,
+      } : {}),
     },
     "GET /platform/onboarding": {
       profile: { name: "Native candidate workspace" },
@@ -124,12 +128,16 @@ describe("legacy customer UI canonical transport", () => {
     });
     const identity = await new ControlWorkspace("fixture-admin").request<{
     native_ussd_configured?: true;
+    scoped_production_configured?: true;
+    meta_onboarding_configured?: true;
     production_allowed: boolean;
     }>("/me");
     expect(identity).toMatchObject({
     production_allowed: false,
     });
     expect(identity.native_ussd_configured).toBe(native ? true : undefined);
+    expect(identity.scoped_production_configured).toBe(native ? true : undefined);
+    expect(identity.meta_onboarding_configured).toBe(native ? true : undefined);
   });
   it("preserves collect/action definitions, capability contracts, public API evidence and canvas through draft saving", async () => {
     const capability = parseCapability(fixture.capabilities[0]);

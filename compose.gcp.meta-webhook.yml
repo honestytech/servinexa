@@ -1,0 +1,14 @@
+# Callback verification only; no provider credentials, inbox worker or sends.
+services:
+  api:
+    environment:
+      SERVINEXA_META_WEBHOOK: verification_only
+      SERVINEXA_META_WEBHOOK_APPROVED: ${DEPLOY_ID:?Retain the immutable deployment identity}
+      SERVINEXA_META_WEBHOOK_CONFIG_FILE: /run/servinexa/meta-webhook.json
+    volumes:
+      - type: bind
+        source: ${SERVINEXA_META_WEBHOOK_CONFIG_HOST:?Select an approved protected webhook verification configuration}
+        target: /run/servinexa/meta-webhook.json
+        read_only: true
+        bind:
+          create_host_path: false

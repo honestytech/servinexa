@@ -5,8 +5,137 @@ import { sandboxHttpFrench } from "./sandbox-http-messages-fr";
 import { providerFrench } from "./provider-messages-fr";
 import { flowSettingsFrench } from "./flow-settings-messages-fr";
 import { studioGuideFrench } from "./studio-guide-messages-fr";
+import { scopedProductionFrench } from "./scoped-production-messages-fr";
+import { managedConnectionFrench } from "./managed-connection-messages-fr";
 
 export const frenchMessages: Record<string, string> = {
+  ...managedConnectionFrench,
+  Connections: "Connexions",
+  "Used in 1 step": "Utilisée dans 1 étape",
+  "Used in {0} steps": "Utilisée dans {0} étapes",
+  "Manage API actions and messaging channels. Saving never publishes.":
+    "Gérez les actions API et les canaux de messagerie. L’enregistrement ne publie jamais.",
+  "Deployment-managed": "Gérée au déploiement",
+  "Endpoints, credentials and bindings are managed by your deployment operator, not in Studio. Binding status is not verified here.":
+    "Les points d’accès, identifiants et liaisons sont gérés par votre opérateur de déploiement, et non dans Studio. L’état des liaisons n’est pas vérifié ici.",
+  "HTTP API": "API HTTP",
+  "Managed action": "Action gérée",
+  "Managed action details": "Détails de l’action gérée",
+  "No description provided.": "Aucune description fournie.",
+  "Operation version {0}": "Version de l’opération {0}",
+  "Operation ID": "ID de l’opération",
+  Inputs: "Entrées",
+  Outputs: "Sorties",
+  Required: "Obligatoire",
+  Optional: "Facultatif",
+  "No fields.": "Aucun champ.",
+  "Allowed values: {0}": "Valeurs autorisées : {0}",
+  "Usage in this flow": "Utilisation dans ce flux",
+  "Used by {0} action steps in this working copy.":
+    "Utilisée par {0} étapes d’action dans cette copie de travail.",
+  "Use Connect on a node to select this action and configure its input, output and routing mappings. Editing requires permission and changes only the working copy; saving never publishes.":
+    "Utilisez Connecter à un nœud pour sélectionner cette action et configurer ses correspondances d’entrée, de sortie et de routage. La modification nécessite une autorisation et ne change que la copie de travail ; l’enregistrement ne publie jamais.",
+  "Read-only access. You can inspect this action; editing requires permission.":
+    "Accès en lecture seule. Vous pouvez consulter cette action ; sa modification nécessite une autorisation.",
+  "Configuration: protected operation or native-channel workflow settings for this tenant/app.":
+    "Configuration : paramètres protégés des opérations ou du workflow de canal natif pour cet espace/application.",
+  "Changing inputs or outputs requires a new contract version and matching deployment bindings; published versions stay unchanged.":
+    "La modification des entrées ou sorties nécessite une nouvelle version de contrat et les liaisons de déploiement correspondantes ; les versions publiées restent inchangées.",
+  "Input and output contracts (read-only)":
+    "Contrats d’entrée et de sortie (lecture seule)",
+  "Hide mock response settings": "Masquer les paramètres de réponse fictive",
+  "Mock response settings": "Paramètres de réponse fictive",
+  "Shared API connector: {0}": "Connecteur API partagé : {0}",
+  "Show individual API steps": "Afficher les étapes API individuelles",
+  "Group API calls": "Regrouper les appels API",
+  "API links": "Liens API",
+  "API links: Selected": "Liens API : sélectionnés",
+  "API links: All": "Liens API : tous",
+  "API links: Hidden": "Liens API : masqués",
+  "Include failure routes": "Inclure les chemins d’échec",
+  "Show minimap": "Afficher la mini-carte",
+  "{0} · API: {1}": "{0} · API : {1}",
+  "Inspect API call: {0}": "Examiner l’appel API : {0}",
+  "{0} actions · {1} calls": "{0} actions · {1} appels",
+  "Auto-arrange": "Organiser automatiquement",
+  "Arranging canvas...": "Organisation du canevas...",
+  "The menu changed while arranging. Try again.":
+    "Le menu a changé pendant l’organisation. Réessayez.",
+  "Could not arrange the canvas. Your layout has not changed.":
+    "Impossible d’organiser le canevas. Votre disposition n’a pas changé.",
+  "On failure: {0}": "En cas d’échec : {0}",
+  "Incoming steps": "Étapes entrantes",
+  "Close incoming steps": "Fermer les étapes entrantes",
+  "From {0}: {1}": "Depuis {0} : {1}",
+  "Outgoing steps": "Étapes sortantes",
+  "Close outgoing steps": "Fermer les étapes sortantes",
+  "To {0}: {1}": "Vers {0} : {1}",
+  "Create output variable": "Créer une variable de sortie",
+  "Create output variable for {0}": "Créer une variable de sortie pour {0}",
+  "Activate shared variables in Settings before creating array output variables.":
+    "Activez les variables partagées dans les paramètres avant de créer des variables de sortie de type tableau.",
+  "Incompatible variable {0}": "Variable incompatible {0}",
+  "Import menu": "Importer un menu",
+  "Export menu": "Exporter le menu",
+  "Close import": "Fermer l’importation",
+  "Studio file": "Fichier Studio",
+  "Choose a .studio.json file (up to 800 KB). Import creates a new saved draft in this app. Nothing is published or executed.":
+    "Choisissez un fichier .studio.json (800 Ko maximum). L’importation crée un nouveau brouillon enregistré dans cette application. Rien n’est publié ni exécuté.",
+  "Choose a .studio.json file.": "Choisissez un fichier .studio.json.",
+  "The Studio file must be at most 800 KB.":
+    "Le fichier Studio ne doit pas dépasser 800 Ko.",
+  "This Studio file uses schema {0}, which this Studio does not support. Update Studio and Runtime before importing it.":
+    "Ce fichier Studio utilise le schéma {0}, que cette version de Studio ne prend pas en charge. Mettez Studio et Runtime à jour avant de l’importer.",
+  "An experience is required.": "Une expérience est requise.",
+  "Choose a valid .studio.json experience document.":
+    "Choisissez un document d’expérience .studio.json valide.",
+  "Replace my unsaved menu changes after the new draft is saved":
+    "Remplacer mes modifications de menu non enregistrées après l’enregistrement du nouveau brouillon",
+  "Validate and save draft": "Valider et enregistrer le brouillon",
+  "Menu imported as a new saved draft. Nothing has been published.":
+    "Menu importé dans un nouveau brouillon enregistré. Rien n’a été publié.",
+  "Studio file exported. Unsaved changes remain unsaved.":
+    "Fichier Studio exporté. Les modifications non enregistrées restent non enregistrées.",
+  "Reconfigure API connections in this app: {0}":
+    "Reconfigurez les connexions API dans cette application : {0}",
+  "API connections could not be checked. Verify them in Connections.":
+    "Les connexions API n’ont pas pu être vérifiées. Vérifiez-les dans Connexions.",
+  ...scopedProductionFrench,
+  "UAT payment retry requested (previous request not sent)":
+    "Nouvel essai de paiement UAT demandé (demande précédente non envoyée)",
+  "UAT payment request recorded": "Demande de paiement UAT enregistrée",
+  "UAT payment outcome uncertain — awaiting automatic confirmation":
+    "Résultat du paiement UAT incertain — en attente de confirmation automatique",
+  "UAT payment request not sent": "Demande de paiement UAT non envoyée",
+  "UAT payment pending": "Paiement UAT en attente",
+  "UAT payment verification requested": "Vérification du paiement UAT demandée",
+  "Automatic UAT payment status check requested":
+    "Contrôle automatique du statut du paiement UAT demandé",
+  "Automatic UAT payment checks paused after unavailable reads — a matching provider callback resumes them automatically":
+    "Contrôles automatiques du paiement UAT suspendus après des lectures indisponibles — une notification correspondante du prestataire les relance automatiquement",
+  "Automatic UAT payment checks paused or slowed — recovery follows the connection policy: scheduled merchant API checks or matching provider callbacks":
+    "Contrôles automatiques du paiement UAT suspendus ou espacés — la reprise suit la politique de connexion : contrôles planifiés de l’API du marchand ou notifications correspondantes du prestataire",
+  "UAT payment callback received — sender not authenticated":
+    "Notification de paiement UAT reçue — origine non authentifiée",
+  "Unsigned UAT payment callback: paid (test only)":
+    "Notification de paiement UAT non signée : payé (test uniquement)",
+  "Unsigned UAT payment callback: failed":
+    "Notification de paiement UAT non signée : échec",
+  "UAT payment callback conflict — recorded result preserved":
+    "Conflit de notification de paiement UAT — résultat enregistré conservé",
+  "Payment receipt delivery uncertain — reconciliation required":
+    "Livraison du reçu de paiement incertaine — rapprochement nécessaire",
+  "Payment receipt recorded by recipient":
+    "Reçu de paiement enregistré par le destinataire",
+  "UAT payment verification: paid (test only)":
+    "Vérification du paiement UAT : payé (test uniquement)",
+  "UAT payment verification: pending":
+    "Vérification du paiement UAT : en attente",
+  "UAT payment verification: failed": "Vérification du paiement UAT : échec",
+  "UAT verification disagrees with the recorded payment":
+    "La vérification UAT diffère du paiement enregistré",
+  "UAT payment verification unavailable — outcome unconfirmed":
+    "Vérification du paiement UAT indisponible — résultat non confirmé",
   "Continue with email": "Continuer avec une adresse e-mail",
   "Email sign-in": "Connexion par e-mail",
   "Email address": "Adresse e-mail",
@@ -48,12 +177,14 @@ export const frenchMessages: Record<string, string> = {
     "Ajoutez une autre étape de fin avant de choisir un type avec des routes.",
   "Configure an API capability to use an API action.":
     "Configurez une capacité API pour utiliser une action API.",
-  "Native USSD · release candidate": "USSD natif · candidat à la mise en production",
+  "Native USSD · release candidate":
+    "USSD natif · candidat à la mise en production",
   "Create a binding candidate for this immutable publication. Operator approval, provider configuration and commercial admission are required before carrier execution. This does not allocate a shortcode.":
     "Créez une association candidate pour cette publication immuable. L’approbation de l’opérateur, la configuration du fournisseur et l’admission commerciale sont requises avant toute exécution via l’opérateur télécom. Aucun code court n’est attribué.",
   "Published version {0}": "Version publiée {0}",
   "Carrier service key": "Clé de service de l’opérateur télécom",
-  "Create USSD release candidate": "Créer un candidat USSD à la mise en production",
+  "Create USSD release candidate":
+    "Créer un candidat USSD à la mise en production",
   "Release candidate saved · not execution approval":
     "Candidat enregistré · ne vaut pas autorisation d’exécution",
   "Binding ID": "Identifiant de l’association",
@@ -119,7 +250,8 @@ export const frenchMessages: Record<string, string> = {
   "Promote an immutable sandbox version from Versions / Audit to create a production draft.":
     "Promouvez une version immuable du bac à sable depuis Versions / Audit pour créer un brouillon de production.",
   "Sandbox workspace": "Espace de travail en bac à sable",
-  "Build and test before going live": "Créez et testez avant la mise en service",
+  "Build and test before going live":
+    "Créez et testez avant la mise en service",
   "Open phone simulator": "Ouvrir le simulateur téléphonique",
   "Promote to production": "Promouvoir en production",
   "Promote to production: version {0}":
@@ -429,6 +561,13 @@ export const frenchMessages: Record<string, string> = {
     "Connexion suspendue. Les visiteurs en cours sont bloqués.",
   "Production supports member Web Chat and separately configured anonymous website chat without external capabilities. Carrier, WhatsApp, external connectors and paid credits are not enabled.":
     "La production prend en charge le Web Chat des membres et les discussions anonymes de site Web configurées séparément, sans capacités externes. Les opérateurs télécoms, WhatsApp, les connecteurs externes et les crédits payants ne sont pas activés.",
+  "Legacy Production activation": "Activation de production historique",
+  "This legacy release form remains available for Web Chat and other legacy-supported channels. Scoped Meta grants are separate and are not changed here.":
+    "Ce formulaire de mise en production historique reste disponible pour Web Chat et les autres canaux pris en charge par le mode historique. Les autorisations Meta ciblées sont distinctes et ne sont pas modifiées ici.",
+  "Activating replaces only the workspace's legacy publication grants, not its scoped Meta grants.":
+    "L’activation remplace uniquement les autorisations de publication historiques de l’espace de travail, et non ses autorisations Meta ciblées.",
+  "Suspend legacy Production? Scoped Meta grants and independent workspace suspension remain separate.":
+    "Suspendre la production historique ? Les autorisations Meta ciblées et la suspension indépendante de l’espace de travail restent distinctes.",
   "This publication serves anonymous website visitors. Review its public content and privacy notice before activation.":
     "Cette publication accueille des visiteurs anonymes. Examinez son contenu public et sa politique de confidentialité avant l’activation.",
   "MEET YOUR CUSTOMERS WHERE THEY ARE": "RENCONTREZ VOS CLIENTS LÀ OÙ ILS SONT",
@@ -486,7 +625,8 @@ export const frenchMessages: Record<string, string> = {
     "La discussion Web est occupée. Réessayez dans quelques instants.",
   "Loading...": "Chargement...",
   "Checking your session...": "Vérification de votre session...",
-  "Your session could not be restored.": "Votre session n’a pas pu être rétablie.",
+  "Your session could not be restored.":
+    "Votre session n’a pas pu être rétablie.",
   Reason: "Motif",
   None: "Aucune",
   "Version {0}": "Version {0}",
@@ -731,6 +871,8 @@ export const frenchMessages: Record<string, string> = {
   "Experience authoring": "Conception d’expérience",
   "Experience name": "Nom de l’expérience",
   "Selected step": "Étape sélectionnée",
+  "Item selected": "Élément sélectionné",
+  "Empty list": "Liste vide",
   "Step name": "Nom de l’étape",
   "Step message": "Message de l’étape",
   "Next step": "Étape suivante",
@@ -1121,7 +1263,7 @@ export const frenchMessages: Record<string, string> = {
   "Menu Studio": "Studio de menus",
   "AI Assistant": "Assistant IA",
   "Versions / Audit": "Versions / Journal",
-  "Applications & Actions": "Applications et actions",
+  "Applications & Actions": "Connexions",
   "Delivery / Outbox": "Livraison / Outbox",
   "App settings": "Paramètres de l’app",
   "Expand navigation": "Développer la navigation",
@@ -2020,6 +2162,6 @@ export const frenchMessages: Record<string, string> = {
     "Espace de travail rouvert. Vos applications et brouillons enregistrés sont inchangés.",
   "Browser recovery is unavailable. Save your draft before your session expires.":
     "La récupération dans ce navigateur est indisponible. Enregistrez votre brouillon avant l’expiration de la session.",
-  "Use an HTTPS-enabled Sandbox to configure and test your API in Applications & Actions.":
-    "Utilisez un Sandbox avec les tests HTTPS activés pour configurer et tester votre API dans Applications et actions.",
+  "Use an HTTPS-enabled Sandbox to configure and test your API in Connections.":
+    "Utilisez un Sandbox avec les tests HTTPS activés pour configurer et tester votre API dans Connexions.",
 };

@@ -357,3 +357,226 @@ it("does not treat a failed or optional API output as guaranteed input to the ne
     apiInputReadiness(value).find((item) => item.node === "decide")?.ready,
   ).toBe(false);
 });
+
+it.each([
+  { version: "1.3", initialized: "default", route: "success", ready: false },
+  { version: "1.3", initialized: "collect", route: "routing", ready: false },
+  { version: "1.1", initialized: "default", route: "success", ready: true },
+  { version: "1.2", initialized: "collect", route: "routing", ready: true },
+  { version: "1.3", initialized: "default", route: "failure", ready: true },
+  { version: "1.3", initialized: "collect", route: "failure", ready: true },
+] as const)(
+  "checks previously $initialized input after a schema $version optional output's $route route",
+  ({ version, initialized, route, ready }) => {
+    const value = document();
+    const definition = parseExperienceDraft(parseJson(value.definition));
+    const next = definition.nodes.decide;
+    const collect = definition.nodes.request;
+    const reference = definition.variables.reference;
+    if (
+      next.type !== "action" ||
+      collect.type !== "collect" ||
+      !reference ||
+      reference.type === "array"
+    )
+      throw new Error("Missing scalar HTTP fixture");
+    definition.schema_version = version;
+    if (version === "1.1") {
+      definition.navigation = { history_return: false };
+      delete next.routing;
+    }
+    const capability = {
+      ...demo.capabilities[0],
+      id: "preload",
+      inputs: {
+        type: "object",
+        properties: {},
+        required: [],
+        additionalProperties: false,
+      },
+      outputs: { ...demo.capabilities[0].outputs, required: ["next_node"] },
+    };
+    definition.capability_refs.preload = {
+      id: "preload",
+      version: capability.contract_version,
+    };
+    const preload = (definition.nodes.preload = {
+      ...next,
+      capability: "preload",
+      inputs: {},
+      outputs: { message: "reference" },
+      success: route === "success" ? "decide" : "failed",
+      failure: route === "failure" ? "decide" : "failed",
+    });
+    delete preload.routing;
+    if (route === "routing")
+      preload.routing = {
+        output: "next_node",
+        targets: { accepted: "decide", review: "failed" },
+      };
+    if (initialized === "default") {
+      reference.default = "PREVIOUS-REFERENCE";
+      definition.entry = "preload";
+    } else {
+      collect.next = "preload";
+    }
+    value.capabilities = canonicalJson(
+      [...demo.capabilities, capability],
+      false,
+    );
+    value.definition = canonicalJson(definition);
+    expect(
+      apiInputReadiness(value).find((item) => item.node === "decide")?.ready,
+    ).toBe(ready);
+    if (ready) expect(() => requireApiInputs(value)).not.toThrow();
+    else expect(() => requireApiInputs(value)).toThrow(/every route/);
+  },
+);
+
+it.each([
+  { version: "1.3", entry: "action", loop: "success", ready: false },
+  { version: "1.3", entry: "menu", loop: "success", ready: false },
+  { version: "1.3", entry: "menu", loop: "routing", ready: false },
+  { version: "1.3", entry: "menu", loop: "collect", ready: true },
+  { version: "1.2", entry: "menu", loop: "success", ready: true },
+  { version: "1.3", entry: "action", loop: "none", ready: true },
+] as const)(
+  "checks initial defaults across a schema $version $loop loop into an $entry entry",
+  ({ version, entry, loop, ready }) => {
+    const value = document();
+    const definition = parseExperienceDraft(parseJson(value.definition));
+    const action = definition.nodes.decide;
+    const collect = definition.nodes.request;
+    const reference = definition.variables.reference;
+    if (
+      action.type !== "action" ||
+      collect.type !== "collect" ||
+      !reference ||
+      reference.type === "array"
+    )
+      throw new Error("Missing scalar HTTP fixture");
+    definition.schema_version = version;
+    reference.default = "INITIAL-REFERENCE";
+    definition.entry = entry === "action" ? "decide" : "start";
+    definition.nodes.start = {
+      type: "menu",
+      message: "request",
+      choices: [{ id: "1", label: "Continue", target: "decide" }],
+    };
+    action.outputs = { message: "reference" };
+    action.failure = "failed";
+    delete action.routing;
+    action.success =
+      loop === "none"
+        ? "accepted"
+        : loop === "collect"
+          ? "request"
+          : definition.entry;
+    if (loop === "collect") collect.next = definition.entry;
+    if (loop === "routing") {
+      action.success = "failed";
+      action.routing = {
+        output: "next_node",
+        targets: { accepted: definition.entry, review: "failed" },
+      };
+    }
+    value.capabilities = canonicalJson(
+      [
+        {
+          ...demo.capabilities[0],
+          outputs: { ...demo.capabilities[0].outputs, required: ["next_node"] },
+        },
+      ],
+      false,
+    );
+    value.definition = canonicalJson(definition);
+    expect(apiInputReadiness(value)).toEqual([
+      { node: "decide", field: "reference", variable: "reference", ready },
+    ]);
+    if (ready) expect(() => requireApiInputs(value)).not.toThrow();
+    else expect(() => requireApiInputs(value)).toThrow(/every route/);
+  },
+);
+
+function dynamicListDocument() {
+  const value = document();
+  const definition = parseExperienceDraft(parseJson(value.definition));
+  const action = definition.nodes.decide;
+  if (action.type !== "action") throw new Error("Missing action fixture");
+  const reference = definition.variables.reference;
+  if (!reference || reference.type === "array")
+    throw new Error("Missing scalar reference fixture");
+  definition.schema_version = "1.3";
+  definition.entry = "choose";
+  definition.variables.references = {
+    type: "array",
+    items: { type: "string", minLength: 1, maxLength: 32 },
+    max_items: 3,
+    sensitivity: "public",
+    persistence: "conversation",
+  };
+  definition.variables.empty_reference = {
+    ...reference,
+    default: "EMPTY",
+  };
+  definition.nodes.choose = {
+    type: "menu",
+    message: "request",
+    choices: [],
+    list: {
+      variable: "references",
+      selected_variable: "reference",
+      target: "decide",
+      empty_target: "empty_action",
+    },
+  };
+  definition.nodes.empty_action = {
+    ...action,
+    inputs: { reference: "empty_reference" },
+  };
+  value.definition = canonicalJson(definition);
+  return value;
+}
+
+it("recognizes HTTP actions on both dynamic-list routes and the selection's assigned variable", () => {
+  const value = dynamicListDocument();
+  expect(apiInputReadiness(value)).toEqual([
+    { node: "decide", field: "reference", variable: "reference", ready: true },
+    {
+      node: "empty_action",
+      field: "reference",
+      variable: "empty_reference",
+      ready: true,
+    },
+  ]);
+  expect(() => requireApiInputs(value)).not.toThrow();
+});
+
+it.each(["separate empty action", "merged action"])(
+  "does not initialize the selected variable on the dynamic-list empty route with a %s",
+  (route) => {
+    const value = dynamicListDocument();
+    const definition = parseExperienceDraft(parseJson(value.definition));
+    const empty = definition.nodes.empty_action;
+    if (empty.type !== "action") throw new Error("Missing empty action");
+    empty.inputs.reference = "reference";
+    if (route === "merged action") {
+      const menu = definition.nodes.choose;
+      if (menu.type !== "menu" || !menu.list)
+        throw new Error("Missing list menu");
+      menu.list.empty_target = "decide";
+      delete definition.nodes.empty_action;
+    }
+    value.definition = canonicalJson(definition);
+    const checks = apiInputReadiness(value);
+    if (route === "separate empty action") {
+      expect(checks.find((item) => item.node === "decide")?.ready).toBe(true);
+      expect(checks.find((item) => item.node === "empty_action")?.ready).toBe(
+        false,
+      );
+    } else {
+      expect(checks.find((item) => item.node === "decide")?.ready).toBe(false);
+    }
+    expect(() => requireApiInputs(value)).toThrow(/every route/);
+  },
+);

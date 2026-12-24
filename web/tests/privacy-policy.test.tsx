@@ -13,11 +13,16 @@ describe("public privacy policy", () => {
     );
     expect(screen.getByText(/Servinexa LLC operates/)).toBeVisible();
     expect(screen.queryByText(/not ready for Meta App Review/)).toBeNull();
-    expect(screen.getByText("Last updated: November 25, 2026")).toHaveAttribute(
+    expect(screen.getByText("Last updated: December 16, 2026")).toHaveAttribute(
       "datetime",
-      "2026-11-25",
+      "2026-12-16",
     );
     expect(document.querySelector("#privacy-draft-title")).toBeNull();
+    expect(
+      screen.getByText(/This shared platform policy applies/),
+    ).toHaveTextContent(
+      "Each business is responsible for a customer-facing notice",
+    );
     expect(
       screen.getByText(/Dedicated App Review access can use/),
     ).toBeVisible();
@@ -56,8 +61,13 @@ describe("public privacy policy", () => {
       "Politique de confidentialité",
     );
     expect(
-      screen.getByText("Dernière mise à jour : 25 novembre 2026"),
-    ).toHaveAttribute("datetime", "2026-11-25");
+      screen.getByText("Dernière mise à jour : 16 décembre 2026"),
+    ).toHaveAttribute("datetime", "2026-12-16");
+    expect(
+      screen.getByText(/Cette politique commune à la plateforme/),
+    ).toHaveTextContent(
+      "Chaque entreprise est responsable d’une notice destinée à ses clients",
+    );
     expect(screen.getByText(/L’accès dédié à l’examen Meta/)).toBeVisible();
     expect(document.querySelector("main")).not.toHaveTextContent(
       /avant de finaliser|avant publication|doivent être confirmés|Ce projet/,

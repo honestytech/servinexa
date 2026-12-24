@@ -3,8 +3,11 @@ import {
   applicationEnvironment,
   isNavigationChoice,
   codePointLength,
+  numeric,
+  navigationFor,
   parseExperience,
   parseJson,
+  supportsHistory,
   type ChannelBinding,
   type ChannelConversation,
   type ChannelInput,
@@ -33,6 +36,10 @@ import {
   executeChannelTurn,
   openChannelView,
   type PreparedChannelTurn,
+  type VerifiedChannelIdentity,
+  persistedChannelTurn,
+  privateChannelRuntime,
+  restoredChannelTurn,
 } from "./channel-execution.js";
 import type {
   PhoneVerification,
@@ -171,7 +178,7 @@ export interface ChannelsOptions {
         application: string,
         connection: string,
       ): Promise<void>;
-      runtime(binding: string): StudioRuntime;
+      runtime(binding: string, identity?: VerifiedChannelIdentity): StudioRuntime;
       authorize<T>(
         publication: ChannelPublication,
         work: () => Promise<T>,
@@ -313,29 +320,71 @@ export function renderWhatsApp(view: ChannelConversation): WhatsAppMessage {
 export function validateChannelPresentation(
   document: ExperienceDocument,
   translations: ChannelTranslations = {},
+  bodyLimits: Readonly<Record<string, number>> = {},
+  inputLimit = 2048,
+  rendering: { confirmationInputs?: boolean } = {},
 ) {
   const definition = parseExperience(parseJson(document.definition));
   for (const [nodeId, node] of Object.entries(definition.nodes)) {
     if (node.type === "decision") continue;
+    const bounded = Object.hasOwn(bodyLimits, nodeId);
+    const variableLength = (name: string) => {
+      const variable = definition.variables[name];
+      if (!variable) return 4096;
+      if (variable.type === "array") return 4096;
+      return variable.type === "string" ? (variable.max_length ?? 4096) :
+        Math.max(128, ...[variable.minimum, variable.maximum]
+          .filter((value) => value !== undefined).map((value) => {
+            const bound = numeric(value), width = codePointLength(canonicalJson(value));
+            return typeof bound === "bigint" ? width : Math.max(width,
+              Number.isFinite(bound) ? Math.floor(Math.log10(Math.max(1, Math.abs(bound)))) + 2 : 4096);
+          }));
+    };
+    const renderedLength = (text: string) => {
+      let length = codePointLength(text);
+      if (bounded && supportsHistory(definition.schema_version))
+        for (const match of text.matchAll(/\{([A-Za-z0-9][A-Za-z0-9_.-]{0,63})\}/g))
+          length += variableLength(match[1]!) - codePointLength(match[0]);
+      return length;
+    };
     if (node.type === "collect") {
-      const minimum =
-        node.validation?.min_length ??
-        definition.variables[node.variable]?.min_length ??
-        0;
-      if (minimum > 2048) reject(422, "CHANNEL_INPUT_LIMIT");
+      const variable = definition.variables[node.variable];
+      const minimum = Math.max(node.validation?.min_length ?? 0,
+        variable?.type === "string" ? (variable.min_length ?? 0) : 0);
+      if (minimum > inputLimit) reject(422, "CHANNEL_INPUT_LIMIT");
     }
     for (const locale of ["en", "fr"] as const) {
       const translated = translations[locale]?.[nodeId];
       const text = translated?.message ?? definition.messages[node.message]!;
+      const numericChoices = node.type === "menu" && node.choices.every(choice =>
+        /^[0-9]+$/.test(choice.id) || choice.when !== undefined);
+      let listChoices = 0;
+      if (bounded && node.type === "menu" && node.list) {
+        const source = definition.variables[node.list.variable];
+        if (source?.type === "array") {
+          const schema = source.items.type === "object"
+            ? source.items.properties[node.list.label_field ?? node.list.value_field ?? ""]
+            : source.items;
+          const labelWidth = Math.min(120, schema?.enum?.length
+            ? Math.max(...schema.enum.map(value => codePointLength(typeof value === "string" ? value : canonicalJson(value, false))))
+            : schema?.type === "string" ? (schema.maxLength ?? 120) : schema?.type === "boolean" ? 5 : 120);
+          const navigation = navigationFor(definition, nodeId);
+          const navigationCount = Number(navigation.history_return) + Number(navigation.main_menu_return) +
+            Number(!!navigation.goodbye_target);
+          if (source.max_items + navigationCount > 32) reject(422, "CHANNEL_RENDER_LIMIT");
+          listChoices = source.max_items * (labelWidth + codePointLength(String(source.max_items)) + 3);
+        }
+      }
       const choices =
         node.type === "menu"
           ? node.choices.reduce(
               (length, choice) =>
                 length +
-                codePointLength(
+                renderedLength(
                   translated?.choices?.[choice.id] ?? choice.label,
                 ) +
-                25,
+                Math.max(25, (numericChoices && /^[0-9]+$/.test(choice.id)
+                  ? codePointLength(choice.id) : codePointLength(String(node.choices.length))) + 3 + " (unavailable)".length),
               0,
             )
           : 0;
@@ -347,16 +396,32 @@ export function validateChannelPresentation(
                 length +
                 name.length +
                 4 +
-                (variable.type === "string"
+                (bounded ? variableLength(name) : variable.type === "string"
                   ? (variable.max_length ?? 4096)
                   : 128)
               );
             }, 0)
-          : 0;
-      if (codePointLength(text) + choices + display + 80 > 4096)
+          : bounded && node.type === "action" && node.confirmation_required && rendering.confirmationInputs !== false
+            ? Object.entries(node.inputs).reduce((length, [name, variable]) =>
+                length + codePointLength(name) + variableLength(variable) + 4, 0)
+            : 0;
+      const limit = bounded ? bodyLimits[nodeId]! : 4096;
+      if (renderedLength(text) + choices + listChoices + display + 80 > limit)
         reject(422, "CHANNEL_RENDER_LIMIT");
     }
   }
+}
+export function validateChannelInputText(
+  value: string,
+  isCredential: (value: string) => boolean,
+) {
+  if (
+    !value.isWellFormed() ||
+    codePointLength(value) > 2048 ||
+    isCredential(value) ||
+    /(?:^Bearer\s|-----BEGIN .*PRIVATE KEY-----|^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$)/i.test(value)
+  )
+    reject(422, "INVALID_CHANNEL_INPUT");
 }
 export class CanonicalChannels {
   constructor(readonly options: ChannelsOptions) {
@@ -377,7 +442,11 @@ export class CanonicalChannels {
   #webChat() {
     if (!this.options.production) this.#local();
   }
-  #runtime(session?: ChannelSession, principal?: ControlIdentity) {
+  #runtime(
+    session?: ChannelSession,
+    principal?: ControlIdentity,
+    verifiedPhone?: string,
+  ) {
     if (session?.sandbox?.execution === "http") {
       if (
         !principal ||
@@ -424,7 +493,13 @@ export class CanonicalChannels {
       session?.channel === "whatsapp" &&
       this.options.production?.nativeWhatsApp
     )
-      return this.options.production.nativeWhatsApp.runtime(session.binding.id);
+      return this.options.production.nativeWhatsApp.runtime(
+        session.binding.id,
+        verifiedPhone ? {
+          phone: verifiedPhone,
+          conversation_id: session.simulation.id,
+        } : undefined,
+      );
     return (
       this.options.production?.runtime ?? this.options.control.options.runtime
     );
@@ -504,15 +579,7 @@ export class CanonicalChannels {
     );
   }
   #clean(value: string) {
-    if (
-      !value.isWellFormed() ||
-      codePointLength(value) > 2048 ||
-      this.options.isCredential(value) ||
-      /(?:^Bearer\s|-----BEGIN .*PRIVATE KEY-----|^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$)/i.test(
-        value,
-      )
-    )
-      reject(422, "INVALID_CHANNEL_INPUT");
+    validateChannelInputText(value, this.options.isCredential);
   }
   #identifier(value: string) {
     return idText(value) && !this.options.isCredential(value);
@@ -530,8 +597,13 @@ export class CanonicalChannels {
       runtime_placement?: "hybrid";
     },
   ) {
-    if (source.runtime_placement !== undefined &&
-      (source.runtime_placement !== "hybrid" || source.channel !== "web_chat" || source.sandbox_http || !this.options.production))
+    if (
+      source.runtime_placement !== undefined &&
+      (source.runtime_placement !== "hybrid" ||
+        source.channel !== "web_chat" ||
+        source.sandbox_http ||
+        !this.options.production)
+    )
       reject(422, "INVALID_BINDING");
     if (this.options.production) {
       if (
@@ -640,7 +712,9 @@ export class CanonicalChannels {
         }
         validateChannelPresentation(version, translations);
         const binding: ChannelBinding = {
-          ...(source.runtime_placement ? { runtime_placement: source.runtime_placement } : {}),
+          ...(source.runtime_placement
+            ? { runtime_placement: source.runtime_placement }
+            : {}),
           id: this.options.control.options.newId(),
           name: source.name,
           channel: source.channel,
@@ -781,6 +855,9 @@ export class CanonicalChannels {
       fingerprint: session.sandbox?.fingerprint ?? session.version.fingerprint,
       sequence: session.last_sequence,
       interaction: projected,
+      ...(session.channel === "whatsapp" && this.options.production && !session.sandbox &&
+        (!verification || verification.step === "approved")
+        ? { node_id: interaction.node_id } : {}),
       invalid: invalid || !!verification?.error,
       expires_at: session.expires_at,
       mode:
@@ -1122,140 +1199,158 @@ export class CanonicalChannels {
         )
           reject(409, "STALE_INTERACTION");
         if (!current) await save(session);
-        const view = await openChannelView(
-          this.#runtime(session, principal),
-          actor,
-          session.simulation,
-        );
-        const verifyingPhone =
-          session.phone_verification &&
-          ["phone", "code"].includes(session.phone_verification.step);
-        let phoneInput =
-          verifyingPhone && input?.type === "text" ? input.text : undefined;
-        let normalized = input;
-        if (
-          channel === "whatsapp" &&
-          input?.type === "selection" &&
-          view.outcome.interaction.type === "confirmation" &&
-          ["confirm", "decline"].includes(input.choice_id)
-        )
-          normalized = {
-            type: "confirmation",
-            confirmed: input.choice_id === "confirm",
-          };
-        if (
-          channel === "whatsapp" &&
-          input?.type === "text" &&
-          view.outcome.interaction.type === "menu"
-        ) {
-          const index = /^[1-9][0-9]*$/.test(input.text)
-            ? Number(input.text) - 1
-            : -1;
-          const choices = view.outcome.interaction.choices;
-          const reserved = choices.find(
-            (item) => item.id === input.text && isNavigationChoice(item),
-          );
-          const choice = reserved
-            ? reserved
-            : choices.every((item) => /^[0-9]+$/.test(item.id))
-              ? choices.find((item) => item.id === input.text)
-              : choices[index];
-          normalized = {
-            type: "selection",
-            choice_id: choice?.enabled ? choice.id : "invalid_input",
-          };
-        }
-        if (
-          channel === "whatsapp" &&
-          normalized?.type === "confirmation" &&
-          replyTo !==
-            this.options.identify(
-              "channel.outbound",
-              id + ":" + session.last_sequence,
-            )
-        )
-          reject(409, "STALE_INTERACTION");
-        if (!session.prepared) {
-          session.prepared = {
-            ...(verifyingPhone
-              ? { revision: view.revision }
-              : prepare(
-                  normalized,
-                  view.outcome.interaction,
-                  view.revision,
-                  view.outcome.state.pending?.request.input_digest,
-                )),
-            message_id: messageId,
-            digest: receipt.digest,
-            sequence,
-          };
-          await save(session);
-        }
-        const result = await executeChannelTurn(
-          this.#runtime(session, principal),
-          actor,
-          session.simulation,
-          session.prepared,
-          this.options.identify("channel.turn", id + ":" + messageId),
-          async (pending) => {
-            if (session.phone_authenticated && !real) return true;
-            if (!this.options.phoneVerification) {
-              if (real || (this.options.production && !session.sandbox))
-                reject(503, "PHONE_VERIFICATION_UNAVAILABLE");
-              return true;
-            }
-            const request = pending.outcome.state.pending?.request;
-            if (!request) return reject(409, "NO_PENDING_INVOCATION");
-            const result = await this.options.phoneVerification.require(
-              {
-                tenant: session.tenant_id,
-                application: real
-                  ? session.sandbox!.application_id
-                  : session.application_id,
-                binding: session.binding.id,
-                conversation: session.id,
-                mock: !real && (!this.options.production || !!session.sandbox),
-              },
-              request,
-              session.phone_verification,
-              phoneInput,
-              async (state) => {
-                session.phone_verification = state;
-                await save(session);
-              },
-            );
-            phoneInput = undefined;
-            return result.allowed;
-          },
-        );
-        session.last_sequence = sequence;
-        session.last_inbound_at = inboundAt ?? now;
-        session.last = this.#snapshot(
+        const runtime = this.#runtime(
           session,
-          result.view.outcome.interaction,
-          result.invalid,
+          principal,
+          nativeUser ? "+" + nativeUser : undefined,
         );
-        if (channel === "whatsapp") {
-          const outboundId = this.options.identify(
-            "channel.outbound",
-            id + ":" + sequence,
+        let attempted = false;
+        try {
+          const view = await openChannelView(
+            runtime,
+            actor,
+            session.simulation,
           );
-          session.outbound[outboundId] = {
-            id: outboundId,
-            sequence,
-            message: renderWhatsApp(session.last),
-            status: "queued",
-          };
+          const verifyingPhone =
+            session.phone_verification &&
+            ["phone", "code"].includes(session.phone_verification.step);
+          let phoneInput =
+            verifyingPhone && input?.type === "text" ? input.text : undefined;
+          let normalized = input;
+          if (
+            channel === "whatsapp" &&
+            input?.type === "selection" &&
+            view.outcome.interaction.type === "confirmation" &&
+            ["confirm", "decline"].includes(input.choice_id)
+          )
+            normalized = {
+              type: "confirmation",
+              confirmed: input.choice_id === "confirm",
+            };
+          if (
+            channel === "whatsapp" &&
+            input?.type === "text" &&
+            view.outcome.interaction.type === "menu"
+          ) {
+            const index = /^[1-9][0-9]*$/.test(input.text)
+              ? Number(input.text) - 1
+              : -1;
+            const choices = view.outcome.interaction.choices;
+            const reserved = choices.find(
+              (item) => item.id === input.text && isNavigationChoice(item),
+            );
+            const choice = reserved
+              ? reserved
+              : choices.every((item) => /^[0-9]+$/.test(item.id))
+                ? choices.find((item) => item.id === input.text)
+                : choices[index];
+            normalized = {
+              type: "selection",
+              choice_id: choice?.enabled ? choice.id : "invalid_input",
+            };
+          }
+          if (
+            channel === "whatsapp" &&
+            normalized?.type === "confirmation" &&
+            replyTo !==
+              this.options.identify(
+                "channel.outbound",
+                id + ":" + session.last_sequence,
+              )
+          )
+            reject(409, "STALE_INTERACTION");
+          if (!session.prepared) {
+            session.prepared = persistedChannelTurn(runtime, {
+              ...(verifyingPhone
+                ? { revision: view.revision }
+                : prepare(
+                    normalized,
+                    view.outcome.interaction,
+                    view.revision,
+                    view.outcome.state.pending?.request.input_digest,
+                  )),
+              message_id: messageId,
+              digest: receipt.digest,
+              sequence,
+            });
+            attempted = true;
+            await save(session);
+          }
+          attempted = true;
+          const result = await executeChannelTurn(
+            runtime,
+            actor,
+            session.simulation,
+            restoredChannelTurn(
+              session.prepared,
+              input?.type === "text" ? input.text : undefined,
+            ),
+            this.options.identify("channel.turn", id + ":" + messageId),
+            async (pending) => {
+              if (session.phone_authenticated && !real) return true;
+              if (!this.options.phoneVerification) {
+                if (real || (this.options.production && !session.sandbox))
+                  reject(503, "PHONE_VERIFICATION_UNAVAILABLE");
+                return true;
+              }
+              const request = pending.outcome.state.pending?.request;
+              if (!request) return reject(409, "NO_PENDING_INVOCATION");
+              const result = await this.options.phoneVerification.require(
+                {
+                  tenant: session.tenant_id,
+                  application: real
+                    ? session.sandbox!.application_id
+                    : session.application_id,
+                  binding: session.binding.id,
+                  conversation: session.id,
+                  mock:
+                    !real && (!this.options.production || !!session.sandbox),
+                },
+                request,
+                session.phone_verification,
+                phoneInput,
+                async (state) => {
+                  session.phone_verification = state;
+                  await save(session);
+                },
+              );
+              phoneInput = undefined;
+              return result.allowed;
+            },
+          );
+          session.last_sequence = sequence;
+          session.last_inbound_at = inboundAt ?? now;
+          session.last = this.#snapshot(
+            session,
+            result.view.outcome.interaction,
+            result.invalid,
+          );
+          if (channel === "whatsapp") {
+            const outboundId = this.options.identify(
+              "channel.outbound",
+              id + ":" + sequence,
+            );
+            session.outbound[outboundId] = {
+              id: outboundId,
+              sequence,
+              message: renderWhatsApp(session.last),
+              status: "queued",
+            };
+          }
+          delete session.prepared;
+          await save(session, [
+            { ...receipt, response: session.last },
+            ...(eventReceipt
+              ? [{ ...eventReceipt, response: session.last }]
+              : []),
+          ]);
+          await finishTurn?.();
+          return session.last;
+        } catch (error) {
+          if (attempted && privateChannelRuntime(runtime))
+            runtime.retirePrivateInputs(session.simulation.id);
+          throw error;
         }
-        delete session.prepared;
-        await save(session, [
-          { ...receipt, response: session.last },
-          ...(eventReceipt
-            ? [{ ...eventReceipt, response: session.last }]
-            : []),
-        ]);
-        await finishTurn?.();
-        return session.last;
       }),
     );
   }
@@ -1347,7 +1442,8 @@ export class CanonicalChannels {
       locale: ChannelLocale;
       sequence: number;
       sent_at: number;
-      phone: string;
+      phone?: string;
+      provider_user?: string;
       input?: ChannelInput;
       reply_to?: string;
     },
@@ -1360,7 +1456,10 @@ export class CanonicalChannels {
       publication.binding.local_active ||
       publication.binding.sandbox_test_routing ||
       !publication.binding.account_id ||
-      !/^\+[1-9][0-9]{7,14}$/.test(source.phone)
+      (source.phone !== undefined &&
+        !/^\+[1-9][0-9]{7,14}$/.test(source.phone)) ||
+      (!source.phone &&
+        !/^[A-Z]{2}\.[A-Za-z0-9]{1,128}$/.test(source.provider_user ?? ""))
     )
       reject(403, "NATIVE_EXECUTION_DENIED");
     return this.#turn(
@@ -1376,7 +1475,7 @@ export class CanonicalChannels {
       undefined,
       source.reply_to,
       undefined,
-      source.phone.slice(1),
+      source.phone?.slice(1),
     );
   }
   async #authorized(actor: ControlIdentity, appId: string, sessionId: string) {

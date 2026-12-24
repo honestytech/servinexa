@@ -1,11 +1,7 @@
-import type { Metadata } from "next";
 import PublicHome from "../../components/public-home";
+import { publicPageMetadata } from "../../lib/site-metadata";
 
-export const metadata: Metadata = {
-  title: "Platform · Servinexa",
-  description:
-    "Explore Servinexa Menu Studio, Sandbox API testing, release controls and managed cloud or planned on-premises deployment.",
-};
+export const metadata = publicPageMetadata("/platform");
 
 export default function PlatformPage() {
   return <PublicHome page="platform" />;

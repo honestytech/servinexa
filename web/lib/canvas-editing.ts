@@ -26,6 +26,19 @@ export function editCanvas(
 export function stepRoutes(node: ExperienceNode) {
   switch (node.type) {
     case "menu":
+      if (node.list)
+        return [
+          {
+            key: "list:selection",
+            label: "Item selected",
+            target: node.list.target,
+          },
+          {
+            key: "list:empty",
+            label: "Empty list",
+            target: node.list.empty_target,
+          },
+        ];
       return node.choices.map((choice, index) => ({
         key: `choice:${index}`,
         label: choice.id,
@@ -71,6 +84,15 @@ export function connectStep(
     if (!stepRoutes(node).some((item) => item.key === route))
       throw new Error("Choose an existing connection point.");
     if (node.type === "menu") {
+      if (node.list) {
+        if (!target)
+          throw new Error(
+            "Redirect this required route instead of removing it.",
+          );
+        if (route === "list:selection") node.list.target = target;
+        else node.list.empty_target = target;
+        return;
+      }
       const choice = node.choices[Number(route.slice(7))]!;
       choice.enabled = target !== null;
       if (target) choice.target = target;
@@ -276,10 +298,15 @@ export function duplicateCanvasSteps(
   for (const copy of mapping.values()) {
     const node = definition.nodes[copy]!;
     const target = (id: string) => mapping.get(id) ?? id;
-    if (node.type === "menu")
-      node.choices.forEach((choice) => {
-        if (choice.target) choice.target = target(choice.target);
-      });
+    if (node.type === "menu") {
+      if (node.list) {
+        node.list.target = target(node.list.target);
+        node.list.empty_target = target(node.list.empty_target);
+      } else
+        node.choices.forEach((choice) => {
+          if (choice.target) choice.target = target(choice.target);
+        });
+    }
     if (node.type === "collect") node.next = target(node.next);
     if (node.type === "decision") {
       node.default = target(node.default);
@@ -320,7 +347,7 @@ export function deleteCanvasSteps(document: ExperienceDocument, ids: string[]) {
       if (remove.has(id)) continue;
       for (const route of stepRoutes(node)) {
         if (!route.target || !remove.has(route.target)) continue;
-        if (node.type !== "menu")
+        if (node.type !== "menu" || node.list)
           throw new Error(
             "Redirect incoming routes before deleting this step.",
           );

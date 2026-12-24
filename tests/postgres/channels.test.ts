@@ -208,6 +208,8 @@ describe("canonical omnichannel on actual PostgreSQL", () => {
       promotion.application.id,
       first.id,
     );
+    if (inspector.view === undefined)
+      throw new Error("Unprotected session inspection must include its view");
     const state = (
       parseJson(inspector.view) as unknown as {
         outcome: {

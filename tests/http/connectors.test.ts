@@ -54,6 +54,25 @@ test("CRLF, basic username delimiters and header overrides cannot inject request
 test("legacy parameter configuration retains Python's ASCII-escaped size budget", () => {
   expect(() => parseConnector({ base_url: "https://approved.example", query_params: { value: "é".repeat(1500) } })).toThrow("InvalidConnectorConfiguration");
 });
+test("Basic credentials retain UTF-8/base64 semantics while header credentials use the shared ASCII policy", () => {
+  const username = "owned-user-é🔐", password = "provider\ncredential-é🔐";
+  const client = new ConnectorClient(new Set(["approved.example"]), ref =>
+    ref === "CONNECTOR_USERNAME" ? username : password);
+  const connector = parseConnector({
+    base_url: "https://approved.example", auth_type: "basic",
+    auth_secret: "CONNECTOR_PASSWORD", auth_username_secret: "CONNECTOR_USERNAME",
+  });
+  const action = {method: "GET", path: "/", body_type: "none" as const};
+  expect(client.prepareRequest(connector, action, {}, "fixture").headers.authorization)
+    .toBe("Basic " + Buffer.from(username + ":" + password, "utf8").toString("base64"));
+  const header = parseConnector({...connector, auth_type: "bearer", auth_username_secret: null});
+  for (const secret of ["providerécredential", "provider🔐credential", "provider\x7fcredential", "provider\x01credential"]) {
+    const invalid = new ConnectorClient(new Set(["approved.example"]), () => secret);
+    expect(() => invalid.prepareRequest(header, action, {}, "fixture")).toThrow("InvalidRequestHeaders");
+  }
+  const tab = new ConnectorClient(new Set(["approved.example"]), () => "provider\tcredential");
+  expect(tab.prepareRequest(header, action, {}, "fixture").headers.authorization).toBe("Bearer provider\tcredential");
+});
 test("pointers preserve scalar types, escaped names and canonical indexes without prototype traversal", () => {
   const data = parseJson('{"a/b":{"~x":[true,9007199254740993,1.0]},"constructor":"owned"}');
   expect(pointer(data, "/a~1b/~0x/0", 4096, true)).toBe(true);

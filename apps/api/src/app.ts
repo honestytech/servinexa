@@ -1,4 +1,17 @@
 import Fastify from "fastify";
+import type { MetaWorkflowConfiguration } from "./config/meta-workflow.js";
+import type { MetaCommerce } from "./infrastructure/meta-commerce.js";
+import type { PaymentService } from "./application/payment-service.js";
+import { registerPaymentPublicRoutes, type PaymentCallbacks } from "./http/payments.js";
+import type { ScopedProductionGrantService } from "./application/scoped-production-grants.js";
+import type { ProductionMarketService } from "./application/production-market.js";
+import type { MetaOnboardingService } from "./application/meta-onboarding.js";
+import type { ControlIdentity } from "@servinexa/contracts";
+import {
+  registerMetaWebhook,
+  type MetaWebhookIngress,
+} from "./http/meta-webhook.js";
+import type { MetaWebhookVerificationConfiguration } from "./config/meta-webhook.js";
 import {
   registerMetaReview,
   type MetaReviewPortal,
@@ -24,6 +37,9 @@ import type { WebsiteChat } from "./application/website-chat.js";
 import type { BillingService } from "./application/billing.js";
 import type { CommercialOnboardingService } from "./application/commercial-onboarding.js";
 import type { SandboxHttp } from "./infrastructure/sandbox-http.js";
+import type { OperationRuns } from "./infrastructure/operation-runs.js";
+import type { OperationAdmission } from "./http/operation-runs.js";
+import { registerApiPaths } from "./http/api-paths.js";
 import type { ProviderOnboarding } from "./infrastructure/provider-onboarding.js";
 import type { PostgresPhoneVerificationStore } from "./infrastructure/phone-verification-store.js";
 import type { PhoneVerificationTests } from "./application/phone-verification-test.js";
@@ -40,6 +56,17 @@ import {
 } from "./http/native-whatsapp.js";
 
 export interface LocalPlatformOptions {
+  operationRuns?: Pick<OperationRuns, "run" | "policy" | "connectionConfiguration" | "isConnectionCredential">;
+  operationAdmission?: OperationAdmission;
+  payments?: PaymentService;
+  paymentCallbacks?: PaymentCallbacks;
+  metaCommerce?: MetaCommerce;
+  scopedProduction?: ScopedProductionGrantService;
+  productionMarket?: ProductionMarketService;
+  metaOnboarding?: {origin: string; service: MetaOnboardingService<ControlIdentity>};
+  metaWorkflow?: MetaWorkflowConfiguration;
+  metaWebhookVerification?: MetaWebhookVerificationConfiguration;
+  metaWebhookIngress?: MetaWebhookIngress;
   metaReview?: MetaReviewPortal;
   whatsAppReview?: import("./application/whatsapp-review.js").WhatsAppReview;
   emailAuth?: import("./infrastructure/email-auth.js").EmailAuth;
@@ -78,6 +105,20 @@ export function createApp(
       },
     },
   });
+  registerApiPaths(app);
+  const repository = control?.options?.repository;
+  if (repository?.verifySchema) {
+    const verify = () => repository.verifySchema!();
+    app.addHook("onReady", verify);
+    app.addHook("onRequest", async (request, reply) => {
+      if (request.routeOptions.url !== "/ready") return;
+      try {
+        await verify();
+      } catch {
+        return reply.code(503).send({ status: "unavailable" });
+      }
+    });
+  }
   if (local.httpAdmission) registerHttpAdmission(app, local.httpAdmission);
   app.setErrorHandler((error, _request, reply) => {
     if (error instanceof UssdFault)
@@ -137,6 +178,17 @@ export function createApp(
     phase: "migration-foundation",
   }));
   registerMetaReview(app, local.metaReview);
+  if (local.metaWebhookVerification && local.metaWebhookIngress)
+    throw new Error("Choose exactly one Meta webhook mode");
+  if (local.metaWebhookVerification)
+    registerMetaWebhook(app, local.metaWebhookVerification);
+  if (local.metaWebhookIngress)
+    registerMetaWebhook(
+      app,
+      local.metaWebhookIngress,
+      local.metaWebhookIngress,
+    );
+  if (local.payments) registerPaymentPublicRoutes(app, local.paymentCallbacks);
   if (control)
     void app.register(async (scoped) =>
       registerControlPlane(scoped, control, local),

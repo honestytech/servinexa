@@ -56,6 +56,7 @@ test("native USSD capability authors a persisted release candidate without expos
       { PostgresInvocationJournal },
       { localPlatform },
       { sharedJobAlertTemplate },
+      { provisionManagedConnectionReads },
     ] = await Promise.all(
       [
         "app",
@@ -68,8 +69,20 @@ test("native USSD capability authors a persisted release candidate without expos
         "infrastructure/postgres-journal",
         "infrastructure/local-platform",
         "infrastructure/legacy-studio",
+        "infrastructure/managed-connection-read-schema",
       ].map(load),
     );
+    const schemaClient = await pool.connect();
+    try {
+      await schemaClient.query("BEGIN");
+      await provisionManagedConnectionReads(schemaClient);
+      await schemaClient.query("COMMIT");
+    } catch (error) {
+      await schemaClient.query("ROLLBACK");
+      throw error;
+    } finally {
+      schemaClient.release();
+    }
     const key = randomBytes(32);
     const clock = () => Date.now() / 1000;
     const identity = new DevelopmentControlIdentity(
@@ -215,7 +228,7 @@ test("native USSD capability authors a persisted release candidate without expos
       });
       if (await navigation.isVisible()) await navigation.click();
       await page
-        .getByRole("button", { name: "Applications & Actions", exact: true })
+        .getByRole("button", { name: "Connections", exact: true })
         .click();
     }
     await open();
@@ -321,11 +334,22 @@ test("native USSD capability authors a persisted release candidate without expos
         { exact: true },
       ),
     ).toBeVisible();
+    const reflow = await page.evaluate(() => ({
+      viewport: innerWidth,
+      document: document.documentElement.scrollWidth,
+      overflowing: Array.from(document.querySelectorAll("main *"))
+        .filter((element) => element.getBoundingClientRect().right > innerWidth)
+        .slice(0, 10)
+        .map((element) => ({
+          tag: element.tagName,
+          className: element.getAttribute("class"),
+          width: element.getBoundingClientRect().width,
+        })),
+    }));
     expect(
-      await page.evaluate(
-        () => document.documentElement.scrollWidth <= innerWidth,
-      ),
-    ).toBe(true);
+      reflow.document,
+      JSON.stringify(reflow.overflowing),
+    ).toBeLessThanOrEqual(reflow.viewport);
   } finally {
     await api?.close();
     try {

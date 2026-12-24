@@ -1,4 +1,10 @@
 import { createHash } from "node:crypto";
+import { loadHttpOperationsConfiguration, type HttpOperationsConfiguration } from "./http-operations.js";
+import {
+  metaWebhookConfiguration,
+  type MetaWebhookVerificationConfiguration,
+  type MetaWebhookIngressConfiguration,
+} from "./meta-webhook.js";
 import {
   metaReviewConfiguration,
   metaReviewSenderConfiguration,
@@ -35,6 +41,10 @@ import {
 } from "./hybrid-delivery.js";
 import { nativeUssd, type NativeUssdConfiguration } from "./native-ussd.js";
 import {
+  metaWorkflow,
+  type MetaWorkflowConfiguration,
+} from "./meta-workflow.js";
+import {
   nativeWhatsApp,
   type NativeWhatsAppConfiguration,
 } from "./native-whatsapp.js";
@@ -57,8 +67,21 @@ import {
   studioSignup,
   type GoogleAuthConfiguration,
 } from "./google-auth.js";
+import { managedMeta, scopedActivation, type ManagedMetaConfiguration } from "./managed-meta.js";
+import { metaOnboardingConfiguration, type MetaOnboardingConfiguration } from "./meta-onboarding.js";
+import { makuta, type MakutaConfiguration } from "./makuta.js";
+import { metaNumberTransfers } from "./meta-number-transfer.js";
 
 export interface ProductionConfig {
+  httpOperations?: HttpOperationsConfiguration;
+  makuta?: MakutaConfiguration;
+  scopedActivation?: true;
+  metaOnboarding?: MetaOnboardingConfiguration;
+  managedMeta?: ManagedMetaConfiguration;
+  metaWorkflow?: MetaWorkflowConfiguration;
+  metaWebhookVerification?: MetaWebhookVerificationConfiguration;
+  metaWebhookIngress?: MetaWebhookIngressConfiguration;
+  metaNumberTransfers?: true;
   metaReview?: MetaReviewConfiguration;
   whatsAppReview?: WhatsAppReviewConfiguration;
   emailAuth?: EmailAuthConfiguration;
@@ -97,6 +120,7 @@ export interface ProductionConfig {
   };
 }
 export function productionConfig(env: NodeJS.ProcessEnv): ProductionConfig {
+  const httpOperations = loadHttpOperationsConfiguration(env);
   if (
     env.SERVINEXA_MODE !== "production" ||
     env.NODE_ENV !== "production" ||
@@ -115,6 +139,13 @@ export function productionConfig(env: NodeJS.ProcessEnv): ProductionConfig {
   const google = googleAuthentication(env);
   if (!google) throw new Error("Google authentication required");
   const whatsAppReview = whatsAppReviewConfiguration(env);
+  const managedMetaConfig = managedMeta(env);
+  const webhook = metaWebhookConfiguration(env, !!managedMetaConfig);
+  const metaWebhookVerification =
+    webhook?.purpose === "meta-webhook-verification" ? webhook : undefined;
+  const metaWebhookIngress =
+    webhook?.purpose === "meta-webhook-ingress" ? webhook : undefined;
+  const metaNumberTransferConfig = metaNumberTransfers(env, !!metaWebhookIngress);
   const metaReview = metaReviewConfiguration(env, !!whatsAppReview);
   if (metaReview && whatsAppReview)
     metaReviewSenderConfiguration(metaReview, whatsAppReview);
@@ -143,6 +174,10 @@ export function productionConfig(env: NodeJS.ProcessEnv): ProductionConfig {
   const hybridOffline = hybridOfflineConfiguration(env);
   const native = nativeUssd(env);
   const nativeWhatsAppConfig = nativeWhatsApp(env);
+  const metaWorkflowConfig = metaWorkflow(env);
+  const makutaConfig = makuta(env);
+  const scopedActivationConfig = scopedActivation(env);
+  const metaOnboardingConfig = metaOnboardingConfiguration(env);
   const runtimeRetention = loadRuntimeRetentionCatalog(
     env,
     Math.floor(Date.now() / 1000),
@@ -156,6 +191,13 @@ export function productionConfig(env: NodeJS.ProcessEnv): ProductionConfig {
   );
   if (keys[0]!.equals(keys[1]!))
     throw new Error("Independent signing keys required");
+  if (
+    webhook &&
+    [env.SERVINEXA_EXECUTION_KEY, env.SERVINEXA_WHATSAPP_KEY].includes(
+      webhook.verifyToken,
+    )
+  )
+    throw new Error("Independent Meta webhook verification token required");
   const documentMode = env.SERVINEXA_DOCUMENTS ?? "disabled";
   const websiteMode = env.SERVINEXA_WEBSITE_CHAT ?? "disabled";
   const billingMode = env.SERVINEXA_BILLING ?? "disabled";
@@ -164,6 +206,47 @@ export function productionConfig(env: NodeJS.ProcessEnv): ProductionConfig {
   const commercialMode = env.SERVINEXA_COMMERCIAL_ONBOARDING ?? "disabled";
   const providerMode = env.SERVINEXA_PROVIDER_ONBOARDING ?? "disabled";
   const phoneVerificationMode = env.SERVINEXA_PHONE_VERIFICATION ?? "disabled";
+  if (scopedActivationConfig && (!policies?.marketCatalog?.profiles || !policies.marketCatalog.forAssignment ||
+    providerMode !== "workspace" || google.operatorDomains.length !== 1 ||
+    google.operatorDomains[0] !== "honestytech.cd" || !google.operatorSubjects.length))
+    throw new Error("Scoped activation requires approved market policies and independent allowlisted operators");
+  if (managedMetaConfig && (!scopedActivationConfig || !metaWorkflowConfig || !metaWebhookIngress ||
+    !policies?.marketCatalog?.forAssignment || managedMetaConfig.app_slot !== metaWebhookIngress.appSlot ||
+    managedMetaConfig.app_id !== metaWebhookIngress.appId))
+    throw new Error("Managed Meta requires governed grants, approved market profiles, workflow and shared app ingress");
+  if (metaOnboardingConfig && (!managedMetaConfig || !metaWebhookIngress ||
+    metaOnboardingConfig.appId !== managedMetaConfig.app_id ||
+    metaOnboardingConfig.appSecret !== metaWebhookIngress.appSecret ||
+    metaOnboardingConfig.graphVersion !== managedMetaConfig.graph_version ||
+    metaOnboardingConfig.studioOrigin !== new URL(google.redirects.customer).origin))
+    throw new Error("Customer Meta onboarding requires the same approved app, managed routing and Studio origin");
+  if (metaWorkflowConfig) {
+    if (!metaWebhookIngress || providerMode !== "workspace")
+      throw new Error(
+        "Meta workflow execution requires durable Meta ingress and provider onboarding",
+      );
+    if (nativeWhatsAppConfig)
+      throw new Error(
+        "Concurrent native Meta and Twilio WhatsApp workflow execution is not yet qualified",
+      );
+    for (const connection of metaWorkflowConfig.connections) {
+      if (
+        connection.app_id !== metaWebhookIngress.appId ||
+        !metaWebhookIngress.accounts.some(
+          (account) =>
+            account.tenantId === connection.tenant_id &&
+            account.applicationId === connection.application_id &&
+            account.connectionId === connection.provider_connection_id &&
+            account.revision === connection.provider_revision &&
+            account.wabaId === connection.waba_id &&
+            account.phoneNumberId === connection.phone_number_id,
+        )
+      )
+        throw new Error(
+          "Meta workflow requires an exact durable-ingress mapping",
+        );
+    }
+  }
   const retentionDays = Number(env.DOCUMENT_RETENTION_DAYS ?? "365");
   const sandboxLimits = validateSandboxLimits({
     applications: Number(
@@ -206,12 +289,21 @@ export function productionConfig(env: NodeJS.ProcessEnv): ProductionConfig {
       "Invalid production feature configuration or document retention",
     );
   return {
+    ...(httpOperations ? { httpOperations } : {}),
     google,
+    ...(scopedActivationConfig ? { scopedActivation: scopedActivationConfig } : {}),
+    ...(metaOnboardingConfig ? { metaOnboarding: metaOnboardingConfig } : {}),
+    ...(managedMetaConfig ? { managedMeta: managedMetaConfig } : {}),
+    ...(metaWebhookVerification ? { metaWebhookVerification } : {}),
+    ...(metaWebhookIngress ? { metaWebhookIngress } : {}),
+    ...(metaNumberTransferConfig ? { metaNumberTransfers: metaNumberTransferConfig } : {}),
     ...(metaReview ? { metaReview } : {}),
     ...(whatsAppReview ? { whatsAppReview } : {}),
     ...(emailAuth ? { emailAuth } : {}),
     ...(native ? { nativeUssd: native } : {}),
     ...(nativeWhatsAppConfig ? { nativeWhatsApp: nativeWhatsAppConfig } : {}),
+    ...(metaWorkflowConfig ? { metaWorkflow: metaWorkflowConfig } : {}),
+    ...(makutaConfig ? { makuta: makutaConfig } : {}),
     ...(runtimeRetention ? { runtimeRetention } : {}),
     ...(policies ? { commercialPolicies: policies } : {}),
     ...(hybridDelivery ? { hybridDelivery } : {}),

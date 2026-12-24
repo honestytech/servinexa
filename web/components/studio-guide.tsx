@@ -276,6 +276,18 @@ export default function StudioGuide() {
             className={styles.content}
             aria-label={t("Menu Studio instructions")}
           >
+            <section aria-labelledby="quick-start-title">
+              <h2 id="quick-start-title">{t("Your first useful workflow")}</h2>
+              <Steps
+                ordered
+                items={[
+                  "Choose a template in your free Sandbox and give your app a name.",
+                  "Edit one customer message, apply the change and save a named draft.",
+                  "Start the phone simulator and try each route with sample data.",
+                  "When the flow works, continue below to connect your API and prepare your launch.",
+                ]}
+              />
+            </section>
             <Chapter id="start">
               <Steps
                 ordered
@@ -344,14 +356,14 @@ export default function StudioGuide() {
                       <h3>{t(name)}</h3>
                       <p>{t(description)}</p>
                     </div>
-                    <p>
-                      {t(
-                        "Changing type replaces incompatible choices, conditions or API mappings. API action requires a configured capability. To change the shared Goodbye node, first choose another End step for shared Goodbye in Flow settings.",
-                      )}
-                    </p>
                   </div>
                 ))}
               </div>
+              <p>
+                {t(
+                  "Changing type replaces incompatible choices, conditions or API mappings. API action requires a configured capability. To change the shared Goodbye node, first choose another End step for shared Goodbye in Flow settings.",
+                )}
+              </p>
             </Chapter>
             <Chapter id="routes">
               <Steps
@@ -437,7 +449,7 @@ export default function StudioGuide() {
                 ordered
                 items={[
                   "Get the API owner's permission, public HTTPS test endpoint, OpenAPI definition and restricted test credentials. Confirm what the test operation can change.",
-                  "Open Applications & Actions > Import OpenAPI. Import a supported operation, review its required inputs and outputs, then select the API on an API action node.",
+                  "Open Connections > Import OpenAPI. Import a supported operation, review its required inputs and outputs, then select the API on an API action node.",
                   "Configure and save the connection for that endpoint. On the self-service Sandbox path, explicitly confirm that you are authorized to test this API. Private or reserved addresses are not supported by this public HTTPS path.",
                   "Create variables for the inputs and outputs you need. Add or edit an API action and choose its API capability.",
                   "Map every required API input to the appropriate variable. Check required references and values collected earlier in the journey; an unmapped required input blocks testing.",
@@ -539,7 +551,7 @@ export default function StudioGuide() {
               <Steps
                 ordered
                 items={[
-                  "Open Applications & Actions and find Sandbox API integrations. Save the API's isolated test credentials in its credential form, never in the menu.",
+                  "Open Connections and find Sandbox API integrations. Save the API's isolated test credentials in its credential form, never in the menu.",
                   "Return to Menu Studio > Real API testing. Choose the saved integration and the published Sandbox version you want to exercise.",
                   "Run preflight and resolve connection, contract or input errors. Walk through the menu and inspect the mapped result at every API action.",
                   "Explicitly confirm each real action. Test against a provider sandbox with bounded test data; a Sandbox request can still change the external system.",
@@ -603,7 +615,7 @@ export default function StudioGuide() {
               <Steps
                 ordered
                 items={[
-                  "Apply step commits editor changes to the working canvas. Apply or cancel pending capability changes in Applications & Actions as well.",
+                  "Apply step commits editor changes to the working canvas. Apply or cancel pending capability changes in Connections as well.",
                   "Validate experience checks the flow and its contracts. It does not certify external API reachability, credentials or provider approval.",
                   "Enter a Draft title and choose Save draft for permanent server storage. Save regularly, then reload the saved draft to confirm you selected the intended revision.",
                   "Choose Publish and review the publication confirmation. Publishing requires this workspace's Developer account and publication permission; resolve validation errors first.",
