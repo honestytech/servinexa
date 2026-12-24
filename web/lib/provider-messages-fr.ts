@@ -336,20 +336,11 @@ export const providerFrench: Record<string, string> = {
     "En attente de la vérification de cette connexion et de son routage par un opérateur Servinexa.",
   "Publish a workflow and save it as the WhatsApp candidate":
     "Publier un parcours et l’enregistrer comme candidat WhatsApp",
-  "Create an app from the WhatsApp shop starter, review its business details, publish it and save it as this number's candidate.":
-    "Créez une application à partir du modèle Boutique WhatsApp, vérifiez ses informations, publiez-la et enregistrez-la comme candidat pour ce numéro.",
   "Find your connected Meta catalog": "Trouver votre catalogue Meta connecté",
-  "Ask Meta which catalog is connected to this WhatsApp account. Products and prices stay in Meta Commerce Manager.":
-    "Demandez à Meta quel catalogue est connecté à ce compte WhatsApp. Les produits et les prix restent dans Meta Commerce Manager.",
   "Save the commerce setup as a draft":
     "Enregistrer la configuration commerciale comme brouillon",
   "Saving records a proposal for review. It does not activate anything or contact Meta.":
     "L’enregistrement crée une proposition à vérifier. Il n’active rien et ne contacte pas Meta.",
-  "Activation approved": "Activation approuvée",
-  "Request activation. A Servinexa Operator approves the exact setup and workflow separately.":
-    "Demandez l’activation. Un opérateur Servinexa approuve séparément la configuration et le parcours exacts.",
-  "Waiting for a Servinexa Operator to approve this exact setup and workflow.":
-    "En attente de l’approbation de cette configuration et de ce parcours exacts par un opérateur Servinexa.",
   Done: "Terminé",
   "To do": "À faire",
   "Waiting for review": "En attente de vérification",
@@ -357,8 +348,6 @@ export const providerFrench: Record<string, string> = {
     "Après l’activation, testez avec votre propre numéro dans WhatsApp avant de le partager. Les décisions du vendeur sur les commandes, les messages de suivi aux acheteurs et les paiements ne sont pas encore disponibles dans cette configuration.",
   "Ask Meta which catalog is connected to this WhatsApp account? Servinexa makes one read-only Meta request with this connection. Nothing is saved, published or activated.":
     "Demander à Meta quel catalogue est connecté à ce compte WhatsApp ? Servinexa effectue une seule requête Meta en lecture seule avec cette connexion. Rien n’est enregistré, publié ni activé.",
-  "The connected catalog could not be found. Nothing was saved; try again later.":
-    "Le catalogue connecté est introuvable. Rien n’a été enregistré ; réessayez plus tard.",
   "Your products, prices and images stay in your Meta catalog. Servinexa only asks Meta which catalog is connected to this WhatsApp account.":
     "Vos produits, prix et images restent dans votre catalogue Meta. Servinexa demande seulement à Meta quel catalogue est connecté à ce compte WhatsApp.",
   "Find my connected catalog": "Trouver mon catalogue connecté",
@@ -377,10 +366,29 @@ export const providerFrench: Record<string, string> = {
     "Meta n’indique aucun catalogue connecté à ce compte WhatsApp. Connectez votre catalogue existant à ce compte dans Meta Commerce Manager, puis recherchez-le à nouveau.",
   "Meta reports more than one catalog for this WhatsApp account. Keep only the catalog you want to sell from connected in Meta Commerce Manager, then find it again.":
     "Meta indique plusieurs catalogues pour ce compte WhatsApp. Ne gardez connecté dans Meta Commerce Manager que le catalogue de vente souhaité, puis recherchez-le à nouveau.",
-  "Meta denied catalog access for this connection. Grant catalog access to the Servinexa app in Meta Business settings, then find it again.":
-    "Meta a refusé l’accès au catalogue pour cette connexion. Accordez l’accès au catalogue à l’application Servinexa dans les paramètres Meta Business, puis recherchez-le à nouveau.",
   "Meta did not return a usable catalog answer. Nothing was saved; try again later.":
     "Meta n’a pas renvoyé de réponse exploitable sur le catalogue. Rien n’a été enregistré ; réessayez plus tard.",
   "Find your connected catalog before saving.":
     "Trouvez votre catalogue connecté avant d’enregistrer.",
+  "The connected catalog could not be found. Nothing was saved or changed.":
+    "Le catalogue connecté est introuvable. Rien n’a été enregistré ni modifié.",
+  "Meta denied catalog access for this connection. Its authorization may have expired or been revoked, or it may lack catalog access: reconnect with Meta, or grant catalog access to the Servinexa app in Meta Business settings, then find it again.":
+    "Meta a refusé l’accès au catalogue pour cette connexion. Son autorisation a peut-être expiré ou été révoquée, ou elle n’a pas accès au catalogue : reconnectez-vous avec Meta ou accordez l’accès au catalogue à l’application Servinexa dans les paramètres Meta Business, puis recherchez-le à nouveau.",
+  "This saved Meta connection can no longer be used. Reconnect with Meta, or ask a Servinexa Operator to review the connection.":
+    "Cette connexion Meta enregistrée n’est plus utilisable. Reconnectez-vous avec Meta ou demandez à un opérateur Servinexa de vérifier la connexion.",
+  "The saved Meta authorization for this connection is unavailable. Reconnect with Meta, or ask a Servinexa Operator to review the connection.":
+    "L’autorisation Meta enregistrée pour cette connexion est indisponible. Reconnectez-vous avec Meta ou demandez à un opérateur Servinexa de vérifier la connexion.",
+  "Create a Sandbox app from the WhatsApp shop starter and review its business details. Promote it to a separate Production app, publish it there, and save that publication as this number's WhatsApp candidate in this Production app.":
+    "Créez une application Sandbox à partir du modèle Boutique WhatsApp et vérifiez ses informations. Promouvez-la vers une application Production distincte, publiez-la dans celle-ci, puis enregistrez cette publication comme candidat WhatsApp de ce numéro dans cette application Production.",
+  "Ask Meta which catalog is connected to this WhatsApp account. Products and prices stay in Meta Commerce Manager. In Meta, also make sure the catalog is visible and the cart is enabled for this number; Servinexa cannot check or change those settings here.":
+    "Demandez à Meta quel catalogue est connecté à ce compte WhatsApp. Les produits et les prix restent dans Meta Commerce Manager. Dans Meta, vérifiez aussi que le catalogue est visible et que le panier est activé pour ce numéro ; Servinexa ne peut pas vérifier ni modifier ces paramètres ici.",
+  "Choose whether to collect sent carts":
+    "Choisir de collecter ou non les paniers envoyés",
+  "Catalog-only setup does not record sent carts. If shoppers will send carts, as the WhatsApp shop starter asks, enable Collect submitted-cart requests before saving.":
+    "Une configuration catalogue seul n’enregistre pas les paniers envoyés. Si les acheteurs envoient des paniers, comme le propose le modèle Boutique WhatsApp, activez la collecte des demandes de panier avant d’enregistrer.",
+  "Request separate activation": "Demander une activation distincte",
+  "After saving, request activation. A Servinexa Operator approves the exact setup and workflow separately.":
+    "Après l’enregistrement, demandez l’activation. Un opérateur Servinexa approuve séparément la configuration et le parcours exacts.",
+  "Ask a Servinexa Operator to review this exact setup and workflow. Check the current Production activation status on this page; this checklist does not confirm activation.":
+    "Demandez à un opérateur Servinexa de vérifier cette configuration et ce parcours exacts. Consultez l’état actuel de l’activation Production sur cette page ; cette liste ne confirme pas l’activation.",
 };

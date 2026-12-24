@@ -30,6 +30,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { errorMessage, type ApplicationApi } from "../lib/api";
+import { DraftNotSavedError } from "../lib/control-workspace";
 import {
   generateId,
   validateMenu,
@@ -110,6 +111,7 @@ export function CreateAppDialog({
   const [experiences, setExperiences] = useState<ExperienceOption[]>([]);
   const [experienceIndex, setExperienceIndex] = useState("");
   const [choiceValues, setChoiceValues] = useState<Record<string, string>>({});
+  const [retryApplication, setRetryApplication] = useState("");
   const selectedExperience =
     experienceIndex === "" ? undefined : experiences[Number(experienceIndex)];
   const choiceKeys = guidedChoices(selectedExperience);
@@ -201,6 +203,7 @@ export function CreateAppDialog({
     setError("");
     try {
       const app = await api.request<Application>("/apps", {
+        ...(retryApplication ? { retry_application_id: retryApplication } : {}),
         name,
         ...(!canonical ? { short_code: shortCode } : {}),
         description,
@@ -226,9 +229,18 @@ export function CreateAppDialog({
         throw new Error(
           "Backend returned an app outside the current customer.",
         );
+      setRetryApplication("");
       onCreated(app);
     } catch (err) {
-      setError(errorMessage(err));
+      if (err instanceof DraftNotSavedError) {
+        setRetryApplication(err.application_id);
+        setError(
+          ui(
+            "The app was created, but its draft was not saved: {0} Correct the details and select Create again to save the draft in the same app.",
+            { 0: errorMessage(err) },
+          ),
+        );
+      } else setError(errorMessage(err));
     } finally {
       setBusy(false);
     }
@@ -394,6 +406,11 @@ export function CreateAppDialog({
                   <p className="muted small">
                     {ui(
                       "This WhatsApp shop starter points shoppers to your existing Meta catalog and explains that a sent cart is a purchase request, not a confirmed order, stock reservation or payment. You can change all text later; advanced canvas editing is optional.",
+                    )}
+                  </p>
+                  <p className="muted small">
+                    {ui(
+                      "Before shoppers use it, connect your catalog to your WhatsApp number in Meta and make sure the catalog is visible and the cart is enabled for that number.",
                     )}
                   </p>
                   {choiceKeys.map((key) => (

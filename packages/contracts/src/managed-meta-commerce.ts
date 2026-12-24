@@ -28,6 +28,12 @@ export interface ManagedMetaCommerceProposal {
 export interface ManagedMetaCommerceBindingView {
   configured: boolean;
   can_save: boolean;
+  /**
+   * Provider approval, expiry and active managed route, independent of the
+   * viewer's role and of publication. Not activation or execution authority.
+   * Absent from older servers; treat absence as unknown.
+   */
+  connection_ready?: boolean;
   context?: ManagedMetaCommerceProviderContext;
   proposal: ManagedMetaCommerceProposal | null;
   has_active_binding: boolean;

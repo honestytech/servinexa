@@ -80,15 +80,28 @@ association and whether submitted-cart requests may be collected.
 
 ### Guided setup and the WhatsApp shop starter
 
-The setup panel shows an ordered checklist derived only from existing server
+The setup panel shows an ordered checklist derived only from confirmed server
 state: connected Meta account and number (customer
 [Embedded Signup](meta-embedded-signup.md), where the customer picks their
-existing business and number in Meta's own window), Servinexa connection
-review, a published workflow saved as the WhatsApp candidate, the connected
-catalog, the saved draft proposal and separate Operator activation. The
-checklist never performs, tests or implies any of these steps. It also states
-that seller order decisions, shopper status messages and payments are not
-available in this setup.
+existing business and number in Meta's own window); Servinexa connection review
+(the view's `connection_ready`: provider approval, expiry and active managed
+route, independent of the viewer's role and of publication; absent means
+unknown); a publication of this Production app saved as the WhatsApp candidate
+(a starter is created in Sandbox and must be promoted to a separate Production
+app and published there); a catalog returned by discovery for the current
+connection context (manual or previously saved IDs stay unverified); the
+cart-collection choice; the saved draft proposal for the selected candidate;
+and a request for separate Operator activation. The checklist never marks
+activation done, because a retained routing projection is not current
+execution authority; the Production activation status on the same page remains
+authoritative. It never performs or tests a step, and it states that seller
+order decisions, shopper status messages and payments are not available.
+
+Catalog visibility and cart enablement on the number are independent Meta
+phone settings that managed connections cannot read or change here. The guide
+tells the customer to confirm them in Meta. Catalog-only setup does not record
+sent carts; the guide asks the Developer to enable submitted-cart collection
+explicitly when using the cart starter, and never enables it automatically.
 
 **Find my connected catalog** replaces typing a catalog ID. After the Developer
 confirms, `POST …/providers/:id/commerce/binding/catalog/discover` with exactly
@@ -110,6 +123,11 @@ Servinexa never chooses between catalogs or follows provider pagination:
 | More than one, or paginated | `META_CATALOG_MULTIPLE_LINKED` (409) | Keep only the catalog to sell from connected |
 | Permission denial | `META_CATALOG_PERMISSION_DENIED` (403) | Grant catalog access to the Servinexa app in Meta Business settings |
 | Malformed or other failure | `META_CATALOG_PROVIDER_REJECTED` (502) | Retry later; nothing was saved |
+| Saved credential unusable | `PROVIDER_RUNTIME_SCOPE_DENIED` / `PROVIDER_CREDENTIAL_UNAVAILABLE` | Reconnect with Meta or ask an Operator to review the connection |
+
+The permission-denial message also covers expired or revoked authorization.
+Studio discards a discovery result whose context differs from the loaded
+connection and asks for a reload instead.
 
 The catalog name is provider-authored and shown untranslated; the ID stays in
 collapsed Technical details. A manual catalog-ID field remains available as an
@@ -124,7 +142,10 @@ prerequisites that this request cannot grant.
 the customer enters the business name and contact details shown to shoppers;
 only the template's listed public string variables can change. Creating the app
 saves an ordinary Sandbox draft: nothing is published, promoted, bound or
-activated, and no provider call is made. All text stays editable later; advanced
+activated, and no provider call is made. If the server rejects the first draft
+(for example, text that resembles a credential), Studio keeps the created empty
+Sandbox app and retries the corrected draft in that same app instead of
+creating another; only an app with no versions or drafts can be reused this way. All text stays editable later; advanced
 canvas editing is optional. The starter points shoppers to the merchant's
 existing Meta catalogue and states that a sent cart is a purchase request that
 does not confirm the order, reserve stock or take payment. It maps no native

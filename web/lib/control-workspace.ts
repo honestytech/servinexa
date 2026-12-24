@@ -63,6 +63,21 @@ export function applyTemplateChoices(
   };
 }
 
+/**
+ * The app was created but its first draft was not saved. The dialog retries the
+ * draft in this same empty app instead of creating another one.
+ */
+export class DraftNotSavedError extends ApiError {
+  constructor(
+    status: number,
+    message: string,
+    readonly application_id: string,
+  ) {
+    super(status, message);
+    this.name = "DraftNotSavedError";
+  }
+}
+
 export const canonicalWorkspace =
   process.env.NEXT_PUBLIC_SERVINEXA_SINGLE_HOST === "true";
 export const canonicalBase = "/servinexa-api";
@@ -273,6 +288,12 @@ export class ControlWorkspace extends Api {
     try {
       return (await this.route(path, raw, method)) as T;
     } catch (error) {
+      if (error instanceof DraftNotSavedError)
+        throw new DraftNotSavedError(
+          error.status,
+          controlMessage(error.message),
+          error.application_id,
+        );
       if (error instanceof ApiError)
         throw new ApiError(error.status, controlMessage(error.message));
       throw error;
@@ -305,6 +326,7 @@ export class ControlWorkspace extends Api {
           description?: string;
           template_application_id?: string;
           template_choices?: Record<string, string>;
+          retry_application_id?: string;
           template?: number;
           menu?: MenuConfig;
           experience?: ExperienceDocument;
@@ -447,12 +469,38 @@ export class ControlWorkspace extends Api {
           422,
           "Choose an experience or provide a starter menu.",
         );
-      const app = await this.control.createApplication(
-        body?.name ?? "",
-        body?.description ?? "",
-        "sandbox",
-      );
-      await this.control.saveDraft(app.id, document, app.name, 0);
+      let app: StudioApplication;
+      if (body?.retry_application_id) {
+        // Only an empty Sandbox app left by a failed first draft may be reused.
+        if (!/^[a-f0-9]{32}$/.test(body.retry_application_id))
+          throw new ApiError(422, "INVALID_REQUEST");
+        app = await this.control.request<StudioApplication>(
+          `/studio/apps/${body.retry_application_id}`,
+        );
+        const [versions, drafts] = await Promise.all([
+          this.control.versions(app.id),
+          this.control.drafts(app.id),
+        ]);
+        if (
+          app.environment !== "sandbox" ||
+          app.version !== 0 ||
+          versions.total ||
+          drafts.total
+        )
+          throw new ApiError(409, "This app already has a saved experience.");
+      } else
+        app = await this.control.createApplication(
+          body?.name ?? "",
+          body?.description ?? "",
+          "sandbox",
+        );
+      try {
+        await this.control.saveDraft(app.id, document, app.name, 0);
+      } catch (error) {
+        if (error instanceof ApiError)
+          throw new DraftNotSavedError(error.status, error.message, app.id);
+        throw error;
+      }
       return this.applicationView(app);
     }
     if (

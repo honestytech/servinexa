@@ -205,17 +205,21 @@ export class ManagedMetaCommerceBindings {
       throw error;
     } finally { client.release(); }
   }
-  private async eligible(client: PoolClient, scope: ManagedMetaScope, provider: ProviderConnection, app: StudioApplication) {
+  /** Provider approval and route only: independent of the viewer's role and of publication. */
+  private async connectionReady(client: PoolClient, scope: ManagedMetaScope, provider: ProviderConnection) {
     const context = managedCommerceContext(provider);
-    if (!context || this.options.staticConnection(scope) || app.status !== "active" || app.offboarding ||
-      applicationEnvironment(app) !== "production" || availabilityOf(app).state === "unpublished" ||
+    if (!context || this.options.staticConnection(scope) ||
       provider.environment !== "production" || !provider.provider_approved || provider.expires_at <= this.options.clock() ||
       context.app_id !== this.options.appId || context.graph_version !== this.options.graphVersion) return false;
-    const route = (await client.query(`SELECT 1 FROM servinexa_managed_meta_routes
+    return (await client.query(`SELECT 1 FROM servinexa_managed_meta_routes
       WHERE app_slot=$1 AND tenant_id=$2 AND application_id=$3 AND connection_id=$4
         AND app_id=$5 AND waba_id=$6 AND phone_number_id=$7 AND state='active' FOR SHARE`,
     [...this.options.proposals.scope(scope), context.app_id, context.waba_id, context.phone_number_id])).rowCount === 1;
-    return route;
+  }
+  private async eligible(client: PoolClient, scope: ManagedMetaScope, provider: ProviderConnection, app: StudioApplication) {
+    if (app.status !== "active" || app.offboarding ||
+      applicationEnvironment(app) !== "production" || availabilityOf(app).state === "unpublished") return false;
+    return this.connectionReady(client, scope, provider);
   }
   private async present(client: PoolClient, scope: ManagedMetaScope, provider: ProviderConnection, app: StudioApplication,
     actor: ControlIdentity): Promise<ManagedMetaCommerceBindingView> {
@@ -223,6 +227,7 @@ export class ManagedMetaCommerceBindings {
     const context = managedCommerceContext(provider);
     return {
       configured, can_save: configured && actor.role === "admin" && await this.eligible(client, scope, provider, app),
+      ...(configured ? {connection_ready: await this.connectionReady(client, scope, provider)} : {}),
       ...(context ? {context} : {}),
       proposal: configured ? await this.options.proposals.current(client, scope) ?? null : null,
       has_active_binding: !!await this.options.registry.connection(scope, client),

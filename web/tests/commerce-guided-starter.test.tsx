@@ -11,7 +11,10 @@ import {
 import MetaCommerceBinding from "../components/meta-commerce-binding";
 import { CreateAppDialog } from "../components/app-catalogue";
 import LanguageSwitcher from "../components/language-switcher";
-import { applyTemplateChoices } from "../lib/control-workspace";
+import {
+  applyTemplateChoices,
+  DraftNotSavedError,
+} from "../lib/control-workspace";
 import type { ApplicationApi } from "../lib/api";
 import type { Identity } from "../lib/menu";
 import { languagePreference } from "../lib/locale";
@@ -67,7 +70,14 @@ afterEach(() => {
 
 describe("guided WhatsApp shop setup", () => {
   it("derives every step from server state and never claims activation, seller decisions or payments", () => {
-    render(binding(asApi(vi.fn()), { ...ready, can_save: false }, true, null));
+    render(
+      binding(
+        asApi(vi.fn()),
+        { ...ready, can_save: false, connection_ready: false },
+        true,
+        null,
+      ),
+    );
     expect(step("Connect your Meta business and number")).toHaveTextContent(
       "Done",
     );
@@ -81,11 +91,20 @@ describe("guided WhatsApp shop setup", () => {
     expect(step("Save the commerce setup as a draft")).toHaveTextContent(
       "To do",
     );
-    expect(step("Activation approved")).toHaveTextContent("To do");
+    expect(step("Choose whether to collect sent carts")).toHaveTextContent(
+      "To do",
+    );
+    expect(step("Request separate activation")).toHaveTextContent("To do");
     expect(
       screen.getByText(
         /Seller order decisions, shopper status messages and payments are not available/,
       ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/Promote it to a separate Production app/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/the catalog is visible and the cart is enabled/),
     ).toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: "Find my connected catalog" }),
@@ -174,7 +193,73 @@ describe("guided WhatsApp shop setup", () => {
     expect(step("Save the commerce setup as a draft")).toHaveTextContent(
       "Done",
     );
-    expect(step("Activation approved")).toHaveTextContent("Waiting for review");
+    expect(step("Request separate activation")).toHaveTextContent(
+      "Waiting for review",
+    );
+    expect(step("Request separate activation")).not.toHaveTextContent("Done");
+  });
+
+  it("reports review from connection readiness, not write permission, and never marks activation done", () => {
+    const saved: ManagedMetaCommerceBindingView = {
+      ...ready,
+      can_save: false,
+      connection_ready: true,
+      has_active_binding: true,
+      proposal: {
+        revision: 2,
+        context: { ...context, ...target },
+        configuration: { catalog_id: "987654", accept_order_requests: true },
+        digest: "e".repeat(64),
+        changed_at: 1700000001,
+        changed_by: "owned-developer",
+      },
+    };
+    const { unmount } = render(binding(asApi(vi.fn()), saved, false));
+    expect(step("Servinexa connection review")).toHaveTextContent("Done");
+    // A saved ID that was not discovered in this session stays unverified.
+    expect(step("Find your connected Meta catalog")).toHaveTextContent("To do");
+    expect(step("Choose whether to collect sent carts")).toHaveTextContent(
+      "Done",
+    );
+    expect(step("Save the commerce setup as a draft")).toHaveTextContent(
+      "Done",
+    );
+    expect(step("Request separate activation")).toHaveTextContent(
+      "Waiting for review",
+    );
+    unmount();
+    // Without a saved candidate for this publication, the old setup is not shown as saved.
+    render(binding(asApi(vi.fn()), saved, false, null));
+    expect(step("Save the commerce setup as a draft")).toHaveTextContent(
+      "To do",
+    );
+    expect(step("Request separate activation")).toHaveTextContent("To do");
+  });
+
+  it("does not verify a manually entered catalog ID", () => {
+    render(binding(asApi(vi.fn(async () => ({ items: [], total: 0 })))));
+    fireEvent.change(screen.getByLabelText("Existing Meta catalog ID"), {
+      target: { value: "1234" },
+    });
+    expect(step("Find your connected Meta catalog")).toHaveTextContent("To do");
+  });
+
+  it("discards a discovery for a different connection context and asks for a reload", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const request = vi.fn(async (path: string) =>
+      path.endsWith("/discover")
+        ? { ...discovered, context: { ...context, provider_revision: 4 } }
+        : { items: [], total: 0 },
+    );
+    render(binding(asApi(request)));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Find my connected catalog" }),
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /Reload the saved commerce setup/,
+    );
+    expect(screen.queryByText("Synthetic Boutique")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Existing Meta catalog ID")).toHaveValue("");
   });
 
   it.each([
@@ -188,9 +273,20 @@ describe("guided WhatsApp shop setup", () => {
     ],
     [
       "META_CATALOG_PERMISSION_DENIED",
-      /Grant catalog access to the Servinexa app/,
+      /expired or been revoked.*grant catalog access to the Servinexa app/,
     ],
-    ["UNMAPPED_SYNTHETIC_FAILURE", /could not be found\. Nothing was saved/],
+    [
+      "PROVIDER_RUNTIME_SCOPE_DENIED",
+      /can no longer be used\. Reconnect with Meta/,
+    ],
+    [
+      "PROVIDER_CREDENTIAL_UNAVAILABLE",
+      /authorization for this connection is unavailable/,
+    ],
+    [
+      "UNMAPPED_SYNTHETIC_FAILURE",
+      /could not be found\. Nothing was saved or changed\.$/,
+    ],
   ])(
     "explains %s as an actionable read-only failure without fencing saves",
     async (code, text) => {
@@ -406,6 +502,61 @@ describe("WhatsApp shop starter draft creation", () => {
         business_name: "Synthetic Shop",
         contact_details: "Synthetic contact line",
       },
+    });
+  });
+});
+
+describe("guided starter creation recovery", () => {
+  it("shows why the first draft was rejected and retries in the same created app", async () => {
+    const identity: Identity = {
+      role: "admin",
+      can_edit: true,
+      can_publish: true,
+      ai_configured: false,
+      customer: { id: "owned-customer", name: "Owned customer" },
+    };
+    let attempts = 0;
+    const request = vi.fn(async (path: string, body?: unknown) => {
+      if (path === "/templates") return { items: [{ name: "Plain (EN)" }] };
+      if (path === "/apps" && attempts++ === 0)
+        throw new DraftNotSavedError(422, "Synthetic rejection.", application);
+      return {
+        id: application,
+        customer_id: "owned-customer",
+        ...(body as object),
+      };
+    });
+    const onCreated = vi.fn();
+    render(
+      <CreateAppDialog
+        api={{ request } as unknown as ApplicationApi}
+        identity={identity}
+        apps={[]}
+        canonical
+        onClose={() => undefined}
+        onCreated={onCreated}
+      />,
+    );
+    await waitFor(() => expect(request).toHaveBeenCalledWith("/templates"));
+    fireEvent.change(screen.getByRole("textbox", { name: /Name/i }), {
+      target: { value: "Shop" },
+    });
+    fireEvent.change(
+      screen.getByRole("combobox", { name: "Experience template" }),
+      { target: { value: "0" } },
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Create/ }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /The app was created, but its draft was not saved: Synthetic rejection\./,
+    );
+    expect(onCreated).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: /Create/ }));
+    await waitFor(() => expect(onCreated).toHaveBeenCalled());
+    expect(request).toHaveBeenLastCalledWith("/apps", {
+      retry_application_id: application,
+      name: "Shop",
+      description: "",
+      template: 0,
     });
   });
 });

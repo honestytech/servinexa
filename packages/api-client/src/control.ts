@@ -63,7 +63,7 @@ export function controlMessage(code: string): string {
     META_CATALOG_MULTIPLE_LINKED:
       "Meta reports more than one catalog for this WhatsApp account. Keep only the catalog you want to sell from connected in Meta Commerce Manager, then find it again.",
     META_CATALOG_PERMISSION_DENIED:
-      "Meta denied catalog access for this connection. Grant catalog access to the Servinexa app in Meta Business settings, then find it again.",
+      "Meta denied catalog access for this connection. Its authorization may have expired or been revoked, or it may lack catalog access: reconnect with Meta, or grant catalog access to the Servinexa app in Meta Business settings, then find it again.",
     META_CATALOG_PROVIDER_REJECTED:
       "Meta did not return a usable catalog answer. Nothing was saved; try again later.",
     MANAGED_META_COMMERCE_REVISION_CONFLICT:

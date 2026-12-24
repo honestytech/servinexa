@@ -343,7 +343,13 @@ describe("owned PostgreSQL workspace market and managed Production integration",
           .rejects.toMatchObject({status: 403});
         await expect(service().discoverCatalog({...admin, role: "viewer"}, item.account, confirm))
           .rejects.toMatchObject({status: 403});
+        // Connection review is reported independently of the viewer's role.
+        await fixture.pool.query("UPDATE customer_members SET role='viewer' WHERE id=$1", ["1".repeat(32)]);
+        expect((await request(root(item) + "/binding", "admin")).json())
+          .toMatchObject({can_save: false, connection_ready: true});
+        await fixture.pool.query("UPDATE customer_members SET role='admin' WHERE id=$1", ["1".repeat(32)]);
         await fixture.pool.query(`UPDATE servinexa_managed_meta_routes SET state='disabled' WHERE connection_id=$1`, [item.account.connectionId]);
+        expect(await service().view(admin, item.account)).toMatchObject({can_save: false, connection_ready: false});
         await expect(service().discoverCatalog(admin, item.account, confirm))
           .rejects.toMatchObject({code: "MANAGED_META_COMMERCE_NOT_READY"});
         await fixture.pool.query(`UPDATE servinexa_managed_meta_routes SET state='active' WHERE connection_id=$1`, [item.account.connectionId]);

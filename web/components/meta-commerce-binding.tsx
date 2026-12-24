@@ -30,6 +30,25 @@ const setupFeedbackCodes = new Set([
   "MANAGED_META_COMMERCE_CONTEXT_CHANGED",
   "MANAGED_META_COMMERCE_REVISION_CONFLICT",
 ]);
+/** Saved-credential failures need connection repair, not another lookup. */
+const connectionRepairMessages: Record<string, string> = {
+  PROVIDER_RUNTIME_SCOPE_DENIED:
+    "This saved Meta connection can no longer be used. Reconnect with Meta, or ask a Servinexa Operator to review the connection.",
+  PROVIDER_CREDENTIAL_UNAVAILABLE:
+    "The saved Meta authorization for this connection is unavailable. Reconnect with Meta, or ask a Servinexa Operator to review the connection.",
+};
+const contextFields = [
+  "provider_revision",
+  "app_id",
+  "waba_id",
+  "phone_number_id",
+  "graph_version",
+] as const;
+const sameContext = (
+  left: ManagedMetaCommerceCatalogDiscovery["context"] | undefined,
+  right: ManagedMetaCommerceCatalogDiscovery["context"] | undefined,
+) =>
+  !!left && !!right && contextFields.every((key) => left[key] === right[key]);
 const discoveryFeedbackCodes = new Set([
   "MANAGED_META_COMMERCE_DISABLED",
   "MANAGED_META_COMMERCE_READ_ONLY",
@@ -137,17 +156,30 @@ export default function MetaCommerceBinding({
       view.proposal.context.phone_number_id !== view.context.phone_number_id ||
       view.proposal.context.graph_version !== view.context.graph_version);
   const blocked = busy || uncertain || !writable;
-  const savedSetup = !!view.proposal?.configuration && !staleProposal && !dirty;
+  // Only confirmed server facts complete a step; activation is never marked
+  // done here because a retained projection is not current execution authority.
+  const savedSetup =
+    !!target &&
+    !!view.proposal?.configuration &&
+    !staleProposal &&
+    !dirty &&
+    !uncertain;
+  const verifiedCatalog =
+    !!found &&
+    found.catalog.id === catalog &&
+    sameContext(found.context, view.context);
   const guideDone: MetaCommerceGuideStep[] = [];
   const guideWaiting: MetaCommerceGuideStep[] = [];
   if (view.context) guideDone.push("connected");
-  if (canSave) guideDone.push("reviewed");
-  else if (view.context) guideWaiting.push("reviewed");
+  if (view.connection_ready) guideDone.push("reviewed");
+  else if (view.context && view.connection_ready === false)
+    guideWaiting.push("reviewed");
   if (target) guideDone.push("workflow");
-  if (catalog) guideDone.push("catalog");
+  if (verifiedCatalog) guideDone.push("catalog");
+  if (accept) guideDone.push("cart");
   if (savedSetup) {
     guideDone.push("saved");
-    (view.has_active_binding ? guideDone : guideWaiting).push("activated");
+    guideWaiting.push("activated");
   }
   useEffect(() => {
     onDirtyChange?.(dirty);
@@ -229,6 +261,12 @@ export default function MetaCommerceBinding({
     try {
       const result = await client.discoverCatalog(application, connection);
       if (attempt !== generation.current) return;
+      if (!sameContext(result.context, view.context)) {
+        setDiscoveryError(
+          controlMessage("MANAGED_META_COMMERCE_CONTEXT_CHANGED"),
+        );
+        return;
+      }
       setFound(result);
       setCatalog(result.catalog.id);
     } catch (error) {
@@ -236,7 +274,10 @@ export default function MetaCommerceBinding({
         setDiscoveryError(
           error instanceof Error && discoveryFeedbackCodes.has(error.message)
             ? controlMessage(error.message)
-            : "The connected catalog could not be found. Nothing was saved; try again later.",
+            : error instanceof Error &&
+                Object.hasOwn(connectionRepairMessages, error.message)
+              ? connectionRepairMessages[error.message]!
+              : "The connected catalog could not be found. Nothing was saved or changed.",
         );
     } finally {
       if (attempt === generation.current) {
@@ -331,11 +372,11 @@ export default function MetaCommerceBinding({
             <Button type="button" onClick={() => void discover()}>
               {t("Find my connected catalog")}
             </Button>
-            {found && found.catalog.id === catalog ? (
+            {verifiedCatalog ? (
               <p role="status">
                 {t("Meta reports this connected catalog:")}{" "}
                 <strong>
-                  {found.catalog.name ?? t("Unnamed Meta catalog")}
+                  {found!.catalog.name ?? t("Unnamed Meta catalog")}
                 </strong>
               </p>
             ) : (
@@ -354,7 +395,8 @@ export default function MetaCommerceBinding({
                 id={catalog}
                 label={t("Catalog ID")}
                 name={
-                  found?.catalog.name ?? t("Managed WhatsApp commerce setup")
+                  (verifiedCatalog && found?.catalog.name) ||
+                  t("Managed WhatsApp commerce setup")
                 }
               />
             )}

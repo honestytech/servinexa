@@ -6,7 +6,11 @@ import {
   type ExperienceDocument,
 } from "@servinexa/contracts";
 import { openApiEvidence } from "../../tests/fixtures/openapi";
-import { ControlWorkspace, displayMenu } from "../lib/control-workspace";
+import {
+  ControlWorkspace,
+  DraftNotSavedError,
+  displayMenu,
+} from "../lib/control-workspace";
 
 const appId = "a".repeat(32),
   draftId = "d".repeat(32);
@@ -88,7 +92,9 @@ describe("legacy customer UI canonical transport", () => {
       },
     });
     expect(
-      await new ControlWorkspace("fixture-ui-token", appId).request("/overview"),
+      await new ControlWorkspace("fixture-ui-token", appId).request(
+        "/overview",
+      ),
     ).toEqual({
       requests_total: 12,
       sessions_total: 4,
@@ -96,49 +102,61 @@ describe("legacy customer UI canonical transport", () => {
       counter_scope: "selected_app_local_ussd",
     });
   });
-  it.each([401, 403, 503])("does not hide usage failures as an unconfigured channel (%s)", async (status) => {
-    const fetcher = vi.fn(async (url: string) =>
-    url.endsWith("/usage")
-      ? new Response(JSON.stringify({ error: "ACCESS_DENIED" }), {
-          status,
-        })
-      : new Response(JSON.stringify(app)),
-    );
-    vi.stubGlobal("fetch", fetcher);
-    await expect(
-    new ControlWorkspace("fixture-ui-token", appId).request("/overview"),
-    ).rejects.toMatchObject({ status });
-  });
-  it.each([false, true])("preserves explicit native candidate support without deriving execution approval (%s)", async (native) => {
-    backend({
-    "GET /platform/me": {
-      role: "admin",
-      tenant_id: "default",
-      ...(native ? {
-        native_ussd_configured: true,
-        scoped_production_configured: true,
-        meta_onboarding_configured: true,
-      } : {}),
+  it.each([401, 403, 503])(
+    "does not hide usage failures as an unconfigured channel (%s)",
+    async (status) => {
+      const fetcher = vi.fn(async (url: string) =>
+        url.endsWith("/usage")
+          ? new Response(JSON.stringify({ error: "ACCESS_DENIED" }), {
+              status,
+            })
+          : new Response(JSON.stringify(app)),
+      );
+      vi.stubGlobal("fetch", fetcher);
+      await expect(
+        new ControlWorkspace("fixture-ui-token", appId).request("/overview"),
+      ).rejects.toMatchObject({ status });
     },
-    "GET /platform/onboarding": {
-      profile: { name: "Native candidate workspace" },
-      production_configured: true,
-      production_allowed: false,
+  );
+  it.each([false, true])(
+    "preserves explicit native candidate support without deriving execution approval (%s)",
+    async (native) => {
+      backend({
+        "GET /platform/me": {
+          role: "admin",
+          tenant_id: "default",
+          ...(native
+            ? {
+                native_ussd_configured: true,
+                scoped_production_configured: true,
+                meta_onboarding_configured: true,
+              }
+            : {}),
+        },
+        "GET /platform/onboarding": {
+          profile: { name: "Native candidate workspace" },
+          production_configured: true,
+          production_allowed: false,
+        },
+      });
+      const identity = await new ControlWorkspace("fixture-admin").request<{
+        native_ussd_configured?: true;
+        scoped_production_configured?: true;
+        meta_onboarding_configured?: true;
+        production_allowed: boolean;
+      }>("/me");
+      expect(identity).toMatchObject({
+        production_allowed: false,
+      });
+      expect(identity.native_ussd_configured).toBe(native ? true : undefined);
+      expect(identity.scoped_production_configured).toBe(
+        native ? true : undefined,
+      );
+      expect(identity.meta_onboarding_configured).toBe(
+        native ? true : undefined,
+      );
     },
-    });
-    const identity = await new ControlWorkspace("fixture-admin").request<{
-    native_ussd_configured?: true;
-    scoped_production_configured?: true;
-    meta_onboarding_configured?: true;
-    production_allowed: boolean;
-    }>("/me");
-    expect(identity).toMatchObject({
-    production_allowed: false,
-    });
-    expect(identity.native_ussd_configured).toBe(native ? true : undefined);
-    expect(identity.scoped_production_configured).toBe(native ? true : undefined);
-    expect(identity.meta_onboarding_configured).toBe(native ? true : undefined);
-  });
+  );
   it("preserves collect/action definitions, capability contracts, public API evidence and canvas through draft saving", async () => {
     const capability = parseCapability(fixture.capabilities[0]);
     const authored = {
@@ -487,5 +505,75 @@ describe("legacy customer UI canonical transport", () => {
       items: { details: typeof details }[];
     }>("/audit");
     expect(response.items[0].details).toEqual(details);
+  });
+});
+
+describe("guided starter draft recovery", () => {
+  const template = {
+    ...document,
+    name: "Synthetic guided starter",
+    responses: {},
+  };
+  const created = { ...app, environment: "sandbox" };
+  function fixture(draftStatuses: number[], existingDrafts = 0) {
+    const calls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init: RequestInit) => {
+        const key = `${init.method ?? "GET"} ${url.replace("/servinexa-api/api/v1/control", "")}`;
+        calls.push(key);
+        const json = (value: unknown, status = 200) =>
+          new Response(JSON.stringify(value), { status });
+        if (key === "GET /studio/templates") return json({ items: [template] });
+        if (key === "POST /studio/apps") return json(created, 201);
+        if (key === `GET /studio/apps/${appId}`) return json(created);
+        if (key === `GET /studio/apps/${appId}/versions?offset=0`)
+          return json(page([]));
+        if (key === `GET /studio/apps/${appId}/drafts?offset=0`)
+          return json(page(existingDrafts ? [draft] : []));
+        if (key === `POST /studio/apps/${appId}/drafts`) {
+          const status = draftStatuses.shift() ?? 201;
+          return json(
+            status === 201 ? draft : { error: "SECRET_PAYLOAD" },
+            status,
+          );
+        }
+        throw new Error("Unexpected canonical request: " + key);
+      }),
+    );
+    return calls;
+  }
+  it("keeps the created empty app when the first draft is rejected and retries the draft there", async () => {
+    const calls = fixture([422]);
+    const api = new ControlWorkspace("fixture-ui-token");
+    const failure = await api
+      .request("/apps", { name: "Shop", description: "", template: 0 })
+      .catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(DraftNotSavedError);
+    expect(failure).toMatchObject({ status: 422, application_id: appId });
+    await api.request("/apps", {
+      retry_application_id: appId,
+      name: "Shop",
+      description: "",
+      template: 0,
+    });
+    expect(calls.filter((call) => call === "POST /studio/apps")).toHaveLength(
+      1,
+    );
+    expect(
+      calls.filter((call) => call === `POST /studio/apps/${appId}/drafts`),
+    ).toHaveLength(2);
+  });
+  it("refuses to reuse an app that already has a saved experience", async () => {
+    const calls = fixture([], 1);
+    await expect(
+      new ControlWorkspace("fixture-ui-token").request("/apps", {
+        retry_application_id: appId,
+        name: "Shop",
+        template: 0,
+      }),
+    ).rejects.toMatchObject({ status: 409 });
+    expect(calls).not.toContain(`POST /studio/apps/${appId}/drafts`);
+    expect(calls).not.toContain("POST /studio/apps");
   });
 });

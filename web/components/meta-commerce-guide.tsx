@@ -4,7 +4,13 @@ import { useLocale } from "../lib/i18n";
 import { StatusBadge } from "./ui";
 
 export type MetaCommerceGuideStep =
-  "connected" | "reviewed" | "workflow" | "catalog" | "saved" | "activated";
+  | "connected"
+  | "reviewed"
+  | "workflow"
+  | "catalog"
+  | "cart"
+  | "saved"
+  | "activated";
 
 type StepState = "done" | "todo" | "waiting";
 
@@ -29,12 +35,17 @@ const steps: {
   {
     key: "workflow",
     title: "Publish a workflow and save it as the WhatsApp candidate",
-    todo: "Create an app from the WhatsApp shop starter, review its business details, publish it and save it as this number's candidate.",
+    todo: "Create a Sandbox app from the WhatsApp shop starter and review its business details. Promote it to a separate Production app, publish it there, and save that publication as this number's WhatsApp candidate in this Production app.",
   },
   {
     key: "catalog",
     title: "Find your connected Meta catalog",
-    todo: "Ask Meta which catalog is connected to this WhatsApp account. Products and prices stay in Meta Commerce Manager.",
+    todo: "Ask Meta which catalog is connected to this WhatsApp account. Products and prices stay in Meta Commerce Manager. In Meta, also make sure the catalog is visible and the cart is enabled for this number; Servinexa cannot check or change those settings here.",
+  },
+  {
+    key: "cart",
+    title: "Choose whether to collect sent carts",
+    todo: "Catalog-only setup does not record sent carts. If shoppers will send carts, as the WhatsApp shop starter asks, enable Collect submitted-cart requests before saving.",
   },
   {
     key: "saved",
@@ -43,10 +54,10 @@ const steps: {
   },
   {
     key: "activated",
-    title: "Activation approved",
-    todo: "Request activation. A Servinexa Operator approves the exact setup and workflow separately.",
+    title: "Request separate activation",
+    todo: "After saving, request activation. A Servinexa Operator approves the exact setup and workflow separately.",
     waiting:
-      "Waiting for a Servinexa Operator to approve this exact setup and workflow.",
+      "Ask a Servinexa Operator to review this exact setup and workflow. Check the current Production activation status on this page; this checklist does not confirm activation.",
   },
 ];
 
