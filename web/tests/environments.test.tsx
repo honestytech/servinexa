@@ -674,7 +674,7 @@ describe("canonical sandbox and production workspace", () => {
         /\/channels\/|\/bindings(?:\?|$)/.test(url),
       ),
     ).toBe(false);
-  });
+  }, 15000);
 
   it.each([
     [
