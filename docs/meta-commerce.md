@@ -90,7 +90,7 @@ unknown); a publication of this Production app saved as the WhatsApp candidate
 (a starter is created in Sandbox and must be promoted to a separate Production
 app and published there); a catalog returned by discovery for the current
 connection context (manual or previously saved IDs stay unverified); the
-cart-collection choice; the saved draft proposal for the selected candidate;
+cart-collection choice (done only once a matching choice, on or off, is saved); the saved draft proposal for the selected candidate;
 and a request for separate Operator activation. The checklist never marks
 activation done, because a retained routing projection is not current
 execution authority; the Production activation status on the same page remains
@@ -142,10 +142,15 @@ prerequisites that this request cannot grant.
 the customer enters the business name and contact details shown to shoppers;
 only the template's listed public string variables can change. Creating the app
 saves an ordinary Sandbox draft: nothing is published, promoted, bound or
-activated, and no provider call is made. If the server rejects the first draft
-(for example, text that resembles a credential), Studio keeps the created empty
-Sandbox app and retries the corrected draft in that same app instead of
-creating another; only an app with no versions or drafts can be reused this way. All text stays editable later; advanced
+activated, and no provider call is made. If the first draft is rejected (for
+example, text that resembles a credential) or its outcome is unknown (network
+failure or server error), Studio keeps the created Sandbox app for the rest of
+the catalogue session, including after the dialog is closed, and the next
+Create finishes that same app rather than creating another. Its name and
+description are locked once created. Before saving again, Studio re-reads the
+app: an existing draft means the earlier save committed and is resolved without
+another save; an app with a published version is never reused. A rejection is
+reported as not saved, an unknown outcome as unconfirmed. All text stays editable later; advanced
 canvas editing is optional. The starter points shoppers to the merchant's
 existing Meta catalogue and states that a sent cart is a purchase request that
 does not confirm the order, reserve stock or take payment. It maps no native

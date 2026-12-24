@@ -515,7 +515,11 @@ describe("guided starter draft recovery", () => {
     responses: {},
   };
   const created = { ...app, environment: "sandbox" };
-  function fixture(draftStatuses: number[], existingDrafts = 0) {
+  type Outcome = number | "network";
+  function fixture(
+    outcomes: Outcome[],
+    existing: { drafts?: number; versions?: number } = {},
+  ) {
     const calls: string[] = [];
     vi.stubGlobal(
       "fetch",
@@ -528,14 +532,16 @@ describe("guided starter draft recovery", () => {
         if (key === "POST /studio/apps") return json(created, 201);
         if (key === `GET /studio/apps/${appId}`) return json(created);
         if (key === `GET /studio/apps/${appId}/versions?offset=0`)
-          return json(page([]));
+          return json(page(existing.versions ? [{ id: "v", version: 1 }] : []));
         if (key === `GET /studio/apps/${appId}/drafts?offset=0`)
-          return json(page(existingDrafts ? [draft] : []));
+          return json(page(existing.drafts ? [draft] : []));
         if (key === `POST /studio/apps/${appId}/drafts`) {
-          const status = draftStatuses.shift() ?? 201;
+          const outcome = outcomes.shift() ?? 201;
+          if (outcome === "network")
+            throw new TypeError("synthetic network failure");
           return json(
-            status === 201 ? draft : { error: "SECRET_PAYLOAD" },
-            status,
+            outcome === 201 ? draft : { error: "SECRET_PAYLOAD" },
+            outcome,
           );
         }
         throw new Error("Unexpected canonical request: " + key);
@@ -543,6 +549,8 @@ describe("guided starter draft recovery", () => {
     );
     return calls;
   }
+  const drafts = (calls: string[]) =>
+    calls.filter((call) => call === `POST /studio/apps/${appId}/drafts`).length;
   it("keeps the created empty app when the first draft is rejected and retries the draft there", async () => {
     const calls = fixture([422]);
     const api = new ControlWorkspace("fixture-ui-token");
@@ -560,12 +568,29 @@ describe("guided starter draft recovery", () => {
     expect(calls.filter((call) => call === "POST /studio/apps")).toHaveLength(
       1,
     );
-    expect(
-      calls.filter((call) => call === `POST /studio/apps/${appId}/drafts`),
-    ).toHaveLength(2);
+    expect(drafts(calls)).toBe(2);
   });
-  it("refuses to reuse an app that already has a saved experience", async () => {
-    const calls = fixture([], 1);
+  it("reports an unknown draft outcome as unconfirmed and resolves a draft that did commit without saving again", async () => {
+    let calls = fixture(["network"]);
+    const failure = await new ControlWorkspace("fixture-ui-token")
+      .request("/apps", { name: "Shop", template: 0 })
+      .catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(DraftNotSavedError);
+    expect(failure).toMatchObject({ status: 503, application_id: appId });
+    expect(String((failure as Error).message)).toMatch(/unconfirmed/);
+    calls = fixture([], { drafts: 1 });
+    await expect(
+      new ControlWorkspace("fixture-ui-token").request("/apps", {
+        retry_application_id: appId,
+        name: "Shop",
+        template: 0,
+      }),
+    ).resolves.toMatchObject({ id: appId });
+    expect(drafts(calls)).toBe(0);
+    expect(calls).not.toContain("POST /studio/apps");
+  });
+  it("refuses to reuse an app that already has a published version", async () => {
+    const calls = fixture([], { versions: 1 });
     await expect(
       new ControlWorkspace("fixture-ui-token").request("/apps", {
         retry_application_id: appId,
@@ -573,7 +598,7 @@ describe("guided starter draft recovery", () => {
         template: 0,
       }),
     ).rejects.toMatchObject({ status: 409 });
-    expect(calls).not.toContain(`POST /studio/apps/${appId}/drafts`);
+    expect(drafts(calls)).toBe(0);
     expect(calls).not.toContain("POST /studio/apps");
   });
 });

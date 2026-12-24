@@ -2175,8 +2175,10 @@ export const frenchMessages: Record<string, string> = {
     "Ce modèle de boutique WhatsApp oriente les acheteurs vers votre catalogue Meta existant et explique qu’un panier envoyé est une demande d’achat, et non une commande confirmée, une réservation de stock ou un paiement. Vous pourrez modifier tout le texte ensuite ; l’édition avancée du canevas est facultative.",
   "Check the business details for this starter.":
     "Vérifiez les informations de l’entreprise pour ce modèle.",
-  "The app was created, but its draft was not saved: {0} Correct the details and select Create again to save the draft in the same app.":
-    "L’application a été créée, mais son brouillon n’a pas été enregistré : {0} Corrigez les informations et sélectionnez à nouveau Créer pour enregistrer le brouillon dans la même application.",
   "Before shoppers use it, connect your catalog to your WhatsApp number in Meta and make sure the catalog is visible and the cart is enabled for that number.":
     "Avant que les acheteurs l’utilisent, connectez votre catalogue à votre numéro WhatsApp dans Meta et vérifiez que le catalogue est visible et que le panier est activé pour ce numéro.",
+  "The app was created, but its draft was not confirmed: {0} Correct the details if needed and select Create again to finish this same app. No other app will be created.":
+    "L’application a été créée, mais son brouillon n’a pas été confirmé : {0} Corrigez les informations si nécessaire et sélectionnez à nouveau Créer pour terminer cette même application. Aucune autre application ne sera créée.",
+  "The draft outcome is unconfirmed; Studio will check this app before saving again.":
+    "Le résultat du brouillon n’est pas confirmé ; Studio vérifiera cette application avant tout nouvel enregistrement.",
 };

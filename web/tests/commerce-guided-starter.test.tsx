@@ -15,6 +15,8 @@ import {
   applyTemplateChoices,
   DraftNotSavedError,
 } from "../lib/control-workspace";
+import type { PendingDraftApp } from "../components/app-catalogue";
+import { useState } from "react";
 import type { ApplicationApi } from "../lib/api";
 import type { Identity } from "../lib/menu";
 import { languagePreference } from "../lib/locale";
@@ -507,7 +509,7 @@ describe("WhatsApp shop starter draft creation", () => {
 });
 
 describe("guided starter creation recovery", () => {
-  it("shows why the first draft was rejected and retries in the same created app", async () => {
+  it("resumes the same created app after closing, locks its metadata and localizes the reason at render time", async () => {
     const identity: Identity = {
       role: "admin",
       can_edit: true,
@@ -519,7 +521,11 @@ describe("guided starter creation recovery", () => {
     const request = vi.fn(async (path: string, body?: unknown) => {
       if (path === "/templates") return { items: [{ name: "Plain (EN)" }] };
       if (path === "/apps" && attempts++ === 0)
-        throw new DraftNotSavedError(422, "Synthetic rejection.", application);
+        throw new DraftNotSavedError(
+          422,
+          "Check the business details for this starter.",
+          application,
+        );
       return {
         id: application,
         customer_id: "owned-customer",
@@ -527,36 +533,76 @@ describe("guided starter creation recovery", () => {
       };
     });
     const onCreated = vi.fn();
-    render(
-      <CreateAppDialog
-        api={{ request } as unknown as ApplicationApi}
-        identity={identity}
-        apps={[]}
-        canonical
-        onClose={() => undefined}
-        onCreated={onCreated}
-      />,
-    );
+    function Host() {
+      const [open, setOpen] = useState(true);
+      const [pending, setPending] = useState<PendingDraftApp>();
+      return (
+        <>
+          <LanguageSwitcher />
+          <button onClick={() => setOpen(true)}>Reopen</button>
+          {open && (
+            <CreateAppDialog
+              api={{ request } as unknown as ApplicationApi}
+              identity={identity}
+              apps={[]}
+              canonical
+              pending={pending}
+              onPending={setPending}
+              onClose={() => setOpen(false)}
+              onCreated={onCreated}
+            />
+          )}
+          {open && <button onClick={() => setOpen(false)}>Close host</button>}
+        </>
+      );
+    }
+    render(<Host />);
     await waitFor(() => expect(request).toHaveBeenCalledWith("/templates"));
-    fireEvent.change(screen.getByRole("textbox", { name: /Name/i }), {
+    fireEvent.change(screen.getByRole("textbox", { name: /App name/i }), {
       target: { value: "Shop" },
     });
     fireEvent.change(
       screen.getByRole("combobox", { name: "Experience template" }),
       { target: { value: "0" } },
     );
-    fireEvent.click(screen.getByRole("button", { name: /Create/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Create/ }));
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      /The app was created, but its draft was not saved: Synthetic rejection\./,
+      /draft was not confirmed: Check the business details for this starter\. .*No other app will be created/,
     );
-    expect(onCreated).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: /Create/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Close host" }));
+    fireEvent.click(screen.getByRole("button", { name: "Reopen" }));
+    const appName = await screen.findByRole("textbox", { name: /App name/i });
+    expect(appName).toHaveValue("Shop");
+    expect(appName).toHaveAttribute("readonly");
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Français — Passer l’interface en français",
+      }),
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /brouillon n’a pas été confirmé : Vérifiez les informations de l’entreprise pour ce modèle\./,
+    );
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "English — Switch interface to English",
+      }),
+    );
+    fireEvent.change(
+      await screen.findByRole("combobox", { name: "Experience template" }),
+      { target: { value: "0" } },
+    );
+    fireEvent.click(screen.getByRole("button", { name: /^Create/ }));
     await waitFor(() => expect(onCreated).toHaveBeenCalled());
-    expect(request).toHaveBeenLastCalledWith("/apps", {
-      retry_application_id: application,
-      name: "Shop",
-      description: "",
-      template: 0,
-    });
+    const appCalls = request.mock.calls.filter(([path]) => path === "/apps");
+    expect(appCalls).toHaveLength(2);
+    expect(appCalls[1]).toEqual([
+      "/apps",
+      {
+        retry_application_id: application,
+        name: "Shop",
+        description: "",
+        template: 0,
+      },
+    ]);
   });
 });

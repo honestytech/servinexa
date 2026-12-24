@@ -176,8 +176,9 @@ export default function MetaCommerceBinding({
     guideWaiting.push("reviewed");
   if (target) guideDone.push("workflow");
   if (verifiedCatalog) guideDone.push("catalog");
-  if (accept) guideDone.push("cart");
   if (savedSetup) {
+    // Only a confirmed saved choice counts, whichever option was saved.
+    guideDone.push("cart");
     guideDone.push("saved");
     guideWaiting.push("activated");
   }

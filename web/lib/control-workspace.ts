@@ -484,10 +484,11 @@ export class ControlWorkspace extends Api {
         if (
           app.environment !== "sandbox" ||
           app.version !== 0 ||
-          versions.total ||
-          drafts.total
+          versions.total
         )
           throw new ApiError(409, "This app already has a saved experience.");
+        // An earlier unconfirmed save did commit: resolve it, never save again.
+        if (drafts.total) return this.applicationView(app);
       } else
         app = await this.control.createApplication(
           body?.name ?? "",
@@ -497,9 +498,19 @@ export class ControlWorkspace extends Api {
       try {
         await this.control.saveDraft(app.id, document, app.name, 0);
       } catch (error) {
-        if (error instanceof ApiError)
-          throw new DraftNotSavedError(error.status, error.message, app.id);
-        throw error;
+        // Only a definite client rejection is known not to have saved; any
+        // other failure is unconfirmed and is reconciled by the retry above.
+        const rejected =
+          error instanceof ApiError && error.status >= 400 && error.status < 500
+            ? error
+            : undefined;
+        throw new DraftNotSavedError(
+          rejected?.status ?? 503,
+          rejected
+            ? rejected.message
+            : "The draft outcome is unconfirmed; Studio will check this app before saving again.",
+          app.id,
+        );
       }
       return this.applicationView(app);
     }

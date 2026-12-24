@@ -67,6 +67,12 @@ const guidedChoiceLabels: Record<string, { label: string; hint: string }> = {
     hint: "Phone, email or opening hours customers can use to reach you.",
   },
 };
+export type PendingDraftApp = {
+  id: string;
+  name: string;
+  description: string;
+  reason: string;
+};
 type ExperienceOption = {
   name: string;
   definition?: string;
@@ -93,6 +99,8 @@ export function CreateAppDialog({
   onClose,
   onCreated,
   canonical = false,
+  pending,
+  onPending,
 }: {
   api: ApplicationApi;
   identity: Identity;
@@ -100,18 +108,22 @@ export function CreateAppDialog({
   onClose: () => void;
   onCreated: (app: Application) => void;
   canonical?: boolean;
+  /** An app created earlier whose first draft is not confirmed yet. */
+  pending?: PendingDraftApp;
+  onPending?: (pending: PendingDraftApp | undefined) => void;
 }) {
   const { t: ui } = useLocale();
-  const [name, setName] = useState("");
+  const [name, setName] = useState(pending?.name ?? "");
   const [shortCode, setShortCode] = useState("");
-  const [description, setDescription] = useState("");
+  const [description, setDescription] = useState(pending?.description ?? "");
   const [mode, setMode] = useState<"clone" | "starter" | "experience">(
     canonical ? "experience" : apps.length ? "clone" : "starter",
   );
   const [experiences, setExperiences] = useState<ExperienceOption[]>([]);
   const [experienceIndex, setExperienceIndex] = useState("");
   const [choiceValues, setChoiceValues] = useState<Record<string, string>>({});
-  const [retryApplication, setRetryApplication] = useState("");
+  const [recoveryReason, setRecoveryReason] = useState(pending?.reason ?? "");
+  const retryApplication = pending?.id ?? "";
   const selectedExperience =
     experienceIndex === "" ? undefined : experiences[Number(experienceIndex)];
   const choiceKeys = guidedChoices(selectedExperience);
@@ -229,18 +241,26 @@ export function CreateAppDialog({
         throw new Error(
           "Backend returned an app outside the current customer.",
         );
-      setRetryApplication("");
+      onPending?.(undefined);
+      setRecoveryReason("");
       onCreated(app);
     } catch (err) {
       if (err instanceof DraftNotSavedError) {
-        setRetryApplication(err.application_id);
-        setError(
-          ui(
-            "The app was created, but its draft was not saved: {0} Correct the details and select Create again to save the draft in the same app.",
-            { 0: errorMessage(err) },
-          ),
-        );
-      } else setError(errorMessage(err));
+        // Kept by the parent so closing and reopening resumes this same app.
+        const reason = errorMessage(err);
+        onPending?.({
+          id: err.application_id,
+          name: retryApplication ? (pending?.name ?? name) : name,
+          description: retryApplication
+            ? (pending?.description ?? description)
+            : description,
+          reason,
+        });
+        setRecoveryReason(reason);
+      } else {
+        setRecoveryReason("");
+        setError(errorMessage(err));
+      }
     } finally {
       setBusy(false);
     }
@@ -289,6 +309,7 @@ export function CreateAppDialog({
             <Input
               value={name}
               maxLength={120}
+              readOnly={!!retryApplication}
               onChange={(event) => {
                 setName(event.target.value);
                 setApproved(false);
@@ -328,6 +349,7 @@ export function CreateAppDialog({
               rows={2}
               maxLength={1000}
               value={description}
+              readOnly={!!retryApplication}
               onChange={(event) => setDescription(event.target.value)}
             />
           </Label>
@@ -530,6 +552,14 @@ export function CreateAppDialog({
             </>
           )}
         </fieldset>
+        {recoveryReason && (
+          <div className="inline-error" role="alert">
+            {ui(
+              "The app was created, but its draft was not confirmed: {0} Correct the details if needed and select Create again to finish this same app. No other app will be created.",
+              { 0: ui(recoveryReason) },
+            )}
+          </div>
+        )}
         {error && (
           <div className="inline-error" role="alert">
             {ui(error)}
@@ -600,6 +630,7 @@ export default function AppCatalogue({
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [createOpen, setCreateOpen] = useState(false);
+  const [pendingDraft, setPendingDraft] = useState<PendingDraftApp>();
   const setNotice = useNotification();
   const generation = useRef(0);
   const onAppsRef = useRef(onApps);
@@ -885,6 +916,8 @@ export default function AppCatalogue({
               app.customer_id === identity.customer.id &&
               (!canonical || appEnvironment(app) === "sandbox"),
           )}
+          pending={pendingDraft}
+          onPending={setPendingDraft}
           onClose={() => setCreateOpen(false)}
           onCreated={(app) => {
             onApps([app, ...(apps || []).filter((item) => item.id !== app.id)]);
