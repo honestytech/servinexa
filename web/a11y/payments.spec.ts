@@ -1312,10 +1312,7 @@ test("retired not-sent history has no Retry and UAT limits distinguish temporary
     panel.getByText(/retained-payment cap does not reset/),
   ).toBeVisible();
   await audit(page, panel);
-  await page
-    .getByRole("button", { name: "Français — Passer l’interface en français" })
-    .first()
-    .click();
+  await chooseLanguage(page, "fr");
   await expect(
     panel.getByText(/le plafond de paiements conservés ne se réinitialise pas/),
   ).toBeVisible();

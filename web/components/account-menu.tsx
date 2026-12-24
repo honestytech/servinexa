@@ -20,6 +20,15 @@ function initials(name: string) {
  * actions. The panel stays mounted while closed so dialogs it opens keep
  * their state.
  */
+// A modal opened from the panel (email sign-in) returns focus to its opener
+// inside the panel, so the panel stays while any modal is open, backdrop
+// clicks included. Non-modal canvas editors do not hold it open.
+function modalOpen() {
+  return !!document.querySelector(
+    '[role="dialog"][aria-modal="true"], [role="alertdialog"]',
+  );
+}
+
 export function AccountMenu({
   workspace,
   role,
@@ -41,13 +50,6 @@ export function AccountMenu({
 
   useEffect(() => {
     if (!open) return;
-    // A modal opened from the panel (email sign-in) returns focus to its
-    // opener inside the panel, so keep the panel while any modal is open,
-    // backdrop clicks included. Non-modal canvas editors do not hold it open.
-    const modalOpen = () =>
-      !!document.querySelector(
-        '[role="dialog"][aria-modal="true"], [role="alertdialog"]',
-      );
     const outside = (event: PointerEvent) => {
       const target = event.target;
       if (!(target instanceof Node) || root.current?.contains(target)) return;
@@ -68,7 +70,22 @@ export function AccountMenu({
   }, [open]);
 
   return (
-    <div className="account-menu" ref={root}>
+    <div
+      className="account-menu"
+      ref={root}
+      onBlur={(event) => {
+        // Tabbing out of the menu closes it so it never covers the control
+        // that now has focus.
+        const next = event.relatedTarget;
+        if (
+          open &&
+          next instanceof Node &&
+          !root.current?.contains(next) &&
+          !modalOpen()
+        )
+          setOpen(false);
+      }}
+    >
       <button
         ref={toggle}
         type="button"

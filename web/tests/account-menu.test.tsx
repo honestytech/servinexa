@@ -30,6 +30,24 @@ function addDialog(modal: boolean) {
 }
 
 describe("account menu dismissal", () => {
+  it("closes when focus leaves the menu, but not into a modal", () => {
+    const toggle = setup();
+    const modal = addDialog(true);
+    const inside = document.createElement("button");
+    modal.append(inside);
+    fireEvent.blur(screen.getByRole("button", { name: "Sign out" }), {
+      relatedTarget: inside,
+    });
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    modal.remove();
+    const outside = document.createElement("button");
+    document.body.append(outside);
+    fireEvent.blur(screen.getByRole("button", { name: "Sign out" }), {
+      relatedTarget: outside,
+    });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    outside.remove();
+  });
   it("stays open behind a modal, backdrop clicks and Escape included", () => {
     const toggle = setup();
     const modal = addDialog(true);
