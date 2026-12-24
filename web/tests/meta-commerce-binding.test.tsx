@@ -449,10 +449,15 @@ describe("local managed commerce proposals", () => {
     expect(catalog).toHaveFocus();
   });
 
-  it.each(["unsaved", "uncertain"] as const)(
-    "keeps the selected connection and %s setup during an onboarding list refresh",
-    async (mode) => {
-      let refreshed = false;
+  it.each([
+    ["unsaved", false],
+    ["uncertain", false],
+    ["unsaved", true],
+    ["uncertain", true],
+  ] as const)(
+    "keeps explicit selections and %s setup across onboarding/history refreshes (initially empty: %s)",
+    async (mode, initiallyEmpty) => {
+      let providerStage = initiallyEmpty ? 0 : 1;
       const provider = {
         id: connection,
         name: "Original merchant",
@@ -466,12 +471,19 @@ describe("local managed commerce proposals", () => {
           if (method === "PUT") throw new Error("response lost");
           if (path.endsWith("/providers"))
             return {
-              items: refreshed
-                ? [
-                    { ...provider, id: "0".repeat(32), name: "New merchant" },
-                    provider,
-                  ]
-                : [provider],
+              items:
+                providerStage === 0
+                  ? []
+                  : providerStage === 2
+                    ? [
+                        {
+                          ...provider,
+                          id: "0".repeat(32),
+                          name: "New merchant",
+                        },
+                        provider,
+                      ]
+                    : [provider],
             };
           return {
             configured: false,
@@ -497,18 +509,27 @@ describe("local managed commerce proposals", () => {
         })),
       } as unknown as ControlClient;
       vi.spyOn(window, "confirm").mockReturnValue(true);
-      render(
+      const versions = [{ id: target.publication_id, version: 1 }];
+      const candidate = (publications = versions) => (
         <NativeWhatsAppCandidate
           client={client}
           appId={application}
-          versions={[{ id: target.publication_id, version: 1 }]}
+          versions={publications}
           publisher
           providerKind="meta_cloud"
           tenant="owned-workspace"
           actor="owned-developer"
           metaOnboarding
-        />,
+        />
       );
+      const { rerender } = render(candidate());
+      if (initiallyEmpty) {
+        await waitFor(() => expect(client.bindings).toHaveBeenCalledOnce());
+        providerStage = 1;
+        fireEvent.click(
+          screen.getByRole("button", { name: "Refresh synthetic connections" }),
+        );
+      }
       const catalog = await screen.findByLabelText("Existing Meta catalog ID");
       fireEvent.change(catalog, { target: { value: "987654" } });
       if (mode === "uncertain") {
@@ -519,7 +540,7 @@ describe("local managed commerce proposals", () => {
           "The saved outcome is unconfirmed. Reload the saved commerce setup before another change.",
         );
       }
-      refreshed = true;
+      providerStage = 2;
       fireEvent.click(
         screen.getByRole("button", { name: "Refresh synthetic connections" }),
       );
@@ -527,6 +548,10 @@ describe("local managed commerce proposals", () => {
       expect(
         screen.getByRole("combobox", { name: "Meta provider connection" }),
       ).toHaveValue(connection);
+      rerender(candidate([{ id: "e".repeat(32), version: 2 }, ...versions]));
+      expect(
+        screen.getByRole("combobox", { name: "WhatsApp published version" }),
+      ).toHaveValue(target.publication_id);
       expect(screen.getByLabelText("Existing Meta catalog ID")).toHaveValue(
         "987654",
       );

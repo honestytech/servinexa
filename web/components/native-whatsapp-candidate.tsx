@@ -164,6 +164,18 @@ export default function NativeWhatsAppCandidate({
     };
   }, [client, appId, meta, canInspectScopedGrants, tenant]);
   useEffect(() => {
+    if (historyAvailable)
+      setVersion((current) => current || versions[0]?.id || "");
+  }, [
+    client,
+    appId,
+    meta,
+    canInspectScopedGrants,
+    tenant,
+    versions,
+    historyAvailable,
+  ]);
+  useEffect(() => {
     if (!connectionRevision) return;
     let active = true;
     void client
@@ -171,14 +183,15 @@ export default function NativeWhatsAppCandidate({
         `/connect/apps/${appId}/providers`,
       )
       .then(({ items }) => {
-        if (active)
-          setConnections(
-            items.filter(
-              (item) =>
-                item.provider === "meta_cloud" &&
-                item.environment === "production",
-            ),
+        if (active) {
+          const available = items.filter(
+            (item) =>
+              item.provider === "meta_cloud" &&
+              item.environment === "production",
           );
+          setConnections(available);
+          setProvider((current) => current || available[0]?.id || "");
+        }
       })
       .catch(() => {
         if (active) setError(true);
@@ -187,8 +200,8 @@ export default function NativeWhatsAppCandidate({
       active = false;
     };
   }, [client, appId, connectionRevision]);
-  const selected = provider || connections[0]?.id || "";
-  const selectedVersion = version || versions[0]?.id || "";
+  const selected = provider;
+  const selectedVersion = version;
   const candidateAvailable =
     historyAvailable && versions.some((item) => item.id === selectedVersion);
   const candidateEditable = publisher && candidateAvailable;
