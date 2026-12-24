@@ -89,6 +89,13 @@ export interface ProductionGrantContext {
   verification_digest: string;
   /** Digest of authoritative country/sector/provider assets + revisions/market policy. */
   eligibility_digest: string;
+  /** Exact current configuration which requires human review, never a standing-rule shortcut. */
+  approval_context?: {
+    eligibility_digest: string;
+    provider_connection_id: string;
+    configuration_revision: number;
+  };
+  operator_approval_required?: boolean;
   verification_expires_at: number;
   channel_eligibility_expires_at?: number;
   tenant_suspended: boolean;
@@ -401,6 +408,12 @@ export class ScopedProductionGrantService {
         return decision;
       }
       const context = await this.context(target, tx, true);
+      if (operation === "approve" && context.approval_context) {
+        if (!input.expected_eligibility_digest)
+          fail(409, "PRODUCTION_ELIGIBILITY_CONFIRMATION_REQUIRED");
+        if (input.expected_eligibility_digest !== context.eligibility_digest)
+          fail(409, "PRODUCTION_ELIGIBILITY_CHANGED");
+      }
       const blockers =
         operation === "revoke" ? [] : this.blockers(context, now,
           operation === "request" && context.customer_owned === true);
@@ -421,7 +434,8 @@ export class ScopedProductionGrantService {
           ? await tx.globalRule(context.market_profile_id, context.market)
           : null;
       if (operation === "request") {
-        if (!context.customer_owned && (!context.capability_free || !context.low_risk))
+        if (context.approval_context || context.operator_approval_required ||
+          (!context.customer_owned && (!context.capability_free || !context.low_risk)))
           blockers.push("EXACT_OPERATOR_APPROVAL_REQUIRED");
         if (
           (!context.customer_owned || globalRule) && (
@@ -702,7 +716,13 @@ export class ScopedProductionGrantService {
         (await tx.suspension(target.tenant_id))?.state === "suspended"
           ? "denied"
           : await this.admission(target, tx, grant);
-      return { grant, admission };
+      let approval_context: ProductionGrantContext["approval_context"];
+      try {
+        approval_context = (await this.context(target, tx)).approval_context;
+      } catch (error) {
+        if (!knownEligibilityFailure(error)) throw error;
+      }
+      return { grant, admission, ...(approval_context ? {approval_context} : {}) };
     });
   }
   /** Recorded audit state only; use inspectGrant for effective admission health. */
@@ -809,7 +829,8 @@ export class ScopedProductionGrantService {
       grant.market_profile_id !== context.market_profile_id ||
       grant.verification_revision !== context.verification_revision ||
       grant.verification_digest !== context.verification_digest ||
-      grant.eligibility_digest !== context.eligibility_digest
+      grant.eligibility_digest !== context.eligibility_digest ||
+      ((context.approval_context || context.operator_approval_required) && grant.authorization !== "operator")
     )
       return "denied";
     if (grant.authorization === "standing_rule" || grant.authorization === "channel_owner") {

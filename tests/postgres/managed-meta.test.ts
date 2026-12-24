@@ -19,6 +19,9 @@ import type { MetaWorkflowRuntime } from "../../apps/api/src/infrastructure/meta
 import { MetaWorkflowWorker } from "../../apps/api/src/infrastructure/meta-workflow-worker.js";
 import { metaWebhookBody, metaWebhookFixture, metaWebhookSignature } from "../fixtures/meta-webhook.js";
 import { createOwnedRetentionCluster, type OwnedRetentionCluster } from "./owned-retention-cluster.js";
+import {
+  ManagedMetaCommerceProposals, provisionManagedMetaCommerceSchema, verifyManagedMetaCommerceSchema,
+} from "../../apps/api/src/infrastructure/managed-meta-commerce.js";
 
 const id = () => randomBytes(16).toString("hex");
 describe("indexed managed Meta registry", () => {
@@ -105,6 +108,38 @@ describe("indexed managed Meta registry", () => {
   }
   const scope = (item: MetaWorkflowConnection) => ({
     tenantId: item.tenant_id, applicationId: item.application_id, connectionId: item.provider_connection_id,
+  });
+  it("independently provisions optional commerce metadata and bounds immutable scoped proposal history", async () => {
+    expect(await verifyManagedMetaCommerceSchema(pool, key)).toBe(false);
+    await expect(provisionManagedMetaCommerceSchema(pool, key, "unapproved")).rejects.toThrow();
+    await provisionManagedMetaCommerceSchema(pool, key, "managed-meta-commerce-additive-v1");
+    await provisionManagedMetaCommerceSchema(pool, key, "managed-meta-commerce-additive-v1");
+    expect(await verifyManagedMetaCommerceSchema(pool, key)).toBe(true);
+    await expect(verifyManagedMetaCommerceSchema(pool, randomBytes(32)))
+      .rejects.toMatchObject({code: "MANAGED_META_COMMERCE_SCHEMA_NOT_APPROVED"});
+    const account = await install(), other = await install(), item = connection(account);
+    const proposals = new ManagedMetaCommerceProposals(config.appSlot, key);
+    await transaction(async client => {
+      for (let revision = 1; revision <= 12; revision++) await proposals.append(client, account, {
+        revision, digest: digest({revision}), configuration: revision === 12 ? null : {catalog_id: "12345", accept_order_requests: true},
+        context: {provider_revision: 1, app_id: config.appId, waba_id: account.wabaId, phone_number_id: account.phoneNumberId,
+          graph_version: "v27.0", binding_id: item.binding_id, publication_id: item.version_id},
+        changed_at: clock(), changed_by: "owned-developer",
+      });
+      expect(await proposals.current(client, account)).toMatchObject({revision: 12, configuration: null});
+      expect(await proposals.history(client, account, {limit: "10", offset: "2", sort: "revision", order: "asc"}))
+        .toMatchObject({total: 12, items: Array.from({length: 10}, (_, index) => ({revision: index + 3}))});
+      expect(await proposals.history(client, other)).toEqual({items: [], total: 0});
+      await expect(proposals.history(client, account, {limit: "1000"})).rejects.toMatchObject({code: "INVALID_PAGINATION"});
+    });
+    await expect(pool.query("DELETE FROM servinexa_managed_meta_commerce_history")).rejects.toThrow();
+    await expect(pool.query("UPDATE servinexa_managed_meta_commerce_metadata SET digest=repeat('a',64)")).rejects.toThrow();
+    await pool.query("ALTER TABLE servinexa_managed_meta_commerce_history DISABLE TRIGGER managed_meta_commerce_history_immutable");
+    try {
+      await expect(verifyManagedMetaCommerceSchema(pool, key)).rejects.toMatchObject({code: "MANAGED_META_COMMERCE_SCHEMA_NOT_APPROVED"});
+    } finally {
+      await pool.query("ALTER TABLE servinexa_managed_meta_commerce_history ENABLE TRIGGER managed_meta_commerce_history_immutable");
+    }
   });
   it("keeps ownership fences and resolves rotated provider revisions without a static customer mapping", async () => {
     const account = await install();

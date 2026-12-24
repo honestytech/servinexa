@@ -467,8 +467,10 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig, e
       metaCommerce: new MetaCommerce(pool, config.metaWorkflow ?? {schema_version:1,connections:[]}, config.executionKey,
         (actor, client) => identity.revalidate(actor, client), clock,
         async (tenant, application, connection, after, validate) => {
-          const item = config.metaWorkflow?.connections.find((item) =>
-            item.tenant_id === tenant && item.application_id === application && item.provider_connection_id === connection);
+          const scope = {tenantId: tenant, applicationId: application, connectionId: connection};
+          const item = await activation?.managed?.connection(scope) ??
+            (!await activation?.managed?.hasBinding(scope) ? config.metaWorkflow?.connections.find((item) =>
+              item.tenant_id === tenant && item.application_id === application && item.provider_connection_id === connection) : undefined);
           if (!item || !metaWorkflow) throw new ControlRejected(403, "META_COMMERCE_DISABLED");
           return metaWorkflow.catalog(item, after, validate);
         }, {run: async ([tenant,application,connection],work,validate) => {
@@ -486,7 +488,8 @@ export function createProductionPlatform(pool: Pool, config: ProductionConfig, e
             candidate.application_id===application && candidate.provider_connection_id===connection);
           if(!item || !metaWorkflow)throw new ControlRejected(403,"META_SETTINGS_DISABLED");
           return metaWorkflow.settingsOperation(item,work,validate);
-        }}),
+        }}, activation?.managed ? {registry: activation.managed,
+          ...(activation.commerceBindings ? {bindings: activation.commerceBindings} : {})} : undefined),
     } : {}),
     ...(activation ? {scopedProduction: activation.grants, productionMarket: activation.markets} : {}),
     ...(activation?.onboarding ? {

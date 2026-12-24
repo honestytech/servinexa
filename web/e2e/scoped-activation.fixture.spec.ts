@@ -8,6 +8,8 @@ import type {
   CommerceCheckoutView,
   MetaCommerceSettingsView,
   MetaStockUpdate,
+  ManagedMetaCommerceBindingChange,
+  ManagedMetaCommerceBindingView,
 } from "@servinexa/contracts";
 
 async function captureSetup(page: Page, viewport: string) {
@@ -1009,6 +1011,128 @@ test("Meta commerce requires confirmed catalog reads and exposes scoped requests
       : '[aria-label="WhatsApp catalog and requests"]',
   );
   expect(renderingErrors).toEqual([]);
+});
+
+test("managed Meta commerce setup saves locally without activation and preserves accessible history", async ({ page }, info) => {
+  const otherPublication = { ...publication, id: "owned-other-publication", version: 2 };
+  const context = {
+    provider_revision: 1, app_id: "123", waba_id: "456",
+    phone_number_id: "789", graph_version: "v27.0",
+  };
+  let view: ManagedMetaCommerceBindingView = {
+    configured: true, can_save: true, context, proposal: null, has_active_binding: true,
+  };
+  let saves = 0;
+  const unexpected: string[] = [];
+  await page.route("https://**", route => route.abort());
+  await page.route("**/backend/admin/api/auth/config", route =>
+    route.fulfill({ json: { configured: false, development: true } }));
+  await page.route(controlApiRoute(), async route => {
+    const url = new URL(route.request().url()), path = controlApiPathname(url.pathname)!;
+    let response: unknown;
+    if (path === "/auth/config") response = { configured: false, development: true };
+    else if (path === "/platform/me") response = {
+      role: "admin", actor_id: "owned-developer", tenant_id: app.tenant_id,
+      native_meta_whatsapp_configured: true,
+    };
+    else if (path === "/platform/onboarding") response = onboarding;
+    else if (path === "/studio/apps") response = pageOf(
+      url.searchParams.get("environment") === "production" ? [app] : [],
+    );
+    else if (path === `/studio/apps/${app.id}`) response = app;
+    else if (path.endsWith("/versions")) response = pageOf([publication, otherPublication]);
+    else if (path.endsWith("/drafts") || path.endsWith("/audit")) response = pageOf([]);
+    else if (path.endsWith("/usage")) response = { configured: false };
+    else if (path.endsWith("/bindings")) response = { items: [{
+      id: "owned-commerce-binding", version_id: publication.id,
+      account_id: "owned-provider", account_mode: "business_owned",
+      execution_mode: "production", channel: "whatsapp",
+      name: "Synthetic commerce workflow",
+    }] };
+    else if (path === "/connect/providers/config") response = {
+      configured: true, can_configure: true,
+      providers: { meta_cloud: ["access_token"], ussd_xmlrpc: [], whatsapp_bsp: [] },
+    };
+    else if (path.endsWith("/providers")) response = { items: [{
+      id: "owned-provider", name: "Synthetic merchant", provider: "meta_cloud",
+      environment: "production", revision: 1, provider_approved: true,
+      provider_reference: "synthetic", expires_at: 4102444800,
+      credential_slots: ["access_token"], assets: {
+        app_id: "123", waba_id: "456", phone_number_id: "789", graph_version: "v27.0",
+      },
+    }] };
+    else if (path.endsWith("/readiness")) response = {
+      revision: 1, configuration_ready: true, missing_credentials: [],
+    };
+    else if (path.endsWith("/commerce")) response = {
+      configured: false, has_requests: false, catalog_id: null,
+      accepts_order_requests: false, binding: view,
+    };
+    else if (path.endsWith("/commerce/binding/history")) response = {
+      items: view.proposal ? [view.proposal] : [], total: view.proposal ? 1 : 0,
+    };
+    else if (path.endsWith("/commerce/binding")) {
+      if (route.request().method() === "PUT") {
+        const input = route.request().postDataJSON() as ManagedMetaCommerceBindingChange;
+        expect(input.expected_revision).toBe(view.proposal?.revision ?? 0);
+        expect(input.context).toEqual({ ...context,
+          binding_id: "owned-commerce-binding", publication_id: publication.id });
+        expect(input.acknowledge_pause).toBe(true);
+        view = { ...view, has_active_binding: false, proposal: {
+          revision: (view.proposal?.revision ?? 0) + 1,
+          context: input.context, configuration: input.configuration,
+          digest: "a".repeat(64), changed_at: 1700000000.25, changed_by: "owned-developer",
+        } };
+        saves++;
+      }
+      response = view;
+    } else {
+      unexpected.push(path);
+      return route.fulfill({ status: 404, json: { error: "FIXTURE_NOT_CONFIGURED" } });
+    }
+    await route.fulfill({ json: response });
+  });
+  await page.goto("/studio?local_auth=manual");
+  await page.getByLabel("Customer-service bearer token").fill("synthetic-browser-token");
+  await page.getByRole("button", { name: "Connect workspace", exact: true }).click();
+  await page.getByRole("combobox", { name: "Environment", exact: true }).selectOption("production");
+  await page.getByRole("button", { name: "Open workspace for Synthetic Meta app", exact: true }).click();
+  if (info.project.name === "mobile")
+    await page.getByRole("button", { name: "Open navigation", exact: true }).click();
+  await page.getByRole("button", { name: "Connections", exact: true }).click();
+  const setup = page.getByRole("region", { name: "Managed WhatsApp commerce setup", exact: true });
+  await expect(setup).toBeVisible();
+  await setup.getByLabel("Existing Meta catalog ID", { exact: true }).fill("123456789");
+  await setup.getByRole("combobox", { name: "Collect submitted-cart requests", exact: true }).selectOption("true");
+  expect(saves).toBe(0);
+  page.once("dialog", dialog => dialog.dismiss());
+  await page.getByRole("combobox", { name: "WhatsApp published version", exact: true }).selectOption(otherPublication.id);
+  await expect(page.getByRole("combobox", { name: "WhatsApp published version", exact: true })).toHaveValue(publication.id);
+  await expect(setup.getByLabel("Existing Meta catalog ID", { exact: true })).toHaveValue("123456789");
+  if (info.project.name === "mobile")
+    await page.getByRole("button", { name: "Open navigation", exact: true }).click();
+  page.once("dialog", dialog => dialog.dismiss());
+  await page.getByRole("button", { name: "Overview", exact: true }).click();
+  if (info.project.name === "mobile")
+    await page.getByRole("button", { name: "Close navigation", exact: true }).click();
+  await expect(setup).toBeVisible();
+  await expect(setup.getByLabel("Existing Meta catalog ID", { exact: true })).toHaveValue("123456789");
+  page.once("dialog", dialog => dialog.dismiss());
+  await setup.getByRole("button", { name: "Save commerce setup", exact: true }).click();
+  expect(saves).toBe(0);
+  page.once("dialog", dialog => dialog.accept());
+  await setup.getByRole("button", { name: "Save commerce setup", exact: true }).click();
+  await expect.poll(() => saves).toBe(1);
+  await expect(setup.getByText("Saved setup only. Separate Operator approval is required.", { exact: true })).toBeVisible();
+  await setup.locator("summary").filter({ hasText: /^Commerce setup history$/ }).click();
+  await expect(setup.getByRole("table", { name: "Commerce setup history", exact: true })).toBeVisible();
+  expect(saves).toBe(1);
+  expect(unexpected.filter(path => /activate|approve|subscribe|catalog|settings|checkout|availability/.test(path))).toEqual([]);
+  await audit(page, '[aria-label="Managed WhatsApp commerce setup"]');
+  await page.getByRole("button", { name: "Français — Passer l’interface en français" }).click();
+  await expect(page.getByRole("region", { name: "Configuration du commerce WhatsApp géré", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Retirer la configuration commerciale", exact: true })).toBeVisible();
+  await audit(page, '[aria-label="Configuration du commerce WhatsApp géré"]');
 });
 
 test("Operator keeps global rules, qualification, publication grants and suspension separate", async ({

@@ -625,9 +625,9 @@ describe("independent publication decisions", () => {
       "/workspaces/owned-workspace/apps/owned-app/production-grants/bindings/other-binding/publications/other-publication/revoke",
       expect.objectContaining({ expected_revision: 9 }),
     ]);
-    expect(request.mock.calls[1][0]).toContain(
+    expect(request.mock.calls.some(([path]) => path.includes(
       "after_binding=owned-binding&after_publication=owned-publication",
-    );
+    ))).toBe(true);
     expect(first.getByLabelText("Reason")).toHaveValue(
       "Preserved unrelated review",
     );

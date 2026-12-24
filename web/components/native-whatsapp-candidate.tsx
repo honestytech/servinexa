@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   ScopedProductionClient,
   type ControlClient,
@@ -30,6 +30,8 @@ export default function NativeWhatsAppCandidate({
   scopedProduction = false,
   metaOnboarding = false,
   historyAvailable = true,
+  onDirtyChange,
+  onActivityChange,
 }: {
   client: ControlClient;
   appId: string;
@@ -41,6 +43,8 @@ export default function NativeWhatsAppCandidate({
   scopedProduction?: boolean;
   metaOnboarding?: boolean;
   historyAvailable?: boolean;
+  onDirtyChange?: (dirty: boolean) => void;
+  onActivityChange?: (pending: boolean) => void;
 }) {
   const { t } = useLocale();
   const meta = providerKind === "meta_cloud";
@@ -52,6 +56,22 @@ export default function NativeWhatsAppCandidate({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
   const [connectionRevision, setConnectionRevision] = useState(0);
+  const [commerceRevision, setCommerceRevision] = useState(0);
+  const [commerceDirty, setCommerceDirty] = useState(false);
+  const [commerceActivity, setCommerceActivity] = useState(false);
+  const commerceDirtyChanged = useCallback((value: boolean) => {
+    setCommerceDirty(value);
+    onDirtyChange?.(value);
+  }, [onDirtyChange]);
+  const commerceActivityChanged = useCallback((value: boolean) => {
+    setCommerceActivity(value);
+    onActivityChange?.(value);
+  }, [onActivityChange]);
+  function canChangeSelection() {
+    return !commerceActivity && (!commerceDirty || window.confirm(
+      t("Discard unsaved commerce setup edits before changing the connection or workflow?"),
+    ));
+  }
   const [selections, setSelections] = useState<
     ProductionMenuSelection[] | null
   >(null);
@@ -225,8 +245,9 @@ export default function NativeWhatsAppCandidate({
               id={"native-whatsapp-provider-" + appId}
               aria-describedby={"native-whatsapp-provider-help-" + appId}
               value={selected}
-              disabled={busy || (!publisher && !meta)}
+              disabled={busy || commerceActivity || (!publisher && !meta)}
               onChange={(event) => {
+                if (!canChangeSelection()) return;
                 setProvider(event.target.value);
                 setVersion(
                   selections?.find(
@@ -266,8 +287,10 @@ export default function NativeWhatsAppCandidate({
               id={"native-whatsapp-version-" + appId}
               aria-describedby={"native-whatsapp-version-help-" + appId}
               value={selectedVersion}
-              disabled={busy || (!publisher && !canInspectScopedGrants)}
-              onChange={(event) => setVersion(event.target.value)}
+              disabled={busy || commerceActivity || (!publisher && !canInspectScopedGrants)}
+              onChange={(event) => {
+                if (canChangeSelection()) setVersion(event.target.value);
+              }}
             >
               {!versions.length && (
                 <option value="">{t("Publish a version first")}</option>
@@ -340,11 +363,18 @@ export default function NativeWhatsAppCandidate({
           application={appId}
           connection={selected}
           editable={publisher}
+          binding={existing?.version_id ? {
+            binding_id: existing.id,
+            publication_id: existing.version_id,
+          } : undefined}
+          onBindingSaved={() => setCommerceRevision(value => value + 1)}
+          onDirtyChange={commerceDirtyChanged}
+          onActivityChange={commerceActivityChanged}
         />
       )}
       {meta && scopedProduction && tenant && existing?.version_id && (
         <ScopedProductionGrants
-          key={`${tenant}.${appId}.${existing.id}`}
+          key={`${tenant}.${appId}.${existing.id}.${commerceRevision}`}
           api={client}
           tenant={tenant}
           app={appId}

@@ -32,5 +32,6 @@ export type {
   PrivacyLedgerExport,
 } from "./privacy.js";
 export * from "./meta-commerce.js";
+export * from "./managed-meta-commerce.js";
 export * from "./commerce-checkout.js";
 export * from "./payments.js";

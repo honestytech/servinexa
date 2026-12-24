@@ -13,6 +13,7 @@ import TechnicalDetails from "./technical-details";
 import CommerceCheckout from "./commerce-checkout";
 import MetaCommerceSettingsPanel from "./meta-commerce-settings";
 import MetaCommerceSettingsHistory from "./meta-commerce-settings-history";
+import MetaCommerceBinding from "./meta-commerce-binding";
 import {
   MetaAvailability,
   newestMetaStockUpdate,
@@ -24,11 +25,19 @@ export default function MetaCommerce({
   application,
   connection,
   editable,
+  binding,
+  onBindingSaved,
+  onDirtyChange,
+  onActivityChange,
 }: {
   client: ControlClient;
   application: string;
   connection: string;
   editable: boolean;
+  binding?: { binding_id: string; publication_id: string };
+  onBindingSaved?: () => void;
+  onDirtyChange?: (dirty: boolean) => void;
+  onActivityChange?: (pending: boolean) => void;
 }) {
   const { t, date, number } = useLocale();
   const [status, setStatus] = useState<MetaCommerceStatus>();
@@ -151,11 +160,26 @@ export default function MetaCommerce({
     !status.settings &&
     !status.settings_history?.total &&
     !status.settings_observations?.total
+    && !status.binding?.configured && !status.binding?.proposal
   )
     return null;
   return (
     <section aria-label={t("WhatsApp catalog and requests")}>
       <h3>{t("WhatsApp catalog and requests")}</h3>
+      {status.binding && <MetaCommerceBinding
+        api={client}
+        application={application}
+        connection={connection}
+        initial={status.binding}
+        target={binding}
+        editable={editable}
+        onDirtyChange={onDirtyChange}
+        onActivityChange={onActivityChange}
+        onSaved={() => {
+          setStatusAttempt(value => value + 1);
+          onBindingSaved?.();
+        }}
+      />}
       <p>
         {t(
           "Submitted carts are requests only. Prices, stock, order acceptance and payment must be verified by the seller.",

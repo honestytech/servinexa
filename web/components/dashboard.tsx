@@ -210,6 +210,8 @@ export default function Dashboard({
   const [canvasEpoch, setCanvasEpoch] = useState(0);
   const [apiRequestDirty, setApiRequestDirty] = useState(false);
   const [apiActivity, setApiActivity] = useState(false);
+  const [commerceSetupDirty, setCommerceSetupDirty] = useState(false);
+  const [commerceSetupActivity, setCommerceSetupActivity] = useState(false);
   const [apps, setApps] = useState<Application[] | null>(null);
   const [application, setApplication] = useState<Application | null>(null);
   useEffect(() => {
@@ -349,6 +351,8 @@ export default function Dashboard({
     settingsDirty ||
     apiActivity ||
     paymentActivity ||
+    commerceSetupDirty ||
+    commerceSetupActivity ||
     !!proposal ||
     !!instruction ||
     !!question;
@@ -450,6 +454,10 @@ export default function Dashboard({
     return () => window.removeEventListener("beforeunload", warn);
   }, [unsavedWorkspace]);
   function goPage(next: WorkspacePage) {
+    if (commerceSetupActivity) return;
+    if (next !== page && commerceSetupDirty && !window.confirm(
+      ui("Discard unsaved commerce setup edits before leaving this screen?"),
+    )) return;
     if (
       (hasJsonErrors || settingsDirty) &&
       !window.confirm(
@@ -494,6 +502,8 @@ export default function Dashboard({
     setPaymentActivity(false);
     setApiRequestDirty(false);
     setApiActivity(false);
+    setCommerceSetupDirty(false);
+    setCommerceSetupActivity(false);
     setDraftId("");
     setDraftTitle("");
     setPublishOpen(false);
@@ -507,7 +517,7 @@ export default function Dashboard({
     setNotice("");
   }
   function confirmWorkspaceExit() {
-    if (apiActivity) return false;
+    if (apiActivity || commerceSetupActivity) return false;
     return (
       !unsavedWorkspace ||
       window.confirm(
@@ -2747,6 +2757,8 @@ export default function Dashboard({
                             versions={controlVersions}
                             historyAvailable={!controlHistoryLoading && !controlHistoryError}
                             publisher={publishable}
+                            onDirtyChange={setCommerceSetupDirty}
+                            onActivityChange={setCommerceSetupActivity}
                             tenant={identity.customer.id}
                             actor={identity.actor_id}
                             scopedProduction={

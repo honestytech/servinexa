@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ScopedProductionClient,
   controlMessage,
@@ -22,6 +22,7 @@ import {
   Textarea,
 } from "./ui";
 import TechnicalDetails from "./technical-details";
+import OperatorCommerceReview from "./operator-commerce-review";
 import styles from "./scoped-production.module.css";
 
 const activationFeedbackCodes = new Set([
@@ -32,6 +33,8 @@ const activationFeedbackCodes = new Set([
   "PRIVACY_POLICY_LIMIT_EXCEEDED",
   "STANDING_RULE_REQUIRED",
   "EXACT_OPERATOR_APPROVAL_REQUIRED",
+  "PRODUCTION_ELIGIBILITY_CONFIRMATION_REQUIRED",
+  "PRODUCTION_ELIGIBILITY_CHANGED",
   "WORKSPACE_RULE_RESTRICTED",
 ]);
 
@@ -71,6 +74,14 @@ export function GrantAction({
   const [uncertain, setUncertain] = useState(false);
   const [result, setResult] = useState("");
   const [failure, setFailure] = useState("");
+  const reviewScope = useMemo(() => ({}), [
+    api, target.tenant_id, target.application_id, target.binding_id, target.publication_id,
+  ]);
+  const [review, setReview] = useState<{ scope: object; eligibilityDigest?: string }>();
+  const reviewed = useCallback((proof?: { eligibilityDigest?: string }) => {
+    setReview(proof ? { scope: reviewScope, ...proof } : undefined);
+  }, [reviewScope]);
+  const reviewReady = review?.scope === reviewScope;
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
@@ -80,6 +91,7 @@ export function GrantAction({
   }, []);
   async function change(operation: "request" | "approve" | "revoke") {
     if (busy || uncertain || disabled) return;
+    if (operation === "approve" && !reviewReady) return;
     if (
       !window.confirm(
         t(
@@ -104,6 +116,9 @@ export function GrantAction({
             ? grant!.expires_at
             : new Date(expiry).getTime() / 1000,
         reason: reason.trim(),
+        ...(operation === "approve" && review?.eligibilityDigest
+          ? { expected_eligibility_digest: review.eligibilityDigest }
+          : {}),
       });
       if (!alive.current) return;
       setResult(
@@ -226,6 +241,11 @@ export function GrantAction({
         label={t("Publication ID")}
         name={name}
       />
+      {operator && <OperatorCommerceReview
+        api={api}
+        target={target}
+        onReviewed={reviewed}
+      />}
       {!disabled && (
         <form
           onSubmit={(event) => {
@@ -258,7 +278,7 @@ export function GrantAction({
                 onChange={(event) => setReason(event.target.value)}
               />
             </Label>
-            <Button type="submit">{t(label, { 0: name })}</Button>
+            <Button type="submit" disabled={operator && !reviewReady}>{t(label, { 0: name })}</Button>
             {operator && grant && (
               <Button
                 type="button"
