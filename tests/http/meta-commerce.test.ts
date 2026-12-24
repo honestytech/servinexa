@@ -62,8 +62,12 @@ it("keeps commerce routes behind trusted authentication and validates scope, cur
   const settings = vi.fn(async () => ({ revision: 1 }));
   const settingsHistory = vi.fn(async () => ({ items: [], total: 0 }));
   const settingsObservations = vi.fn(async () => ({ items: [], total: 0 }));
+  const binding = vi.fn(async () => ({configured: true, can_save: true, proposal: null, has_active_binding: false}));
+  const saveBinding = vi.fn(async () => ({configured: true, can_save: true, proposal: {revision: 1}, has_active_binding: false}));
+  const bindingHistory = vi.fn(async () => ({items: [], total: 0}));
   const app = createApp(control, {
-    metaCommerce: { status, requests, catalog, checkout, availability,sellerStockCheck, settings, settingsHistory, settingsObservations } as unknown as MetaCommerce,
+    metaCommerce: { status, requests, catalog, checkout, availability,sellerStockCheck, settings, settingsHistory, settingsObservations,
+      binding, saveBinding, bindingHistory } as unknown as MetaCommerce,
   });
   const application = "a".repeat(32),
     connection = "b".repeat(32);
@@ -74,6 +78,19 @@ it("keeps commerce routes behind trusted authentication and validates scope, cur
     expect(status).not.toHaveBeenCalled();
     expect((await app.inject({ url, headers })).statusCode).toBe(200);
     expect(status).toHaveBeenCalledWith(identity, application, connection);
+    expect((await app.inject({url: url + "/binding", headers})).statusCode).toBe(200);
+    expect(binding).toHaveBeenCalledWith(identity, application, connection);
+    const bindingChange = {expected_revision: 0, acknowledge_pause: true, configuration: null, context: {}};
+    expect((await app.inject({method: "PUT", url: url + "/binding", headers, payload: bindingChange})).statusCode).toBe(200);
+    expect(saveBinding).toHaveBeenCalledWith(identity, application, connection, bindingChange);
+    expect((await app.inject({url: url + "/binding/history?limit=10&offset=0&sort=revision&order=asc", headers})).statusCode).toBe(200);
+    expect(bindingHistory).toHaveBeenCalledWith(identity, application, connection, {limit: "10", offset: "0", sort: "revision", order: "asc"});
+    const operatorBinding = `/control/api/operator/workspaces/owned/apps/${application}/providers/${connection}/commerce/binding`;
+    expect((await app.inject({url: operatorBinding, headers})).statusCode).toBe(200);
+    expect(binding).toHaveBeenCalledWith(identity, application, connection, "owned", true);
+    expect((await app.inject({url: operatorBinding + "/history?limit=10", headers})).statusCode).toBe(200);
+    expect(bindingHistory).toHaveBeenCalledWith(identity, application, connection, {limit: "10"}, "owned", true);
+    expect((await app.inject({method: "PUT", url: operatorBinding, headers, payload: bindingChange})).statusCode).toBe(404);
     expect(
       (await app.inject({ url: url + "/requests?unexpected=true", headers }))
         .statusCode,

@@ -23,6 +23,30 @@ export function registerMetaCommerce(
     const { appId, id } = request.params as { appId: string; id: string };
     return service.status(actor(request), appId, id);
   });
+  app.get(root + "/binding", {schema: {params}}, request => {
+    const {appId, id} = request.params as {appId: string; id: string};
+    return service.binding(actor(request), appId, id);
+  });
+  app.put(root + "/binding", {bodyLimit: 8192, schema: {params}}, request => {
+    const {appId, id} = request.params as {appId: string; id: string};
+    return service.saveBinding(actor(request), appId, id, request.body);
+  });
+  app.get(root + "/binding/history", {schema: {params}}, request => {
+    const {appId, id} = request.params as {appId: string; id: string};
+    return service.bindingHistory(actor(request), appId, id, request.query as Record<string, unknown>);
+  });
+  const operatorRoot = "/control/api/operator/workspaces/:tenantId/apps/:appId/providers/:id/commerce/binding";
+  const operatorParams = {...params, required: [...params.required, "tenantId"], properties: {
+    ...params.properties, tenantId: {type: "string", pattern: "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"},
+  }};
+  app.get(operatorRoot, {schema: {params: operatorParams}}, request => {
+    const {tenantId, appId, id} = request.params as {tenantId: string; appId: string; id: string};
+    return service.binding(actor(request), appId, id, tenantId, true);
+  });
+  app.get(operatorRoot + "/history", {schema: {params: operatorParams}}, request => {
+    const {tenantId, appId, id} = request.params as {tenantId: string; appId: string; id: string};
+    return service.bindingHistory(actor(request), appId, id, request.query as Record<string, unknown>, tenantId, true);
+  });
   app.get(root + "/settings/history", { schema: { params } }, request => {
     const { appId, id } = request.params as { appId: string; id: string };
     return service.settingsHistory(actor(request), appId, id, request.query as Record<string, unknown>);

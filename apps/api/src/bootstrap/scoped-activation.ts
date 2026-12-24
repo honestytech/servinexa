@@ -15,6 +15,7 @@ import { scopedProductionAdmission } from "../infrastructure/scoped-production-a
 import { PostgresMetaOnboardingRepository, metaOnboardingCryptography } from "../infrastructure/meta-onboarding.js";
 import { PostgresMetaOnboardingWriter } from "../infrastructure/meta-onboarding-writer.js";
 import { MetaOnboardingGraphClient } from "../infrastructure/meta-onboarding-graph.js";
+import { ManagedMetaCommerceBindings, ManagedMetaCommerceProposals } from "../infrastructure/managed-meta-commerce.js";
 import type { PostgresMetaNumberTransfers } from "../infrastructure/meta-number-transfer.js";
 
 export function createScopedActivation(options: {
@@ -33,12 +34,21 @@ export function createScopedActivation(options: {
     config.metaWebhookIngress?.accounts,
     options.numberTransfers,
   ) : undefined;
+  const commerceProposals = managed ? new ManagedMetaCommerceProposals(config.managedMeta!.app_slot, config.executionKey) : undefined;
+  const commerceBindings = managed && commerceProposals ? new ManagedMetaCommerceBindings({
+    pool, proposals: commerceProposals, registry: managed, appId: config.managedMeta!.app_id,
+    graphVersion: config.managedMeta!.graph_version, appSlot: config.managedMeta!.app_slot,
+    clock, revalidate,
+    staticConnection: scope => !!config.metaWorkflow?.connections.some(item => item.tenant_id === scope.tenantId &&
+      item.application_id === scope.applicationId && item.provider_connection_id === scope.connectionId),
+  }) : undefined;
   const authority = new PostgresProductionGrantAuthority({
     pool, catalog, staticConnections: config.metaWorkflow?.connections ?? [], clock, revalidate,
     ...(options.numberTransfers ? {numberTransfers: options.numberTransfers} : {}),
     ...(config.metaWorkflow ? {staticAppSlot: config.metaWebhookIngress!.appSlot} : {}),
     ...(config.nativeUssd ? {nativeUssd: config.nativeUssd} : {}),
-    ...(managed ? {managed: {configuration: config.managedMeta!, registry: managed}} : {}),
+    ...(managed ? {managed: {configuration: config.managedMeta!, registry: managed,
+      ...(commerceProposals ? {commerce: commerceProposals} : {})}} : {}),
   });
   const grants = new ScopedProductionGrantService(
     new PostgresScopedProductionGrantRepository(pool), authority, clock,
@@ -79,7 +89,8 @@ export function createScopedActivation(options: {
     new MetaOnboardingGraphClient(config.metaOnboarding), metaOnboardingCryptography, clock,
   ) : undefined;
   return {
-    grants, markets, managed, onboarding,
+    grants, markets, managed, onboarding, commerceBindings,
+    qualifyCommerce: async () => { await commerceProposals?.available(pool); },
     admission: scopedProductionAdmission(grants, options.legacy, (actor, client) => revalidate(actor, client), managed,
       config.metaWorkflow ? {appSlot: config.metaWebhookIngress!.appSlot, connections: config.metaWorkflow.connections, catalog} : undefined),
   };

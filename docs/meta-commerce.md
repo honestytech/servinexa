@@ -3,8 +3,9 @@
 This opt-in source implementation extends the approved **static Meta workflow**
 path. It does not activate a deployment, subscribe a Meta account or grant
 production access. Direct Meta Cloud API is used; Twilio is not required.
-Managed capability-free onboarding remains unchanged and does not automatically
-enable commerce.
+Managed connections can separately save a local commerce proposal for review as
+described below. Connecting an account, saving a proposal or publishing a workflow never
+automatically enables commerce.
 
 ## What is supported
 
@@ -13,7 +14,7 @@ enable commerce.
   validation and history-based Return remain intact. Confirmation and phone
   verification prompts remain ordinary text.
 - Explicit, confirmed read-only inspection of the authorized catalog in Studio
-  **Applications & Actions > Production WhatsApp · Meta**, after selecting a saved
+  **Connections > Channels > Production WhatsApp · Meta**, after selecting a saved
   Production Meta connection. Opening, editing or saving the panel never calls
   Meta. Each catalog page requires the Developer account and confirmation.
 - Encrypted, tenant/app/connection-scoped submitted-cart receipts with bounded
@@ -66,6 +67,77 @@ at most three attempts. Terminal authorization failures do not retry; uncertain
 message sends remain fenced and never automatically redispatch.
 
 ## Protected configuration
+
+### Managed tenant commerce proposals
+
+The managed-connection slice supports an existing catalog association and
+submitted-cart request collection. In a Production app, open **Connections >
+Channels > Production WhatsApp · Meta**, select the existing provider connection
+and save a candidate for an immutable published workflow. When the optional
+managed-commerce schema and protected managed routing are configured, **Managed
+WhatsApp commerce setup** lets the workspace Developer save the catalog
+association and whether submitted-cart requests may be collected.
+
+This is the intermediate configuration surface, not the final guided Meta
+onboarding or a supplied commerce starter workflow. It does not discover or
+verify catalog ownership. A catalog ID entered here is a proposed association,
+not proof that Meta permits its use.
+
+Each explicit save captures the current provider revision, Meta assets, candidate
+binding and publication. It requires the current proposal revision and explicit
+acknowledgement that existing routing for this connection will pause. Saving
+performs no Meta call, sends no message and never publishes or activates a
+workflow. Removing configuration records a new tombstone; it does not delete
+history or revive a static fallback. Unknown work remains fenced.
+
+The existing managed binding remains the only approved runtime snapshot.
+Proposal and history records are scoped to the app slot, tenant, app and
+connection; they are not a second runtime registry. Approval must use the exact
+eligibility digest the Operator reviewed, including the saved proposal and
+immutable workflow. A later proposal requires a new review. Commerce is excluded
+from channel-owner and standing-rule activation shortcuts.
+
+The optional additive managed-commerce schema uses the existing deployment and
+original execution key. With the approved production environment loaded, its
+explicit provision command is:
+
+```sh
+SERVINEXA_MANAGED_META_COMMERCE_SCHEMA_APPROVED="$DEPLOY_ID" \
+pnpm --filter @servinexa/api migrate:managed-meta-commerce
+```
+
+Build first. The managed registry must already be provisioned; managed routing,
+scoped activation, matching Workflow/ingress configuration and market policy
+must be approved separately. This command is not deployment authorization and
+does not enable Meta calls. Absence of the optional schema leaves this feature
+disabled without breaking existing routes.
+
+Collecting submitted carts additionally requires the separately approved receipt
+schema, including on managed-only installations:
+
+```sh
+SERVINEXA_META_WORKFLOW_SCHEMA_APPROVED="$DEPLOY_ID" \
+pnpm --filter @servinexa/api migrate:meta-workflow
+```
+
+Restart serving processes after provisioning. Cart-enabled activation fails
+closed before changing the approved runtime snapshot if receipt metadata or
+storage is missing. Catalog-only proposals do not enable cart collection and do
+not require that receipt schema.
+
+The Developer can inspect retained proposal history without calling Meta.
+Operators inspect the same full values through the tenant-scoped review surface.
+Read-only inspection does not grant save, activation or provider authority.
+Unsaved edits survive language changes; leaving or changing the selected
+workflow requires confirmation. A lost save response requires an explicit local
+reload before another change.
+
+This first managed slice uses empty message presentations. It does not enable
+native product presentations, managed checkout, stock updates or shopping-settings
+reads/writes; those need their own capability and release qualification.
+The static settings controls below still require their separately configured
+commerce connection and optional settings schemas. Deploying source alone does
+not make either managed setup or shopping-settings controls available.
 
 ### Phone cart and catalog visibility settings
 

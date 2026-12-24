@@ -321,6 +321,15 @@ export class PostgresManagedMetaRegistry implements ManagedMetaRegistry<PoolClie
     });
   }
 
+  async revokeConnection(client: PoolClient, scope: ManagedMetaScope) {
+    await client.query(
+      `UPDATE servinexa_managed_meta_bindings SET state='revoked',revision=revision+1,changed_at=$5
+       WHERE app_slot=$1 AND tenant_id=$2 AND application_id=$3 AND connection_id=$4`,
+      [...this.scope(scope), this.clock()],
+    );
+    await this.invalidate(client, scope);
+  }
+
   async invalidateWorkspace(client: PoolClient, tenant: string) {
     await client.query(
       `SELECT connection_id FROM servinexa_managed_meta_bindings

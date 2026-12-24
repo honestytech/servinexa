@@ -11,6 +11,7 @@ import type {
   MetaCommerceSettingsContext,
   MetaCommerceSettingsHistoryPage,
   MetaCommerceSettingsObservationHistoryPage,
+  ManagedMetaCommerceBindingView,
 } from "@servinexa/contracts";
 import { applicationEnvironment, canonicalJson } from "@servinexa/contracts";
 import { ControlRejected, requireRole } from "../application/control-policy.js";
@@ -25,6 +26,8 @@ import {
 } from "./commerce-checkouts.js";
 import { MetaStock, type MetaStockAuthority } from "./meta-stock.js";
 import type { ProductionAuthorityRecord } from "../application/production.js";
+import type { ManagedMetaRegistry } from "../application/managed-meta.js";
+import type { ManagedMetaCommerceBindings } from "./managed-meta-commerce.js";
 
 export class MetaCommerce {
   private readonly protection: MetaProtection;
@@ -51,6 +54,10 @@ export class MetaCommerce {
     private readonly checkoutAuthority?: CommerceCheckoutAuthority,
     private readonly stockAuthority?: MetaStockAuthority,
     private readonly settingsAuthority?: MetaCommerceSettingsAuthority,
+    private readonly managed?: {
+      registry: ManagedMetaRegistry<PoolClient, MetaWorkflowConnection>;
+      bindings?: ManagedMetaCommerceBindings;
+    },
   ) {
     this.protection = new MetaProtection(key);
     this.configuration = structuredClone(configuration);
@@ -79,6 +86,8 @@ export class MetaCommerce {
       await client.query(
         "SET LOCAL lock_timeout='3s'; SET LOCAL statement_timeout='5s'",
       );
+      await client.query("SELECT pg_advisory_xact_lock_shared(hashtextextended($1,770622))",
+        [`scoped.production:${tenant}`]);
       await this.validateScope(actor, client, application, connection);
       const result = await work(client, tenant);
       await client.query("COMMIT");
@@ -89,6 +98,33 @@ export class MetaCommerce {
     } finally {
       client.release();
     }
+  }
+  private async effective(tenant: string, application: string, connection: string, client?: PoolClient) {
+    const scope = {tenantId: tenant, applicationId: application, connectionId: connection};
+    return await this.managed?.registry.connection(scope, client) ??
+      (!await this.managed?.registry.hasBinding?.(scope, client)
+        ? this.configuration.connections.find(item => item.tenant_id === tenant &&
+          item.application_id === application && item.provider_connection_id === connection) : undefined);
+  }
+  binding(actor: ControlIdentity, application: string, connection: string, tenant = actor.tenant_id,
+    operator = false): Promise<ManagedMetaCommerceBindingView> {
+    if (this.managed?.bindings)
+      return this.managed.bindings.view(actor, {tenantId: tenant ?? "", applicationId: application, connectionId: connection}, operator);
+    if (operator) throw new ControlRejected(503, "MANAGED_META_COMMERCE_DISABLED");
+    return this.scoped(actor, application, connection, async () => ({
+      configured: false, can_save: false, proposal: null, has_active_binding: false,
+    }));
+  }
+  saveBinding(actor: ControlIdentity, application: string, connection: string, value: unknown) {
+    if (!this.managed?.bindings) throw new ControlRejected(503, "MANAGED_META_COMMERCE_DISABLED");
+    return this.managed.bindings.save(actor, {
+      tenantId: requireRole(actor, true, true), applicationId: application, connectionId: connection,
+    }, value);
+  }
+  bindingHistory(actor: ControlIdentity, application: string, connection: string, query: Record<string, unknown> = {},
+    tenant = actor.tenant_id, operator = false) {
+    if (!this.managed?.bindings) throw new ControlRejected(503, "MANAGED_META_COMMERCE_DISABLED");
+    return this.managed.bindings.history(actor, {tenantId: tenant ?? "", applicationId: application, connectionId: connection}, query, operator);
   }
   private async validateScope(
     actor: ControlIdentity,
@@ -152,7 +188,7 @@ export class MetaCommerce {
       [tenant, application, connection, configured.phone_number_id])).rows.length)
       throw new ControlRejected(403, "PROVIDER_RUNTIME_SCOPE_DENIED");
   }
-  status(
+  async status(
     actor: ControlIdentity,
     application: string,
     connection: string,
@@ -162,12 +198,12 @@ export class MetaCommerce {
       application,
       connection,
       async (_client, tenant) => {
-        const configured = this.configuration.connections.find(
-          (item) =>
-            item.tenant_id === tenant &&
-            item.application_id === application &&
-            item.provider_connection_id === connection,
-        );
+        const scope = {tenantId: tenant, applicationId: application, connectionId: connection};
+        const managedBinding = !!await this.managed?.registry.hasBinding?.(scope, _client);
+        const binding: ManagedMetaCommerceBindingView = this.managed?.bindings
+          ? await this.managed.bindings.viewInTransaction(_client, actor, scope)
+          : {configured: false, can_save: false, proposal: null, has_active_binding: false};
+        const configured = await this.effective(tenant, application, connection, _client);
         const commerce = configured?.commerce;
         const settingsInstalled = !!(await _client.query(
           "SELECT to_regclass('servinexa_meta_settings_metadata') marker",
@@ -204,6 +240,7 @@ export class MetaCommerce {
             )
           ).rowCount !== 0;
         return {
+          binding,
           configured: !!commerce,
           has_requests: !!hasRequests,
           catalog_id: commerce?.catalog_id ?? null,
@@ -211,7 +248,7 @@ export class MetaCommerce {
           checkout_configured: !!commerce?.checkout && !!this.checkoutAuthority,
           availability_configured:
             !!commerce?.manage_availability && !!this.stockAuthority,
-          settings_configured: !!commerce && !!this.settingsAuthority && !!commandsInstalled,
+          settings_configured: !!commerce && !managedBinding && !!this.settingsAuthority && !!commandsInstalled,
           settings_write_configured: !!commerce?.manage_settings && !!this.settingsAuthority && !!commandsInstalled,
           ...(settings ? { settings } : {}),
           ...(context ? { settings_context: context } : {}),
@@ -230,8 +267,7 @@ export class MetaCommerce {
   ) {
     const tenant = requireRole(actor, true, true);
     settingsConfirmation(input, !read);
-    const configured = this.configuration.connections.find(item => item.tenant_id === tenant &&
-      item.application_id === application && item.provider_connection_id === connection);
+    const configured = await this.effective(tenant, application, connection);
     await this.scoped(actor, application, connection, async client => {
       const installed = (await client.query(`SELECT to_regclass('servinexa_meta_settings_metadata') marker,
         to_regclass('servinexa_meta_settings_commands_metadata') commands`)).rows[0];
@@ -241,7 +277,8 @@ export class MetaCommerce {
       await verifyMetaSettingsCommandsSchema(client);
       if (configured) await this.stockReservation(actor, client, configured);
     });
-    if (!this.settingsAuthority || !configured?.commerce || (!read && !configured.commerce.manage_settings))
+    if (!this.settingsAuthority || !configured?.commerce || (!read && !configured.commerce.manage_settings) ||
+      await this.managed?.registry.hasBinding?.({tenantId: tenant, applicationId: application, connectionId: connection}))
       throw new ControlRejected(503, "META_SETTINGS_DISABLED");
     return this.settingsAuthority.run([tenant, application, connection], (phone, port) => {
       if (phone !== configured.phone_number_id) throw new ControlRejected(403, "PROVIDER_RUNTIME_SCOPE_DENIED");
@@ -289,10 +326,7 @@ export class MetaCommerce {
     const after = (input as { after?: string }).after;
     const tenant = requireRole(actor, true, true);
     await this.scoped(actor, application, connection, async () => {});
-    const configured = this.configuration.connections.find(
-      (item) => item.tenant_id === tenant && item.application_id === application &&
-        item.provider_connection_id === connection,
-    );
+    const configured = await this.effective(tenant, application, connection);
     if (!this.inspect || !configured?.commerce)
       throw new ControlRejected(503, "META_COMMERCE_DISABLED");
     const page = await this.inspect(
@@ -429,10 +463,7 @@ export class MetaCommerce {
   ): Promise<CommerceCheckoutView> {
     const tenant = requireRole(actor, true, true);
     await this.scoped(actor, application, connection, async () => {});
-    const configured = this.configuration.connections.find(
-      (item) => item.tenant_id === tenant && item.application_id === application &&
-        item.provider_connection_id === connection,
-    );
+    const configured = await this.effective(tenant, application, connection);
     if (!this.checkoutAuthority || !configured?.commerce?.checkout)
       throw new ControlRejected(503, "COMMERCE_CHECKOUT_DISABLED");
     return this.checkoutAuthority.run(
@@ -469,12 +500,7 @@ export class MetaCommerce {
   ) {
     const tenant = requireRole(actor, true, true);
     await this.scoped(actor, application, connection, async () => {});
-    const configured = this.configuration.connections.find(
-      (item) =>
-        item.tenant_id === tenant &&
-        item.application_id === application &&
-        item.provider_connection_id === connection,
-    );
+    const configured = await this.effective(tenant, application, connection);
     if (!this.stockAuthority || !configured?.commerce?.manage_availability)
       throw new ControlRejected(503, "META_STOCK_DISABLED");
     return this.stockAuthority.run(
@@ -513,15 +539,7 @@ export class MetaCommerce {
       application,
       connection,
       async (client, tenant) => {
-        if (
-          !this.configuration.connections.some(
-            (item) =>
-              item.tenant_id === tenant &&
-              item.application_id === application &&
-              item.provider_connection_id === connection &&
-              item.commerce?.manage_availability,
-          )
-        )
+        if (!(await this.effective(tenant, application, connection, client))?.commerce?.manage_availability)
           throw new ControlRejected(403, "META_STOCK_DISABLED");
         return this.stock.sellerCheck(
           client,

@@ -8,6 +8,8 @@ import type {
   CommerceCheckoutView,
   MetaCommerceSettingsView,
   MetaStockUpdate,
+  ManagedMetaCommerceBindingChange,
+  ManagedMetaCommerceBindingView,
 } from "@servinexa/contracts";
 
 async function captureSetup(page: Page, viewport: string) {
@@ -230,6 +232,10 @@ async function audit(page: Page, selector: string) {
         tag: element.tagName,
         className: element.getAttribute("class"),
         width: element.getBoundingClientRect().width,
+        text: element.textContent?.slice(0, 100),
+        parent: element.parentElement?.getAttribute("class"),
+        minWidth: getComputedStyle(element).minWidth,
+        whiteSpace: getComputedStyle(element).whiteSpace,
       })),
   }));
   expect(
@@ -1011,10 +1017,364 @@ test("Meta commerce requires confirmed catalog reads and exposes scoped requests
   expect(renderingErrors).toEqual([]);
 });
 
+test("managed Meta commerce setup saves locally without activation and preserves accessible history", async ({
+  page,
+}, info) => {
+  const otherPublication = {
+    ...publication,
+    id: "owned-other-publication",
+    version: 2,
+  };
+  const context = {
+    provider_revision: 1,
+    app_id: "123",
+    waba_id: "456",
+    phone_number_id: "789",
+    graph_version: "v27.0",
+  };
+  let view: ManagedMetaCommerceBindingView = {
+    configured: true,
+    can_save: true,
+    context,
+    proposal: null,
+    has_active_binding: true,
+  };
+  let saves = 0;
+  const unexpected: string[] = [];
+  await page.route("https://**", (route) => route.abort());
+  await page.route("**/backend/admin/api/auth/config", (route) =>
+    route.fulfill({ json: { configured: false, development: true } }),
+  );
+  await page.route(controlApiRoute(), async (route) => {
+    const url = new URL(route.request().url()),
+      path = controlApiPathname(url.pathname)!;
+    let response: unknown;
+    if (path === "/auth/config")
+      response = { configured: false, development: true };
+    else if (path === "/platform/me")
+      response = {
+        role: "admin",
+        actor_id: "owned-developer",
+        tenant_id: app.tenant_id,
+        native_meta_whatsapp_configured: true,
+        scoped_production_configured: true,
+      };
+    else if (path === "/platform/onboarding") response = onboarding;
+    else if (path === "/studio/apps")
+      response = pageOf(
+        url.searchParams.get("environment") === "production" ? [app] : [],
+      );
+    else if (path === `/studio/apps/${app.id}`) response = app;
+    else if (path.endsWith("/versions"))
+      response = pageOf([publication, otherPublication]);
+    else if (path.endsWith("/drafts") || path.endsWith("/audit"))
+      response = pageOf([]);
+    else if (path.endsWith("/usage")) response = { configured: false };
+    else if (path.endsWith("/production-grants/menu-selections"))
+      response = {
+        items: [
+          {
+            channel: "whatsapp",
+            provider_connection_id: "owned-provider",
+            binding_id: "owned-commerce-binding",
+            publication_id: publication.id,
+          },
+        ],
+      };
+    else if (path.includes("/production-grants/bindings/"))
+      response = {
+        grant: {
+          ...grant,
+          binding_id: "owned-commerce-binding",
+          state: "active",
+        },
+        admission: view.has_active_binding ? "allowed" : "denied",
+      };
+    else if (path.endsWith("/bindings"))
+      response = {
+        items: [
+          {
+            id: "owned-commerce-binding",
+            version_id: publication.id,
+            account_id: "owned-provider",
+            account_mode: "business_owned",
+            execution_mode: "production",
+            channel: "whatsapp",
+            name: "Synthetic commerce workflow",
+          },
+        ],
+      };
+    else if (path === "/connect/providers/config")
+      response = {
+        configured: true,
+        can_configure: true,
+        providers: {
+          meta_cloud: ["access_token"],
+          ussd_xmlrpc: [],
+          whatsapp_bsp: [],
+        },
+      };
+    else if (path.endsWith("/providers"))
+      response = {
+        items: [
+          {
+            id: "owned-provider",
+            name: "Synthetic merchant",
+            provider: "meta_cloud",
+            environment: "production",
+            revision: 1,
+            provider_approved: true,
+            provider_reference: "synthetic",
+            expires_at: 4102444800,
+            credential_slots: ["access_token"],
+            assets: {
+              app_id: "123",
+              waba_id: "456",
+              phone_number_id: "789",
+              graph_version: "v27.0",
+            },
+          },
+        ],
+      };
+    else if (path.endsWith("/readiness"))
+      response = {
+        revision: 1,
+        configuration_ready: true,
+        missing_credentials: [],
+      };
+    else if (path.endsWith("/commerce"))
+      response = {
+        configured: false,
+        has_requests: false,
+        catalog_id: null,
+        accepts_order_requests: false,
+        binding: view,
+      };
+    else if (path.endsWith("/commerce/binding/history"))
+      response = {
+        items: view.proposal ? [view.proposal] : [],
+        total: view.proposal ? 1 : 0,
+      };
+    else if (path.endsWith("/commerce/binding")) {
+      if (route.request().method() === "PUT") {
+        const input = route
+          .request()
+          .postDataJSON() as ManagedMetaCommerceBindingChange;
+        expect(input.expected_revision).toBe(view.proposal?.revision ?? 0);
+        expect(input.context).toEqual({
+          ...context,
+          binding_id: "owned-commerce-binding",
+          publication_id: publication.id,
+        });
+        expect(input.acknowledge_pause).toBe(true);
+        view = {
+          ...view,
+          has_active_binding: false,
+          proposal: {
+            revision: (view.proposal?.revision ?? 0) + 1,
+            context: input.context,
+            configuration: input.configuration,
+            digest: "a".repeat(64),
+            changed_at: 1700000000.25,
+            changed_by: "owned-developer",
+          },
+        };
+        saves++;
+        return route.abort("failed");
+      }
+      response = view;
+    } else {
+      unexpected.push(path);
+      return route.fulfill({
+        status: 404,
+        json: { error: "FIXTURE_NOT_CONFIGURED" },
+      });
+    }
+    await route.fulfill({ json: response });
+  });
+  await page.goto("/studio?local_auth=manual");
+  await page
+    .getByLabel("Customer-service bearer token")
+    .fill("synthetic-browser-token");
+  await page
+    .getByRole("button", { name: "Connect workspace", exact: true })
+    .click();
+  await page
+    .getByRole("combobox", { name: "Environment", exact: true })
+    .selectOption("production");
+  await page
+    .getByRole("button", {
+      name: "Open workspace for Synthetic Meta app",
+      exact: true,
+    })
+    .click();
+  if (info.project.name === "mobile")
+    await page
+      .getByRole("button", { name: "Open navigation", exact: true })
+      .click();
+  await page.getByRole("button", { name: "Connections", exact: true }).click();
+  const setup = page.getByRole("region", {
+    name: "Managed WhatsApp commerce setup",
+    exact: true,
+  });
+  await expect(setup).toBeVisible();
+  await expect(
+    page.getByText("Scoped grant eligible", { exact: true }),
+  ).toBeVisible();
+  await setup
+    .getByLabel("Existing Meta catalog ID", { exact: true })
+    .fill("123456789");
+  await setup
+    .getByRole("combobox", {
+      name: "Collect submitted-cart requests",
+      exact: true,
+    })
+    .selectOption("true");
+  expect(saves).toBe(0);
+  page.once("dialog", (dialog) => dialog.dismiss());
+  await page
+    .getByRole("combobox", { name: "WhatsApp published version", exact: true })
+    .selectOption(otherPublication.id);
+  await expect(
+    page.getByRole("combobox", {
+      name: "WhatsApp published version",
+      exact: true,
+    }),
+  ).toHaveValue(publication.id);
+  await expect(
+    setup.getByLabel("Existing Meta catalog ID", { exact: true }),
+  ).toHaveValue("123456789");
+  if (info.project.name === "mobile")
+    await page
+      .getByRole("button", { name: "Open navigation", exact: true })
+      .click();
+  page.once("dialog", (dialog) => dialog.dismiss());
+  await page.getByRole("button", { name: "Overview", exact: true }).click();
+  if (info.project.name === "mobile")
+    await page
+      .getByRole("button", { name: "Close navigation", exact: true })
+      .click();
+  await expect(setup).toBeVisible();
+  await expect(
+    setup.getByLabel("Existing Meta catalog ID", { exact: true }),
+  ).toHaveValue("123456789");
+  page.once("dialog", (dialog) => dialog.dismiss());
+  await setup
+    .getByRole("button", { name: "Save commerce setup", exact: true })
+    .click();
+  expect(saves).toBe(0);
+  page.once("dialog", (dialog) => dialog.accept());
+  await setup
+    .getByRole("button", { name: "Save commerce setup", exact: true })
+    .click();
+  await expect.poll(() => saves).toBe(1);
+  await expect(
+    setup.getByText(
+      "The saved outcome is unconfirmed. Reload the saved commerce setup before another change.",
+      { exact: true },
+    ),
+  ).toBeVisible();
+  await expect(
+    setup.getByRole("button", { name: "Save commerce setup", exact: true }),
+  ).toBeDisabled();
+  await expect(
+    page.getByText("Scoped grant blocked", { exact: true }),
+  ).toBeVisible();
+  page.once("dialog", (dialog) => dialog.accept());
+  await page
+    .getByRole("combobox", { name: "WhatsApp published version", exact: true })
+    .selectOption(otherPublication.id);
+  page.once("dialog", (dialog) => dialog.accept());
+  await page
+    .getByRole("combobox", { name: "WhatsApp published version", exact: true })
+    .selectOption(publication.id);
+  await expect(
+    setup.getByRole("button", { name: "Save commerce setup", exact: true }),
+  ).toBeDisabled();
+  await expect(
+    setup.getByLabel("Existing Meta catalog ID", { exact: true }),
+  ).toHaveValue("123456789");
+  page.once("dialog", (dialog) => dialog.accept());
+  await setup
+    .getByRole("button", { name: "Reload saved commerce setup", exact: true })
+    .click();
+  await expect(
+    page.getByText("Scoped grant blocked", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Scoped grant eligible", { exact: true }),
+  ).toHaveCount(0);
+  await expect(
+    setup.getByText(
+      "Saved setup only. Separate Operator approval is required.",
+      { exact: true },
+    ),
+  ).toBeVisible();
+  await setup
+    .locator("summary")
+    .filter({ hasText: /^Commerce setup history$/ })
+    .click();
+  await expect(
+    setup.getByRole("table", { name: "Commerce setup history", exact: true }),
+  ).toBeVisible();
+  expect(saves).toBe(1);
+  expect(
+    unexpected.filter((path) =>
+      /activate|approve|subscribe|catalog|settings|checkout|availability/.test(
+        path,
+      ),
+    ),
+  ).toEqual([]);
+  await audit(page, '[aria-label="Managed WhatsApp commerce setup"]');
+  await page
+    .getByRole("button", { name: "Français — Passer l’interface en français" })
+    .click();
+  await expect(
+    page.getByRole("region", {
+      name: "Configuration du commerce WhatsApp géré",
+      exact: true,
+    }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", {
+      name: "Retirer la configuration commerciale",
+      exact: true,
+    }),
+  ).toBeVisible();
+  await audit(page, '[aria-label="Configuration du commerce WhatsApp géré"]');
+});
+
 test("Operator keeps global rules, qualification, publication grants and suspension separate", async ({
   page,
 }) => {
   const writes: string[] = [];
+  let inspections = 0,
+    commerceReads = 0;
+  const providerContext = {
+    provider_revision: 1,
+    app_id: "123",
+    waba_id: "456",
+    phone_number_id: "789",
+    graph_version: "v27.0",
+  };
+  const commerceView: ManagedMetaCommerceBindingView = {
+    configured: true,
+    can_save: false,
+    context: providerContext,
+    has_active_binding: false,
+    proposal: {
+      revision: 1,
+      context: {
+        ...providerContext,
+        binding_id: binding.id,
+        publication_id: publication.id,
+      },
+      configuration: { catalog_id: "123456789", accept_order_requests: true },
+      digest: "a".repeat(64),
+      changed_at: 1700000000.25,
+      changed_by: "owned-developer",
+    },
+  };
   const snapshot = { ...onboarding, workspace_approval: null };
   await page.route(controlApiRoute(), async (route) => {
     const url = new URL(route.request().url());
@@ -1057,14 +1417,32 @@ test("Operator keeps global rules, qualification, publication grants and suspens
       response = { rule: null };
     else if (path.endsWith("/production-grants"))
       response = { grants: [grant], next_cursor: null };
-    else
+    else if (path.includes("/production-grants/bindings/")) {
+      inspections++;
+      response = {
+        grant,
+        admission: "denied",
+        approval_context: {
+          eligibility_digest: "b".repeat(64),
+          provider_connection_id: "owned-provider",
+          configuration_revision: 1,
+        },
+      };
+    } else if (path.endsWith("/commerce/binding/history"))
+      response = { items: [commerceView.proposal], total: 1 };
+    else if (path.endsWith("/commerce/binding")) {
+      commerceReads++;
+      response = commerceView;
+    } else
       return route.fulfill({
         status: 404,
         json: { error: "FIXTURE_NOT_CONFIGURED" },
       });
     await route.fulfill({ json: response });
   });
-  await page.goto("http://127.0.0.1:3462/admin");
+  await page.goto(
+    process.env.SERVINEXA_OPERATOR_FIXTURE_URL ?? "http://127.0.0.1:3462/admin",
+  );
   await page
     .getByRole("button", { name: /Review Synthetic workspace/ })
     .click();
@@ -1075,11 +1453,31 @@ test("Operator keeps global rules, qualification, publication grants and suspens
   await page
     .getByRole("button", { name: "Load app publication grants", exact: true })
     .click();
+  const approve = page.getByRole("button", {
+    name: "Approve activation for Publication record 1",
+    exact: true,
+  });
+  await expect(approve).toBeDisabled();
+  expect(inspections).toBe(0);
+  expect(commerceReads).toBe(0);
+  await page
+    .getByText("Review activation details for Publication record 1", {
+      exact: true,
+    })
+    .click();
+  const reviewed = page.getByRole("checkbox", {
+    name: "I reviewed this commerce setup and its exact workflow.",
+    exact: true,
+  });
+  await expect(reviewed).toBeVisible();
+  expect(inspections).toBe(1);
+  expect(commerceReads).toBe(1);
+  await page.getByText("Commerce setup history", { exact: true }).click();
   await expect(
-    page.getByRole("button", {
-      name: "Approve activation for Publication record 1",
-    }),
+    page.getByRole("table", { name: "Commerce setup history", exact: true }),
   ).toBeVisible();
+  await reviewed.check();
+  await expect(approve).toBeEnabled();
   await expect(
     page.getByRole("heading", {
       name: "Workspace market qualification",
@@ -1102,5 +1500,17 @@ test("Operator keeps global rules, qualification, publication grants and suspens
     policy.getByText("No global standing rule approved"),
   ).toBeVisible();
   expect(writes).toEqual([]);
+  await audit(page, "main");
+  await page
+    .getByRole("button", { name: "Français — Passer l’interface en français" })
+    .click();
+  await expect(
+    page.getByRole("checkbox", {
+      name: "J’ai vérifié cette configuration commerciale et son parcours exact.",
+      exact: true,
+    }),
+  ).toBeChecked();
+  expect(inspections).toBe(1);
+  expect(commerceReads).toBe(1);
   await audit(page, "main");
 });

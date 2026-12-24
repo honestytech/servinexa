@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { ControlClient } from "@servinexa/api-client";
 import type {
   MetaCommerceCatalogPage,
@@ -13,6 +13,7 @@ import TechnicalDetails from "./technical-details";
 import CommerceCheckout from "./commerce-checkout";
 import MetaCommerceSettingsPanel from "./meta-commerce-settings";
 import MetaCommerceSettingsHistory from "./meta-commerce-settings-history";
+import MetaCommerceBinding from "./meta-commerce-binding";
 import {
   MetaAvailability,
   newestMetaStockUpdate,
@@ -24,11 +25,19 @@ export default function MetaCommerce({
   application,
   connection,
   editable,
+  binding,
+  onBindingSaved,
+  onDirtyChange,
+  onActivityChange,
 }: {
   client: ControlClient;
   application: string;
   connection: string;
   editable: boolean;
+  binding?: { binding_id: string; publication_id: string };
+  onBindingSaved?: () => void;
+  onDirtyChange?: (dirty: boolean) => void;
+  onActivityChange?: (pending: boolean) => void;
 }) {
   const { t, date, number } = useLocale();
   const [status, setStatus] = useState<MetaCommerceStatus>();
@@ -40,11 +49,24 @@ export default function MetaCommerce({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
   const [statusError, setStatusError] = useState(false);
-  const [statusAttempt, setStatusAttempt] = useState(0);
   const generation = useRef(0);
+  const statusRequest = useRef(0);
   const root = `/connect/apps/${application}/providers/${connection}/commerce`;
+  const refreshStatus = useCallback(async () => {
+    const current = generation.current;
+    const attempt = ++statusRequest.current;
+    setStatusError(false);
+    try {
+      const value = await client.request<MetaCommerceStatus>(root);
+      if (current === generation.current && attempt === statusRequest.current)
+        setStatus(value);
+    } catch {
+      if (current === generation.current && attempt === statusRequest.current)
+        setStatusError(true);
+    }
+  }, [client, root]);
   useEffect(() => {
-    const current = ++generation.current;
+    generation.current++;
     setStatus(undefined);
     setRequests(undefined);
     setHistoryRefresh(0);
@@ -53,18 +75,11 @@ export default function MetaCommerce({
     setError(false);
     setStatusError(false);
     setBusy(false);
-    void client.request<MetaCommerceStatus>(root).then(
-      (value) => {
-        if (current === generation.current) setStatus(value);
-      },
-      () => {
-        if (current === generation.current) setStatusError(true);
-      },
-    );
+    void refreshStatus();
     return () => {
       generation.current++;
     };
-  }, [client, root, statusAttempt]);
+  }, [client, root, refreshStatus]);
   async function load(kind: "catalog" | "requests", next = false) {
     if (busy) return;
     if (
@@ -136,10 +151,7 @@ export default function MetaCommerce({
             "Commerce information could not be loaded. Check access and connection readiness.",
           )}
         </MessageBar>
-        <Button
-          type="button"
-          onClick={() => setStatusAttempt((value) => value + 1)}
-        >
+        <Button type="button" onClick={() => void refreshStatus()}>
           {t("Retry loading commerce information")}
         </Button>
       </section>
@@ -150,12 +162,41 @@ export default function MetaCommerce({
     !status.has_requests &&
     !status.settings &&
     !status.settings_history?.total &&
-    !status.settings_observations?.total
+    !status.settings_observations?.total &&
+    !status.binding?.configured &&
+    !status.binding?.proposal
   )
     return null;
   return (
     <section aria-label={t("WhatsApp catalog and requests")}>
       <h3>{t("WhatsApp catalog and requests")}</h3>
+      {statusError && (
+        <MessageBar role="alert" intent="error">
+          {t(
+            "Commerce information could not be loaded. Check access and connection readiness.",
+          )}
+          <Button type="button" onClick={() => void refreshStatus()}>
+            {t("Retry loading commerce information")}
+          </Button>
+        </MessageBar>
+      )}
+      {status.binding && (
+        <MetaCommerceBinding
+          api={client}
+          application={application}
+          connection={connection}
+          initial={status.binding}
+          target={binding}
+          editable={editable}
+          onDirtyChange={onDirtyChange}
+          onActivityChange={onActivityChange}
+          onUncertain={onBindingSaved}
+          onSaved={() => {
+            void refreshStatus();
+            onBindingSaved?.();
+          }}
+        />
+      )}
       <p>
         {t(
           "Submitted carts are requests only. Prices, stock, order acceptance and payment must be verified by the seller.",

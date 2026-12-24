@@ -1,4 +1,84 @@
 export const providerFrench: Record<string, string> = {
+  "WhatsApp commerce storage is unavailable. A Servinexa Operator must complete the separately approved schema setup.":
+    "Le stockage du commerce WhatsApp est indisponible. Un opérateur Servinexa doit terminer la configuration du schéma approuvée séparément.",
+  "Open activation details before approving. Revocation remains available.":
+    "Ouvrez les détails de l’activation avant d’approuver. La révocation reste disponible.",
+  "Review activation details for {0}":
+    "Vérifier les détails de l’activation de {0}",
+  "Loading approval details...": "Chargement des détails de l’approbation...",
+  "No managed commerce setup applies to this activation.":
+    "Aucune configuration commerciale gérée ne s’applique à cette activation.",
+  "Check the catalog ID, cart-request option and exact published workflow before saving commerce setup.":
+    "Vérifiez l’identifiant du catalogue, l’option des demandes de panier et le parcours publié exact avant d’enregistrer la configuration commerciale.",
+  "Managed commerce setup is not enabled for this connection.":
+    "La configuration du commerce géré n’est pas activée pour cette connexion.",
+  "Managed commerce storage is unavailable. A Servinexa Operator must complete the approved schema setup.":
+    "Le stockage du commerce géré est indisponible. Un opérateur Servinexa doit terminer la configuration approuvée du schéma.",
+  "This commerce setup is read-only. Only the workspace Developer can edit an eligible managed connection.":
+    "Cette configuration commerciale est en lecture seule. Seul le développeur de l’espace peut modifier une connexion gérée admissible.",
+  "The connection or published workflow changed. Reload the saved commerce setup before another change.":
+    "La connexion ou le parcours publié a changé. Rechargez la configuration commerciale enregistrée avant toute autre modification.",
+  "Another commerce setup was saved. Reload the current setup before making another change.":
+    "Une autre configuration commerciale a été enregistrée. Rechargez la configuration actuelle avant toute autre modification.",
+  "Review the current commerce setup and exact workflow before approving activation.":
+    "Vérifiez la configuration commerciale actuelle et le parcours exact avant d’approuver l’activation.",
+  "Production eligibility changed after review. Reload the approval details and review them again.":
+    "L’admissibilité à la production a changé après la vérification. Rechargez les détails de l’approbation et vérifiez-les à nouveau.",
+  "Managed WhatsApp commerce setup": "Configuration du commerce WhatsApp géré",
+  "Use an existing Meta catalog. This setup records submitted carts as requests, not accepted or paid orders.":
+    "Utilisez un catalogue Meta existant. Cette configuration enregistre les paniers soumis comme des demandes, et non comme des commandes acceptées ou payées.",
+  "Saving never calls Meta or activates a workflow. It pauses any existing routing for this connection until a separate activation decision.":
+    "L’enregistrement n’appelle jamais Meta et n’active aucun parcours. Il suspend tout routage existant de cette connexion jusqu’à une décision d’activation distincte.",
+  "Only the workspace Developer can save this commerce setup.":
+    "Seul le développeur de l’espace peut enregistrer cette configuration commerciale.",
+  "This connection is not ready for commerce setup. Check its current provider and route approval.":
+    "Cette connexion n’est pas prête pour la configuration commerciale. Vérifiez les autorisations actuelles du fournisseur et du routage.",
+  "Save a WhatsApp candidate for a published workflow first.":
+    "Enregistrez d’abord un candidat WhatsApp pour un parcours publié.",
+  "Existing Meta catalog ID": "Identifiant du catalogue Meta existant",
+  "Collect submitted-cart requests": "Recueillir les demandes de panier",
+  "Save commerce setup": "Enregistrer la configuration commerciale",
+  "Remove saved commerce setup": "Retirer la configuration commerciale",
+  "Reload saved commerce setup": "Recharger la configuration commerciale",
+  "Save this commerce setup? Any existing routing for this connection will pause until a separate activation decision. No Meta calls or messages will be sent.":
+    "Enregistrer cette configuration commerciale ? Tout routage existant de cette connexion sera suspendu jusqu’à une décision d’activation distincte. Aucun appel à Meta ni aucun message ne sera envoyé.",
+  "Reload the saved commerce setup and discard unsaved setup edits?":
+    "Recharger la configuration commerciale enregistrée et abandonner les modifications non enregistrées ?",
+  "Commerce setup saved, not activated. Request a separate activation decision.":
+    "Configuration commerciale enregistrée, mais non activée. Demandez une décision d’activation distincte.",
+  "The saved outcome is unconfirmed. Reload the saved commerce setup before another change.":
+    "Le résultat de l’enregistrement est incertain. Rechargez la configuration commerciale avant toute autre modification.",
+  "Commerce setup could not be loaded. No activation is assumed.":
+    "Impossible de charger la configuration commerciale. Aucune activation n’est présumée.",
+  "Commerce setup revision {0}": "Révision {0} de la configuration commerciale",
+  "Saved setup only. Separate Operator approval is required.":
+    "Configuration enregistrée uniquement. Une approbation distincte d’un opérateur est nécessaire.",
+  "Commerce setup removed. Previous records are retained.":
+    "Configuration commerciale retirée. Les enregistrements précédents sont conservés.",
+  "Configuration digest": "Empreinte de la configuration",
+  "Meta app ID": "Identifiant de l’application Meta",
+  "Graph version": "Version Graph",
+  Revision: "Révision",
+  Changed: "Modification",
+  "Commerce setup history": "Historique de la configuration commerciale",
+  "Saved records only. Viewing this history never calls Meta or activates commerce.":
+    "Enregistrements sauvegardés uniquement. Consulter cet historique n’appelle jamais Meta et n’active pas le commerce.",
+  "Commerce setup history could not be loaded.":
+    "Impossible de charger l’historique de la configuration commerciale.",
+  "Reload commerce setup history": "Recharger l’historique de la configuration commerciale",
+  "Saved commerce setup": "Configuration commerciale enregistrée",
+  "Current approval details could not be verified. Reload them before approving. Revocation remains available.":
+    "Les détails actuels de l’approbation n’ont pas pu être vérifiés. Rechargez-les avant d’approuver. La révocation reste disponible.",
+  "Reload approval details": "Recharger les détails de l’approbation",
+  "Review exact commerce setup": "Vérifier la configuration commerciale exacte",
+  "Approval applies only to this saved setup and immutable workflow. A newer save requires another review.":
+    "L’approbation s’applique uniquement à cette configuration enregistrée et à ce parcours immuable. Un nouvel enregistrement nécessite une nouvelle vérification.",
+  "I reviewed this commerce setup and its exact workflow.":
+    "J’ai vérifié cette configuration commerciale et son parcours exact.",
+  "Discard unsaved commerce setup edits before changing the connection or workflow?":
+    "Abandonner les modifications commerciales non enregistrées avant de changer de connexion ou de parcours ?",
+  "Discard unsaved commerce setup edits before leaving this screen?":
+    "Abandonner les modifications commerciales non enregistrées avant de quitter cet écran ?",
   "This unresolved write blocks further changes; a read cannot resolve it.":
     "Cette écriture non résolue bloque les modifications suivantes ; une lecture ne peut pas la résoudre.",
   "Saved phone observations": "Observations des numéros sauvegardées",

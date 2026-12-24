@@ -20,6 +20,7 @@ export interface MetaCommerceRequestPage {
   next_cursor: string | null;
 }
 export interface MetaCommerceStatus {
+  binding?: import("./managed-meta-commerce.js").ManagedMetaCommerceBindingView;
   settings_configured?: boolean;
   settings_write_configured?: boolean;
   settings?: MetaCommerceSettingsView;

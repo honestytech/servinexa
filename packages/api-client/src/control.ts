@@ -42,6 +42,24 @@ import type { ScopedControlIdentity } from "./scoped-production.js";
 
 export function controlMessage(code: string): string {
   const messages: Record<string, string> = {
+    META_COMMERCE_SCHEMA_NOT_APPROVED:
+      "WhatsApp commerce storage is unavailable. A Servinexa Operator must complete the separately approved schema setup.",
+    INVALID_MANAGED_META_COMMERCE_BINDING:
+      "Check the catalog ID, cart-request option and exact published workflow before saving commerce setup.",
+    MANAGED_META_COMMERCE_DISABLED:
+      "Managed commerce setup is not enabled for this connection.",
+    MANAGED_META_COMMERCE_SCHEMA_NOT_APPROVED:
+      "Managed commerce storage is unavailable. A Servinexa Operator must complete the approved schema setup.",
+    MANAGED_META_COMMERCE_READ_ONLY:
+      "This commerce setup is read-only. Only the workspace Developer can edit an eligible managed connection.",
+    MANAGED_META_COMMERCE_CONTEXT_CHANGED:
+      "The connection or published workflow changed. Reload the saved commerce setup before another change.",
+    MANAGED_META_COMMERCE_REVISION_CONFLICT:
+      "Another commerce setup was saved. Reload the current setup before making another change.",
+    PRODUCTION_ELIGIBILITY_CONFIRMATION_REQUIRED:
+      "Review the current commerce setup and exact workflow before approving activation.",
+    PRODUCTION_ELIGIBILITY_CHANGED:
+      "Production eligibility changed after review. Reload the approval details and review them again.",
     PROVIDER_RETRY_REQUIRED:
       "The change was not confirmed. Refresh and retry after the current operation finishes.",
     SCOPED_PRODUCTION_RETRY_REQUIRED:

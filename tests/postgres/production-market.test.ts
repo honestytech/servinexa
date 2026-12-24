@@ -53,6 +53,12 @@ import { retainedJournalFallback } from "../../apps/api/src/infrastructure/non-r
 import {
   metaNumberTransferManifest, PostgresMetaNumberTransfers,
 } from "../../apps/api/src/infrastructure/meta-number-transfer.js";
+import {
+  ManagedMetaCommerceBindings, ManagedMetaCommerceProposals,
+  provisionManagedMetaCommerceSchema, verifyManagedMetaCommerceSchema,
+} from "../../apps/api/src/infrastructure/managed-meta-commerce.js";
+import { MetaCatalogGraphClient } from "../../apps/api/src/infrastructure/meta-catalog-graph.js";
+import { MetaCommerce } from "../../apps/api/src/infrastructure/meta-commerce.js";
 
 describe("owned PostgreSQL workspace market and managed Production integration", () => {
   let fixture: Awaited<ReturnType<typeof controlSystem>>;
@@ -104,6 +110,381 @@ describe("owned PostgreSQL workspace market and managed Production integration",
     headers: {authorization: "Bearer " + tokens[role]},
     ...(payload ? {payload} : {}),
   });
+    describe("managed commerce proposal governance", () => {
+      const root = (item: Candidate) =>
+        `/connect/apps/${item.target.application_id}/providers/${item.account.connectionId}/commerce`;
+      const inspection = (item: Candidate) => `/workspaces/default/apps/${item.target.application_id}` +
+        `/production-grants/bindings/${item.target.binding_id}/publications/${item.target.publication_id}`;
+      const commerceConfiguration = {catalog_id: "12345", accept_order_requests: true};
+      async function setup() {
+        await provisionManagedMetaCommerceSchema(fixture.pool, key, "managed-meta-commerce-additive-v1");
+        expect(await verifyManagedMetaCommerceSchema(fixture.pool, key)).toBe(true);
+        expect((await qualification()).statusCode).toBe(200);
+        return candidate();
+      }
+      async function input(item: Candidate, expected_revision = 0, configuration: typeof commerceConfiguration | null = commerceConfiguration) {
+        const current = await request(root(item) + "/binding", "admin");
+        expect(current.statusCode, current.body).toBe(200);
+        return {expected_revision, acknowledge_pause: true, configuration,
+          context: {...current.json().context, binding_id: item.target.binding_id, publication_id: item.target.publication_id}};
+      }
+      const save = async (item: Candidate, expected_revision = 0, configuration: typeof commerceConfiguration | null = commerceConfiguration) =>
+        request(root(item) + "/binding", "admin", await input(item, expected_revision, configuration), "PUT");
+      const review = async (item: Candidate) => {
+        const result = await request(inspection(item), "operator");
+        expect(result.statusCode, result.body).toBe(200);
+        return result.json().approval_context as {eligibility_digest: string; configuration_revision: number; provider_connection_id: string};
+      };
+      async function approve(item: Candidate, expected_revision = 0) {
+        const context = await review(item);
+        const result = await grant(item, {expected_revision, expected_eligibility_digest: context.eligibility_digest}, "approve");
+        expect(result.statusCode, result.body).toBe(200);
+        expect(result.json(), result.body).toMatchObject({outcome: "active", grant: {authorization: "operator"}});
+        time = Math.max(time, Math.ceil(Date.now() / 1000));
+        return result.json();
+      }
+      it("keeps optional schema absent without breaking status, then exposes scoped setup and CAS history", async () => {
+        const item = await candidate();
+        expect((await request(root(item), "admin")).json()).toMatchObject({
+          configured: false, binding: {configured: false, can_save: false, proposal: null},
+        });
+        expect((await save(item)).json()).toMatchObject({error: "MANAGED_META_COMMERCE_DISABLED"});
+        await provisionManagedMetaCommerceSchema(fixture.pool, key, "managed-meta-commerce-additive-v1");
+        await provisionManagedMetaCommerceSchema(fixture.pool, key, "managed-meta-commerce-additive-v1");
+        expect((await request(root(item), "admin")).json()).toMatchObject({
+          binding: {configured: true, can_save: true, proposal: null, has_active_binding: false},
+        });
+        const body = await input(item);
+        const saved = await request(root(item) + "/binding", "admin", body, "PUT");
+        expect(saved.json(), saved.body).toMatchObject({proposal: {revision: 1, configuration: commerceConfiguration}});
+        expect((await request(root(item) + "/binding", "admin", body, "PUT")).json())
+          .toMatchObject({error: "MANAGED_META_COMMERCE_REVISION_CONFLICT"});
+        expect((await request(root(item) + "/binding/history?limit=10&sort=revision&order=asc", "admin")).json())
+          .toMatchObject({total: 1, items: [{revision: 1, configuration: commerceConfiguration}]});
+        expect((await request(root(item) + "/binding/history?sort=configuration", "admin")).statusCode).toBe(422);
+        expect((await request(root(item) + "/binding/history?limit=1000", "admin")).statusCode).toBe(422);
+        await expect(fixture.pool.query(`UPDATE servinexa_managed_meta_commerce_history SET document='{}'`))
+          .rejects.toThrow();
+      });
+      it("enforces tenant/app/Developer scope and genuine operator session revalidation", async () => {
+        const item = await setup();
+        const body = await input(item);
+        const operatorUrl = `/operator/workspaces/default/apps/${item.target.application_id}/providers/${item.account.connectionId}/commerce/binding`;
+        expect((await request(operatorUrl, "operator")).json()).toMatchObject({configured: true, can_save: false});
+        expect((await request(operatorUrl + "/history", "operator")).json()).toEqual({items: [], total: 0});
+        expect((await request(operatorUrl, "admin")).statusCode).toBe(403);
+        expect((await request(root(item) + "/binding", "operator")).statusCode).toBe(403);
+        expect((await request(root(item).replace(item.target.application_id, "0".repeat(32)) + "/binding", "admin")).statusCode).toBe(404);
+        expect((await request(operatorUrl.replace("/default/", "/other-tenant/"), "operator")).statusCode).toBe(404);
+        for (const role of ["editor", "viewer"]) {
+          await fixture.pool.query("UPDATE customer_members SET role=$1 WHERE id=$2", [role, "1".repeat(32)]);
+          expect((await request(root(item) + "/binding", "admin", body, "PUT")).statusCode).toBe(403);
+          expect((await request(root(item) + "/binding", "admin")).json()).toMatchObject({can_save: false});
+        }
+        await fixture.pool.query("DELETE FROM servinexa_auth_sessions WHERE subject='90001'");
+        expect((await request(operatorUrl, "operator")).statusCode).toBe(401);
+      });
+      it("rejects stale provider/assets/publication context, revoked routes and archived apps without writing", async () => {
+        const item = await setup(), body = await input(item);
+        for (const field of ["provider_revision", "waba_id", "phone_number_id", "publication_id", "binding_id"]) {
+          const context = {...body.context, [field]: field === "provider_revision" ? 999 : field.endsWith("_id") && field !== "waba_id" &&
+            field !== "phone_number_id" ? "0".repeat(32) : "999"};
+          expect((await request(root(item) + "/binding", "admin", {...body, context}, "PUT")).json())
+            .toMatchObject({error: "MANAGED_META_COMMERCE_CONTEXT_CHANGED"});
+        }
+        await fixture.pool.query(`UPDATE servinexa_managed_meta_routes SET state='disabled' WHERE connection_id=$1`, [item.account.connectionId]);
+        expect((await save(item)).json()).toMatchObject({error: "MANAGED_META_COMMERCE_CONTEXT_CHANGED"});
+        await fixture.pool.query(`UPDATE servinexa_managed_meta_routes SET state='active' WHERE connection_id=$1`, [item.account.connectionId]);
+        await fixture.pool.query(`UPDATE studio_applications SET document=jsonb_set(document::jsonb,'{status}','"archived"')::text WHERE id=$1`,
+          [item.target.application_id]);
+        expect((await save(item)).json()).toMatchObject({error: "MANAGED_META_COMMERCE_CONTEXT_CHANGED"});
+        expect((await request(root(item) + "/binding/history", "admin")).json()).toEqual({items: [], total: 0});
+      });
+      it("requires the exact reviewed approval digest and projects only the approved local catalog configuration", async () => {
+        const item = await setup();
+        expect((await save(item)).statusCode).toBe(200);
+        const first = await review(item);
+        expect(first).toMatchObject({provider_connection_id: item.account.connectionId, configuration_revision: 1});
+        expect((await grant(item, {}, "approve")).json()).toMatchObject({error: "PRODUCTION_ELIGIBILITY_CONFIRMATION_REQUIRED"});
+        const bindingDocument = (await fixture.pool.query("SELECT document FROM connect_bindings WHERE id=$1", [item.target.binding_id])).rows[0].document;
+        await fixture.pool.query(`UPDATE connect_bindings SET document=jsonb_set(document::jsonb,'{name}','"Unreviewed fixture binding change"')::text
+          WHERE id=$1`, [item.target.binding_id]);
+        expect((await grant(item, {expected_eligibility_digest: first.eligibility_digest}, "approve")).json())
+          .toMatchObject({error: "PRODUCTION_ELIGIBILITY_CHANGED"});
+        await fixture.pool.query("UPDATE connect_bindings SET document=$2 WHERE id=$1", [item.target.binding_id, bindingDocument]);
+        expect((await save(item, 1, {...commerceConfiguration, catalog_id: "67890"})).statusCode).toBe(200);
+        expect((await grant(item, {expected_eligibility_digest: first.eligibility_digest}, "approve")).json())
+          .toMatchObject({error: "PRODUCTION_ELIGIBILITY_CHANGED"});
+        expect((await fixture.pool.query("SELECT count(*)::integer n FROM servinexa_production_scoped_grants")).rows[0].n).toBe(0);
+        await approve(item);
+        expect(await managed.connection(item.account)).toMatchObject({
+          commerce: {catalog_id: "67890", accept_order_requests: true, presentations: {}},
+        });
+        const status = (await request(root(item), "admin")).json();
+        expect(status).toMatchObject({configured: true, catalog_id: "67890", checkout_configured: false,
+          availability_configured: false, settings_configured: false, settings_write_configured: false,
+          binding: {proposal: {revision: 2}, has_active_binding: true}});
+        for (const field of ["checkout", "manage_availability", "manage_settings", "presentations", "secrets"]) {
+          expect((await request(root(item) + "/binding", "admin", {
+            ...await input(item, 2), configuration: {...commerceConfiguration, [field]: {}},
+          }, "PUT")).json()).toMatchObject({error: "INVALID_MANAGED_META_COMMERCE_BINDING"});
+        }
+      });
+        it.each(["servinexa_meta_commerce_metadata", "servinexa_meta_commerce_requests"])(
+          "rejects cart-collection activation atomically when %s is unprovisioned", async table => {
+            const item = await setup();
+            expect((await save(item)).statusCode).toBe(200);
+            const context = await review(item);
+            await fixture.pool.query(`ALTER TABLE ${table} RENAME TO owned_unprovisioned_commerce`);
+            try {
+              const result = await grant(item, {expected_eligibility_digest: context.eligibility_digest}, "approve");
+              expect(result.statusCode, result.body).toBe(503);
+              expect(result.json()).toMatchObject({error: "META_COMMERCE_SCHEMA_NOT_APPROVED"});
+              expect(await managed.connection(item.account)).toBeUndefined();
+              expect(await count("servinexa_production_scoped_grants")).toBe(0);
+              expect(await count("servinexa_production_activation_requests")).toBe(0);
+              expect((await request(root(item) + "/binding/history", "admin")).json()).toMatchObject({
+                total: 1, items: [{revision: 1, configuration: {accept_order_requests: true}}],
+              });
+            } finally {
+              await fixture.pool.query(`ALTER TABLE owned_unprovisioned_commerce RENAME TO ${table}`);
+            }
+            await approve(item);
+          },
+        );
+        it("preserves catalog-only managed activation without the optional cart-receipt schema", async () => {
+          const item = await setup();
+          expect((await save(item, 0, {...commerceConfiguration, accept_order_requests: false})).statusCode).toBe(200);
+          await fixture.pool.query("ALTER TABLE servinexa_meta_commerce_metadata RENAME TO owned_unprovisioned_commerce_metadata");
+          await fixture.pool.query("ALTER TABLE servinexa_meta_commerce_requests RENAME TO owned_unprovisioned_commerce_requests");
+          try {
+            await approve(item);
+            expect(await managed.connection(item.account)).toMatchObject({
+              commerce: {catalog_id: "12345", accept_order_requests: false, presentations: {}},
+            });
+          } finally {
+            await fixture.pool.query("ALTER TABLE owned_unprovisioned_commerce_metadata RENAME TO servinexa_meta_commerce_metadata");
+            await fixture.pool.query("ALTER TABLE owned_unprovisioned_commerce_requests RENAME TO servinexa_meta_commerce_requests");
+          }
+        });
+      it("denies channel-owner and standing-rule shortcuts even with an otherwise reusable market approval", async () => {
+        const item = await setup();
+        expect((await rule()).statusCode).toBe(200);
+        expect((await save(item)).statusCode).toBe(200);
+        const result = await grant(item);
+        expect(result.json(), result.body).toMatchObject({outcome: "denied", blockers: ["EXACT_OPERATOR_APPROVAL_REQUIRED"]});
+        expect(await managed.connection(item.account)).toBeUndefined();
+        await approve(item, 1);
+        expect(await assertAdmitted(item)).toBe("admitted");
+        const head = await fixture.pool.query("SELECT document FROM servinexa_production_scoped_grants WHERE tenant_id='default'");
+        const document = {...head.rows[0].document, authorization: "channel_owner"};
+        await fixture.pool.query("UPDATE servinexa_production_scoped_grants SET document=$1", [document]);
+        await expect(assertAdmitted(item)).rejects.toMatchObject({code: "PRODUCTION_NOT_ALLOWED"});
+      });
+      it("retains tombstones and monotonic reverts without reviving approval or static fallback", async () => {
+        const item = await setup();
+        expect((await save(item)).statusCode).toBe(200);
+        const initial = await approve(item);
+        expect((await save(item, 1, null)).json()).toMatchObject({proposal: {revision: 2, configuration: null}, has_active_binding: false});
+        await expect(assertAdmitted(item)).rejects.toMatchObject({code: "PRODUCTION_NOT_ALLOWED"});
+        const fixed = staticConnection(item);
+        fixed.commerce = {catalog_id: "99999", accept_order_requests: true, presentations: {}};
+        const service = new MetaCommerce(fixture.pool, {schema_version: 1, connections: [fixed]}, key,
+          async () => {}, () => time, undefined, undefined, undefined, undefined, {registry: managed});
+        expect(await service.status(admin, item.target.application_id, item.account.connectionId)).toMatchObject({configured: false, catalog_id: null});
+        expect((await save(item, 2)).json()).toMatchObject({proposal: {revision: 3}});
+        const context = await review(item);
+        expect(context.eligibility_digest).not.toBe(initial.grant.eligibility_digest);
+        await expect(assertAdmitted(item)).rejects.toMatchObject({code: "PRODUCTION_NOT_ALLOWED"});
+        await approve(item, 1);
+        expect((await save(item, 3, null)).statusCode).toBe(200);
+        await approve(item, 2);
+        expect(await managed.connection(item.account)).not.toHaveProperty("commerce");
+        const history = await request(root(item) + "/binding/history?limit=10&offset=1&order=asc&sort=revision", "admin");
+        expect(history.json()).toMatchObject({total: 4, items: [{revision: 2}, {revision: 3}, {revision: 4}]});
+      });
+      it("makes remapped provider revisions stale and keeps static configured connections read-only", async () => {
+        const item = await setup();
+        expect((await save(item)).statusCode).toBe(200);
+        await fixture.pool.query(`UPDATE servinexa_provider_connections SET document=jsonb_set(document,'{revision}',to_jsonb(3)) WHERE id=$1`,
+          [item.account.connectionId]);
+        const context = await review(item);
+        expect((await grant(item, {expected_eligibility_digest: context.eligibility_digest}, "approve")).json())
+          .toMatchObject({outcome: "denied", blockers: expect.arrayContaining(["PUBLICATION_CHANGED"])});
+        const identity = system.control.options.identity as CustomerControlIdentity;
+        const service = new ManagedMetaCommerceBindings({
+          pool: fixture.pool, proposals: new ManagedMetaCommerceProposals(webhook.appSlot, key), registry: managed,
+          appId: webhook.appId, graphVersion: "v27.0", appSlot: webhook.appSlot, clock: () => time,
+          revalidate: (actor, client) => identity.revalidate(actor, client), staticConnection: () => true,
+        });
+        expect(await service.view(admin, item.account)).toMatchObject({configured: false, can_save: false});
+        await expect(service.save(admin, item.account, await input(item, 1)))
+          .rejects.toMatchObject({code: "MANAGED_META_COMMERCE_READ_ONLY"});
+      });
+      it("serves managed catalog reads and submitted carts without enabling settings, stock or checkout", async () => {
+        const item = await setup();
+        expect((await save(item)).statusCode).toBe(200);
+        await approve(item);
+        const graph = vi.spyOn(MetaCatalogGraphClient.prototype, "listProducts")
+          .mockResolvedValue({products: [], hasMore: false});
+        const service = new MetaCommerce(fixture.pool, {schema_version: 1, connections: []}, key,
+          (actor, client) => (system.control.options.identity as CustomerControlIdentity).revalidate(actor, client), () => time,
+          async (_tenant, _app, _connection, after, validate) => runtime.catalog((await managed.connection(item.account))!, after, validate),
+          undefined, undefined, undefined, {registry: managed});
+        try {
+          await expect(service.catalog(admin, item.target.application_id, item.account.connectionId, {confirmProviderCalls: true}))
+            .resolves.toEqual({products: [], hasMore: false});
+          expect(graph).toHaveBeenCalledOnce();
+          await expect(service.settings(admin, item.target.application_id, item.account.connectionId, {confirmProviderCalls: true}, true))
+            .rejects.toMatchObject({code: "META_SETTINGS_DISABLED"});
+          const value = JSON.parse(metaWebhookBody([item.account], {id: "owned-managed-cart"}).toString());
+          Object.assign(value.entry[0].changes[0].value.messages[0], {type: "order", timestamp: String(Math.ceil(Date.now() / 1000)),
+            order: {catalog_id: "12345", product_items: [{product_retailer_id: "owned-product", quantity: 1, item_price: "19.99", currency: "CDF"}]}});
+          const bytes = Buffer.from(JSON.stringify(value));
+          await ingress.receive(metaWebhookSignature(webhook, bytes), bytes);
+          expect(await worker.runOnce()).toMatchObject({processed: 1, accepted: 1});
+          expect(await service.requests(admin, item.target.application_id, item.account.connectionId)).toMatchObject({items: [expect.any(Object)]});
+        } finally { graph.mockRestore(); }
+      });
+      it("serializes saves behind ingress and cancels only pending/queued work while retaining unknown outcomes", async () => {
+        const item = await setup(), other = await candidate();
+        expect((await save(item)).statusCode).toBe(200);
+        await approve(item);
+        expect((await grant(other)).json()).toMatchObject({outcome: "active"});
+        uncertain = true;
+        await receive(item);
+        expect(await worker.runOnce()).toMatchObject({processed: 1});
+        expect((await fixture.pool.query("SELECT state FROM servinexa_meta_workflow_outbox WHERE connection_id=$1",
+          [item.account.connectionId])).rows).toEqual([{state: "unknown"}]);
+        uncertain = false;
+        throttled = true;
+        await receive(item, "START", "15550000888");
+        expect(await worker.runOnce()).toMatchObject({processed: 1});
+        throttled = false;
+        await receive(other);
+        const body = await input(item, 1);
+        const paused = await pauseAt("enqueue");
+        let ingressPromise: Promise<unknown> | undefined, savePromise: Promise<unknown> | undefined;
+        try {
+          ingressPromise = receive(item, "1", "15550000777");
+          const ingressPid = await blockedBy(paused.pid, "INSERT INTO servinexa_meta_workflow_queue");
+          savePromise = request(root(item) + "/binding", "admin", body, "PUT");
+          await blockedBy(ingressPid, "servinexa_managed_meta_bindings");
+          await paused.release();
+          await ingressPromise;
+          const result = await savePromise as Awaited<ReturnType<typeof request>>;
+          expect(result.statusCode, result.body).toBe(200);
+        } finally {
+          await paused.release();
+          await Promise.allSettled([ingressPromise, savePromise]);
+        }
+        expect((await fixture.pool.query("SELECT state FROM servinexa_meta_workflow_outbox WHERE connection_id=$1 ORDER BY state",
+          [item.account.connectionId])).rows).toEqual([{state: "failed"}, {state: "unknown"}]);
+        expect((await fixture.pool.query("SELECT state FROM servinexa_meta_workflow_queue WHERE connection_id=$1 ORDER BY ordinal",
+          [item.account.connectionId])).rows).toEqual([{state: "done"}, {state: "done"}, {state: "quarantined"}]);
+        expect((await fixture.pool.query("SELECT state FROM servinexa_meta_workflow_queue WHERE connection_id=$1",
+          [other.account.connectionId])).rows).toEqual([{state: "pending"}]);
+      });
+      it("serializes concurrent initial CAS saves and rejects a valid connection under a different app", async () => {
+        const item = await setup(), other = await candidate(), body = await input(item);
+        const results = await Promise.all([
+          request(root(item) + "/binding", "admin", body, "PUT"),
+          request(root(item) + "/binding", "admin", body, "PUT"),
+        ]);
+        expect(results.map(result => result.statusCode).sort()).toEqual([200, 409]);
+        expect(results.find(result => result.statusCode === 409)!.json()).toMatchObject({error: "MANAGED_META_COMMERCE_REVISION_CONFLICT"});
+        expect((await request(root(item) + "/binding/history", "admin")).json()).toMatchObject({total: 1, items: [{revision: 1}]});
+        const wrongApp = root(item).replace(item.target.application_id, other.target.application_id);
+        expect((await request(wrongApp + "/binding", "admin", body, "PUT")).statusCode).toBe(404);
+      });
+      async function pauseCommerce(stage: "proposal" | "projection") {
+        const lock = randomBytes(8).readBigInt64BE().toString();
+        const holder = await fixture.pool.connect();
+        await holder.query("SELECT pg_advisory_lock($1)", [lock]);
+        const pid = Number((await holder.query("SELECT pg_backend_pid() pid")).rows[0].pid);
+        try {
+          await fixture.pool.query(`CREATE FUNCTION fixture_pause_commerce() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN PERFORM pg_advisory_xact_lock(${lock}::bigint); RETURN NEW; END $$;
+            CREATE TRIGGER fixture_pause_commerce BEFORE INSERT ON ${stage === "proposal"
+              ? "servinexa_managed_meta_commerce_history" : "servinexa_managed_meta_bindings"}
+            FOR EACH ROW EXECUTE FUNCTION fixture_pause_commerce()`);
+        } catch (error) {
+          await holder.query("SELECT pg_advisory_unlock($1)", [lock]);
+          holder.release();
+          throw error;
+        }
+        let released = false;
+        return {pid, async release() {
+          if (released) return;
+          released = true;
+          try { await holder.query("SELECT pg_advisory_unlock($1)", [lock]); }
+          finally { holder.release(); }
+        }};
+      }
+      it.each(["proposal", "projection"] as const)("serializes save/approve at the %s fence without approving unseen content", async stage => {
+        const item = await setup();
+        expect((await save(item)).statusCode).toBe(200);
+        const context = await review(item);
+        const body = await input(item, 1, {...commerceConfiguration, catalog_id: "67890"});
+        const paused = await pauseCommerce(stage);
+        const change = () => request(root(item) + "/binding", "admin", body, "PUT");
+        const approval = () => grant(item, {expected_eligibility_digest: context.eligibility_digest}, "approve");
+        let first: Promise<Awaited<ReturnType<typeof request>>> | undefined;
+        let second: Promise<Awaited<ReturnType<typeof request>>> | undefined;
+        try {
+          first = stage === "proposal" ? change() : approval();
+          const firstPid = await blockedBy(paused.pid, stage === "proposal"
+            ? "INSERT INTO servinexa_managed_meta_commerce_history" : "INSERT INTO servinexa_managed_meta_bindings");
+          second = stage === "proposal" ? approval() : change();
+          await blockedBy(firstPid, "pg_advisory_xact_lock");
+          await paused.release();
+          const [firstResult, secondResult] = await Promise.all([first, second]);
+          expect(firstResult.statusCode, firstResult.body).toBe(200);
+          if (stage === "proposal") {
+            expect(secondResult.statusCode, secondResult.body).toBe(409);
+            expect(secondResult.json()).toMatchObject({error: "PRODUCTION_ELIGIBILITY_CHANGED"});
+          } else {
+            expect(firstResult.json()).toMatchObject({outcome: "active", grant: {eligibility_digest: context.eligibility_digest}});
+            expect(secondResult.statusCode, secondResult.body).toBe(200);
+          }
+        } finally {
+          await paused.release();
+          await Promise.allSettled([first, second]);
+        }
+        expect(await managed.connection(item.account)).toBeUndefined();
+        expect((await request(root(item) + "/binding", "admin")).json()).toMatchObject({
+          proposal: {revision: 2, configuration: {catalog_id: "67890"}}, has_active_binding: false,
+        });
+        await expect(assertAdmitted(item)).rejects.toMatchObject({code: "PRODUCTION_NOT_ALLOWED"});
+      });
+      it("requires a fresh exact proposal when rebinding a publication and never carries its former commerce forward", async () => {
+        const item = await setup();
+        expect((await save(item)).statusCode).toBe(200);
+        await approve(item);
+        const successor = structuredClone(definition);
+        successor.messages.start = "A different immutable menu.";
+        const draft = await fixture.control.saveDraft(seed, item.target.application_id, {
+          definition: canonicalJson(successor), capabilities: "[]", canvas: {positions: {}, names: {}},
+          title: "Commerce successor", base_version: 1,
+        });
+        const version = await fixture.control.publish(seed, item.target.application_id, draft.id, draft.revision);
+        const binding = await channels.bind(admin, item.target.application_id, {
+          channel: "whatsapp", account_id: item.account.connectionId, version_id: version.id, name: "Commerce successor",
+        });
+        const next = {...item, target: {...item.target, binding_id: binding.id, publication_id: version.id},
+          publication: {...item.publication, binding, version}};
+        const stale = await review(next);
+        expect((await grant(next, {expected_eligibility_digest: stale.eligibility_digest}, "approve")).json())
+          .toMatchObject({outcome: "denied", blockers: expect.arrayContaining(["PUBLICATION_CHANGED"])});
+        expect(await managed.connection(item.account)).toMatchObject({version_id: item.target.publication_id, commerce: commerceConfiguration});
+        expect((await save(next, 1, null)).statusCode).toBe(200);
+        await approve(next, 1);
+        const projected = await managed.connection(next.account);
+        expect(projected).toMatchObject({binding_id: binding.id, version_id: version.id});
+        expect(projected).not.toHaveProperty("commerce");
+        await expect(assertAdmitted(item)).rejects.toMatchObject({code: "PRODUCTION_NOT_ALLOWED"});
+      });
+    });
   const qualification = (changes: object = {}, role: keyof typeof tokens = "operator") =>
     request("/operator/workspaces/default/production-market-qualification", role, {
       expected_revision: 0, profile_id: "owned-market", sector: "generic",
@@ -1564,6 +1945,9 @@ describe("owned PostgreSQL workspace market and managed Production integration",
     await fixture.pool.query("ALTER TABLE servinexa_meta_commerce_requests RENAME TO owned_hidden_commerce_requests");
     try {
       expect((await request(url, "admin")).json()).toEqual({
+        binding: {configured: false, can_save: false, proposal: null, has_active_binding: false,
+          context: {provider_revision: item.account.revision, app_id: webhook.appId,
+            waba_id: item.account.wabaId, phone_number_id: item.account.phoneNumberId, graph_version: "v27.0"}},
         configured: false, has_requests: false, catalog_id: null,
         accepts_order_requests: false, checkout_configured: false, availability_configured: false,
         settings_configured: false, settings_write_configured: false,
@@ -2031,6 +2415,7 @@ describe("owned PostgreSQL workspace market and managed Production integration",
       const catalog = new CommercialMarketCatalog(replacement);
       config.commercialPolicies = {...config.commercialPolicies, marketCatalog: catalog};
       system = createProductionPlatform(fixture.pool, config);
+      await system.app.ready();
       managed = new PostgresManagedMetaRegistry(fixture.pool, webhook.appSlot, webhook.appId, catalog, () => time);
       runtime = createMetaWorkflowRuntime({
         pool: fixture.pool, control: system.control, production: system.production,

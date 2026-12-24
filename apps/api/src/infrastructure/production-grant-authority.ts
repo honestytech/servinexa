@@ -22,6 +22,8 @@ import type { PostgresManagedMetaRegistry } from "./managed-meta-registry.js";
 import { verifyProductionWorkspaceIndexes } from "./scoped-production-indexes.js";
 import { prospectiveUssdPrivacyEligible, retainedUssdMenuPrivacy } from "./ussd-menu-privacy.js";
 import { effectiveMetaWebhookOwner, type PostgresMetaNumberTransfers } from "./meta-number-transfer.js";
+import { managedCommerceContext, managedCommerceMatches, type ManagedMetaCommerceProposals } from "./managed-meta-commerce.js";
+import { verifyMetaCommerceSchema } from "./meta-workflow-schema.js";
 
 const fail = (code: string): never => { throw new ControlRejected(409, code); };
 const clientFor = (transaction: unknown) => transaction as PoolClient;
@@ -86,7 +88,7 @@ export class PostgresProductionGrantAuthority implements ScopedProductionGrantAu
     staticAppSlot?: string;
     numberTransfers?: Pick<PostgresMetaNumberTransfers, "route">;
     nativeUssd?: NativeUssdConfiguration;
-    managed?: {configuration: ManagedMetaConfiguration; registry: PostgresManagedMetaRegistry};
+    managed?: {configuration: ManagedMetaConfiguration; registry: PostgresManagedMetaRegistry; commerce?: ManagedMetaCommerceProposals};
     revalidate(actor: ControlIdentity, client?: PoolClient): Promise<void>;
     clock(): number;
   }) {}
@@ -233,6 +235,13 @@ export class PostgresProductionGrantAuthority implements ScopedProductionGrantAu
        WHERE app_slot=$1 AND tenant_id=$2 AND application_id=$3 AND connection_id=$4 FOR SHARE`,
       [this.options.managed.configuration.app_slot, target.tenant_id, target.application_id, provider.id],
     )).rows[0]?.configuration : undefined;
+    const proposal = await this.options.managed?.commerce?.current(client, {
+      tenantId: target.tenant_id, applicationId: target.application_id, connectionId: provider.id,
+    }, changing);
+    const providerContext = managedCommerceContext(provider);
+    const proposalCurrent = !proposal || !!providerContext && managedCommerceMatches(proposal, {
+      ...providerContext, binding_id: target.binding_id, publication_id: target.publication_id,
+    });
     const staticInputs = fixed?.privacy_inputs ?? fixed?.integrations.filter(item => item.sensitive_inputs?.length).map(item => ({
       capability_digest: item.capability_digest, fields: [...(item.sensitive_inputs ?? [])],
     })) ?? [];
@@ -284,9 +293,22 @@ export class PostgresProductionGrantAuthority implements ScopedProductionGrantAu
       approvedDefinitions);
     const privacyInputs = mergeMenuSensitiveInputs(staticInputs, previousInputs,
       menuSensitiveInputs(publication, fixed?.integrations ?? []));
+    const eligibilityDigest = digest({
+      workspace_profile: workspace.profile_digest, qualification: qualification ?? null,
+      market: {id: marketId, scope: market, approval_ref: window.approval_ref,
+        approved_at: window.approved_at, expires_at: window.expires_at, approval_identity: window.approval_identity},
+      provider: {revision: provider.revision, assets, expires_at: provider.expires_at, approved: provider.provider_approved},
+      fixed: fixed ?? null,
+      ...(fixed ? {} : {managed_template: this.options.managed?.configuration ?? null}),
+      ...(proposal ? {
+        configuration_proposal: proposal,
+        configuration_publication_fingerprint: grantFor(publication).fingerprint,
+      } : {}),
+    });
+    const exactApproval = !!proposal || !!previous?.commerce;
     return {
       publication, fixed, workspace, marketId, market, qualification, approvedUntil,
-      provider, capabilityFree, window, privacyInputs,
+      provider, capabilityFree, window, privacyInputs, proposal, proposalCurrent,
       context: {
         target, fingerprint: grantFor(publication).fingerprint, market, market_profile_id: marketId,
         production: applicationEnvironment(application) === "production",
@@ -294,20 +316,17 @@ export class PostgresProductionGrantAuthority implements ScopedProductionGrantAu
         verification_revision: workspace.verification_revision, verification_digest: workspace.verification_digest,
         verification_expires_at: workspace.verification_expires_at,
         channel_eligibility_expires_at: channelUntil,
-        eligibility_digest: digest({
-          workspace_profile: workspace.profile_digest, qualification: qualification ?? null,
-          market: {id: marketId, scope: market, approval_ref: window.approval_ref,
-            approved_at: window.approved_at, expires_at: window.expires_at,
-            approval_identity: window.approval_identity},
-          provider: {revision: provider.revision, assets, expires_at: provider.expires_at, approved: provider.provider_approved},
-          fixed: fixed ?? null,
-          ...(fixed ? {} : {managed_template: this.options.managed?.configuration ?? null}),
-        }),
+        eligibility_digest: eligibilityDigest,
+        operator_approval_required: exactApproval,
+        ...(proposal ? {approval_context: {
+          eligibility_digest: eligibilityDigest, provider_connection_id: provider.id,
+          configuration_revision: proposal?.revision ?? 0,
+        }} : {}),
         tenant_suspended: (await tx.suspension(target.tenant_id))?.state === "suspended",
         application_active: application.status === "active" && !application.offboarding &&
           availabilityOf(application).state !== "unpublished" &&
           availabilityOf(application, publication.version.id).state !== "unpublished",
-        publication_current: supported && !publication.binding.sandbox_test_routing &&
+        publication_current: supported && proposalCurrent && !publication.binding.sandbox_test_routing &&
           operationsApproved &&
           (!fixed?.commerce || (fixed.binding_id === target.binding_id && fixed.version_id === target.publication_id)),
         privacy_policy_eligible: !this.options.managed || privacyInputs.length <= maxMenuPrivacyPolicies &&
@@ -323,7 +342,7 @@ export class PostgresProductionGrantAuthority implements ScopedProductionGrantAu
         market_eligible: qualificationCurrent && approvedUntil > now,
         capability_free: capabilityFree, low_risk: capabilityFree,
         channel_restricted: changing && await this.channelRestricted(publication, tx),
-        customer_owned: !!this.options.managed && !fixed?.commerce && !!route &&
+        customer_owned: !!this.options.managed && !fixed?.commerce && !exactApproval && !!route &&
           (!fixed || (fixed.app_id === this.options.managed.configuration.app_id &&
             this.options.staticAppSlot === this.options.managed.configuration.app_slot)) && operationsApproved,
       },
@@ -591,6 +610,16 @@ export class PostgresProductionGrantAuthority implements ScopedProductionGrantAu
       return;
     }
     const source = await this.resolved(grant, tx);
+    if (source.context.approval_context && (grant.authorization !== "operator" ||
+      grant.eligibility_digest !== source.context.eligibility_digest || !source.proposalCurrent))
+      return fail("PRODUCTION_ELIGIBILITY_CHANGED");
+    if (source.proposal?.configuration?.accept_order_requests) {
+      const receipts = (await client.query(`SELECT to_regclass('servinexa_meta_commerce_metadata') metadata,
+        to_regclass('servinexa_meta_commerce_requests') requests`)).rows[0];
+      if (!receipts.metadata || !receipts.requests)
+        throw new ControlRejected(503, "META_COMMERCE_SCHEMA_NOT_APPROVED");
+      await verifyMetaCommerceSchema(client);
+    }
     if (source.fixed && (source.fixed.commerce || source.fixed.app_id !== managed.configuration.app_id ||
       this.options.staticAppSlot !== managed.configuration.app_slot))
       return fail("SCOPED_PRODUCTION_CHANNEL_NOT_QUALIFIED");
@@ -623,6 +652,7 @@ export class PostgresProductionGrantAuthority implements ScopedProductionGrantAu
       integrations: menuIntegrations(source.publication, source.fixed?.integrations ?? []),
       privacy_inputs: source.privacyInputs,
       grants: source.fixed?.grants ?? [], secrets: source.fixed?.secrets ?? [],
+      ...(source.proposal?.configuration ? {commerce: {...source.proposal.configuration, presentations: {}}} : {}),
     }, revision);
   }
 }

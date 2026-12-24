@@ -3,6 +3,7 @@ import type { ProductionConfig } from "../config/production.js";
 import { verifyScopedProductionGrantSchema } from "../infrastructure/scoped-production-grants.js";
 import { verifyProductionMarketSchema } from "../infrastructure/production-market-repository.js";
 import { verifyManagedMetaSchema } from "../infrastructure/managed-meta-registry.js";
+import { verifyManagedMetaCommerceSchema } from "../infrastructure/managed-meta-commerce.js";
 import { verifyMetaOnboardingSchema } from "../infrastructure/meta-onboarding.js";
 
 export async function verifyProductionActivationSchemas(pool: Pick<Pool, "query">, config: ProductionConfig) {
@@ -23,6 +24,9 @@ export async function verifyProductionActivationSchemas(pool: Pick<Pool, "query"
       "SELECT 1 FROM servinexa_production_workspace_suspensions WHERE state='suspended' LIMIT 1",
     )).rows.length) throw new Error("A suspended workspace requires its scoped authority gate");
   }
-  if (config.managedMeta) await verifyManagedMetaSchema(pool, config.executionKey);
+  if (config.managedMeta) {
+    await verifyManagedMetaSchema(pool, config.executionKey);
+    await verifyManagedMetaCommerceSchema(pool, config.executionKey);
+  }
   if (config.metaOnboarding) await verifyMetaOnboardingSchema(pool, config.executionKey);
 }

@@ -179,7 +179,8 @@ export async function registerScopedProductionGrants(
               expected_revision: integer,
               expires_at: { type: "number" },
               reason: text(1000),
-            }),
+              expected_eligibility_digest: {type: "string", pattern: "^[a-f0-9]{64}$"},
+            }, ["request_id", "expected_revision", "expires_at", "reason"]),
           },
         },
         async (request) =>

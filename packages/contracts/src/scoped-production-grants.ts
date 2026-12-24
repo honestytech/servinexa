@@ -63,6 +63,7 @@ export interface ProductionActivationRequest {
   expected_revision: number;
   expires_at: number;
   reason: string;
+  expected_eligibility_digest?: string;
 }
 
 export interface ProductionGrantDecision {
@@ -86,4 +87,9 @@ export interface ScopedProductionGrantPage {
 export interface ScopedProductionGrantInspection {
   grant: ScopedProductionGrant | null;
   admission: "absent" | "allowed" | "denied";
+  approval_context?: {
+    eligibility_digest: string;
+    provider_connection_id: string;
+    configuration_revision: number;
+  };
 }

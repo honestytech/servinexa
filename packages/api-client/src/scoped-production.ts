@@ -6,8 +6,8 @@ import type {
   ProductionStandingRule,
   ProductionGlobalStandingRule,
   ProductionWorkspaceSuspension,
-  ScopedProductionGrant,
   ScopedProductionGrantPage,
+  ScopedProductionGrantInspection,
   ScopedProductionTarget,
 } from "@servinexa/contracts";
 import type { JsonApi } from "./api.js";
@@ -32,10 +32,7 @@ export class ScopedProductionClient {
     return `/workspaces/${segment(tenant)}/apps/${segment(app)}/production-grants`;
   }
   get(target: ScopedProductionTarget) {
-    return this.api.request<{
-      grant: ScopedProductionGrant | null;
-      admission: "absent" | "allowed" | "denied";
-    }>(
+    return this.api.request<ScopedProductionGrantInspection>(
       `${this.root(target.tenant_id, target.application_id)}/bindings/${segment(target.binding_id)}/publications/${segment(target.publication_id)}`,
     );
   }
