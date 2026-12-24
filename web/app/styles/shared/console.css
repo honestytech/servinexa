@@ -1730,3 +1730,7 @@
     -webkit-line-clamp: 2;
   }
 }
+.catalogue-shell .catalogue-guidance .catalogue-guidance-extra {
+  flex-basis: 100%;
+  margin: 0;
+}

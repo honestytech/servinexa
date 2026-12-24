@@ -659,8 +659,10 @@ export default function AppCatalogue({
                       : sandboxScope,
                   )}
                 </p>
-                {production && <p>{ui(providerGuidance)}</p>}
               </details>
+            )}
+            {production && (
+              <p className="catalogue-guidance-extra">{ui(providerGuidance)}</p>
             )}
           </div>
           <section

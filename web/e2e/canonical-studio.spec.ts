@@ -4669,7 +4669,10 @@ test("single-origin portal, Studio and base-path administration survive navigati
   await connect(page);
   await selectEnvironment(page, "sandbox");
   await expect(
-    page.getByRole("heading", { name: "JobAlert (4308)", exact: true }),
+    page.getByRole("button", {
+      name: "Open workspace for JobAlert (4308)",
+      exact: true,
+    }),
   ).toBeVisible();
   const name = "Portal application " + crypto.randomUUID();
   await create(page, name);
