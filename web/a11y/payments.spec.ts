@@ -2,7 +2,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import type { PaymentFeeMode, PaymentView } from "@servinexa/contracts";
 import { controlApiPathname, controlApiRoute } from "../e2e/control-paths";
-import { chooseLanguage } from "../e2e/language";
+import { chooseLanguage } from "../e2e/account-menu";
 
 const productionCapture =
   process.env.SERVINEXA_PAYMENT_PRODUCTION_CAPTURE === "1";

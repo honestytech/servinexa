@@ -18,7 +18,7 @@ import type {
 import { fixtureMenu } from "../tests/fixtures";
 import { commercialCases } from "./commercial-cases";
 import { controlApiRoot, controlApiRoute } from "./control-paths";
-import { chooseLanguage } from "./language";
+import { chooseLanguage, signOut } from "./account-menu";
 const adminToken = process.env.SERVINEXA_STUDIO_ADMIN_TOKEN;
 if (!adminToken?.startsWith("fixture-studio-admin-"))
   throw new Error("Owned development browser fixture required");
@@ -4442,9 +4442,9 @@ test("visual experience, validation, draft, mock result, publication and canonic
   await expect(
     page.getByText("Local binding ready", { exact: true }),
   ).toBeVisible();
-  await expect(page.locator(".workspace-switch code")).toHaveText(
-    testInfo.project.name === "desktop" ? "777001" : "777002",
-  );
+  await expect(
+    page.getByRole("combobox", { name: "Switch app", exact: true }),
+  ).toContainText(testInfo.project.name === "desktop" ? "777001" : "777002");
   await page
     .getByRole("button", { name: "Start USSD session", exact: true })
     .click();
@@ -4695,15 +4695,7 @@ test("single-origin portal, Studio and base-path administration survive navigati
   await expect(page.getByLabel("Switch app", { exact: true })).toHaveValue(
     new URL(page.url()).searchParams.get("application")!,
   );
-  if (
-    !(await page
-      .getByRole("button", { name: "Sign out", exact: true })
-      .isVisible())
-  )
-    await page
-      .getByRole("button", { name: "Open navigation", exact: true })
-      .click();
-  await page.getByRole("button", { name: "Sign out", exact: true }).click();
+  await signOut(page);
   await expect(
     page.getByLabel("Customer-service bearer token", { exact: true }),
   ).toHaveValue("");

@@ -432,12 +432,17 @@ describe("canonical sandbox and production workspace", () => {
     fireEvent.change(screen.getByLabelText("Synthetic canvas title"), {
       target: { value: "Unsaved commercial navigation" },
     });
+    const account = screen.getByRole("button", {
+      name: /^Account: workspace, language, sign out/,
+    });
+    fireEvent.click(account);
     const guide = screen.getByRole("link", {
       name: "Open Studio guide in a new tab",
     });
     expect(guide).toHaveAttribute("href", "/docs/menu-studio");
     expect(guide).toHaveAttribute("target", "_blank");
     expect(guide).toHaveAttribute("rel", "noopener noreferrer");
+    fireEvent.click(account);
     navigate("Billing & usage");
     await screen.findByText(/Commercial billing is not configured/);
     await screen.findByText(/No Sandbox limits are configured/);

@@ -9,7 +9,7 @@ import type {
   StudioVersion,
 } from "@servinexa/contracts";
 import { apiRequest, login } from "./approval-support";
-import { chooseLanguage } from "./language";
+import { chooseLanguage } from "./account-menu";
 
 async function accessible(page: Page, selector: string) {
   const result = await new AxeBuilder({ page })

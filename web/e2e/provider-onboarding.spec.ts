@@ -8,7 +8,7 @@ import type {
   StudioDraft,
   StudioVersion,
 } from "@servinexa/contracts";
-import { chooseLanguage } from "./language";
+import { chooseLanguage } from "./account-menu";
 
 test("native Twilio candidate saves through the actual Production API and survives reload without execution", async ({
   page,

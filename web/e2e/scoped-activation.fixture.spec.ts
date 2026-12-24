@@ -11,7 +11,7 @@ import type {
   ManagedMetaCommerceBindingChange,
   ManagedMetaCommerceBindingView,
 } from "@servinexa/contracts";
-import { chooseLanguage } from "./language";
+import { chooseLanguage } from "./account-menu";
 
 async function captureSetup(page: Page, viewport: string) {
   const directory = process.env.SERVINEXA_UI_CAPTURE;

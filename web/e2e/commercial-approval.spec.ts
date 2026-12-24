@@ -11,7 +11,7 @@ import type {
 } from "@servinexa/contracts";
 import { apiRequest, fixtureFor, login } from "./approval-support";
 import { commercialBrowserInvoiceBasis } from "../../tests/http/billing-invoice-fixture";
-import { chooseLanguage } from "./language";
+import { chooseLanguage } from "./account-menu";
 
 test("persisted operator offer → scoped Developer acceptance → commercial activation/suspension, without technical release", async ({
   page,

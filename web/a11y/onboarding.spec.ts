@@ -2,7 +2,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import { randomUUID } from "node:crypto";
 import { emptyProfile } from "../lib/onboarding";
-import { chooseLanguage } from "../e2e/language";
+import { chooseLanguage } from "../e2e/account-menu";
 
 const operatorUrl = process.env.OPERATOR_TEST_URL || "http://127.0.0.1:3401";
 

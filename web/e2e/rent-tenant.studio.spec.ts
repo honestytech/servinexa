@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
-import { chooseLanguage } from "./language";
+import { chooseLanguage } from "./account-menu";
 
 const app = process.env.SERVINEXA_RENT_TENANT_APP;
 const token = process.env.SERVINEXA_STUDIO_ADMIN_TOKEN;

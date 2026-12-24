@@ -1,7 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import { integrationFixture, returnFixture } from "../tests/fixtures";
-import { chooseLanguage } from "../e2e/language";
+import { chooseLanguage } from "../e2e/account-menu";
 
 const app = {
   id: "test-app", customer_id: "test-customer", name: "Accessibility test app",
@@ -404,7 +404,7 @@ test("desktop navigation collapses and expands without losing workspace state", 
   for (const icon of await navigation.locator(".action-button-icon svg").all()) await expect(icon).toBeVisible();
   await expect(navigation.getByRole("button", { name: "Menu Studio", exact: true })).toHaveAttribute("aria-current", "page");
   await expect(page.getByRole("button", { name: "Back to My apps", exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Sign out", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Account: workspace, language, sign out/ })).toBeVisible();
   await expect(title).toHaveValue("Retained while navigation collapses");
   await audit(page, "collapsed-navigation");
   await navigate(page, "Overview");
@@ -1538,7 +1538,7 @@ test("mobile navigation is modal, dismissible and restores focus", async ({ page
   await expect(page.getByRole("button", { name: "Close navigation", exact: true })).toBeFocused();
   await audit(page, "mobile-drawer");
   await page.keyboard.press("Shift+Tab");
-  await expect(drawer.getByRole("button", { name: "Sign out" })).toBeFocused();
+  await expect(drawer.getByRole("button", { name: "App settings", exact: true })).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(page.getByRole("button", { name: "Close navigation", exact: true })).toBeFocused();
   await page.keyboard.press("Escape");

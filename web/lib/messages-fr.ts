@@ -2188,5 +2188,6 @@ export const frenchMessages: Record<string, string> = {
   "{0} configuration issue(s) to review":
     "{0} problème(s) de configuration à vérifier",
   Account: "Compte",
-  "Account: workspace, language": "Compte : espace de travail, langue",
+  "Account: workspace, language, sign out":
+    "Compte : espace de travail, langue, déconnexion",
 };

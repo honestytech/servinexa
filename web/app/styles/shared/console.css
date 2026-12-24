@@ -1098,3 +1098,40 @@
 .app-shell .main-area > main {
   isolation: isolate;
 }
+/* Account menu links and actions (Studio guide, Sign out). */
+.fui-FluentProvider .app-shell .workspace-header .account-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 36px;
+  padding: 0 10px;
+  box-sizing: border-box;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--cx-ink);
+  font: inherit;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+.app-shell .workspace-header .account-menu-item:hover {
+  background: var(--cx-bg);
+}
+.app-shell .workspace-header .account-menu-item:focus-visible {
+  outline: 2px solid var(--cx-brand);
+  outline-offset: -2px;
+}
+.app-shell .workspace-header .account-menu-item svg {
+  flex: none;
+  color: var(--cx-muted);
+}
+.fui-FluentProvider .app-shell .workspace-header .account-menu-item--danger,
+.app-shell .workspace-header .account-menu-item--danger svg {
+  color: #b91c1c;
+}
+.app-shell .workspace-header .account-menu-item:disabled {
+  color: #9ca3af;
+  cursor: not-allowed;
+}

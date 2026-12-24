@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { ChevronDown } from "lucide-react";
+import { BookOpen, ChevronDown, LogOut } from "lucide-react";
 import { useLocale } from "../lib/i18n";
 import LanguageSwitcher from "./language-switcher";
 import { StatusBadge } from "./ui";
@@ -23,10 +23,14 @@ function initials(name: string) {
 export function AccountMenu({
   workspace,
   role,
+  signOutDisabled = false,
+  onSignOut,
   children,
 }: {
   workspace: string;
   role: string;
+  signOutDisabled?: boolean;
+  onSignOut: () => void;
   children?: ReactNode;
 }) {
   const { t } = useLocale();
@@ -65,7 +69,7 @@ export function AccountMenu({
         ref={toggle}
         type="button"
         className="account-menu-toggle"
-        aria-label={`${t("Account: workspace, language")} – ${initials(workspace)}`}
+        aria-label={`${t("Account: workspace, language, sign out")} – ${initials(workspace)}`}
         aria-expanded={open}
         aria-controls={panelId}
         title={workspace}
@@ -110,6 +114,26 @@ export function AccountMenu({
           <LanguageSwitcher />
         </div>
         {children && <div className="account-menu-row">{children}</div>}
+        <a
+          className="account-menu-item"
+          href="/docs/menu-studio"
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label={t("Open Studio guide in a new tab")}
+        >
+          <BookOpen size={16} aria-hidden="true" />
+          <span>{t("Studio guide")}</span>
+        </a>
+        <div className="account-menu-separator" aria-hidden="true" />
+        <button
+          type="button"
+          className="account-menu-item account-menu-item--danger"
+          disabled={signOutDisabled}
+          onClick={onSignOut}
+        >
+          <LogOut size={16} aria-hidden="true" />
+          <span>{t("Sign out")}</span>
+        </button>
       </div>
     </div>
   );

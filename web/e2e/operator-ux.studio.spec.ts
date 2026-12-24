@@ -1,6 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
-import { chooseLanguage } from "./language";
+import { chooseLanguage } from "./account-menu";
 
 test("operator records stay readable, scoped and keyboard accessible across languages and narrow screens", async ({
   page,

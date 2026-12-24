@@ -8,7 +8,7 @@ import {
   contextCapability,
   contextExperience,
 } from "../../tests/fixtures/channel-context";
-import { chooseLanguage } from "./language";
+import { chooseLanguage } from "./account-menu";
 
 test("channel tester controls save masked Sandbox routing with accessible desktop and mobile layouts", async ({
   page,

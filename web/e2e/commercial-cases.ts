@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { controlApiRoot } from "./control-paths";
-import { chooseLanguage } from "./language";
+import { chooseLanguage } from "./account-menu";
 
 const api = controlApiRoot;
 async function openCommercial(page: Page) {

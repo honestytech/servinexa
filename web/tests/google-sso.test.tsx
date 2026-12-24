@@ -376,7 +376,8 @@ describe.each(["customer", "operator"] as const)(
       const view = render(
         portal === "customer" ? <Dashboard canonical /> : <OperatorPortal />,
       );
-      await screen.findByRole("button", { name: "Sign out" });
+      // The workspace keeps Sign out in its closed account menu.
+      await screen.findByRole("button", { name: "Sign out", hidden: true });
       return { fetcher, timers, deadline, view };
     }
     it("opens the authorized workspace after a fresh mount without another Google exchange", async () => {
@@ -515,6 +516,11 @@ describe.each(["customer", "operator"] as const)(
               ).toBeEnabled(),
             );
             vi.spyOn(window, "confirm").mockReturnValue(true);
+            fireEvent.click(
+              screen.getByRole("button", {
+                name: /^Account: workspace, language, sign out/,
+              }),
+            );
             fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
             await screen.findByRole("button", { name: "Sign in with Google" });
             expect(

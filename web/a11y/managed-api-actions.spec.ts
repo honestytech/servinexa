@@ -9,7 +9,7 @@ import type {
   StudioTemplate,
 } from "@servinexa/contracts";
 import { controlApiPathname, controlApiRoute } from "../e2e/control-paths";
-import { chooseLanguage } from "../e2e/language";
+import { chooseLanguage } from "../e2e/account-menu";
 
 const document: ExperienceDocument = JSON.parse(
   readFileSync("../demos/rent-service.studio.json", "utf8"),

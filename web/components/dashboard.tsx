@@ -1586,16 +1586,11 @@ export default function Dashboard({
     >
       <WorkspaceSidebar
         navigation={navigation}
-        application={application}
-        identity={identity}
         canonical={canonical}
-        production={production}
-        environment={environment}
         page={page}
         busy={!!busy}
         onNavigate={goPage}
         onBackToApps={backToApps}
-        onSignOut={logout}
       />
       <div
         className="main-area"
@@ -1701,6 +1696,8 @@ export default function Dashboard({
                 role={ui(
                   identity.role === "admin" ? "Developer" : identity.role,
                 )}
+                signOutDisabled={!!busy}
+                onSignOut={logout}
               >
                 {accountControl}
               </AccountMenu>

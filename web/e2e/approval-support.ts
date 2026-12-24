@@ -89,8 +89,13 @@ export async function login(
     })
     .click();
   await expect(
-    page.getByRole("button", { name: /Sign out|Déconnexion/, exact: true }),
-  ).toBeVisible();
+    page
+      .getByRole("button", {
+        name: /^(Sign out|Déconnexion)$/,
+        includeHidden: true,
+      })
+      .first(),
+  ).toBeAttached();
 }
 export async function apiRequest(
   info: TestInfo,
