@@ -144,6 +144,20 @@
   line-height: 1.8;
   margin-bottom: 30px;
 }
+/* Status messages and the notes under them need breathing room. */
+.login-form > .fui-MessageBar {
+  margin-bottom: var(--space-4);
+}
+.login-form > a {
+  display: inline-block;
+  margin-bottom: var(--space-2);
+}
+.login-form > p:not(.muted) {
+  margin-bottom: var(--space-3);
+  color: var(--muted);
+  font-size: var(--text-sm);
+  line-height: 1.6;
+}
 .login-form input {
   padding: 13px 14px;
   font-size: var(--text-base);

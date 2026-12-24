@@ -568,7 +568,7 @@
 
 .eyebrow {
   color: var(--colorBrandForeground1);
-  font-family: var(--sx-font-mono);
+  font-family: var(--sx-font-body);
   font-size: 0.75rem;
   font-weight: 600;
   letter-spacing: 0.12em;
@@ -1149,7 +1149,7 @@
 
 .channelCard .channelStatus {
   color: var(--colorBrandForeground1);
-  font-family: var(--sx-font-mono);
+  font-family: var(--sx-font-body);
   font-size: 0.75rem;
   font-weight: 600;
   letter-spacing: 0.02em;
@@ -1277,7 +1277,7 @@
 
 .deploymentStatus {
   color: var(--colorNeutralForeground2);
-  font-family: var(--sx-font-mono);
+  font-family: var(--sx-font-body);
   font-size: 0.75rem;
   font-weight: 600;
 }
